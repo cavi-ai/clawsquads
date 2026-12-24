@@ -168,8 +168,10 @@ describe("lane-runtime-enforce", () => {
     expect(evaluateLaneToolCall(compose, "example-tools__graph_plan")).toEqual({ allowed: true });
     expect(evaluateLaneToolCall(compose, "tool_search")).toEqual({ allowed: true });
     expect(evaluateLaneToolCall(compose, "tool_call", { id: "example-tools__graph_plan" })).toEqual({ allowed: true });
+    expect(evaluateLaneToolCall(compose, "dispatch_action", { id: "example-tools__graph_plan" })).toEqual({ allowed: true });
     const directOnly = { ...compose, tools: { ...compose.tools, deny: ["tool_call"] } };
     expect(evaluateLaneToolCall(directOnly, "tool_call", { id: "example-tools__graph_plan" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(directOnly, "dispatch_action", { id: "example-tools__graph_plan" }).allowed).toBe(false);
     expect(evaluateLaneToolCall(compose, "video_generate").allowed).toBe(false);
     expect(evaluateLaneToolCall(compose, "tool_call", { id: "video_generate" }).allowed).toBe(false);
     expect(evaluateLaneToolCall(compose, "tool_call", {}).allowed).toBe(false);
@@ -220,6 +222,43 @@ describe("lane-runtime-enforce", () => {
     expect(beforeTool(tool, context)).toMatchObject({ block: true });
   });
 
+  it("keeps inherited lane-only tools out of managed coordinator sessions and other lanes", () => {
+    const manifest = mediaManifest({
+      coordinator: { id: "lead", source: "agent", tools: { allow: ["read", "sessions_spawn", "tool_call"] } },
+      ephemerals: [
+        { id: "render", purpose: "Render", owner: "lead", tools: { allow: ["example-tools__render", "apply-patch", "group:fs"] } },
+        { id: "review", purpose: "Review", owner: "lead", tools: { deny: ["edit"] } },
+      ],
+    });
+    const registry = createLaneSessionRegistry();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+    registerLaneRuntimeEnforcement(api, { registry, squadForId: () => manifest, squadForMember: () => manifest });
+
+    const agentId = "lead";
+    const requesterSessionKey = "agent:lead:main";
+    const beforeTool = handlers.get("before_tool_call")!;
+    const tool = { toolName: "example-tools__render" };
+    const proxiedTool = { toolName: "dispatch_action", params: { id: tool.toolName } };
+    const parent = { agentId, sessionKey: requesterSessionKey };
+    const grants = resolveSquadPolicy(manifest, {}).patch.agents.entries.lead?.tools.allow;
+    expect(grants).toContain("apply_patch");
+    expect(grants).not.toContain("group:fs");
+    expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
+    expect(beforeTool(tool, parent)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "apply_patch" }, parent)).toMatchObject({ block: true });
+    expect(beforeTool(proxiedTool, parent)).toMatchObject({ block: true });
+
+    for (const profileId of ["render", "review"]) {
+      const childSessionKey = `agent:lead:subagent:${profileId}`;
+      registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: agentId, squadId: manifest.id, profileId, label: profileId });
+      handlers.get("subagent_spawned")!({ childSessionKey, agentId, label: profileId }, { requesterSessionKey });
+      const result = beforeTool(tool, { agentId, sessionKey: childSessionKey });
+      if (profileId === "render") expect(result).toBeUndefined();
+      else expect(result).toMatchObject({ block: true });
+    }
+  });
+
   it("injects persona, skills, and enforced tool bounds into decideSpawn even without backing agents", () => {
     const manifest = mediaManifest();
     const res = decideSpawn(manifest, { label: "eph:music-compose", task: "Review the proposed arrangement" }, "arranger");
@@ -240,7 +279,8 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     const manifest = mediaManifest();
     const policy = resolveSquadPolicy(manifest, {});
     expect(policy.patch.agents.entries.arranger?.subagents?.delegationMode).toBe("prefer");
-    expect(policy.patch.agents.entries.arranger?.tools.allow).not.toContain("example-tools__*");
+    expect(policy.patch.agents.entries.arranger?.tools.allow).toContain("example-tools__*");
+    expect(policy.patch.agents.entries.illustrator?.tools.allow).not.toContain("example-tools__*");
 
     const backedManifest = mediaManifest({
       ephemerals: [
