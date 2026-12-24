@@ -14,6 +14,7 @@ import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.j
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
 import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
 import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
+import { resolveBoardAdapterId, resolveBoardPort } from "../workboard/adapters/index.js";
 import { buildBoardUpsert } from "../workboard/board-spec.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import { str } from "./helpers.js";
@@ -102,12 +103,13 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
   const mode = args.mode;
   const switchMemory = args.switchMemory === true;
   const noPing = args.ping === false;
+  const hostConfig = deps.readHostConfig?.();
   // Keep the intended recipients separate from the config write. A retry may only need to
   // finish the guide and cards after the first attempt already applied the reviewed changes.
   const reviewFor = (plan: LibraryPlan) => ({
     target: manifestDigest(JSON.stringify([
       manifest.id, manifest.name, manifest.sharedDir, manifest.sharedMount, manifest.sandbox,
-      plan.members, mode, switchMemory, noPing,
+      plan.members, mode, switchMemory, noPing, noPing ? null : resolveBoardAdapterId(manifest, hostConfig),
     ])),
     changes: manifestDigest(JSON.stringify(plan.changes)),
   });
@@ -118,11 +120,12 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
   const review = asRecord(args.review);
   const result = await runLibrarySetup({
     manifest, mode, switchMemory, noPing, run: deps.run, mutateConfig,
+    callGateway: deps.callGateway, workboard: deps.workboard, boardStateDir: deps.boardStateDir,
     matchesPreview: plan => {
       const current = reviewFor(plan);
       return review?.target === current.target && (!plan.changes.length || review.changes === current.changes);
     },
-    hostConfig: deps.readHostConfig?.(),
+    hostConfig,
     liveSwapRefusal: deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)),
   });
   if (result.refusals.length) {
@@ -332,7 +335,21 @@ export async function runExportTemplates(
 }
 
 export async function runUpsertBoard(deps: PanelActionDeps, manifest: SquadManifest): Promise<PanelActionResult> {
-  const boardResult = await deps.upsertBoard(deps.run, buildBoardUpsert(manifest, manifest.id), deps.callGateway);
+  const spec = buildBoardUpsert(manifest, manifest.id);
+  const { adapterId, port } = resolveBoardPort(manifest, {
+    run: deps.run,
+    callGateway: deps.callGateway,
+    hostConfig: deps.readHostConfig?.(),
+    workboard: deps.workboard,
+    boardRegistry: deps.boardAdapters,
+    stateDir: deps.boardStateDir,
+    now: deps.now,
+  });
+  if (adapterId !== "openclaw" || deps.workboard !== undefined) {
+    const upserted = await port.upsertBoard(spec);
+    return upserted.ok ? { ok: true, board: upserted.value } : { ok: false, errors: upserted.errors };
+  }
+  const boardResult = await deps.upsertBoard(deps.run, spec, deps.callGateway);
   if (!boardResult.ok) {
     return { ok: false, errors: boardResult.errors };
   }

@@ -41,6 +41,7 @@ import { hostPort } from "./src/host/host.js";
 import { createBindAllowlistProbe } from "./src/host/host-config-schema.js";
 import { registerOpenShellAsk } from "./src/host/openshell/openshell-ask.js";
 import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshell-enforce.js";
+import { boardPortFor } from "./src/workboard/adapters/index.js";
 import { registerSquadWorkboardTools } from "./src/workboard/tools.js";
 import { registerWorkflowAssignGate } from "./src/workflow/assign-gate.js";
 import { openLedger, resolveLedgerPath } from "./src/ledger/store.js";
@@ -183,7 +184,11 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // The proposal store records the matching audit decision on the same lazy ledger as the panel.
     const ledger = openLedger(resolveLedgerPath({ ledgerPath: pluginConfig.ledgerPath }), { logger: api.logger });
     const workflowProposals = createWorkflowProposalStore(resolveWorkflowProposalsDir(pluginConfig), undefined, ledger);
-    const applyWorkflow = createWorkflowApplier({ registry, workboard: host.workboard, readHostConfig });
+    const applyWorkflow = createWorkflowApplier({
+      registry,
+      workboardFor: (manifest) => boardPortFor(manifest, { run, callGateway, hostConfig: readHostConfig() }),
+      readHostConfig,
+    });
     const workshopMode = resolveWorkshopMode(pluginConfig);
     let panel: ReturnType<typeof registerControlUiPanel>;
     const notifications = registerSquadNotifications(api, {

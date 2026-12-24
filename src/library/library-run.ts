@@ -6,13 +6,15 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { configGet } from "../host/catalog/host-catalog.js";
-import { cliWorkboardPort } from "../host/host-port.js";
+import type { WorkboardPort } from "../host/host-port.js";
 import { hasSharedBind } from "../host/host-sandbox.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
 import { InvalidSeedPathError, seedFile, seedFileExists } from "../squad/lifecycle/squad-apply.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
+import { resolveBoardPort } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec } from "../workboard/card-spec.js";
 import { createSquadCard } from "../workboard/workboard-runner.js";
 import {
@@ -126,8 +128,8 @@ type CardRow = {
   metadata?: { archivedAt?: unknown; automation?: { idempotencyKey?: unknown } };
 };
 
-async function listBoardCards(run: ClawCommandRunner, boardId: string): Promise<CardRow[]> {
-  const listed = await cliWorkboardPort(run).listCards(boardId);
+async function listBoardCards(port: WorkboardPort, boardId: string): Promise<CardRow[]> {
+  const listed = await port.listCards(boardId);
   if (!listed.ok) throw new Error(failureText(listed));
   return listed.value;
 }
@@ -142,12 +144,31 @@ export type LibraryCards = {
   failed: { member: string; error: string }[];
 };
 
-export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunner, hostConfig?: unknown): Promise<LibraryCards> {
+export type PingMembersOptions = {
+  callGateway?: GatewayRpcCaller;
+  workboard?: WorkboardPort;
+  boardStateDir?: string;
+};
+
+export async function pingMembers(
+  manifest: SquadManifest,
+  run: ClawCommandRunner,
+  hostConfig?: unknown,
+  options?: PingMembersOptions,
+): Promise<LibraryCards> {
   const out: LibraryCards = { created: [], reused: [], failed: [] };
   const members = libraryMembers(manifest);
+  const { adapterId, port } = resolveBoardPort(manifest, {
+    run,
+    callGateway: options?.callGateway,
+    hostConfig,
+    workboard: options?.workboard,
+    stateDir: options?.boardStateDir,
+  });
+  const usePort = adapterId !== "openclaw" || options?.workboard !== undefined;
   let existing: CardRow[];
   try {
-    existing = await listBoardCards(run, manifest.id);
+    existing = await listBoardCards(port, manifest.id);
   } catch (error) {
     const message = `could not read the board: ${formatErrorMessage(error)}`;
     out.failed.push(...members.map((member) => ({ member, error: message })));
@@ -188,9 +209,15 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
       out.failed.push({ member, error: failureText(built) });
       continue;
     }
-    const created = await createSquadCard(built.spec, run);
-    if (created.ok) out.created.push({ member, cardId: created.cardId });
-    else out.failed.push({ member, error: failureText(created) });
+    const created = usePort
+      ? await port.createCard(built.spec)
+      : await createSquadCard(built.spec, run, options?.callGateway);
+    if (created.ok) {
+      const cardId = usePort
+        ? (created as { ok: true; value: { cardId: string } }).value.cardId
+        : (created as { ok: true; cardId: string }).cardId;
+      out.created.push({ member, cardId });
+    } else out.failed.push({ member, error: failureText(created) });
   }
   return out;
 }
@@ -211,6 +238,9 @@ export async function runLibrarySetup(input: {
   mode: LibraryMode;
   switchMemory?: boolean;
   noPing?: boolean;
+  callGateway?: GatewayRpcCaller;
+  workboard?: WorkboardPort;
+  boardStateDir?: string;
   /** The panel confirms a previously displayed plan. CLI setup is a single operation. */
   matchesPreview?: (plan: LibraryPlan) => boolean;
   /** The panel's guard discounts the HTTP request that is still carrying this write. */
@@ -263,6 +293,14 @@ export async function runLibrarySetup(input: {
     applied: plan.changes,
     refusals: [],
     file: { path: target, state: seeded.state === "created" ? "written" : "kept" },
-    ...(input.noPing ? {} : { cards: await pingMembers(manifest, run, input.hostConfig) }),
+    ...(input.noPing
+      ? {}
+      : {
+          cards: await pingMembers(manifest, run, input.hostConfig, {
+            callGateway: input.callGateway,
+            workboard: input.workboard,
+            boardStateDir: input.boardStateDir,
+          }),
+        }),
   };
 }
