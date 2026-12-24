@@ -37,7 +37,12 @@ function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
     proposals: workflowProposals,
     store: createWorkshopStore(deps.workshopDir ?? resolveWorkshopDir({ ledgerPath: deps.ledgerPath })),
     readHostConfig: wiring.readHostConfig,
-    apply: deps.applyWorkflow ?? createWorkflowApplier({ registry: deps.registry, write: writeManifest, workboard: host.workboard, readHostConfig: wiring.readHostConfig }),
+    apply: deps.applyWorkflow ?? createWorkflowApplier({
+      registry: deps.registry,
+      write: writeManifest,
+      workboardFor: (manifest) => (deps.host ? host.workboard : boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: wiring.readHostConfig() })),
+      readHostConfig: wiring.readHostConfig,
+    }),
     actor: "tab",
     onMutated: (squadId) => workshopCache.expire(squadId),
   };

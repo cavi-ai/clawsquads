@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
-import { HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
+import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { registerSquadContextHook, squadContextFor, SQUAD_CONTEXT_MAX_CHARS, SQUAD_COORDINATOR_CONTEXT_MAX_CHARS, type SquadContextDeps } from "../../src/squad/squad-context-hook.js";
 
@@ -48,17 +48,22 @@ describe("squad context", () => {
     expect(context(squad.sharedDir + ":/squad:rw")).toContain('Shared folder: "/squad"');
   });
 
-  it("adds a member's squad, role, shared folder and reachable hosts to its system prompt", () => {
+  it("adds a member's squad, role, board guidance and reachable hosts to its system prompt", () => {
     expect(handler()({}, { agentId: "scout" })).toEqual({
       appendSystemContext: [
         "## Squad context",
         'You are `scout`, a specialist ("researcher") of squad `studio-squad`, owner of the research domain.',
         "Before squad work, read `skills/clawsquads-member/SKILL.md` in your workspace: it says how this squad works.",
-        HANDOFF_INSTRUCTION,
+        INTERNAL_BOARD_HANDOFF_INSTRUCTION,
         "OpenShell policy: only api.scout.example.com (curl). Port and protocol restrictions also apply.",
         "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
       ].join("\n"),
     });
+  });
+
+  it("keeps attachment guidance when OpenClaw Workboard is selected explicitly", () => {
+    const squad = { ...manifest(), board: { adapter: "openclaw" } };
+    expect(squadContextFor(deps(squad), "scout")).toContain(HANDOFF_INSTRUCTION);
   });
 
   it("adds nothing for an agent outside every squad or a turn with no agent", () => {
@@ -98,7 +103,7 @@ describe("squad context", () => {
         "## Squad context",
         'You are `atlas`, the coordinator ("planner") of squad `studio-squad`.',
         "Before squad work, read `skills/clawsquads-member/SKILL.md` in your workspace: it says how this squad works.",
-        HANDOFF_INSTRUCTION,
+        INTERNAL_BOARD_HANDOFF_INSTRUCTION,
         "OpenShell policy: no network access configured.",
         "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
         "Use the squad in every session: hand work that matches a line below to its owner, and do the rest yourself.",

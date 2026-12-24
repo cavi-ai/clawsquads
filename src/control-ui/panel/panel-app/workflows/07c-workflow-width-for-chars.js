@@ -195,6 +195,15 @@ function workflowStartResult(workflowId, body) {
       pendingApprovals: body.pendingApprovals || [],
     };
   }
+  if (typeof body.engine === "string" && body.engine !== "workboard" && typeof body.status === "string") {
+    return {
+      workflowId: workflowId,
+      engine: body.engine,
+      status: body.status,
+      message: typeof body.message === "string" ? body.message : "",
+      approvalPrompt: typeof body.requiresApproval?.prompt === "string" ? body.requiresApproval.prompt : "",
+    };
+  }
   return {
     workflowId: workflowId,
     run: body.run || 0,
@@ -238,6 +247,13 @@ function renderWorkflowStartResult(entry) {
         '<button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' + esc(r.workflowId) + '" data-wf-run-id="' + esc(r.runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (entry.busy ? " disabled" : "") + ">Cancel</button></div></div>";
     }
     return dHtml;
+  }
+  if (r.engine) {
+    var engine = (SNAPSHOT.workflowEngines || []).find(function (item) { return item.id === r.engine; });
+    var statuses = { ok: "Completed", needs_approval: "Waiting for approval", needs_input: "Waiting for input", cancelled: "Cancelled", exported: "Exported" };
+    return '<p class="dim" role="status">' + esc((engine?.label || r.engine) + " · " + (statuses[r.status] || r.status)) + '</p>' +
+      (r.message ? '<p>' + esc(r.message) + '</p>' : "") +
+      (r.approvalPrompt ? '<p class="wf-gate-prompt">' + esc(r.approvalPrompt) + '</p>' : "");
   }
   var html = "";
   if (r.created.length) {

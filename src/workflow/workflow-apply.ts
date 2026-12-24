@@ -7,7 +7,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { applyManifestEdit, writeManifestAtomic } from "../manifest/manifest-write.js";
 import type { ManifestChange } from "../manifest/squad-history.js";
 import { manifestReadDigest } from "../manifest/squad-manifest-file-sync.js";
-import type { SquadWorkflow } from "../manifest/squad-manifest.js";
+import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { proposalDigest, validateWorkflowProposal, type WorkflowProposalStore } from "./workflow-proposals.js";
 import { workflowRevision } from "./workflow-run.js";
@@ -60,6 +60,7 @@ export type WorkflowApplierDeps = {
   registry: SquadRegistry;
   readHostConfig?: () => unknown;
   workboard?: ManifestChange["workboard"];
+  workboardFor?: (manifest: SquadManifest) => ManifestChange["workboard"];
   write?: typeof writeManifestAtomic;
 };
 
@@ -108,7 +109,7 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
     if (!edit.ok) return edit;
     try {
       const baseDigest = options?.baseDigest ?? manifestReadDigest(current);
-      await write(entry.path, edit.manifest, { actor: options?.actor ?? current.coordinator.id, summary: options?.summary, workboard: deps.workboard, ...(baseDigest ? { baseDigest } : {}) });
+      await write(entry.path, edit.manifest, { actor: options?.actor ?? current.coordinator.id, summary: options?.summary, workboard: deps.workboardFor?.(current) ?? deps.workboard, ...(baseDigest ? { baseDigest } : {}) });
     } catch (error) {
       return { ok: false, errors: [formatErrorMessage(error)] };
     }
@@ -162,7 +163,7 @@ export async function removeSquadWorkflow(
   try {
     const baseDigest = options?.baseDigest ?? manifestReadDigest(current);
     await (deps.write ?? writeManifestAtomic)(entry.path, edit.manifest, {
-      workboard: deps.workboard,
+      workboard: deps.workboardFor?.(current) ?? deps.workboard,
       actor: options?.actor ?? "operator",
       summary: options?.summary ?? `Removed workflow ${workflowId}`,
       ...(baseDigest ? { baseDigest } : {}),

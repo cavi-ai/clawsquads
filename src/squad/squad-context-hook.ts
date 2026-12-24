@@ -8,7 +8,7 @@ import { hasSharedBind, hostSandboxFacts, openshellPlugin } from "../host/host-s
 import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-policy.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
-import { HANDOFF_INSTRUCTION } from "../workflow/artifacts.js";
+import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
 import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
 import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
 
@@ -107,7 +107,8 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   const portable = sandboxed && facts.backend === "openshell";
   const folder = sandboxed ? (manifest.sandbox.enabled && hasSharedBind(hostConfig, agentId, manifest) ? manifest.sharedMount : undefined) : manifest.sharedDir;
   if (portable || folder) {
-    const folderLine = portable ? "\n" + HANDOFF_INSTRUCTION : `\nShared folder: ${JSON.stringify(folder)}`;
+    const handoffLine = usesInternalHandoff(manifest, hostConfig) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : HANDOFF_INSTRUCTION;
+    const folderLine = portable ? "\n" + handoffLine : `\nShared folder: ${JSON.stringify(folder)}`;
     if (text.length + folderLine.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) text += folderLine;
   }
 

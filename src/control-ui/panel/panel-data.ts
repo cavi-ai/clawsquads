@@ -19,9 +19,11 @@ import type { MemoryScope } from "../../memory/types.js";
 import { resolveMemberScope, resolveSquadMemoryDir } from "../../squad/squad-memory.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, listWorkflows, type SquadFirstClassMember, type SquadManifest, type SquadMemberIdentity, type SquadMemberVoice } from "../../manifest/squad-manifest.js";
-import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
+import { defaultBoardAdapterRegistry, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
+import type { BoardAdapterDescriptor } from "../../workboard/board-adapter.js";
 import { type EffectiveWorkflowExecution } from "../../workboard/dispatch-confinement.js";
-import { resolveWorkflowEngine } from "../../workflow/adapters/index.js";
+import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
+import type { WorkflowEngineDescriptor } from "../../workflow/engine-adapter.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { computeFanoutCostProof, type FanoutCostProof } from "../../profiles/mcp-profiler.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
@@ -146,6 +148,8 @@ export type PanelSnapshot =
       dashboardsEnabled: Array<{ id: string; label: string }>;
       dashboardsSkipped: DashboardSkip[];
       workboard: { boardId: string; path: string; adapter?: string };
+      boardAdapters?: BoardAdapterDescriptor[];
+      workflowEngines?: WorkflowEngineDescriptor[];
       installed: boolean;
       openshellPolicies?: Array<Pick<MemberOpenShellPolicy, "memberId" | "agentId" | "tier" | "networkMode" | "presets" | "landlock" | "yaml"> & { policyPath: string }>;
       workflowPatterns?: RecommendedWorkflow[];
@@ -447,6 +451,8 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
     dashboardsEnabled: selectEnabledDashboards(manifest, dashboards).map((d) => ({ id: d.id, label: d.label })),
     dashboardsSkipped,
     workboard: { boardId: manifest.id, path: `/workboard/${encodeURIComponent(manifest.id)}`, adapter: boardAdapter },
+    boardAdapters: defaultBoardAdapterRegistry.list(),
+    workflowEngines: defaultWorkflowEngineRegistry.list(),
     installed: status.installed,
     openshellPolicies,
     workflowPatterns,

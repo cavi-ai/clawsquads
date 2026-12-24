@@ -47,6 +47,17 @@ function renderWorkflowCard(workflow, index) {
     (lg.busy ? "Running LangGraph…" : "Run via LangGraph") + "</b><span>Dispatches to LangGraph Server, or exports runnable JSON/Python offline.</span></button>" +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="json"><b>Export LangGraph JSON</b></button>' +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="python"><b>Export LangGraph Python (.py)</b></button>' +
+    (function () {
+      var list = (SNAPSHOT && SNAPSHOT.workflowEngines) || [];
+      var extra = "";
+      var builtIn = { direct: 1, lobster: 1, workboard: 1, langgraph: 1 };
+      for (var ei = 0; ei < list.length; ei++) {
+        var eng = list[ei];
+        if (!eng || builtIn[eng.id]) continue;
+        extra += '<button type="button" data-wf-engine-run="' + esc(workflow.id) + '" data-engine="' + esc(eng.id) + '"' + (entry.busy ? " disabled" : "") + "><b>Run via " + esc(eng.label || eng.id) + "</b>" + (eng.description ? "<span>" + esc(eng.description) + "</span>" : "") + "</button>";
+      }
+      return extra;
+    })() +
     '<button type="button" data-wf-engine-compare="' + esc(workflow.id) + '"><b>Compare engines</b></button>' +
     '<button type="button" class="danger" data-wf-delete="' + esc(workflow.id) + '"' + saving + "><b>" + (deleting && state.workflowSaveBusy ? "Deleting…" : "Delete workflow") + "</b></button>" +
     "</div></details>";
@@ -626,6 +637,7 @@ var FIELD_LABELS = {
   squadBudgetTokens: "Squad token budget (empty for none)", squadBudgetPeriod: "Squad budget counts", squadBudgetWarnAt: "Warn at percent used (empty for no warning)",
   name: "Name", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
   memoryAdapter: "Memory adapter", memoryVaultPath: "Obsidian vault path",
+  boardAdapter: "Board adapter", workflowEngine: "Default workflow engine",
   skin: "Look", dashboards: "Dashboards", victory: "Victory",
   assignMember: "Member", task: "Task", priority: "Priority", notes: "Notes",
   emoji: "Emoji", avatar: "Avatar (data URI or URL)", hostAgent: "Existing agent",
