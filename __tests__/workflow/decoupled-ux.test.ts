@@ -382,6 +382,9 @@ describe("adapter-first workflow engine UX", () => {
     await page.reload();
     await button.click();
     await expect.poll(() => loadDirectWorkflowRun(manifest.id, runId), { timeout: 10_000 }).toMatchObject({ status: interrupted ? "cancelled" : "ok" });
+    await page.reload();
+    await page.locator(`[data-workflow-start="${workflow.id}"]`).first().waitFor({ state: "attached" });
+    expect(await button.count()).toBe(0);
   }, 30_000);
 
   it("mirrors direct workflow runs and approval holds into an injected board port", async () => {

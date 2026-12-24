@@ -30,20 +30,22 @@ function renderWorkflowCard(workflow, index) {
       : "");
   var startTitle = execMode && execMode.effectiveEngine === "direct"
     ? "Runs steps directly through OpenClaw agents (no Workboard cards)"
-    : boardAdapter === "internal"
-      ? "Creates cards on ClawSquads' internal board and runs them directly"
-      : "Puts each step on the board as a card for its member";
+    : execMode && execMode.effectiveEngine !== "workboard"
+      ? "Runs the workflow via " + execMode.effectiveEngine
+      : boardAdapter === "internal"
+        ? "Creates cards on ClawSquads' internal board and runs them directly"
+        : "Puts each step on the board as a card for its member";
   var deleting = state.wfDeleteFor === workflow.id;
   var saving = state.workflowSaveBusy ? " disabled" : "";
   var menu =
     '<details class="wf-more" data-keep="' + esc("wf-more:" + workflow.id) + '"><summary class="btn ghost" aria-label="More workflow actions">More</summary><div class="wf-menu">' +
     '<button type="button" data-wf-direct-run="' + esc(workflow.id) + '"' + (entry.busy ? " disabled" : "") + '><b>Run directly (no Workboard)</b><span>Runs steps through OpenClaw agent sessions — works on OpenShell without Workboard.</span></button>' +
-    '<button type="button" data-workflow-lobster-run="' + esc(workflow.id) + '"' + (lob.busy || lobPaused ? " disabled" : "") + "><b>" +
+    '<button type="button" data-workflow-lobster-run="' + esc(workflow.id) + '"' + (entry.busy || lob.busy || lobPaused ? " disabled" : "") + "><b>" +
     (lob.busy ? "Running Lobster…" : "Run via Lobster") + "</b><span>Runs as a Lobster pipeline (bypasses Workboard automatically on OpenShell).</span></button>" +
     (execMode && execMode.effectiveEngine === "direct"
       ? '<button type="button" data-wf-workboard-run="' + esc(workflow.id) + '"' + (entry.busy ? " disabled" : "") + "><b>Run via Workboard</b><span>Creates board cards (restricted cards require Docker or Podman).</span></button>"
       : "") +
-    '<button type="button" data-wf-langgraph-run="' + esc(workflow.id) + '"' + (lg.busy || lgPaused ? " disabled" : "") + "><b>" +
+    '<button type="button" data-wf-langgraph-run="' + esc(workflow.id) + '"' + (entry.busy || lg.busy || lgPaused ? " disabled" : "") + "><b>" +
     (lg.busy ? "Running LangGraph…" : "Run via LangGraph") + "</b><span>Dispatches to LangGraph Server, or exports runnable JSON/Python offline.</span></button>" +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="json"><b>Export LangGraph JSON</b></button>' +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="python"><b>Export LangGraph Python (.py)</b></button>' +
@@ -67,7 +69,7 @@ function renderWorkflowCard(workflow, index) {
     (workflow.goal ? '<p class="dim">' + esc(workflow.goal) + "</p>" : "") + "</div>" +
     '<div class="wf-actions">' +
     '<button type="button" class="btn" data-workflow-start="' + esc(workflow.id) + '" title="' + esc(startTitle) + '"' +
-    (entry.busy ? " disabled" : "") + ">" +
+    (entry.busy || workflowEngineOccupied(workflow.id) ? " disabled" : "") + ">" +
     (entry.busy ? "Starting…" : "Start workflow") + "</button>" +
     '<button type="button" class="btn ghost" data-workflow-grade="' + esc(workflow.id) + '"' + (workflowGradeEntry(workflow.id).busy ? " disabled" : "") + ">" +
     (workflowGradeEntry(workflow.id).busy ? "Grading…" : "Grade now") + "</button>" +
@@ -81,7 +83,7 @@ function renderWorkflowCard(workflow, index) {
     (typeof renderWorkflowLangGraphResult === "function" ? renderWorkflowLangGraphResult(workflow.id) : "") +
     (typeof renderWorkflowEngineCompareResult === "function" ? renderWorkflowEngineCompareResult(workflow.id) : "") +
     renderWorkflowApprovalGates(workflow, entry, stepStatuses) +
-    renderWorkflowStartResult(entry) +
+    renderWorkflowStartResult(entry, true) +
     renderSavedDirectApprovals(workflow.id, entry) +
     renderInterruptedDirectRuns(workflow.id, entry) +
     renderWorkflowGradePanel(workflow.id) +
@@ -312,7 +314,7 @@ function workflowLobsterEntry(workflowId) {
 }
 async function runWorkflowLobster(workflowId) {
   var entry = workflowLobsterEntry(workflowId);
-  if (entry.busy || (entry.result && entry.result.status === "needs_approval")) return;
+  if (state.workflowStart?.[workflowId]?.busy || entry.busy || entry.result?.status === "needs_approval") return;
   entry.busy = true;
   entry.error = "";
   render();
@@ -331,9 +333,10 @@ async function runWorkflowLobster(workflowId) {
 }
 async function resumeWorkflowLobster(workflowId, mode) {
   var entry = workflowLobsterEntry(workflowId);
-  if (entry.busy || !entry.result || !entry.result.requiresApproval) return;
+  if (entry.busy || entry.result?.status !== "needs_approval" || !entry.result.requiresApproval) return;
+  if (mode !== "approve" && mode !== "reject" && mode !== "cancel") return;
   var req = entry.result.requiresApproval;
-  var args = {};
+  var args = { workflowId: workflowId };
   if (req.resumeToken) args.token = req.resumeToken;
   if (req.approvalId) args.approvalId = req.approvalId;
   if (mode === "cancel") args.cancel = true;
@@ -383,7 +386,7 @@ function workflowLangGraphEntry(workflowId) {
 }
 async function runWorkflowLangGraph(workflowId) {
   var entry = workflowLangGraphEntry(workflowId);
-  if (entry.busy || (entry.result && entry.result.status === "needs_approval")) return;
+  if (state.workflowStart?.[workflowId]?.busy || entry.busy || entry.result?.status === "needs_approval") return;
   entry.busy = true;
   entry.error = "";
   render();

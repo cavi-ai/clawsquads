@@ -277,6 +277,8 @@ describe("Setup and runtime lifecycle", () => {
 
   it.each(["docker", "openshell"] as const)("dispatches linked %s steps once and resumes after completion", async (backend) => {
     const { manifestPath, manifest } = await installManifest(backend);
+    // This fixture exercises OpenClaw Workboard's handoff and start commands.
+    manifest.board = { adapter: "openclaw" };
     const { patch } = resolveSquadPolicy(manifest, {});
     const sandbox = patch.agents.entries.builder?.sandbox;
     expect(sandbox).toMatchObject({ mode: "all", scope: "session", backend });

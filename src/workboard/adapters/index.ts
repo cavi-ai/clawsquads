@@ -48,7 +48,7 @@ export function resolveBoardAdapterId(
   const configured = manifest?.board?.adapter?.trim().toLowerCase();
   if (configured) return configured;
   if (hostConfig !== undefined && workboardPluginDisabled(hostConfig)) return "internal";
-  if (manifest && hostConfig !== undefined && usesOpenShell(manifest, hostConfig)) return "internal";
+  if (manifest && usesOpenShell(manifest, hostConfig)) return "internal";
   return DEFAULT_BOARD_ADAPTER_ID;
 }
 
@@ -57,9 +57,20 @@ export function resolveBoardAdapter(
   hostConfig: unknown,
   registry: BoardAdapterRegistry = defaultBoardAdapterRegistry,
   explicit?: string,
-): BoardAdapter {
+): BoardAdapter | undefined {
   const id = resolveBoardAdapterId(manifest, hostConfig, explicit);
-  return registry.get(id) ?? registry.get(DEFAULT_BOARD_ADAPTER_ID) ?? openclawBoardAdapter;
+  return registry.get(id);
+}
+
+export const missingBoardMessage = (id: string) => `Board adapter "${id}" is not registered. Check the squad's board settings.`;
+
+/** An unavailable board must still let callers render the panel and report the error. */
+function unavailableBoard(id: string): WorkboardPort {
+  const refuse = async () => ({ ok: false as const, kind: "refused" as const, errors: [missingBoardMessage(id)] });
+  return {
+    listCards: refuse, showCard: refuse, dispatch: refuse, moveCard: refuse, updateCard: refuse,
+    archiveCard: refuse, createCard: refuse, startCard: refuse, upsertBoard: refuse, listBoards: refuse,
+  };
 }
 
 export type ResolveBoardPortContext = BoardAdapterContext & {
@@ -73,14 +84,9 @@ export function resolveBoardPort(
   manifest: SquadManifest | null | undefined,
   ctx: ResolveBoardPortContext,
 ): { adapterId: string; port: WorkboardPort } {
-  if (ctx.workboard) {
-    return {
-      adapterId: resolveBoardAdapterId(manifest, ctx.hostConfig, ctx.explicitAdapter),
-      port: ctx.workboard,
-    };
-  }
-  const adapter = resolveBoardAdapter(manifest, ctx.hostConfig, ctx.boardRegistry, ctx.explicitAdapter);
-  return { adapterId: adapter.id, port: adapter.createPort(ctx) };
+  const adapterId = resolveBoardAdapterId(manifest, ctx.hostConfig, ctx.explicitAdapter);
+  const adapter = (ctx.boardRegistry ?? defaultBoardAdapterRegistry).get(adapterId);
+  return { adapterId, port: ctx.workboard ?? adapter?.createPort(ctx) ?? unavailableBoard(adapterId) };
 }
 
 /** Convenience wrapper returning just the resolved `WorkboardPort`. */

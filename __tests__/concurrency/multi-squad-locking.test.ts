@@ -397,7 +397,22 @@ describe("SQLite locking, transactional integrity, and multi-squad concurrency",
     expect(events).toContain("write-end:beta:Beta One");
     expect(events).not.toContain("write-start:alpha:Alpha Two");
 
+    // Queue behind the held edit so no engine can finish before the next request arrives.
+    const queue = async (action: string, args: Record<string, unknown>) => {
+      const reply = await invoke(actionHandler, "POST", PANEL_ACTION_PATH, {
+        nonce: await mintNonce("alpha"), squad: "alpha", action, args: { workflowId: "ship", ...args }, async: true,
+      });
+      expect(reply.status).toBe(202);
+      return JSON.parse(reply.body).jobId as string;
+    };
+    const first = await queue("workflow-start", { engine: "langgraph", dryRun: true, inputs: { branch: "one" } });
+    const repeat = await queue("workflow-start", { inputs: { branch: "one" }, dryRun: true, engine: "langgraph" });
+    const second = await queue("workflow-start", { engine: "langgraph", dryRun: true, inputs: { branch: "two" } });
+    const approveA = await queue("workflow-approve", { engine: "lobster", token: "first", approve: true });
+    const approveB = await queue("workflow-approve", { engine: "lobster", token: "second", approve: true });
     releaseAlphaWrite();
+    expect(first).toBe(repeat);
+    expect(new Set([first, second, approveA, approveB]).size).toBe(4);
     const [a1Res, a2Res] = await Promise.all([a1, a2]);
     expect(a1Res.status).toBe(200);
     // The second save was made from a read older than the first one's write: it runs after that write and is refused with the squad as it is.

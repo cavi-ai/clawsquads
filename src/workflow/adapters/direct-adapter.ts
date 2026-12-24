@@ -1,43 +1,14 @@
 // Built-in WorkflowEngineAdapter that executes waves directly via OpenClaw agent sessions
 // with zero Workboard dependency (works natively on OpenShell, Docker, Podman, or host).
-import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { listProjects, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
-import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import { createInternalBoardPort, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
-import { resumeDirectWorkflow, runDirectWorkflow } from "../direct/direct-runner.js";
+import { resumeDirectWorkflow, runDirectWorkflow, validateDirectWorkflow } from "../direct/direct-runner.js";
 import type {
   WorkflowEngineAdapter,
   WorkflowEngineCompatibility,
   WorkflowEngineResumeContext,
   WorkflowEngineRunContext,
   WorkflowEngineRunResult,
-  WorkflowEngineValidation,
 } from "../engine-adapter.js";
-
-function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadWorkflow): WorkflowEngineValidation {
-  const ephemeralIds = new Set(manifest.ephemerals.map((entry) => entry.id));
-  const errors = workboardDependencyErrors(workflow.steps, ephemeralIds);
-  if (workflow.project && !listProjects(manifest).some((entry) => entry.id === workflow.project)) {
-    errors.push(`workflow ${JSON.stringify(workflow.id)} names unknown project ${JSON.stringify(workflow.project)}`);
-  }
-  let waves: string[][];
-  try {
-    waves = computeWaves(workflow.steps);
-  } catch (error) {
-    return { ok: false, errors: [formatErrorMessage(error)] };
-  }
-  if (workflow.steps.length === 0) {
-    errors.push(`workflow ${JSON.stringify(workflow.id)} has no steps`);
-  }
-  if (errors.length) return { ok: false, errors };
-  const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
-  const runnableSteps = waves.flat().filter((id) => !ephemeralIds.has(stepById.get(id)!.runner));
-  const approvalSteps = runnableSteps.filter((id) => Boolean(stepById.get(id)?.approval));
-  const warnings = workflow.steps
-    .filter((step) => ephemeralIds.has(step.runner))
-    .map((step) => `step ${JSON.stringify(step.id)} uses ephemeral profile ${JSON.stringify(step.runner)} and runs manually`);
-  return { ok: true, waves, approvalSteps, runnableSteps, ...(warnings.length ? { warnings } : {}) };
-}
 
 export const directEngineAdapter: WorkflowEngineAdapter = {
   id: "direct",

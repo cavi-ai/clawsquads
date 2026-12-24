@@ -13,7 +13,7 @@ import { isVoiceAction, runVoiceAction } from "../voice/voice-actions.js";
 import { liveSwapRefusal } from "../../host/gateway-active-work.js";
 import { generateSquadOpenShellPolicies } from "../../host/openshell/openshell-policy.js";
 import { ASYNC_PANEL_ACTIONS, MAX_EDIT_BODY_BYTES } from "./constants.js";
-import { fail, handlerError } from "../../values.js";
+import { asRecord, fail, handlerError } from "../../values.js";
 import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
 import { answerSquadlessAction } from "./squadless-actions.js";
 import type { PanelActionBody, PanelActionReply, PanelRouteContext, RouteHandler } from "./types.js";
@@ -96,13 +96,13 @@ function squadActionFor(ctx: PanelRouteContext, parsed: PanelActionBody, entry: 
   const args = parsed.args && typeof parsed.args === "object" ? parsed.args as Record<string, unknown> : {};
   const workflowId = typeof args.workflowId === "string" ? args.workflowId.trim() : "";
   const workflowAction = parsed.action === "workflow-start" || parsed.action === "workflow-approve" || parsed.action === "workflow-grade";
+  // Engines supply their own inputs and approval handles. Join only identical requests,
+  // independent of the order in which clients serialize object fields.
   const workflowRequest = workflowId && workflowAction
-    ? JSON.stringify([
-        entry.id, parsed.action, workflowId,
-        ...(parsed.action === "workflow-start" ? [args.engine, args.forceDirect, args.forceWorkboard] : []),
-        ...(parsed.action === "workflow-approve" ? [args.engine, args.stepId, args.cardId, args.run, args.revision, args.updatedAt, args.runId, args.cancel, args.approve, args.approved] : []),
-        ...(parsed.action === "workflow-grade" ? [args.runNumber !== undefined, args.runNumber, args.auditorModel] : []),
-      ])
+    ? JSON.stringify([entry.id, parsed.action, { ...args, workflowId }], (_key, value: unknown) => {
+        const fields = asRecord(value);
+        return fields ? Object.fromEntries(Object.keys(fields).sort().map(key => [key, fields[key]])) : value;
+      })
     : undefined;
   // Separate tabs can edit different members of the same manifest. Each write runs exclusively
   // per squad (shared with the manifest route), so separate squads never block each other.

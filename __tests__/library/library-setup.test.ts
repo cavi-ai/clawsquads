@@ -31,6 +31,26 @@ function manifest() {
 }
 
 describe("runLibrarySetup", () => {
+  it("refuses a missing board adapter before changing Knowledge or sending cards to another board", async () => {
+    const host = hostFixture();
+    const input = { manifest: { ...manifest(), board: { adapter: "missing" } }, mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig };
+    const result = await runLibrarySetup(input);
+    expect(result.refusals).toMatchObject([{ message: expect.stringContaining("missing") }]);
+    expect(host.config).toEqual({});
+    expect(host.cards).toEqual([]);
+    expect((await runLibrarySetup({ ...input, noPing: true })).refusals).toEqual([]);
+  });
+
+  it("uses the manifest's OpenShell board even without a host config", async () => {
+    const host = hostFixture();
+    const squad = manifest();
+    squad.sandbox = { ...squad.sandbox, enabled: true, backend: "openshell" };
+    const input = { manifest: squad, mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig, boardStateDir: dir };
+    expect((await runLibrarySetup(input)).cards?.created).toHaveLength(2);
+    expect((await runLibrarySetup(input)).cards?.reused).toHaveLength(2);
+    expect(host.cards).toEqual([]);
+  });
+
   it.each(["status", "list", "create"])("finishes setup after a plugin notice before %s output", async stage => {
     const host = hostFixture();
     const run = async (args: string[]) => {

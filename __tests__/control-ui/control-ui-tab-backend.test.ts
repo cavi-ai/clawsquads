@@ -10,6 +10,8 @@ import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { buildPanelSnapshot } from "../../src/control-ui/panel/panel-data.js";
 import { PANEL_ACTION_PATH, PANEL_PATH } from "../../src/control-ui/register.js";
 import { LIBRARY_CARD_TITLE } from "../../src/library/library-run.js";
+import { createBoardAdapterRegistry } from "../../src/workboard/board-adapter.js";
+import { createInternalBoardPort, internalBoardAdapter } from "../../src/workboard/adapters/index.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { deferred } from "../helpers/catalog-fixtures.js";
 import { hostFixture } from "../helpers/host-fixture.js";
@@ -167,6 +169,24 @@ describe("library-setup action", () => {
     expect(result).toMatchObject({ ok: false, reviewRequired: true });
     expect(host.config).toEqual({});
     expect(host.cards).toHaveLength(0);
+  });
+
+  it("delivers the reviewed guide through the same registered board as the panel", async () => {
+    const host = hostFixture();
+    const board = createInternalBoardPort({ stateDir: dir, run: host.run });
+    const deps = actionDeps(host, {
+      boardAdapters: createBoardAdapterRegistry([{ ...internalBoardAdapter, id: "custom", createPort: () => board }]),
+    });
+    deps.getManifest()!.board = { adapter: "custom" };
+    const preview = await runPanelAction(deps, "library-setup", { mode: "team" });
+    if (!preview.ok) throw new Error(preview.errors.join());
+    const setup = await runPanelAction(deps, "library-setup", {
+      mode: "team", confirm: true, review: (preview.plan as { review: unknown }).review,
+    });
+    expect(setup).toMatchObject({ ok: true, cards: { created: 2 } });
+    expect(host.cards).toEqual([]);
+    const cards = await board.listCards("garden");
+    expect(cards.ok && cards.value.map(card => card.agentId)).toEqual(["lead", "builder"]);
   });
 
   it("refuses a confirmation that does not identify the reviewed plan", async () => {

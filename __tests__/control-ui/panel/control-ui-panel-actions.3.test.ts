@@ -523,6 +523,7 @@ describe("runPanelAction: workflow-lobster-run and workflow-lobster-resume", () 
           id: "wf-gate",
           steps: [{ id: "ship", title: "Ship", runner: "lead", approval: { prompt: "Ship now?" } }],
         },
+        { id: "other-gate", steps: [{ id: "ship", title: "Different work", runner: "lead", approval: { prompt: "Proceed?" } }] },
       ],
     });
     if (!wfManifest.ok) throw new Error(wfManifest.errors.join("; "));
@@ -554,6 +555,14 @@ describe("runPanelAction: workflow-lobster-run and workflow-lobster-resume", () 
       requiresApproval: { prompt: "Ship now?", resumeToken: "tok-1", approvalId: "ap-1" },
     });
 
+    for (const action of ["workflow-lobster-resume", "workflow-engine-resume", "workflow-approve"]) {
+      const wrong = await runPanelAction(deps, action, {
+        workflowId: "other-gate", engine: "lobster", token: "tok-1", approve: true,
+      });
+      expect(wrong).toMatchObject({ ok: false, errors: [expect.stringContaining("different workflow")] });
+    }
+    expect(lobsterRuntime.resumeToolRequest).not.toHaveBeenCalled();
+    expect(ledger.listWorkflowApprovals({ squad: "squad-alpha", workflow: "wf-gate", run: 1 })).toEqual([]);
     const resumeRes = await runPanelAction(deps, "workflow-lobster-resume", {
       token: "tok-1",
       approvalId: "ap-1",

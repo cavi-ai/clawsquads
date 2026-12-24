@@ -9,6 +9,9 @@ async function resumeJob() {
   var workshop = action === "workshop-item-apply" || action === "workshop-item-discard";
   var squad = SNAPSHOT.squad?.id;
   var design = action === "workflow-propose" || action === "workflow-refine";
+  var running = action === "workflow-start" || action === "workflow-approve";
+  var starts = running ? (state.workflowStart || (state.workflowStart = Object.create(null))) : null;
+  var recovery = { entry: /** @type {ReturnType<typeof workflowStartEntry> | null} */ (null), id: "", replaced: false };
   var slot = workshop ? "workshop:resume" : action === "workflow-propose" || action === "workflow-refine" ? "workflow-ask" : action === "scan-propose" ? "scan-ask" : action === "scan-ephemerals" ? "discover" : action === "workshop-teach" ? "teach" : "wfstart:resume";
   if (workshop) state.workshopRecovery = { slot: slot, action: action, squad: squad };
   if (action === "workshop-teach") state.teachBusy = true;
@@ -20,14 +23,29 @@ async function resumeJob() {
   else if (action === "scan-ephemerals") state.discoverBusy = true;
   PROG[slot] = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
   render();
-  var job = await waitJob(id, slot, undefined, squad, action, function () {
-    return design && state.workflowAskRequest !== ref;
-  });
+  function stale() {
+    return squad !== SNAPSHOT.squad?.id || (design && state.workflowAskRequest !== ref) ||
+      (running && (starts !== state.workflowStart || recovery.replaced || (recovery.entry && starts[recovery.id] !== recovery.entry)));
+  }
+  // The hash names the job, but only the job's arguments identify its workflow.
+  var job = await waitJob(id, slot, function (current) {
+    var workflowId = current.args?.workflowId;
+    if (!running || !workflowId || recovery.entry) return;
+    var entry = workflowStartEntry(workflowId);
+    if (entry.busy || entry.result) { recovery.replaced = true; return; }
+    recovery.entry = entry;
+    recovery.id = workflowId;
+    entry.jobRef = ref;
+    entry.busy = true;
+    if (current.state === "running") render();
+  }, squad, action, stale);
+  if (recovery.entry) recovery.entry.busy = false;
+  if (running && starts === state.workflowStart) delete PROG[slot];
   if (workshop) {
     delete PROG[slot];
     state.workshopRecovery = null;
   }
-  if (!job || squad !== SNAPSHOT.squad?.id || (design && state.workflowAskRequest !== ref)) return;
+  if (!job || stale()) return;
   finishJobRef(ref, job);
   if (design) {
     state.workflowAskRequest = null;
@@ -66,10 +84,10 @@ async function resumeJob() {
     state.workflowRefineDrafts[args.stepId || "__all__"] = args.instruction || "";
     go(state.view + "/add=workflow");
   }
-  // A completed design job can predate the page load. Its draft is useful,
-  // but its cached snapshot and nonce must not replace this page's versions.
+  // A completed workflow job can predate the page load. Keep the fresh snapshot
+  // and nonce while recovering the draft, run or approval checkpoint.
   if (design && job.state === "failed") state.workflowSessionKey = job.result?.sessionKey || "";
-  var outcome = jobOutcome(job, workshop ? "workshop" : action === "workflow-start" || action === "workflow-approve" ? "work" : "drawer", design);
+  var outcome = jobOutcome(job, workshop ? "workshop" : running ? "work" : "drawer", design || running);
   jobNotice(action, outcome);
   if (workshop) {
     if (outcome.ok) ensureWorkshop(false, true);
@@ -106,11 +124,8 @@ async function resumeJob() {
     }
   } else if (action === "workshop-teach") {
     poll();
-  } else if (action === "workflow-start" || action === "workflow-approve") {
-    var wf = args.workflowId || "";
-    var entry = workflowStartEntry(wf);
-    entry.busy = false;
-    entry.result = workflowStartResult(wf, outcome);
+  } else if (running && recovery.entry) {
+    recovery.entry.result = workflowStartResult(recovery.id, outcome);
     poll();
   }
   render();

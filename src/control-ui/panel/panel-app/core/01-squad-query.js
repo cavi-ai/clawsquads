@@ -175,6 +175,7 @@ function enterSquad() {
   state.artStyleId = "";
   state.artStyleCustom = "";
   state.artStyleStatus = "";
+  state.workflowStart = null;
   state.workflowLobster = null;
   state.workflowLangGraph = null;
   state.workflowEngineCompare = null;

@@ -112,18 +112,6 @@ async function makeFixture(): Promise<{ manifest: SquadManifest; workflow: Squad
   dirs.push(root);
   const stateDir = path.join(root, "lobster-state");
   await fs.mkdir(stateDir, { recursive: true });
-  const parsed = parseSquadManifest({
-    schemaVersion: 1,
-    id: "studio",
-    sharedDir: path.join(root, "shared"),
-    privateRoot: path.join(root, "private"),
-    coordinator: { id: "director" },
-    specialists: [
-      { id: "writer", domain: "copy" },
-      { id: "editor", domain: "video" },
-    ],
-  });
-  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
   const workflow: SquadWorkflow = {
     id: "launch-reel",
     steps: [
@@ -139,7 +127,20 @@ async function makeFixture(): Promise<{ manifest: SquadManifest; workflow: Squad
       },
     ],
   };
-  return { manifest: parsed.manifest, workflow, stateDir };
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "studio",
+    sharedDir: path.join(root, "shared"),
+    privateRoot: path.join(root, "private"),
+    coordinator: { id: "director" },
+    specialists: [
+      { id: "writer", domain: "copy" },
+      { id: "editor", domain: "video" },
+    ],
+    workflows: [workflow],
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return { manifest: parsed.manifest, workflow: parsed.manifest.workflows![0]!, stateDir };
 }
 
 describe("Lobster E2E (real @clawdbot/lobster/core runtime)", () => {

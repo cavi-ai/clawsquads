@@ -120,17 +120,24 @@ function workflowStartEntry(workflowId) {
   }
   return state.workflowStart[workflowId];
 }
+function workflowEngineOccupied(workflowId, engine) {
+  var selected = engine || SNAPSHOT.workflowExecution?.[workflowId]?.effectiveEngine;
+  var entry = selected === "lobster" ? state.workflowLobster?.[workflowId]
+    : selected === "langgraph" ? state.workflowLangGraph?.[workflowId] : null;
+  return !!entry && (entry.busy || entry.result?.status === "needs_approval");
+}
 /** Start workflow: posts workflow-start for one workflow id and renders every part of the answer: created cards (with parents), reused steps
  * (card already existed), and guidance (an ephemeral-runner step this process cannot start), so a run that creates nothing still says why
  * (renderWorkflowStartResult). Busy-guarded like runDispatchAction/runSyncBoardAction; a successful start polls so BOARD shows the new cards. */
 async function runWorkflowStart(workflowId, extraArgs) {
   var entry = workflowStartEntry(workflowId);
-  if (entry.busy) return;
+  if (entry.busy || workflowEngineOccupied(workflowId, extraArgs?.engine)) return;
   entry.busy = true;
   entry.result = null;
   render();
   var payload = Object.assign({ workflowId: workflowId }, extraArgs || {});
   var body = await postJob("workflow-start", payload, "wfstart:" + workflowId, "work");
+  if (state.workflowStart?.[workflowId] !== entry) return;
   entry.busy = false;
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
@@ -140,6 +147,7 @@ async function runWorkflowStart(workflowId, extraArgs) {
 async function resumeDirectWorkflowAction(button) {
   var workflowId = button.getAttribute("data-wf-id");
   var mode = button.getAttribute("data-wf-direct-resume");
+  if (mode !== "approve" && mode !== "cancel") return;
   var target = {
     workflowId: workflowId,
     runId: button.getAttribute("data-wf-run-id"),
@@ -151,6 +159,7 @@ async function resumeDirectWorkflowAction(button) {
   entry.busy = true;
   render();
   var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
+  if (state.workflowStart?.[workflowId] !== entry) return;
   entry.busy = false;
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
@@ -175,6 +184,7 @@ async function approveWorkflowGate(button) {
   entry.result = null;
   render();
   var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
+  if (state.workflowStart?.[workflowId] !== entry) return;
   entry.busy = false;
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
@@ -182,6 +192,17 @@ async function approveWorkflowGate(button) {
   poll();
 }
 function workflowStartResult(workflowId, body) {
+  // Start workflow and the engine menu must share one resumable checkpoint.
+  if (body.engine === "lobster" || body.engine === "langgraph") {
+    var engineEntry = body.engine === "lobster" ? workflowLobsterEntry(workflowId) : workflowLangGraphEntry(workflowId);
+    engineEntry.error = "";
+    engineEntry.result = {
+      status: body.status, requiresApproval: body.requiresApproval,
+      threadId: body.threadId, assistantId: body.assistantId, approvals: body.approvals,
+      spec: body.spec, python: body.python, message: body.message,
+    };
+    return { workflowId: workflowId, engine: body.engine };
+  }
   if (body.engine === "direct") {
     return {
       workflowId: workflowId,
@@ -248,9 +269,12 @@ function renderInterruptedDirectRuns(workflowId, entry) {
       esc(workflowId) + '" data-wf-run-id="' + esc(run.runId) + '"' + (entry.busy ? " disabled" : "") + '>Cancel run</button></div></div>';
   }).join("");
 }
-function renderWorkflowStartResult(entry) {
+function renderWorkflowStartResult(entry, inCard) {
   var r = entry.result;
   if (!r) return "";
+  // The workflow card already renders both adapter panels separately.
+  if (r.engine === "lobster") return inCard ? "" : renderWorkflowLobsterResult(r.workflowId);
+  if (r.engine === "langgraph") return inCard ? "" : renderWorkflowLangGraphResult(r.workflowId);
   if (r.engine === "direct") {
     var dHtml = '<p class="dim" role="status" style="margin:8px 0 2px"><span class="chip lo">' + esc("Direct: " + (r.status === "ok" ? "Completed" : r.status === "needs_approval" ? "Waiting for approval" : r.status)) + "</span>" + (r.runId ? " " + esc(r.runId) : "") + "</p>";
     var stepKeys = Object.keys(r.steps || {});
@@ -264,7 +288,9 @@ function renderWorkflowStartResult(entry) {
       dHtml += "</ul>";
     }
     if (r.status === "needs_approval" && r.pendingApprovals && r.pendingApprovals.length) {
-      var gate = r.pendingApprovals[0];
+      var gate = (state.live?.directApprovals || []).find(function (saved) {
+        return saved.workflowId === r.workflowId && saved.runId === r.runId && saved.stepId === r.pendingApprovals[0].stepId;
+      }) || r.pendingApprovals[0];
       dHtml += renderDirectApproval(r.workflowId, r.runId, gate, entry.busy, false);
     }
     return dHtml;
@@ -328,6 +354,9 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   var pending = ((liveData && liveData.pendingApprovals) || []).filter(function (gate) {
     return gate.workflowId === workflow.id && gate.run === liveRun;
   });
+  var selected = SNAPSHOT.workflowExecution?.[workflow.id]?.effectiveEngine;
+  var boardResult = entry.result && !entry.result.engine;
+  if (selected && selected !== "workboard" && !boardResult && !pending.length) return "";
   var statuses = stepStatuses || {};
   var shownRun = liveRun;
   // A start that opened a newer run has no card on the board yet, so the live cards are an older run's.

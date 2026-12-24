@@ -44,7 +44,7 @@ function load(opts: { fetchJobs?: Array<Job | { status: number } | Error>; post?
     "function setJobRef(ref) { state.jobRef = ref || ''; refs.push(state.jobRef); }\n" +
     "function sleepMs(ms) { delays.push(ms); return Promise.resolve(); }\n" +
     "function squadQuery() { return '&squad=s'; }\n" +
-    "function workflowStartEntry(id) { return state.wfEntry || (state.wfEntry = { busy: true, result: null }); }\n" +
+    extractFunction(PANEL_APP_SOURCE, "workflowStartEntry") + "\n" +
     "function scanCandidates() { return state.cands || []; }\n" +
     "return { progressMarkup, tickProgress, jobPollDelay, waitJob, postJob, resumeJob, fetchDiscoverEphemerals, hashWithWf, PROG, state, SNAPSHOT, delays, toasts, refs, timers };";
   const fakeFetch = async () => {
@@ -271,7 +271,33 @@ describe("postJob and resume", () => {
     });
     api.state.jobRef = "job-w.workflow-start";
     await api.resumeJob();
-    expect(api.state.wfEntry).toMatchObject({ busy: false, result: { workflowId: "media", pendingApprovals, startFailures } });
+    expect(api.state.workflowStart).toMatchObject({ media: { busy: false, result: { workflowId: "media", pendingApprovals, startFailures } } });
+  });
+
+  it.each(["workflow-start", "workflow-approve"])("blocks repeated clicks during a restored %s and keeps the fresh page snapshot", async action => {
+    const args = { workflowId: "media" };
+    const api = load({ fetchJobs: [
+      { state: "running", args },
+      { state: "done", args, result: { engine: "langgraph", status: "needs_approval", threadId: "thread", approvals: [{ stepId: "sign" }], nonce: "old", snapshot: { manifestDigest: "old" } } },
+    ] });
+    api.SNAPSHOT.manifestDigest = "fresh";
+    api.state.jobRef = "job." + action;
+    const pending = api.resumeJob();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.state.workflowStart).toMatchObject({ media: { busy: true } });
+    await pending;
+    expect(api.state.workflowStart).toMatchObject({ media: { busy: false } });
+    expect(api.state.workflowLangGraph).toMatchObject({ media: { result: { threadId: "thread", approvals: [{ stepId: "sign" }] } } });
+    expect(api.SNAPSHOT).toMatchObject({ nonce: "n0", manifestDigest: "fresh" });
+  });
+
+  it("releases a recovered start after an interrupted poll", async () => {
+    const api = load({ fetchJobs: [{ state: "running", args: { workflowId: "media" } }, { status: 401 }] });
+    api.state.jobRef = "job.workflow-start";
+    await api.resumeJob();
+    expect(api.state.workflowStart).toMatchObject({ media: { busy: false, result: null } });
+    expect(api.state.jobRef).toBe("job.workflow-start");
   });
 
   it.each(["workflow-propose", "workflow-refine"])("drops a resumed %s response after switching squads", async action => {

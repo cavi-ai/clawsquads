@@ -7,9 +7,9 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 
 import { coerceSecretRef, resolveSecretRefValues, resolveStateDir, type OpenClawPluginApi } from "../../../api.js";
-import { atomicWrite } from "../../memory/fact-file.js";
+import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import type { LedgerStatus, WorkflowApprovalPort } from "../../ledger/ledger-types.js";
-import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
@@ -19,7 +19,7 @@ import { directArtifactTransferIssue } from "../artifacts.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
 import { latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
-import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRunState, workflowStepGate } from "../workflow-run.js";
+import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRevision, workflowRunState, workflowStepGate } from "../workflow-run.js";
 import { asRecord, fail, type Failure } from "../../values.js";
 
 const DEFAULT_GATEWAY_PORT = 18789;
@@ -213,8 +213,8 @@ function normalizeEnvelope(envelope: LobsterEnvelope, pipelinePath: string): Lob
           type: "approval_request",
           prompt: envelope.requiresApproval.prompt,
           items: Array.isArray(envelope.requiresApproval.items) ? envelope.requiresApproval.items : [],
-          ...(envelope.requiresApproval.resumeToken ? { resumeToken: envelope.requiresApproval.resumeToken } : {}),
-          ...(envelope.requiresApproval.approvalId ? { approvalId: envelope.requiresApproval.approvalId } : {}),
+          ...(envelope.requiresApproval.resumeToken?.trim() ? { resumeToken: envelope.requiresApproval.resumeToken.trim() } : {}),
+          ...(envelope.requiresApproval.approvalId?.trim() ? { approvalId: envelope.requiresApproval.approvalId.trim() } : {}),
         }
       : null,
     ...(envelope.requiresInput !== undefined ? { requiresInput: envelope.requiresInput } : {}),
@@ -301,9 +301,13 @@ function checkpointFile(stateDir: string, id: string): string {
 type Checkpoint = {
   pipelinePath: string;
   gatewayUrl: string;
+  squadId: string;
   workflowId: string;
+  revision: string;
+  projectPath?: string;
   pendingSteps: string[];
   runNumber?: number;
+  binding?: string;
   direct?: boolean;
   directRunKey?: string;
   resumeToken?: string;
@@ -321,11 +325,14 @@ async function recordCheckpoint(
   result: LobsterRunResult,
   details: Omit<Checkpoint, "resumeToken" | "approvalId">,
 ): Promise<void> {
-  if (!result.ok || result.status !== "needs_approval" || !result.requiresApproval) return;
+  if (!result.ok || result.status !== "needs_approval") return;
+  if (!result.requiresApproval?.resumeToken && !result.requiresApproval?.approvalId) {
+    throw new Error("Lobster returned an approval without a resume token or approval ID.");
+  }
   const { resumeToken, approvalId } = result.requiresApproval;
   const checkpoint: Checkpoint = { ...details, resumeToken, approvalId };
   for (const id of new Set([resumeToken, approvalId])) {
-    if (id) await atomicWrite(checkpointFile(stateDir, id), JSON.stringify(checkpoint));
+    if (id) await atomicWrite(checkpointFile(stateDir, id), JSON.stringify(checkpoint), { mode: 0o600, dirMode: 0o700 });
   }
 }
 
@@ -367,6 +374,9 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
   const pipelinePath = path.join(stateDir, "pipelines", `${digest}.lobster`);
 
   try {
+    // Direct pipeline commands contain step IDs, not their instructions, runners or project folder.
+    const revision = workflowRevision(options.workflow);
+    const projectPath = listProjects(options.manifest).find(project => project.id === options.workflow.project)?.path;
     await verifyPipelineRoutes(options, options.workflow);
     const runtime = await loadLobsterRuntime(options.runtime);
     const invoke = await resolveGatewayInvokeConfigAsync(options);
@@ -376,6 +386,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     }
     const directRunKey = directRun ? randomUUID() : undefined;
     let runNumber: number | undefined;
+    let binding: string | undefined;
     if (!direct && validated.approvalSteps.length && options.approvals) {
       if (!options.approvals.ledger || options.approvals.ledger.unavailable) {
         return fail("The Workboard approval ledger is unavailable");
@@ -388,6 +399,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
       const state = workflowRunState(options.manifest, options.workflow, board.cards, await latestDirectRunNumber(options.manifest.id, options.workflow.id));
       if (state.stale) return fail(state.stale);
       runNumber = state.run;
+      binding = approvalKey(approvalBinding(options.workflow, state, validated.approvalSteps[0]!));
     }
     await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
     await atomicWrite(pipelinePath, validated.yaml);
@@ -400,7 +412,8 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     });
     const result = normalizeEnvelope(envelope, pipelinePath);
     await recordCheckpoint(stateDir, result, {
-      pipelinePath, gatewayUrl: invoke.url, workflowId: options.workflow.id, pendingSteps: validated.approvalSteps, runNumber,
+      pipelinePath, gatewayUrl: invoke.url, squadId: options.manifest.id, workflowId: options.workflow.id,
+      revision, projectPath, pendingSteps: validated.approvalSteps, runNumber, binding,
       ...(directRunKey ? { direct: true, directRunKey } : {}),
     });
     return result;
@@ -411,6 +424,8 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
 
 export type ResumeSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
+  /** A token-only resume has no selection. Otherwise the checkpoint must name this workflow. */
+  workflowId?: string;
   token?: string;
   approvalId?: string;
   approve?: boolean;
@@ -429,24 +444,48 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
   }
 
   const stateDir = options.stateDir ?? squadLobsterStateDir(options.manifest.id);
-  let checkpoint: Checkpoint;
+  const file = checkpointFile(stateDir, (approvalId ?? token)!);
   try {
-    checkpoint = JSON.parse(await fs.readFile(checkpointFile(stateDir, (approvalId ?? token)!), "utf8")) as Checkpoint;
+    const raw = await fs.readFile(file, "utf8");
+    const checkpoint = JSON.parse(raw) as Checkpoint;
+    if ((token && token !== checkpoint.resumeToken) || (approvalId && approvalId !== checkpoint.approvalId)) {
+      return fail("Lobster checkpoint identifiers do not match");
+    }
+    if (checkpoint.squadId !== options.manifest.id) return fail("No matching Lobster checkpoint in this squad");
+    if (options.workflowId && checkpoint.workflowId !== options.workflowId) {
+      return fail("This Lobster checkpoint belongs to a different workflow.");
+    }
+    // Both IDs name one decision. A queued request must not consume a replacement checkpoint.
+    const lock = checkpointFile(stateDir, (checkpoint.resumeToken ?? checkpoint.approvalId)!);
+    return await withWriteLock(lock, async () => {
+      if (await fs.readFile(file, "utf8") !== raw) return fail("This Lobster checkpoint has changed.");
+      return resumeCheckpoint(options, stateDir, checkpoint);
+    });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return fail("No matching Lobster checkpoint in this squad");
     return fail(formatErrorMessage(error));
   }
-  if ((token && token !== checkpoint.resumeToken) || (approvalId && approvalId !== checkpoint.approvalId)) {
-    return fail("Lobster checkpoint identifiers do not match");
-  }
+}
 
+async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: string, checkpoint: Checkpoint): Promise<LobsterRunResult> {
   try {
     const workflow = listWorkflows(options.manifest).find((entry) => entry.id === checkpoint.workflowId);
-    if (!options.cancel && options.approve !== false) await verifyPipelineRoutes(options, workflow);
+    if (!options.cancel && options.approve !== false) {
+      if (!workflow || workflowRevision(workflow) !== checkpoint.revision ||
+          listProjects(options.manifest).find(project => project.id === workflow.project)?.path !== checkpoint.projectPath) {
+        return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
+      }
+      await verifyPipelineRoutes(options, workflow);
+    }
     const runtime = await loadLobsterRuntime(options.runtime);
     const invoke = await resolveGatewayInvokeConfigAsync(options);
     if (invoke.url !== checkpoint.gatewayUrl) return fail("Use the gateway that started this Lobster workflow");
+    if (!options.cancel && options.approve !== false && (checkpoint.direct || checkpoint.runNumber !== undefined) &&
+        invoke.url !== resolveGatewayInvokeConfig({ ...options, gatewayUrl: undefined }).url) {
+      return fail("Lobster approval requires the configured OpenClaw Gateway that started this workflow.");
+    }
     let registry: LobsterToolContext["registry"];
+    let nextBinding: string | undefined;
     if (checkpoint.direct && !options.cancel && options.approve !== false) {
       const run = options.approvals?.run;
       if (!workflow || !run || !checkpoint.directRunKey) return fail("Cancel this checkpoint and start a new direct Lobster workflow.");
@@ -472,6 +511,10 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
       if (!board.ok) return fail(...board.errors);
       const state = workflowRunState(options.manifest, workflow, board.cards, await latestDirectRunNumber(options.manifest.id, workflow.id));
       if (state.run !== checkpoint.runNumber) return fail("This workflow run has ended. Cancel its Lobster checkpoint.");
+      const binding = approvalKey(approvalBinding(workflow, state, step.id));
+      if (binding !== checkpoint.binding) return fail("The held card has changed. Cancel the checkpoint and review the current approval.");
+      const nextStep = checkpoint.pendingSteps[1];
+      if (nextStep) nextBinding = approvalKey(approvalBinding(workflow, state, nextStep));
       const filter = { squad: options.manifest.id, workflow: workflow.id, run: state.run };
       const approved = approvedSteps(ledger.listWorkflowApprovals(filter), workflow, state);
       const gate = workflowStepGate({ manifest: options.manifest, workflow, step, state, approved });
@@ -479,7 +522,6 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
       if (gate.state === "waiting") return fail(`${step.title} waits on: ${gate.waitingOn.join(", ")}`);
       if (gate.state === "needs-approval") {
         if (state.cards.has(step.id) && !heldApproval(workflow, state, step)) return fail("The held card no longer matches this workflow approval.");
-        const binding = approvalKey(approvalBinding(workflow, state, step.id));
         ledger.recordWorkflowApproval({ ...filter, binding, step: step.id, decision: "approved", via: "lobster", requested_by: null, at: Date.now() });
       }
     }
@@ -491,10 +533,11 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
       ctx,
     });
     const result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
-    await recordCheckpoint(stateDir, result, { ...checkpoint, pendingSteps: checkpoint.pendingSteps.slice(1) });
+    await recordCheckpoint(stateDir, result, { ...checkpoint, binding: nextBinding, pendingSteps: checkpoint.pendingSteps.slice(1) });
     if (result.ok) {
+      const next = result.status === "needs_approval" ? result.requiresApproval : null;
       for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) {
-        if (id) await fs.rm(checkpointFile(stateDir, id), { force: true });
+        if (id && id !== next?.resumeToken && id !== next?.approvalId) await fs.rm(checkpointFile(stateDir, id), { force: true });
       }
     }
     return result;

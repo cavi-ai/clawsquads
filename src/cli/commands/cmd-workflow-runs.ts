@@ -208,6 +208,7 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
         stepId: opts.step?.trim() || undefined,
         approved,
         args: {
+          ...(wfId ? { workflowId: wfId } : {}),
           runId: opts.runId?.trim() || undefined,
           cancel: opts.cancel === true,
           gatewayUrl: opts.gatewayUrl,
