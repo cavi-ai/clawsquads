@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createOpenShellPolicyEnforcer } from "../../src/host/openshell/openshell-enforce.js";
 import { generateMergedSquadOpenShellPolicy, writeBaselineOpenShellPolicy } from "../../src/host/openshell/openshell-policy.js";
-import { resolveOpenShellRuntime } from "../../src/host/openshell/openshell-runtime.js";
+import { checkOpenShellSandboxPhase, resolveOpenShellRuntime } from "../../src/host/openshell/openshell-runtime.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 
 const SESSION = "agent:scout:card-1";
@@ -201,5 +201,49 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("checkOpenShellSandboxPhase", () => {
+  it.each(["mirror", "remote", undefined] as const)("preserves a failed sandbox in %s mode for operator recovery", async mode => {
+    const calls: string[][] = [];
+    await expect(checkOpenShellSandboxPhase(
+      "oc-unsynced1", SESSION,
+      { plugins: { entries: { openshell: { enabled: true, config: { mode } } } } },
+      undefined,
+      async (_command, args) => {
+        calls.push(args);
+        return { stdout: JSON.stringify({ phase: "Error" }), stderr: "" };
+      },
+    )).rejects.toThrow(/phase "Error".*Back up any unsynced files.*openclaw sandbox recreate --session.*agent:scout:card-1/);
+    expect(calls).toEqual([["sandbox", "get", "oc-unsynced1", "--output", "json"]]);
+  });
+
+  it("leaves Ready and missing sandboxes untouched", async () => {
+    const readyCalls: string[][] = [];
+    expect(
+      await checkOpenShellSandboxPhase("oc-ok1", SESSION, {}, undefined, async (_c, args) => {
+        readyCalls.push(args);
+        return { stdout: JSON.stringify({ phase: "Ready" }), stderr: "" };
+      }),
+    ).toBeUndefined();
+    expect(readyCalls).toEqual([["sandbox", "get", "oc-ok1", "--output", "json"]]);
+
+    const missingCalls: string[][] = [];
+    expect(
+      await checkOpenShellSandboxPhase("oc-new1", SESSION, {}, undefined, async (_c, args) => {
+        missingCalls.push(args);
+        throw Object.assign(new Error("command failed"), { stderr: "sandbox not found" });
+      }),
+    ).toBeUndefined();
+    expect(missingCalls).toEqual([["sandbox", "get", "oc-new1", "--output", "json"]]);
+  });
+
+  it.each(["gateway does not exist", "PermissionDenied"])("reports a failed phase check: %s", async stderr => {
+    await expect(
+      checkOpenShellSandboxPhase("oc-new1", SESSION, {}, undefined, async () => {
+        throw Object.assign(new Error("command failed"), { stderr });
+      }),
+    ).rejects.toThrow(/Could not check OpenShell sandbox.*gateway and workspace/);
   });
 });

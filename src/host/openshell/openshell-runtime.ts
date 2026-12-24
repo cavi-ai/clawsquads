@@ -1,10 +1,52 @@
 import { resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/agent-runtime";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
+import { parseJsonOutput } from "../../cli/cli-output.js";
 import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
 import type { SquadRegistry } from "../../squad/squad-registry.js";
-import { agentEntry, agentSandboxMode, agentSandboxScope, hostSandboxFacts, managedUsesOpenShell, openshellPlugin } from "../host-sandbox.js";
+import { agentEntry, agentSandboxMode, agentSandboxScope, buildOpenShellBaseArgs, hostSandboxFacts, managedUsesOpenShell, openshellPlugin } from "../host-sandbox.js";
+import { defaultExec, type ProbeExec } from "../run-readiness.js";
 import type { OpenShellPolicyEnforcer } from "./openshell-enforce.js";
+
+const SANDBOX_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SANDBOX_MISSING_RE = /\bsandbox not found\b|\bno such sandbox\b/i;
+const SANDBOX_GET_TIMEOUT_MS = 10_000;
+
+function execErrorDetail(error: unknown): string {
+  const e = error as { stderr?: unknown; stdout?: unknown; message?: unknown };
+  return [e?.stderr, e?.stdout, e?.message]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join("\n") || formatErrorMessage(error);
+}
+
+/** Check for an existing failed sandbox before the native runtime attempts to use it. */
+export async function checkOpenShellSandboxPhase(
+  sandboxName: string,
+  sessionKey: string,
+  config: unknown,
+  signal?: AbortSignal,
+  exec: ProbeExec = defaultExec,
+): Promise<void> {
+  if (!SANDBOX_NAME_RE.test(sandboxName)) return;
+  const plugin = openshellPlugin(config);
+  let stdout: string;
+  try {
+    const result = await exec(plugin.command, [...buildOpenShellBaseArgs(plugin), "sandbox", "get", sandboxName, "--output", "json"], {
+      timeout: SANDBOX_GET_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    });
+    stdout = result.stdout;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (SANDBOX_MISSING_RE.test(execErrorDetail(error))) return;
+    throw new Error(`Could not check OpenShell sandbox ${JSON.stringify(sandboxName)}. Verify the configured gateway and workspace, then retry.`, { cause: error });
+  }
+  signal?.throwIfAborted();
+  if (parseJsonOutput<{ phase?: unknown }>(stdout)?.phase === "Error") {
+    // A failed exec can leave changes in the sandbox before mirror sync downloads them.
+    throw new Error(`OpenShell sandbox ${JSON.stringify(sandboxName)} is in phase "Error". Back up any unsynced files before using openclaw sandbox recreate --session for ${JSON.stringify(sessionKey)}.`);
+  }
+}
 
 /** Resolve through OpenClaw so workspace selection, runtime identity, SSH and creation policy stay native. */
 export async function resolveOpenShellRuntime(agentId: string, sessionKey: string, config: unknown, signal?: AbortSignal): Promise<string> {
@@ -18,6 +60,7 @@ export async function resolveOpenShellRuntime(agentId: string, sessionKey: strin
         !sandbox.runtimeId || sandbox.backend.runtimeId !== sandbox.runtimeId) {
       throw new Error("OpenClaw did not resolve an isolated OpenShell runtime for this session.");
     }
+    await checkOpenShellSandboxPhase(sandbox.runtimeId, sessionKey, config, signal);
     // OpenShell creates a sandbox lazily on the first command. Start it under the no-network
     // creation policy before granting this member's endpoints or dispatching any user command.
     signal?.throwIfAborted();
