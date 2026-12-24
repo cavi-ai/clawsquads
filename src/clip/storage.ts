@@ -183,15 +183,12 @@ export async function saveClip(
     const marker = `clips/.ingest/${digest}`;
     let reconcile = existing;
     try {
-      if (existing) {
-        const stat = await shared.stat(marker);
-        if (!stat.isFile || stat.isSymbolicLink || stat.nlink !== 1) return;
-      } else {
-        await shared.write(marker, "pending\n", { mkdir: true, overwrite: false });
-      }
+      await shared.write(marker, "pending\n", { mkdir: true, overwrite: false });
     } catch (error) {
-      if (error instanceof FsSafeError && existing && error.code === "not-found") return;
-      if (!(error instanceof FsSafeError && !existing && error.code === "already-exists")) throw error;
+      if (!(error instanceof FsSafeError && error.code === "already-exists")) throw error;
+      const stat = await shared.stat(marker);
+      if (!stat.isFile || stat.isSymbolicLink || stat.nlink !== 1) return;
+      if ((await shared.readText(marker)).trim() === "done") return;
       reconcile = true;
     }
     pending = { marker, key, reconcile };
@@ -215,8 +212,8 @@ export async function saveClip(
     }
     const result = await assign(manifest, member, `Ingest clip: ${clip.title}`, noteLines.join("\n"), pending.key, pending.reconcile);
     if (!result.ok) return { ...written, card: null, cardReason: failureText(result) };
-    // An unremovable marker is safe: the next attempt checks Workboard for this exact key.
-    await shared.remove(pending.marker).catch(() => undefined);
+    // If recording completion fails, the pending marker still reconciles the exact Workboard key.
+    await shared.write(pending.marker, "done\n").catch(() => undefined);
     return { ...written, card: { id: result.cardId, member } };
   } catch (error) {
     return { ...written, card: null, cardReason: formatErrorMessage(error) };

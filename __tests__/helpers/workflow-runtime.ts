@@ -112,6 +112,7 @@ export function loadWorkflowHelpers(
     "async " + extractFunction(PANEL_APP_SOURCE, "runWorkflowStart") + "\n" +
     extractFunction(PANEL_APP_SOURCE, "renderDirectApproval") + "\n" +
     extractFunction(PANEL_APP_SOURCE, "renderSavedDirectApprovals") + "\n" +
+    extractFunction(PANEL_APP_SOURCE, "renderInterruptedDirectRuns") + "\n" +
     extractFunction(PANEL_APP_SOURCE, "renderWorkflowStartResult") + "\n" +
     extractFunction(PANEL_APP_SOURCE, "workflowLobsterEntry") + "\n" +
     extractFunction(PANEL_APP_SOURCE, "renderWorkflowLobsterResult") + "\n" +

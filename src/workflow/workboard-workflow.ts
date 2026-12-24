@@ -145,6 +145,11 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
     for (const stepId of wave) {
       const step = stepById.get(stepId)!;
       const needs = step.needs ?? [];
+      const card = state.cards.get(stepId);
+      if (card?.archived && !doneCardIds.has(card.id)) {
+        heldSteps.add(stepId);
+        continue;
+      }
       if (needs.some((need) => heldSteps.has(need))) {
         heldSteps.add(stepId);
         if (step.approval && !manualSteps.has(stepId)) awaitingApproval.add(stepId);
@@ -254,8 +259,8 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   };
 }
 
-/** Records the operator's approval of one gated step for the current run, then starts the workflow. */
-export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+/** Approves or cancels the exact gated step the operator reviewed. */
+export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>, approve = true): Promise<PanelActionResult> {
   const workflowId = str(args.workflowId)?.trim();
   const stepId = str(args.stepId)?.trim();
   const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
@@ -272,16 +277,16 @@ export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadM
   if (manifest.ephemerals.some((ephemeral) => ephemeral.id === step.runner)) {
     return { ok: false, errors: [`${step.title} is run by an ephemeral profile; Workboard cannot run it.`] };
   }
-  const failure = await workflowRouteFailure(deps, manifest, workflow);
+  const failure = approve ? await workflowRouteFailure(deps, manifest, workflow) : undefined;
   if (failure) return failure;
-  return withWorkflowRunLock(manifest.id, workflow.id, () => approveVerifiedWorkflow(deps, manifest, workflow, step, args));
+  return withWorkflowRunLock(manifest.id, workflow.id, () => decideWorkflowGate(deps, manifest, workflow, step, args, approve));
 }
 
-async function approveVerifiedWorkflow(
-  deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflow["steps"][number], args: Record<string, unknown>,
+async function decideWorkflowGate(
+  deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflow["steps"][number], args: Record<string, unknown>, approve: boolean,
 ): Promise<PanelActionResult> {
   const ledger = deps.ledger;
-  if (!ledger || ledger.unavailable) {
+  if (approve && (!ledger || ledger.unavailable)) {
     return { ok: false, errors: [`The approval record is unavailable: ${ledger?.unavailable ?? "no ledger"}`] };
   }
   const { port } = resolveBoardPort(manifest, {
@@ -298,10 +303,10 @@ async function approveVerifiedWorkflow(
     return { ok: false, errors: board.errors };
   }
   const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
-  const approved = approvedSteps(ledger.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }), workflow, state);
-  const gate = workflowStepGate({ manifest, workflow, step, state, approved });
-  if (gate.state === "stale") return { ok: false, errors: [gate.error] };
-  if (gate.state === "waiting") {
+  const approved = approvedSteps(ledger?.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }) ?? [], workflow, state);
+  const gate = approve ? workflowStepGate({ manifest, workflow, step, state, approved }) : undefined;
+  if (gate?.state === "stale") return { ok: false, errors: [gate.error] };
+  if (gate?.state === "waiting") {
     return { ok: false, errors: [`${step.title} waits on: ${gate.waitingOn.join(", ")}`] };
   }
   const current = deps.getManifest();
@@ -313,8 +318,15 @@ async function approveVerifiedWorkflow(
       (binding.cardId !== null && !heldApproval(workflow, state, step))) {
     return { ok: false, errors: ["This approval is out of date. Refresh the workflow to see the current step."] };
   }
-  if (gate.state === "needs-approval") {
-    ledger.recordWorkflowApproval({
+  if (!approve) {
+    if (binding.cardId === null || binding.updatedAt === undefined) {
+      return fail("Workboard could not find the held card to cancel.");
+    }
+    const archived = await port.archiveCard({ id: binding.cardId, expectedUpdatedAt: binding.updatedAt });
+    return archived.ok ? { ok: true, stepId: step.id, run: binding.run } : fail(...archived.errors);
+  }
+  if (gate?.state === "needs-approval") {
+    ledger?.recordWorkflowApproval({
       squad: manifest.id,
       workflow: workflow.id,
       run: state.run,

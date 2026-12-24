@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
@@ -21,7 +21,9 @@ import { openShellHandoffIssues } from "../../src/workflow/artifacts.js";
 import { compareWorkflowEngines, defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../src/workflow/adapters/index.js";
 import { createWorkflowEngineRegistry, type WorkflowEngineAdapter } from "../../src/workflow/engine-adapter.js";
 import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-runner.js";
+import { saveRunState } from "../../src/workflow/direct/direct-state.js";
 import { workflowLinkOfCard } from "../../src/workflow/workflow-card-link.js";
+import { workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import { cliHarness } from "../helpers/cli-harness.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
@@ -278,19 +280,69 @@ describe("adapter-first workflow engine UX", () => {
     expect(sessions).toEqual(["clawsquads:ux-squad:wf:review:r1:plan", "clawsquads:ux-squad:wf:review:r1:release"]);
   });
 
-  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("approves the paused Direct run after reloading the Workflows tab in Chrome", async ({ onTestFinished }) => {
+  it("repairs a cancelled Direct mirror when the board comes back online", async () => {
+    const { dir, manifest, workflow } = await makeSquad({ engine: "direct", boardAdapter: "internal" });
+    workflow.id = "cancel-offline";
+    const runId = `${workflow.id}-r1`;
+    const calls: string[][] = [];
+    const run = async (args: string[]) => {
+      calls.push(args);
+      return { code: 1, stdout: "", stderr: "Host query unavailable in this fixture" };
+    };
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    await saveRunState({
+      squadId: manifest.id, workflowId: workflow.id, run: 1, runId, revision: workflowRevision(workflow),
+      status: "running", steps: {}, approvedSteps: [], ownerPid: process.pid, ownerStartedAt: 0, createdAt: 1, updatedAt: 1,
+    });
+    const mirror = await board.createCard({
+      boardId: manifest.id, idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "plan", "direct"),
+      title: "Plan", agentId: "lead", priority: "normal", status: "running",
+    });
+    if (!mirror.ok) throw new Error(mirror.errors.join(", "));
+    const offline = { ...board, listCards: async () => ({ ok: false as const, kind: "unreadable" as const, errors: ["Board unavailable"] }) };
+    const { deps } = harness({ run, workboard: offline }, manifest);
+    expect(await runPanelAction(deps, "workflow-approve", { workflowId: workflow.id, runId, cancel: true })).toMatchObject({ ok: true, status: "cancelled" });
+    expect(await loadDirectWorkflowRun(manifest.id, runId)).toMatchObject({ status: "cancelled" });
+    expect(await board.showCard(mirror.value.cardId)).toMatchObject({ ok: true, value: { status: "running" } });
+
+    const live = await buildLiveData(manifest, {}, { run, workboard: board });
+    expect(live.interruptedDirectRuns).toBeUndefined();
+    expect(await board.showCard(mirror.value.cardId)).toMatchObject({
+      ok: true, value: { status: "blocked", metadata: { automation: { summary: "Cancelled by operator." } } },
+    });
+    expect(calls.some(([command]) => command === "agent")).toBe(false);
+  });
+
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1").each(["approve", "cancel"] as const)("can %s a saved Direct run after reloading the Workflows tab in Chrome", async (action) => {
     const { chromium } = await import("playwright-core");
-    const { dir, manifest, workflow } = await makeSquad({ engine: "direct", boardAdapter: "openclaw" });
-    workflow.id = "reload-approval";
+    const interrupted = action === "cancel";
+    const { dir, manifest, workflow } = await makeSquad({ engine: "direct", boardAdapter: interrupted ? "internal" : "openclaw" });
+    workflow.id = `reload-${action}`;
+    const runId = `${workflow.id}-r1`;
     workflow.steps[0]!.approval = { prompt: "Start the plan?" };
     const manifestPath = path.join(dir, "squad.json");
     const run = async (args: string[]) => args[0] === "agent"
       ? { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "planned" }] } }), stderr: "" }
       : { code: 1, stdout: "", stderr: "Host query unavailable in this fixture" };
-    const { deps } = harness({ run, manifestPath }, manifest);
-    expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id })).toMatchObject({
-      ok: true, runId: "reload-approval-r1", status: "needs_approval",
-    });
+    const board = createInternalBoardPort({ run });
+    let mirrorId: string | undefined;
+    if (interrupted) {
+      await saveRunState({
+        squadId: manifest.id, workflowId: workflow.id, run: 1, runId, revision: workflowRevision(workflow),
+        status: "running", steps: {}, approvedSteps: [], ownerPid: process.pid, ownerStartedAt: 0, createdAt: 1, updatedAt: 1,
+      });
+      const mirror = await board.createCard({
+        boardId: manifest.id, idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "plan", "direct"),
+        title: "Plan", agentId: "lead", priority: "normal", status: "running",
+      });
+      if (!mirror.ok) throw new Error(mirror.errors.join(", "));
+      mirrorId = mirror.value.cardId;
+    } else {
+      const { deps } = harness({ run, manifestPath }, manifest);
+      expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id })).toMatchObject({
+        ok: true, runId, status: "needs_approval",
+      });
+    }
 
     type Route = Parameters<OpenClawPluginApi["registerHttpRoute"]>[0];
     const routes = new Map<string, Route["handler"]>();
@@ -309,20 +361,27 @@ describe("adapter-first workflow engine UX", () => {
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    onTestFinished(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    onTestFinished(async () => {
+      await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
+      await browser?.close();
+    }, 20_000);
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Panel listener is unavailable");
 
-    const browser = await chromium.launch({ headless: true, channel: "chrome" });
-    onTestFinished(() => browser.close());
+    browser = await chromium.launch({ headless: true, channel: "chrome" });
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=${manifest.id}#workflows`);
-    const approve = page.locator('[data-wf-direct-resume="approve"][data-wf-run-id="reload-approval-r1"]');
-    await approve.waitFor();
+    const button = page.locator(`[data-wf-direct-resume="${action}"][data-wf-run-id="${runId}"]`);
+    await button.waitFor();
+    if (mirrorId) {
+      expect(await board.showCard(mirrorId)).toMatchObject({ ok: true, value: { status: "blocked" } });
+      expect(await loadDirectWorkflowRun(manifest.id, runId)).toMatchObject({ status: "interrupted" });
+    }
     await page.reload();
-    await approve.click();
-    await expect.poll(() => loadDirectWorkflowRun(manifest.id, "reload-approval-r1"), { timeout: 10_000 }).toMatchObject({ status: "ok" });
+    await button.click();
+    await expect.poll(() => loadDirectWorkflowRun(manifest.id, runId), { timeout: 10_000 }).toMatchObject({ status: interrupted ? "cancelled" : "ok" });
   }, 30_000);
 
   it("mirrors direct workflow runs and approval holds into an injected board port", async () => {
