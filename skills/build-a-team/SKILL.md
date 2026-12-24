@@ -67,10 +67,11 @@ null model as an open capability check. Input support alone does not establish g
   standing member, state in its own `why` why neither reuse nor a one-run profile meets the need.
 - The operator installs bundled presets. `squad_propose` takes a full squad definition. When a
   preset fits, direct the operator to the New squad view or `clawsquads init --preset`.
-- Default to **runtime-scoped ephemerals** for task-scoped lanes. The lane's tool policy narrows
-  the native child session's existing tools. Skills and persona are included in the spawn task.
+- Default to **runtime-scoped ephemerals** for task-scoped lanes. Managed members with an explicit
+  tool allowlist supply their lanes' tools to verified child sessions. ClawSquads enforces each
+  lane's tool policy there. Skills and persona are included in the spawn task.
   Set `isolation: "backing"` (or `memory: "private"` / `openshellPolicy`) ONLY when a lane needs a
-  separate tool grant, persistent workspace, private cross-session memory, or its own OpenShell policy. For
+  separate persistent workspace, private cross-session memory, or its own OpenShell policy. For
   backing lanes, explain in `backingWhy` why reuse and a runtime-enforced lane do not suffice, and
   obtain explicit operator approval for the exact backing IDs before creation.
   Give every lane an explicit `provider/model` key and explain `modelWhy`. Domain directors (any
@@ -130,8 +131,8 @@ engine MCP), do **not** attach every tool to one agent. Call `squad_profile_mcp`
 list to automatically partition the tools by server/domain into focused `ephemerals` profiles
 (`<=20` tools each using exact names in `tools.allow`, compacted to `maxProfiles: 32` to match
 `squad_propose`'s ephemeral cap) with a `purpose`, `model`, `modelWhy`, and `why` for each split.
-Use the generated profiles as runtime scopes when the native child already has the required tools.
-Set `isolation: "backing"` and supply `backingWhy` when a lane needs an independent tool grant or workspace.
+Use the generated profiles as runtime scopes for managed members with explicit tool allowlists.
+Set `isolation: "backing"` and supply `backingWhy` when a lane needs a persistent workspace.
 
 ## 4. Pick the sandbox backend and propose an initial workflow
 
