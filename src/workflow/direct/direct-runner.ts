@@ -30,7 +30,6 @@ import {
   runStatePath,
   saveRunState,
   type DirectPendingApproval,
-  type DirectRunIdentity,
   type DirectStepState,
   type DirectWorkflowRunState,
 } from "./direct-state.js";
@@ -182,17 +181,27 @@ async function cancelDirectMirror(board: WorkboardPort | undefined, cardId: stri
   }
 }
 
-export async function blockInterruptedDirectMirrors(
-  board: WorkboardPort, squadId: string, cards: WorkboardCardRecord[], interrupted: DirectRunIdentity[],
+export async function reconcileDirectMirrors(
+  board: WorkboardPort, squadId: string, cards: WorkboardCardRecord[], interruptedRun?: DirectWorkflowRunState,
 ): Promise<WorkboardCardRecord[]> {
-  if (!interrupted.length) return cards;
-  const runIds = new Set(interrupted.map(({ runId }) => runId));
+  // A cancelled checkpoint can already be in history when its board becomes available again.
+  const checkpoints = new Map<string, ReturnType<typeof loadDirectWorkflowRun>>();
   return Promise.all(cards.map(async (card) => {
     if (card.status !== "running" || typeof card.id !== "string" || typeof card.updatedAt !== "number" ||
         (card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) return card;
     const link = workflowLinkOfCard(card);
-    if (!link || link.squadId !== squadId || !isDirectWorkflowCard(card, link) || !runIds.has(`${link.workflowId}-r${link.run}`)) return card;
-    const patch = { status: "blocked", metadata: { automation: { summary: DIRECT_INTERRUPTED_MESSAGE } } };
+    if (!link || link.squadId !== squadId || !isDirectWorkflowCard(card, link)) return card;
+    const runId = `${link.workflowId}-r${link.run}`;
+    if (interruptedRun && interruptedRun.runId !== runId) return card;
+    let checkpoint = checkpoints.get(runId);
+    if (!checkpoint) {
+      checkpoint = interruptedRun ? Promise.resolve(interruptedRun) : loadDirectWorkflowRun(squadId, runId).catch(() => undefined);
+      checkpoints.set(runId, checkpoint);
+    }
+    const state = await checkpoint;
+    if (state?.squadId !== squadId || state.runId !== runId || (state.status !== "interrupted" && state.status !== "cancelled")) return card;
+    const summary = state.status === "cancelled" ? "Cancelled by operator." : DIRECT_INTERRUPTED_MESSAGE;
+    const patch = { status: "blocked", metadata: { automation: { summary } } };
     const updated = await board.updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch }).catch(() => undefined);
     if (!updated?.ok) return card;
     const metadata = card.metadata as { automation?: Record<string, unknown> } | undefined;
@@ -545,7 +554,7 @@ async function claimDirectWorkflow(
     const mirrorId = pending && boardCardIds.get(pending.stepId);
     if (interrupted && board) {
       const listed = await board.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
-      if (listed?.ok) await blockInterruptedDirectMirrors(board, state.squadId, listed.value, [state]);
+      if (listed?.ok) await reconcileDirectMirrors(board, state.squadId, listed.value, state);
     }
     state.status = "cancelled";
     delete state.pendingApproval;

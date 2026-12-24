@@ -17,7 +17,7 @@ import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/eph
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
-import { blockInterruptedDirectMirrors } from "../../workflow/direct/direct-runner.js";
+import { reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
 import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
 import { createSwrCache } from "./stores/swr-cache.js";
@@ -189,7 +189,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const listed = await port.listCards(manifest.id, { share: true });
     if (!listed.ok) throw new Error(failureText(listed));
     const direct = await directRuns;
-    const boardCards = direct.ok ? await blockInterruptedDirectMirrors(port, manifest.id, listed.value, direct.data.interrupted) : listed.value;
+    const boardCards = direct.ok ? await reconcileDirectMirrors(port, manifest.id, listed.value) : listed.value;
     const parsed = { cards: boardCards as Card[] };
     const byMember: CardsByMember["byMember"] = {};
     for (const id of members) byMember[id] = { counts: {}, stranded: 0 };

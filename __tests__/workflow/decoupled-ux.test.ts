@@ -280,6 +280,39 @@ describe("adapter-first workflow engine UX", () => {
     expect(sessions).toEqual(["clawsquads:ux-squad:wf:review:r1:plan", "clawsquads:ux-squad:wf:review:r1:release"]);
   });
 
+  it("repairs a cancelled Direct mirror when the board comes back online", async () => {
+    const { dir, manifest, workflow } = await makeSquad({ engine: "direct", boardAdapter: "internal" });
+    workflow.id = "cancel-offline";
+    const runId = `${workflow.id}-r1`;
+    const calls: string[][] = [];
+    const run = async (args: string[]) => {
+      calls.push(args);
+      return { code: 1, stdout: "", stderr: "Host query unavailable in this fixture" };
+    };
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    await saveRunState({
+      squadId: manifest.id, workflowId: workflow.id, run: 1, runId, revision: workflowRevision(workflow),
+      status: "running", steps: {}, approvedSteps: [], ownerPid: process.pid, ownerStartedAt: 0, createdAt: 1, updatedAt: 1,
+    });
+    const mirror = await board.createCard({
+      boardId: manifest.id, idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "plan", "direct"),
+      title: "Plan", agentId: "lead", priority: "normal", status: "running",
+    });
+    if (!mirror.ok) throw new Error(mirror.errors.join(", "));
+    const offline = { ...board, listCards: async () => ({ ok: false as const, kind: "unreadable" as const, errors: ["Board unavailable"] }) };
+    const { deps } = harness({ run, workboard: offline }, manifest);
+    expect(await runPanelAction(deps, "workflow-approve", { workflowId: workflow.id, runId, cancel: true })).toMatchObject({ ok: true, status: "cancelled" });
+    expect(await loadDirectWorkflowRun(manifest.id, runId)).toMatchObject({ status: "cancelled" });
+    expect(await board.showCard(mirror.value.cardId)).toMatchObject({ ok: true, value: { status: "running" } });
+
+    const live = await buildLiveData(manifest, {}, { run, workboard: board });
+    expect(live.interruptedDirectRuns).toBeUndefined();
+    expect(await board.showCard(mirror.value.cardId)).toMatchObject({
+      ok: true, value: { status: "blocked", metadata: { automation: { summary: "Cancelled by operator." } } },
+    });
+    expect(calls.some(([command]) => command === "agent")).toBe(false);
+  });
+
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1").each(["approve", "cancel"] as const)("can %s a saved Direct run after reloading the Workflows tab in Chrome", async (action) => {
     const { chromium } = await import("playwright-core");
     const interrupted = action === "cancel";
