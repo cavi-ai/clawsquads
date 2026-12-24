@@ -30,6 +30,7 @@ import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
 import { directArtifactTransferIssue } from "../workflow/artifacts.js";
+import { latestDirectRunNumber } from "../workflow/direct/direct-runner.js";
 import {
   workflowCardLabels,
   approvedSteps,
@@ -42,6 +43,7 @@ import {
   workflowHoldStatus,
   workflowRunState,
   workflowStepGate,
+  withWorkflowRunLock,
 } from "../workflow/workflow-run.js";
 import { buildBoardUpsert } from "./board-spec.js";
 import { buildSquadCardSpec, isInsideDir } from "./card-spec.js";
@@ -150,7 +152,7 @@ export function registerSquadWorkboardTools(
     if (!board.ok) {
       throw new SquadToolError(`Could not read the ${manifest.id} board: ${failureText(board)}`);
     }
-    const state = workflowRunState(manifest, workflow, board.cards);
+    const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
     const existing = state.cards.get(step.id);
     const ledger = deps.ledger && !deps.ledger.unavailable ? deps.ledger : undefined;
     const approved = approvedSteps(ledger?.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }) ?? [], workflow, state);
@@ -266,86 +268,90 @@ export function registerSquadWorkboardTools(
             throw new SquadToolError(formatErrorMessage(error));
           }
         }
-        const { adapterId, port } = portFor(manifest);
-        const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-        const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board, port, usePort);
-        const callerNotes = workflowStep?.renderings.includes(input.notes) ? undefined : input.notes;
-        const built = buildSquadCardSpec({
-          manifest,
-          member: input.member ?? "",
-          task: input.task ?? "",
-          notes: workflowStep?.notes && !callerNotes?.includes(workflowStep.notes)
-            ? [callerNotes, workflowStep.notes].filter(Boolean).join("\n")
-            : callerNotes,
-          priority: input.priority,
-          board: input.board,
-          labels: workflowStep ? [...workflowStep.labels, ...(input.labels ?? [])] : input.labels,
-          parents: workflowStep?.parents ?? input.parents,
-          idempotencyKey: workflowStep?.idempotencyKey,
-          workspace: input.workspace,
-        });
-        if (!built.ok) {
-          throw new SquadToolError(failureText(built));
-        }
-        if (built.spec.workspace && (await workspaceLeavesProjects(manifest, built.spec.workspace.path))) {
-          throw new SquadToolError(`workspace path ${built.spec.workspace.path} resolves outside squad ${manifest.id}'s projects.`);
-        }
-        if (workflowStep?.holdStatus) built.spec.status = workflowStep.holdStatus;
-        const existing = workflowStep?.existing;
-        // A fast worker can finish before create returns. Replays retain the original route.
-        const assignedAt = existing ? undefined : Date.now();
-        if (assignedAt !== undefined) {
-          const refusal = squadBudgetRefusal(manifest, deps.ledger, assignedAt, built.spec.agentId);
-          if (refusal) throw new SquadToolError(refusal);
-        }
-        if (existing?.awaitingApproval && !workflowStep?.holdStatus) {
-          const released = await releaseWorkflowStepCard(run, existing, deps.callGateway, port);
-          if (!released.ok) throw new SquadToolError(`Could not release the approved card ${existing.id}: ${failureText(released)}`);
-        } else if (existing?.awaitingApproval && (isQueuedStatus(existing.status) || existing.status === "triage")) {
-          const held = await holdWorkflowStepCard(run, existing, deps.callGateway, port);
-          if (!held.ok) throw new SquadToolError(`Could not restore the approval hold on ${existing.id}: ${failureText(held)}`);
-        }
-        const createCard = usePort
-          ? async (spec: typeof built.spec): Promise<CreateSquadCardResult> => {
-              const res = await port.createCard(spec);
-              return res.ok
-                ? { ok: true, cardId: res.value.cardId }
-                : { ...fail(...res.errors), ...(res.kind === "unreadable" ? { uncertain: true as const } : {}) };
-            }
-          : createSquadCard;
-        // A replay already has a canonical card. Recreating it can also provision a second worktree.
-        const created = existing ? { ok: true as const, cardId: existing.id }
-          : await createCardInWorktree({ run, callGateway: deps.callGateway, board: port, create: createCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger }, manifest, built.spec);
-        if (!created.ok) {
-          throw new SquadToolError(`Could not create the Workboard card: ${failureText(created)}`);
-        }
-        if (built.spec.boardId === manifest.id) {
-          await deps.onAssignment?.({ agentId: ctx.agentId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId }, manifest.id, created.cardId, assignedAt);
-        }
-        // A new card implicitly creates its board. Naming that board is best-effort.
-        const boardSpec = buildBoardUpsert(manifest, built.spec.boardId);
-        const boardResult = existing
-          ? undefined
-          : usePort
-            ? await port.upsertBoard(boardSpec)
-            : await upsertBoard(run, boardSpec, deps.callGateway);
-        const board = !boardResult ? { upserted: false } : boardResult.ok ? { upserted: true } : { upserted: false, reason: failureText(boardResult) };
-        const card = { cardId: created.cardId, ...built.spec };
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                `${existing ? "Reused" : "Created"} Workboard card ${created.cardId} for ${built.spec.agentId} on board ` +
-                `${built.spec.boardId}: ${built.spec.title}. ${
-                  workflowStep?.holdStatus
-                    ? "It is held for the operator's approval and starts once they approve it"
-                    : "It starts on a later board pass, after your turn ends"
-                }; read it in a later turn with squad_card_status.`,
-            },
-          ],
-          details: { card, board },
+        const assign = async () => {
+          const { adapterId, port } = portFor(manifest);
+          const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
+          const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board, port, usePort);
+          const callerNotes = workflowStep?.renderings.includes(input.notes) ? undefined : input.notes;
+          const built = buildSquadCardSpec({
+            manifest,
+            member: input.member ?? "",
+            task: input.task ?? "",
+            notes: workflowStep?.notes && !callerNotes?.includes(workflowStep.notes)
+              ? [callerNotes, workflowStep.notes].filter(Boolean).join("\n")
+              : callerNotes,
+            priority: input.priority,
+            board: input.board,
+            labels: workflowStep ? [...workflowStep.labels, ...(input.labels ?? [])] : input.labels,
+            parents: workflowStep?.parents ?? input.parents,
+            idempotencyKey: workflowStep?.idempotencyKey,
+            workspace: input.workspace,
+          });
+          if (!built.ok) {
+            throw new SquadToolError(failureText(built));
+          }
+          if (built.spec.workspace && (await workspaceLeavesProjects(manifest, built.spec.workspace.path))) {
+            throw new SquadToolError(`workspace path ${built.spec.workspace.path} resolves outside squad ${manifest.id}'s projects.`);
+          }
+          if (workflowStep?.holdStatus) built.spec.status = workflowStep.holdStatus;
+          const existing = workflowStep?.existing;
+          // A fast worker can finish before create returns. Replays retain the original route.
+          const assignedAt = existing ? undefined : Date.now();
+          if (assignedAt !== undefined) {
+            const refusal = squadBudgetRefusal(manifest, deps.ledger, assignedAt, built.spec.agentId);
+            if (refusal) throw new SquadToolError(refusal);
+          }
+          if (existing?.awaitingApproval && !workflowStep?.holdStatus) {
+            const released = await releaseWorkflowStepCard(run, existing, deps.callGateway, port);
+            if (!released.ok) throw new SquadToolError(`Could not release the approved card ${existing.id}: ${failureText(released)}`);
+          } else if (existing?.awaitingApproval && (isQueuedStatus(existing.status) || existing.status === "triage")) {
+            const held = await holdWorkflowStepCard(run, existing, deps.callGateway, port);
+            if (!held.ok) throw new SquadToolError(`Could not restore the approval hold on ${existing.id}: ${failureText(held)}`);
+          }
+          const createCard = usePort
+            ? async (spec: typeof built.spec): Promise<CreateSquadCardResult> => {
+                const res = await port.createCard(spec);
+                return res.ok
+                  ? { ok: true, cardId: res.value.cardId }
+                  : { ...fail(...res.errors), ...(res.kind === "unreadable" ? { uncertain: true as const } : {}) };
+              }
+            : createSquadCard;
+          // A replay already has a canonical card. Recreating it can also provision a second worktree.
+          const created = existing ? { ok: true as const, cardId: existing.id }
+            : await createCardInWorktree({ run, callGateway: deps.callGateway, board: port, create: createCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger }, manifest, built.spec);
+          if (!created.ok) {
+            throw new SquadToolError(`Could not create the Workboard card: ${failureText(created)}`);
+          }
+          if (built.spec.boardId === manifest.id) {
+            await deps.onAssignment?.({ agentId: ctx.agentId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId }, manifest.id, created.cardId, assignedAt);
+          }
+          // A new card implicitly creates its board. Naming that board is best-effort.
+          const boardSpec = buildBoardUpsert(manifest, built.spec.boardId);
+          const boardResult = existing
+            ? undefined
+            : usePort
+              ? await port.upsertBoard(boardSpec)
+              : await upsertBoard(run, boardSpec, deps.callGateway);
+          const board = !boardResult ? { upserted: false } : boardResult.ok ? { upserted: true } : { upserted: false, reason: failureText(boardResult) };
+          const card = { cardId: created.cardId, ...built.spec };
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  `${existing ? "Reused" : "Created"} Workboard card ${created.cardId} for ${built.spec.agentId} on board ` +
+                  `${built.spec.boardId}: ${built.spec.title}. ${
+                    workflowStep?.holdStatus
+                      ? "It is held for the operator's approval and starts once they approve it"
+                      : "It starts on a later board pass, after your turn ends"
+                  }; read it in a later turn with squad_card_status.`,
+              },
+            ],
+            details: { card, board },
+          };
         };
+        const workflow = listWorkflows(manifest).find(({ id }) => id === input.workflow);
+        return workflow ? withWorkflowRunLock(manifest.id, workflow.id, assign) : assign();
       },
     }),
     { name: "squad_assign" },

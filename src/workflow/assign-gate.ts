@@ -8,6 +8,7 @@ import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import { latestDirectRunNumber } from "./direct/direct-runner.js";
 import { approvalBinding, approvalKey, approvalTitle, approvedSteps, heldApproval, readBoardCards, workflowRevision, workflowRunState, workflowStepGate, type PendingWorkflowApproval } from "./workflow-run.js";
 
 /** Kept under the host's 15 second limit on an awaited before_tool_call hook. */
@@ -60,7 +61,7 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       const cards = await readBoard(manifest.id);
       // Without the board there is no prompt to offer; squad_assign still creates the card blocked until approved.
       if (!cards) return undefined;
-      const state = workflowRunState(manifest, workflow, cards);
+      const state = workflowRunState(manifest, workflow, cards, await latestDirectRunNumber(manifest.id, workflow.id));
       const filter = { squad: manifest.id, workflow: workflow.id, run: state.run };
       const rows = deps.ledger.listWorkflowApprovals(filter);
       const approved = approvedSteps(rows, workflow, state);

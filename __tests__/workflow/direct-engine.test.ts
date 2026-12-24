@@ -13,6 +13,7 @@ import {
 import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
 
 const dirs: string[] = [];
 
@@ -134,6 +135,20 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
       run,
     });
     expect(cancelled).toMatchObject({ ok: true, status: "cancelled", runId: "release-r2" });
+  });
+
+  it("runs without mirrors when a board was unavailable during allocation", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-board-offline-"));
+    dirs.push(stateDir);
+    const manifest = squad();
+    const workflow: SquadWorkflow = { id: "offline", steps: [{ id: "plan", title: "Plan", runner: "lead", approval: { prompt: "Start?" } }] };
+    const run = async () => agentOk("done");
+    const board = createInternalBoardPort({ stateDir: path.join(stateDir, "board"), run });
+    const options = { manifest, workflow, stateDir, run, board };
+    const start = await runDirectWorkflow({ ...options, board: { ...board, listCards: async () => ({ ok: false, kind: "unreadable", errors: ["Board unavailable"] }) } });
+    expect(start).toMatchObject({ ok: true, status: "needs_approval", runId: "offline-r1" });
+    expect(await resumeDirectWorkflow({ ...options, runId: "offline-r1", approved: true })).toMatchObject({ ok: true, status: "ok" });
+    expect(await board.listCards(manifest.id)).toMatchObject({ ok: true, value: [] });
   });
 
   it("reports step failures without marking downstream waves complete", async () => {

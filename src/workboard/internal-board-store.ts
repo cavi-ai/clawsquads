@@ -16,7 +16,9 @@ import type {
 } from "../host/host-port.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
+import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
 import { asRecord, fail } from "../values.js";
+import { isDirectWorkflowCard } from "../workflow/workflow-card-link.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";
@@ -25,6 +27,8 @@ const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
 const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const BOARDS_INDEX_FILE = "_boards.json";
 const DEFAULT_CARD_TIMEOUT_SECONDS = 600;
+const LEGACY_RUN_RECOVERY_MS = cliCommandTimeoutMs(["agent", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS)]);
+const PROCESS_STARTED_AT = performance.timeOrigin;
 const APPROVAL_HOLD_LABEL = "clawsquads:awaiting-approval";
 const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
@@ -142,6 +146,36 @@ function appendEvent(card: WorkboardCardRecord, event: Record<string, unknown>):
   return [...existing, event];
 }
 
+function interruptedInternalRun(card: WorkboardCardRecord, now: number): boolean {
+  if (card.status !== "running" || asRecord(card.metadata)?.archivedAt !== undefined) return false;
+  const execution = asRecord(card.execution);
+  if (!execution || typeof execution.runId !== "string" || !/^run_[a-f0-9]{12}$/.test(execution.runId)) return false;
+  if (isDirectWorkflowCard(card)) return false;
+  const pid = execution.ownerPid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+    return typeof execution.startedAt === "number" && now - execution.startedAt > LEGACY_RUN_RECOVERY_MS;
+  }
+  if (pid === process.pid && typeof execution.ownerStartedAt === "number") {
+    return execution.ownerStartedAt !== PROCESS_STARTED_AT;
+  }
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+function blockInterruptedRun(card: WorkboardCardRecord, at: number): WorkboardCardRecord {
+  const error = "The card was interrupted before its result was recorded. Review its session before retrying.";
+  return {
+    ...card, status: "blocked", updatedAt: nextRevision(card.updatedAt, at),
+    execution: { ...asRecord(card.execution), finishedAt: at, error },
+    metadata: mergeMetadata(card.metadata, { automation: { summary: error } }),
+    events: appendEvent(card, { kind: "moved", fromStatus: "running", toStatus: "blocked", at }),
+  };
+}
+
 /** Awaits all currently running (and auto-chained) internal board card executions. */
 export async function drainInternalBoardRuns(boardId?: string): Promise<void> {
   while (true) {
@@ -247,6 +281,7 @@ async function startInternalCard(
     if (idx === -1) return { result: refused(`Card ${cardId} was not found on the internal board.`) };
     const card = cards[idx]!;
     if (asRecord(card.metadata)?.archivedAt !== undefined) return { result: refused(`Card ${cardId} is archived.`) };
+    if (isDirectWorkflowCard(card)) return { result: refused(`Card ${cardId} is managed by its Direct workflow run.`) };
     if (isApprovalHeld(card)) return { result: refused(`Card ${cardId} is held for approval.`) };
     if (!QUEUED_STATUSES.has(String(card.status))) return { result: refused(`Card ${cardId} is ${String(card.status)} and cannot be started.`) };
     const byId = new Map(cards.map((entry) => [String(entry.id), entry]));
@@ -261,7 +296,7 @@ async function startInternalCard(
     const meta = asRecord(card.metadata) ?? {};
     const updated: WorkboardCardRecord = {
       ...card, status: "running", startedAt: at, updatedAt: nextRevision(card.updatedAt, at),
-      sessionKey, execution: { sessionKey, runId, startedAt: at },
+      sessionKey, execution: { sessionKey, runId, startedAt: at, ownerPid: process.pid, ownerStartedAt: PROCESS_STARTED_AT },
       metadata: { ...meta, attempts: Array.isArray(meta.attempts) ? [...meta.attempts, { startedAt: at, runId }] : [{ startedAt: at, runId }] },
       events: appendEvent(card, { kind: "moved", fromStatus: typeof card.status === "string" ? card.status : "todo", toStatus: "running", at }),
     };
@@ -331,6 +366,17 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     return undefined;
   };
 
+  async function readRecoverableCards(boardId: string): Promise<HostReply<WorkboardCardRecord[]>> {
+    const scanned = await readBoardCardsFile(boardsDir, boardId);
+    const cutoff = now();
+    if (!scanned.some((card) => interruptedInternalRun(card, cutoff))) return { ok: true, value: scanned };
+    return withBoard(boardId, async (cards) => {
+      const at = now();
+      const recovered = cards.map((card) => interruptedInternalRun(card, at) ? blockInterruptedRun(card, at) : card);
+      return { result: { ok: true, value: recovered }, save: recovered };
+    });
+  }
+
   const port: WorkboardPort = {
     async listBoards() {
       try {
@@ -367,7 +413,9 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     async listCards(boardId, options) {
       if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
       try {
-        const cards = await readBoardCardsFile(boardsDir, boardId);
+        const recovered = await readRecoverableCards(boardId);
+        if (!recovered.ok) return recovered;
+        const cards = recovered.value;
         return {
           ok: true,
           value: options?.includeArchived === false
@@ -382,7 +430,12 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     async showCard(cardId) {
       try {
         const found = await locateCard(cardId);
-        return found ? { ok: true, value: found.card } : refused(`Card ${cardId} was not found on the internal board.`);
+        if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
+        if (!interruptedInternalRun(found.card, now())) return { ok: true, value: found.card };
+        const recovered = await readRecoverableCards(found.boardId);
+        if (!recovered.ok) return recovered;
+        const card = recovered.value.find((entry) => entry.id === cardId);
+        return card ? { ok: true, value: card } : refused(`Card ${cardId} was not found on the internal board.`);
       } catch (error) {
         return refused(formatErrorMessage(error));
       }
@@ -449,7 +502,8 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
       if (!all.ok) return all;
       const byId = new Map(all.value.map((card) => [String(card.id), card]));
       const ready = listed.value.filter((card) =>
-        QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+        QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && !isDirectWorkflowCard(card) &&
+        cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
       );
       const started: string[] = [];
       const startFailures: Array<{ cardId: string; error: string }> = [];

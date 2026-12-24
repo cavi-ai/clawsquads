@@ -5,7 +5,8 @@ import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRunners, verifyModelRoutes } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
-import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, parseWorkflowCardKey, staleWorkflowCard } from "../../../workflow/workflow-run.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
+import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
 import { resolveBoardPort } from "../../../workboard/adapters/index.js";
 import { cardConfinementIssue, dispatchDiagnostic } from "../../../workboard/dispatch-confinement.js";
 import { buildBoardUpsert } from "../../../workboard/board-spec.js";
@@ -104,10 +105,10 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   const cards = listed.ok ? (listed.value as BoardCard[]) : [];
   const card = cards.find((c) => c.id === cardId && (allowArchived || !c.metadata?.archivedAt));
   if (!card) return { errors: ["card is not on this squad's board"] };
-  const key = card.metadata?.automation?.idempotencyKey;
-  const link = typeof key === "string" && parseWorkflowCardKey(key);
+  const link = workflowLinkOfCard(card);
   const dispatching = ["card-start", "card-retry", "card-return"].includes(action);
   if (link && link.squadId === manifest.id && dispatching) {
+    if (isDirectWorkflowCard(card, link)) return { errors: ["Manage this card through its Direct workflow run."] };
     const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
     const step = workflow?.steps.find((entry) => entry.id === link.stepId);
     const stale = staleWorkflowCard(workflow, step, card);

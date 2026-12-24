@@ -329,6 +329,31 @@ describe("workflow live status and interactive approval gates", () => {
     expect(manualHtml).toContain("disabled");
   });
 
+  it("renders the bound Workboard approval alongside a newer Direct result", () => {
+    const workflow = {
+      id: "release",
+      steps: [{ id: "sign", title: "Sign off", runner: "atlas", approval: { prompt: "Sign off?" } }],
+    };
+    const f = load(["workflowFindStep", "computeWaves", "renderWorkflowApprovalGates"], {
+      esc,
+      displayNameOf: (id: string) => id,
+      SNAPSHOT: { squad: { id: "crew" }, ephemerals: [], workflowRevisions: { release: "v1" } },
+      state: { live: {
+        directApprovals: [{ workflowId: "release", stepId: "sign", run: 2 }],
+        cards: { ok: true, data: {
+          workflowRuns: { release: 1 },
+          workflowCardIds: { "clawsquads:crew:release:sign": "card-sign" },
+          pendingApprovals: [{ workflowId: "release", run: 1, revision: "v1", cardId: "card-sign", updatedAt: 100 }],
+        } },
+      } },
+    });
+    const html = f.renderWorkflowApprovalGates!(workflow, {
+      busy: false, result: { engine: "direct", run: 2, status: "needs_approval" },
+    }, { sign: "awaiting-approval" }) as string;
+    expect(html).toContain('data-wf-run="1" data-wf-revision="v1" data-wf-card="card-sign" data-wf-updated="100"');
+    expect(html).not.toContain("disabled");
+  });
+
   it("routes data-workflow-approve click to approveWorkflowGate when data-wf-id/data-wf-step are present", () => {
     const start = PANEL_APP_SOURCE.indexOf('var wfappr = ev.target.closest("[data-workflow-approve]");');
     expect(start).toBeGreaterThan(-1);

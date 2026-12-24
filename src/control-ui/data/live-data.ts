@@ -17,6 +17,7 @@ import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/eph
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
+import { readDirectApprovals, type SavedDirectApproval } from "../../workflow/direct/direct-runner.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
 import { createSwrCache } from "./stores/swr-cache.js";
 import { memberMatrix } from "./views/member-matrix.js";
@@ -38,7 +39,7 @@ export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: b
 export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
 /** One live (not archived) card on the squad's board, for the BOARD kanban. */
 export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
-export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Statuses of each workflow's newest run, keyed by workflow step key, including archived cards. */ workflowStatuses?: Record<string, string>; /** The newest run on the board, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
+export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
 export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member"> }>;
 /** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
  * history — both computed on the server from the same pure functions `clawsquads ledger
@@ -51,7 +52,7 @@ export type LedgerLiveData = SampleCardsResult & {
 };
 /** What a running card's member has done so far in this run. */
 export type CardActivity = { calls: number; tokens: number; tools: number; lastAt: number; tool?: string; toolAt?: number; thinkingSince?: number };
-export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
+export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
 export type LiveDataDeps = {
   modelLocality?: ModelLocality;
   run: ClawCommandRunner;
@@ -180,6 +181,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   });
 
   const records = new Map<string, Record<string, unknown>>();
+  const directApprovals = source("workboard", deps, () => readDirectApprovals(manifest));
   const cards = source("workboard", deps, async () => {
     type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
     const port = boardPortFor(manifest, { run: deps.run, hostConfig: deps.hostConfig?.(), workboard: deps.workboard });
@@ -259,6 +261,14 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const workflowCardIds: Record<string, string> = {};
     const workflowRuns: Record<string, number> = {};
     const latestWorkflows = latestWorkflowCards(manifest.id, parsed.cards ?? []);
+    const latestWorkboard = latestWorkflowCards(manifest.id, parsed.cards ?? [], "workboard");
+    const direct = await directApprovals;
+    const pendingApprovals = pendingWorkflowApprovals(manifest, latestWorkboard).filter((gate) =>
+      !direct.ok || !direct.data.some((entry) => entry.workflowId === gate.workflowId && entry.run === gate.run && entry.stepId === gate.stepId));
+    for (const gate of pendingApprovals) {
+      const workboard = latestWorkboard.get(gate.workflowId);
+      if (workboard) latestWorkflows.set(gate.workflowId, workboard);
+    }
     for (const [workflowId, latest] of latestWorkflows) {
       workflowRuns[workflowId] = latest.run;
       for (const [stepId, card] of latest.cards) {
@@ -269,7 +279,6 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       }
     }
     const workflowApprovals: NonNullable<CardsByMember["workflowApprovals"]> = {};
-    const pendingApprovals = pendingWorkflowApprovals(manifest, latestWorkflows);
     deps.onBoardRead?.(manifest, listed.value, pendingApprovals);
     const pendingKeys = new Map(pendingApprovals.map((target) => [target.cardId, approvalKey(target)]));
     const revisions = new Map<string, string>();
@@ -340,7 +349,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
         })()
       : undefined;
 
-  const [g, c, u, k, r] = await Promise.all([gateway, cards, usage, knowledge, runs]);
+  const [g, c, u, k, r, d] = await Promise.all([gateway, cards, usage, knowledge, runs, directApprovals]);
 
   const readGuard = deps.readGuard;
   const guard =
@@ -408,7 +417,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
 
   const reviews = deps.readReviews?.(manifest.id) ?? [];
   const live = { at: (deps.now ?? Date.now)(), gateway: g, cards: c, usage: u, knowledge: k, ...(squadBudget ? { squadBudget } : {}), ...(ledger ? { ledger } : {}), ...(reviews.length ? { reviews } : {}), ...(r ? { runs: r } : {}), ...(guard ? { guard } : {}) };
-  const activity = { ...live, ...(ledger?.ok && promotions.length ? { promotions } : {}) };
+  const activity = { ...live, ...(d.ok && d.data.length ? { directApprovals: d.data } : {}), ...(ledger?.ok && promotions.length ? { promotions } : {}) };
   const snapshot = { ...activity, matrix: memberMatrix(manifest, runtimeConfig, activity, grades) };
   boardRecords.set(snapshot, records);
   return snapshot;

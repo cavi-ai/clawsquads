@@ -22,8 +22,14 @@ import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { directArtifactTransferIssue } from "../artifacts.js";
+import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
+  WORKFLOW_APPROVAL_LABEL,
   buildWorkflowStepCardSpec,
+  isWorkflowApprovalHeld,
+  latestWorkflowCards,
+  recordedWorkflowRevision,
+  withWorkflowRunLock,
   workflowCardLabels,
   workflowRevision,
 } from "../workflow-run.js";
@@ -56,6 +62,8 @@ export type DirectWorkflowRunState = {
   revision: string;
   run: number;
   status: "running" | "needs_approval" | "ok" | "failed" | "cancelled";
+  /** This run started without a board and has no mirrors to update. */
+  mirrorBoard?: false;
   approvedSteps: string[];
   pendingApproval?: DirectPendingApproval;
   steps: Record<string, DirectStepState>;
@@ -120,21 +128,24 @@ function runStatePath(squadId: string, runId: string, stateDirOverride?: string)
   return path.join(directRunsDir(squadId, stateDirOverride), `${runId}.json`);
 }
 
-async function allocateRunNumber(squadId: string, workflowId: string, stateDirOverride?: string): Promise<number> {
-  const dir = directRunsDir(squadId, stateDirOverride);
-  let max = 0;
+async function directRunFiles(squadId: string, stateDir?: string): Promise<string[]> {
   try {
-    const entries = await fs.readdir(dir);
-    const prefix = `${workflowId}-r`;
-    for (const entry of entries) {
-      if (!entry.startsWith(prefix) || !entry.endsWith(".json")) continue;
-      const n = Number(entry.slice(prefix.length, -5));
-      if (Number.isSafeInteger(n) && n > max) max = n;
-    }
+    return (await fs.readdir(directRunsDir(squadId, stateDir))).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
-  return max + 1;
+}
+
+export async function latestDirectRunNumber(squadId: string, workflowId: string, stateDir?: string): Promise<number> {
+  const prefix = `${workflowId}-r`;
+  let latest = 0;
+  for (const id of await directRunFiles(squadId, stateDir)) {
+    if (!id.startsWith(prefix)) continue;
+    const run = Number(id.slice(prefix.length));
+    if (Number.isSafeInteger(run) && run > latest) latest = run;
+  }
+  return latest;
 }
 
 async function saveRunState(state: DirectWorkflowRunState, stateDirOverride?: string): Promise<void> {
@@ -162,6 +173,7 @@ async function syncDirectStepCard(
       parents: parentIds,
       holdStatus: update.held ? "blocked" : undefined,
       handoff: false,
+      engine: "direct",
     });
     if (!built.ok) return;
     let cardId = boardCardIds.get(step.id);
@@ -171,7 +183,7 @@ async function syncDirectStepCard(
       cardId = created.value.cardId;
       boardCardIds.set(step.id, cardId);
     }
-    const labels = workflowCardLabels(options.workflow, step.id, Boolean(update.held));
+    const labels = [...workflowCardLabels(options.workflow, step.id, Boolean(update.held)), DIRECT_WORKFLOW_CARD_LABEL];
     const patch: Record<string, unknown> = { status: update.status, labels };
     if (update.sessionKey) patch.sessionKey = update.sessionKey;
     if (update.summary !== undefined) {
@@ -203,6 +215,53 @@ export async function loadDirectWorkflowRun(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
+  }
+}
+
+export type SavedDirectApproval = DirectPendingApproval & { workflowId: string; runId: string; run: number; stale: boolean };
+
+/** The same approval checkpoint survives both a browser reload and a run without board mirrors. */
+export async function readDirectApprovals(manifest: SquadManifest, stateDir?: string): Promise<SavedDirectApproval[]> {
+  const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, workflowRevision(workflow)]));
+  if (!workflows.size) return [];
+  const pending: SavedDirectApproval[] = [];
+  for (const id of await directRunFiles(manifest.id, stateDir)) {
+    const state = await loadDirectWorkflowRun(manifest.id, id, stateDir);
+    const revision = state && workflows.get(state.workflowId);
+    if (!state || !revision || state.squadId !== manifest.id || state.runId !== id || state.status !== "needs_approval" || !state.pendingApproval) continue;
+    pending.push({ ...state.pendingApproval, workflowId: state.workflowId, runId: id, run: state.run, stale: state.revision !== revision });
+  }
+  return pending.sort((a, b) => b.run - a.run);
+}
+
+/** Find mirrors owned by this checkpoint. A legacy held card was written after the checkpoint. */
+async function resumeBoardCards(options: DirectWorkflowOptions, state: DirectWorkflowRunState): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
+  const listed = await options.board?.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
+  if (!listed?.ok) return ids;
+  for (const card of listed.value) {
+    const link = workflowLinkOfCard(card);
+    if (!link || link.squadId !== state.squadId || link.workflowId !== state.workflowId || link.run !== state.run || typeof card.id !== "string") continue;
+    const legacyHold = state.pendingApproval?.stepId === link.stepId && card.agentId === state.pendingApproval.runner &&
+      isWorkflowApprovalHeld(card) && typeof card.createdAt === "number" && card.createdAt >= state.updatedAt &&
+      recordedWorkflowRevision([card]) === state.revision;
+    if (isDirectWorkflowCard(card, link) || (legacyHold && !ids.has(link.stepId))) ids.set(link.stepId, card.id);
+  }
+  return ids;
+}
+
+async function cancelDirectMirror(board: WorkboardPort | undefined, cardId: string | undefined): Promise<void> {
+  if (!board || !cardId) return;
+  try {
+    const shown = await board.showCard(cardId);
+    if (!shown.ok || !isWorkflowApprovalHeld(shown.value) || typeof shown.value.updatedAt !== "number") return;
+    const labels = Array.isArray(shown.value.labels) ? shown.value.labels.filter((label) => label !== WORKFLOW_APPROVAL_LABEL) : [];
+    await board.updateCard({
+      id: cardId, expectedUpdatedAt: shown.value.updatedAt,
+      patch: { status: "blocked", labels: [...new Set([...labels, DIRECT_WORKFLOW_CARD_LABEL])], metadata: { automation: { summary: "Cancelled by operator." } } },
+    });
+  } catch {
+    // The saved run is already cancelled. The board mirror is best-effort.
   }
 }
 
@@ -336,14 +395,15 @@ async function executeWaves(
   options: DirectWorkflowOptions,
   state: DirectWorkflowRunState,
   waves: string[][],
+  boardCardIds = new Map<string, string>(),
 ): Promise<DirectWorkflowResult> {
   const { manifest, workflow } = options;
+  if (state.mirrorBoard === false) options = { ...options, board: undefined };
   const now = options.now ?? Date.now;
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
   const approved = new Set(state.approvedSteps);
   const guidance: Array<{ stepId: string; runner: string; reason: string }> = [];
-  const boardCardIds = new Map<string, string>();
   await ensureBoardReady(options);
 
   for (const wave of waves) {
@@ -489,10 +549,11 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
   const checked = await preflight(options);
   if ("errors" in checked) return { ok: false, engine: "direct", errors: checked.errors };
   const now = (options.now ?? Date.now)();
-  const dir = directRunsDir(options.manifest.id, options.stateDir);
-  await fs.mkdir(dir, { recursive: true, mode: OWNER_ONLY.dirMode });
-  const state = await withWriteLock(path.join(dir, `${options.workflow.id}.sequence`), async () => {
-    const run = await allocateRunNumber(options.manifest.id, options.workflow.id, options.stateDir);
+  const { manifest, workflow, board, stateDir } = options;
+  const state = await withWorkflowRunLock(manifest.id, workflow.id, async () => {
+    const listed = await board?.listCards(manifest.id, { includeArchived: true }).catch(() => undefined);
+    const boardRun = listed?.ok ? latestWorkflowCards(manifest.id, listed.value).get(workflow.id)?.run ?? 0 : 0;
+    const run = Math.max(boardRun, await latestDirectRunNumber(manifest.id, workflow.id, stateDir)) + 1;
     const started: DirectWorkflowRunState = {
       runId: `${options.workflow.id}-r${run}`,
       squadId: options.manifest.id,
@@ -500,6 +561,7 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
       revision: workflowRevision(options.workflow),
       run,
       status: "running",
+      ...(!listed?.ok ? { mirrorBoard: false as const } : {}),
       approvedSteps: [],
       steps: {},
       createdAt: now,
@@ -516,12 +578,12 @@ export async function resumeDirectWorkflow(options: ResumeDirectWorkflowOptions)
   if (!SAFE_RUN_ID_RE.test(options.runId)) return { ok: false, engine: "direct", errors: ["Invalid direct workflow run ID."] };
   const file = runStatePath(options.manifest.id, options.runId, options.stateDir);
   const claim = await withWriteLock(file, () => claimDirectWorkflow(options));
-  return "waves" in claim ? executeWaves(options, claim.state, claim.waves) : claim;
+  return "waves" in claim ? executeWaves(options, claim.state, claim.waves, claim.boardCardIds) : claim;
 }
 
 async function claimDirectWorkflow(
   options: ResumeDirectWorkflowOptions,
-): Promise<DirectWorkflowResult | { state: DirectWorkflowRunState; waves: string[][] }> {
+): Promise<DirectWorkflowResult | { state: DirectWorkflowRunState; waves: string[][]; boardCardIds: Map<string, string> }> {
   const state = await loadDirectWorkflowRun(options.manifest.id, options.runId, options.stateDir);
   if (!state) return { ok: false, engine: "direct", errors: [`No direct workflow run ${JSON.stringify(options.runId)} in squad ${options.manifest.id}`] };
   if (state.workflowId !== options.workflow.id) {
@@ -536,18 +598,15 @@ async function claimDirectWorkflow(
   if (options.approved && state.revision !== workflowRevision(options.workflow)) {
     return { ok: false, engine: "direct", errors: ["The workflow changed. Cancel this run and review the updated workflow."] };
   }
+  const boardCardIds = state.mirrorBoard === false ? new Map<string, string>() : await resumeBoardCards(options, state);
   const now = (options.now ?? Date.now)();
   if (!options.approved) {
-    const cancelledStep = state.revision === workflowRevision(options.workflow)
-      ? options.workflow.steps.find((step) => step.id === state.pendingApproval?.stepId)
-      : undefined;
+    const mirrorId = boardCardIds.get(state.pendingApproval.stepId);
     state.status = "cancelled";
     delete state.pendingApproval;
     state.updatedAt = now;
     await saveRunState(state, options.stateDir);
-    if (cancelledStep) {
-      await syncDirectStepCard(options, state, cancelledStep, { status: "blocked", held: false, summary: "Cancelled by operator." }, new Map());
-    }
+    await cancelDirectMirror(options.board, mirrorId);
     return {
       ok: true,
       engine: "direct",
@@ -568,5 +627,5 @@ async function claimDirectWorkflow(
   state.status = "running";
   state.updatedAt = now;
   await saveRunState(state, options.stateDir);
-  return { state, waves: checked.waves };
+  return { state, waves: checked.waves, boardCardIds };
 }

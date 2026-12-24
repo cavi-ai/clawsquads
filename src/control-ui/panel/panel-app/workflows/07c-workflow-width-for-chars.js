@@ -225,6 +225,18 @@ function workflowStepTitle(workflowId, stepId) {
   }
   return stepId;
 }
+function renderDirectApproval(workflowId, runId, gate, busy, showRun) {
+  var runChip = showRun ? ' <span class="chip">' + esc(runId) + '</span>' : "";
+  return '<div class="wf-gate-card" style="margin-top:8px"><div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.stepId) + '</strong>' + runChip + '</div><p class="wf-gate-prompt">' + esc(gate.prompt) + '</p><div class="wf-gate-actions">' +
+    '<button type="button" class="btn primary" data-wf-direct-resume="approve" data-wf-id="' + esc(workflowId) + '" data-wf-run-id="' + esc(runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (busy || gate.stale ? " disabled" : "") + '>Approve &amp; continue</button>' +
+    '<button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' + esc(workflowId) + '" data-wf-run-id="' + esc(runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (busy ? " disabled" : "") + ">Cancel</button></div></div>";
+}
+function renderSavedDirectApprovals(workflowId, entry) {
+  var shownRunId = entry.result && entry.result.engine === "direct" ? entry.result.runId : "";
+  return ((state.live && state.live.directApprovals) || []).filter(function (gate) {
+    return gate.workflowId === workflowId && gate.runId !== shownRunId;
+  }).map(function (gate) { return renderDirectApproval(workflowId, gate.runId, gate, entry.busy, true); }).join("");
+}
 function renderWorkflowStartResult(entry) {
   var r = entry.result;
   if (!r) return "";
@@ -242,9 +254,7 @@ function renderWorkflowStartResult(entry) {
     }
     if (r.status === "needs_approval" && r.pendingApprovals && r.pendingApprovals.length) {
       var gate = r.pendingApprovals[0];
-      dHtml += '<div class="wf-gate-card" style="margin-top:8px"><div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.stepId) + '</strong></div><p class="wf-gate-prompt">' + esc(gate.prompt) + '</p><div class="wf-gate-actions">' +
-        '<button type="button" class="btn primary" data-wf-direct-resume="approve" data-wf-id="' + esc(r.workflowId) + '" data-wf-run-id="' + esc(r.runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (entry.busy ? " disabled" : "") + '>Approve &amp; continue</button>' +
-        '<button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' + esc(r.workflowId) + '" data-wf-run-id="' + esc(r.runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (entry.busy ? " disabled" : "") + ">Cancel</button></div></div>";
+      dHtml += renderDirectApproval(r.workflowId, r.runId, gate, entry.busy, false);
     }
     return dHtml;
   }
@@ -304,10 +314,13 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   var approvals = (squadId && liveData && liveData.workflowApprovals) || {};
   var runs = (liveData && liveData.workflowRuns) || {};
   var liveRun = Object.prototype.hasOwnProperty.call(runs, workflow.id) ? runs[workflow.id] : 0;
+  var pending = ((liveData && liveData.pendingApprovals) || []).filter(function (gate) {
+    return gate.workflowId === workflow.id && gate.run === liveRun;
+  });
   var statuses = stepStatuses || {};
   var shownRun = liveRun;
   // A start that opened a newer run has no card on the board yet, so the live cards are an older run's.
-  if (entry.result && entry.result.run > liveRun) {
+  if (entry.result && entry.result.run > liveRun && (entry.result.engine !== "direct" || !pending.length)) {
     statuses = {};
     approvals = {};
     shownRun = entry.result.run;
@@ -336,9 +349,12 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   }
   if (!gates.length) return "";
   var runChip = shownRun ? ' <span class="chip">' + esc("Run " + shownRun) + "</span>" : "";
+  var savedDirect = (state.live && state.live.directApprovals) || [];
   var cardsHtml = "";
   for (var g = 0; g < gates.length; g++) {
     var gate = gates[g];
+    if (savedDirect.some(function (saved) { return saved.workflowId === workflow.id && saved.stepId === gate.id && (!shownRun || saved.run === shownRun); }) ||
+        (entry.result && entry.result.engine === "direct" && entry.result.run >= shownRun && entry.result.status === "needs_approval" && !pending.length)) continue;
     var gNeeds = gate.needs || [];
     var ready = true;
     var anyStarted = gNeeds.length === 0;
@@ -391,7 +407,7 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
       (chips ? '<div class="wf-gate-deps">' + chips + "</div>" : "") +
       '<div class="wf-gate-actions">' + actions + "</div></div>";
   }
-  return '<div class="wf-gates">' + cardsHtml + "</div>";
+  return cardsHtml ? '<div class="wf-gates">' + cardsHtml + "</div>" : "";
 }
 async function addWorkflowPattern(patternId) {
   var pats = (SNAPSHOT && SNAPSHOT.workflowPatterns) || [];
