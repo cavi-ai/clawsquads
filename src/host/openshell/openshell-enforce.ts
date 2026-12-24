@@ -2,13 +2,14 @@
 import { createHash } from "node:crypto";
 import { resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/agent-runtime";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
+import { buildAgentMainSessionKey, parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
 
 import type { OpenClawPluginApi } from "../../../api.js";
 import type { SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim } from "../../squad/squad-registry.js";
 import { agentSandboxMode, agentSandboxScope, hostSandboxFacts, managedUsesOpenShell, openshellPlugin } from "../host-sandbox.js";
 import { readSandboxDenials, type GuardEvent } from "./openshell-guard.js";
+import { loadOpenClawSandboxSdk } from "./openshell-sandbox-sdk.js";
 import {
   applyOpenShellPolicyToSandbox,
   creationPolicyError,
@@ -16,7 +17,7 @@ import {
   type MemberOpenShellPolicy,
 } from "./openshell-policy.js";
 import { defaultExec, type ProbeExec } from "../run-readiness.js";
-import { failureText } from "../../values.js";
+import { asRecord, failureText } from "../../values.js";
 
 /** Tools whose calls run inside the session's sandbox. */
 const SANDBOX_TOOL_NAMES = new Set(["exec", "process", "read", "write", "edit", "apply_patch"]);
@@ -49,6 +50,18 @@ const UNREACHABLE_GATEWAY_RE = /connection refused|transport error|connect error
 const SANDBOX_MISSING_RE = /not found|no such sandbox|does not exist/i;
 export const toolAgentId = (agentId: string | undefined, sessionKey: string | undefined): string | undefined =>
   agentId ?? (sessionKey ? parseAgentSessionKey(sessionKey)?.agentId : undefined);
+
+// Only the host's exact, agent-scoped main key is exempt in non-main mode.
+// A nested key (subagent, thread, workflow, etc.) cannot designate a main session.
+function isHostMainSession(hostConfig: object, agentId: string, sessionKey: string): boolean {
+  const raw = asRecord(hostConfig)?.session;
+  const session = asRecord(raw);
+  if (raw !== undefined && !session) return false;
+  if (session?.scope !== undefined && session.scope !== "per-sender") return false;
+  const mainKey = session?.mainKey;
+  if (mainKey !== undefined && (typeof mainKey !== "string" || !mainKey.trim() || mainKey.includes(":"))) return false;
+  return sessionKey === buildAgentMainSessionKey({ agentId, mainKey });
+}
 
 export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
   ensureBefore(agentId: string, sessionKey: string, signal?: AbortSignal): Promise<EnsureResult>;
@@ -114,16 +127,38 @@ export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
         : { state: "skipped" };
     }
     const facts = hostSandboxFacts(hostConfig, agentId);
+    const mode = agentSandboxMode(hostConfig, agentId);
     const required = found.managed && managedUsesOpenShell(found.manifest, hostConfig);
-    if (required && (facts.backend !== "openshell" || agentSandboxMode(hostConfig, agentId) !== "all" ||
+    if (required && (facts.backend !== "openshell" || mode !== "all" ||
         agentSandboxScope(hostConfig, agentId) !== "session")) {
       return failed(agentId, sessionKey, "Expected per-session OpenShell isolation on every turn. Review the squad plan and reapply it.");
     }
-    if (!facts.sandboxed || facts.backend !== "openshell") return { state: "skipped" };
+    if (facts.backend !== "openshell" || mode === "off") return { state: "skipped" };
+    if (!facts.sandboxed) return failed(agentId, sessionKey, "Unknown OpenShell sandbox mode.");
     const scope = agentSandboxScope(hostConfig, agentId);
-    if ((scope !== "agent" && scope !== "session") ||
-        (sessionKey !== `agent:${agentId}` && !sessionKey.startsWith(`agent:${agentId}:`))) {
+    const session = parseAgentSessionKey(sessionKey);
+    if ((scope !== "agent" && scope !== "session") || session?.agentId !== agentId ||
+        !sessionKey.startsWith(`agent:${agentId}:`) || !session.rest.trim() || sessionKey !== sessionKey.trim()) {
       return failed(agentId, sessionKey, "Cannot bind a role policy to a shared sandbox or an unidentified session.");
+    }
+    if (!found.managed && mode === "non-main" && isHostMainSession(hostConfig, agentId, sessionKey)) {
+      // A main session can still require isolation. Read its current status on every call.
+      try {
+        const sdk = await loadOpenClawSandboxSdk();
+        const resolveStatus = asRecord(sdk)?.resolveSandboxRuntimeStatusAsync;
+        if (typeof resolveStatus !== "function") throw new Error("OpenClaw sandbox status resolver is unavailable.");
+        if (signal?.aborted) return aborted;
+        const status = asRecord(await resolveStatus({ cfg: hostConfig, sessionKey }));
+        if (signal?.aborted) return aborted;
+        if (status?.sandboxed === false && status.sandboxRequired === false && status.mode === "non-main" &&
+            status.agentId === agentId && status.mainSessionKey === sessionKey && status.sessionKey === sessionKey) {
+          invalidate(sessionKey);
+          return { state: "skipped" };
+        }
+      } catch {
+        invalidate(sessionKey);
+        return failed(agentId, sessionKey, "Could not verify the session’s sandbox requirements.");
+      }
     }
     const plugin = openshellPlugin(hostConfig);
     if (!plugin.enabled) return failed(agentId, sessionKey, "Enable the OpenShell plugin before starting this member.");

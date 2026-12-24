@@ -5,16 +5,15 @@
 // mount, delegation) stays in the squad manifest; the package carries only what Add can apply.
 import { statSync } from "node:fs";
 import path from "node:path";
-import { MEMBER_SKILL_NAME, MEMBER_SKILL_PATH, renderMemberSkill } from "../profiles/member/member-skill.js";
+import { MEMBER_SKILL_BUNDLE, MEMBER_SKILL_NAME, MEMBER_SKILL_PATH } from "../profiles/member/member-skill-paths.js";
+import { renderMemberSkill } from "../profiles/member/member-skill.js";
 import { PROFILE_PERSONA_FILE } from "../profiles/profile-skills.js";
 import type { SquadFirstClassMember, SquadManifest } from "../manifest/squad-manifest.js";
 import { resolveBundledPortrait } from "./bundled-portraits.js";
 import { isStockRef, resolveStockTemplate } from "./stock-templates.js";
 
 export const TEMPLATE_SCHEMA_VERSION = 1;
-/** Package-relative folder of the bundled `clawsquads-member` skill; Add installs it under the
- * new agent's `skills/` by its own skill name. */
-export const MEMBER_SKILL_BUNDLE = `skills/${MEMBER_SKILL_NAME}`;
+export { MEMBER_SKILL_BUNDLE };
 
 // Mirrors upstream's local-avatar allowlist (src/shared/avatar-policy.ts) and payload limit
 // (src/shared/avatar-limits.ts). Neither is exported through the plugin SDK.
@@ -187,7 +186,7 @@ export function buildMemberTemplatePackage(
   const files: TemplatePackageFile[] = [
     { path: "package.json", contents: `${JSON.stringify(packageJson, null, 2)}\n` },
     { path: "CLAW.md", contents: buildTemplateMarkdown(templateManifest, memberSoul(member)) },
-    { path: `${MEMBER_SKILL_BUNDLE}/SKILL.md`, contents: renderMemberSkill(manifest, member) },
+    { path: MEMBER_SKILL_PATH, contents: renderMemberSkill(manifest, member) },
   ];
   if (avatar?.kind === "file") {
     files.push({ path: avatar.assetPath, sourcePath: avatar.sourcePath });

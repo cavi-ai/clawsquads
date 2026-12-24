@@ -1,7 +1,7 @@
 // The team method, part: models, the sandbox and the OpenShell policy.
 import path from "node:path";
 
-import { agentSandboxScope, hostDefaultBackend, hostSandboxFacts, OPEN_SHELL_SETUP, openshellPlugin, sandboxToolsAllowed, usesOpenShell } from "../../host/host-sandbox.js";
+import { agentSandboxScope, hostDefaultBackend, hostSandboxFacts, OPEN_SHELL_SETUP, openshellPlugin, usesOpenShell } from "../../host/host-sandbox.js";
 import { availableLocalModel, strictHostRoute } from "../../host/catalog/model-catalog.js";
 import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
@@ -12,7 +12,9 @@ import {
   type MethodRule,
   type RuleFinding,
 } from "./squad-method-kit.js";
-import { WORKBOARD_WORKER_TOOLS } from "../squad-tools.js";
+import { workerToolGaps } from "../member-tool-policy.js";
+
+const CREATION_POLICY_FIX = "Set plugins.entries.openshell.config.policy to an absolute path to a private YAML file with top-level network_policies: {}. Keep endpoint rules in member policies.";
 
 export const SANDBOX_RULES: readonly MethodRule[] = [
   {
@@ -182,7 +184,11 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
     check: (m, ctx) => {
       if (ctx.hostConfig === undefined || !usesOpenShell(m, ctx.hostConfig)) return [];
       const policy = openshellPlugin(ctx.hostConfig).policy;
-      if (!policy) return [];
+      if (!policy) return ctx.openshellPolicyExists === false ? [{
+        path: "sandbox.backend",
+        message: "No OpenShell creation policy is configured. Provisioning will generate a no-network baseline.",
+        fix: CREATION_POLICY_FIX,
+      }] : [];
       if (ctx.openshellPolicyUnreadable) {
         return [
           {
@@ -197,7 +203,7 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
         {
           path: "sandbox.backend",
           message: `OpenShell policy file ${policy} does not exist on disk.`,
-          fix: "restore the configured policy file or update the OpenShell plugin's policy path",
+          fix: CREATION_POLICY_FIX,
         },
       ];
     },
@@ -205,9 +211,14 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
   {
     code: "openshell-policy-invalid",
     severity: "error",
-    summary: "the configured OpenShell host policy passes `openshell policy lint`",
+    summary: "the OpenShell creation policy denies network access and passes offline lint",
     check: (m, ctx) => {
       if (ctx.hostConfig === undefined || !usesOpenShell(m, ctx.hostConfig)) return [];
+      if (ctx.openshellCreationPolicyError) return [{
+        path: "sandbox.backend",
+        message: ctx.openshellCreationPolicyError,
+        fix: CREATION_POLICY_FIX,
+      }];
       const err = ctx.openshellPolicyLintError?.trim();
       if (!err) return [];
       return [
@@ -227,7 +238,7 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
       if (ctx.hostConfig === undefined || !usesOpenShell(m, ctx.hostConfig)) return [];
       const policy = openshellPlugin(ctx.hostConfig).policy;
       const baseline = ctx.openshellBaselinePath;
-      if (!policy || !baseline || path.resolve(policy) === path.resolve(baseline)) return [];
+      if (ctx.openshellCreationPolicyError || !policy || !baseline || path.resolve(policy) === path.resolve(baseline)) return [];
       return [
         {
           path: "sandbox.backend",
@@ -265,14 +276,13 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
       if (ctx.hostConfig === undefined) return [];
       return listFirstClassMembers(m).flatMap((member) => {
         if (!hostSandboxFacts(ctx.hostConfig, member.id).sandboxed) return [];
-        const allowed = new Set(sandboxToolsAllowed(ctx.hostConfig, member.id));
-        const missing = WORKBOARD_WORKER_TOOLS.filter((tool) => !allowed.has(tool));
+        const { missing, denied } = workerToolGaps(ctx.hostConfig, member.id);
         if (!missing.length) return [];
         return [
           {
             path: `members.${member.id}`,
             message: `${member.id} runs in a sandbox on this gateway, and that sandbox is missing required Workboard worker tools (${missing.join(", ")}), so ${member.id} cannot finish its own cards.`,
-            fix: "clawsquads up",
+            fix: denied.length ? `review the host deny rules for ${denied.join(", ")}; setup respects those rules` : "clawsquads up",
           },
         ];
       });

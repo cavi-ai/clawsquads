@@ -94,7 +94,7 @@ function landlockMismatch(policy: unknown, required: OpenShellLandlockMode): str
 
 /** Native OpenShell applies the configured file before the first tool can create its runtime. */
 export async function creationPolicyError(file: string | undefined, required: OpenShellLandlockMode): Promise<string | undefined> {
-  if (!file || !path.isAbsolute(file)) return "Configure an absolute OpenShell creation policy path with no network access.";
+  if (!file || !path.isAbsolute(file)) return "Configure an absolute OpenShell creation policy path with network_policies: {}.";
   try {
     const stat = await fs.lstat(file);
     if (!stat.isFile() || stat.size > 1024 * 1024 || stat.nlink !== 1 || (stat.mode & 0o022) !== 0) {
@@ -102,12 +102,12 @@ export async function creationPolicyError(file: string | undefined, required: Op
     }
     const policy = parseYaml(await fs.readFile(file, "utf8"), { maxAliasCount: 0 });
     const network = policy?.network_policies;
-    if (!network || typeof network !== "object" || Array.isArray(network) || Object.keys(network).length) {
+    if (!network || typeof network !== "object" || Object.getPrototypeOf(network) !== Object.prototype || Object.keys(network).length) {
       return "The OpenShell creation policy must explicitly set network_policies: {} before the first command.";
     }
     return landlockMismatch(policy, required);
   } catch {
-    return "OpenShell creation policy could not be read and verified.";
+    return "OpenShell creation policy could not be read and verified. Use valid YAML with network_policies: {}.";
   }
 }
 

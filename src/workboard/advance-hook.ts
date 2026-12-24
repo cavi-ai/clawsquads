@@ -7,6 +7,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { workboardPort } from "../host/host-port.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { dispatchDiagnostic } from "./dispatch-confinement.js";
 import { verifyBoardDispatch } from "../squad/routing/model-routing.js";
 import { failureText } from "../values.js";
 
@@ -87,7 +88,10 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
       const port = workboardPort(deps.run, deps.callGateway);
       await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig(), deps.callGateway);
       const dispatched = await port.dispatch(squadId);
-      if (!dispatched.ok) {
+      const diagnostic = dispatchDiagnostic(dispatched);
+      if (diagnostic) {
+        api.logger.warn(`clawsquads: board pass for ${squadId}: ${diagnostic}`);
+      } else if (!dispatched.ok) {
         api.logger.warn(`clawsquads: board pass for ${squadId} failed: ${failureText(dispatched).trim().slice(0, 200)}`);
       }
       deps.checkBoard?.(squadId);

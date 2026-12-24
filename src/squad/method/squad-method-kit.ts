@@ -37,6 +37,8 @@ export type DoctorContext = {
   openshellPolicyExists?: boolean;
   /** The error code when that file is there but cannot be read. It is then never reported as missing. */
   openshellPolicyUnreadable?: string;
+  /** Local validation failure before the OpenShell CLI can lint the creation policy. */
+  openshellCreationPolicyError?: string;
   /** Lint failure output when `plugins.entries.openshell.config.policy` fails `openshell policy lint`. */
   openshellPolicyLintError?: string;
   /** Path of the no-network policy ClawSquads writes for new sandboxes. */

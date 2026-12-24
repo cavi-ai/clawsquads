@@ -9,6 +9,7 @@ import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } f
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
 import { needsDispatchCheck } from "../squad/member-runtime.js";
 import { computeWaves, workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
+import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
 import { startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import {
@@ -97,7 +98,9 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   }
 
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
-  const handoff = usesOpenShellHandoff(manifest, deps.readHostConfig?.(), workflow);
+  const hostConfig = deps.readHostConfig?.();
+  const handoff = usesOpenShellHandoff(manifest, hostConfig, workflow);
+  const byCardId = new Map(board.cards.map((card) => [card.id, card]));
   const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
   const manualSteps = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));
 
@@ -136,6 +139,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   const created: { stepId: string; cardId: string; runner: string; parents: string[] }[] = [];
   const startable: { stepId: string; cardId: string; parents: string[] }[] = [];
   const reused: string[] = [];
+  const startFailures: { stepId: string; error: string }[] = [];
   const guidance: { stepId: string; runner: string; reason: string }[] = [];
 
   for (const wave of waves) {
@@ -163,8 +167,15 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
           if (!reheld.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(reheld)}`] };
         }
         if (held || existing.archived) continue;
+        if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
+        if (existing.awaitingApproval || (isQueuedStatus(existing.status) && parents.every((id) => doneCardIds.has(id)))) {
+          const issue = cardConfinementIssue(byCardId.get(existing.id), hostConfig);
+          if (issue) {
+            startFailures.push({ stepId, error: issue });
+            continue;
+          }
+        }
         if (existing.awaitingApproval) {
-          if (!approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
           const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway);
           if (!released.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(released)}`] };
           startable.push({ stepId, cardId: existing.id, parents });
@@ -191,7 +202,6 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
 
   // Start cards whose parents are done, including queued cards left by a previous attempt.
   const started: string[] = [];
-  const startFailures: { stepId: string; error: string }[] = [];
   for (const entry of startable) {
     if (entry.parents.length && !entry.parents.every((parentId) => doneCardIds.has(parentId))) continue;
     const result = await (deps.startCard ?? startSquadCardViaGateway)(entry.cardId, deps.run, deps.callGateway);

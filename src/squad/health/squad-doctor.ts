@@ -16,7 +16,7 @@ import { cliWorkboardPort, type WorkboardPort } from "../../host/host-port.js";
 import { listHostAgents, listHostAgentsFromConfig, type HostAgent } from "../../host/host-roster.js";
 import { parseHostCatalog, type HostModelFull, type ModelFact } from "../../host/catalog/model-catalog.js";
 import { agentEntry, openshellPlugin } from "../../host/host-sandbox.js";
-import { lintOpenShellPolicyFile } from "../../host/openshell/openshell-policy.js";
+import { baselinePolicyPath, creationPolicyError, lintOpenShellPolicyFile, requiredLandlock } from "../../host/openshell/openshell-policy.js";
 import type { ProbeExec } from "../../host/run-readiness.js";
 import { listFirstClassMembers, listProjects, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { resolveSquadMemoryDir } from "../squad-memory.js";
@@ -26,11 +26,27 @@ import { acpMemberRoute } from "../member-runtime.js";
 
 export type DoctorResult = { ok: boolean; findings: DoctorFinding[] };
 
-export function runSquadDoctor(manifest: SquadManifest, ctx: DoctorContext = {}): DoctorResult {
+type CreationPolicyFacts = { openshellStrictCreationPolicyError?: string };
+
+export function runSquadDoctor(manifest: SquadManifest, ctx: DoctorContext & CreationPolicyFacts = {}): DoctorResult {
   const findings: DoctorFinding[] = [];
+  const strict = requiredLandlock(manifest) === "hard_requirement";
+  if (strict) {
+    ctx = {
+      ...ctx,
+      openshellCreationPolicyError: ctx.openshellCreationPolicyError ?? ctx.openshellStrictCreationPolicyError,
+      openshellBaselinePath: ctx.openshellBaselinePath
+        ? baselinePolicyPath(path.dirname(ctx.openshellBaselinePath), "hard_requirement") : undefined,
+    };
+  }
   for (const rule of SQUAD_METHOD) {
     for (const finding of rule.check(manifest, ctx)) {
-      findings.push({ code: rule.code, severity: rule.severity, ...finding });
+      if (strict && rule.code === "openshell-policy-invalid" && ctx.openshellCreationPolicyError) {
+        findings.push({ code: rule.code, severity: rule.severity, ...finding,
+          fix: "Set landlock.compatibility to hard_requirement and network_policies to {} in the private OpenShell creation policy." });
+      } else {
+        findings.push({ code: rule.code, severity: rule.severity, ...finding });
+      }
     }
   }
   if (ctx.hostConfig !== undefined) {
@@ -273,17 +289,22 @@ export async function buildDoctorContext(
 export async function probeOpenShellPolicy(
   hostConfig: unknown,
   exec?: ProbeExec,
-): Promise<Pick<DoctorContext, "openshellPolicyExists" | "openshellPolicyUnreadable" | "openshellPolicyLintError">> {
+): Promise<Pick<DoctorContext, "openshellPolicyExists" | "openshellPolicyUnreadable" | "openshellCreationPolicyError" | "openshellPolicyLintError"> & CreationPolicyFacts> {
   const plugin = openshellPlugin(hostConfig);
-  if (!plugin.policy) return {};
+  if (!plugin.policy) return { openshellPolicyExists: false };
   const found = await pathState(plugin.policy);
   if (found.state === "unreadable") return { openshellPolicyUnreadable: found.code };
   if (found.state === "missing" || !found.stat.isFile()) return { openshellPolicyExists: false };
+  const error = await creationPolicyError(plugin.policy, "best_effort");
+  if (error) return { openshellPolicyExists: true, openshellCreationPolicyError: error };
+  // Host facts may be shared by squads with different Landlock requirements.
+  const strictError = await creationPolicyError(plugin.policy, "hard_requirement");
   const lint = await lintOpenShellPolicyFile(plugin.policy, plugin, exec);
-  if (!lint.ok && !lint.skipped) {
-    return { openshellPolicyExists: true, openshellPolicyLintError: lint.output };
-  }
-  return { openshellPolicyExists: true };
+  return {
+    openshellPolicyExists: true,
+    ...(strictError ? { openshellStrictCreationPolicyError: strictError } : {}),
+    ...(!lint.ok && !lint.skipped ? { openshellPolicyLintError: lint.output } : {}),
+  };
 }
 
 /** `projectDirs`' facts: whether each project path is a directory on disk, or why it could not be read. Never throws. */

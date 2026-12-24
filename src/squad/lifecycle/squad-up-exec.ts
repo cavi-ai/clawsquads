@@ -119,11 +119,21 @@ export async function execUp(
       const manifestDir = path.dirname(manifestPath);
       for (const member of listFirstClassMembers(manifest)) {
         const rosterWorkspace = hostAgents.find((agent) => agent.id === member.id)?.workspace;
-        const workspace =
+        let workspace =
           member.source === "agent" ? rosterWorkspace || resolveMemberWorkspace(manifest, member.id) : rosterWorkspace;
         if (!workspace) {
           skipped.push({ id: member.id, reason: "host roster reports no workspace" });
           continue;
+        }
+        if (member.source === "host") {
+          // The roster authorizes the workspace root, including an alias to an existing directory.
+          // Use the resolved root for every writer; each still rejects unsafe paths inside it.
+          const resolved = await fs.realpath(workspace).catch(() => undefined);
+          if (!resolved || !(await fs.stat(resolved).catch(() => undefined))?.isDirectory()) {
+            skipped.push({ id: member.id, reason: "host workspace is missing, inaccessible or not a directory" });
+            continue;
+          }
+          workspace = resolved;
         }
         const outcome = await writeMemberSkill(workspace, renderMemberSkill(manifest, member));
         let memberChanged = outcome.state === "created" || outcome.state === "updated";

@@ -1,3 +1,4 @@
+import { confinementDiagnostic } from "./dispatch-confinement.js";
 import { workboardPort } from "../host/host-port.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { openclawCliRunner, type ClawCommandRunner } from "../runners/claws-add-runner.js";
@@ -20,7 +21,9 @@ export const WORKBOARD_REVIEW_NOTE_LIMIT = 400;
 
 export async function startSquadCardViaGateway(cardId: string, run: ClawCommandRunner, callGateway?: GatewayRpcCaller): Promise<StartSquadCardResult> {
   const started = await workboardPort(run, callGateway).startCard(cardId);
-  return started.ok ? { ok: true } : fail(...started.errors);
+  if (started.ok) return { ok: true };
+  const issue = confinementDiagnostic(started.errors);
+  return issue ? fail(issue) : fail(...started.errors);
 }
 
 export type UpsertBoardResult =

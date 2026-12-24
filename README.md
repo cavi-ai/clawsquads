@@ -8,7 +8,7 @@
 
 Give your OpenClaw agent a job that needs more than one pair of hands. ClawSquads drafts a team with roles, models, and tools for you to review. Once you approve the plan, watch the work move from agent to agent on a live board and decide when it can move past an approval gate.
 
-[Try Guarded Delivery](#try-guarded-delivery) · [Choose a preset](#choose-a-preset) · [Read the docs](docs/index.md)
+[Try Guarded Delivery](#try-guarded-delivery) · [Choose a preset](#choose-a-preset) · [Read the docs](docs/index.md) · [Changelog](CHANGELOG.md)
 
 ## A release handoff, from brief to approval
 
@@ -137,4 +137,7 @@ See the [documentation](docs/index.md) for local-only routing, workflow editing,
 pnpm build
 pnpm typecheck
 pnpm test
+pnpm test:e2e
 ```
+
+See [Setup and runtime checks](docs/setup-runtime.md) for what `pnpm test:e2e` covers with local fixtures.
