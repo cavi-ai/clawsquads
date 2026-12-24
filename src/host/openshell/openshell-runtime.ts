@@ -9,9 +9,8 @@ import { defaultExec, type ProbeExec } from "../run-readiness.js";
 import type { OpenShellPolicyEnforcer } from "./openshell-enforce.js";
 
 const SANDBOX_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const SANDBOX_MISSING_RE = /\bsandbox not found\b|no such sandbox|does not exist/i;
+const SANDBOX_MISSING_RE = /\bsandbox not found\b|\bno such sandbox\b/i;
 const SANDBOX_GET_TIMEOUT_MS = 10_000;
-const SANDBOX_DELETE_TIMEOUT_MS = 30_000;
 
 function execErrorDetail(error: unknown): string {
   const e = error as { stderr?: unknown; stdout?: unknown; message?: unknown };
@@ -20,50 +19,33 @@ function execErrorDetail(error: unknown): string {
     .join("\n") || formatErrorMessage(error);
 }
 
-/**
- * Deletes a dead `Error`-phase mirror sandbox so the next command recreates it.
- * Remote sandboxes fail fast without deletion so remote-only files are preserved.
- */
-export async function recoverErrorOpenShellSandbox(
+/** Check for an existing failed sandbox before the native runtime attempts to use it. */
+export async function checkOpenShellSandboxPhase(
   sandboxName: string,
   sessionKey: string,
   config: unknown,
   signal?: AbortSignal,
   exec: ProbeExec = defaultExec,
-): Promise<"ok" | "recreated"> {
-  if (!SANDBOX_NAME_RE.test(sandboxName)) return "ok";
+): Promise<void> {
+  if (!SANDBOX_NAME_RE.test(sandboxName)) return;
   const plugin = openshellPlugin(config);
-  const command = plugin.command || "openshell";
-  const base = [...buildOpenShellBaseArgs(plugin), "sandbox"];
   let stdout: string;
   try {
-    const result = await exec(command, [...base, "get", sandboxName, "--output", "json"], {
+    const result = await exec(plugin.command, [...buildOpenShellBaseArgs(plugin), "sandbox", "get", sandboxName, "--output", "json"], {
       timeout: SANDBOX_GET_TIMEOUT_MS,
       ...(signal ? { signal } : {}),
     });
     stdout = result.stdout;
   } catch (error) {
     if (signal?.aborted) throw error;
-    return "ok";
+    if (SANDBOX_MISSING_RE.test(execErrorDetail(error))) return;
+    throw new Error(`Could not check OpenShell sandbox ${JSON.stringify(sandboxName)}. Verify the configured gateway and workspace, then retry.`, { cause: error });
   }
-  if (parseJsonOutput<{ phase?: unknown }>(stdout)?.phase !== "Error") return "ok";
-  if (plugin.mode === "remote") {
-    throw new Error(
-      `OpenShell remote sandbox ${JSON.stringify(sandboxName)} is in phase "Error". Back up any needed remote files and recreate it with \`openclaw sandbox recreate --session ${sessionKey}\`.`,
-    );
+  signal?.throwIfAborted();
+  if (parseJsonOutput<{ phase?: unknown }>(stdout)?.phase === "Error") {
+    // A failed exec can leave changes in the sandbox before mirror sync downloads them.
+    throw new Error(`OpenShell sandbox ${JSON.stringify(sandboxName)} is in phase "Error". Back up any unsynced files before using openclaw sandbox recreate --session for ${JSON.stringify(sessionKey)}.`);
   }
-  try {
-    await exec(command, [...base, "delete", sandboxName], {
-      timeout: SANDBOX_DELETE_TIMEOUT_MS,
-      ...(signal ? { signal } : {}),
-    });
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    if (!SANDBOX_MISSING_RE.test(execErrorDetail(error))) {
-      throw new Error(`Could not remove failed OpenShell sandbox ${JSON.stringify(sandboxName)}: ${formatErrorMessage(error)}`);
-    }
-  }
-  return "recreated";
 }
 
 /** Resolve through OpenClaw so workspace selection, runtime identity, SSH and creation policy stay native. */
@@ -78,7 +60,7 @@ export async function resolveOpenShellRuntime(agentId: string, sessionKey: strin
         !sandbox.runtimeId || sandbox.backend.runtimeId !== sandbox.runtimeId) {
       throw new Error("OpenClaw did not resolve an isolated OpenShell runtime for this session.");
     }
-    await recoverErrorOpenShellSandbox(sandbox.runtimeId, sessionKey, config, signal);
+    await checkOpenShellSandboxPhase(sandbox.runtimeId, sessionKey, config, signal);
     // OpenShell creates a sandbox lazily on the first command. Start it under the no-network
     // creation policy before granting this member's endpoints or dispatching any user command.
     signal?.throwIfAborted();
