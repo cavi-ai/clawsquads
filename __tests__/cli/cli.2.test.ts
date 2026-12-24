@@ -457,13 +457,16 @@ describe("clawsquads ledger: missing store", () => {
     const ledger = await brokenLedger(root);
     const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>();
     const cli = buildCli({}, { ledger, runClawCommand: run });
-    await cli.run(command, { manifest: await writeManifest(root), json: true, ...opts });
-
-    expect(JSON.parse(cli.stdout[0]!)).toMatchObject({ ok: false });
-    expect(process.exitCode).toBe(1);
-    process.exitCode = 0;
-    expect(run).not.toHaveBeenCalled();
-    ledger.close();
+    const previousExitCode = process.exitCode;
+    try {
+      await cli.run(command, { manifest: await writeManifest(root), json: true, ...opts });
+      expect(JSON.parse(cli.stdout[0]!)).toMatchObject({ ok: false });
+      expect(process.exitCode).toBe(1);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previousExitCode;
+      ledger.close();
+    }
   });
 });
 
