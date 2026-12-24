@@ -100,7 +100,7 @@ describe("the Workshop view's markup", () => {
     expect(html).not.toContain("Rests on:");
   });
 
-  it("offers only Discard for an item that cannot be applied or changes nothing", () => {
+  it("allows a pending approval to finish but disables Apply for invalid items and unchanged suggestions", () => {
     const broken = workshopMarkup([item({ errors: ['step draft: runner "ghost" is not a member'] })], [], "propose");
     expect(broken).toContain('<ul class="errs ws-errors"><li>step draft: runner &quot;ghost&quot; is not a member</li></ul>');
     expect(broken).not.toContain("data-ws-apply");
@@ -109,6 +109,11 @@ describe("the Workshop view's markup", () => {
     expect(same).toContain('<p class="dim ws-same">The same as the workflow the squad has now.</p>');
     expect(same).not.toContain("data-ws-apply");
     expect(same).not.toContain("ws-diff");
+  });
+
+  it("lets a saved but still pending proposal finish after an interrupted approval", () => {
+    const saved = workshopMarkup([item({ source: "proposal", kind: "proposal", id: "proposal:ship", diff: [] })], [], "propose");
+    expect(saved).toContain('data-ws-apply="proposal:ship"');
   });
 
   it("escapes agent-written text", () => {

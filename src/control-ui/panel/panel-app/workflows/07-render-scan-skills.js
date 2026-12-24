@@ -453,8 +453,8 @@ function renderWorkflowStepRow(step, index, steps, lockedIds) {
     "</div></details>" +
     workflowStepDetailsMarkup(step) +
     '<div class="wf-refine-bar">' +
-    '<input type="text" data-wf-refine-input="' + esc(step.id) + '" aria-label="Phase refinement instructions" placeholder="Ask ' + esc(coordinatorId) + ' to adjust this phase…" value="' + esc((state.workflowRefineDrafts && state.workflowRefineDrafts[step.id]) || "") + '"' + (refineBusy ? " disabled" : "") + ">" +
-    '<button type="button" class="btn ghost sm" data-wf-refine-step="' + esc(step.id) + '"' + (refineBusy ? " disabled" : "") + ">" + (refineBusy ? "Refining…" : "Ask agent") + "</button>" +
+    '<input type="text" data-wf-refine-input="' + esc(step.id) + '" aria-label="Phase refinement instructions" placeholder="Ask ' + esc(coordinatorId) + ' to adjust this phase…" value="' + esc((state.workflowRefineDrafts && state.workflowRefineDrafts[step.id]) || "") + '"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" +
+    '<button type="button" class="btn ghost sm" data-wf-refine-step="' + esc(step.id) + '"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" + (refineBusy ? "Refining…" : "Ask agent") + "</button>" +
     "</div>" +
     "</div>";
 

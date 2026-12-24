@@ -132,6 +132,18 @@ describe("askAgentForJson: the gateway envelope itself", () => {
     expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
   });
 
+  it("identifies an unreadable follow-up and points back to the session before a retry", async () => {
+    const result = { meta: { yielded: true }, payloads: [{ text: valid }] };
+    const { deps, run } = harness({
+      code: 0,
+      stdout: JSON.stringify({ status: "ok", result }),
+      stderr: "The follow-up finished, but its reply could not be read. It is in session agent:lead:clawsquads:garden:design.",
+    });
+    const reply = await askAgentForJson(deps, request);
+    expect(!reply.ok && reply.errors[0]).toMatch(/follow-up.*check the session/i);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it.each([0, 1])("reports an interrupted error payload even when the CLI exits %i", async code => {
     const payloads = [
       { text: "```javascript\nconst privateProgram = await loadTools();\n```" },

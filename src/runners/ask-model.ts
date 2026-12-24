@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { parseJsonOutput } from "../cli/cli-output.js";
+import { parseCliJsonValue, parseJsonOutput } from "../cli/cli-output.js";
 import type { ModelRouting } from "../manifest/squad-manifest.js";
 import { JSON_ONLY_INSTRUCTION, validateJsonReply } from "./ask-coordinator.js";
 import { commandErrorMessage, type ClawCommandRunner } from "./claws-add-runner.js";
@@ -39,8 +39,10 @@ export async function askModelForJson<T>(
     "--thinking", "high", "--prompt-stdin", "--json",
   ], `${request.prompt}\n\n${JSON_ONLY_INSTRUCTION}`);
   if (result.code !== 0) return { ok: false, errors: [commandErrorMessage(result)] };
-  const reply = parseJsonOutput<InferenceReply>(result.stdout) ?? parseJsonOutput<InferenceReply>(result.stderr);
-  if (!reply?.ok || !Array.isArray(reply.outputs)) {
+  const reply = [result.stdout, result.stderr]
+    .map(stream => parseCliJsonValue<InferenceReply>(stream) ?? parseJsonOutput<InferenceReply>(stream))
+    .find(value => typeof value?.ok === "boolean");
+  if (reply?.ok !== true || !Array.isArray(reply.outputs)) {
     return { ok: false, errors: ["OpenClaw inference returned no successful model reply."] };
   }
   if (typeof reply.provider !== "string" || !reply.provider || typeof reply.model !== "string" || !reply.model) {

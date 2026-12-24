@@ -38,8 +38,8 @@ function renderWorkflowProposalReview() {
   var refineBusy = !!(state && state.workflowRefineBusy);
   var wholeRefine =
     '<div class="wf-refine-bar" style="margin-top:10px">' +
-    '<input type="text" data-wf-refine-input="__all__" aria-label="Workflow refinement instructions" placeholder="Ask ' + esc(coordinatorId) + ' to revise the whole workflow…" value="' + esc((state.workflowRefineDrafts && state.workflowRefineDrafts.__all__) || "") + '"' + (refineBusy ? " disabled" : "") + ">" +
-    '<button type="button" class="btn ghost sm" data-wf-refine-all="1"' + (refineBusy ? " disabled" : "") + ">" + (refineBusy ? "Revising…" : "Ask agent to revise") + "</button>" +
+    '<input type="text" data-wf-refine-input="__all__" aria-label="Workflow refinement instructions" placeholder="Ask ' + esc(coordinatorId) + ' to revise the whole workflow…" value="' + esc((state.workflowRefineDrafts && state.workflowRefineDrafts.__all__) || "") + '"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" +
+    '<button type="button" class="btn ghost sm" data-wf-refine-all="1"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" + (refineBusy ? "Revising…" : "Ask agent to revise") + "</button>" +
     "</div>";
   return (
     (pendingEntry ? '<p class="dim wfpending-by" style="margin:0 0 10px">Submitted by ' + esc(pendingEntry.submittedBy || "an agent") + " " + ago(Date.parse(pendingEntry.submittedAt)) + ". Nothing is saved until you approve.</p>" : "") +
@@ -51,7 +51,7 @@ function renderWorkflowProposalReview() {
     sessionKeyLine(state.workflowSessionKey) +
     errorsMarkup("drawer") +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
-    '<button type="button" class="btn" data-workflow-approve="1"' + (state.workflowSaveBusy ? " disabled" : "") + ">" + (state.workflowSaveBusy ? "Saving…" : "Approve and save") + "</button>" +
+    '<button type="button" class="btn" data-workflow-approve="1"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" + (state.workflowSaveBusy ? "Saving…" : "Approve and save") + "</button>" +
     (state.workflowPendingId
       ? '<button type="button" class="btn ghost" data-wfpending-reject="' + esc(state.workflowPendingId) + '"' + (state.workflowSaveBusy ? " disabled" : "") + ">Reject</button>" +
         '<button type="button" class="btn ghost" data-workflow-discard="1"' + (state.workflowSaveBusy ? " disabled" : "") + ">Close</button>"
@@ -79,7 +79,8 @@ function renderWorkflowDesign() {
   if (state.workflowProposal) return header + renderWorkflowProposalReview();
   var busy = state.workflowAskBusy;
   var askLabel = busy ? "Asking " + esc(coordinatorId) + "…" : "Ask " + esc(coordinatorId);
-  var askHint = progressMarkup("workflow-ask", "Asking " + coordinatorId, busy) + (busy ? sessionKeyLine(coordinatorSessionKey(coordinatorId, "design")) : "");
+  var askHint = progressMarkup("workflow-ask", "Asking " + coordinatorId, busy) +
+    sessionKeyLine(busy ? coordinatorSessionKey(coordinatorId, "design") : state.workflowSessionKey);
   return (
     header +
     '<p class="dim" style="margin:0 0 10px">' + esc(coordinatorId) + " reads this goal and proposes a graph of steps with dependencies. Nothing is saved until you review and approve it below.</p>" +
@@ -94,8 +95,9 @@ function renderWorkflowDesign() {
   );
 }
 /** The same drawer and step IDs can belong to unrelated workflow drafts. */
-function resetWorkflowDraft() {
-  state._drawerKey = "";
+function resetWorkflowDraft(keepDrawer) {
+  if (/[.](workflow-propose|workflow-refine)$/.test(state.jobRef || "")) setJobRef("");
+  if (!keepDrawer) state._drawerKey = "";
   state.workflowAskDraft = null;
   state.workflowAskRequest = null;
   state.workflowAskBusy = false;
@@ -107,6 +109,17 @@ function resetWorkflowDraft() {
   state.workflowSessionKey = "";
   state.workflowFocusStep = "";
   state.workflowEditing = false;
+  state.workflowSourceRevision = null;
+}
+function finishWorkflowReview() {
+  var otherDrawer = state.node || state.move || (state.add && state.add !== "workflow");
+  resetWorkflowDraft(otherDrawer);
+  if (otherDrawer) render();
+  else go(state.view);
+}
+function savedWorkflowRevision(id) {
+  var revision = SNAPSHOT.workflowRevisions?.[id];
+  return typeof revision === "string" ? revision : null;
 }
 function openWorkflowEditor(workflowId, focusStepId) {
   var list = (SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || [];
@@ -117,6 +130,7 @@ function openWorkflowEditor(workflowId, focusStepId) {
   if (!target) return;
   resetWorkflowDraft();
   state.workflowProposal = JSON.parse(JSON.stringify(target));
+  state.workflowSourceRevision = savedWorkflowRevision(workflowId);
   state.workflowFocusStep = focusStepId || "";
   state.workflowEditing = true;
   clearErrors();
@@ -242,18 +256,19 @@ async function askWorkflowPropose() {
   if (state.workflowAskRequest !== askArgs) return;
   state.workflowAskRequest = null;
   state.workflowAskBusy = false;
-  if (state.workflowProposal || !body || !body.ok || !body.proposal) { render(); return; }
+  if (state.workflowProposal) { render(); return; }
+  state.workflowSessionKey = body?.sessionKey || "";
+  if (!body || !body.ok || !body.proposal) { render(); return; }
   // The operator's Project pick is the only source of a workflow's project: whatever the
   // coordinator's reply carried is dropped, the pick (or its absence) is written on.
   delete body.proposal.project;
   if (project) body.proposal.project = project;
   body.proposal.id = newWorkflowId(body.proposal.id);
   state.workflowProposal = body.proposal;
-  state.workflowSessionKey = body.sessionKey || "";
   render();
 }
 async function refineWorkflowWithAgent(stepId) {
-  if (state.workflowRefineBusy) return;
+  if (state.workflowRefineBusy || state.workflowSaveBusy) return;
   var key = stepId || "__all__";
   var inputEl = document.querySelector('#drawer [data-wf-refine-input="' + key.replace(/"/g, '\\"') + '"]');
   var instruction = inputEl ? inputEl.value.trim() : "";
@@ -270,6 +285,7 @@ async function refineWorkflowWithAgent(stepId) {
   clearErrors();
   render();
   var args = { workflow: current, instruction: instruction };
+  if (state.workflowSourceRevision) args.sourceRevision = state.workflowSourceRevision;
   if (state.workflowEditing) args.editing = true;
   if (state.workflowPendingId) {
     args.pendingId = state.workflowPendingId;
@@ -279,6 +295,7 @@ async function refineWorkflowWithAgent(stepId) {
   var body = await postJob("workflow-refine", args, "workflow-ask", "drawer");
   if (state.workflowRefineBusy !== request) return;
   state.workflowRefineBusy = false;
+  if (state.workflowProposal === proposal && body?.sessionKey) state.workflowSessionKey = body.sessionKey;
   if (!body || !body.ok || !body.proposal) { render(); return; }
   if (state.add !== "workflow" || state.workflowProposal !== proposal || JSON.stringify(workflowProposalFromForm()) !== JSON.stringify(current)) {
     toast("The workflow draft changed while refinement was running. Ask again to revise the current draft.", "err");
@@ -286,7 +303,6 @@ async function refineWorkflowWithAgent(stepId) {
     return;
   }
   state.workflowProposal = body.proposal;
-  state.workflowSessionKey = body.sessionKey || state.workflowSessionKey || "";
   state.workflowRefineDrafts[key] = "";
   if (args.stepId) state.workflowFocusStep = args.stepId;
   render(true);
@@ -363,10 +379,16 @@ function workflowProposalFromForm() {
 /** Approve: builds the edited workflow from the live form and posts it as one manifest edit (clone SNAPSHOT.manifest,
  * upsert manifest.workflows by id) through the nonce-gated route. Only an explicit click reaches here. */
 async function approveWorkflowProposal() {
-  if (state.workflowSaveBusy) return;
+  if (state.workflowSaveBusy || state.workflowRefineBusy) return;
   var workflow = workflowProposalFromForm();
   if (!workflow) return;
   var proposal = state.workflowProposal;
+  if ((state.workflowEditing || state.workflowPendingId) && savedWorkflowRevision(workflow.id) !== (state.workflowSourceRevision || null)) {
+    setErrors(["This workflow changed. Review the current version before saving."], "drawer");
+    render();
+    return;
+  }
+  var submitted = JSON.stringify(workflow);
   if (!state.workflowEditing && !state.workflowPendingId) workflow.id = newWorkflowId(workflow.id);
   state.workflowSaveBusy = proposal;
   render();
@@ -394,8 +416,20 @@ async function approveWorkflowProposal() {
   if (state.workflowSaveBusy !== proposal) return;
   state.workflowSaveBusy = false;
   if (state.workflowProposal !== proposal || !body || !body.ok) { render(); return; }
-  resetWorkflowDraft();
-  go(state.view);
+  // Edits made while the write was in flight belong to the workflow just saved.
+  var latest = state.add === "workflow" ? workflowProposalFromForm() : null;
+  if (latest && JSON.stringify(latest) !== submitted) {
+    latest.id = workflow.id;
+    state.workflowProposal = latest;
+    state.workflowEditing = true;
+    state.workflowSourceRevision = savedWorkflowRevision(workflow.id);
+    state.workflowPendingId = null;
+    state.workflowPendingRevision = null;
+    render(true);
+    poll();
+    return;
+  }
+  finishWorkflowReview();
   poll();
 }
 /** What the danger dialog asks before a workflow is deleted. */

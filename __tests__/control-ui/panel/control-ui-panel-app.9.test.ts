@@ -193,11 +193,12 @@ describe("askWorkflowPropose", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("a propose failure leaves state.workflowProposal null and posts nothing further — the manifest route is never touched", async () => {
-    const post = vi.fn(() => Promise.resolve({ ok: false, errors: ["coordinator unreachable"] }));
+  it("keeps the reported session available after interruption without posting another request", async () => {
+    const post = vi.fn(() => Promise.resolve({ ok: false, errors: ["Check the session before retrying."], sessionKey: "agent:atlas:design-turn" }));
     const state = baseWorkflowState();
-    const { askWorkflowPropose } = loadWorkflowHelpers(workflowSnapshot(), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Ship it" }));
+    const { askWorkflowPropose, renderWorkflowDesign } = loadWorkflowHelpers(workflowSnapshot(), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Ship it" }));
     await askWorkflowPropose();
+    expect(renderWorkflowDesign()).toContain('<code data-session-key="1">agent:atlas:design-turn</code>');
     expect(state.workflowAskBusy).toBe(false);
     expect(state.workflowProposal).toBeNull();
     expect(post).toHaveBeenCalledTimes(1);
@@ -411,6 +412,55 @@ describe("deleteWorkflow", () => {
 });
 
 describe("approveWorkflowProposal", () => {
+  it("does not submit before an active refinement has finished", async () => {
+    const post = vi.fn();
+    const state = baseWorkflowState({ workflowProposal: workflowFixture(), workflowRefineBusy: {} });
+    const api = loadWorkflowHelpers(workflowSnapshot(), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+    await api.approveWorkflowProposal();
+    expect(post).not.toHaveBeenCalled();
+    expect(api.renderWorkflowProposalReview()).toContain('data-workflow-approve="1" disabled');
+  });
+
+  it("keeps edits made during the save as a revision of the newly saved workflow", async () => {
+    const proposal = workflowFixture();
+    const state = baseWorkflowState({ add: "workflow", workflowProposal: proposal });
+    const snapshot = workflowSnapshot();
+    const title = { dataset: { f: "wfTitle0" }, value: "Submitted" };
+    const go = vi.fn();
+    const post = vi.fn().mockResolvedValue({ ok: true });
+    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), go, fakeWorkflowDrawerDocument({ fieldInputs: [title] }));
+    const pending = api.approveWorkflowProposal();
+    title.value = "Still editing";
+    Object.assign(snapshot, { ...workflowSnapshot([proposal]), workflowRevisions: { [proposal.id]: "saved" } });
+    await pending;
+    expect(go).not.toHaveBeenCalled();
+    expect(state).toMatchObject({ workflowEditing: true, workflowProposal: { id: proposal.id }, workflowSourceRevision: "saved" });
+    expect(api.workflowProposalFromForm()?.steps[0].title).toBe("Still editing");
+    await api.approveWorkflowProposal();
+    expect(post.mock.calls[1][1].manifest.workflows.map((wf: WorkflowFixture) => wf.id)).toEqual([proposal.id]);
+  });
+
+  it("discard detaches only a workflow design job so reloading cannot restore it", () => {
+    const state = baseWorkflowState({ workflowProposal: workflowFixture(), jobRef: "job.workflow-refine" });
+    const api = loadWorkflowHelpers(workflowSnapshot(), state, vi.fn(), vi.fn(), vi.fn(), vi.fn());
+    api.discardWorkflowProposal();
+    expect(state.jobRef).toBe("");
+    state.jobRef = "other.workflow-start";
+    api.discardWorkflowProposal();
+    expect(state.jobRef).toBe("other.workflow-start");
+  });
+
+  it("does not close or reset an unrelated drawer opened during a save", async () => {
+    const state = baseWorkflowState({ add: "workflow", workflowProposal: workflowFixture() });
+    const go = vi.fn();
+    const api = loadWorkflowHelpers(workflowSnapshot(), state, async () => ({ ok: true }), vi.fn(), vi.fn(), go, fakeWorkflowDrawerDocument());
+    const pending = api.approveWorkflowProposal();
+    Object.assign(state, { add: null, node: "member", _drawerKey: "node=member" });
+    await pending;
+    expect(go).not.toHaveBeenCalled();
+    expect(state).toMatchObject({ workflowProposal: null, workflowSaveBusy: false, _drawerKey: "node=member" });
+  });
+
   it("does not discard a different draft when a save finishes", async () => {
     const state = baseWorkflowState({ workflowProposal: workflowFixture() });
     const go = vi.fn();

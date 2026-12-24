@@ -4,7 +4,7 @@ import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { extractFunction } from "../../helpers/runtime-source.js";
 
 type Api = {
-  post: (path: string, body: Record<string, unknown>, at?: string) => Promise<unknown>;
+  post: (path: string, body: Record<string, unknown>, at?: string, stale?: () => boolean) => Promise<unknown>;
   errorsMarkup: (at: string) => string;
   findingSentence: (finding: Record<string, string>, manifest: Record<string, unknown>) => string;
   state: { errors: string[] | null; errorsAt: string };
@@ -138,12 +138,21 @@ describe("a manifest save names the manifest it was made from", () => {
     [200, null], [200, "bad"], [200, []], [200, {}],
     [200, { ok: "false" }], [500, { ok: true }], [202, { ok: true, jobId: 4 }],
     [200, { ok: true, snapshot: "broken" }], [422, { ok: false, errors: "bad" }],
+    [202, { ok: true, jobId: "unfinished" }], [503, { ok: false }], [422, { ok: false, errors: [] }],
+    [409, { ok: false, errors: ["  "] }],
   ] as const)("reports an invalid action response (HTTP %i, %j) without throwing or accepting it", async (status, reply) => {
     const { api, state } = loadPost(status, reply, { squad: { id: "s" } });
     const response = await api.post("/plugins/clawsquads/panel/action", { action: "library-setup" }, "work");
     expect(response).toMatchObject({ ok: false });
     expect(state.errorsAt).toBe("work");
     expect(state.errors?.[0]).toContain("HTTP " + status);
+  });
+
+  it("preserves a nested gateway refusal in the setup form and the response", async () => {
+    const { api, state } = loadPost(503, { ok: false, errors: [], error: { message: "Knowledge is unavailable" } }, { squad: { id: "s" } });
+    const reply = await api.post("/plugins/clawsquads/panel/action", { action: "library-setup" }, "libsetup");
+    expect(reply).toMatchObject({ ok: false, errors: ["Knowledge is unavailable"] });
+    expect(state.errors).toEqual(["Knowledge is unavailable"]);
   });
 
   it("sends the page's manifest digest with a manifest save and not with an action", async () => {
@@ -155,6 +164,29 @@ describe("a manifest save names the manifest it was made from", () => {
     expect(sent[0]).toMatchObject({ squad: "s", baseDigest: "d1" });
     expect(sent[1]).not.toHaveProperty("baseDigest");
     expect(sent[2]).toMatchObject({ squad: "s", baseDigest: "shown" });
+  });
+
+  it("does not show an abandoned refinement's failure on another draft", async () => {
+    const snapshot = { squad: { id: "s" }, nonce: "used" };
+    const { api, state, render } = loadPost(422, { ok: false, errors: ["old refusal"], nonce: "fresh" }, snapshot);
+    let abandoned = false;
+    const pending = api.post("/plugins/clawsquads/panel/action", { nonce: "used", action: "workflow-refine" }, "drawer", () => abandoned);
+    abandoned = true;
+    expect(await pending).toBeNull();
+    expect(snapshot.nonce).toBe("fresh");
+    expect(state.errors).toBeNull();
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("keeps unsaved workflow fields when a conflict refreshes the snapshot", async () => {
+    const snapshot = { squad: { id: "s" }, manifestDigest: "before" };
+    const { api, state, render } = loadPost(409, {
+      ok: false, code: "conflict", errors: ["changed"], snapshot: { manifestDigest: "after" },
+    }, snapshot);
+    Object.assign(state, { add: "workflow", workflowProposal: { id: "plan" } });
+    await api.post("/plugins/clawsquads/panel/manifest", { nonce: "n", manifest: { id: "s" } }, "drawer");
+    expect(snapshot.manifestDigest).toBe("after");
+    expect(render).toHaveBeenLastCalledWith(false);
   });
 
   it("shows the squad as it is now after a save refused as out of date, so the next save starts from it", async () => {

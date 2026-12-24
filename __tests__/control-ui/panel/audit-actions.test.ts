@@ -35,7 +35,7 @@ function manifest(): SquadManifest {
 }
 
 describe("audit panel actions", () => {
-  it("rates a grade and bridges skill_patch/workflow_patch suggestions with operator comment context", async () => {
+  async function setup() {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-audit-act-"));
     roots.push(dir);
     const ledger = openLedger(path.join(dir, "ledger.sqlite"));
@@ -126,6 +126,33 @@ describe("audit panel actions", () => {
       },
     };
 
+    return { deps, prompts, gradeId, workflowProposals, ledger, markChanged: () => { changed = true; } };
+  }
+
+  it.each(["submission", "edit", "removal"])("preserves a concurrent workflow %s while the audit model responds", async change => {
+    const { deps, gradeId, workflowProposals, ledger } = await setup();
+    const current = manifest();
+    const flight = { ...deps, getManifest: () => current, run: async (args: string[], input?: string) => {
+      const workflow = current.workflows![0]!;
+      const newer = { ...workflow, goal: "A different objective" };
+      if (change === "submission") await workflowProposals.put(current.id, newer, "writer");
+      else current.workflows = change === "edit" ? [newer] : [];
+      return deps.run(args, input);
+    } };
+    try {
+      const result = await runPanelAction(flight, "grade-suggestion", { gradeId, suggestionId: "s-wf", decision: "apply" });
+      expect(result).toMatchObject({ ok: false, errors: [expect.stringMatching(/changed|no longer exists/i)] });
+      const pending = await workflowProposals.list(current.id);
+      if (change === "submission") expect(pending).toMatchObject([{ workflow: { goal: "A different objective" }, submittedBy: "writer" }]);
+      else expect(pending).toEqual([]);
+      expect(ledger.getWorkflowGrade(gradeId)?.suggestions.find(s => s.id === "s-wf")?.status).toBe("pending");
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("rates a grade and bridges skill_patch/workflow_patch suggestions with operator comment context", async () => {
+    const { deps, prompts, gradeId, workflowProposals, ledger, markChanged } = await setup();
     const rated = await runPanelAction(deps, "workflow-rate", { gradeId, score: 65, comment: "Needs punchier tone" });
     expect(rated.ok).toBe(true);
     expect((rated.grade as { userScore: number }).userScore).toBe(65);
@@ -137,7 +164,7 @@ describe("audit panel actions", () => {
     const skillAction = { gradeId, suggestionId: "s-skill", decision: "apply" };
     expect(await runPanelAction(deps, "grade-suggestion", skillAction)).toMatchObject({ ok: false });
     expect(ledger.getWorkflowGrade!(gradeId)?.suggestions[0]?.status).toBe("pending");
-    changed = true;
+    markChanged();
     const skillRes = await runPanelAction(deps, "grade-suggestion", skillAction);
     expect(skillRes.ok).toBe(true);
     expect(prompts[0]).toContain("Needs punchier tone");

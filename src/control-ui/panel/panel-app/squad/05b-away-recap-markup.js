@@ -183,6 +183,7 @@ function reviewPendingWorkflow(id) {
   if (!entry) return;
   resetWorkflowDraft();
   state.workflowProposal = JSON.parse(JSON.stringify(entry.workflow));
+  state.workflowSourceRevision = savedWorkflowRevision(id);
   state.workflowPendingId = id;
   state.workflowPendingRevision = entry.proposalId;
   go(state.view + "/add=workflow");
@@ -201,8 +202,8 @@ async function rejectPendingWorkflow(id, rowRevision) {
   state.workflowSaveBusy = false;
   if (!body || !body.ok) { render(); return; }
   if (state.workflowPendingId === id && state.workflowPendingRevision === revision) {
-    resetWorkflowDraft();
-    go(state.view);
+    finishWorkflowReview();
+    return;
   }
   render();
 }

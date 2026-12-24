@@ -20,15 +20,16 @@ async function resumeJob() {
   else if (action === "scan-ephemerals") state.discoverBusy = true;
   PROG[slot] = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
   render();
-  var job = await waitJob(id, slot, undefined, squad, action);
+  var job = await waitJob(id, slot, undefined, squad, action, function () {
+    return design && state.workflowAskRequest !== ref;
+  });
   if (workshop) {
     delete PROG[slot];
     state.workshopRecovery = null;
   }
-  if (squad !== SNAPSHOT.squad?.id) return;
+  if (!job || squad !== SNAPSHOT.squad?.id || (design && state.workflowAskRequest !== ref)) return;
   finishJobRef(ref, job);
   if (design) {
-    if (state.workflowAskRequest !== ref) return;
     state.workflowAskRequest = null;
     state.workflowAskBusy = false;
     if (state.workflowProposal) { render(); return; }
@@ -57,6 +58,7 @@ async function resumeJob() {
     resetWorkflowDraft();
     state.workflowProposal = args.workflow;
     state.workflowEditing = args.editing === true;
+    state.workflowSourceRevision = args.sourceRevision || null;
     state.workflowPendingId = args.pendingId || null;
     state.workflowPendingRevision = args.proposalId || null;
     state.workflowFocusStep = args.stepId || "";
@@ -64,7 +66,10 @@ async function resumeJob() {
     state.workflowRefineDrafts[args.stepId || "__all__"] = args.instruction || "";
     go(state.view + "/add=workflow");
   }
-  var outcome = jobOutcome(job, workshop ? "workshop" : action === "workflow-start" || action === "workflow-approve" ? "work" : "drawer");
+  // A completed design job can predate the page load. Its draft is useful,
+  // but its cached snapshot and nonce must not replace this page's versions.
+  if (design && job.state === "failed") state.workflowSessionKey = job.result?.sessionKey || "";
+  var outcome = jobOutcome(job, workshop ? "workshop" : action === "workflow-start" || action === "workflow-approve" ? "work" : "drawer", design);
   jobNotice(action, outcome);
   if (workshop) {
     if (outcome.ok) ensureWorkshop(false, true);
@@ -81,6 +86,7 @@ async function resumeJob() {
     toast("Workflow proposal is ready to review.", "ok", { label: "Review", run: function () { go(state.view + "/add=workflow"); } });
   } else if (action === "workflow-refine" && outcome.proposal) {
     state.workflowEditing = args.editing === true;
+    state.workflowSourceRevision = args.sourceRevision || null;
     state.workflowPendingId = args.pendingId || null;
     state.workflowPendingRevision = args.proposalId || null;
     state.workflowProposal = outcome.proposal;
