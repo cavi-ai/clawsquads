@@ -117,7 +117,7 @@ describe("findingSentence", () => {
 });
 
 describe("a manifest save names the manifest it was made from", () => {
-  function loadPost(status: number, reply: Record<string, unknown>, snapshot: Record<string, unknown>) {
+  function loadPost(status: number, reply: unknown, snapshot: Record<string, unknown>) {
     const names = ["esc", "setErrors", "clearErrors", "errorsMarkup", "capitalize", "findingSentence", "openshellFindingParts", "refusalLines", "displayNameOf", "humanizeId"];
     const body =
       names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
@@ -133,6 +133,18 @@ describe("a manifest save names the manifest it was made from", () => {
     const api = new Function("state", "SNAPSHOT", "fetch", "render", "applySkin", body)(state, snapshot, fetchStub, render, vi.fn()) as Pick<Api, "post">;
     return { api, sent, state, render };
   }
+
+  it.each([
+    [200, null], [200, "bad"], [200, []], [200, {}],
+    [200, { ok: "false" }], [500, { ok: true }], [202, { ok: true, jobId: 4 }],
+    [200, { ok: true, snapshot: "broken" }], [422, { ok: false, errors: "bad" }],
+  ] as const)("reports an invalid action response (HTTP %i, %j) without throwing or accepting it", async (status, reply) => {
+    const { api, state } = loadPost(status, reply, { squad: { id: "s" } });
+    const response = await api.post("/plugins/clawsquads/panel/action", { action: "library-setup" }, "work");
+    expect(response).toMatchObject({ ok: false });
+    expect(state.errorsAt).toBe("work");
+    expect(state.errors?.[0]).toContain("HTTP " + status);
+  });
 
   it("sends the page's manifest digest with a manifest save and not with an action", async () => {
     const snapshot = { configured: true, squad: { id: "s" }, manifest: { id: "s" }, manifestDigest: "d1", nonce: "n1" };

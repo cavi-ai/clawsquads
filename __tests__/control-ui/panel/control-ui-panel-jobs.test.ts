@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { extractFunction } from "../../helpers/runtime-source.js";
+import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
+import { workflowSnapshot } from "../../helpers/panel-app-runtime.js";
 
-type Job = { state: string; step?: number; of?: number; result?: unknown; errors?: string[]; args?: unknown };
+type Job = { state: string; id?: string; action?: string; step?: number; of?: number; result?: unknown; errors?: string[]; args?: unknown };
 type Api = {
   progressMarkup: (slot: string, label: string, busy: boolean) => string;
   tickProgress: () => void;
@@ -217,6 +219,36 @@ describe("postJob and resume", () => {
     expect(api.toasts.map((t) => t[0])).toEqual(["Workflow proposal finished.", "Workflow proposal is ready to review."]);
   });
 
+  it.each([
+    ["?keep=1", "j.workflow-propose"],
+    ["?squad=old&keep=1", ""],
+  ])("keeps the current squad on reload with query %s and job %s", (query, jobRef) => {
+    const location = { hash: "#fight&wf=old", href: "https://example.org/panel" + query + "#fight&wf=old" };
+    const history = { replaceState: vi.fn() };
+    new Function("state", "SNAPSHOT", "location", "history",
+      extractFunction(PANEL_APP_SOURCE, "hashWithWf") + "\n" + extractFunction(PANEL_APP_SOURCE, "syncWfHash") + "\nsyncWfHash();",
+    )({ jobRef }, { squad: { id: "current" } }, location, history);
+    const url = new URL(history.replaceState.mock.calls[0]![2], location.href);
+    expect(url.searchParams.get("squad")).toBe("current");
+    expect(url.searchParams.get("keep")).toBe("1");
+    expect(url.hash).toBe(jobRef ? "#fight&job=j.workflow-propose" : "#fight");
+  });
+
+  it.each([
+    { id: "different-job" }, { action: "scan-propose" }, { resultSquad: "different-squad" },
+  ])("cannot load an unrelated result after a reload with %j", async mismatch => {
+    const api = load({ fetchJobs: [{
+      state: "done", id: "job", action: "workflow-propose", ...mismatch,
+      result: { proposal: { id: "other" }, nonce: "other-nonce", snapshot: { squad: { id: "resultSquad" in mismatch ? mismatch.resultSquad : "current" } } },
+    }] });
+    api.SNAPSHOT.squad = { id: "current" };
+    api.state.jobRef = "job.workflow-propose";
+    await api.resumeJob();
+    expect(api.state.workflowProposal).toBeUndefined();
+    expect(api.state.workflowAskBusy).toBe(false);
+    expect(api.SNAPSHOT).toMatchObject({ squad: { id: "current" }, nonce: "n0" });
+  });
+
   it("restores pending approvals and start failures after reattaching to a workflow job", async () => {
     const pendingApprovals = [{ stepId: "signoff", prompt: "Approve the cut?" }];
     const startFailures = [{ stepId: "cut", error: "owner busy" }];
@@ -240,6 +272,35 @@ describe("postJob and resume", () => {
     expect(api.state.workflowAskBusy).toBe(true);
     expect(api.state.jobRef).toBe("job-next.workflow-propose");
     expect(api.SNAPSHOT.nonce).toBe("n0");
+  });
+
+  it("restores the goal and selected project when a resumed workflow request fails", async () => {
+    const args = { goal: "Ship <demo>", project: "docs" };
+    const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"] }] });
+    api.state.jobRef = "job-f.workflow-propose";
+    await api.resumeJob();
+    const snapshot = workflowSnapshot();
+    Object.assign(snapshot.manifest as object, { projects: [{ id: "docs", name: "Docs", path: "/docs" }] });
+    const editor = loadWorkflowHelpers(snapshot, api.state, vi.fn(), vi.fn(), vi.fn(), vi.fn());
+    const markup = editor.renderWorkflowDesign();
+    expect(markup).toContain("Ship &lt;demo&gt;</textarea>");
+    expect(markup).toContain('<option value="docs" selected>');
+    expect(markup).toContain("interrupted");
+  });
+
+  it("recovers the edited pending draft and instruction when reattaching to a failed refinement", async () => {
+    const workflow = { id: "plan", steps: [{ id: "build", title: "Edited title", runner: "lead" }] };
+    const api = load({ fetchJobs: [{
+      state: "failed", errors: ["agent interrupted"],
+      args: { workflow, instruction: "Add a review", stepId: "build", pendingId: "plan", proposalId: "original" },
+    }] });
+    api.state.jobRef = "job-f.workflow-refine";
+    await api.resumeJob();
+    expect(api.state).toMatchObject({
+      workflowProposal: workflow, workflowPendingId: "plan", workflowPendingRevision: "original",
+      workflowFocusStep: "build", workflowRefineDrafts: { build: "Add a review" },
+      errors: ["agent interrupted"], errorsAt: "drawer", workflowAskBusy: false,
+    });
   });
 
   it("keeps the reviewed proposal identity when reattaching to a refinement", async () => {

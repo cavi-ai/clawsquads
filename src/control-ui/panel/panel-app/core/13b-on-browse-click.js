@@ -111,13 +111,23 @@ function hashWithWf(hash) {
   if (state.wf) base += "&wf=" + encodeURIComponent(state.wf);
   return state.jobRef ? base + "&job=" + encodeURIComponent(state.jobRef) : base;
 }
+/** Keep a reload on the job's squad, including after an in-place squad switch.
+ * Unpinned pages still open on the gateway's last selection. */
+function panelNavigationUrl(hash) {
+  if (!SNAPSHOT.squad?.id) return hash;
+  var url = new URL(location.href);
+  if (!state.jobRef && !url.searchParams.has("squad")) return hash;
+  url.searchParams.set("squad", SNAPSHOT.squad.id);
+  url.hash = hash;
+  return url.toString();
+}
 /** Rewrites the current hash so it carries state.wf — after a pick, and after a navigation that
  * arrived without it (an <a href="#cabinet"> click). replaceState fires no hashchange. */
 function syncWfHash() {
   var next = hashWithWf(location.hash || state.view);
   if (next === location.hash) return;
   try {
-    history.replaceState(null, "", next);
+    history.replaceState(null, "", panelNavigationUrl(next));
   } catch (e) {
     // an opaque-origin preview refuses it; the in-memory pick still holds until a reload.
   }
@@ -129,7 +139,7 @@ function go(hash) {
   // replaceState keeps view switches out of the Control UI's shared history. A host that refuses
   // it (an opaque-origin preview, for one) must not lose the switch itself.
   try {
-    history.replaceState(null, "", hash);
+    history.replaceState(null, "", panelNavigationUrl(hash));
   } catch (e) {
     location.hash = hash;
   }

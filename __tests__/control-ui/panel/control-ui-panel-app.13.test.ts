@@ -63,6 +63,17 @@ describe("agent-submitted workflow proposals in the tab", () => {
     expect(html).toContain('data-wfpending-reject="career-hunt"');
   });
 
+  it("switching to a pending review leaves the old drawer fields and refinement behind", () => {
+    const state = baseWorkflowState({
+      _drawerKey: "add=workflow", workflowProposal: workflowFixture(), workflowFocusStep: "plan",
+      workflowRefineDrafts: { __all__: "previous instruction" }, workflowRefineBusy: {},
+    });
+    const api = loadWorkflowHelpers(pendingSnapshot([pendingEntry()]), state, vi.fn(), vi.fn(), vi.fn(), vi.fn());
+    api.reviewPendingWorkflow("career-hunt");
+    expect(state).toMatchObject({ _drawerKey: "", workflowFocusStep: "", workflowRefineBusy: false });
+    expect(api.renderWorkflowProposalReview()).not.toContain("previous instruction");
+  });
+
   it("Approve identifies the reviewed revision after another proposal replaces it", async () => {
     const post = vi.fn(() => Promise.resolve({ ok: true }));
     const state = baseWorkflowState();

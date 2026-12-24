@@ -181,11 +181,8 @@ function pendingWorkflowById(id) {
 function reviewPendingWorkflow(id) {
   var entry = pendingWorkflowById(id);
   if (!entry) return;
-  state.workflowAskRequest = null;
-  state.workflowAskBusy = false;
+  resetWorkflowDraft();
   state.workflowProposal = JSON.parse(JSON.stringify(entry.workflow));
-  state.workflowSessionKey = "";
-  state.workflowEditing = false;
   state.workflowPendingId = id;
   state.workflowPendingRevision = entry.proposalId;
   go(state.view + "/add=workflow");
@@ -204,9 +201,7 @@ async function rejectPendingWorkflow(id, rowRevision) {
   state.workflowSaveBusy = false;
   if (!body || !body.ok) { render(); return; }
   if (state.workflowPendingId === id && state.workflowPendingRevision === revision) {
-    state.workflowProposal = null;
-    state.workflowPendingId = null;
-    state.workflowPendingRevision = null;
+    resetWorkflowDraft();
     go(state.view);
   }
   render();

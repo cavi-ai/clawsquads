@@ -14,11 +14,8 @@
 // `--json` does NOT print the agent's reply: it prints the gateway's own envelope,
 // `{ runId, status, summary, result: { payloads: [{ text }] }, deliveryStatus }` (host source:
 // buildGatewayJsonResponse in openclaw's src/commands/agent-via-gateway.ts). The agent's answer is
-// the `text` of those payloads, and the JSON we asked for is a string inside it. So the envelope is
-// parsed first, the final payload texts are joined, and only then is the
-// plugin's usual "find the JSON in CLI output" convention (parseJsonOutput) applied to what the
-// agent actually said. Parsing the stream directly would validate the envelope against the caller's
-// schema and fail every single time.
+// inside that envelope. If the turn yielded to another agent, the CLI appends followUpPayloads
+// to the original envelope. Only the completed answer is a candidate for schema validation.
 //
 // The parsed payload is validated against the caller's own zod schema — a bad shape or non-JSON
 // reply is `ok: false`, never a throw and never a silently coerced partial object.
@@ -75,6 +72,9 @@ export const JSON_ONLY_INSTRUCTION =
   "Reply with JSON only: a single JSON value matching the requested shape, with no prose and no code fence around it.";
 
 const FENCED_BLOCK = /```(?:json)?\s*([\s\S]*?)```/i;
+const TOOL_INTERRUPTED = /^\s*Tool call interrupted(?:\.| before a result was recorded)/im;
+const interruptionMessage = (subject: string) =>
+  `${subject} was interrupted before the tool returned a result. Check the session before retrying.`;
 
 /** Strips one markdown code fence around the reply, if the agent wrapped its JSON in one anyway. */
 function unfence(raw: string): string {
@@ -85,8 +85,8 @@ function unfence(raw: string): string {
 export function validateJsonReply<T>(raw: string, schema: z.ZodType<T>, subject: string):
   { ok: true; data: T } | { ok: false; errors: string[] } {
   // An interrupted tool result can follow code or an earlier draft. Neither is the final answer.
-  if (/^\s*Tool call interrupted(?:\.| before a result was recorded)/im.test(raw)) {
-    return { ok: false, errors: [`${subject} was interrupted before the tool returned a result. Check the session before retrying.`] };
+  if (TOOL_INTERRUPTED.test(raw)) {
+    return { ok: false, errors: [interruptionMessage(subject)] };
   }
   // Parse a complete reply first. Markdown inside a JSON string is part of the data.
   const parsed = parseJsonOutput(raw) ?? parseJsonOutput(unfence(raw));
@@ -107,7 +107,16 @@ export function validateJsonReply<T>(raw: string, schema: z.ZodType<T>, subject:
 
 type AgentReply = {
   payloads?: { text?: unknown; isError?: boolean; isStatusNotice?: boolean; isCommentary?: boolean; isReasoning?: boolean }[];
-  meta?: { aborted?: boolean; continuationPending?: boolean; error?: { message?: unknown } };
+  meta?: {
+    aborted?: boolean;
+    yielded?: boolean;
+    continuationPending?: boolean;
+    pendingToolCalls?: unknown[];
+    stopReason?: string;
+    error?: { message?: unknown };
+    terminalReply?: { disposition?: string };
+    finalAssistantVisibleText?: string;
+  };
 };
 type GatewayAgentEnvelope = AgentReply & {
   status?: unknown;
@@ -115,6 +124,7 @@ type GatewayAgentEnvelope = AgentReply & {
   error?: { message?: unknown } | string;
   message?: unknown;
   result?: AgentReply;
+  followUpPayloads?: AgentReply["payloads"];
 };
 
 /** The gateway nests the reply in result. A local agent turn prints the payloads directly. */
@@ -122,18 +132,33 @@ function agentReply(result: ClawCommandResult, subject: string): { text: string 
   const envelope = [result.stdout, result.stderr]
     .map(stream => parseCliJsonValue<GatewayAgentEnvelope>(stream))
     .find(reply => reply && (reply.result || reply.payloads || reply.status));
-  const { payloads, meta } = envelope?.result ?? envelope ?? {};
+  const turn = envelope?.result ?? envelope;
+  const meta = turn?.meta;
   const status = trimmedString(envelope?.status);
-  if (meta?.aborted || meta?.continuationPending || meta?.error || (status && status !== "ok" && status !== "completed")) {
+  // Yielded payloads are an acknowledgement or draft. Never fall back to them if the follow-up is missing.
+  const selected = meta?.yielded ? envelope?.followUpPayloads : turn?.payloads;
+  const payloads = Array.isArray(selected) ? selected : [];
+  if (payloads.some(payload => typeof payload?.text === "string" && TOOL_INTERRUPTED.test(payload.text))) {
+    return { error: interruptionMessage(subject) };
+  }
+  const aborted = meta?.aborted || meta?.stopReason === "aborted";
+  const failedStatus = status && status !== "ok" && status !== "completed" ? status : undefined;
+  if (aborted || meta?.error || meta?.stopReason === "error" || failedStatus) {
     const error = typeof envelope?.error === "string" ? envelope.error : envelope?.error?.message;
-    const reason = meta?.aborted ? "aborted" : meta?.continuationPending ? "still in progress"
-      : trimmedString(meta?.error?.message) ?? trimmedString(error) ?? trimmedString(envelope?.message)
-        ?? trimmedString(envelope?.summary) ?? status ?? "the turn failed";
+    const reason = trimmedString(meta?.error?.message) ?? trimmedString(error) ?? trimmedString(envelope?.message)
+      ?? (failedStatus && trimmedString(envelope?.summary)) ?? failedStatus ?? (aborted ? "aborted" : "the turn failed");
     return { error: `${subject} returned no reply: ${reason.slice(0, 240)}` };
   }
-  if (result.code !== 0) return { error: commandErrorMessage(result) };
-  if (!Array.isArray(payloads)) return { error: `${subject} returned no reply.` };
   if (payloads.some(payload => payload?.isError)) return { error: `${subject} returned an error. Check the session for details.` };
+  if (result.code !== 0) return { error: commandErrorMessage(result) };
+  if (!meta?.yielded) {
+    if (meta?.continuationPending || meta?.pendingToolCalls?.length) {
+      return { error: `${subject} returned no reply: still in progress.` };
+    }
+    if (meta?.terminalReply?.disposition === "silent") return { error: `${subject} returned no reply.` };
+    const final = trimmedString(meta?.finalAssistantVisibleText);
+    if (final) return { text: final };
+  }
   const texts = payloads
     .filter(payload => !payload?.isStatusNotice && !payload?.isReasoning && !payload?.isCommentary)
     .map((payload) => (typeof payload?.text === "string" ? payload.text : ""))

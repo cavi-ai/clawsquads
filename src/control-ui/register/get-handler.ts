@@ -272,7 +272,7 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         // Same cross-site proof as ?catalog=1; the id is a 144-bit random, bound to this scope.
         const read = guardRead(ctx, req, res, url);
         if (!read) return true;
-        const job = jobs.get(scope(), jobId);
+        const job = jobs.get(scope(), jobId, manifest?.id);
         return read.json(job ? 200 : 404, job ? { ok: true, ...job } : { ...fail("that job is gone (the gateway restarted or it expired)"), state: "failed" });
       }
 
@@ -290,7 +290,7 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
           const started = jobs.start(scope(), `${manifest.id}\0scan-ephemerals`, "scan-ephemerals", undefined, async (progress) => ({
             ok: true,
             result: await scanAllWorkspaceEphemerals(manifest, { ...scanDeps, progress }),
-          }));
+          }), manifest.id);
           return read.json(202, { ok: true, jobId: started.job.id, existing: started.existing, startedAt: started.job.startedAt });
         }
         const scan =

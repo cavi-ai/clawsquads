@@ -91,6 +91,87 @@ describe("askAgentForJson: the gateway envelope itself", () => {
   const request = { agentId: "lead", squadId: "garden", purpose: "design" as const, prompt: "design", schema: proposalSchema };
   const valid = '{"name":"design","steps":["write"]}';
 
+  it.each(["gateway", "local"])("takes the %s CLI follow-up, never the proposal from the yielded turn", async mode => {
+    const turn = {
+      meta: { yielded: true, continuationPending: true },
+      payloads: [{ text: '{"name":"draft","steps":[]}' }],
+    };
+    const envelope = mode === "gateway" ? { status: "ok", result: turn } : turn;
+    const { deps } = harness(ok(JSON.stringify({ ...envelope, followUpPayloads: [{ text: valid }] })));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
+  });
+
+  it.each([
+    { followUpPayloads: undefined },
+    { followUpPayloads: [] },
+    { followUpPayloads: [{ isError: true, text: "Follow-up failed" }] },
+  ])(
+    "does not recover the original draft from an unreadable follow-up (%j)", async ({ followUpPayloads }) => {
+      const result = { meta: { yielded: true }, payloads: [{ text: valid }] };
+      const { deps } = harness(ok(JSON.stringify({ status: "ok", result, followUpPayloads })));
+      expect(await askAgentForJson(deps, request)).toMatchObject({ ok: false });
+    },
+  );
+
+  it.each([
+    { pendingToolCalls: [{ id: "t1", name: "list", arguments: "{}" }] },
+    { terminalReply: { disposition: "silent" } },
+    { stopReason: "error" },
+    { stopReason: "aborted" },
+  ])("rejects a draft when the host has no completed answer (%j)", async meta => {
+    const { deps } = harness(ok(JSON.stringify({ status: "ok", result: { meta, payloads: [{ text: valid }] } })));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: false });
+  });
+
+  it("uses the host's final visible answer when payloads include an earlier draft", async () => {
+    const result = {
+      meta: { finalAssistantVisibleText: valid },
+      payloads: [{ text: '{"name":"draft","steps":[]}' }, { text: valid }],
+    };
+    const { deps } = harness(ok(JSON.stringify({ status: "ok", result })));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
+  });
+
+  it.each([0, 1])("reports an interrupted error payload even when the CLI exits %i", async code => {
+    const payloads = [
+      { text: "```javascript\nconst privateProgram = await loadTools();\n```" },
+      { isError: true, text: "Tool call interrupted. This run was stopped on request." },
+    ];
+    const { deps, run } = harness({ code, stdout: JSON.stringify({ payloads }, null, 2), stderr: "" });
+    const result = await askAgentForJson(deps, request);
+    expect(!result.ok && result.errors[0]).toMatch(/interrupted/i);
+    expect(JSON.stringify(result)).not.toContain("privateProgram");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the host's abort cause even if a draft exists", async () => {
+    const meta = { aborted: true, error: { kind: "incomplete_turn", message: "Tool execution timed out" } };
+    const { deps } = harness(fail(JSON.stringify({ payloads: [{ text: valid }], meta })));
+    const result = await askAgentForJson(deps, request);
+    expect(!result.ok && result.errors[0]).toContain("Tool execution timed out");
+  });
+
+  it("does not use a previously visible draft after an interrupted tool result", async () => {
+    const payloads = [{ text: valid }, { text: "Tool call interrupted. This run was stopped on request." }];
+    const { deps } = harness(ok(JSON.stringify({ payloads, meta: { finalAssistantVisibleText: valid } })));
+    const result = await askAgentForJson(deps, request);
+    expect(!result.ok && result.errors[0]).toMatch(/interrupted/i);
+  });
+
+  it("does not echo a failed tool program when the CLI returns a compact failure envelope", async () => {
+    const payloads = [{ text: "const privateProgram = await loadTools();" }, { text: "failed", isError: true }];
+    const { deps } = harness(fail(JSON.stringify({ payloads })));
+    const result = await askAgentForJson(deps, request);
+    expect(!result.ok && result.errors[0]).toMatch(/error/i);
+    expect(JSON.stringify(result)).not.toContain("privateProgram");
+  });
+
+  it("keeps a failed turn failed even if it also contains a finished follow-up", async () => {
+    const result = { meta: { yielded: true, aborted: true } };
+    const { deps } = harness(ok(JSON.stringify({ result, followUpPayloads: [{ text: valid }] })));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: false });
+  });
+
   it("reports a stopped tool call without echoing the tool program or retrying the turn", async () => {
     const { deps, run } = harness(reply(
       "```javascript\nconst privateProgram = await loadTools();\n```",

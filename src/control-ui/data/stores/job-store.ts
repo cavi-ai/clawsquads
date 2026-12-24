@@ -32,12 +32,13 @@ export type JobRunner = (progress: (step: number, of: number) => void) => Promis
 
 export type JobStore = {
   /** Starts `run` in the background, or returns the running job that already holds `dedupeKey`. */
-  start(scope: string, dedupeKey: string, action: string, args: unknown, run: JobRunner): { job: JobView; existing: boolean };
-  get(scope: string, id: string): JobView | undefined;
+  start(scope: string, dedupeKey: string, action: string, args: unknown, run: JobRunner, squadId?: string): { job: JobView; existing: boolean };
+  get(scope: string, id: string, squadId?: string): JobView | undefined;
   size(scope: string): number;
 };
 
-type Entry = JobView & { dedupeKey: string };
+// The capacity limit is per install. Drafts and results belong to the squad that started them.
+type Entry = JobView & { dedupeKey: string; squadId?: string };
 
 export function createJobStore(o: { ttlMs?: number; maxRunMs?: number; max?: number; now?: () => number; newId?: () => string } = {}): JobStore {
   const ttl = o.ttlMs ?? JOB_TTL_MS;
@@ -57,15 +58,15 @@ export function createJobStore(o: { ttlMs?: number; maxRunMs?: number; max?: num
     return jobs;
   };
   const view = (job: Entry): JobView => {
-    const { dedupeKey: _dedupeKey, ...rest } = job;
+    const { dedupeKey: _dedupeKey, squadId: _squadId, ...rest } = job;
     return { ...rest };
   };
 
   return {
-    start(scope, dedupeKey, action, args, run) {
+    start(scope, dedupeKey, action, args, run, squadId) {
       const jobs = prune(scope);
       for (const job of jobs.values()) {
-        if (job.state === "running" && job.dedupeKey === dedupeKey) return { job: view(job), existing: true };
+        if (job.state === "running" && job.squadId === squadId && job.dedupeKey === dedupeKey) return { job: view(job), existing: true };
       }
       // Losing an active job also loses its duplicate guard. Make room only after checking for a join.
       if (jobs.size >= max) {
@@ -73,7 +74,7 @@ export function createJobStore(o: { ttlMs?: number; maxRunMs?: number; max?: num
         if (!finished) throw Object.assign(new Error("All job slots are running."), { code: "JOB_CAPACITY" });
         jobs.delete(finished.id);
       }
-      const job: Entry = { id: newId(), action, dedupeKey, state: "running", args, startedAt: now() };
+      const job: Entry = { id: newId(), action, dedupeKey, squadId, state: "running", args, startedAt: now() };
       jobs.set(job.id, job);
       const finish = (patch: Partial<Entry>) => {
         Object.assign(job, patch, { finishedAt: now() });
@@ -94,9 +95,9 @@ export function createJobStore(o: { ttlMs?: number; maxRunMs?: number; max?: num
       })();
       return { job: view(job), existing: false };
     },
-    get(scope, id) {
+    get(scope, id, squadId) {
       const job = prune(scope).get(id);
-      return job ? view(job) : undefined;
+      return job && (job.squadId === undefined || job.squadId === squadId) ? view(job) : undefined;
     },
     size(scope) {
       return prune(scope).size;
