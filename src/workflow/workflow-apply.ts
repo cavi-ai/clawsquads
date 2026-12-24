@@ -52,7 +52,7 @@ type WorkflowApplyOptions = ManifestChange & {
   sourceRevision?: string;
   expectedRevision?: string | null;
   coordinator?: string;
-  stillPending?: () => Promise<boolean>;
+  pending?: { store: WorkflowProposalStore; digest: string };
 };
 export type WorkflowApplier = (squadId: string, workflow: SquadWorkflow, options?: WorkflowApplyOptions) => Promise<WorkflowApplyResult>;
 
@@ -69,9 +69,6 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
   let chain: Promise<unknown> = Promise.resolve();
 
   const apply = async (squadId: string, workflow: SquadWorkflow, options?: WorkflowApplyOptions): Promise<WorkflowApplyResult> => {
-    if (options?.stillPending && !await options.stillPending()) {
-      return { ok: false, errors: ["The pending workflow proposal changed before the write."] };
-    }
     deps.registry.invalidate();
     const entry = deps.registry.get(squadId);
     const current = entry?.manifest;
@@ -87,7 +84,7 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
     const previous = existing.find((wf) => wf.id === checked.workflow.id);
     const revision = previous ? workflowRevision(previous) : null;
     // A verified pending item may be retried after a successful save interrupted before cleanup.
-    if (options?.stillPending && previous && revision === workflowRevision(checked.workflow)) {
+    if (options?.pending && previous && revision === workflowRevision(checked.workflow)) {
       return options.sourceRevision ? { ok: true, saved: previous } : { ok: true };
     }
     if (options?.sourceRevision && revision !== options.sourceRevision) {
@@ -124,7 +121,16 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
   };
 
   return (squadId, workflow, options) => {
-    const run = chain.then(() => apply(squadId, workflow, options));
+    const run = chain.then(async (): Promise<WorkflowApplyResult> => {
+      const pending = options?.pending;
+      if (!pending) return apply(squadId, workflow, options);
+      try {
+        const result = await pending.store.withPending(squadId, pending.digest, () => apply(squadId, workflow, options));
+        return result ?? { ok: false, errors: ["The pending workflow proposal changed before the write."] };
+      } catch (error) {
+        return { ok: false, errors: [formatErrorMessage(error)] };
+      }
+    });
     chain = run.catch(() => undefined);
     return run;
   };
@@ -191,7 +197,7 @@ export async function applyCoordinatorProposals(deps: CoordinatorSweepDeps): Pro
       const result = await deps.apply(manifest.id, proposal.workflow, {
         coordinator: proposal.submittedBy,
         expectedRevision: proposal.retryFrom ?? null,
-        stillPending: async () => (await deps.store.list(manifest.id)).some((item) => proposalDigest(item) === digest),
+        pending: { store: deps.store, digest },
       });
       if (result.ok) {
         const removed = await deps.store.remove(manifest.id, proposal.workflow.id, {

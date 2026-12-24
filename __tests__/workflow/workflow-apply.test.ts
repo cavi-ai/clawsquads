@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { listManifestHistory } from "../../src/manifest/squad-history.js";
+import { writeManifestAtomic } from "../../src/manifest/manifest-write.js";
 import { workflowRevision } from "../../src/workflow/workflow-run.js";
 import { cliWorkboardPort } from "../../src/host/host-port.js";
 import { workshopRun } from "../helpers/workshop-fixture.js";
 import { createSquadRegistry, routerFor } from "../../src/squad/squad-registry.js";
 import { applyCoordinatorProposals, createWorkflowApplier } from "../../src/workflow/workflow-apply.js";
 import { registerSquadWorkflowTool } from "../../src/workflow/workflow-proposal-tool.js";
-import { createWorkflowProposalStore } from "../../src/workflow/workflow-proposals.js";
+import { createWorkflowProposalStore, proposalDigest } from "../../src/workflow/workflow-proposals.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -202,15 +203,31 @@ describe("applyCoordinatorProposals", () => {
     expect(await manifestWorkflows()).toEqual([]);
   });
 
+  it("keeps the proposal locked until the recovered manifest write finishes", async () => {
+    const { registry, store, manifestWorkflows, manifestPath } = await setup();
+    await store.put("career", workflow(), "mira");
+    const proposalFile = path.resolve(path.dirname(manifestPath), "../../proposals/career.json");
+    const apply = createWorkflowApplier({ registry, write: async (...args) => {
+      expect(await fs.stat(proposalFile + ".lock")).toBeDefined();
+      await writeManifestAtomic(...args);
+    } });
+    await applyCoordinatorProposals({ registry, store, apply });
+    expect(await manifestWorkflows()).toEqual(["job-hunt"]);
+    expect(await store.list("career")).toEqual([]);
+  });
+
   it("verifies the current pending selection before cleanup of an exact audit replay", async () => {
-    const { registry, apply } = await setup();
+    const { registry, store, apply } = await setup();
     const draft = { ...workflow(), name: "Audit" };
     expect((await apply("career", draft)).ok).toBe(true);
     const cleanup = createWorkflowApplier({ registry, write: async () => { throw new Error("unexpected second write"); } });
     const options = { operatorApproved: true, sourceRevision: workflowRevision(workflow()) };
     expect((await cleanup("career", draft, options)).ok).toBe(false);
-    expect((await cleanup("career", draft, { ...options, stillPending: async () => false })).ok).toBe(false);
-    expect(await cleanup("career", draft, { ...options, stillPending: async () => true })).toEqual({ ok: true, saved: draft });
+    const stored = await store.put("career", draft, "mira");
+    if (!stored.ok) throw new Error(stored.errors.join("\n"));
+    expect((await cleanup("career", draft, { ...options, pending: { store, digest: "changed" } })).ok).toBe(false);
+    expect(await cleanup("career", draft, { ...options, pending: { store, digest: proposalDigest(stored.entry) } }))
+      .toEqual({ ok: true, saved: draft });
   });
 
   it("does not confirm an audit write if another same-ID revision replaced it", async () => {

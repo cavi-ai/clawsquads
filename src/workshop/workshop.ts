@@ -102,11 +102,10 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
   const { item } = found;
   if (item.errors.length) return { ok: false, errors: item.errors };
   const baseDigest = manifestReadDigest(manifest);
-  const stillPending = async () => (await deps.proposals.list(manifest.id))
-    .some(entry => entry.workflow.id === item.workflowId && proposalDigest(entry) === item.proposalDigest);
+  const pending = item.proposalDigest ? { store: deps.proposals, digest: item.proposalDigest } : undefined;
   const applied = await deps.apply(manifest.id, item.workflow, {
     actor: deps.actor, operatorApproved: true,
-    ...(item.source === "proposal" ? { stillPending } : {}),
+    ...(pending ? { pending } : {}),
     ...(item.sourceRevision ? { sourceRevision: item.sourceRevision } : {}),
     ...(baseDigest ? { baseDigest } : {}),
   });

@@ -179,6 +179,8 @@ export function workflowProposalId(entry: PendingWorkflowProposal): string {
 export type WorkflowProposalStore = {
   /** Newest first. A missing, oversized or unparseable file reads as none. */
   list: (squadId: string) => Promise<PendingWorkflowProposal[]>;
+  /** Keeps the selected proposal pending for the duration of a manifest write. */
+  withPending: <T>(squadId: string, digest: string, write: () => Promise<T>) => Promise<T | undefined>;
   /** Stores (or replaces, by workflow id) a proposal the caller already validated. */
   put: (
     squadId: string,
@@ -275,6 +277,15 @@ export function createWorkflowProposalStore(
     async list(squadId) {
       const file = fileFor(squadId);
       return file ? byNewest((await readEntries(file, "list"))?.entries ?? []) : [];
+    },
+    async withPending(squadId, digest, write) {
+      const file = fileFor(squadId);
+      if (!file) return undefined;
+      return withWriteLock(file, async () => {
+        const current = await readEntries(file, "write");
+        if (!current?.entries.some((entry) => proposalDigest(entry) === digest)) return undefined;
+        return write();
+      });
     },
     async put(squadId, workflow, submittedBy, source, expectedProposalId) {
       const file = fileFor(squadId);
