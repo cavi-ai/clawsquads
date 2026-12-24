@@ -49,12 +49,12 @@ export async function runSetIdentity(deps: PanelActionDeps, manifest: SquadManif
 function reviewedBackings(plan: Awaited<ReturnType<NonNullable<PanelActionDeps["squadUp"]>["plan"]>>, args: Record<string, unknown>) {
   const ids = (plan.newBackings ?? []).map((entry) => entry.id);
   const supplied = Array.isArray(args.approvedBackings) ? args.approvedBackings : [];
-  if (!ids.length) return { ids };
+  if (!ids.length) return {};
   if (supplied.length !== ids.length || !ids.every((id) => supplied.includes(id))) return { error: backingApprovalMessage(ids) };
   if (!plan.backingReview || args.backingReview !== plan.backingReview) {
     return { error: "The backing review is missing or has changed. Reopen the plan and review the exact identities again." };
   }
-  return { ids };
+  return { approval: { approvedBackings: ids, backingReview: plan.backingReview } };
 }
 
 export async function runSquadUp(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
@@ -82,7 +82,7 @@ export async function runSquadUp(deps: PanelActionDeps, manifest: SquadManifest,
       };
     }
   }
-  const { result, stamp } = await ops.run(deps.manifestPath, manifest, { acknowledgeTemplateRisk, ...(review.ids?.length ? { approvedBackings: review.ids } : {}) });
+  const { result, stamp } = await ops.run(deps.manifestPath, manifest, { acknowledgeTemplateRisk, ...review.approval });
   const failure = upFailureMessage(result);
   if (failure) {
     return { ok: false, errors: [failure] };
@@ -274,7 +274,7 @@ async function executeSquadProposalAction(
     createdPath = created.manifestPath;
     createdManifest = created.manifest;
   }
-  const { result, stamp } = await deps.squadUp.run(createdPath, createdManifest, { acknowledgeTemplateRisk, ...(review.ids?.length ? { approvedBackings: review.ids } : {}) });
+  const { result, stamp } = await deps.squadUp.run(createdPath, createdManifest, { acknowledgeTemplateRisk, ...review.approval });
   const failure = upFailureMessage(result);
   if (failure) {
     return { ok: false, errors: [`squad ${createdId} is saved but proposal stays pending for retry; ${failure}`] };

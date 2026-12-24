@@ -7,7 +7,7 @@ import { runSquadUp } from "../../src/actions/squad-actions.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { addBackingAgents, listEphemeralBackings } from "../../src/profiles/ephemeral/ephemeral-backing.js";
 import { registerEphemeralSpawnHook } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
-import { execUp, type ExecUpContext } from "../../src/squad/lifecycle/squad-up-exec.js";
+import { createSquadUpOps, execUp, type ExecUpContext } from "../../src/squad/lifecycle/squad-up-exec.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
 import { checkProvisioning, resolveProvisioning } from "../../src/squad/lifecycle/squad-provisioning.js";
 import { evaluateProposal, parseSquadProposalInput } from "../../src/squad/proposals/squad-proposals.js";
@@ -107,7 +107,39 @@ describe("persistent identity review", () => {
     await expect(runSquadUp(deps, manifest, { confirm: true, approvedBackings: [backingId], backingReview: "stale" })).resolves.toMatchObject({ ok: false });
     expect(run).not.toHaveBeenCalled();
     await expect(runSquadUp(deps, manifest, { confirm: true, approvedBackings: [backingId], backingReview: "review" })).resolves.toMatchObject({ ok: true });
-    expect(run).toHaveBeenCalledWith(deps.manifestPath, manifest, { acknowledgeTemplateRisk: false, approvedBackings: [backingId] });
+    expect(run).toHaveBeenCalledWith(deps.manifestPath, manifest, {
+      acknowledgeTemplateRisk: false, approvedBackings: [backingId], backingReview: "review",
+    });
+  });
+
+  it("rechecks the reviewed backing plan against the configuration used for setup", async () => {
+    await using tmp = await fs.mkdtempDisposable(path.join(os.tmpdir(), "clawsquads-guard-"));
+    const manifest = fixture(tmp.path, { allow: ["read"] });
+    const manifestPath = path.join(tmp.path, "squad.json");
+    let backend = "docker";
+    const runClawCommand = vi.fn(async () => ({ code: 0, stdout: JSON.stringify([{ id: "lead" }]), stderr: "" }));
+    const mutateConfig = vi.fn();
+    const squadUp = createSquadUpOps({
+      registry: createSquadRegistry({ squadsDir: tmp.path }),
+      readHostConfig: () => ({ agents: { defaults: { sandbox: { backend } }, entries: { lead: {} } } }),
+      runClawCommand, mutateConfig, canWriteBindAllowlist: async () => false,
+      ledger: {} as never, logger: { info: vi.fn() },
+    });
+    const plan = await squadUp.plan(manifestPath, manifest);
+    const deps = {
+      manifestPath, liveSwapRefusal: async () => undefined,
+      squadUp: { plan: squadUp.plan, run: (...args: Parameters<typeof squadUp.run>) => {
+        backend = "openshell";
+        runClawCommand.mockClear();
+        return squadUp.run(...args);
+      } },
+    } as Parameters<typeof runSquadUp>[0];
+    await expect(runSquadUp(deps, manifest, {
+      confirm: true, approvedBackings: [backingId], backingReview: plan.backingReview,
+    })).rejects.toThrow(/backing review.*changed/i);
+    expect(runClawCommand).not.toHaveBeenCalled();
+    expect(mutateConfig).not.toHaveBeenCalled();
+    expect(await fs.readdir(tmp.path)).toEqual([]);
   });
 });
 

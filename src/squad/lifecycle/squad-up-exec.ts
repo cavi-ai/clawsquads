@@ -54,7 +54,16 @@ export type ExecUpContext = {
   /** The operator passed `--acknowledge-template-risk`. */
   acknowledgeTemplateRisk?: boolean;
   approvedBackings?: readonly string[];
+  backingReview?: string;
 };
+
+function backingReviewDigest(provisioning: ReturnType<typeof resolveProvisioning>): string {
+  const { defaultBackend, manifest, missingBackings } = provisioning;
+  return createHash("sha256").update(JSON.stringify([
+    defaultBackend, manifest.sandbox, missingBackings,
+    manifest.ephemerals.filter((profile) => missingBackings.some((entry) => entry.ephemeralId === profile.id)),
+  ])).digest("hex");
+}
 
 export async function execUp(
   manifestPath: string,
@@ -64,6 +73,9 @@ export async function execUp(
   let applied: Awaited<ReturnType<typeof applySquadPlan>> | undefined;
   const plan = buildSquadPlan(manifest, { manifestDir: path.dirname(manifestPath) });
   const provisioning = resolveProvisioning(manifest, plan, ctx.readHostConfig());
+  if (ctx.backingReview !== undefined && ctx.backingReview !== backingReviewDigest(provisioning)) {
+    throw new Error("The backing review has changed. Reopen the plan and review the exact identities again.");
+  }
   // Only the trusted fully managed path owns new backing creation. Public entry points use
   // execReviewedUp; attachment to an existing host confers no such authority, even internally.
   const approved = ctx.approvedBackings ?? (provisioning.hostBoundary === "fully-managed"
@@ -326,7 +338,7 @@ export type SquadUpOps = {
   run(
     manifestPath: string,
     manifest: SquadManifest,
-    options: { acknowledgeTemplateRisk: boolean; approvedBackings?: readonly string[] },
+    options: { acknowledgeTemplateRisk: boolean; approvedBackings?: readonly string[]; backingReview?: string },
   ): Promise<{ result: UpResult; stamp: UpStamp }>;
 };
 
@@ -336,7 +348,7 @@ export function execReviewedUp(
   return execUp(manifestPath, manifest, { ...ctx, approvedBackings: ctx.approvedBackings ?? [] });
 }
 
-export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRisk" | "approvedBackings">): SquadUpOps {
+export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRisk" | "approvedBackings" | "backingReview">): SquadUpOps {
   return {
     async plan(manifestPath, manifest) {
       assertUniqueAgentClaims(manifest, ctx.registry);
@@ -357,10 +369,7 @@ export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRi
           newBackings: provisioning.missingBackings.map((entry) => ({
             id: entry.agentId, workspace: entry.workspace, privateMemory: entry.memory === "private",
           })),
-          backingReview: createHash("sha256").update(JSON.stringify([
-            provisioning.defaultBackend, manifest.sandbox, provisioning.missingBackings,
-            manifest.ephemerals.filter((profile) => provisioning.missingBackings.some((entry) => entry.ephemeralId === profile.id)),
-          ])).digest("hex"),
+          backingReview: backingReviewDigest(provisioning),
         } : {}),
         readiness: squadReadiness(provisioning),
         ...(provisioning.baseline && !provisioning.plugin.policy ? { creationPolicy: provisioning.baseline } : {}),
