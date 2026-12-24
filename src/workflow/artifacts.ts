@@ -1,22 +1,21 @@
 import path from "node:path";
-import { usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { usesOpenShell, usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { matchesTool } from "../squad/member-tool-policy.js";
-import { workboardPluginDisabled } from "../workboard/dispatch-confinement.js";
+import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 
 /** True when a squad uses direct/internal execution where Workboard attachment handoffs are unnecessary. */
 export function usesInternalHandoff(manifest: SquadManifest, hostConfig?: unknown): boolean {
   return (
-    manifest.board?.adapter === "internal" ||
-    manifest.workflowEngine === "direct" ||
-    (hostConfig !== undefined && workboardPluginDisabled(hostConfig))
+    resolveBoardAdapterId(manifest, hostConfig ?? {}) === "internal" ||
+    manifest.workflowEngine === "direct"
   );
 }
 
 /** Setup files describe intended sharing. Only the per-turn context can confirm a Docker bind. */
 export function handoffGuidance(manifest: SquadManifest, hostConfig?: unknown): string {
   if (!manifest.sandbox.enabled) return "Use the shared directory only when the current turn provides one.";
-  if (manifest.sandbox.backend === "openshell") {
+  if (manifest.sandbox.backend === "openshell" || usesOpenShell(manifest, hostConfig ?? {})) {
     if (usesInternalHandoff(manifest, hostConfig)) {
       return "Reply directly with your output, file paths, and verification results. Keep drafts private.";
     }

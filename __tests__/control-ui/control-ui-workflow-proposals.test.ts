@@ -9,6 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import type { LiveData } from "../../src/control-ui/data/live-data.js";
+import { hostPort } from "../../src/host/host.js";
+import type { WorkboardCardRecord } from "../../src/host/host-port.js";
 import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, registerControlUiPanel } from "../../src/control-ui/register.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { openLedger } from "../../src/ledger/store.js";
@@ -52,7 +54,10 @@ const flow = {
   ],
 };
 
-function setup(overrides: { writeManifest?: (file: string, manifest: SquadManifest) => Promise<void> } = {}) {
+function setup(overrides: {
+  writeManifest?: (file: string, manifest: SquadManifest) => Promise<void>;
+  boardCards?: WorkboardCardRecord[];
+} = {}) {
   const routes: RouteParams[] = [];
   const api = {
     registerHttpRoute: (params: RouteParams) => routes.push(params),
@@ -64,9 +69,13 @@ function setup(overrides: { writeManifest?: (file: string, manifest: SquadManife
   const ledger = openLedger(":memory:");
   const manifestPath = path.join(mkdtempSync(path.join(os.tmpdir(), "wf-squad-")), "squad.json");
   const store: WorkflowProposalStore = createWorkflowProposalStore(mkdtempSync(path.join(os.tmpdir(), "wf-pending-")), undefined, ledger);
+  const hostAdapter = hostPort(host);
   registerControlUiPanel(api, {
     registry: createStaticRegistry([{ id: "squad-alpha", path: manifestPath, manifest: m }]),
     run: host,
+    ...(overrides.boardCards ? {
+      host: { ...hostAdapter, workboard: { ...hostAdapter.workboard, listCards: async () => ({ ok: true, value: overrides.boardCards! }) } },
+    } : {}),
     ledger,
     lastSquadPath: path.join(mkdtempSync(path.join(os.tmpdir(), "wf-last-")), "last.json"),
     workflowProposals: store,
@@ -96,6 +105,18 @@ async function loadPage(get: RouteParams) {
 }
 
 describe("pending workflow proposals in the tab", () => {
+  it.each(["blocked", "done"])("only switches boards once existing cards are settled (%s)", async (status) => {
+    const writeManifest = vi.fn(async () => {});
+    const { get, m, manifestRoute } = setup({ writeManifest, boardCards: [{ id: "card-one", status }] });
+    const page = await loadPage(get);
+    const r = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, manifest: { ...m, board: { adapter: "internal" } },
+    }), r.io);
+    expect(r.out.statusCode).toBe(status === "done" ? 200 : 409);
+    expect(writeManifest).toHaveBeenCalledTimes(status === "done" ? 1 : 0);
+  });
+
   it("the page snapshot carries the squad's pending proposals with who and when", async () => {
     const { get, store, m } = setup();
     expect((await loadPage(get)).workflowProposals).toEqual([]);

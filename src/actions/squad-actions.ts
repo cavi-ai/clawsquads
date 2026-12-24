@@ -14,7 +14,7 @@ import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.j
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
 import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
 import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
-import { resolveBoardPort } from "../workboard/adapters/index.js";
+import { resolveBoardAdapterId, resolveBoardPort } from "../workboard/adapters/index.js";
 import { buildBoardUpsert } from "../workboard/board-spec.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import { str } from "./helpers.js";
@@ -103,12 +103,13 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
   const mode = args.mode;
   const switchMemory = args.switchMemory === true;
   const noPing = args.ping === false;
+  const hostConfig = deps.readHostConfig?.();
   // Keep the intended recipients separate from the config write. A retry may only need to
   // finish the guide and cards after the first attempt already applied the reviewed changes.
   const reviewFor = (plan: LibraryPlan) => ({
     target: manifestDigest(JSON.stringify([
       manifest.id, manifest.name, manifest.sharedDir, manifest.sharedMount, manifest.sandbox,
-      plan.members, mode, switchMemory, noPing,
+      plan.members, mode, switchMemory, noPing, noPing ? null : resolveBoardAdapterId(manifest, hostConfig),
     ])),
     changes: manifestDigest(JSON.stringify(plan.changes)),
   });
@@ -124,7 +125,7 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
       const current = reviewFor(plan);
       return review?.target === current.target && (!plan.changes.length || review.changes === current.changes);
     },
-    hostConfig: deps.readHostConfig?.(),
+    hostConfig,
     liveSwapRefusal: deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)),
   });
   if (result.refusals.length) {

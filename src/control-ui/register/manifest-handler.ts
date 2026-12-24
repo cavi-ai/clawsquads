@@ -4,7 +4,7 @@ import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-
 import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
 import { ManifestConflictError } from "../../manifest/squad-history.js";
 import { WorkflowEditError } from "../../workflow/workflow-edit.js";
-import { boardPortFor } from "../../workboard/adapters/index.js";
+import { resolveBoardAdapter, resolveBoardPort } from "../../workboard/adapters/index.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
@@ -14,7 +14,7 @@ import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
 import { MAX_EDIT_BODY_BYTES } from "./constants.js";
-import { fail } from "../../values.js";
+import { asRecord, fail, failureText } from "../../values.js";
 import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
 import type { PanelRouteContext, RouteHandler } from "./types.js";
 
@@ -220,8 +220,23 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       }
       try {
         if (!cleanupOnly) {
-          const workboard = ctx.deps.host?.workboard ?? boardPortFor(edit.manifest, { run: ctx.run, callGateway: ctx.directGateway, hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig });
-          await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard, ...(readDigest ? { baseDigest: readDigest } : {}) });
+          const boardContext = {
+            run: ctx.run,
+            callGateway: ctx.directGateway,
+            hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig,
+            workboard: ctx.deps.host?.workboard,
+          };
+          const currentBoard = resolveBoardPort(current, boardContext);
+          const nextAdapter = resolveBoardAdapter(edit.manifest, boardContext.hostConfig);
+          if (nextAdapter.id !== currentBoard.adapterId) {
+            const cards = await currentBoard.port.listCards(current.id, { includeArchived: false });
+            if (!cards.ok) throw new WorkflowEditError(`Cannot verify the current board: ${failureText(cards)}`);
+            if (cards.value.some((card) => asRecord(card.metadata)?.archivedAt === undefined &&
+              card.status !== "done" && card.status !== "cancelled")) {
+              throw new WorkflowEditError("Finish or archive the remaining cards before switching board adapters.");
+            }
+          }
+          await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard: currentBoard.port, ...(readDigest ? { baseDigest: readDigest } : {}) });
         }
       } catch (error) {
         await rollbackSkin?.().catch(() => {});

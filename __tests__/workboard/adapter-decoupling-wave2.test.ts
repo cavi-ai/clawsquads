@@ -154,6 +154,7 @@ describe("Wave 2 decoupling: OpenShell prompts & registry-driven UI adapters", (
     const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
 
     for (const overrides of [
+      {},
       { board: { adapter: "internal" } },
       { workflowEngine: "direct" },
     ]) {
@@ -234,6 +235,7 @@ describe("Wave 2 decoupling: OpenShell prompts & registry-driven UI adapters", (
       const snapshot = {
         members: [{ id: "lead", displayName: "Lead" }],
         workboard: { boardId: "wave2-squad", path: "/workboard/wave2-squad", adapter },
+        boardAdapters: [{ id: "custom", label: "Custom board" }],
       };
       return (makeFn("state", "SNAPSHOT", body)({ live: { cards: cardsState } }, snapshot) as () => string)();
     };
@@ -248,5 +250,18 @@ describe("Wave 2 decoupling: OpenShell prompts & registry-driven UI adapters", (
     const openclawHtml = render("openclaw", { ok: true, data: { list: [] } });
     expect(openclawHtml).toContain("Copy Workboard link");
     expect(openclawHtml).not.toContain("Internal board");
+    const customHtml = render("custom", { ok: true, data: { list: [] } });
+    expect(customHtml).toContain("Custom board");
+    expect(customHtml).not.toContain("Copy Workboard link");
+  });
+
+  it("shows an exported engine result rather than empty board activity", () => {
+    const source = ["esc", "workflowStartResult", "renderWorkflowStartResult"]
+      .map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
+    const render = makeFn("SNAPSHOT", "body", source +
+      "\nreturn renderWorkflowStartResult({ result: workflowStartResult('ship', body) });");
+    expect(render({ workflowEngines: [{ id: "swarm", label: "Swarm" }] }, {
+      engine: "swarm", status: "exported", message: "Bundle written.",
+    })).toContain("Swarm · Exported");
   });
 });

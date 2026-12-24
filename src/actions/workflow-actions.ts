@@ -321,7 +321,9 @@ export async function runWorkflowApproveAction(
   if (!workflow) {
     return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId ?? "")} in squad ${manifest.id}`] };
   }
-  const explicitEngine = str(args.engine)?.trim() || (str(args.runId)?.trim() ? "direct" : undefined);
+  const requested = str(args.engine)?.trim();
+  const cardApproval = Number.isSafeInteger(args.run) && Boolean(str(args.revision)?.trim());
+  const explicitEngine = requested || (str(args.runId)?.trim() ? "direct" : cardApproval ? "workboard" : undefined);
   const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
   const hostConfig = deps.readHostConfig?.();
   const resolved = resolveWorkflowEngine(manifest, workflow, hostConfig, {
