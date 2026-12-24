@@ -24,12 +24,12 @@ import { cliGitPort, type GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
-import { formatStepCardNotes } from "../squad/squad-workflow.js";
+import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { verifyModelRoutes } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
-import { directArtifactTransferIssue } from "../workflow/artifacts.js";
+import { directArtifactTransferIssue, referenceArtifacts, textArtifacts } from "../workflow/artifacts.js";
 import { latestDirectRunNumber } from "../workflow/direct/direct-runner.js";
 import {
   workflowCardLabels,
@@ -125,7 +125,7 @@ export function registerSquadWorkboardTools(
     });
 
   /** The key and label of a workflow step's card in the current run; undefined for a plain task. */
-  async function workflowStepCard(manifest: SquadManifest, member: string, workflowId: string | undefined, stepId: string | undefined, boardId: string | undefined, port: WorkboardPort, usePort: boolean) {
+  async function workflowStepCard(manifest: SquadManifest, member: string, workflowId: string | undefined, stepId: string | undefined, boardId: string | undefined, port: WorkboardPort, adapterId: string) {
     if (workflowId === undefined && stepId === undefined) return undefined;
     if (workflowId === undefined || stepId === undefined) {
       throw new SquadToolError("squad_assign needs both workflow and step, or neither.");
@@ -137,7 +137,9 @@ export function registerSquadWorkboardTools(
     if (!workflow) {
       throw new SquadToolError(`No workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}.`);
     }
-    const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, deps.readHostConfig()) : undefined;
+    const hostConfig = deps.readHostConfig();
+    const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
+    const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
     if (transfer) throw new SquadToolError(transfer.message);
     const step = workflow.steps.find((entry) => entry.id === stepId);
     if (!step) {
@@ -165,13 +167,22 @@ export function registerSquadWorkboardTools(
       if (!parent) throw new SquadToolError("Create workflow dependency " + need + " first.");
       return parent.id;
     });
+    const handoffMode: HandoffInstructionMode = !usesOpenShellHandoff(manifest, hostConfig, workflow)
+      ? false
+      : adapterId === "openclaw"
+        ? "workboard"
+        : "internal";
     return {
       existing,
       parents,
       idempotencyKey: workflowCardKey(manifest.id, workflow.id, state.run, step.id),
-      notes: formatStepCardNotes(step, manifest, !usePort && usesOpenShellHandoff(manifest, deps.readHostConfig(), workflow)),
+      handoffMode,
+      handoffOutputs: handoffMode === "internal"
+        ? { text: textArtifacts(manifest, step.outputs), references: referenceArtifacts(manifest, step.outputs) }
+        : undefined,
+      notes: formatStepCardNotes(step, manifest, handoffMode),
       // A pipeline passes the step's notes as it rendered them; the card carries this run's rendering only.
-      renderings: [formatStepCardNotes(step, manifest, true), formatStepCardNotes(step, manifest, false)],
+      renderings: [formatStepCardNotes(step, manifest, "workboard"), formatStepCardNotes(step, manifest, "internal"), formatStepCardNotes(step, manifest, false)],
       labels: workflowCardLabels(workflow, step.id, !open),
       holdStatus: open ? undefined : workflowHoldStatus(parents, state.doneCardIds),
     };
@@ -271,7 +282,7 @@ export function registerSquadWorkboardTools(
         const assign = async () => {
           const { adapterId, port } = portFor(manifest);
           const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-          const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board, port, usePort);
+          const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board, port, adapterId);
           const callerNotes = workflowStep?.renderings.includes(input.notes) ? undefined : input.notes;
           const built = buildSquadCardSpec({
             manifest,
@@ -294,6 +305,9 @@ export function registerSquadWorkboardTools(
             throw new SquadToolError(`workspace path ${built.spec.workspace.path} resolves outside squad ${manifest.id}'s projects.`);
           }
           if (workflowStep?.holdStatus) built.spec.status = workflowStep.holdStatus;
+          if (workflowStep?.handoffOutputs && (workflowStep.handoffOutputs.text.length || workflowStep.handoffOutputs.references.length)) {
+            built.spec.handoffOutputs = workflowStep.handoffOutputs;
+          }
           const existing = workflowStep?.existing;
           // A fast worker can finish before create returns. Replays retain the original route.
           const assignedAt = existing ? undefined : Date.now();

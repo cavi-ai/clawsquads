@@ -9,9 +9,9 @@ import { fail, type Failure } from "../../values.js";
 /** One automation per workflow: scheduling again replaces it, and unschedule finds it by this key. */
 export const workflowScheduleKey = (squadId: string, workflowId: string): string => `clawsquads:workflow:${squadId}:${workflowId}`;
 
-/** What a scheduled start runs: the board start that the tab's Start button makes. */
-export const workflowStartArgs = (squadId: string, workflowId: string): string[] => [
-  "clawsquads", "workflow", "run", "--squad", squadId, "--workflow", workflowId, "--engine", "workboard",
+/** What a scheduled start runs: the workflow's configured engine (defaulting to workboard). */
+export const workflowStartArgs = (squadId: string, workflowId: string, engine = "workboard"): string[] => [
+  "clawsquads", "workflow", "run", "--squad", squadId, "--workflow", workflowId, "--engine", engine,
 ];
 
 type ScheduleOptions = { squad?: string; workflow?: string; cron?: string; tz?: string; every?: string; at?: string; disabled?: boolean; json?: boolean };
@@ -75,12 +75,14 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
       const workflowId = (opts.workflow as string).trim();
       const manifest = helpers.squad(squadId);
       if (!manifest) return helpers.fail(opts, [helpers.unknownSquad(squadId)]);
-      if (!listWorkflows(manifest).some((workflow) => workflow.id === workflowId)) {
+      const workflow = listWorkflows(manifest).find((entry) => entry.id === workflowId);
+      if (!workflow) {
         return helpers.fail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
       }
       const when = scheduleWhen(opts);
       if (!when.ok) return helpers.fail(opts, when.errors);
-      const command = cliArgv(workflowStartArgs(squadId, workflowId));
+      const engine = workflow.engine?.trim() || manifest.workflowEngine?.trim() || "workboard";
+      const command = cliArgv(workflowStartArgs(squadId, workflowId, engine));
       if (!command) return helpers.fail(opts, ["cannot locate the OpenClaw CLI entry to schedule (process.argv[1] is empty)"]);
       const key = workflowScheduleKey(squadId, workflowId);
       const added = await runClawCommand([

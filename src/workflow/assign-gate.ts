@@ -8,6 +8,7 @@ import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import { boardPortFor } from "../workboard/adapters/index.js";
 import { latestDirectRunNumber } from "./direct/direct-runner.js";
 import { approvalBinding, approvalKey, approvalTitle, approvedSteps, heldApproval, readBoardCards, workflowRevision, workflowRunState, workflowStepGate, type PendingWorkflowApproval } from "./workflow-run.js";
 
@@ -18,6 +19,7 @@ export type WorkflowAssignGateDeps = {
   squadForMember: (memberId: string) => SquadManifest | undefined;
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
+  readHostConfig?: () => unknown;
   ledger: Ledger;
   hasPendingApproval?: (squadId: string, gate: PendingWorkflowApproval) => boolean;
   now?: () => number;
@@ -26,13 +28,14 @@ export type WorkflowAssignGateDeps = {
 export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: WorkflowAssignGateDeps): void {
   const block = (blockReason: string) => ({ block: true, blockReason });
 
-  async function readBoard(squadId: string) {
+  async function readBoard(manifest: SquadManifest) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, BOARD_READ_LIMIT_MS);
     });
     try {
-      const result = await Promise.race([readBoardCards(deps.run, squadId, deps.callGateway), timeout]);
+      const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+      const result = await Promise.race([readBoardCards(deps.run, manifest.id, deps.callGateway, { board }), timeout]);
       return result?.ok ? result.cards : undefined;
     } catch {
       // The board read failed: the caller decides without it.
@@ -58,7 +61,7 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       const step = workflow?.steps.find((entry) => entry.id === stepId);
       if (!manifest || !workflow || !step?.approval) return undefined;
       if (deps.ledger.unavailable) return block(`The approval record is unavailable: ${deps.ledger.unavailable}`);
-      const cards = await readBoard(manifest.id);
+      const cards = await readBoard(manifest);
       // Without the board there is no prompt to offer; squad_assign still creates the card blocked until approved.
       if (!cards) return undefined;
       const state = workflowRunState(manifest, workflow, cards, await latestDirectRunNumber(manifest.id, workflow.id));

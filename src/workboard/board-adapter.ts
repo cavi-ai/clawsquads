@@ -12,6 +12,7 @@ export type BoardAdapterCapabilities = {
   approvalHolds: boolean;
   openshellCompatible: boolean;
   localOnly: boolean;
+  attachments?: boolean;
 };
 
 export type BoardAdapterDescriptor = {

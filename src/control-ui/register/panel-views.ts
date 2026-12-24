@@ -40,7 +40,7 @@ function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
     apply: deps.applyWorkflow ?? createWorkflowApplier({
       registry: deps.registry,
       write: writeManifest,
-      workboardFor: (manifest) => (deps.host ? host.workboard : boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: wiring.readHostConfig() })),
+      workboardFor: (manifest) => boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: wiring.readHostConfig(), openclawWorkboard: deps.host?.workboard }),
       readHostConfig: wiring.readHostConfig,
     }),
     actor: "tab",
@@ -61,7 +61,7 @@ function createLiveViews(wiring: PanelWiring, deps: ControlUiPanelDeps, checkSou
         Object.fromEntries(listFirstClassMembers(manifest).map((m) => [m.id, resolveMemberWorkspace(manifest, m.id)])),
         {
           run,
-          workboard: deps.host ? host.workboard : boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: readHostConfig() }),
+          workboard: boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: readHostConfig(), openclawWorkboard: deps.host?.workboard }),
           onBoardRead: deps.onBoardRead,
           readHostAgents: host.listAgents,
           readLibraryConfig: host.libraryConfig,

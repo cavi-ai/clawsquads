@@ -12,6 +12,7 @@ export const internalBoardAdapter: BoardAdapter = {
     approvalHolds: true,
     openshellCompatible: true,
     localOnly: true,
+    attachments: true,
   },
   createPort: (ctx) => createInternalBoardPort(ctx),
 };

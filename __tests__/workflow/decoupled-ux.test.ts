@@ -168,7 +168,9 @@ describe("adapter-first workflow engine UX", () => {
     const { dir, manifest } = await makeSquad({ engine: "direct" });
     const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
     const wf = { ...manifest.workflows![0]!, steps: [{ id: "a", title: "A", runner: "lead", outputs: ["bad:name"] }] };
-    expect(openShellHandoffIssues(manifest, wf, osCfg)).toMatchObject([{ stepIndex: 0, message: expect.stringContaining("artifact handoffs") }]);
+    expect(openShellHandoffIssues(manifest, wf, osCfg)).toMatchObject([{ stepIndex: 0, message: expect.stringContaining("not a valid Workboard handoff path") }]);
+    const openclawDirect = await makeSquad({ engine: "direct", boardAdapter: "openclaw" });
+    expect(openShellHandoffIssues(openclawDirect.manifest, wf, osCfg)).toMatchObject([{ stepIndex: 0, message: expect.stringContaining("artifact handoffs") }]);
 
     const snap = await buildPanelSnapshot({
       manifest, squads: [], squadsDir: dir, presets: [], archetypes: async () => [], hostConfig: osCfg,

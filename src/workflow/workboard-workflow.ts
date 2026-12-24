@@ -91,7 +91,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
     now: deps.now,
   });
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig) : undefined;
+  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
   if (transfer) return fail(transfer.message);
   const createCard = usePort
     ? async (spec: SquadCardSpec): Promise<CreateSquadCardResult> => {
@@ -131,7 +131,11 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   }
 
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
-  const handoff = !usePort && usesOpenShellHandoff(manifest, hostConfig, workflow);
+  const handoff = !usesOpenShellHandoff(manifest, hostConfig, workflow)
+    ? false
+    : adapterId === "openclaw"
+      ? "workboard"
+      : "internal";
   const byCardId = new Map(board.cards.map((card) => [card.id, card]));
   const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
   const manualSteps = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));

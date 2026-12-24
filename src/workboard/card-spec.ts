@@ -39,6 +39,8 @@ export type SquadCardSpec = {
   workspace?: SquadCardWorkspace;
   /** A card Workboard holds until explicitly released. */
   status?: "blocked" | "scheduled";
+  /** Declared workflow outputs that must be published via `squad_handoff` before completion. */
+  handoffOutputs?: { text: string[]; references: string[] };
 };
 
 export type BuildSquadCardSpecInput = {

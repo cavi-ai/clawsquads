@@ -26,6 +26,9 @@ export type WorkboardDispatchReply = { started?: unknown[]; startFailures?: unkn
 export type WorkboardCardMove = { id: string; status: string; expectedUpdatedAt?: number };
 export type WorkboardCardUpdate = { id: string; patch: Record<string, unknown>; expectedUpdatedAt?: number };
 
+export type BoardAttachmentRecord = { id: string; cardId: string; fileName: string; byteSize: number; createdAt: number; sha256?: string };
+export type BoardAttachmentContent = { attachment: BoardAttachmentRecord; contentBase64: string };
+
 export type WorkboardPort = {
   /** One board's cards. The gateway list always carries archived cards; the CLI is asked for them by name. */
   listCards(boardId: string, options?: { includeArchived?: boolean; share?: boolean }): Promise<HostReply<WorkboardCardRecord[]>>;
@@ -44,6 +47,10 @@ export type WorkboardPort = {
   upsertBoard(spec: BoardUpsertSpec): Promise<HostReply<Record<string, unknown>>>;
   /** Every board the host knows. A board with a card and no name is listed without one. */
   listBoards(): Promise<HostReply<WorkboardBoardRecord[]>>;
+  /** Stores a validated text attachment on a card (supported by attachment-capable board adapters). */
+  putAttachment?(input: { cardId: string; fileName: string; contentBase64: string }): Promise<HostReply<BoardAttachmentRecord>>;
+  /** Reads a stored text attachment by id (supported by attachment-capable board adapters). */
+  getAttachment?(id: string): Promise<HostReply<BoardAttachmentContent>>;
 };
 
 const DISPATCH_SCOPES: GatewayRpcScopes = ["operator.write", "operator.read"];
@@ -308,6 +315,28 @@ export function gatewayWorkboardPort(callGateway: GatewayRpcCaller, rest: Workbo
         return refused(error);
       } finally {
         invalidateBoardRead(callGateway, boardId);
+      }
+    },
+    async putAttachment({ cardId, fileName, contentBase64 }) {
+      try {
+        const res = await callGateway<{ attachment?: BoardAttachmentRecord }>("workboard.cards.attachments.add", { id: cardId, fileName, contentBase64 });
+        return res?.attachment?.id
+          ? { ok: true, value: res.attachment }
+          : unreadable("workboard.cards.attachments.add succeeded but reported no attachment");
+      } catch (error) {
+        return refused(error);
+      } finally {
+        invalidateBoardRead(callGateway);
+      }
+    },
+    async getAttachment(id) {
+      try {
+        const res = await callGateway<{ attachment?: BoardAttachmentRecord; contentBase64?: unknown }>("workboard.cards.attachments.get", { id }, { timeoutMs: 3000 });
+        return res?.attachment?.id && typeof res.contentBase64 === "string"
+          ? { ok: true, value: { attachment: res.attachment, contentBase64: res.contentBase64 } }
+          : unreadable("workboard.cards.attachments.get returned no readable attachment");
+      } catch (error) {
+        return refused(error);
       }
     },
   };

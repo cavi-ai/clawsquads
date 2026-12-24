@@ -224,7 +224,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
             run: ctx.run,
             callGateway: ctx.directGateway,
             hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig,
-            workboard: ctx.deps.host?.workboard,
+            openclawWorkboard: ctx.deps.host?.workboard,
           };
           const currentBoard = resolveBoardPort(current, boardContext);
           const nextAdapter = resolveBoardAdapter(edit.manifest, boardContext.hostConfig);

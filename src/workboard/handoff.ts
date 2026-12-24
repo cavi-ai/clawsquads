@@ -2,12 +2,18 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
+import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
-import { recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
+import { workflowHandoffLink, type WorkflowBoardCard } from "../workflow/workflow-card-link.js";
+import { recordedWorkflowRevision, workflowRevision } from "../workflow/workflow-run.js";
 import { listBoardCards, workboardExecution } from "../host/host-port.js";
+import { resolveBoardAdapterId, resolveBoardPort } from "./adapters/index.js";
+import { validateHttpsArtifactUrl, validateTextAttachmentBase64 } from "./internal-board-attachments.js";
+import { failureText } from "../values.js";
 
 type Attachment = { id: string; cardId: string; fileName: string; byteSize: number; createdAt: number };
 type Metadata = {
@@ -55,15 +61,14 @@ function attachment(card: WorkflowBoardCard, name: string) {
 
 /** Bind the caller to its dispatched card and the exact upstream run, never to a supplied attachment ID. */
 export function handoffFor(manifest: SquadManifest, cards: WorkflowBoardCard[], cardId: string, worker: Worker, review = false, hostConfig?: unknown) {
-  const links = workflowCardLinks(manifest.id, cards);
-  const link = links.get(cardId);
   const card = cards.find((entry) => entry.id === cardId);
   if (!card) throw new Error("Card missing from this squad's Workboard.");
-  if (!link) return undefined;
+  const link = workflowHandoffLink(card);
+  if (!link || link.squadId !== manifest.id) return undefined;
   const metadata = card.metadata as Metadata | undefined;
-  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflow);
+  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
   if (workflow && !usesOpenShellHandoff(manifest, hostConfig, workflow)) return undefined;
-  const step = workflow?.steps.find((entry) => entry.id === link.step);
+  const step = workflow?.steps.find((entry) => entry.id === link.stepId);
   const { sessionKey: session, runId } = workboardExecution(card);
   if (card.status !== (review ? "review" : "running") ||
       (!review && (!worker.agentId || !worker.sessionKey || card.agentId !== worker.agentId || session !== worker.sessionKey)) ||
@@ -83,11 +88,11 @@ export function handoffFor(manifest: SquadManifest, cards: WorkflowBoardCard[], 
     if (sources.length !== 1) throw new Error("Expected one direct producer for " + name);
     const candidates = cards.filter((c) => {
       if (typeof c.id !== "string" || !parents.has(c.id) || c.status !== "done") return false;
-      const parent = links.get(c.id);
+      const parent = workflowHandoffLink(c);
       const meta = c.metadata as Metadata | undefined;
-      return parent?.workflow === link.workflow && parent.run === link.run && meta?.automation?.boardId === manifest.id &&
+      return parent?.squadId === manifest.id && parent.workflowId === link.workflowId && parent.runKey === link.runKey && meta?.automation?.boardId === manifest.id &&
         meta.archivedAt === undefined && recordedWorkflowRevision([c]) === revision &&
-        sources.some((s) => s.id === parent.step && s.runner === c.agentId);
+        sources.some((s) => s.id === parent.stepId && s.runner === c.agentId);
     });
     if (references.has(name) && candidates.length === 1) {
       const source = candidates[0]!;
@@ -119,15 +124,20 @@ export function verifyAttachment(expected: Attachment, result: unknown) {
   return { ...expected, sha256: createHash("sha256").update(bytes).digest("hex"), text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
 }
 
-export async function readAttachment(call: GatewayRpcCaller, file: Attachment) {
-  const result = await call("workboard.cards.attachments.get", { id: file.id }, { timeoutMs: 3000 })
-    .catch(() => { throw new Error("Could not retrieve the Workboard attachment: " + file.fileName); });
+export async function readAttachment(call: GatewayRpcCaller, file: Attachment, port?: WorkboardPort) {
+  const result = port?.getAttachment
+    ? await port.getAttachment(file.id).then((res) => {
+        if (!res.ok) throw new Error("Could not retrieve the Workboard attachment: " + file.fileName);
+        return res.value;
+      })
+    : await call("workboard.cards.attachments.get", { id: file.id }, { timeoutMs: 3000 })
+        .catch(() => { throw new Error("Could not retrieve the Workboard attachment: " + file.fileName); });
   return verifyAttachment(file, result);
 }
 
 type Transfer = NonNullable<ReturnType<typeof handoffFor>>;
 
-export async function verifyOutputs(call: GatewayRpcCaller, transfer: Transfer, artifacts: unknown) {
+export async function verifyOutputs(call: GatewayRpcCaller, transfer: Transfer, artifacts: unknown, port?: WorkboardPort) {
   const proof = transfer.references.map(name => {
     artifactLink(artifacts, name, transfer.reviewSince);
     return "Referenced " + name;
@@ -138,42 +148,113 @@ export async function verifyOutputs(call: GatewayRpcCaller, transfer: Transfer, 
   // Bound concurrent reads even on a workflow with many outputs.
   for (let i = 0; i < transfer.outputs.length; i += 2) {
     proof.push(...await Promise.all(transfer.outputs.slice(i, i + 2).map(async ({ name, file }) =>
-      "Published " + name + " (" + file!.id + ", SHA256 " + (await readAttachment(call, file!)).sha256 + ")")));
+      "Published " + name + " (" + file!.id + ", SHA256 " + (await readAttachment(call, file!, port)).sha256 + ")")));
   }
   return proof;
 }
 
+async function writeHandoffOutput(
+  port: WorkboardPort | undefined,
+  card: WorkflowBoardCard,
+  transfer: Transfer,
+  params: { cardId: string; fileName: string; content?: string; contentBase64?: string; url?: string },
+) {
+  const isText = transfer.outputs.some((output) => output.name === params.fileName);
+  const isRef = transfer.references.includes(params.fileName);
+  if (!isText && !isRef) {
+    throw new Error(`This card has no declared output named ${params.fileName}.`);
+  }
+  if (!port) throw new Error("Board adapter does not support writing handoff outputs.");
+  if (isRef) {
+    if (typeof params.url !== "string" || !params.url.trim()) {
+      throw new Error(`Output ${params.fileName} is a reference artifact; pass an https url.`);
+    }
+    const checked = validateHttpsArtifactUrl(params.url.trim());
+    if (!checked.ok) throw new Error(checked.error);
+    const meta = (card.metadata as Metadata | undefined) ?? {};
+    const existing = Array.isArray(meta.artifacts) ? meta.artifacts : [];
+    const entry = { path: params.fileName, url: checked.url, createdAt: Date.now() };
+    const updated = await port.updateCard({
+      id: params.cardId,
+      ...(typeof card.updatedAt === "number" ? { expectedUpdatedAt: card.updatedAt } : {}),
+      patch: { metadata: { artifacts: [...existing, entry] } },
+    });
+    if (!updated.ok) throw new Error(`Could not record artifact reference ${params.fileName}: ${failureText(updated)}`);
+    return { text: `Recorded reference ${params.fileName} -> ${checked.url}`, details: { cardId: params.cardId, fileName: params.fileName, url: checked.url } };
+  }
+  if (!port.putAttachment) {
+    throw new Error("This board adapter does not support writing text attachments via squad_handoff.");
+  }
+  const encoded = typeof params.contentBase64 === "string" && params.contentBase64.length > 0
+    ? params.contentBase64
+    : typeof params.content === "string"
+      ? Buffer.from(params.content, "utf8").toString("base64")
+      : "";
+  const checked = validateTextAttachmentBase64(encoded);
+  if (!checked.ok) throw new Error(checked.error);
+  const saved = await port.putAttachment({ cardId: params.cardId, fileName: params.fileName, contentBase64: encoded });
+  if (!saved.ok) throw new Error(`Could not store output ${params.fileName}: ${failureText(saved)}`);
+  return {
+    text: `Published ${params.fileName} (${saved.value.id}, ${saved.value.byteSize} bytes, SHA256 ${checked.sha256})`,
+    details: { cardId: params.cardId, fileName: params.fileName, id: saved.value.id, byteSize: saved.value.byteSize, sha256: checked.sha256 },
+  };
+}
+
 export function registerHandoff(api: OpenClawPluginApi, deps: {
   call: GatewayRpcCaller;
+  run?: ClawCommandRunner;
   squadForMember: (id: string) => SquadManifest | undefined;
   readHostConfig: () => unknown;
 }) {
   // No contents are cached. A restarted worker reads its inputs again before completion.
   const received = new Map<string, Map<string, string>>();
   const key = (session: string, card: string, attempt: unknown) => JSON.stringify([session, card, attempt]);
+  async function resolveBoardAndCards(manifest: SquadManifest) {
+    const hostConfig = deps.readHostConfig();
+    if (!deps.run) {
+      const cards = await listBoardCards(deps.call, manifest.id)
+        .catch(() => { throw new Error("Could not verify the squad's Workboard handoff."); });
+      return { hostConfig, port: undefined, cards };
+    }
+    const { port } = resolveBoardPort(manifest, { run: deps.run, callGateway: deps.call, hostConfig });
+    const listed = await port.listCards(manifest.id, { share: true });
+    if (!listed.ok) throw new Error("Could not verify the squad's Workboard handoff.");
+    return { hostConfig, port, cards: listed.value };
+  }
   async function resolve(manifest: SquadManifest, id: string, worker: Worker) {
-    const cards = await listBoardCards(deps.call, manifest.id)
-      .catch(() => { throw new Error("Could not verify the squad's Workboard handoff."); });
-    return handoffFor(manifest, cards, id, worker, false, deps.readHostConfig());
+    const { hostConfig, port, cards } = await resolveBoardAndCards(manifest);
+    const transfer = handoffFor(manifest, cards, id, worker, false, hostConfig);
+    return { port, cards, transfer };
   }
   api.registerTool((ctx) => ({
     name: "squad_handoff",
-    label: "Read workflow input",
-    description: "Read one input of the workflow card you are running: the text a parent step attached, or the https link to a parent's media or folder output. Use it when your card's notes list Inputs and carry the \"Workboard handoff\" line. Read every listed input before workboard_complete, which is refused until you have. To give work to a teammate use squad_assign, not this tool.",
+    label: "Read or write workflow handoff",
+    description: "Read a declared parent input (default action=\"read\") or publish a declared output (action=\"write\") for the workflow card you are running. Use content (UTF-8 text up to 256 KiB) or url (https media/folder reference) when writing. Read every listed input before finishing.",
     parameters: Type.Object({
-      cardId: Type.String({ minLength: 1, description: "The full id of your own Workboard card (the card this session is running), not a parent's." }),
-      fileName: Type.String({ minLength: 1, maxLength: 240, description: "The input's name exactly as your card's Inputs line gives it: a relative path such as \"spec.md\", with no leading or trailing slash." }),
+      cardId: Type.String({ minLength: 1, description: "The full id of your own workflow card (the card this session is running), not a parent's." }),
+      fileName: Type.String({ minLength: 1, maxLength: 240, description: "The input or output name exactly as your card lists it: a relative path such as \"spec.md\", with no leading or trailing slash." }),
+      action: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Whether to read a parent input (default) or publish a declared output." })),
+      content: Type.Optional(Type.String({ description: "UTF-8 text content for action=\"write\" on a text output (up to 256 KiB)." })),
+      contentBase64: Type.Optional(Type.String({ description: "Base64-encoded UTF-8 text content alternative for action=\"write\"." })),
+      url: Type.Optional(Type.String({ description: "HTTPS URL for action=\"write\" on a media or folder reference output." })),
     }),
     async execute(_callId, params) {
-      const { cardId, fileName } = params as { cardId: string; fileName: string };
+      const inputParams = params as { cardId: string; fileName: string; action?: "read" | "write"; content?: string; contentBase64?: string; url?: string };
+      const { cardId, fileName } = inputParams;
       const manifest = ctx.agentId && deps.squadForMember(ctx.agentId);
       if (!manifest || !ctx.sessionKey) throw new Error("A squad worker session is required.");
-      const transfer = await resolve(manifest, cardId, ctx);
+      const { port, cards, transfer } = await resolve(manifest, cardId, ctx);
+      if (inputParams.action === "write") {
+        const card = cards.find((entry) => entry.id === cardId);
+        if (!transfer || !card) throw new Error("This card has no declared outputs for handoff.");
+        const written = await writeHandoffOutput(port, card, transfer, inputParams);
+        return { content: [{ type: "text" as const, text: written.text }], details: written.details };
+      }
       const input = transfer?.inputs.get(fileName);
-      if (!input) throw new Error("This card has no declared parent input named " + fileName + ". If the card has no \"Workboard handoff:\" line, read the file from the folder the card names.");
+      if (!input) throw new Error("This card has no declared parent input named " + fileName + ". If the card has no handoff line, read the file from the folder the card names.");
       const { text, ...receipt } = "url" in input
         ? { text: input.url, fileName, cardId: input.cardId, sha256: input.id }
-        : await readAttachment(deps.call, input);
+        : await readAttachment(deps.call, input, port);
       const workerKey = key(ctx.sessionKey, cardId, transfer?.attempt);
       const reads = received.get(workerKey) ?? new Map<string, string>();
       reads.set(input.id, receipt.sha256);
@@ -190,13 +271,14 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
     const manifest = deps.squadForMember(ctx.agentId);
     if (!manifest) return;
     const hostConfig = deps.readHostConfig();
+    if (resolveBoardAdapterId(manifest, hostConfig) !== "openclaw") return;
     if (!listWorkflows(manifest).some((wf) =>
       usesOpenShellHandoff(manifest, hostConfig, wf) &&
       wf.steps.some((s) => s.runner === ctx.agentId && (s.inputs?.length || s.outputs?.length)))) return;
     const cardId = event.params.id;
     if (typeof cardId !== "string") return { block: true, blockReason: "Missing Workboard card ID." };
     const check = async () => {
-      const transfer = await resolve(manifest, cardId, ctx);
+      const { port, transfer } = await resolve(manifest, cardId, ctx);
       if (!transfer) return;
       if (otherCompletion) throw new Error("Use workboard_complete with the handoff evidence.");
       const proof: string[] = [];
@@ -205,7 +287,7 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
         if (!digest) throw new Error("Call squad_handoff before completing this card: " + input.fileName);
         proof.push("Received " + input.fileName + " from " + input.cardId + ("url" in input ? " (reference)" : " (" + input.id + ", SHA256 " + digest + ")"));
       }
-      proof.push(...await verifyOutputs(deps.call, transfer, event.params.artifacts));
+      proof.push(...await verifyOutputs(deps.call, transfer, event.params.artifacts, port));
       if (proof.length) {
         const summary = [event.params.summary, ...proof].filter(Boolean).join("\n");
         return { params: { ...event.params, summary: summary.slice(-2000) } };

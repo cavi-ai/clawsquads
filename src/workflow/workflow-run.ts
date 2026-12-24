@@ -11,7 +11,8 @@ import { withWriteLock } from "../memory/fact-file.js";
 import { listProjects, listWorkflows, squadWorkflowSchema, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
-import { formatStepCardNotes } from "../squad/squad-workflow.js";
+import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
+import { referenceArtifacts, textArtifacts } from "./artifacts.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
 import { fail, type Failure } from "../values.js";
@@ -312,7 +313,7 @@ export function buildWorkflowStepCardSpec(input: {
   run: number;
   parents: string[];
   holdStatus?: SquadCardSpec["status"];
-  handoff?: boolean;
+  handoff?: HandoffInstructionMode;
   engine?: "direct";
 }): BuildSquadCardSpecResult {
   const { manifest, workflow, step, run, parents, holdStatus } = input;
@@ -328,7 +329,15 @@ export function buildWorkflowStepCardSpec(input: {
     idempotencyKey: workflowCardKey(manifest.id, workflow.id, run, step.id, input.engine),
     ...(project ? { workspace: { kind: "dir", path: project.path } } : {}),
   });
-  return built.ok && holdStatus ? { ok: true, spec: { ...built.spec, status: holdStatus } } : built;
+  if (!built.ok) return built;
+  const text = input.handoff === "internal" ? textArtifacts(manifest, step.outputs) : [];
+  const references = input.handoff === "internal" ? referenceArtifacts(manifest, step.outputs) : [];
+  const spec: SquadCardSpec = {
+    ...built.spec,
+    ...(holdStatus ? { status: holdStatus } : {}),
+    ...(text.length || references.length ? { handoffOutputs: { text, references } } : {}),
+  };
+  return { ok: true, spec };
 }
 
 /** Releases a held step's card once its approval is recorded: back to todo, without the approval label. */

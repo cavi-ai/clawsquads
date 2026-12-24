@@ -142,7 +142,7 @@ function homeHeaderMarkup(entries) {
 function renderSquad() {
   var entries = campEntries();
   return (
-    homeHeaderMarkup(entries) + degradedNote([[state.live && state.live.gateway, "Gateway"], [state.live && state.live.cards, "Workboard"]]) + squadBudgetMarkup() +
+    homeHeaderMarkup(entries) + degradedNote([[state.live && state.live.gateway, "Gateway"], [state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + squadBudgetMarkup() +
     squadTopMarkup() + awayRecapMarkup() + campSceneMarkup(entries, state.baton, campTrophiesMarkup(state.live && state.live.trophies, trophiesSeen())) +
     renderWorkForm() + needsYouMarkup() + reviewQueueMarkup() + renderNextSteps() + renderInFlight() +
     renderWorkflowProposalsStrip() + renderSkillChangesStrip() + renderOnCall() + '<div class="quiet-row">' + renderSquadStrip() + renderTeamCheck() + "</div>"
@@ -524,7 +524,11 @@ function renderMemberFacts(m) {
     lastTask +
     drift +
     '<details class="mmore"><summary>Details</summary><div class="kv">' + rows + "</div>" + hostLine +
-    '<div class="row"><button type="button" class="btn ghost sm" data-copy="' + esc(SNAPSHOT.workboard.path) + '">Copy Workboard link</button></div></details>' +
+    '<div class="row">' +
+    (SNAPSHOT.workboard && SNAPSHOT.workboard.adapter && SNAPSHOT.workboard.adapter !== "openclaw"
+      ? '<span class="chip lo">' + esc(SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : SNAPSHOT.workboard.adapter) + "</span>"
+      : '<button type="button" class="btn ghost sm" data-copy="' + esc(SNAPSHOT.workboard.path) + '">Copy Workboard link</button>') +
+    "</div></details>" +
     personaBlock
   );
 }

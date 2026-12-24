@@ -107,8 +107,8 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   if (!card) return { errors: ["card is not on this squad's board"] };
   const link = workflowLinkOfCard(card);
   const dispatching = ["card-start", "card-retry", "card-return"].includes(action);
+  if (dispatching && isDirectWorkflowCard(card, link)) return { errors: ["Manage this card through its Direct workflow run."] };
   if (link && link.squadId === manifest.id && dispatching) {
-    if (isDirectWorkflowCard(card, link)) return { errors: ["Manage this card through its Direct workflow run."] };
     const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
     const step = workflow?.steps.find((entry) => entry.id === link.stepId);
     const stale = staleWorkflowCard(workflow, step, card);
@@ -176,12 +176,12 @@ async function approveCard(deps: PanelActionDeps, manifest: SquadManifest, args:
   const found = await boardCard(deps, manifest, "card-approve", args);
   if ("errors" in found) return { ok: false, errors: found.errors };
   if (found.card.status !== "review") return { ok: false, errors: ["this card is not waiting for review"] };
-  const { port, usePort } = boardOps(deps, manifest);
+  const { port } = boardOps(deps, manifest);
   const hostConfig = deps.readHostConfig?.();
-  if (!usePort && listWorkflows(manifest).some((workflow) => usesOpenShellHandoff(manifest, hostConfig, workflow))) {
+  if (port.getAttachment && listWorkflows(manifest).some((workflow) => usesOpenShellHandoff(manifest, hostConfig, workflow))) {
     try {
       const transfer = handoffFor(manifest, found.cards, found.cardId, {}, true, hostConfig);
-      if (transfer) await verifyOutputs(deps.callGateway ?? createGatewayRpcCaller({ run: deps.run }), transfer, found.card.metadata?.artifacts);
+      if (transfer) await verifyOutputs(deps.callGateway ?? createGatewayRpcCaller({ run: deps.run }), transfer, found.card.metadata?.artifacts, port);
     } catch (error) {
       return { ok: false, errors: [formatErrorMessage(error)] };
     }

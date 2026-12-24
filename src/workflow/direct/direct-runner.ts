@@ -17,8 +17,10 @@ import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
+import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
-import { directArtifactTransferIssue } from "../artifacts.js";
+import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
+import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../artifacts.js";
 import type { WorkflowEngineValidation } from "../engine-adapter.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
@@ -103,15 +105,20 @@ async function syncDirectStepCard(
   options: DirectWorkflowOptions,
   state: DirectWorkflowRunState,
   step: SquadWorkflowStep,
-  update: { status: string; held?: boolean; summary?: string; sessionKey?: string; parents?: string[] },
+  update: { status: string; held?: boolean; summary?: string; sessionKey?: string; parents?: string[]; startedAt?: number },
   boardCardIds: Map<string, string>,
-): Promise<void> {
+): Promise<boolean> {
   const board = options.board;
-  if (!board) return;
+  if (!board) return false;
   try {
-    const parentIds = (update.parents ?? step.needs ?? [])
+    const needs = update.parents ?? step.needs ?? [];
+    const parentIds = needs
       .map((need) => boardCardIds.get(need))
       .filter((id): id is string => typeof id === "string");
+    const handoff = boardSupportsAttachments(board) && usesOpenShellHandoff(options.manifest, options.hostConfig, options.workflow)
+      ? "internal"
+      : false;
+    if (handoff && step.inputs?.length && parentIds.length !== needs.length) return false;
     const built = buildWorkflowStepCardSpec({
       manifest: options.manifest,
       workflow: options.workflow,
@@ -119,26 +126,27 @@ async function syncDirectStepCard(
       run: state.run,
       parents: parentIds,
       holdStatus: update.held ? "blocked" : undefined,
-      handoff: false,
+      handoff,
       engine: "direct",
     });
-    if (!built.ok) return;
+    if (!built.ok) return false;
     let cardId = boardCardIds.get(step.id);
     if (!cardId) {
       const created = await board.createCard({ ...built.spec, status: update.status as typeof built.spec.status });
-      if (!created.ok) return;
+      if (!created.ok) return false;
       cardId = created.value.cardId;
       boardCardIds.set(step.id, cardId);
     }
     const labels = [...workflowCardLabels(options.workflow, step.id, Boolean(update.held)), DIRECT_WORKFLOW_CARD_LABEL];
     const patch: Record<string, unknown> = { status: update.status, labels };
     if (update.sessionKey) patch.sessionKey = update.sessionKey;
+    if (update.startedAt !== undefined) patch.startedAt = update.startedAt;
     if (update.summary !== undefined) {
       patch.metadata = { automation: { summary: update.summary.slice(0, PRIOR_OUTPUT_CLIP_CHARS) } };
     }
-    await board.updateCard({ id: cardId, patch });
+    return (await board.updateCard({ id: cardId, patch })).ok;
   } catch {
-    // Mirroring step progress onto the board is best-effort and must never abort a direct run.
+    return false;
   }
 }
 
@@ -215,13 +223,19 @@ export function formatDirectStepPrompt(params: {
   workflow: SquadWorkflow;
   step: SquadWorkflowStep;
   priorOutputs: Record<string, string>;
+  cardId?: string;
+  handoffInstruction?: string;
 }): string {
-  const { manifest, workflow, step, priorOutputs } = params;
+  const { manifest, workflow, step, priorOutputs, cardId, handoffInstruction } = params;
+  const describeFiles = (files: string[]) => (handoffInstruction
+    ? files.map((file) => artifactName(manifest, file.replace(/\/$/, "")) ?? file)
+    : files).join(", ");
   const project = workflow.project ? listProjects(manifest).find((entry) => entry.id === workflow.project) : undefined;
   const lines: string[] = [
     `Direct workflow step for squad \`${manifest.id}\`, workflow \`${workflow.id}\`, step \`${step.id}\`.`,
     `Task: ${step.title}`,
   ];
+  if (cardId) lines.push(`Card ID: ${cardId}`);
   if (project) lines.push(`Project folder: ${project.path}`);
   if (step.ephemeral) {
     lines.push(
@@ -231,8 +245,9 @@ export function formatDirectStepPrompt(params: {
     );
   }
   if (step.notes) lines.push(`Notes: ${step.notes}`);
-  if (step.inputs?.length) lines.push(`Inputs: ${step.inputs.join(", ")}`);
-  if (step.outputs?.length) lines.push(`Outputs: ${step.outputs.join(", ")}`);
+  if (step.inputs?.length) lines.push(`Inputs: ${describeFiles(step.inputs)}`);
+  if (step.outputs?.length) lines.push(`Outputs: ${describeFiles(step.outputs)}`);
+  if (handoffInstruction) lines.push(handoffInstruction);
   if (step.check) lines.push(`Verify: ${step.check}`);
   const deps = Object.entries(priorOutputs).filter(([, text]) => text.trim().length > 0);
   if (deps.length) {
@@ -242,7 +257,11 @@ export function formatDirectStepPrompt(params: {
       lines.push(`- ${depId}: ${clipped}`);
     }
   }
-  lines.push("Reply concisely with what you produced, including any file paths or verification results. No Workboard calls are needed.");
+  lines.push(
+    handoffInstruction
+      ? "Reply concisely with what you produced, including any file paths or verification results."
+      : "Reply concisely with what you produced, including any file paths or verification results. No Workboard calls are needed.",
+  );
   return lines.join("\n");
 }
 
@@ -255,6 +274,8 @@ export async function runDirectWorkflowStep(
     step: SquadWorkflowStep;
     runNumber: number | string;
     priorOutputs?: Record<string, string>;
+    cardId?: string;
+    handoffInstruction?: string;
   },
 ): Promise<DirectStepRunResult> {
   const { manifest, workflow, step, runNumber } = params;
@@ -276,6 +297,8 @@ export async function runDirectWorkflowStep(
     workflow,
     step,
     priorOutputs: params.priorOutputs ?? {},
+    ...(params.cardId ? { cardId: params.cardId } : {}),
+    ...(params.handoffInstruction ? { handoffInstruction: params.handoffInstruction } : {}),
   });
   const timeoutSeconds = deps.timeoutSeconds ?? DEFAULT_STEP_TIMEOUT_SECONDS;
   try {
@@ -339,7 +362,7 @@ async function preflight(options: DirectWorkflowOptions): Promise<{ waves: strin
   const { manifest, workflow } = options;
   const checked = validateDirectWorkflow(manifest, workflow);
   if (!checked.ok) return { errors: checked.errors };
-  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig);
+  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board });
   if (transfer) return { errors: [transfer.message] };
   if (needsDispatchCheck(manifest)) {
     try {
@@ -428,36 +451,76 @@ async function executeWaves(
       }
     }
 
-    await Promise.all(
+    const useHandoff = usesOpenShellHandoff(manifest, options.hostConfig, workflow);
+    const waveStartedAt = now();
+    const ready = await Promise.all(
       runnable.map((step) => {
         const bareKey = directStepSessionKey(manifest.id, workflow.id, state.run, step.id);
         return syncDirectStepCard(
           options,
           state,
           step,
-          { status: "running", held: false, sessionKey: `agent:${step.runner}:${bareKey}` },
+          { status: "running", held: false, sessionKey: `agent:${step.runner}:${bareKey}`, startedAt: waveStartedAt },
           boardCardIds,
         );
       }),
     );
 
     const results = await Promise.all(
-      runnable.map((step) => {
+      runnable.map(async (step, index): Promise<DirectStepRunResult> => {
+        const handoff = useHandoff && Boolean(step.inputs?.length || step.outputs?.length);
+        if (handoff && !ready[index]) {
+          const bareKey = directStepSessionKey(manifest.id, workflow.id, state.run, step.id);
+          return {
+            ok: false, stepId: step.id, runner: step.runner, sessionKey: `agent:${step.runner}:${bareKey}`,
+            error: "Could not initialize the required handoff card.", durationMs: 0,
+          };
+        }
         const priorOutputs: Record<string, string> = {};
         for (const need of step.needs ?? []) {
           const text = Object.hasOwn(state.steps, need) ? state.steps[need]?.text : undefined;
           if (text) priorOutputs[need] = text;
         }
+        const cardId = boardCardIds.get(step.id);
+        const handoffInstruction = handoff ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
         return runDirectWorkflowStep(
           { run: options.run, timeoutSeconds: options.timeoutSeconds, now },
-          { manifest, workflow, step, runNumber: state.run, priorOutputs },
+          { manifest, workflow, step, runNumber: state.run, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) },
         );
       }),
     );
 
     const errors: string[] = [];
-    for (const res of results) {
-      const step = stepById.get(res.stepId)!;
+    for (const raw of results) {
+      const step = stepById.get(raw.stepId)!;
+      let res = raw;
+      const cardId = boardCardIds.get(raw.stepId);
+      if (raw.ok && useHandoff && options.board && cardId && step.outputs?.length) {
+        const shown = await options.board.showCard(cardId).catch(() => undefined);
+        const missing = shown?.ok ? missingRequiredOutputs(shown.value, waveStartedAt) : step.outputs;
+        if (missing.length) {
+          res = {
+            ok: false,
+            stepId: raw.stepId,
+            runner: raw.runner,
+            sessionKey: raw.sessionKey,
+            error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").`,
+            durationMs: raw.durationMs,
+          };
+        }
+      }
+      if (res.ok) {
+        const synced = await syncDirectStepCard(
+          options,
+          state,
+          step,
+          { status: "done", held: false, sessionKey: res.sessionKey, summary: res.text },
+          boardCardIds,
+        );
+        if (!synced && useHandoff && step.outputs?.length) {
+          res = { ...res, ok: false, error: "Could not finish the required handoff card." };
+        }
+      }
       if (res.ok) {
         state.steps[res.stepId] = {
           status: "done",
@@ -466,13 +529,6 @@ async function executeWaves(
           text: res.text,
           durationMs: res.durationMs,
         };
-        await syncDirectStepCard(
-          options,
-          state,
-          step,
-          { status: "done", held: false, sessionKey: res.sessionKey, summary: res.text },
-          boardCardIds,
-        );
       } else {
         state.steps[res.stepId] = {
           status: "failed",
@@ -527,6 +583,8 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
   const { manifest, workflow, board, stateDir } = options;
   const state = await withWorkflowRunLock(manifest.id, workflow.id, async () => {
     const listed = await board?.listCards(manifest.id, { includeArchived: true }).catch(() => undefined);
+    if (!listed?.ok && usesOpenShellHandoff(manifest, options.hostConfig, workflow) &&
+        workflow.steps.some((step) => step.inputs?.length || step.outputs?.length)) return undefined;
     const boardRun = listed?.ok ? latestWorkflowCards(manifest.id, listed.value).get(workflow.id)?.run ?? 0 : 0;
     const run = Math.max(boardRun, await latestDirectRunNumber(manifest.id, workflow.id, stateDir)) + 1;
     const started: DirectWorkflowRunState = {
@@ -546,6 +604,7 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
     await saveRunState(started, options.stateDir);
     return started;
   });
+  if (!state) return { ok: false, engine: "direct", errors: ["The board is unavailable for this workflow's artifact handoffs."] };
   return executeWaves(options, state, checked.waves);
 }
 

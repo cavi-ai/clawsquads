@@ -8,12 +8,20 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
 import { resolveStateDir } from "../../api.js";
 import type {
+  BoardAttachmentRecord,
   HostReply,
   WorkboardBoardRecord,
   WorkboardCardRecord,
   WorkboardDispatchReply,
   WorkboardPort,
 } from "../host/host-port.js";
+import {
+  loadInternalAttachment,
+  missingRequiredOutputs,
+  saveInternalAttachment,
+  validateAttachmentFileName,
+  validateTextAttachmentBase64,
+} from "./internal-board-attachments.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
@@ -112,14 +120,24 @@ function nextRevision(current: unknown, now: number): number {
   return typeof current === "number" && Number.isSafeInteger(current) && current >= now ? current + 1 : now;
 }
 
-function formatCardPrompt(card: WorkboardCardRecord): string {
-  const lines = [`Task card ${String(card.id ?? "")}: ${String(card.title ?? "")}`];
+function formatCardPrompt(card: WorkboardCardRecord, cards: readonly WorkboardCardRecord[] = []): string {
+  const cardId = String(card.id ?? "");
+  const lines = [`Task card ${cardId}: ${String(card.title ?? "")}`, `Card ID: ${cardId}`];
   const notes = typeof card.notes === "string" ? card.notes.trim() : "";
   if (notes) lines.push(notes);
   const workspace = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspace);
   if (workspace?.kind === "dir" && typeof workspace.path === "string" && workspace.path.trim()) {
     lines.push(`Workspace folder: ${workspace.path.trim()}`);
   }
+  const byId = new Map(cards.map((entry) => [String(entry.id), entry]));
+  const prior = cardParents(card).flatMap((parentId) => {
+    const parent = byId.get(parentId);
+    const summary = parent?.status === "done" ? asRecord(asRecord(parent.metadata)?.automation)?.summary : undefined;
+    return typeof summary === "string" && summary.trim()
+      ? [`- ${parentId}${typeof parent?.title === "string" ? ` (${parent.title})` : ""}: ${clipSummary(summary.trim())}`]
+      : [];
+  });
+  if (prior.length) lines.push(`Prior step results:\n${prior.join("\n")}`);
   lines.push("Reply concisely with the result, including any file paths or verification output.");
   return lines.join("\n\n");
 }
@@ -230,27 +248,33 @@ async function runInternalCard(
     if (card.status !== "running" || asRecord(card.execution)?.runId !== runId) {
       return { result: { ok: true, value: false } };
     }
+    const execution = asRecord(card.execution) ?? {};
+    const startedAt = typeof execution.startedAt === "number" ? execution.startedAt : 0;
+    const missing = outcome.ok ? missingRequiredOutputs(card, startedAt) : [];
+    const finalOutcome = missing.length
+      ? { ok: false as const, error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").` }
+      : outcome;
     const at = now();
     const fromStatus = typeof card.status === "string" ? card.status : "running";
-    const toStatus = outcome.ok ? "done" : "blocked";
-    const summary = clipSummary(outcome.ok ? outcome.text : outcome.error);
+    const toStatus = finalOutcome.ok ? "done" : "blocked";
+    const summary = clipSummary(finalOutcome.ok ? finalOutcome.text : finalOutcome.error);
     const updated: WorkboardCardRecord = {
       ...card,
       status: toStatus,
       updatedAt: nextRevision(card.updatedAt, at),
-      ...(outcome.ok ? { completedAt: at } : {}),
-      execution: { ...(asRecord(card.execution) ?? {}), runId, finishedAt: at, ...(outcome.ok ? {} : { error: outcome.error }) },
+      ...(finalOutcome.ok ? { completedAt: at } : {}),
+      execution: { ...execution, runId, finishedAt: at, ...(finalOutcome.ok ? {} : { error: finalOutcome.error }) },
       metadata: mergeMetadata(card.metadata, { automation: { summary } }),
       events: appendEvent(
         { ...card, events: appendEvent(card, { kind: "moved", fromStatus, toStatus, at }) },
-        { kind: outcome.ok ? "completed" : "failed", at },
+        { kind: finalOutcome.ok ? "completed" : "failed", at },
       ),
     };
     const next = [...cards];
     next[idx] = updated;
-    return { result: { ok: true, value: true }, save: next };
+    return { result: { ok: true, value: finalOutcome.ok }, save: next };
   });
-  if (outcome.ok && completion.ok && completion.value) await dispatchBoard(boardId);
+  if (completion.ok && completion.value) await dispatchBoard(boardId);
 }
 
 async function startInternalCard(
@@ -291,7 +315,7 @@ async function startInternalCard(
     };
     const next = [...cards];
     next[idx] = updated;
-    launch = { boardId: found.boardId, cardId, agentId, bareKey, prompt: formatCardPrompt(updated), runId };
+    launch = { boardId: found.boardId, cardId, agentId, bareKey, prompt: formatCardPrompt(updated, cards), runId };
     return { result: { ok: true, value: undefined }, save: next };
   });
   if (!started.ok || !launch) return started;
@@ -301,6 +325,44 @@ async function startInternalCard(
   });
   inFlightRuns.set(key, { boardId: found.boardId, boardsDir, promise });
   return { ok: true, value: undefined };
+}
+
+async function putInternalAttachment(
+  boardsDir: string,
+  withBoard: BoardTx,
+  locateCard: (cardId: string) => Promise<{ boardId: string; card: WorkboardCardRecord } | undefined>,
+  now: () => number,
+  input: { cardId: string; fileName: string; contentBase64: string },
+): Promise<HostReply<BoardAttachmentRecord>> {
+  const nameError = validateAttachmentFileName(input.fileName);
+  if (nameError) return refused(nameError);
+  const checked = validateTextAttachmentBase64(input.contentBase64);
+  if (!checked.ok) return refused(checked.error);
+  const found = await locateCard(input.cardId);
+  if (!found) return refused(`Card ${input.cardId} was not found on the internal board.`);
+  const record: BoardAttachmentRecord = {
+    id: `att_${randomUUID().replace(/-/g, "").slice(0, 24)}`,
+    cardId: input.cardId,
+    fileName: input.fileName,
+    byteSize: checked.byteSize,
+    createdAt: now(),
+    sha256: checked.sha256,
+  };
+  try {
+    await saveInternalAttachment(boardsDir, record, input.contentBase64);
+  } catch (error) {
+    return refused(formatErrorMessage(error));
+  }
+  return withBoard(found.boardId, async (cards) => {
+    const idx = cards.findIndex((card) => card.id === input.cardId);
+    if (idx === -1) return { result: refused(`Card ${input.cardId} was not found on the internal board.`) };
+    const card = cards[idx]!;
+    const meta = asRecord(card.metadata) ?? {};
+    const attachments = Array.isArray(meta.attachments) ? [...meta.attachments, record] : [record];
+    const next = [...cards];
+    next[idx] = { ...card, updatedAt: nextRevision(card.updatedAt, record.createdAt), metadata: { ...meta, attachments } };
+    return { result: { ok: true, value: record }, save: next };
+  });
 }
 
 function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
@@ -320,6 +382,8 @@ function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
         boardId: spec.boardId,
         ...(spec.idempotencyKey ? { idempotencyKey: spec.idempotencyKey } : {}),
         ...(spec.workspace ? { workspace: spec.workspace } : {}),
+        ...(spec.handoffOutputs?.text.length ? { requiredOutputs: spec.handoffOutputs.text } : {}),
+        ...(spec.handoffOutputs?.references.length ? { requiredReferences: spec.handoffOutputs.references } : {}),
       },
     },
   };
@@ -502,6 +566,17 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
         else startFailures.push({ cardId: String(card.id), error: res.errors.join("; ") });
       }
       return { ok: true, value: { started, startFailures } };
+    },
+
+    putAttachment: (input) => putInternalAttachment(boardsDir, withBoard, locateCard, now, input),
+
+    async getAttachment(id: string) {
+      try {
+        const loaded = await loadInternalAttachment(boardsDir, id);
+        return loaded ? { ok: true, value: loaded } : refused(`Attachment ${id} was not found on the internal board.`);
+      } catch (error) {
+        return refused(formatErrorMessage(error));
+      }
     },
   };
 

@@ -17,7 +17,7 @@
 // stalling every wave after it — but it is still a real authoring error, surfaced separately by
 // `findDanglingNeeds`.
 import type { SquadManifest, SquadWorkflowStep } from "../manifest/squad-manifest.js";
-import { artifactName, HANDOFF_INSTRUCTION, textArtifacts } from "../workflow/artifacts.js";
+import { artifactName, HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, textArtifacts } from "../workflow/artifacts.js";
 export { computeWaves, findDanglingNeeds, findWorkflowCycle, type WorkflowStep } from "../tab-rules/workflow-waves.js";
 
 /** The first line of a lane step's card: who does the step and the call that starts it. */
@@ -30,10 +30,12 @@ const LANE_LINE = /^Lane: the lane (\S+) does this step, not you\. /;
 const CONTEXT_LINE = /^Consult (\S+) for private context only\. /;
 const SAVED_PROFILE_LINE = /^Profile: spawn eph:(\S+)\s*$/;
 
+export type HandoffInstructionMode = boolean | "workboard" | "internal";
+
 /** Workboard notes shared by the panel and Lobster exports. */
-export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadManifest, handoff = manifest?.sandbox.enabled && manifest.sandbox.backend === "openshell"): string | undefined {
+export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadManifest, handoff: HandoffInstructionMode = Boolean(manifest?.sandbox.enabled && manifest.sandbox.backend === "openshell")): string | undefined {
   const lines: string[] = [];
-  const portable = manifest && handoff;
+  const portable = manifest && Boolean(handoff);
   const describe = (values: string[]) => portable
     ? values.map((value) => artifactName(manifest, value.replace(/\/$/, "")) ?? value).join(", ")
     : values.join(", ");
@@ -44,7 +46,7 @@ export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadMan
   if (step.inputs?.length) lines.push(`Inputs: ${describe(step.inputs)}`);
   if (step.outputs?.length) lines.push(`Outputs: ${describe(step.outputs)}`);
   if (portable && (step.inputs?.length || step.outputs?.length)) {
-    lines.push(HANDOFF_INSTRUCTION);
+    lines.push(handoff === "internal" ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : HANDOFF_INSTRUCTION);
     if (step.ephemeral && !context) lines.push(LANE_HANDOFF_LINE);
     const required = textArtifacts(manifest, step.outputs);
     if (required.length) lines.push("Required attachments: " + required.join(", "));

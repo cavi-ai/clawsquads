@@ -246,7 +246,7 @@ function render(discardDrawerDraft) {
   if (state.view === "#workshop") renderWorkshopInto(document.getElementById("view-workshop"));
   if (state.view === "#cabinet") document.getElementById("view-cabinet").innerHTML =
     viewHead("Board", "Every card the squad has, by status.") +
-    degradedNote([[state.live && state.live.cards, "Workboard"], [state.live && state.live.usage, "Usage"]]) + renderCabinet();
+    degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"], [state.live && state.live.usage, "Usage"]]) + renderCabinet();
   if (state.view === "#results") document.getElementById("view-results").innerHTML = viewHead("Results", "What the squad finished, and what it took.") + renderResults();
   if (state.view === "#records") document.getElementById("view-records").innerHTML = viewHead("Records", "Every finished task: how it ended, its review, its time and its tokens.") + recordsViewMarkup();
   if (state.view !== "#journey") {
@@ -254,7 +254,7 @@ function render(discardDrawerDraft) {
     if (state.journeyBattle) journeyCutClear();
   } else if (!state.journeyReplay) {
     var journeyCtx = journeyBeforeRender();
-    document.getElementById("view-journey").innerHTML = viewHead("Journey", "Every card as a step on the road.") + degradedNote([[state.live && state.live.cards, "Workboard"]]) + renderJourney();
+    document.getElementById("view-journey").innerHTML = viewHead("Journey", "Every card as a step on the road.") + degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + renderJourney();
     journeyAfterRender(journeyCtx);
     if (state.replaySince && state.view === "#journey") {
       var replayFrom = state.replaySince;
