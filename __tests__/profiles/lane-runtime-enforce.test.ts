@@ -266,6 +266,14 @@ describe("lane-runtime-enforce", () => {
     expect(beforeTool(tool, parent)).toMatchObject({ block: true });
     expect(beforeTool(proxiedTool, parent)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
+
+    // The standing allowlist can grant a formerly lane-only tool through a native group.
+    manifest = {
+      ...manifest,
+      coordinator: { ...manifest.coordinator, tools: { allow: ["group:fs", "sessions_spawn"] } },
+    };
+    expect(beforeTool({ toolName: "apply_patch" }, parent)).toBeUndefined();
+    expect(beforeTool(tool, parent)).toMatchObject({ block: true });
   });
 
   it("injects persona, skills, and enforced tool bounds into decideSpawn even without backing agents", () => {
