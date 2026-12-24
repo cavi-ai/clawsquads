@@ -88,7 +88,7 @@ const member = (specialist: boolean) =>
       }),
     ),
     openshellPolicy: openshellPolicyParam,
-    why: Type.String({ description: "One line: why the squad needs this member." }),
+    why: Type.String({ description: "For each new identity, why neither an existing agent nor a one-run lane can fill this role." }),
   });
 
 const ephemeral = Type.Object({
@@ -96,8 +96,8 @@ const ephemeral = Type.Object({
   purpose: Type.String({ description: "What this spawn-only profile handles." }),
   owner: Type.Optional(Type.String({ description: "Only this standing member may spawn the profile." })),
   memory: Type.Optional(Type.Literal("private", { description: "Private workspace memory across tasks. Requires an owner, sandbox and explicit memory tools." })),
-  model: Type.Optional(Type.String({ description: "Exact host model key copied verbatim from openclaw models list --json." })),
-  modelWhy: Type.Optional(Type.String({ description: "Why this model was selected (<=600 chars)." })),
+  model: Type.Optional(Type.String({ description: "Exact provider/model key copied verbatim from the host catalog; required for approval." })),
+  modelWhy: Type.Optional(Type.String({ description: "Required with model: why it fits this lane (<=600 chars)." })),
   thinking: Type.Optional(Type.Union(PROFILE_THINKING_LEVELS.map((value) => Type.Literal(value)))),
   effort: Type.Optional(effortSchema),
   persona: Type.Optional(personaSchema),
@@ -109,7 +109,8 @@ const ephemeral = Type.Object({
   ),
   skills: Type.Optional(Type.Array(Type.String())),
   openshellPolicy: openshellPolicyParam,
-  why: Type.Optional(Type.String({ description: "One line explaining why this profile exists (e.g. MCP tool split)." })),
+  why: Type.Optional(Type.String({ description: "One line explaining why this profile exists." })),
+  backingWhy: Type.Optional(Type.String({ description: "Required with tools.allow: why reusing an existing agent or a prompt-only lane cannot meet this need. This requests a persistent agent, workspace and separate operator approval." })),
 });
 
 const workflowStep = Type.Object({
@@ -183,6 +184,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
         }
         const { errors, warnings } = await evaluateProposal(input.squad, {
           registry,
+          draft: true,
           ...(run ? { run } : {}),
           ...(ctx.agentId ? { proposedBy: ctx.agentId, agentId: ctx.agentId } : {}),
           ...(readHostConfig ? { hostConfig: readHostConfig() } : {}),
@@ -190,7 +192,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
         const stored = await store.put({ goal: input.goal, squad: input.squad }, ctx.agentId ?? "unknown");
         const doctor = { errors, warnings };
         const ok = errors.length === 0;
-        const handedTo = ok && ctx.agentId
+        const handedTo = ok && ctx.agentId && !warnings.some((issue) => ["persistent-backings", "proposal-policy", "reserved-lane-model"].includes(issue.code))
           ? await deps.handOff?.({
               proposalId: stored.id, squadId: input.squad.id, proposedBy: ctx.agentId,
               sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,

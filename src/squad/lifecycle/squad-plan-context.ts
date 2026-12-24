@@ -18,6 +18,7 @@ import { listHostModelsFull } from "../health/squad-doctor.js";
 import { pathsRelated } from "../method/squad-method-kit.js";
 import type { SquadRegistry } from "../squad-registry.js";
 import { parsePlanRoles, planRoleMatrix, planRolesSchema } from "../routing/plan-roles.js";
+import { readReservedLaneModels } from "../routing/lane-model-policy.js";
 import { modelProvider } from "../../values.js";
 
 export type SquadPlanContextDeps = {
@@ -145,6 +146,8 @@ export async function buildSquadPlanContext(
       ),
     } : {}),
     agents,
+    pickerSize: hostAgents.length,
+    reservedLaneModels: readReservedLaneModels(),
     squads,
   };
 }
@@ -184,7 +187,8 @@ export function registerSquadPlanContextTool(api: OpenClawPluginApi, deps: Squad
         const available = details.models.filter((model) => model.available === true);
         const lines = [
           `Caller: ${details.caller ? `${details.caller.id} (${details.caller.workspace ?? "no workspace"})` : ctx.agentId ?? "unknown"}`,
-          `Current OpenClaw agent picker size: ${details.agents.length} agent(s).`,
+          `Current OpenClaw agent picker size: ${details.pickerSize} agent(s).`,
+          ...(details.reservedLaneModels.length ? [`Reserved for non-lane use: ${details.reservedLaneModels.join(", ")}`] : []),
           `Available models: ${available.length} across providers [${details.providersAvailable.join(", ")}]${details.localModelsAvailable.length ? ` (local: ${details.localModelsAvailable.join(", ")})` : ""}`,
           `Verified keys (up to 24): ${JSON.stringify(available.slice(0, 24).map(({ key, local, input, contextWindow }) => ({ key, local, input, contextWindow })))}`,
           input.modelRouting !== undefined
@@ -198,7 +202,7 @@ export function registerSquadPlanContextTool(api: OpenClawPluginApi, deps: Squad
           `OpenShell probe: ${details.openshell.state}. New agents default to OpenShell. Ask before choosing Docker or turning isolation off.`,
           "Attached agents keep their sandbox settings. Non-main mode leaves the main session unsandboxed.",
           `Host agents: ${details.agents.map((a) => `${a.id}[${a.status}${a.matchesProject ? ",project-match" : ""}, sandbox=${a.sandbox.backend ? a.sandbox.backend + "/" : ""}${a.sandbox.mode}, model=${a.model ?? "unknown"}, fallbacks=${a.fallbacks?.join(",") ?? "unknown"}]`).join(", ")}`,
-          "Default to ephemerals for task-scoped lanes. For persistent cross-session memory alone, use an ephemeral with one standing owner, private memory and the required tools. Justify a specialist in why for delivery ownership, delegation, direct chat or an independent security boundary. Attach suitable existing agents with source: \"host\", including yourself when leading the project workspace. Use exact model keys, explain modelWhy, and name every new member.",
+          "Default to ephemerals for task-scoped lanes: choose prompt-only first and attach suitable existing agents, including yourself when leading the project workspace. Give every new standing identity its own why explaining why reuse and a one-run lane do not fit. A nonempty tools.allow creates a persistent backing agent and workspace; persistent cross-session memory requires this explicit review too. Give the profile a backingWhy and include it in the picker delta. Review all exact backing IDs before creation. Use exact model keys and explain modelWhy for every lane.",
         ];
         return {
           content: [{ type: "text", text: lines.join("\n") }],

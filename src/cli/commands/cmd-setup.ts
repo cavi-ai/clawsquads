@@ -8,13 +8,13 @@ import { newSquadSandbox, OPENSHELL_NETWORK_PRESETS, parseSquadManifest, type Op
 import { formatEphemeralProfiles, PROFILE_SUPPORT_NOTE, resolveEphemeralProfiles } from "../../profiles/ephemeral/ephemeral-profile.js";
 import { PROFILE_LABEL_PREFIX } from "../../profiles/ephemeral/ephemeral-spawn-hook.js";
 import { BIND_ALLOWLIST_PENDING_NOTE, formatMemberConfigPatch, isEmptyMemberConfigPatch, patchHasPendingBindAllowlist } from "../../squad/squad-config-patch.js";
-import { resolveProvisioning } from "../../squad/lifecycle/squad-provisioning.js";
+import { assertBackingApproval, resolveProvisioning } from "../../squad/lifecycle/squad-provisioning.js";
 import { squadReadiness } from "../../squad/health/squad-readiness.js";
 import { buildDoctorContext, formatDoctorFindings, readHostDelegation, runSquadDoctor } from "../../squad/health/squad-doctor.js";
 import { setupModelIssue, withSetupRouting } from "../../squad/routing/model-routing.js";
 import { buildSquadPlan, formatSquadPlan } from "../../squad/lifecycle/squad-plan.js";
 import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME } from "../../squad/squad-registry.js";
-import { execUp } from "../../squad/lifecycle/squad-up-exec.js";
+import { execReviewedUp } from "../../squad/lifecycle/squad-up-exec.js";
 import { setupSystemAgent, type SystemAgentSetupDeps } from "../../squad/system-agent.js";
 import { DEFAULT_PRESET, listPresetSummaries } from "../../templates/presets.js";
 import { createSquadProposalStore, resolveSquadProposalsDir } from "../../squad/proposals/squad-proposals.js";
@@ -58,6 +58,7 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
       .option("--force", "Write even when the doctor reports errors", false)
       .option("--up", "After writing the manifest, install every member (init + up in one shot)", false)
       .option("--acknowledge-template-risk", TEMPLATE_RISK_OPTION_HELP, false)
+      .option("--approve-backing <ids...>", "Explicitly approve creating these exact persistent backing agent IDs with --up")
       .option("--json", "Print JSON", false)
       .action(async (opts: InitOptions) => {
         const squadId = (opts.id as string).trim();
@@ -120,6 +121,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
         }
         const issue = setupModelIssue(parsed.manifest, opts.localModel, ctx.modelsFull);
         if (issue) throw new Error(issue);
+        if (opts.up) {
+          const plan = buildSquadPlan(parsed.manifest, { manifestDir: path.dirname(manifestPath) });
+          assertBackingApproval(resolveProvisioning(parsed.manifest, plan, api.config), opts.approveBacking);
+        }
         await fs.mkdir(path.dirname(manifestPath), { recursive: true });
         await createManifestText(manifestPath, contents, { actor: "cli" });
         registry.invalidate();
@@ -134,11 +139,12 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
         }
         api.logger.info(`Wrote squad manifest ${manifestPath}${presetName ? ` from preset ${presetName}` : ""}`);
         if (errors.length) throw new Error(`up refused: --force only writes the manifest\n  ${formatDoctorFindings(errors).join("\n  ")}`);
-        const { result: upResult, stamp } = await execUp(manifestPath, parsed.manifest, {
+        const { result: upResult, stamp } = await execReviewedUp(manifestPath, parsed.manifest, {
           registry,
           readHostConfig: () => api.config,
           runClawCommand, mutateConfig, canWriteBindAllowlist, ledger, logger: api.logger,
           acknowledgeTemplateRisk: opts.acknowledgeTemplateRisk === true,
+          approvedBackings: opts.approveBacking ?? [],
         });
         if (opts.json) {
           writeJson({

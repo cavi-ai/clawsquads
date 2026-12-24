@@ -2,6 +2,9 @@
 // Nothing here creates an agent, writes a manifest or changes config; approval goes through
 // create-squad and the squad-up ops (control-ui/panel-actions.ts). One JSON file per proposal under
 // <squads home>/.proposals/.
+import { listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { exactLaneModel, laneModelKey, readReservedLaneModels } from "../routing/lane-model-policy.js";
+import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +25,7 @@ import {
   profileEffortSchema,
   profilePersonaSchema,
   profileThinkingSchema,
+  squadHostBoundary,
   squadWorkflowSchema,
   type SquadManifest,
 } from "../../manifest/squad-manifest.js";
@@ -77,6 +81,7 @@ export const proposalEphemeralSchema = z
     skills: z.array(short(300)).max(32).optional(),
     openshellPolicy: openShellPolicyConfigSchema.optional(),
     why: short(400).optional(),
+    backingWhy: short(600).optional(),
   })
   .strict();
 
@@ -112,15 +117,25 @@ const storedProposalInputSchema = z
   })
   .strict();
 
-export const squadProposalInputSchema = storedProposalInputSchema.superRefine(({ squad }, ctx) => {
-  const addIssue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
-  const checkModel = (member: { model?: string; modelWhy?: string }, path: (string | number)[]) => {
-    if (member.model && !member.modelWhy?.trim()) {
-      addIssue([...path, "modelWhy"], "explain why this model was chosen (modelWhy)");
+const proposalModelPairSchema = storedProposalInputSchema.superRefine(({ squad }, ctx) => {
+  const checkModel = (entry: { model?: string; modelWhy?: string }, path: (string | number)[]) => {
+    if (entry.model !== undefined && !entry.modelWhy?.trim()) {
+      ctx.addIssue({ code: "custom", path: [...path, "modelWhy"], message: "explain why this model was chosen (modelWhy)" });
+    }
+    if ((entry.model !== undefined || entry.modelWhy !== undefined) && !entry.model?.trim()) {
+      ctx.addIssue({ code: "custom", path: [...path, "model"], message: "choose the model that this rationale describes" });
     }
   };
+  checkModel(squad.coordinator, ["squad", "coordinator"]);
+  squad.specialists.forEach((entry, index) => checkModel(entry, ["squad", "specialists", index]));
+  squad.ephemerals?.forEach((entry, index) => checkModel(entry, ["squad", "ephemerals", index]));
+});
+
+const backingWhyRequired = "this allowlist creates a persistent agent; explain why reuse and a prompt-only lane are insufficient";
+
+export const squadProposalInputSchema = proposalModelPairSchema.superRefine(({ squad }, ctx) => {
+  const addIssue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
   const checkMember = (member: ProposalMember, path: (string | number)[]) => {
-    checkModel(member, path);
     if (member.source !== "host" && !member.name?.trim()) {
       addIssue([...path, "name"], "every new standing member needs a display name");
     }
@@ -133,7 +148,34 @@ export const squadProposalInputSchema = storedProposalInputSchema.superRefine(({
   checkMember(squad.coordinator, ["squad", "coordinator"]);
   if (squad.coordinator.delegates) addIssue(["squad", "coordinator", "delegates"], "Only specialists declare delegates.");
   squad.specialists.forEach((member, index) => checkMember(member, ["squad", "specialists", index]));
-  squad.ephemerals?.forEach((member, index) => checkModel(member, ["squad", "ephemerals", index]));
+  if (squadHostBoundary(squad) === "host-attached") {
+    squad.ephemerals?.forEach((profile, index) => {
+      if (profile.model && profile.tools?.allow?.length && !profile.backingWhy?.trim()) {
+        addIssue(["squad", "ephemerals", index, "backingWhy"], backingWhyRequired);
+      }
+    });
+  }
+});
+
+const approvalSchema = squadProposalInputSchema.superRefine(({ squad }, ctx) => {
+  const addIssue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  for (const [member, path] of [
+    [squad.coordinator, ["squad", "coordinator"]],
+    ...squad.specialists.map((member, index) => [member, ["squad", "specialists", index]] as const),
+  ] as const) {
+    if (member.source !== "host" && !member.why.trim()) {
+      addIssue([...path, "why"], "explain why reuse and a one-run lane are insufficient for this new standing member");
+    }
+  }
+  squad.ephemerals?.forEach((profile, index) => {
+    const path = ["squad", "ephemerals", index];
+    if (!profile.model || !exactLaneModel(profile.model)) addIssue([...path, "model"], "choose an explicit provider/model key for this lane");
+    if (!profile.modelWhy?.trim()) addIssue([...path, "modelWhy"], "explain why this model fits this lane");
+    if (profile.tools?.allow?.length && !profile.backingWhy?.trim() &&
+        !(profile.model && squadHostBoundary(squad) === "host-attached")) {
+      addIssue([...path, "backingWhy"], backingWhyRequired);
+    }
+  });
 });
 
 export type ProposalMember = z.infer<typeof memberSchema>;
@@ -153,8 +195,9 @@ export type ProposalIssue = { code: string; message: string };
 export type ProposalDoctor = { errors: ProposalIssue[]; warnings: ProposalIssue[] };
 export type SquadProposalView = Omit<SquadProposal, "status"> & { status: "pending"; doctor: ProposalDoctor };
 
-export function parseSquadProposalInput(raw: unknown): { ok: true; goal: string; squad: ProposalSquad } | { ok: false; errors: string[] } {
-  const parsed = squadProposalInputSchema.safeParse(raw);
+// Imports preserve portable drafts; evaluateProposal revalidates them before any approval.
+export function parseSquadProposalInput(raw: unknown, options: { portable?: boolean; approval?: boolean } = {}): { ok: true; goal: string; squad: ProposalSquad } | { ok: false; errors: string[] } {
+  const parsed = (options.approval ? approvalSchema : options.portable ? proposalModelPairSchema : squadProposalInputSchema).safeParse(raw);
   if (parsed.success) return { ok: true, goal: parsed.data.goal, squad: parsed.data.squad };
   return { ok: false, errors: parsed.error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message)) };
 }
@@ -248,10 +291,14 @@ export async function evaluateProposal(
     agentId?: string;
     hostConfig?: unknown;
     allowResume?: boolean;
+    draft?: boolean;
   },
 ): Promise<ProposalEvaluation> {
+  const input = parseSquadProposalInput({ goal: "Review", squad }, { approval: true });
   const errors: ProposalIssue[] = [];
   const warnings: ProposalIssue[] = [];
+  const policyIssues = deps.draft ? warnings : errors;
+  if (!input.ok) policyIssues.push(...input.errors.map((message) => ({ code: "proposal-policy", message })));
   if (!SQUAD_ID_RE.test(squad.id)) {
     return { errors: [{ code: "manifest", message: "id: ids use lower-kebab: a-z, 0-9, dashes, no leading dash" }], warnings };
   }
@@ -270,12 +317,37 @@ export async function evaluateProposal(
   if (!parsed.ok) {
     return { errors: [...errors, ...parsed.errors.map((message) => ({ code: "manifest", message }))], warnings, manifestObject };
   }
+  try {
+    const reserved = new Set(readReservedLaneModels().map(laneModelKey));
+    for (const entry of parsed.manifest.ephemerals) {
+      if (exactLaneModel(entry.model) && reserved.has(laneModelKey(entry.model))) {
+        policyIssues.push({ code: "reserved-lane-model", message: `${entry.id}: ${entry.model} is reserved for non-lane use by the Gateway operator.` });
+      }
+    }
+  } catch (error) {
+    policyIssues.push({ code: "reserved-lane-model", message: String(error) });
+  }
   const own = doctorContextFrom(deps.registry, squad.id);
   const ctx: DoctorContext = deps.hostContext
     ? { ...deps.hostContext, ...own }
     : deps.run
       ? await buildDoctorContext(deps.run, { ...own, hostConfig: deps.hostConfig, ...(deps.agentId ? { agentId: deps.agentId } : {}) })
       : own;
+  const roster = ctx.hostAgents ?? listHostAgentsFromConfig(deps.hostConfig);
+  const registered = new Set(roster?.map((entry) => entry.id));
+  const backings = listEphemeralBackings(parsed.manifest).filter((entry) => !registered.has(entry.agentId));
+  const members = [parsed.manifest.coordinator, ...parsed.manifest.specialists];
+  const persistentIds = [...members.filter((member) => member.source !== "host" && !registered.has(member.id)).map((member) => member.id),
+    ...backings.map((entry) => entry.agentId)];
+  if (backings.length) {
+    warnings.push({ code: "persistent-backings", message: "Review and approve the exact backing agent IDs in the ClawSquads tab before creation." });
+  }
+  if (persistentIds.length) {
+    warnings.push({
+      code: "persistent-identities",
+      message: `${roster ? `Picker: ${roster.length} → ${roster.length + persistentIds.length} (+${persistentIds.length})` : "Picker baseline unknown; verify the host roster"}; planned new identities: ${persistentIds.join(", ")}. Each gets a persistent workspace; private-memory profiles retain notes across runs. Attachments and prompt-only lanes add no identity.`,
+    });
+  }
   const projectDirs = await probeProjectDirs(parsed.manifest);
   const agentWorkspaceExists: Record<string, boolean> = {};
   if (ctx.hostAgents) {

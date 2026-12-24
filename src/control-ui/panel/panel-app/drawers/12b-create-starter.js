@@ -37,6 +37,10 @@ async function createStarter() {
 function upRequest(up, confirm) {
   var args = { confirm: confirm };
   if (up.ack) args.acknowledgeTemplateRisk = true;
+  if (confirm && up.backingAck) {
+    args.approvedBackings = (up.plan.newBackings || []).map(function (entry) { return entry.id; });
+    args.backingReview = up.plan.backingReview;
+  }
   if (up.proposalId) {
     args.id = up.proposalId;
     return { action: "squad-proposal-approve", args: args };
@@ -74,7 +78,7 @@ function upNeedsAck(up) {
 }
 function upCanStart(up) {
   if (!up || (up.phase !== "plan" && up.phase !== "failed")) return false;
-  return !upNeedsAck(up) || up.ack;
+  return (!upNeedsAck(up) || up.ack) && (!(up.plan && up.plan.newBackings && up.plan.newBackings.length) || up.backingAck);
 }
 function upMemberState(up, index, member) {
   if (up.phase === "done") return { cls: "ok", text: "ready" };
@@ -114,6 +118,17 @@ function startStepMarkup(up, command) {
   }
   html += '<p class="dim">Each member is created on the gateway, one after another.</p><ol class="srows">' + rows + "</ol>";
   var busy = up.phase === "running" || up.phase === "done";
+  if (up.plan && typeof up.plan.pickerDelta === "number") {
+    html += '<p class="dim">Agent picker: +' + esc(String(up.plan.pickerDelta)) + ' persistent identities. Attachments and prompt-only lanes add none.</p>';
+  }
+  var backings = (up.plan && up.plan.newBackings) || [];
+  if (backings.length) {
+    var list = backings.map(function (entry) {
+      return "<li>" + esc(entry.id) + " · " + esc(entry.workspace) + (entry.privateMemory ? " · retains private notes" : "") + "</li>";
+    }).join("");
+    html += '<div class="risk" role="group" aria-label="Persistent backing agents"><p class="warn">These profiles create persistent agents and workspaces.</p><ul>' + list + "</ul>" +
+      '<label class="chk"><input type="checkbox" data-up-backing-ack="1"' + (up.backingAck ? " checked" : "") + (busy ? " disabled" : "") + "> I approve creating these backing agents</label></div>";
+  }
   if (!busy && up.plan && up.plan.readiness) html += readinessMarkup(up.plan.readiness);
   if (upNeedsAck(up)) {
     var warns = "";
@@ -280,6 +295,7 @@ function proposalExtrasMarkup(squad, policyOnly) {
         (count ? ' <span class="chip lo">' + count + (count === 1 ? " tool" : " tools") + "</span>" : "") +
         (count ? ' <span class="why-model">Dedicated agent · ' + esc(e.tools.allow.join(", ")) + "</span>" : ' <span class="why-model">Uses the caller’s agent and permissions</span>') +
         (e.model ? ' <span class="chip">' + esc(e.model) + "</span>" : "") +
+        (e.backingWhy ? '<span class="why-model">Persistent backing: ' + esc(e.backingWhy) + "</span>" : "") +
         (e.modelWhy ? '<span class="why-model">Model: ' + esc(e.modelWhy) + "</span>" : "") +
         (e.skills && e.skills.length ? '<span class="why-model">Skills: ' + esc(e.skills.join(", ")) + "</span>" : "") +
         proposalProfileMarkup(e) +
@@ -357,6 +373,7 @@ function proposalEditorMarkup(p, draft, busy) {
       idInput +
       '<input data-pf="' + prefix + '.name" value="' + esc(m.name || "") + '" placeholder="Display name">' +
       '<input data-pf="' + prefix + '.role" value="' + esc(m.role || "") + '" placeholder="Role">' +
+      (src !== "host" ? '<label>Identity rationale <input data-pf="' + prefix + '.why" maxlength="400" value="' + esc(m.why || "") + '"></label>' : "") +
       (!isCoord ? '<input data-pf="' + prefix + '.domain" value="' + esc(m.domain || "") + '" placeholder="Domain">' : "") +
       (src === "template" ? '<label>Template <input data-pf="' + prefix + '.template" value="' + esc(m.template || "") + '"></label>' : "") +
       (src === "host" ? '<span>' + esc(proposalHostModel(m.id)) + "</span>" :
@@ -377,6 +394,9 @@ function proposalEditorMarkup(p, draft, busy) {
     rows += '<label>Model for ' + esc(ephemeral.id) + '<select data-pf="eph.' + e + '.model">' + modelOpts(ephemeral.model || "") + "</select></label>";
     if (ephemeral.model) {
       rows += '<label>Model rationale for ' + esc(ephemeral.id) + '<input data-pf="eph.' + e + '.modelWhy" maxlength="600" value="' + esc(ephemeral.modelWhy || "") + '"></label>';
+      if (ephemeral.tools && ephemeral.tools.allow && ephemeral.tools.allow.length) {
+        rows += '<label>Persistent backing rationale for ' + esc(ephemeral.id) + '<input data-pf="eph.' + e + '.backingWhy" maxlength="600" value="' + esc(ephemeral.backingWhy || "") + '"></label>';
+      }
     }
   }
   return (

@@ -7,7 +7,7 @@ import { resolveLedgerPath } from "../../ledger/store.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "../../manifest/squad-manifest-file.js";
 import { usesOpenShell } from "../../host/host-sandbox.js";
-import { checkProvisioning, commitProvisioning, resolveProvisioning, verifyProvisioning } from "../../squad/lifecycle/squad-provisioning.js";
+import { assertBackingApproval, checkProvisioning, commitProvisioning, resolveProvisioning, verifyProvisioning } from "../../squad/lifecycle/squad-provisioning.js";
 import { formatEphemeralProfiles, PROFILE_SUPPORT_NOTE, resolveEphemeralProfiles } from "../../profiles/ephemeral/ephemeral-profile.js";
 import { PROFILE_LABEL_PREFIX } from "../../profiles/ephemeral/ephemeral-spawn-hook.js";
 import { listHostPlugins, readGatewayBuild } from "../../squad/lifecycle/install-checks.js";
@@ -27,7 +27,7 @@ import type { DoctorContext } from "../../squad/squad-method.js";
 import { buildSquadPlan } from "../../squad/lifecycle/squad-plan.js";
 import { assertUniqueAgentClaims, doctorContextFrom } from "../../squad/squad-registry.js";
 import { createHostAgentLister, formatSquadStatus, HostRosterTimeoutError, readSquadStatus } from "../../squad/health/squad-status.js";
-import { execUp } from "../../squad/lifecycle/squad-up-exec.js";
+import { execReviewedUp } from "../../squad/lifecycle/squad-up-exec.js";
 import { acpDispatchIssue } from "../../squad/member-runtime.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { buildSquadCardSpec } from "../../workboard/card-spec.js";
@@ -85,13 +85,17 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         "Apply the per-member config patch (tool grant, shared mount) to the host config instead of printing it",
         false,
       )
+      .option("--approve-backing <ids...>", "Acknowledge these exact backing IDs before preparing the squad")
       .option("--json", "Print JSON", false)
       .action(async (opts: ApplyOptions) => {
         const { manifestPath, manifest } = await loadManifest(opts, registry);
         const plan = buildSquadPlan(manifest, { manifestDir: path.dirname(manifestPath) });
         const provisioning = resolveProvisioning(manifest, plan, api.config);
-        if (opts.write) await checkProvisioning(provisioning, runClawCommand, registry);
-        else assertUniqueAgentClaims(manifest, registry);
+        if (opts.write) await checkProvisioning(provisioning, runClawCommand, registry, opts.approveBacking ?? []);
+        else {
+          assertUniqueAgentClaims(manifest, registry);
+          assertBackingApproval(provisioning, opts.approveBacking);
+        }
         const result = await applySquadPlan(plan);
         const { patch: mountPatch, attachedIds } = provisioning;
         const writeBindAllowlist = await canWriteBindAllowlist(mountPatch);
@@ -176,14 +180,16 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
       .option("--manifest <path>", "Squad manifest path")
       .option("--squad <id>", "Squad id in the squads home")
       .option("--acknowledge-template-risk", TEMPLATE_RISK_OPTION_HELP, false)
+      .option("--approve-backing <ids...>", "Explicitly approve creating these exact persistent backing agent IDs")
       .option("--json", "Print JSON", false)
-      .action(async (opts: ManifestOptions & { acknowledgeTemplateRisk?: boolean }) => {
+      .action(async (opts: ManifestOptions & { acknowledgeTemplateRisk?: boolean; approveBacking?: string[] }) => {
         const { manifestPath, manifest } = await loadManifest(opts, registry);
-        const { result, stamp } = await execUp(manifestPath, manifest, {
+        const { result, stamp } = await execReviewedUp(manifestPath, manifest, {
           registry,
           readHostConfig: () => api.config,
           runClawCommand, mutateConfig, canWriteBindAllowlist, ledger, logger: api.logger,
           acknowledgeTemplateRisk: opts.acknowledgeTemplateRisk === true,
+          approvedBackings: opts.approveBacking ?? [],
         });
         const served = isManifestServed(manifestPath, {
           squadsDir: registry.squadsDir,
