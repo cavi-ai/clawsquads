@@ -89,6 +89,7 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
     const gatewayToken = typeof ctx.args?.gatewayToken === "string" ? ctx.args.gatewayToken : undefined;
     const res = await resumeSquadLobsterWorkflow({
       manifest: ctx.manifest,
+      workflowId: typeof ctx.args?.workflowId === "string" ? ctx.args.workflowId.trim() : undefined,
       token: ctx.token,
       approvalId: ctx.approvalId,
       approve: ctx.approved,
