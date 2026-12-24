@@ -34,6 +34,4 @@ jobs:
 
       - run: pnpm build
 
-      - run: pnpm test --pool=threads --maxWorkers=4
-        env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+      - run: pnpm test --pool=threads --maxWorkers=4 --no-isolate

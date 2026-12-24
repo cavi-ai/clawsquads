@@ -31,7 +31,7 @@ CI runs on pull requests unless all changes are limited to the root `README.md`,
 ```sh
 pnpm install --frozen-lockfile --prefer-offline
 pnpm build
-pnpm test --pool=threads --maxWorkers=4
+pnpm test --pool=threads --maxWorkers=4 --no-isolate
 ```
 
 Run `pnpm typecheck` and `pnpm lint` before you push.
