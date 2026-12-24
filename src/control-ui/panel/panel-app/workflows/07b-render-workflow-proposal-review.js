@@ -464,6 +464,10 @@ async function deleteWorkflow(workflowId, baseDigest) {
   state.workflowSaveBusy = false;
   if (!body || !body.ok) { render(); return; }
   state.wfDeleteFor = "";
+  // A later workflow may reuse this ID. Its controls must not inherit a checkpoint.
+  if (state.jobRef && state.workflowStart?.[workflowId]?.jobRef === state.jobRef) setJobRef("");
+  var caches = [state.workflowStart, state.workflowLobster, state.workflowLangGraph, state.workflowEngineCompare, state.workflowGradeUi];
+  for (var c = 0; c < caches.length; c++) if (caches[c]) delete caches[c][workflowId];
   if (state.wf === workflowId) {
     state.wf = "";
     if (typeof syncWfHash === "function") syncWfHash();

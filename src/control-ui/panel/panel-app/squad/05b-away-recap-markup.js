@@ -281,7 +281,7 @@ function renderWorkForm() {
   for (var w = 0; w < workflows.length; w++) {
     var entry = workflowStartEntry(workflows[w].id);
     runs +=
-      '<button type="button" class="chip run" data-workflow-start="' + esc(workflows[w].id) + '"' + (entry.busy ? " disabled" : "") + ">" +
+      '<button type="button" class="chip run" data-workflow-start="' + esc(workflows[w].id) + '"' + (entry.busy || workflowEngineOccupied(workflows[w].id) ? " disabled" : "") + ">" +
       (entry.busy ? "Starting…" : "Run: " + esc(workflows[w].name || workflows[w].id)) + "</button>";
     results += (entry.busy ? progressMarkup("wfstart:" + workflows[w].id, "Starting the workflow", true) : "") + renderWorkflowStartResult(entry);
   }

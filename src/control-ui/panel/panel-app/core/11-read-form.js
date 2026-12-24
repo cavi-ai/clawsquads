@@ -410,9 +410,12 @@ function jobNotice(action, outcome) {
  * resolves exactly like post() does for a synchronous reply. */
 async function postJob(action, args, slot, at) {
   var squadId = SNAPSHOT.squad?.id;
+  var running = action === "workflow-start" || action === "workflow-approve";
+  var start = running && state.workflowStart?.[args.workflowId];
   var request = action === "workflow-propose" ? state.workflowAskRequest : action === "workflow-refine" ? state.workflowRefineBusy : null;
   function stale() {
     return squadId !== SNAPSHOT.squad?.id ||
+      (running && state.workflowStart?.[args.workflowId] !== start) ||
       (action === "workflow-propose" && request !== state.workflowAskRequest) ||
       (action === "workflow-refine" && request !== state.workflowRefineBusy);
   }
@@ -420,6 +423,7 @@ async function postJob(action, args, slot, at) {
   if (stale()) return null;
   if (!body || !body.ok || !body.jobId) return body;
   var ref = body.jobId + "." + action;
+  if (start) start.jobRef = ref;
   setJobRef(ref);
   var job = await waitJob(body.jobId, slot, undefined, squadId, action, stale);
   if (!job || stale()) return null;

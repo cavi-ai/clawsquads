@@ -314,8 +314,10 @@ describe("adapter-first workflow engine UX", () => {
     if (!address || typeof address === "string") throw new Error("Panel listener is unavailable");
 
     const browser = await chromium.launch({ headless: true, channel: "chrome" });
-    onTestFinished(() => browser.close());
     const page = await browser.newPage();
+    onTestFinished(async () => {
+      try { await page.close(); } finally { await browser.close(); }
+    }, 30_000);
     page.setDefaultTimeout(6000);
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=${manifest.id}#workflows`);
     const approve = page.locator('[data-wf-direct-resume="approve"][data-wf-run-id="reload-approval-r1"]');
@@ -323,6 +325,9 @@ describe("adapter-first workflow engine UX", () => {
     await page.reload();
     await approve.click();
     await expect.poll(() => loadDirectWorkflowRun(manifest.id, "reload-approval-r1"), { timeout: 10_000 }).toMatchObject({ status: "ok" });
+    await page.reload();
+    await page.locator('[data-workflow-start="reload-approval"]').first().waitFor({ state: "attached" });
+    expect(await approve.count()).toBe(0);
   }, 30_000);
 
   it("mirrors direct workflow runs and approval holds into an injected board port", async () => {

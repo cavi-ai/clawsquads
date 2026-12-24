@@ -76,6 +76,90 @@ describe("workflowFindingsFor", () => {
 });
 
 describe("runWorkflowStart / renderWorkflowStartResult — created/reused/guidance each in their own right", () => {
+  const gated = workflowFixture({ steps: [workflowStep("sign", "Sign", "atlas", { approval: { prompt: "Sign?" } })] });
+  const configured = (engine: string) => ({
+    ...workflowSnapshot([gated]),
+    workflowExecution: { [gated.id]: { effectiveEngine: engine } },
+    workflowRevisions: { [gated.id]: "v1" },
+  });
+
+  it.each(["lobster", "langgraph"])("resumes a %s approval returned by Start workflow exactly once", async engine => {
+    const state = baseWorkflowState({ live: { cards: { ok: true, data: {} } } });
+    const snapshot = configured(engine);
+    const gate = engine === "lobster"
+      ? { requiresApproval: { prompt: "Sign?", approvalId: "gate", resumeToken: "private-token" } }
+      : { approvals: [{ prompt: "Sign?", stepId: "sign", approvalId: "gate" }], threadId: "thread", assistantId: "bot" };
+    const post = vi.fn().mockResolvedValueOnce({ ok: true, engine, status: "needs_approval", ...gate })
+      .mockResolvedValueOnce({ ok: true, engine, status: "ok" });
+    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn());
+    await api.runWorkflowStart(gated.id);
+    const html = api.renderWorkflowCard(gated, 0);
+    expect(html.match(/Approve &amp; resume/g)).toHaveLength(1);
+    expect(html).not.toContain('data-workflow-approve="1"');
+    expect(html).not.toContain("private-token");
+    await api.runWorkflowStart(gated.id);
+    expect(post).toHaveBeenCalledTimes(1);
+    const name = engine === "lobster" ? "resumeWorkflowLobster" : "resumeWorkflowLangGraph";
+    const entry = engine === "lobster" ? "workflowLobsterEntry" : "workflowLangGraphEntry";
+    const resume = new Function("SNAPSHOT", "state", "post", "render", "poll",
+      extractFunction(PANEL_APP_SOURCE, entry) + "\nasync " + extractFunction(PANEL_APP_SOURCE, name) + "\nreturn " + name,
+    )(snapshot, state, post, vi.fn(), vi.fn());
+    if (engine === "lobster") await resume(gated.id, "approve");
+    else await resume(gated.id, "0", "approve");
+    expect(post.mock.calls[1][1]).toMatchObject(engine === "lobster"
+      ? { action: "workflow-lobster-resume", args: { workflowId: gated.id, token: "private-token", approvalId: "gate", approve: true } }
+      : { action: "workflow-engine-resume", args: { threadId: "thread", assistantId: "bot", stepId: "sign", approvalId: "gate", approved: true } });
+    expect(api.renderWorkflowCard(gated, 0)).not.toContain("Waiting for approval");
+  });
+
+  it("drops cached results and checkpoints only for a successfully deleted workflow", async () => {
+    const state = baseWorkflowState();
+    const caches = ["workflowStart", "workflowLobster", "workflowLangGraph", "workflowEngineCompare", "workflowGradeUi"];
+    for (const key of caches) state[key] = { [gated.id]: { result: "old" }, retained: { result: "keep" } };
+    const post = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true });
+    const api = loadWorkflowHelpers(configured("lobster"), state, post, vi.fn(), vi.fn(), vi.fn());
+    await api.deleteWorkflow(gated.id);
+    expect(state.workflowLobster).toHaveProperty(gated.id);
+    await api.deleteWorkflow(gated.id);
+    for (const key of caches) expect(state[key]).toEqual({ retained: { result: "keep" } });
+  });
+
+  it("keeps the offline LangGraph artifacts from the configured engine", async () => {
+    const state = baseWorkflowState();
+    const post = vi.fn().mockResolvedValue({ ok: true, engine: "langgraph", status: "exported", spec: { nodes: [] }, python: "example" });
+    const api = loadWorkflowHelpers(configured("langgraph"), state, post, vi.fn(), vi.fn(), vi.fn());
+    await api.runWorkflowStart(gated.id);
+    const html = api.renderWorkflowCard(gated, 0);
+    expect(html).toContain("Copy JSON");
+    expect(html).toContain("Copy Python");
+  });
+
+  it("drops a prior squad's result and pending run on a squad switch", async () => {
+    const state = baseWorkflowState();
+    const snapshot = configured("direct");
+    const poll = vi.fn();
+    const api = loadWorkflowHelpers(snapshot, state, async () => ({ ok: true, engine: "direct", status: "ok" }), vi.fn(), poll, vi.fn());
+    const pending = api.runWorkflowStart(gated.id);
+    new Function("state", "SNAPSHOT", "newDashboardDesigner", "clearErrors", "applySkin", "refreshTitle", "go", "poll",
+      "var CATALOG_GEN = 0, CATALOG_LOADING = false;\n" + extractFunction(PANEL_APP_SOURCE, "enterSquad") + "\nenterSquad();",
+    )(state, snapshot, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
+    await pending;
+    expect(state.workflowStart).toBeNull();
+    expect(poll).not.toHaveBeenCalled();
+  });
+
+  it("uses the saved stale flag on the current Direct checkpoint and keeps cancellation available", async () => {
+    const gate = { workflowId: gated.id, runId: "r", stepId: "sign", prompt: "Sign?" };
+    const state = baseWorkflowState();
+    const post = vi.fn().mockResolvedValue({ ok: true, engine: "direct", status: "needs_approval", runId: "r", pendingApprovals: [gate] });
+    const api = loadWorkflowHelpers(configured("direct"), state, post, vi.fn(), vi.fn(), vi.fn());
+    await api.runWorkflowStart(gated.id);
+    state.live = { directApprovals: [{ ...gate, stale: true }] };
+    const html = api.renderWorkflowCard(gated, 0);
+    expect(html).toMatch(/data-wf-direct-resume="approve"[^>]* disabled/);
+    expect(html).toMatch(/data-wf-direct-resume="cancel"[^>]*data-wf-step="sign">/);
+  });
+
   it("posts workflow-start with the given id, is busy until it resolves, then stores created/reused/guidance", async () => {
     let resolvePost!: (value: unknown) => void;
     const postPromise = new Promise((resolve) => {
