@@ -45,6 +45,11 @@ document.addEventListener("click", function (ev) {
   if (t.closest("[data-dashboard-seed]")) { seedThemedDashboard(); return; }
 });
 document.addEventListener("change", function (ev) {
+  if (ev.target && ev.target.matches && ev.target.matches("[data-up-backing-ack]") && state.up) {
+    state.up.backingAck = !!ev.target.checked;
+    render();
+    return;
+  }
   if (ev.target && ev.target.matches && ev.target.matches("[data-up-ack]") && state.up) {
     state.up.ack = !!ev.target.checked;
     var startBtn = document.querySelector("[data-up-start]");

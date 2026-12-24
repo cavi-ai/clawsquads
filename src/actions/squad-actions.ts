@@ -2,6 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import path from "node:path";
 import { defaultTemplateExportDir, exportSquadTemplates } from "../templates/template-export.js";
 import { factsFilePath } from "../memory/paths.js";
+import { backingApprovalMessage } from "../profiles/ephemeral/ephemeral-backing.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import { disbandSquad, managedSquadDir } from "../squad/lifecycle/squad-disband.js";
 import { resolveMemberScope, resolveSquadMemoryDir } from "../squad/squad-memory.js";
@@ -45,6 +46,17 @@ export async function runSetIdentity(deps: PanelActionDeps, manifest: SquadManif
  * squad, refused on a busy gateway and, for a template member whose Add raises host trust warnings,
  * until the operator passes `acknowledgeTemplateRisk: true`.
  */
+function reviewedBackings(plan: Awaited<ReturnType<NonNullable<PanelActionDeps["squadUp"]>["plan"]>>, args: Record<string, unknown>) {
+  const ids = (plan.newBackings ?? []).map((entry) => entry.id);
+  const supplied = Array.isArray(args.approvedBackings) ? args.approvedBackings : [];
+  if (!ids.length) return { ids };
+  if (supplied.length !== ids.length || !ids.every((id) => supplied.includes(id))) return { error: backingApprovalMessage(ids) };
+  if (!plan.backingReview || args.backingReview !== plan.backingReview) {
+    return { error: "The backing review is missing or has changed. Reopen the plan and review the exact identities again." };
+  }
+  return { ids };
+}
+
 export async function runSquadUp(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
   const ops = deps.squadUp;
   if (!ops) {
@@ -58,8 +70,11 @@ export async function runSquadUp(deps: PanelActionDeps, manifest: SquadManifest,
     return { ok: false, errors: [busy] };
   }
   const acknowledgeTemplateRisk = args.acknowledgeTemplateRisk === true;
+  const plan = await ops.plan(deps.manifestPath, manifest);
+  const review = reviewedBackings(plan, args);
+  if (review.error) return { ok: false, errors: [review.error] };
   if (!acknowledgeTemplateRisk) {
-    const warnings = (await ops.plan(deps.manifestPath, manifest)).templateRisk?.warnings ?? [];
+    const warnings = plan.templateRisk?.warnings ?? [];
     if (warnings.length) {
       return {
         ok: false,
@@ -67,7 +82,7 @@ export async function runSquadUp(deps: PanelActionDeps, manifest: SquadManifest,
       };
     }
   }
-  const { result, stamp } = await ops.run(deps.manifestPath, manifest, { acknowledgeTemplateRisk });
+  const { result, stamp } = await ops.run(deps.manifestPath, manifest, { acknowledgeTemplateRisk, ...(review.ids?.length ? { approvedBackings: review.ids } : {}) });
   const failure = upFailureMessage(result);
   if (failure) {
     return { ok: false, errors: [failure] };
@@ -182,6 +197,7 @@ async function executeSquadProposalAction(
       run: deps.run,
       proposedBy: proposal.proposedBy,
       allowResume: true,
+      draft: true,
       ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}),
     });
     const conflict = evalUpdated.errors.find((issue) => issue.code === "squad-exists");
@@ -222,12 +238,13 @@ async function executeSquadProposalAction(
     return { ok: false, errors: evaluation.errors.map((issue) => `${issue.code}: ${issue.message}`) };
   }
   const manifestPath = squadManifestPathFor(deps.registry, proposal.squad.id);
-  if (!confirm) {
-    return { ok: true, plan: await deps.squadUp.plan(manifestPath, targetManifest) };
-  }
+  const plan = await deps.squadUp.plan(manifestPath, targetManifest);
+  if (!confirm) return { ok: true, plan };
+  const review = reviewedBackings(plan, args);
+  if (review.error) return { ok: false, errors: [review.error] };
   let acknowledgeTemplateRisk = args.acknowledgeTemplateRisk === true;
   if (approved || !acknowledgeTemplateRisk) {
-    const warnings = (await deps.squadUp.plan(manifestPath, targetManifest)).templateRisk?.warnings ?? [];
+    const warnings = plan.templateRisk?.warnings ?? [];
     const approvedWarnings = approved?.templateWarnings;
     acknowledgeTemplateRisk = Boolean(approvedWarnings && JSON.stringify(warnings) === JSON.stringify(approvedWarnings));
     if (warnings.length && !acknowledgeTemplateRisk) {
@@ -257,7 +274,7 @@ async function executeSquadProposalAction(
     createdPath = created.manifestPath;
     createdManifest = created.manifest;
   }
-  const { result, stamp } = await deps.squadUp.run(createdPath, createdManifest, { acknowledgeTemplateRisk });
+  const { result, stamp } = await deps.squadUp.run(createdPath, createdManifest, { acknowledgeTemplateRisk, ...(review.ids?.length ? { approvedBackings: review.ids } : {}) });
   const failure = upFailureMessage(result);
   if (failure) {
     return { ok: false, errors: [`squad ${createdId} is saved but proposal stays pending for retry; ${failure}`] };

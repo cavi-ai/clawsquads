@@ -2,6 +2,7 @@
 // `execUp`, so there is no second way to create a squad's members.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
 
@@ -52,6 +53,7 @@ export type ExecUpContext = {
   logger: { info: (msg: string) => void };
   /** The operator passed `--acknowledge-template-risk`. */
   acknowledgeTemplateRisk?: boolean;
+  approvedBackings?: readonly string[];
 };
 
 export async function execUp(
@@ -62,7 +64,12 @@ export async function execUp(
   let applied: Awaited<ReturnType<typeof applySquadPlan>> | undefined;
   const plan = buildSquadPlan(manifest, { manifestDir: path.dirname(manifestPath) });
   const provisioning = resolveProvisioning(manifest, plan, ctx.readHostConfig());
-  await checkProvisioning(provisioning, ctx.runClawCommand, ctx.registry);
+  // Only the trusted fully managed path owns new backing creation. Public entry points use
+  // execReviewedUp; attachment to an existing host confers no such authority, even internally.
+  const approved = ctx.approvedBackings ?? (provisioning.hostBoundary === "fully-managed"
+    ? provisioning.backings.map((entry) => entry.agentId)
+    : []);
+  await checkProvisioning(provisioning, ctx.runClawCommand, ctx.registry, approved);
   const { backings, patch: mountPatch } = provisioning;
   let written: Awaited<ReturnType<typeof commitProvisioning>> | undefined;
   const result = await runUp({
@@ -97,7 +104,7 @@ export async function execUp(
       applied?.agents.find((action) => action.agentId === id),
     ),
     addBackingAgents: () =>
-      addBackingAgents(ctx.runClawCommand, backings, () => listHostAgents(ctx.runClawCommand)),
+      addBackingAgents(ctx.runClawCommand, backings, () => listHostAgents(ctx.runClawCommand), approved),
     writeback: async () => {
       if (manifest.modelRouting === "local-only") {
         await verifyModelRoutes(manifest, ctx.runClawCommand, ctx.readHostConfig());
@@ -237,6 +244,9 @@ export type UpPlan = {
   creationPolicy?: string;
   creationImage?: string;
   members: UpPlanMember[];
+  pickerDelta?: number;
+  newBackings?: Array<{ id: string; workspace: string; privateMemory: boolean }>;
+  backingReview?: string;
   /** Present when the squad has a template member: the host's trust warnings its Add would raise. */
   templateRisk?: { warnings: string[] };
 };
@@ -316,11 +326,17 @@ export type SquadUpOps = {
   run(
     manifestPath: string,
     manifest: SquadManifest,
-    options: { acknowledgeTemplateRisk: boolean },
+    options: { acknowledgeTemplateRisk: boolean; approvedBackings?: readonly string[] },
   ): Promise<{ result: UpResult; stamp: UpStamp }>;
 };
 
-export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRisk">): SquadUpOps {
+export function execReviewedUp(
+  manifestPath: string, manifest: SquadManifest, ctx: ExecUpContext & { approvedBackings: readonly string[] },
+) {
+  return execUp(manifestPath, manifest, { ...ctx, approvedBackings: ctx.approvedBackings ?? [] });
+}
+
+export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRisk" | "approvedBackings">): SquadUpOps {
   return {
     async plan(manifestPath, manifest) {
       assertUniqueAgentClaims(manifest, ctx.registry);
@@ -333,6 +349,19 @@ export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRi
       const hasTemplate = status.members.some((member) => member.source === "template");
       return {
         members,
+        ...(provisioning.missingBackings.length && status.members.every((entry) => entry.agentState !== "unknown") ? {
+          pickerDelta: status.members.filter((entry) => entry.source !== "host" && entry.agentState === "missing").length +
+            provisioning.missingBackings.length,
+        } : {}),
+        ...(provisioning.missingBackings.length ? {
+          newBackings: provisioning.missingBackings.map((entry) => ({
+            id: entry.agentId, workspace: entry.workspace, privateMemory: entry.memory === "private",
+          })),
+          backingReview: createHash("sha256").update(JSON.stringify([
+            provisioning.defaultBackend, manifest.sandbox, provisioning.missingBackings,
+            manifest.ephemerals.filter((profile) => provisioning.missingBackings.some((entry) => entry.ephemeralId === profile.id)),
+          ])).digest("hex"),
+        } : {}),
         readiness: squadReadiness(provisioning),
         ...(provisioning.baseline && !provisioning.plugin.policy ? { creationPolicy: provisioning.baseline } : {}),
         ...(provisioning.image && !provisioning.plugin.from ? { creationImage: provisioning.image } : {}),
@@ -340,6 +369,6 @@ export function createSquadUpOps(ctx: Omit<ExecUpContext, "acknowledgeTemplateRi
       };
     },
     run: (manifestPath, manifest, options) =>
-      execUp(manifestPath, manifest, { ...ctx, acknowledgeTemplateRisk: options.acknowledgeTemplateRisk }),
+      execReviewedUp(manifestPath, manifest, { ...ctx, ...options, approvedBackings: options.approvedBackings ?? [] }),
   };
 }

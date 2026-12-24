@@ -16,12 +16,14 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
+import { configuredAgentModel, configuredChildModel } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { appliedBackingIssue, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
 import { ephemeralSpawnIssue, listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim, type SquadRouter } from "../../squad/squad-registry.js";
 import { localSpawnTarget, verifyModelRoutes } from "../../squad/routing/model-routing.js";
+import { exactLaneModel, laneModelIssue, laneModelKey, readReservedLaneModels } from "../../squad/routing/lane-model-policy.js";
 import { preferredSpawnModel } from "../../squad/routing/member-model.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
@@ -38,6 +40,7 @@ const PROFILE_LABEL_RE = /^eph:([a-z0-9][a-z0-9-]*)\s*(?:[-—]\s*(.*))?$/i;
 export type EphemeralSpawnHookDeps = {
   run?: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
+  reservedLaneModels?: readonly string[];
   readHostConfig?: () => unknown;
   /** The spawning agent's own squad. */
   router: SquadRouter;
@@ -292,9 +295,51 @@ export function registerEphemeralSpawnHook(
       const issue = checkSpawnTarget(deps, params.agentId, ctx?.agentId, event.toolName, params);
       if (issue) return { block: true, blockReason: issue };
     }
+    const checkLane = (target: string | undefined, model: unknown, params: Record<string, unknown>) => {
+      if (!exactLaneModel(model)) return { block: true, blockReason: "Set an explicit provider/model key on the ephemeral profile (or the spawn of a legacy profile)." };
+      if (!deps.readHostConfig) return { block: true, blockReason: "Gateway model policy is unavailable; cannot verify this lane." };
+      try {
+        const reserved = deps.reservedLaneModels ?? readReservedLaneModels();
+        const issue = laneModelIssue(deps.readHostConfig(), target, model, reserved);
+        const placement = params.placement as { kind?: unknown } | undefined;
+        if ((placement && placement.kind !== "local") || params.deviceId !== undefined ||
+            (params.runtime === "acp" && reserved.length > 0)) {
+          return { block: true, blockReason: "Cannot verify the lane model policy for execution outside the native Gateway route." };
+        }
+        return issue ? { block: true, blockReason: issue } : undefined;
+      } catch (error) {
+        return { block: true, blockReason: formatErrorMessage(error) };
+      }
+    };
     // Independent sessions use native spawn routing, but their labels are ordinary titles.
     const parsed = event.toolName === SPAWN_TOOL_NAME ? parseProfileLabel(params.label) : undefined;
     if (!parsed) {
+      if (typeof params.agentId === "string") {
+        const claim = findNativeAgentClaim(deps.listManifests(), normalizeAgentId(params.agentId));
+        if (claim && claim !== "ambiguous" && !("tier" in claim.member)) {
+          const agentId = normalizeAgentId(params.agentId);
+          const config = deps.readHostConfig?.();
+          const configured = configuredAgentModel(config, agentId);
+          const child = configuredChildModel(config, agentId)?.model;
+          const model = claim.member.model ?? params.model ?? configured;
+          const issue = checkLane(agentId, model, params);
+          if (issue) return issue;
+          const sameRoute = (route: unknown) => exactLaneModel(route) && exactLaneModel(model) && laneModelKey(route) === laneModelKey(model);
+          const nativeRoute = event.toolName === "sessions_create"
+            ? params.model === undefined && sameRoute(configured)
+            : params.model !== undefined
+              ? sameRoute(params.model)
+              : ctx?.agentId !== agentId && sameRoute(configured) && (!child || sameRoute(child));
+          if (!nativeRoute) {
+            if (event.toolName !== SPAWN_TOOL_NAME) {
+              return { block: true, blockReason: `Use sessions_spawn with label "eph:${claim.member.id}" to pin the backing's lane model.` };
+            }
+            const next = { ...params, model };
+            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, next) : { params: next };
+          }
+          return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : undefined;
+        }
+      }
       const own = deps.router.squadFor(ctx?.agentId);
       if (own?.modelRouting === "local-only") return checkLocalSpawn(own, ctx?.agentId, params);
       if (own?.modelRouting === "prefer-local" && event.toolName === SPAWN_TOOL_NAME && ctx?.agentId) {
@@ -321,6 +366,8 @@ export function registerEphemeralSpawnHook(
       const issue = checkSpawnTarget(deps, target, ctx?.agentId, event.toolName, decision.params);
       if (issue) return { block: true, blockReason: issue };
     }
+    const laneIssue = checkLane(typeof target === "string" ? normalizeAgentId(target) : ctx?.agentId, decision.params.model, decision.params);
+    if (laneIssue) return laneIssue;
     api.logger.info(
       `clawsquads: applied ephemeral profile ${decision.profileId} of squad ${squad.manifest.id}` +
         (decision.applied.length ? ` (${decision.applied.join(", ")})` : " (no overrides declared)"),

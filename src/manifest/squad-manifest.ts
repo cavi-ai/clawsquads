@@ -628,6 +628,18 @@ export function listProjects(manifest: SquadManifest): SquadProject[] {
 /** A first-class member: coordinator or specialist. Ephemerals are deliberately not members. */
 export type SquadFirstClassMember = SquadCoordinator & Pick<SquadSpecialist, "domain" | "delegates"> & { tier: "coordinator" | "specialist" };
 
+export type SquadHostBoundary = "host-attached" | "fully-managed";
+
+/** Reusing any host member does not confer authority over the host's identities or model routes. */
+export function squadHostBoundary(squad: {
+  coordinator: { source?: string };
+  specialists: readonly { source?: string }[];
+}): SquadHostBoundary {
+  return squad.coordinator.source === "host" || squad.specialists.some((member) => member.source === "host")
+    ? "host-attached"
+    : "fully-managed";
+}
+
 /** Coordinator first, then specialists in declared order. The only list that maps onto agent entries. */
 export function listFirstClassMembers(manifest: SquadManifest): SquadFirstClassMember[] {
   return [

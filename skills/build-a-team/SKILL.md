@@ -35,7 +35,7 @@ null model as an open capability check. Input support alone does not establish g
 - Only recommend rows with `available: true`. Preserve unknown locality and availability as unknown.
   For attached agents keep the host model. Explain the effective model and any approved cloud fallback.
   For `prefer-local`, select verified local routes first and explain any cloud choice. For `local-only`,
-  require `local: true` and an explicit model on every new member and backed profile, including the coordinator.
+  require `local: true` and an explicit model on every new member and profile, including the coordinator.
   Local-only reviews must run locally too. Stop if a suitable route is missing. If an existing agent
   has a remote fallback, ask the operator to choose a new managed agent or update that agent in OpenClaw.
 - For local setup offer **OpenClaw → llama.cpp** via `openclaw onboard`, using managed setup or the operator's existing server.
@@ -50,9 +50,9 @@ null model as an open capability check. Input support alone does not establish g
 - **No self-preferential monoculture:** pick the best-fit model per role across available providers
   and local models. Do not assign your own provider to every role when other providers or local
   models fit better.
-- **No wasteful flagship tiers on routine roles:** assign fast/light or local models to inbox,
-  records, receipts, scraping, filing, or triage roles. Reserve heavyweight models for complex
-  coordination, architecture, writing, or multimodal review.
+- Choose the least expensive verified route that meets each role's needs. Check the executing
+  agent's allowlist and eligible fallbacks, including any operator-reserved lane models. Do not
+  infer fit or permission from a model's brand or tier.
 - **`modelWhy` is required whenever `model` is set** (`<=600` chars), explaining cost, speed,
   context size, local privacy, or verified capabilities.
 - **Explicit role-matched models on every ephemeral:** set `model` and `modelWhy` explicitly on
@@ -61,12 +61,25 @@ null model as an open capability check. Input support alone does not establish g
   review). Never stamp one default model across all ephemerals.
 - Attach existing project owners and teammates with `source: "host"`. Never clone a matching
   agent. When an agent is already in a squad, name that squad so the operator can decide whether
-  to update or disband it. Check the picker size and justify each new standing member in `why`.
+  to update or disband it. Show the current picker count, the exact new agent IDs (including
+  `<squad-id>-eph-<profile-id>` backings), resulting count, and reusable or attached IDs. Never
+  count attachments, existing backings or prompt-only profiles as new agents. For each new
+  standing member, state in its own `why` why neither reuse nor a one-run profile meets the need.
 - The operator installs bundled presets. `squad_propose` takes a full squad definition. When a
   preset fits, direct the operator to the New squad view or `clawsquads init --preset`.
-- Use an ephemeral for one-off work. For private continuity under one lead, set `owner` to that
-  standing member's id, `memory` to `"private"`, and include the returned `requiredTools` in its
-  allowlist. Use its owner as the workflow runner. Confirm sandbox and memory readiness first.
+- Default to prompt-only ephemerals for one-off work; they inherit the caller's tool permissions,
+  not its model. If a lane needs separate tool isolation, do not drop or weaken isolation to avoid
+  provisioning. A nonempty `tools.allow` creates a persistent backing identity and workspace.
+  Explain for that profile in `backingWhy` why reuse and a prompt-only lane do not suffice. For
+  explicitly requested private continuity, also show where notes persist and identify their owner.
+  It needs owner, sandbox and the required memory tools. Obtain explicit operator approval for
+  the exact backing IDs in the tab before creation; otherwise leave the lane unprovisioned.
+  Attaching any host member never implies authority to create a backing or change its existing
+  route just to enable direct sessions. For a new model-declared, tool-scoped lane, supply `backingWhy`
+  in the draft itself. A fully managed squad may pin a missing model on its own backing for direct
+  sessions without replacing an existing route or dropping fallbacks; this preserves managed
+  provisioning compatibility, not a shortcut around public ID review. Legacy drafts that omit both
+  lane model fields can be saved with warnings, but cannot be applied until both are filled in.
 - Choose a specialist for direct chat, delivery ownership or delegation. On a managed specialist,
   set `delegates` to the exact ids of other specialists it may spawn. Keep the graph acyclic.
   Include `sessions_spawn` in each directing member's allowlist. Attached members keep host policy.
@@ -92,7 +105,7 @@ state that explicitly in `modelWhy` and add an audio technical-QA step plus a hu
 
 For a fresh roster, the ClawSquads tab's `stockTemplates` catalog lists `stock:coordinator`,
 `stock:builder`, `stock:reviewer`, `stock:researcher`, and `stock:librarian` for Knowledge work.
-On an existing gateway, route Knowledge work through an attached member and use scoped ephemerals
+On an existing gateway, route Knowledge work through an attached member and use prompt-only ephemerals
 for specialist lanes. Choose one coordinator and zero to five specialists (`specialists: []` is
 preferred when one existing `source: "host"` lead coordinates scoped `ephemerals`), each with a `source`
 (`"host"`, `"template"`, or `"agent"`), a `template` ref when using a template, a lower-kebab `id`
@@ -123,7 +136,8 @@ list to automatically partition the tools by server/domain into focused `ephemer
 (`<=20` tools each using exact names in `tools.allow`, compacted to `maxProfiles: 32` to match
 `squad_propose`'s ephemeral cap) with a `purpose`, `model`, `modelWhy`, and `why` for each split.
 Each `tools.allow` ephemeral creates one backing agent on `up`, so profile only the servers and tools
-the squad actually needs.
+the squad actually needs. A partition from the profiler is a draft, not a provisioning approval.
+Review each generated ID and supply its own `backingWhy`.
 
 ## 4. Pick the sandbox backend and propose an initial workflow
 
@@ -188,3 +202,10 @@ After `squad_propose` returns without errors, tell the operator to open the Claw
 the proposal there. On the fenced-block route, say what the `## ClawSquads` note at the start of your
 next turn tells you to say. Either way say the squad does not exist yet. Your job ends at a pending
 proposal.
+
+Operators can set `CLAWSQUADS_RESERVED_LANE_MODELS` in the Gateway service environment to a
+comma-separated list of exact `provider/model` keys (for example, `acme/coordinator,acme/review-lead`).
+Set the same variable for separately run ClawSquads CLI commands. The Gateway checks the actual lane
+target, selected model and eligible fallback chain when launching. An explicit lane model never
+inherits the coordinator's session override. For CLI-managed manifests, review the exact backing
+IDs and use `clawsquads up --approve-backing <id ...>` only for the identities you intend to create.

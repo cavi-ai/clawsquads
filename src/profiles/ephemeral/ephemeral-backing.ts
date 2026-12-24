@@ -14,13 +14,15 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
 import type { OpenClawPluginApi } from "../../../api.js";
+import { configuredModel, hostModelFallbacks } from "../../host/catalog/model-catalog.js";
 import { agentEntry, hostDefaultBackend, openshellPlugin } from "../../host/host-sandbox.js";
 import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
-import { ephemeralSpawnIssue, listFirstClassMembers, PRIVATE_MEMORY_TOOLS, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { ephemeralSpawnIssue, listFirstClassMembers, PRIVATE_MEMORY_TOOLS, squadHostBoundary, type SquadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { seedFileFromSource } from "../../squad/lifecycle/squad-apply.js";
 import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
 import { resolveBundledPortrait } from "../../templates/bundled-portraits.js";
-import { expandHome } from "../../values.js";
+import { exactLaneModel } from "../../squad/routing/lane-model-policy.js";
+import { expandHome, recordOrEmpty } from "../../values.js";
 
 /** The host's agent id ceiling (`normalization-core/src/agent-id.ts`). */
 const HOST_AGENT_ID_MAX = 64;
@@ -33,6 +35,7 @@ export type EphemeralBacking = {
   owner?: string;
   domain?: string;
   attachedOwner?: boolean;
+  requiresExplicitApproval?: true;
   memory?: "private";
   toolsAllow: string[];
   toolsDeny?: string[];
@@ -78,6 +81,7 @@ export function backingCollision(backing: EphemeralBacking, workspace: unknown):
 /** One backing per ephemeral that declares a non-empty `tools.allow`, in manifest order. */
 export function listEphemeralBackings(manifest: SquadManifest): EphemeralBacking[] {
   const backings: EphemeralBacking[] = [];
+  const hostAttached = squadHostBoundary(manifest) === "host-attached";
   const attached = new Set(listFirstClassMembers(manifest).filter((m) => m.source === "host").map((m) => m.id));
   for (const ephemeral of manifest.ephemerals) {
     const allow = ephemeral.tools?.allow ?? [];
@@ -92,6 +96,7 @@ export function listEphemeralBackings(manifest: SquadManifest): EphemeralBacking
       ...(ephemeral.owner ? { owner: ephemeral.owner } : {}),
       ...(ephemeral.domain ? { domain: ephemeral.domain } : {}),
       ...(ephemeral.owner && attached.has(ephemeral.owner) ? { attachedOwner: true } : {}),
+      ...(hostAttached ? { requiresExplicitApproval: true } : {}),
       ...(ephemeral.memory ? { memory: ephemeral.memory } : {}),
       toolsAllow: [...allow],
       ...(deny.length ? { toolsDeny: [...deny] } : {}),
@@ -115,6 +120,16 @@ export function backingIdsForMember(
     .sort();
 }
 
+export function unapprovedBacking(
+  missing: readonly EphemeralBacking[], approved: readonly string[] = [],
+): EphemeralBacking | undefined {
+  return missing.find((backing) => !approved.includes(backing.agentId));
+}
+
+export function backingApprovalMessage(ids: readonly string[]): string {
+  return `New persistent backing agents require explicit approval: ${ids.join(", ")}. Review the picker and workspace changes, then approve these exact IDs in the tab or with --approve-backing <id> on clawsquads up.`;
+}
+
 export type BackingAgentsResult = {
   created: string[];
   existing: string[];
@@ -126,11 +141,16 @@ export async function addBackingAgents(
   run: ClawCommandRunner,
   backings: EphemeralBacking[],
   readRoster: () => Promise<Array<{ id: string; workspace?: string }>>,
+  approved?: readonly string[],
 ): Promise<BackingAgentsResult> {
   const created: string[] = [];
   const existing: string[] = [];
   if (!backings.length) return { created, existing };
   const known = new Map((await readRoster()).map((agent) => [agent.id, agent.workspace]));
+  // Omission is only trusted for fully managed provisioning, never for an attached host.
+  const denied = unapprovedBacking(backings.filter((entry) =>
+    !known.has(entry.agentId) && (approved !== undefined || entry.requiresExplicitApproval)), approved);
+  if (denied) return { created, existing, failed: { id: denied.agentId, error: backingApprovalMessage([denied.agentId]) } };
   for (const backing of backings) {
     if (!known.has(backing.agentId)) continue;
     const error = backingCollision(backing, known.get(backing.agentId));
@@ -177,6 +197,8 @@ type BackingConfigTarget = {
 export type ApplyBackingConfigOptions = {
   sandbox?: { enabled: boolean; backend?: "docker" | "openshell"; image?: string; network?: string };
   hostDefaultBackend?: string;
+  /** Fully managed provisioning may initialize the route of an existing backing. */
+  hostBoundary?: SquadHostBoundary;
 };
 
 /** Global memory roots are additive in OpenClaw. Clearing agent extraPaths cannot remove them. */
@@ -308,7 +330,8 @@ export function appliedBackingIssue(backing: EphemeralBacking, hostConfig: unkno
  * listed tool, the exact `tools.allow` (and `tools.deny` when declared), and a closed delegation
  * roster. When `options.sandbox.enabled` is true, also applies the squad's sandbox policy (omitting
  * Docker keys on OpenShell) and mirrors `allow`/`deny` into `tools.sandbox.tools`. Only an entry
- * `agents add` already created is written; nothing else in it is touched. Returns the ids written.
+ * `agents add` already created is written. Fully managed backings may also materialize a missing
+ * model primary for direct sessions, retaining existing fallbacks and policy. Returns the ids written.
  */
 export function applyBackingConfig(
   draft: { agents?: { entries?: Record<string, BackingConfigTarget | undefined> } },
@@ -330,9 +353,23 @@ export function applyBackingConfig(
     const target = entries[backing.agentId];
     if (!target) continue;
     written.push(backing.agentId);
+    // A bare registration has only its owned workspace. After other configuration exists, a
+    // policy-only call must not take on route write authority without the provisioning plan.
+    const canInitializeRoute = options?.hostBoundary === "fully-managed" ||
+      (options?.hostBoundary === undefined && Object.keys(target).every((key) => key === "workspace"));
     if (backing.avatar) {
       const identity = (target.identity ??= {});
       identity.avatar ??= BACKING_PORTRAIT_FILE;
+    }
+    // An attached host retains model authority. Fully managed backings may pin a missing primary
+    // without replacing an operator-selected route or dropping effective fallbacks.
+    if (canInitializeRoute && !backing.requiresExplicitApproval && exactLaneModel(backing.model) && !configuredModel(target.model)) {
+      const fallbacks = hostModelFallbacks(draft, backing.agentId);
+      if (!fallbacks) throw new Error(`Cannot verify the existing model fallbacks for ${backing.agentId}.`);
+      const ownModel = recordOrEmpty(target.model);
+      target.model = Object.keys(ownModel).length || fallbacks.length
+        ? { ...ownModel, primary: backing.model, ...(fallbacks.length && ownModel.fallbacks === undefined ? { fallbacks } : {}) }
+        : backing.model;
     }
     configureBackingMemory(target, backing, draft);
     Object.assign(target, backingPermissions(target, backing, options?.sandbox, defaultBackend));
