@@ -295,14 +295,14 @@ describe("RESULTS", () => {
 });
 
 describe("LIBRARY setup", () => {
-  const names = ["libSetupState", "libSetupApplies", "libSetupChangeText", "libSetupRefusalText", "libSetupNeedsMemory", "libSetupPlanMarkup", "libSetupPanelMarkup", "libClipState", "clipTargetMemberName", "libClipPanelMarkup", "libraryStoreLine", "libraryHeaderMarkup"];
+  const names = ["libSetupState", "libSetupApplies", "libSetupChangeText", "libSetupRefusalText", "libSetupNeedsMemory", "libSetupPlanMarkup", "libSetupSubmitMarkup", "libSetupPanelMarkup", "libClipState", "clipTargetMemberName", "libClipPanelMarkup", "libraryStoreLine", "libraryHeaderMarkup"];
   const reloads = { count: 0 };
   const asyncFns = (source: string, list: string[]) => list.map((n) => "async " + extractFunction(source, n)).join("\n");
   const load = (state: Record<string, unknown>, post: (path: string, body: Record<string, unknown>) => Promise<unknown>) => {
     const calls: unknown[] = [];
     reloads.count = 0;
     const api = run(
-      ["state", "SNAPSHOT", "post", "render", "poll", "progressMarkup", "errorsMarkup", "inferenceMarkupFor", "degradedNote", "displayNameOf", "esc", "libraryReloadNow"],
+      ["state", "SNAPSHOT", "post", "render", "poll", "progressMarkup", "inferenceMarkupFor", "degradedNote", "displayNameOf", "esc", "libraryReloadNow"],
       [
         state,
         { nonce: "n1" },
@@ -310,13 +310,13 @@ describe("LIBRARY setup", () => {
         () => {},
         () => {},
         () => "",
-        () => "",
         () => '<div class="infer">/Users/x/vault</div>',
         () => "",
         (id: string) => id.toUpperCase(),
         (v: string) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"),
         () => { reloads.count++; },
       ],
+      fns(PANEL_APP_SOURCE, ["errorsMarkup"]) + "\n" +
       fns(LIBRARY_APP_SOURCE, [...names, "postLibrarySetup"]) + "\n" + asyncFns(LIBRARY_APP_SOURCE, ["libSetupPlan", "libSetupRun"]) + "\n" +
         "return { libSetupPlan: libSetupPlan, libSetupRun: libSetupRun, libSetupState: libSetupState, libraryHeaderMarkup: libraryHeaderMarkup, libSetupPlanMarkup: libSetupPlanMarkup, libraryStoreLine: libraryStoreLine };",
     ) as {
@@ -369,6 +369,27 @@ describe("LIBRARY setup", () => {
     expect(ui.done).toBe(true);
     expect(reloads.count).toBe(1);
     expect(api.libraryHeaderMarkup(null)).toContain("Library ready. Each member got a card with the guide.");
+  });
+
+  it("retains the setup failure and retry across a live refresh until the guide cards succeed", async () => {
+    const state = structuredClone(noLibrary);
+    let failed = true;
+    const { api } = load(state, async () => failed ? { ok: false, errors: ["Guide card for <builder> failed"] } : { ok: true });
+    Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team", plan: { changes: [], refusals: [] } });
+    await api.libSetupRun();
+    state.live.knowledge.enabled = true;
+    const retry = api.libraryHeaderMarkup(null);
+    expect(retry).toContain("Guide card for &lt;builder> failed");
+    expect(retry).toContain("Retry setup");
+    expect(retry).not.toContain("Library ready");
+    expect(reloads.count).toBe(0);
+    failed = false;
+    await api.libSetupRun();
+    const done = api.libraryHeaderMarkup(null);
+    expect(done).toContain("Library ready");
+    expect(done).not.toContain("Retry setup");
+    expect(done).not.toContain("failed");
+    expect(reloads.count).toBe(1);
   });
 
   it("lists the planned changes in plain words and offers the memory switch only when the plan needs it", () => {

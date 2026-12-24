@@ -94,12 +94,15 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
     liveSwapRefusal: deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)),
   });
   if (result.refusals.length) return { ok: false, errors: result.refusals.map((r) => r.message) };
+  if (result.cards?.failed.length) {
+    return { ok: false, errors: result.cards.failed.map(({ member, error }) => `Guide card for ${member}: ${error}`) };
+  }
   return {
     ok: true,
     changes: result.applied,
     guide: result.file?.state ?? "kept",
     cards: { created: result.cards?.created.length ?? 0, reused: result.cards?.reused.length ?? 0 },
-    refusals: result.cards?.failed.map(card => card.error) ?? [],
+    refusals: [],
   };
 }
 

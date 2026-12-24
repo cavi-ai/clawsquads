@@ -82,11 +82,12 @@ function libraryRowMarkup(item, selectedKey) {
 
 /** The LIBRARY setup flow's own state: which choice is open, the plan the host answered, and the run. */
 function libSetupState() {
-  if (!state.libSetup) state.libSetup = { choice: null, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false };
+  if (!state.libSetup) state.libSetup = { choice: null, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false, errors: null };
   return state.libSetup;
 }
 /** True while the squad has no library home: Knowledge is off and no wiki folder exists. */
 function libSetupApplies() {
+  if (state.libSetup && state.libSetup.done) return false;
   var k = state.live && state.live.knowledge;
   var lib = state.inference && state.inference.library;
   return !!(k && !k.error && k.enabled === false && lib && lib.exists === false);
@@ -139,11 +140,13 @@ function libSetupPlanMarkup(u) {
   if (needsMemory || u.switchMemory) {
     html += '<label class="chk"><input type="checkbox" data-libsetup-switch="1"' + (u.switchMemory ? " checked" : "") + (u.busy ? " disabled" : "") + "> Switch memory to Knowledge for all agents on this host</label>";
   }
-  var blocked = u.busy || (u.plan.refusals.length > 0);
-  html +=
-    '<div class="row"><button type="button" class="btn" data-libsetup-run="1"' + (blocked ? " disabled" : "") + ">" + (u.busy ? "Setting up…" : "Set up") + "</button></div>" +
+  return html + libSetupSubmitMarkup(u);
+}
+function libSetupSubmitMarkup(u) {
+  var blocked = u.busy || u.plan.refusals.length > 0;
+  var label = u.busy ? "Setting up…" : u.errors ? "Retry setup" : "Set up";
+  return '<div class="row"><button type="button" class="btn" data-libsetup-run="1"' + (blocked ? " disabled" : "") + ">" + label + "</button></div>" +
     progressMarkup("libsetup", "Setting up the library", u.busy);
-  return html;
 }
 /** The "Give the squad a library" panel: the two ways to give the squad one. */
 function libSetupPanelMarkup() {
@@ -158,7 +161,7 @@ function libSetupPanelMarkup() {
       '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
       '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
       '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
-      libSetupPlanMarkup(u) + errorsMarkup("libsetup");
+      libSetupPlanMarkup(u) + errorsMarkup("libsetup", u.errors);
   } else if (u.choice === "wiki") {
     html += inferenceMarkupFor("library");
   }
@@ -255,6 +258,10 @@ function libraryHeaderMarkup(snapshot) {
   if (u.done) html += '<p class="ok" role="status">Library ready. Each member got a card with the guide.</p>';
   if (k && k.error) html += degradedNote([[{ ok: false, reason: k.error, errorSummary: k.errorSummary }, "Library"]]);
   if (libSetupApplies()) return html + libSetupPanelMarkup();
+  // A poll can see Knowledge enabled before the guide and member cards have been written.
+  if (u.busy || u.errors) {
+    return html + '<section class="panel libsetup">' + errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u) + "</section>";
+  }
   if (k && !k.error && k.enabled) {
     if (k.missing && k.missing.length) {
       var names = [];
@@ -322,6 +329,7 @@ async function libSetupPlan() {
   var u = libSetupState();
   if (!u.mode || u.busy || u.planning) return;
   u.planning = true;
+  u.errors = null;
   u.plan = null;
   render();
   var body = await postLibrarySetup(u, false);
@@ -334,6 +342,7 @@ async function libSetupRun() {
   var u = libSetupState();
   if (u.busy || !u.mode || !u.plan || u.plan.refusals.length) return;
   u.busy = true;
+  u.errors = null;
   render();
   var out = await postLibrarySetup(u, true);
   if (state.libSetup !== u) return;
@@ -347,6 +356,7 @@ async function libSetupRun() {
     libraryReloadNow();
     return;
   }
+  u.errors = (state.errorsAt === "libsetup" && state.errors) || (out && out.errors) || ["Library setup did not finish."];
   render();
 }
 document.addEventListener("click", function (ev) {

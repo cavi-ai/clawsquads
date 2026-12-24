@@ -111,7 +111,7 @@ function squadActionFor(ctx: PanelRouteContext, parsed: PanelActionBody, entry: 
 }
 
 async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, boardWrite: boolean) {
-  const { deps, run, registry, workflowProposals, workshop, readAgentSkills, squadUp, ledger, mkdir, identitySet, createCard, createLinkedCard, upsertBoardAction, getLive, writeManifest, nativeVoiceSetup, requestsInFlight, workflowRunFlight } = ctx;
+  const { deps, run, registry, workflowProposals, workshop, readAgentSkills, squadUp, ledger, mkdir, identitySet, createCard, createLinkedCard, upsertBoardAction, getLive, writeManifest, nativeVoiceSetup, ownRootRequests, workflowRunFlight } = ctx;
   const { parsed, current, manifestPath, workflowRequest, getManifest, inManifestOrder } = action;
   const executeVoice = () =>
     inManifestOrder(async () => {
@@ -150,7 +150,7 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
         workshop,
         squadUp,
         mutateConfig: deps.mutateConfig ?? mutateConfigFile,
-        liveSwapRefusal: () => liveSwapRefusal(run, requestsInFlight()),
+        liveSwapRefusal: () => liveSwapRefusal(run, ownRootRequests()),
         registry,
         readHostConfig: deps.readHostConfig ?? (() => deps.hostConfig),
         queueGuardRetry: deps.queueGuardRetry,
@@ -172,6 +172,8 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       if (saved.ok) registry.invalidate();
       return saved;
     });
+  // Keep guide-card lookup and creation together across confirmations from separate tabs.
+  if (parsed.action === "library-setup" && action.args.confirm === true) return inManifestOrder(executePanel);
   return isVoiceAction(parsed.action)
     ? await executeVoice()
     : parsed.action === "openshell-allow" || parsed.action === "openshell-revoke"

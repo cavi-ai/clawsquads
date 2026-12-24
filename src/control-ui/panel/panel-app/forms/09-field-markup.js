@@ -502,10 +502,11 @@ function refusalLines(parsed, manifest) {
   }
   return parsed.errors || ["the gateway gave no reason"];
 }
-function errorsMarkup(at) {
-  if (!state.errors || !state.errors.length || state.errorsAt !== at) return "";
+function errorsMarkup(at, lines) {
+  if (!lines && state.errorsAt === at) lines = state.errors;
+  if (!lines || !lines.length) return "";
   var html = '<ul class="errs">';
-  for (var i = 0; i < state.errors.length; i++) html += "<li>" + esc(state.errors[i]) + "</li>";
+  for (var i = 0; i < lines.length; i++) html += "<li>" + esc(lines[i]) + "</li>";
   return html + "</ul>";
 }
 

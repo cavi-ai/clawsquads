@@ -74,8 +74,8 @@ describe("renderPanelHtml", () => {
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("shows the host-wide memory switch and inline setup failures in Chrome", async ({ onTestFinished }) => {
     const { chromium } = await import("playwright-core");
     const browser = await chromium.launch({ headless: true, channel: "chrome" });
-    onTestFinished(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1160, height: 780 } });
+    onTestFinished(async () => { await page.close(); await browser.close(); }, 30_000);
     page.setDefaultTimeout(5_000);
     await page.setContent(renderPanelHtml({ ...snapshot(), installed: true }));
     await page.locator('.views a[href="#library"]').click();
@@ -106,8 +106,22 @@ describe("renderPanelHtml", () => {
     // This standalone page has no gateway. The real POST must leave the refusal on the form.
     await submit.click();
     await setup.getByText(/could not reach the gateway/i).waitFor();
-    expect(await submit.isEnabled()).toBe(true);
+    const retry = setup.getByRole("button", { name: "Retry setup" });
+    expect(await retry.isEnabled()).toBe(true);
     if (process.env.CLAWSQUADS_CAPTURE_DIR) await setup.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "library-error.png") });
+    await page.evaluate(() => {
+      const panel = window as unknown as { state: { live: unknown }; clearErrors(): void; render(): void };
+      panel.state.live = { knowledge: { enabled: true, missing: [] } };
+      panel.clearErrors();
+      panel.render();
+    });
+    await setup.getByText(/could not reach the gateway/i).waitFor();
+    expect(await retry.isEnabled()).toBe(true);
+    expect(await setup.getByRole("checkbox").count()).toBe(0);
+    if (process.env.CLAWSQUADS_CAPTURE_DIR) await setup.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "library-retry.png") });
+    await retry.click();
+    await page.waitForFunction(() => (window as unknown as { state: { errorsAt: string } }).state.errorsAt === "libsetup");
+    expect(await retry.isEnabled()).toBe(true);
   }, 20_000);
 
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("updates member health, Swarm Sync eligibility and Guard retries in Chrome", async ({ onTestFinished }) => {
