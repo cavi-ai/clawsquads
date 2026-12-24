@@ -81,8 +81,8 @@ type HookAgentContext = {
 
 const DEFAULT_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
-function accumulatorKey(ctx: HookAgentContext): string {
-  return `${ctx.sessionKey ?? ""}|${ctx.runId ?? ""}`;
+function accumulatorKey(ctx: HookAgentContext, runId = ctx.runId): string {
+  return `${ctx.sessionKey ?? ""}|${runId ?? ""}`;
 }
 
 /**
@@ -143,12 +143,12 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       sweep(now);
       // The host can report an attempt ID on model output. Fall back to the session only until
       // the next turn starts. An exact run ID still permits a late output during a new turn.
-      const exact = closed.get(event.runId) ?? (ctx.runId ? closed.get(ctx.runId) : undefined);
+      const outputKey = accumulatorKey(ctx, event.runId);
+      const key = accumulatorKey(ctx, ctx.runId ?? event.runId);
+      const exact = closed.get(outputKey) ?? closed.get(key);
       const session = ctx.sessionKey;
-      const closedEntry = exact?.run.member === member && exact.run.sessionKey === session
-        ? exact
-        : session && !live.has(session) ? lastClosedBySession.get(session) : undefined;
-      if (closedEntry) {
+      const closedEntry = exact ?? (session && !live.has(session) ? lastClosedBySession.get(session) : undefined);
+      if (closedEntry?.run.member === member) {
         // agent_end already flushed this run; this llm_output arrived late (observed on a real
         // Workboard-dispatched run, not just a theoretical race) and still belongs to it.
         const input = event.usage?.input ?? 0;
@@ -163,6 +163,8 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         deps.store.recordAgentRun(updated);
         closedEntry.run = updated;
         closedEntry.lastAt = now;
+        closed.set(outputKey, closedEntry);
+        closed.set(key, closedEntry);
         return;
       }
       const run = beat(member, ctx.sessionKey, now);
@@ -171,7 +173,6 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         run.tokens += (event.usage?.input ?? 0) + (event.usage?.output ?? 0);
         delete run.thinkingSince;
       }
-      const key = accumulatorKey(ctx);
       const current: Accumulator = acc.get(key) ?? {
         member,
         ...(ctx.sessionKey !== undefined ? { sessionKey: ctx.sessionKey } : {}),
@@ -211,7 +212,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       }
       const now = deps.now();
       if (ctx.sessionKey) live.delete(ctx.sessionKey);
-      const key = accumulatorKey(ctx);
+      const key = accumulatorKey(ctx, ctx.runId ?? event.runId);
       let matchedKey = key;
       let current = acc.get(key);
       if (!current && ctx.sessionKey) {
@@ -219,7 +220,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         // (e.g. different attempt objects within the same run); fall back to the one live
         // accumulator for this session key, since Workboard runs one session per card.
         for (const [candidateKey, value] of acc) {
-          if (value.sessionKey === ctx.sessionKey) {
+          if (value.member === member && value.sessionKey === ctx.sessionKey) {
             matchedKey = candidateKey;
             current = value;
             break;
@@ -247,7 +248,9 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       };
       deps.store.recordAgentRun(run);
       const closedEntry = { run, lastAt: now };
-      closed.set(run.runId, closedEntry);
+      closed.set(accumulatorKey(ctx, run.runId), closedEntry);
+      if (ctx.runId) closed.set(key, closedEntry);
+      if (current) closed.set(matchedKey, closedEntry);
       if (run.sessionKey) lastClosedBySession.set(run.sessionKey, closedEntry);
     } catch (error) {
       api.logger.warn(
