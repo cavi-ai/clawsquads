@@ -182,6 +182,16 @@ describe("runLibrarySetup", () => {
     expect(host.cards).toHaveLength(2);
   });
 
+  it("reports a matching card without an ID instead of claiming reuse or creating a duplicate", async () => {
+    const host = hostFixture();
+    host.cards.push({ id: "", agentId: "lead", title: LIBRARY_CARD_TITLE, status: "todo" });
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "team", run: host.run, mutateConfig: host.mutateConfig });
+    expect(result.cards?.failed).toEqual([{ member: "lead", error: expect.stringContaining("without an ID") }]);
+    expect(result.cards?.reused).toEqual([]);
+    expect(result.cards?.created.map(card => card.member)).toEqual(["builder"]);
+    expect(host.cards).toHaveLength(2);
+  });
+
   it.each([{ enabled: false }, { enabled: true, backend: "openshell" }] as const)(
     "does not direct members to a missing Docker mount with sandbox %j", async sandbox => {
       const host = hostFixture();

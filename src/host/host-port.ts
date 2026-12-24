@@ -8,7 +8,7 @@ import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } f
 import type { GatewayRpcCaller, GatewayRpcScopes } from "../runners/gateway-rpc.js";
 import type { BoardUpsertSpec } from "../workboard/board-spec.js";
 import type { SquadCardSpec } from "../workboard/card-spec.js";
-import { asRecord, fail, trimmedString, type Failure } from "../values.js";
+import { asRecord, fail, type Failure } from "../values.js";
 
 /** `refused`: the host turned the call down. `unreadable`: it answered with nothing this port can read. */
 export type HostReply<T> = { ok: true; value: T } | (Failure & { kind: "refused" | "unreadable" });
@@ -55,7 +55,7 @@ function cardsOf(stream: string): WorkboardCardRecord[] | undefined {
   const reply = parseJsonOutput<{ cards?: unknown }>(stream);
   const cards = reply ? reply.cards : parseJsonArrayOutput(stream);
   // Only an explicit empty list means the board is empty. Treating a notice as one duplicates cards.
-  if (!Array.isArray(cards) || !cards.every(card => trimmedString(asRecord(card)?.id))) return undefined;
+  if (!Array.isArray(cards) || !cards.every(card => asRecord(card))) return undefined;
   return cards;
 }
 

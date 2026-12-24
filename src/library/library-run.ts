@@ -27,7 +27,7 @@ import {
   type LibraryPlan,
   type LibraryRefusal,
 } from "./knowledge-setup.js";
-import { failureText } from "../values.js";
+import { failureText, trimmedString } from "../values.js";
 
 export const LIBRARY_CARD_TITLE = "Read the squad library guide";
 export const LIBRARY_FILE = "LIBRARY.md";
@@ -170,7 +170,9 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
       (row) => row.title === LIBRARY_CARD_TITLE && (row.agentId ?? row.agent) === member && isOpenCard(row),
     );
     if (open) {
-      out.reused.push({ member, cardId: String(open.id ?? "") });
+      const cardId = trimmedString(open.id);
+      if (cardId) out.reused.push({ member, cardId });
+      else out.failed.push({ member, error: "Workboard returned a guide card without an ID." });
       continue;
     }
     const issue = await acpDispatchIssue(manifest, [member], hostConfig, "config");

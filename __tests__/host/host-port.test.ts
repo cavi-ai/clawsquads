@@ -67,7 +67,7 @@ describe("the Workboard port", () => {
     expect(await port.listCards("squad-alpha")).toEqual({ ok: true, value: cards });
   });
 
-  it.each(['{"cards":null}', '{"error":"offline"}', '[null]', '[{"id":""}]'])("refuses an invalid card list %s", async stdout => {
+  it.each(['{"cards":null}', '{"error":"offline"}', '[null]', '[[]]'])("refuses an invalid card list %s", async stdout => {
     const { port } = cli(() => ({ code: 0, stdout, stderr: "" }));
     expect(await port.listCards("squad-alpha")).toMatchObject({ ok: false, kind: "unreadable" });
   });
