@@ -25,7 +25,6 @@ import { registerSquadProposalTool } from "./src/squad/proposals/squad-proposal-
 import { registerSquadApplyTool } from "./src/squad/lifecycle/squad-apply-tool.js";
 import { patchHasPendingBindAllowlist } from "./src/squad/squad-config-patch.js";
 import { createSquadUpOps } from "./src/squad/lifecycle/squad-up-exec.js";
-import { SYSTEM_AGENT_TURN_TIMEOUT_SECONDS } from "./src/squad/system-agent.js";
 import { createSquadProposalStore, resolveSquadProposalsDir } from "./src/squad/proposals/squad-proposals.js";
 import { createWorkflowProposalStore, resolveWorkflowProposalsDir } from "./src/workflow/workflow-proposals.js";
 import { applyCoordinatorProposals, createWorkflowApplier } from "./src/workflow/workflow-apply.js";
@@ -244,7 +243,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       proposals: { proposals: squadProposals, registry, run, squadUp, hostConfig: readHostConfig },
       readHostConfig,
       workspaceFor: (agentId) => resolveAgentWorkspaceDir(readHostConfig(), agentId),
-      runTurn: openclawCliRunner(process.argv, process.execPath, { timeoutMs: (SYSTEM_AGENT_TURN_TIMEOUT_SECONDS + 30) * 1000 }),
       logger: api.logger,
     });
     registerSquadProposalTool(api, { registry, store: squadProposals, run, readHostConfig, handOff: squadApply.handOff });

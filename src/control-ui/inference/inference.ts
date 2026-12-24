@@ -60,7 +60,7 @@ export type InferenceDeps = {
   runningSquadsDir: string;
   /** Standing member ids of the squad a write names, for a per-agent vault. */
   memberIds?: () => string[];
-  /** Panel requests in flight in this process: the host counts each as active root work, so the live-swap guard discounts them. */
+  /** Only the active HTTP request carrying this write is exempt from the live-swap guard. */
   ownRootRequests?: () => number;
   /** Told the memory-wiki host config each time one is read, so the LIBRARY view follows a link. */
   onWikiConfig?: (hostConfig: unknown) => void;

@@ -7,7 +7,7 @@ import path from "node:path";
 import { commandErrorMessage, type ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { cliWorkboardPort } from "../host/host-port.js";
-import { liveSwapRefusalLine, gatewayActiveWork } from "../host/gateway-active-work.js";
+import { liveSwapRefusal } from "../host/gateway-active-work.js";
 import { seedFile } from "../squad/lifecycle/squad-apply.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
@@ -226,6 +226,8 @@ export async function runLibrarySetup(input: {
   mode: LibraryMode;
   switchMemory?: boolean;
   noPing?: boolean;
+  /** The panel's guard discounts the HTTP request that is still carrying this write. */
+  liveSwapRefusal?: () => Promise<string | undefined>;
   run: ClawCommandRunner;
   mutateConfig: MutateConfig;
 }): Promise<LibrarySetupResult> {
@@ -239,11 +241,10 @@ export async function runLibrarySetup(input: {
   const base = { squadId: plan.squadId, mode, ...(plan.storeKey ? { storeKey: plan.storeKey } : {}) };
   if (plan.refusals.length) return { ...base, applied: [], refusals: plan.refusals };
 
+  const guard = input.liveSwapRefusal ?? (planSwapsPlugin(plan) ? () => liveSwapRefusal(run) : undefined);
+  const refusal = await guard?.();
+  if (refusal) return { ...base, applied: [], refusals: [{ code: "gateway-busy", message: refusal }] };
   if (plan.changes.length) {
-    if (planSwapsPlugin(plan)) {
-      const refusal = liveSwapRefusalLine(await gatewayActiveWork(run));
-      if (refusal) return { ...base, applied: [], refusals: [{ code: "gateway-busy", message: refusal }] };
-    }
     await input.mutateConfig({ mutate: (draft) => applyLibraryChanges(draft, plan.changes) });
   }
 

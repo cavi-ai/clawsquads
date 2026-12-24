@@ -295,14 +295,14 @@ describe("RESULTS", () => {
 });
 
 describe("LIBRARY setup", () => {
-  const names = ["libSetupState", "libSetupApplies", "libSetupChangeText", "libSetupRefusalText", "libSetupNeedsMemory", "libSetupPlanMarkup", "libSetupPanelMarkup", "libClipState", "clipTargetMemberName", "libClipPanelMarkup", "libraryStoreLine", "libraryHeaderMarkup"];
+  const names = ["libSetupState", "libSetupApplies", "libSetupChangeText", "libSetupRefusalText", "libSetupNeedsMemory", "libSetupPlanMarkup", "libSetupSubmitMarkup", "libSetupPanelMarkup", "libClipState", "clipTargetMemberName", "libClipPanelMarkup", "libraryStoreLine", "libraryHeaderMarkup"];
   const reloads = { count: 0 };
   const asyncFns = (source: string, list: string[]) => list.map((n) => "async " + extractFunction(source, n)).join("\n");
   const load = (state: Record<string, unknown>, post: (path: string, body: Record<string, unknown>) => Promise<unknown>) => {
     const calls: unknown[] = [];
     reloads.count = 0;
     const api = run(
-      ["state", "SNAPSHOT", "post", "render", "poll", "progressMarkup", "errorsMarkup", "inferenceMarkupFor", "degradedNote", "displayNameOf", "esc", "libraryReloadNow"],
+      ["state", "SNAPSHOT", "post", "render", "poll", "progressMarkup", "inferenceMarkupFor", "degradedNote", "displayNameOf", "esc", "libraryReloadNow"],
       [
         state,
         { nonce: "n1" },
@@ -310,15 +310,14 @@ describe("LIBRARY setup", () => {
         () => {},
         () => {},
         () => "",
-        () => "",
         () => '<div class="infer">/Users/x/vault</div>',
         () => "",
         (id: string) => id.toUpperCase(),
         (v: string) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"),
         () => { reloads.count++; },
       ],
-      fns(LIBRARY_APP_SOURCE, names) + "\n" + asyncFns(LIBRARY_APP_SOURCE, ["libSetupPlan", "libSetupRun"]) + "\n" + asyncFns(PANEL_APP_SOURCE, ["postJob"]) +
-        "\nfunction setJobRef() {}\nfunction waitJob() {}\nfunction jobOutcome(j) { return j; }\nfunction jobNotice() {}\n" +
+      fns(PANEL_APP_SOURCE, ["errorsMarkup"]) + "\n" +
+      fns(LIBRARY_APP_SOURCE, [...names, "postLibrarySetup"]) + "\n" + asyncFns(LIBRARY_APP_SOURCE, ["libSetupPlan", "libSetupRun"]) + "\n" +
         "return { libSetupPlan: libSetupPlan, libSetupRun: libSetupRun, libSetupState: libSetupState, libraryHeaderMarkup: libraryHeaderMarkup, libSetupPlanMarkup: libSetupPlanMarkup, libraryStoreLine: libraryStoreLine };",
     ) as {
       libSetupPlan: () => Promise<void>;
@@ -357,7 +356,7 @@ describe("LIBRARY setup", () => {
     expect(html.indexOf("/Users/x/vault")).toBeGreaterThan(html.indexOf("<details"));
   });
 
-  it("posts library-setup with confirm false to plan, then confirm true and async through the job route to set up", async () => {
+  it("previews and confirms setup without starting a background job", async () => {
     const plan = { changes: [{ path: "plugins.entries.knowledge.enabled", before: false, after: true }], refusals: [] };
     const { api, calls } = load({ ...noLibrary }, async (_p, body) => ((body.args as { confirm: boolean }).confirm ? { ok: true, changes: [], guide: "written", cards: { created: 2, reused: 0 }, refusals: [] } : { ok: true, plan }));
     const ui = api.libSetupState();
@@ -366,10 +365,31 @@ describe("LIBRARY setup", () => {
     expect(calls[0]).toMatchObject({ action: "library-setup", args: { mode: "team", switchMemory: false, confirm: false } });
     expect(ui.plan).toEqual(plan);
     await api.libSetupRun();
-    expect(calls[1]).toMatchObject({ action: "library-setup", async: true, args: { mode: "team", switchMemory: false, confirm: true } });
+    expect(calls[1]).toEqual({ nonce: "n1", action: "library-setup", args: { mode: "team", switchMemory: false, confirm: true } });
     expect(ui.done).toBe(true);
     expect(reloads.count).toBe(1);
     expect(api.libraryHeaderMarkup(null)).toContain("Library ready. Each member got a card with the guide.");
+  });
+
+  it("retains the setup failure and retry across a live refresh until the guide cards succeed", async () => {
+    const state = structuredClone(noLibrary);
+    let failed = true;
+    const { api } = load(state, async () => failed ? { ok: false, errors: ["Guide card for <builder> failed"] } : { ok: true });
+    Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team", plan: { changes: [], refusals: [] } });
+    await api.libSetupRun();
+    state.live.knowledge.enabled = true;
+    const retry = api.libraryHeaderMarkup(null);
+    expect(retry).toContain("Guide card for &lt;builder> failed");
+    expect(retry).toContain("Retry setup");
+    expect(retry).not.toContain("Library ready");
+    expect(reloads.count).toBe(0);
+    failed = false;
+    await api.libSetupRun();
+    const done = api.libraryHeaderMarkup(null);
+    expect(done).toContain("Library ready");
+    expect(done).not.toContain("Retry setup");
+    expect(done).not.toContain("failed");
+    expect(reloads.count).toBe(1);
   });
 
   it("lists the planned changes in plain words and offers the memory switch only when the plan needs it", () => {
@@ -377,22 +397,24 @@ describe("LIBRARY setup", () => {
     const changes = [{ path: "plugins.entries.knowledge.enabled", before: false, after: true }];
     const plain = api.libSetupPlanMarkup({ plan: { changes, refusals: [] }, switchMemory: false, busy: false });
     expect(plain).toContain("Turn Knowledge on.");
-    expect(plain).not.toContain("Switch the squad's memory to Knowledge");
+    expect(plain).not.toContain("data-libsetup-switch");
     expect(plain).not.toMatch(/data-libsetup-run="1" disabled/);
     const refused = api.libSetupPlanMarkup({
       plan: { changes, refusals: ["the memory slot is memory-core; pass --switch-memory to replace it with knowledge"] },
       switchMemory: false,
       busy: false,
     });
-    expect(refused).toContain("The squad&#39;s memory is handled by memory-core today.");
+    expect(refused).toContain("This host currently uses memory-core for memory.");
     const none = api.libSetupPlanMarkup({
       plan: { changes, refusals: ["the memory slot is none; pass --switch-memory to replace it with knowledge"] },
       switchMemory: false,
       busy: false,
     });
-    expect(none).toContain("Nothing handles the squad&#39;s memory yet.");
+    expect(none).toContain("This host has no memory provider.");
     expect(none).not.toContain("none");
-    expect(refused).toContain("Switch the squad's memory to Knowledge");
+    expect(refused).toContain("Switch memory to Knowledge for all agents on this host");
+    const unset = api.libSetupPlanMarkup({ plan: { changes: [{ path: "plugins.slots.memory", after: "knowledge" }], refusals: [] } });
+    expect(unset).toContain("Use Knowledge for all agents on this host.");
     expect(refused).toMatch(/data-libsetup-run="1" disabled/);
     expect(refused).not.toContain("--switch-memory");
   });

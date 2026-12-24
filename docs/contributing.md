@@ -26,12 +26,12 @@ pnpm install --frozen-lockfile
 | `pnpm tour` | Runs the scripted UI tour |
 | `pnpm preview` | Builds and serves a local preview of the Control UI |
 
-CI runs on every pull request:
+CI runs on pull requests unless all changes are limited to the root `README.md`, `CHANGELOG.md` and `LICENSE`.
 
 ```sh
 pnpm install --frozen-lockfile --prefer-offline
 pnpm build
-pnpm test --maxWorkers=2
+pnpm test --pool=threads --maxWorkers=4
 ```
 
 Run `pnpm typecheck` and `pnpm lint` before you push.

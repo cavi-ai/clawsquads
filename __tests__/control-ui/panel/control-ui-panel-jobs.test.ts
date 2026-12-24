@@ -157,6 +157,17 @@ describe("postJob and resume", () => {
     expect(api.toasts[0]).toEqual(["Skill proposal failed: bad reply", "err"]);
   });
 
+  it("keeps the job's error when the failed action only returned a fresh nonce", async () => {
+    const api = load({
+      post: async () => ({ ok: true, jobId: "job-2" }),
+      fetchJobs: [{ state: "failed", errors: ["The operation was cancelled."], result: { nonce: "n4" } }],
+    });
+    const outcome = await api.postJob("workflow-propose", {}, "workflow-ask");
+    expect(outcome).toEqual({ ok: false, errors: ["The operation was cancelled."], nonce: "n4" });
+    expect(api.state.errors).toEqual(outcome?.errors);
+    expect(api.toasts).toEqual([["Workflow proposal failed: The operation was cancelled.", "err"]]);
+  });
+
   it("does not wait when the post is refused", async () => {
     const refused = load({ post: async () => ({ ok: false, errors: ["x"] }) });
     expect(await refused.postJob("workflow-start", {}, "s")).toMatchObject({ ok: false });

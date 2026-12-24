@@ -76,7 +76,7 @@ async function answerCreateSquad(ctx: PanelRouteContext, parsed: PanelActionBody
 
 // squad-proposal-approve / -reject name a proposal, not a squad, so they too run before the squad lookup.
 async function answerSquadProposal(ctx: PanelRouteContext, parsed: PanelActionBody, proposalAction: string, res: ServerResponse, cors: Record<string, string>): Promise<true> {
-  const { deps, run, registry, nonces, scope, squadProposalStore, squadUp, requestsInFlight, lastSquad, stamp, snapshotFor, jobs } = ctx;
+  const { deps, run, registry, nonces, scope, squadProposalStore, squadUp, ownRootRequests, lastSquad, stamp, snapshotFor, jobs } = ctx;
   if (typeof parsed.nonce !== "string" || !nonces.consume(scope(), parsed.nonce)) {
     return denyNonce(res, cors);
   }
@@ -88,7 +88,7 @@ async function answerSquadProposal(ctx: PanelRouteContext, parsed: PanelActionBo
         registry,
         run,
         squadUp,
-        liveSwapRefusal: () => liveSwapRefusal(run, requestsInFlight()),
+        liveSwapRefusal: () => liveSwapRefusal(run, ownRootRequests()),
         hostConfig: deps.readHostConfig ?? (() => deps.hostConfig),
       },
       proposalAction,
@@ -135,7 +135,7 @@ async function answerSquadProposal(ctx: PanelRouteContext, parsed: PanelActionBo
 
 // proposer-grant and system-agent-setup name an agent, so they run before the squad lookup too.
 async function answerAgentSetup(ctx: PanelRouteContext, parsed: PanelActionBody, res: ServerResponse, cors: Record<string, string>): Promise<true> {
-  const { deps, run, nonces, scope, requestsInFlight, expireCatalog } = ctx;
+  const { deps, run, nonces, scope, ownRootRequests, expireCatalog } = ctx;
   if (typeof parsed.nonce !== "string" || !nonces.consume(scope(), parsed.nonce)) {
     return denyNonce(res, cors);
   }
@@ -143,7 +143,7 @@ async function answerAgentSetup(ctx: PanelRouteContext, parsed: PanelActionBody,
     const agentDeps = {
       run,
       mutateConfig: deps.mutateConfig ?? mutateConfigFile,
-      liveSwapRefusal: () => liveSwapRefusal(run, requestsInFlight()),
+      liveSwapRefusal: () => liveSwapRefusal(run, ownRootRequests()),
       readHostConfig: deps.readHostConfig ?? (() => deps.hostConfig),
     };
     const result = parsed.action === "proposer-grant" ? await runProposerGrant(agentDeps, parsed.args) : await runSystemAgentSetup(agentDeps);

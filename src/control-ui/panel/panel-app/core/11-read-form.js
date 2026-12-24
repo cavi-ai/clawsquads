@@ -356,9 +356,10 @@ function jobOutcome(job, at) {
     clearErrors();
     return Object.assign({}, result, { ok: true });
   }
-  setErrors(result.errors || job.errors || ["the job failed"], at);
+  var errors = result.errors?.length ? result.errors : job.errors?.length ? job.errors : ["the job failed"];
+  setErrors(errors, at);
   render();
-  return Object.assign({}, result, { ok: false });
+  return Object.assign({}, result, { ok: false, errors: errors });
 }
 var JOB_LABELS = {
   "workflow-propose": "Workflow proposal",
@@ -369,8 +370,7 @@ var JOB_LABELS = {
   "scan-ephemerals": "Discover scan",
   "workshop-teach": "Teach",
   "workshop-item-apply": "Applying workflow",
-  "workshop-item-discard": "Discarding item",
-  "library-setup": "Library setup"
+  "workshop-item-discard": "Discarding item"
 };
 function jobNotice(action, outcome) {
   var name = JOB_LABELS[action] || action;

@@ -208,7 +208,8 @@ export type PanelRouteContext = {
   getVoices: (manifest: SquadManifest) => ReturnType<typeof loadVoiceData>;
   hostIdentity: (memberId: string) => HostMemberIdentity | undefined;
   snapshotFor: SnapshotFor;
-  requestsInFlight: () => number;
+  /** One while this action's own HTTP request is active, zero otherwise. */
+  ownRootRequests: () => number;
   /** Per-squad async mutex shared across manifest edits and manifest-mutating panel actions. */
   squadWriteMutex: KeyedMutex;
   /** Single-flight coalescer for concurrent identical workflow-start / approve / grade calls. */

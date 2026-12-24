@@ -8,10 +8,13 @@ import { runPanelAction, type PanelActionDeps } from "../../src/control-ui/panel
 import { classifyHostError, errorSummary } from "../../src/control-ui/data/error-summary.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { buildPanelSnapshot } from "../../src/control-ui/panel/panel-data.js";
-import { ASYNC_PANEL_ACTIONS } from "../../src/control-ui/register.js";
+import { PANEL_ACTION_PATH, PANEL_PATH } from "../../src/control-ui/register.js";
 import { LIBRARY_CARD_TITLE } from "../../src/library/library-run.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { deferred } from "../helpers/catalog-fixtures.js";
 import { hostFixture } from "../helpers/host-fixture.js";
+import { fakeRes, harness, req } from "../helpers/panel-route-harness.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -115,8 +118,130 @@ describe("library-setup action", () => {
     } as PanelActionDeps;
   }
 
-  it("runs as a job when the page sends async: true", () => {
-    expect(ASYNC_PANEL_ACTIONS.has("library-setup")).toBe(true);
+  function setupRoute(host: ReturnType<typeof hostFixture>, overrides: Parameters<typeof harness>[1] = {}) {
+    const registry = createStaticRegistry([{ id: "garden", manifest: manifest(), path: path.join(dir, "squad.json") }], dir);
+    const { routes } = harness(registry, { run: host.run, mutateConfig: host.mutateConfig, ...overrides });
+    const openTab = async (): Promise<string> => {
+      const page = fakeRes();
+      await routes.find(r => r.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), page.io);
+      return JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!).nonce;
+    };
+    const submit = async (nonce: string, confirm = true) => {
+      const response = fakeRes();
+      const body = { nonce, squad: "garden", action: "library-setup", async: true, args: { mode: "team", switchMemory: true, confirm } };
+      await routes.find(r => r.path === PANEL_ACTION_PATH)!.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify(body)), response.io);
+      return { status: response.res.statusCode, ...JSON.parse(response.res.body) };
+    };
+    return { openTab, submit };
+  }
+
+  it("keeps the write in the request, discounts that request once and lets an aborted setup retry", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "memory-core" } } }, { rootRequests: 1 });
+    let attempts = 0;
+    const { openTab, submit } = setupRoute(host, {
+      mutateConfig: async params => {
+        if (++attempts === 1) throw new DOMException("This operation was aborted", "AbortError");
+        await host.mutateConfig(params);
+      },
+    });
+    const nonce = await openTab();
+    const failed = await submit(nonce);
+    expect(failed).toMatchObject({ status: 500, ok: false, errors: [expect.stringContaining("cancelled")], nonce: expect.any(String) });
+    expect(failed.nonce).not.toBe(nonce);
+    expect(host.cards).toHaveLength(0);
+    expect(await submit(failed.nonce)).toMatchObject({ status: 200, ok: true, guide: "written", cards: { created: 2 } });
+    expect(host.calls.filter(args => args[2] === "status")).toHaveLength(2);
+    expect(host.config).toMatchObject({ plugins: { slots: { memory: "knowledge" } } });
+    expect(await fs.readFile(path.join(dir, "shared", "LIBRARY.md"), "utf8")).toContain("knowledge_lookup");
+  });
+
+  it("counts another tab's active preview when guarding a host-wide memory switch", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "memory-core" } } }, { rootRequests: 2 });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    let hold = false;
+    const { openTab, submit } = setupRoute(host, {
+      run: async args => {
+        if (hold && args[2] === "plugins.slots.memory") {
+          hold = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return host.run(args);
+      },
+    });
+    const first = await openTab();
+    const second = await openTab();
+    hold = true;
+    const preview = submit(first, false);
+    await entered.promise;
+    try {
+      expect(await submit(second)).toMatchObject({ status: 422, errors: [expect.stringContaining("rootRequests=1")] });
+      expect(host.config).toEqual({ plugins: { slots: { memory: "memory-core" } } });
+      expect(host.cards).toHaveLength(0);
+    } finally {
+      release.resolve();
+      await preview;
+    }
+  });
+
+  it("queues another confirmation while the first tab is creating guide cards", async () => {
+    const host = hostFixture({}, { rootRequests: 1 });
+    const creating = deferred<void>();
+    const release = deferred<void>();
+    const { openTab, submit } = setupRoute(host, {
+      run: async args => {
+        if (args[2] === "workboard.cards.create") {
+          creating.resolve();
+          await release.promise;
+        }
+        return host.run(args);
+      },
+    });
+    const first = await openTab();
+    const second = await openTab();
+    const pending = submit(first);
+    await creating.promise;
+    const queued = submit(second);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const checks = host.calls.filter(args => args[2] === "status");
+    release.resolve();
+    const results = await Promise.all([pending, queued]);
+    expect(checks).toHaveLength(1);
+    expect(results[0]).toMatchObject({ status: 200, cards: { created: 2, reused: 0 } });
+    expect(results[1]).toMatchObject({ status: 200, cards: { created: 0, reused: 2 } });
+    expect(host.cards.map(c => c.agentId)).toEqual(["lead", "builder"]);
+  });
+
+  it("can retry a failed guide write after Knowledge has been enabled", async () => {
+    const host = hostFixture({}, { rootRequests: 1 });
+    const { openTab, submit } = setupRoute(host);
+    const shared = path.join(dir, "shared");
+    await fs.writeFile(shared, "blocks the shared directory");
+    const failed = await submit(await openTab());
+    expect(failed).toMatchObject({ status: 500, ok: false, errors: [expect.any(String)], nonce: expect.any(String) });
+    expect(host.config).toMatchObject({ plugins: { slots: { memory: "knowledge" } } });
+    expect(host.cards).toHaveLength(0);
+    await fs.rename(shared, path.join(dir, "blocker"));
+    expect(await submit(failed.nonce)).toMatchObject({ status: 200, changes: [], guide: "written", cards: { created: 2 } });
+  });
+
+  it("names a failed member card and reuses the successful card on retry", async () => {
+    const host = hostFixture({}, { rootRequests: 1 });
+    let offline = true;
+    const { openTab, submit } = setupRoute(host, {
+      run: async args => {
+        if (offline && args[2] === "workboard.cards.create" && JSON.parse(args[4]!).agentId === "builder") {
+          return { code: 1, stdout: "", stderr: "board offline" };
+        }
+        return host.run(args);
+      },
+    });
+    const failed = await submit(await openTab());
+    expect(failed).toMatchObject({ status: 422, ok: false, errors: [expect.stringMatching(/builder.*board offline/)] });
+    offline = false;
+    expect(await submit(failed.nonce)).toMatchObject({ status: 200, guide: "kept", cards: { created: 1, reused: 1 } });
+    expect(host.cards.map(c => c.agentId)).toEqual(["lead", "builder"]);
   });
 
   it("without confirm returns the plan and writes nothing", async () => {

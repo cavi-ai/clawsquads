@@ -10,6 +10,7 @@
 // frame re-fetches these without a full reload.
 
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 
 import type { OpenClawPluginApi } from "../../api.js";
@@ -68,7 +69,7 @@ export {
 };
 export type { ControlUiPanelDeps };
 
-function inferenceDepsFor(wiring: PanelWiring, views: PanelViews, deps: ControlUiPanelDeps, requestsInFlight: () => number) {
+function inferenceDepsFor(wiring: PanelWiring, views: PanelViews, deps: ControlUiPanelDeps, ownRootRequests: () => number) {
   const { run, mkdir, setWikiHostConfig } = wiring;
   const { refreshHostModels, expireCatalog } = views;
   return (squadId?: string): InferenceDeps => ({
@@ -89,7 +90,7 @@ function inferenceDepsFor(wiring: PanelWiring, views: PanelViews, deps: ControlU
     },
     mkdir,
     runningSquadsDir: deps.registry.squadsDir,
-    ownRootRequests: () => requestsInFlight(),
+    ownRootRequests,
     memberIds: () => {
       const manifest = squadId ? deps.registry.get(squadId)?.manifest : undefined;
       return manifest ? listFirstClassMembers(manifest).map((m) => m.id) : [];
@@ -101,18 +102,17 @@ function inferenceDepsFor(wiring: PanelWiring, views: PanelViews, deps: ControlU
 }
 
 function createPanelRouteRegistrar(api: OpenClawPluginApi) {
-  // The gateway counts every in-flight HTTP request as active root work (`rootRequests` in the status
-  // call a live-swap guard reads), this plugin's own panel requests included. They are counted here so
-  // a guarded action discounts the request that carries it and nothing else.
-  let panelRequestsInFlight = 0;
+  // Only the request carrying a write can be discounted. Other tabs count as active work,
+  // and detached jobs can outlive the HTTP request whose async context they inherit.
+  const currentRequest = new AsyncLocalStorage<{ active: boolean }>();
   const registerPanelRoute = (route: Parameters<typeof api.registerHttpRoute>[0]): void => {
     const handler = route.handler;
     api.registerHttpRoute({
       ...route,
       handler: async (...args: Parameters<typeof handler>) => {
-        panelRequestsInFlight += 1;
+        const request = { active: true };
         try {
-          return await handler(...args);
+          return await currentRequest.run(request, () => handler(...args));
         } catch (error) {
           // Keep failures readable in the panel, including when it runs in a cross-origin frame.
           const [req, res] = args;
@@ -122,12 +122,12 @@ function createPanelRouteRegistrar(api: OpenClawPluginApi) {
           res.end(JSON.stringify(fail(handlerError("The panel could not answer", error))));
           return true;
         } finally {
-          panelRequestsInFlight -= 1;
+          request.active = false;
         }
       },
     });
   };
-  return { registerPanelRoute, requestsInFlight: () => panelRequestsInFlight };
+  return { registerPanelRoute, ownRootRequests: () => currentRequest.getStore()?.active ? 1 : 0 };
 }
 
 function followSessionTranscripts(api: OpenClawPluginApi, panelGet: ReturnType<typeof createPanelGetHandler>): void {
@@ -212,8 +212,8 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
   const { getLibrary, expireLibrary, resetLibraryCache, getCatalog, expireCatalog, peekHostModels } = views;
   const { expireAgentSkills, invalidateSkillViews, checkSources } = views;
   const { doctorFor, workflowProposalsFor, skillChangesFor, workflowGradesFor } = createPanelReaders(wiring, deps);
-  const { registerPanelRoute, requestsInFlight } = createPanelRouteRegistrar(api);
-  const inferenceDeps = inferenceDepsFor(wiring, views, deps, requestsInFlight);
+  const { registerPanelRoute, ownRootRequests } = createPanelRouteRegistrar(api);
+  const inferenceDeps = inferenceDepsFor(wiring, views, deps, ownRootRequests);
 
   const ctx: PanelRouteContext = {
     warn: (message) => api.logger?.warn?.(message),
@@ -284,7 +284,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
     getVoices,
     hostIdentity,
     snapshotFor: createSnapshotFor({ deps, registry, items, archetypes, hostIdentity, presets, hostAgentsFor, doctorFor, skillChangesFor, workflowGradesFor, workflowProposalsFor, getVoices }),
-    requestsInFlight,
+    ownRootRequests,
     squadWriteMutex,
     workflowRunFlight,
   };

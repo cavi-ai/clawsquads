@@ -15,6 +15,7 @@ interface Window {
 }
 
 // Values the server writes in place of each token (readTabChunks).
+declare const __TAB_DEFAULT_PRESET__: string;
 declare const __TAB_GGUF_FAMILIES__: string[];
 declare const __TAB_RESTYLE_VIBE_PRESETS__: string[][];
 declare const __TAB_ART_STYLES__: string[][];
