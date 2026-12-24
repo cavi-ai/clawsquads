@@ -14,9 +14,8 @@ import type {
   WorkboardDispatchReply,
   WorkboardPort,
 } from "../host/host-port.js";
-import { atomicWrite } from "../memory/fact-file.js";
+import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
-import { createKeyedMutex } from "../util/concurrency.js";
 import { asRecord, fail } from "../values.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
@@ -30,7 +29,6 @@ const APPROVAL_HOLD_LABEL = "clawsquads:awaiting-approval";
 const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
 
-const boardMutex = createKeyedMutex();
 const inFlightRuns = new Map<string, { boardId: string; boardsDir: string; promise: Promise<void> }>();
 
 function refused(message: string) {
@@ -202,10 +200,13 @@ async function runInternalCard(
   } catch (error) {
     outcome = { ok: false, error: formatErrorMessage(error) };
   }
-  await withBoard(boardId, async (cards) => {
+  const completion = await withBoard(boardId, async (cards) => {
     const idx = cards.findIndex((card) => card.id === cardId);
-    if (idx === -1) return { result: { ok: true, value: undefined } };
+    if (idx === -1) return { result: { ok: true, value: false } };
     const card = cards[idx]!;
+    if (card.status !== "running" || asRecord(card.execution)?.runId !== runId) {
+      return { result: { ok: true, value: false } };
+    }
     const at = now();
     const fromStatus = typeof card.status === "string" ? card.status : "running";
     const toStatus = outcome.ok ? "done" : "blocked";
@@ -224,9 +225,9 @@ async function runInternalCard(
     };
     const next = [...cards];
     next[idx] = updated;
-    return { result: { ok: true, value: undefined }, save: next };
+    return { result: { ok: true, value: true }, save: next };
   });
-  if (outcome.ok) await dispatchBoard(boardId);
+  if (outcome.ok && completion.ok && completion.value) await dispatchBoard(boardId);
 }
 
 async function startInternalCard(
@@ -303,20 +304,23 @@ function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
 export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort {
   const boardsDir = ctx.stateDir ?? defaultBoardsDir();
   const now = ctx.now ?? Date.now;
-  const lockKey = (boardId: string) => `${boardsDir}\0${boardId}`;
+  async function withBoardFileLock<T>(file: string, change: () => Promise<T>): Promise<T> {
+    await fs.mkdir(boardsDir, { recursive: true, mode: OWNER_ONLY.dirMode });
+    return withWriteLock(file, change);
+  }
 
-  const withBoard: BoardTx = (boardId, fn) => {
-    if (!validBoardId(boardId)) return Promise.resolve(refused(`Invalid internal board id: ${JSON.stringify(boardId)}`));
-    return boardMutex.runExclusive(lockKey(boardId), async () => {
-      try {
+  const withBoard: BoardTx = async (boardId, fn) => {
+    if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
+    try {
+      return await withBoardFileLock(boardFilePath(boardsDir, boardId), async () => {
         const cards = await readBoardCardsFile(boardsDir, boardId);
         const { result, save } = await fn(cards);
         if (save) await writeBoardCardsFile(boardsDir, boardId, save);
         return result;
-      } catch (error) {
-        return refused(formatErrorMessage(error));
-      }
-    });
+      });
+    } catch (error) {
+      return refused(formatErrorMessage(error));
+    }
   };
 
   const locateCard = async (cardId: string): Promise<{ boardId: string; card: WorkboardCardRecord } | undefined> => {
@@ -328,47 +332,52 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
   };
 
   const port: WorkboardPort = {
-    listBoards: () =>
-      boardMutex.runExclusive(lockKey("_boards"), async () => {
-        try {
-          const index = await readJson<Record<string, WorkboardBoardRecord>>(boardsIndexPath(boardsDir), {});
-          const out = new Map<string, WorkboardBoardRecord>();
-          for (const [id, record] of Object.entries(index)) {
-            if (asRecord(record)) out.set(id, { id, ...record });
-          }
-          for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
-            if (!out.has(boardId)) out.set(boardId, { id: boardId });
-          }
-          return { ok: true, value: [...out.values()] };
-        } catch (error) {
-          return refused(formatErrorMessage(error));
+    async listBoards() {
+      try {
+        const index = await readJson<Record<string, WorkboardBoardRecord>>(boardsIndexPath(boardsDir), {});
+        const out = new Map<string, WorkboardBoardRecord>();
+        for (const [id, record] of Object.entries(index)) {
+          if (asRecord(record)) out.set(id, { id, ...record });
         }
-      }),
-
-    upsertBoard(spec: BoardUpsertSpec) {
-      if (!validBoardId(spec.id)) return Promise.resolve(refused(`Invalid internal board id: ${JSON.stringify(spec.id)}`));
-      return boardMutex.runExclusive(lockKey("_boards"), async () => {
-        try {
-          const index = await readJson<Record<string, WorkboardBoardRecord>>(boardsIndexPath(boardsDir), {});
-          const nextBoard: WorkboardBoardRecord = { ...(asRecord(index[spec.id]) ?? {}), ...spec, updatedAt: now() };
-          index[spec.id] = nextBoard;
-          await atomicWrite(boardsIndexPath(boardsDir), `${JSON.stringify(index, null, 2)}\n`, OWNER_ONLY);
-          return { ok: true, value: nextBoard };
-        } catch (error) {
-          return refused(formatErrorMessage(error));
+        for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
+          if (!out.has(boardId)) out.set(boardId, { id: boardId });
         }
-      });
+        return { ok: true, value: [...out.values()] };
+      } catch (error) {
+        return refused(formatErrorMessage(error));
+      }
     },
 
-    listCards: (boardId, options) =>
-      withBoard(boardId, async (cards) => ({
-        result: {
+    async upsertBoard(spec: BoardUpsertSpec) {
+      if (!validBoardId(spec.id)) return refused(`Invalid internal board id: ${JSON.stringify(spec.id)}`);
+      const file = boardsIndexPath(boardsDir);
+      try {
+        return await withBoardFileLock(file, async () => {
+          const index = await readJson<Record<string, WorkboardBoardRecord>>(file, {});
+          const nextBoard: WorkboardBoardRecord = { ...(asRecord(index[spec.id]) ?? {}), ...spec, updatedAt: now() };
+          index[spec.id] = nextBoard;
+          await atomicWrite(file, `${JSON.stringify(index, null, 2)}\n`, OWNER_ONLY);
+          return { ok: true as const, value: nextBoard };
+        });
+      } catch (error) {
+        return refused(formatErrorMessage(error));
+      }
+    },
+
+    async listCards(boardId, options) {
+      if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
+      try {
+        const cards = await readBoardCardsFile(boardsDir, boardId);
+        return {
           ok: true,
           value: options?.includeArchived === false
             ? cards.filter((card) => asRecord(card.metadata)?.archivedAt === undefined)
             : cards,
-        },
-      })),
+        };
+      } catch (error) {
+        return refused(formatErrorMessage(error));
+      }
+    },
 
     async showCard(cardId) {
       try {

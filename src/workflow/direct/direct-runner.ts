@@ -6,7 +6,7 @@ import path from "node:path";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { resolveStateDir } from "../../../api.js";
 import type { WorkboardPort } from "../../host/host-port.js";
-import { atomicWrite } from "../../memory/fact-file.js";
+import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import {
   listFirstClassMembers,
   listProjects,
@@ -21,9 +21,11 @@ import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
+import { directArtifactTransferIssue } from "../artifacts.js";
 import {
   buildWorkflowStepCardSpec,
   workflowCardLabels,
+  workflowRevision,
 } from "../workflow-run.js";
 
 const DEFAULT_STEP_TIMEOUT_SECONDS = 600;
@@ -51,6 +53,7 @@ export type DirectWorkflowRunState = {
   runId: string;
   squadId: string;
   workflowId: string;
+  revision: string;
   run: number;
   status: "running" | "needs_approval" | "ok" | "failed" | "cancelled";
   approvedSteps: string[];
@@ -105,7 +108,7 @@ export type ResumeDirectWorkflowOptions = DirectWorkflowOptions & {
 };
 
 /** Non-main, agent-scoped session key for one direct workflow step. */
-export function directStepSessionKey(squadId: string, workflowId: string, run: number, stepId: string): string {
+export function directStepSessionKey(squadId: string, workflowId: string, run: number | string, stepId: string): string {
   return `clawsquads:${squadId}:wf:${workflowId}:r${run}:${stepId}`;
 }
 
@@ -246,7 +249,7 @@ export async function runDirectWorkflowStep(
     manifest: SquadManifest;
     workflow: SquadWorkflow;
     step: SquadWorkflowStep;
-    runNumber: number;
+    runNumber: number | string;
     priorOutputs?: Record<string, string>;
   },
 ): Promise<DirectStepRunResult> {
@@ -302,6 +305,8 @@ async function preflight(options: DirectWorkflowOptions): Promise<{ waves: strin
   const { manifest, workflow } = options;
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
   const errors = workboardDependencyErrors(workflow.steps, ephemeralIds);
+  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig);
+  if (transfer) errors.push(transfer.message);
   if (workflow.project && !listProjects(manifest).some((entry) => entry.id === workflow.project)) {
     errors.push(`workflow ${JSON.stringify(workflow.id)} names unknown project ${JSON.stringify(workflow.project)}`);
   }
@@ -484,24 +489,39 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
   const checked = await preflight(options);
   if ("errors" in checked) return { ok: false, engine: "direct", errors: checked.errors };
   const now = (options.now ?? Date.now)();
-  const run = await allocateRunNumber(options.manifest.id, options.workflow.id, options.stateDir);
-  const state: DirectWorkflowRunState = {
-    runId: `${options.workflow.id}-r${run}`,
-    squadId: options.manifest.id,
-    workflowId: options.workflow.id,
-    run,
-    status: "running",
-    approvedSteps: [],
-    steps: {},
-    createdAt: now,
-    updatedAt: now,
-  };
-  await saveRunState(state, options.stateDir);
+  const dir = directRunsDir(options.manifest.id, options.stateDir);
+  await fs.mkdir(dir, { recursive: true, mode: OWNER_ONLY.dirMode });
+  const state = await withWriteLock(path.join(dir, `${options.workflow.id}.sequence`), async () => {
+    const run = await allocateRunNumber(options.manifest.id, options.workflow.id, options.stateDir);
+    const started: DirectWorkflowRunState = {
+      runId: `${options.workflow.id}-r${run}`,
+      squadId: options.manifest.id,
+      workflowId: options.workflow.id,
+      revision: workflowRevision(options.workflow),
+      run,
+      status: "running",
+      approvedSteps: [],
+      steps: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    await saveRunState(started, options.stateDir);
+    return started;
+  });
   return executeWaves(options, state, checked.waves);
 }
 
 /** Approves or cancels a paused direct workflow run and continues remaining waves. */
 export async function resumeDirectWorkflow(options: ResumeDirectWorkflowOptions): Promise<DirectWorkflowResult> {
+  if (!SAFE_RUN_ID_RE.test(options.runId)) return { ok: false, engine: "direct", errors: ["Invalid direct workflow run ID."] };
+  const file = runStatePath(options.manifest.id, options.runId, options.stateDir);
+  const claim = await withWriteLock(file, () => claimDirectWorkflow(options));
+  return "waves" in claim ? executeWaves(options, claim.state, claim.waves) : claim;
+}
+
+async function claimDirectWorkflow(
+  options: ResumeDirectWorkflowOptions,
+): Promise<DirectWorkflowResult | { state: DirectWorkflowRunState; waves: string[][] }> {
   const state = await loadDirectWorkflowRun(options.manifest.id, options.runId, options.stateDir);
   if (!state) return { ok: false, engine: "direct", errors: [`No direct workflow run ${JSON.stringify(options.runId)} in squad ${options.manifest.id}`] };
   if (state.workflowId !== options.workflow.id) {
@@ -513,9 +533,14 @@ export async function resumeDirectWorkflow(options: ResumeDirectWorkflowOptions)
   if (options.stepId && options.stepId !== state.pendingApproval.stepId) {
     return { ok: false, engine: "direct", errors: [`Run ${JSON.stringify(options.runId)} is waiting on step ${state.pendingApproval.stepId}, not ${options.stepId}`] };
   }
+  if (options.approved && state.revision !== workflowRevision(options.workflow)) {
+    return { ok: false, engine: "direct", errors: ["The workflow changed. Cancel this run and review the updated workflow."] };
+  }
   const now = (options.now ?? Date.now)();
   if (!options.approved) {
-    const cancelledStep = options.workflow.steps.find((step) => step.id === state.pendingApproval?.stepId);
+    const cancelledStep = state.revision === workflowRevision(options.workflow)
+      ? options.workflow.steps.find((step) => step.id === state.pendingApproval?.stepId)
+      : undefined;
     state.status = "cancelled";
     delete state.pendingApproval;
     state.updatedAt = now;
@@ -543,5 +568,5 @@ export async function resumeDirectWorkflow(options: ResumeDirectWorkflowOptions)
   state.status = "running";
   state.updatedAt = now;
   await saveRunState(state, options.stateDir);
-  return executeWaves(options, state, checked.waves);
+  return { state, waves: checked.waves };
 }

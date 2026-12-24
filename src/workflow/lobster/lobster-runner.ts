@@ -2,7 +2,7 @@
 // runtime against OpenClaw's `/tools/invoke` HTTP endpoint.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -15,10 +15,12 @@ import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
 import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
-import { validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
+import { directArtifactTransferIssue } from "../artifacts.js";
+import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
+import { runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRunState, workflowStepGate } from "../workflow-run.js";
-import { fail, type Failure } from "../../values.js";
+import { asRecord, fail, type Failure } from "../../values.js";
 
 const DEFAULT_GATEWAY_PORT = 18789;
 const DEFAULT_MAX_OUTPUT_BYTES = 512_000;
@@ -53,6 +55,7 @@ export type LobsterToolContext = {
   stdout?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
   signal?: AbortSignal;
+  registry?: ReturnType<typeof directStepRegistry>;
 };
 
 export type LobsterRuntime = {
@@ -226,6 +229,7 @@ function buildContext(options: {
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
   maxOutputBytes?: number;
+  registry?: LobsterToolContext["registry"];
 }): LobsterToolContext {
   const maxBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const baseEnv = options.env ?? process.env;
@@ -242,7 +246,46 @@ function buildContext(options: {
     stdin: Readable.from([]),
     stdout: createSink(maxBytes, "stdout"),
     stderr: createSink(maxBytes, "stderr"),
+    ...(options.registry ? { registry: options.registry } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
+  };
+}
+
+function directStepRegistry(manifest: SquadManifest, workflow: SquadWorkflow, run: ClawCommandRunner, runKey: string) {
+  const command = {
+    name: DIRECT_LOBSTER_STEP_COMMAND,
+    meta: {
+      description: "Run a declared step of the admitted ClawSquads workflow.",
+      argsSchema: {
+        type: "object",
+        properties: { step: { type: "string" }, prior: { type: "string" } },
+        required: ["step", "prior"],
+      },
+      sideEffects: ["calls_clawd_tool"],
+    },
+    help: () => "Run a declared ClawSquads step.",
+    async run({ args, input, ctx }: {
+      args: { step: string; prior: string };
+      input: AsyncIterable<unknown>;
+      ctx: { assertInvocationCurrent?: () => void; onNonRetryableSideEffect?: () => void };
+    }) {
+      const step = workflow.steps.find((entry) => entry.id === args.step);
+      if (!step) throw new Error("Lobster requested a step outside this workflow.");
+      for await (const _item of input) { /* Drain the preceding pipeline stage. */ }
+      const prior = asRecord(JSON.parse(args.prior));
+      if (!prior) throw new Error("Lobster step inputs are unreadable.");
+      const priorOutputs = Object.fromEntries((step.needs ?? []).flatMap((id) =>
+        typeof prior[id] === "string" ? [[id, prior[id]]] : []));
+      ctx.assertInvocationCurrent?.();
+      ctx.onNonRetryableSideEffect?.();
+      const result = await runDirectWorkflowStep({ run }, { manifest, workflow, step, runNumber: runKey, priorOutputs });
+      if (!result.ok) throw new Error(`Direct step ${step.id} failed: ${result.error}`);
+      return { output: Readable.from([{ details: { step: { ...result, status: "done" } } }]) };
+    },
+  };
+  return {
+    get: (name: string) => name === command.name ? command : undefined,
+    list: () => [command.name],
   };
 }
 
@@ -262,6 +305,7 @@ type Checkpoint = {
   pendingSteps: string[];
   runNumber?: number;
   direct?: boolean;
+  directRunKey?: string;
   resumeToken?: string;
   approvalId?: string;
 };
@@ -314,6 +358,8 @@ async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSqua
 
 export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
   const direct = options.direct ?? shouldBypassWorkboardForWorkflow(options.manifest, options.workflow, options.hostConfig).bypass;
+  const transfer = direct ? directArtifactTransferIssue(options.manifest, options.workflow, options.hostConfig) : undefined;
+  if (transfer) return fail(transfer.message);
   const validated = validateSquadPipeline(options.manifest, options.workflow, { direct });
   if (!validated.ok) return fail(...validated.errors);
   const stateDir = options.stateDir ?? squadLobsterStateDir(options.manifest.id);
@@ -324,6 +370,11 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     await verifyPipelineRoutes(options, options.workflow);
     const runtime = await loadLobsterRuntime(options.runtime);
     const invoke = await resolveGatewayInvokeConfigAsync(options);
+    const directRun = direct ? options.approvals?.run : undefined;
+    if (direct && (!directRun || invoke.url !== resolveGatewayInvokeConfig({ ...options, gatewayUrl: undefined }).url)) {
+      return fail("Direct Lobster workflows require the configured OpenClaw Gateway and command runner.");
+    }
+    const directRunKey = directRun ? randomUUID() : undefined;
     let runNumber: number | undefined;
     if (!direct && validated.approvalSteps.length && options.approvals) {
       if (!options.approvals.ledger || options.approvals.ledger.unavailable) {
@@ -340,7 +391,8 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     }
     await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
     await atomicWrite(pipelinePath, validated.yaml);
-    const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal });
+    const registry = directRun && directRunKey ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey) : undefined;
+    const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     const envelope = await runtime.runToolRequest({
       filePath: pipelinePath,
       ...(options.args ? { args: options.args } : {}),
@@ -349,7 +401,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     const result = normalizeEnvelope(envelope, pipelinePath);
     await recordCheckpoint(stateDir, result, {
       pipelinePath, gatewayUrl: invoke.url, workflowId: options.workflow.id, pendingSteps: validated.approvalSteps, runNumber,
-      ...(direct ? { direct: true } : {}),
+      ...(directRunKey ? { direct: true, directRunKey } : {}),
     });
     return result;
   } catch (error) {
@@ -394,6 +446,18 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
     const runtime = await loadLobsterRuntime(options.runtime);
     const invoke = await resolveGatewayInvokeConfigAsync(options);
     if (invoke.url !== checkpoint.gatewayUrl) return fail("Use the gateway that started this Lobster workflow");
+    let registry: LobsterToolContext["registry"];
+    if (checkpoint.direct && !options.cancel && options.approve !== false) {
+      const run = options.approvals?.run;
+      if (!workflow || !run || !checkpoint.directRunKey) return fail("Cancel this checkpoint and start a new direct Lobster workflow.");
+      const transfer = directArtifactTransferIssue(options.manifest, workflow, options.hostConfig);
+      if (transfer) return fail(transfer.message);
+      const validated = validateSquadPipeline(options.manifest, workflow, { direct: true });
+      if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
+        return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
+      }
+      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey);
+    }
     if (!checkpoint.direct && !options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
       const approvals = options.approvals;
       const ledger = approvals?.ledger;
@@ -419,7 +483,7 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
         ledger.recordWorkflowApproval({ ...filter, binding, step: step.id, decision: "approved", via: "lobster", requested_by: null, at: Date.now() });
       }
     }
-    const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal });
+    const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     const envelope = await runtime.resumeToolRequest({
       ...(checkpoint.resumeToken ? { token: checkpoint.resumeToken } : {}),
       ...(checkpoint.approvalId ? { approvalId: checkpoint.approvalId } : {}),

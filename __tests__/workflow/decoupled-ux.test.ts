@@ -152,11 +152,11 @@ describe("adapter-first workflow engine UX", () => {
     expect(findings[0]?.message).toMatch(/internal board/i);
   });
 
-  it("skips Workboard handoff checks and renders internal board metadata on PanelSnapshot", async () => {
+  it("reports unsupported OpenShell file handoffs and renders internal board metadata on PanelSnapshot", async () => {
     const { dir, manifest } = await makeSquad({ engine: "direct" });
     const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
     const wf = { ...manifest.workflows![0]!, steps: [{ id: "a", title: "A", runner: "lead", outputs: ["bad:name"] }] };
-    expect(openShellHandoffIssues(manifest, wf, osCfg)).toEqual([]);
+    expect(openShellHandoffIssues(manifest, wf, osCfg)).toMatchObject([{ stepIndex: 0, message: expect.stringContaining("artifact handoffs") }]);
 
     const snap = await buildPanelSnapshot({
       manifest, squads: [], squadsDir: dir, presets: [], archetypes: async () => [], hostConfig: osCfg,
@@ -165,7 +165,7 @@ describe("adapter-first workflow engine UX", () => {
     if (!snap.configured) return;
     expect(snap.workboard.adapter).toBe("internal");
     expect(snap.workflowExecution?.wf1).toMatchObject({ effectiveEngine: "direct", bypassesWorkboard: true });
-    expect(snap.workflowPipelines?.wf1?.lobster).toContain("squad_step_run");
+    expect(snap.workflowPipelines?.wf1?.lobster).toContain("clawsquads.step");
   });
 
   it("mirrors direct workflow runs and approval holds into an injected board port", async () => {

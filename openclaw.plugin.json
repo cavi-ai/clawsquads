@@ -199,8 +199,7 @@
     "squad_swarm_sync",
     "squad_plan_context",
     "squad_propose",
-    "squad_apply",
-    "squad_step_run"
+    "squad_apply"
   ],
   "contracts": {
     "tools": [
@@ -219,8 +218,7 @@
       "squad_swarm_sync",
       "squad_plan_context",
       "squad_propose",
-      "squad_apply",
-      "squad_step_run"
+      "squad_apply"
     ],
     "conversationAccess": ["read"]
   },

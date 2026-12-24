@@ -14,6 +14,7 @@ import type { SquadCardSpec } from "../workboard/card-spec.js";
 import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
 import { startSquadCardViaGateway, type CreateSquadCardResult } from "../workboard/workboard-runner.js";
+import { directArtifactTransferIssue } from "./artifacts.js";
 import {
   approvalBinding,
   approvalKey,
@@ -88,6 +89,8 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
     now: deps.now,
   });
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
+  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig) : undefined;
+  if (transfer) return fail(transfer.message);
   const createCard = usePort
     ? async (spec: SquadCardSpec): Promise<CreateSquadCardResult> => {
         const created = await port.createCard(spec);

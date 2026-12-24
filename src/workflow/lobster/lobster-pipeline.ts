@@ -14,6 +14,7 @@ const SAFE_SESSION_KEY_RE = /^[A-Za-z0-9:._-]+$/;
 const STEP_REF_RE = /\$([A-Za-z0-9_-]+)\.json\.details\.(?:card\.cardId|step\.text)/g;
 
 export type RenderPipelineOptions = { direct?: boolean };
+export const DIRECT_LOBSTER_STEP_COMMAND = "clawsquads.step";
 
 /** Wraps `value` in POSIX single quotes so shell metacharacters and apostrophes pass through verbatim. */
 export function shellSingleQuote(value: string): string {
@@ -47,26 +48,10 @@ function squadAssignArgsJson(
   }).replace(/\$/g, "\\u0024").replace('"parents":null', `"parents":${JSON.stringify(parents)}`);
 }
 
-function stepRunArgsJson(
-  workflow: SquadWorkflow,
-  step: SquadWorkflowStep,
-  priorNeeds: string[],
-): string {
+function stepRunArgsJson(priorNeeds: string[]): string {
   const priorOutputs: Record<string, null> = {};
   for (const dep of priorNeeds) priorOutputs[dep] = null;
-  let encoded = JSON.stringify({
-    member: step.runner,
-    task: step.title,
-    workflow: workflow.id,
-    step: step.id,
-    ...(step.notes ? { notes: step.notes } : {}),
-    ...(step.inputs?.length ? { inputs: step.inputs } : {}),
-    ...(step.outputs?.length ? { outputs: step.outputs } : {}),
-    ...(step.check ? { check: step.check } : {}),
-    ...(step.ephemeral ? { ephemeral: step.ephemeral } : {}),
-    ...(step.ephemeralMode ? { ephemeralMode: step.ephemeralMode } : {}),
-    ...(priorNeeds.length ? { priorOutputs } : {}),
-  }).replace(/\$/g, "\\u0024");
+  let encoded = JSON.stringify(priorOutputs);
   for (const dep of priorNeeds) {
     encoded = encoded.replace(
       `${JSON.stringify(dep)}:null`,
@@ -94,7 +79,7 @@ export function renderSquadPipeline(manifest: SquadManifest, workflow: SquadWork
     "# Do not edit by hand: edit the workflow in the tab and re-run `up` (or `apply --write`).",
     "#",
     direct
-      ? "# Direct mode: runs independent steps in parallel via `squad_step_run` without Workboard cards."
+      ? "# Direct mode: runs through the ClawSquads Lobster runtime without Workboard cards."
       : "# Each wave runs independent unapproved steps in parallel via Lobster `pipeline:` stages.",
     direct
       ? "# Parent outputs propagate via $<step>.json.details.step.text; gated steps emit native approval checkpoints."
@@ -112,8 +97,7 @@ export function renderSquadPipeline(manifest: SquadManifest, workflow: SquadWork
   const stepCommand = (step: SquadWorkflowStep): string => {
     const validNeeds = (step.needs ?? []).filter((need) => !manual.has(need));
     if (direct) {
-      const argsJson = stepRunArgsJson(workflow, step, validNeeds);
-      return `openclaw.invoke --tool squad_step_run --action run --session-key ${sessionKey} --args-json ${lobsterSingleQuote(argsJson)}`;
+      return `${DIRECT_LOBSTER_STEP_COMMAND} --step ${step.id} --prior ${lobsterSingleQuote(stepRunArgsJson(validNeeds))}`;
     }
     const argsJson = squadAssignArgsJson(manifest, workflow, step, validNeeds.map(cardRef));
     return `openclaw.invoke --tool squad_assign --action assign --session-key ${sessionKey} --args-json ${lobsterSingleQuote(argsJson)}`;

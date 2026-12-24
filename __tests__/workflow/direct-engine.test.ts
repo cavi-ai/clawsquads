@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,17 +11,12 @@ import {
   runDirectWorkflow,
 } from "../../src/workflow/direct/direct-runner.js";
 import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
-import { runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
+import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 
 const dirs: string[] = [];
-const servers: http.Server[] = [];
 
 afterEach(async () => {
-  while (servers.length) {
-    const server = servers.pop()!;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
   while (dirs.length) {
     const dir = dirs.pop()!;
     await fs.rm(dir, { recursive: true, force: true });
@@ -111,6 +105,11 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     });
     const saved = await loadDirectWorkflowRun("os-squad", "release-r1", stateDir);
     expect(saved?.status).toBe("needs_approval");
+    const changed = { ...workflow, steps: workflow.steps.map((step) =>
+      step.id === "publish" ? { ...step, title: "Publish a different release" } : step) };
+    expect(await resumeDirectWorkflow({ manifest: squad(), workflow: changed, run, stateDir,
+      runId: "release-r1", stepId: "publish", approved: true }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("workflow changed")] });
 
     const resumed = await resumeDirectWorkflow({
       manifest: squad(),
@@ -161,7 +160,7 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
 });
 
 describe("Lobster direct mode (OpenShell decoupled from Workboard)", () => {
-  it("renders squad_step_run pipelines with zero squad_assign or squad_card_status calls", () => {
+  it("renders in-process step commands for direct Lobster pipelines", () => {
     const workflow: SquadWorkflow = {
       id: "direct-lob",
       steps: [
@@ -170,51 +169,40 @@ describe("Lobster direct mode (OpenShell decoupled from Workboard)", () => {
       ],
     };
     const yaml = renderSquadPipeline(squad(), workflow, { direct: true });
-    expect(yaml).toContain("openclaw.invoke --tool squad_step_run --action run");
+    expect(yaml).toContain("clawsquads.step --step plan");
+    expect(yaml).not.toContain("openclaw.invoke");
     expect(yaml).not.toContain("squad_assign");
     expect(yaml).not.toContain("squad_card_status");
     expect(yaml).toContain("$plan.json.details.step.text");
     expect(validateSquadPipeline(squad(), workflow, { direct: true }).ok).toBe(true);
   });
 
-  it("auto-selects direct mode in real @clawdbot/lobster/core runtime on OpenShell squads", async () => {
+  it("runs declared steps only after Lobster approval and carries parent output", async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-lob-direct-"));
     dirs.push(stateDir);
-    const toolsCalled: Array<{ tool: string; args: Record<string, unknown> }> = [];
-    const server = http.createServer(async (req, res) => {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk as Buffer);
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { tool: string; args: Record<string, unknown> };
-      toolsCalled.push({ tool: body.tool, args: body.args });
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({
-        ok: true,
-        result: {
-          content: [{ type: "text", text: `ran:${String(body.args.step)}` }],
-          details: { step: { stepId: body.args.step, member: body.args.member, status: "done", text: `out:${String(body.args.step)}` } },
-        },
-      }));
-    });
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const port = (server.address() as { port: number }).port;
+    const calls: string[][] = [];
+    const run = async (argv: string[]) => {
+      calls.push(argv);
+      return agentOk(calls.length === 1 ? "parent output" : "child output");
+    };
     const workflow: SquadWorkflow = {
       id: "os-lob",
       steps: [
         { id: "plan", title: "Plan", runner: "lead" },
-        { id: "build", title: "Build", runner: "builder", needs: ["plan"] },
+        { id: "build", title: "Build", runner: "builder", needs: ["plan"], approval: { prompt: "Build?" } },
       ],
     };
-    const res = await runSquadLobsterWorkflow({
-      manifest: squad(),
-      workflow,
-      stateDir,
-      gatewayUrl: `http://127.0.0.1:${port}`,
-      gatewayToken: "test-token",
+    const options = {
+      manifest: squad({ workflows: [workflow] }), stateDir, approvals: { run },
       hostConfig: { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } },
-    });
-    expect(res, JSON.stringify(res)).toMatchObject({ ok: true, status: "ok" });
-    expect(toolsCalled.map((entry) => entry.tool)).toEqual(["squad_step_run", "squad_step_run"]);
-    expect(toolsCalled[1]?.args.priorOutputs).toEqual({ plan: "out:plan" });
+    };
+    const paused = await runSquadLobsterWorkflow({ ...options, workflow });
+    expect(paused, JSON.stringify(paused)).toMatchObject({ ok: true, status: "needs_approval" });
+    expect(calls).toHaveLength(1);
+    if (!paused.ok) return;
+    const resumed = await resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval?.resumeToken });
+    expect(resumed, JSON.stringify(resumed)).toMatchObject({ ok: true, status: "ok" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![calls[1]!.indexOf("--message") + 1]).toContain("plan: parent output");
   });
 });

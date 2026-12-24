@@ -29,6 +29,7 @@ import { verifyModelRoutes } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
+import { directArtifactTransferIssue } from "../workflow/artifacts.js";
 import {
   workflowCardLabels,
   approvedSteps,
@@ -134,6 +135,8 @@ export function registerSquadWorkboardTools(
     if (!workflow) {
       throw new SquadToolError(`No workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}.`);
     }
+    const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, deps.readHostConfig()) : undefined;
+    if (transfer) throw new SquadToolError(transfer.message);
     const step = workflow.steps.find((entry) => entry.id === stepId);
     if (!step) {
       throw new SquadToolError(`No step ${JSON.stringify(stepId)} in workflow ${workflow.id}.`);

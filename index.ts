@@ -42,7 +42,6 @@ import { createBindAllowlistProbe } from "./src/host/host-config-schema.js";
 import { registerOpenShellAsk } from "./src/host/openshell/openshell-ask.js";
 import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshell-enforce.js";
 import { registerSquadWorkboardTools } from "./src/workboard/tools.js";
-import { registerSquadStepRunTool } from "./src/workflow/direct/step-run-tool.js";
 import { registerWorkflowAssignGate } from "./src/workflow/assign-gate.js";
 import { openLedger, resolveLedgerPath } from "./src/ledger/store.js";
 import { registerLedgerHooks } from "./src/ledger/hooks.js";
@@ -351,8 +350,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       ledger,
       callGateway,
     });
-    // Direct-mode Lobster seam: executes a step directly via openclaw agent without Workboard cards.
-    registerSquadStepRunTool(api, { router, readHostConfig, run, callGateway });
     // A workflow step that needs approval is not assigned until the approval is recorded.
     registerWorkflowAssignGate(api, {
       hasPendingApproval: notifications.hasPendingApproval,

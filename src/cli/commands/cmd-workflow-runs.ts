@@ -10,9 +10,9 @@ import { failureText } from "../../values.js";
 import type { WorkflowCommandScope } from "../helpers.js";
 
 /** Manual and scheduled starts share the Gateway's write lock, approval prompts and board refresh. */
-export function workflowStartRequest(squadId: string, workflowId: string): Parameters<typeof callGatewayFromCli> {
+export function workflowStartRequest(squadId: string, workflowId: string, engine?: string): Parameters<typeof callGatewayFromCli> {
   return [
-    "clawsquads.workflow.start", { json: true, timeout: "120000" }, { squadId, workflowId },
+    "clawsquads.workflow.start", { json: true, timeout: "120000" }, { squadId, workflowId, ...(engine ? { engine } : {}) },
     { progress: false, scopes: ["operator.write"] },
   ];
 }
@@ -41,10 +41,10 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
       const squadId = (opts.squad as string).trim();
       const workflowId = (opts.workflow as string).trim();
       const requestedEngine = opts.engine?.trim().toLowerCase();
-      if (requestedEngine === "workboard" && !opts.dryRun) {
+      const runWorkboard = async () => {
         try {
           // A timeout can follow a committed start. Never retry it through a second writer.
-          const result = await callGatewayFromCli(...workflowStartRequest(squadId, workflowId));
+          const result = await callGatewayFromCli(...workflowStartRequest(squadId, workflowId, "workboard"));
           if (result?.ok !== true) return workflowFail(opts, ["The Gateway did not confirm the workflow start. Check the board."]);
           if (opts.json) return writeJson(result);
           const issue = Array.isArray(result.startFailures) ? confinementDiagnostic(result.startFailures) : undefined;
@@ -57,20 +57,19 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
         } catch (error) {
           workflowFail(opts, [formatErrorMessage(error)]);
         }
-        return;
-      }
+      };
+      if (requestedEngine === "workboard" && !opts.dryRun) return runWorkboard();
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
       const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
-      if (!workflow) {
-        return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
-      }
+      if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
       const resolved = resolveWorkflowEngine(manifest, workflow, api.config, {
         registry: defaultWorkflowEngineRegistry,
         explicitEngine: requestedEngine,
       });
       if (!resolved.ok) return workflowFail(opts, resolved.errors);
       const { effectiveEngine: engine, adapter } = resolved;
+      if (engine === "workboard" && !opts.dryRun) return runWorkboard();
       if (opts.dryRun) {
         if (engine === "lobster" || engine === "direct") {
           const direct = engine === "direct" || shouldBypassWorkboardForWorkflow(manifest, workflow, api.config).bypass;
