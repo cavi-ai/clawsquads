@@ -236,7 +236,9 @@ function libraryAfterRender() {
     state.libraryRaf = null;
   }
   if (state.view !== "#library") return;
-  if (!state.libraryLoading && (!state.library || Date.now() - (state.libraryAt || 0) > 60000)) {
+  // A failed read also renders. Let a later refresh retry instead of immediately fetching again.
+  var refreshMs = state.libraryError ? 5000 : 60000;
+  if (!state.libraryLoading && (!state.libraryAt || Date.now() - state.libraryAt > refreshMs)) {
     loadLibrary();
   }
   if (mapOn) libraryKick();
@@ -267,12 +269,12 @@ async function loadLibrary() {
     var library = await r.json();
     if (state.libraryRead !== request) return;
     state.library = library;
-    state.libraryAt = Date.now();
     state.libraryError = null;
   } catch (e) {
     if (state.libraryRead !== request) return;
     state.libraryError = String((e && e.message) || e);
   }
+  state.libraryAt = Date.now();
   state.libraryLoading = false;
   render();
   if (state.libraryStale) loadLibrary();

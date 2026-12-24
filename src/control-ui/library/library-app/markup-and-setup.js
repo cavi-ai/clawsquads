@@ -96,7 +96,10 @@ function libSetupChangeText(change) {
   var path = String(change.path || "");
   var after = change.after;
   if (/knowledge\.enabled$/.test(path)) return "Turn Knowledge on.";
-  if (/slots\.memory$/.test(path)) return "Use Knowledge for the squad's memory.";
+  if (/slots\.memory$/.test(path)) {
+    if (change.before && change.before !== "none") return "Replace " + change.before + " with Knowledge.";
+    return "Use Knowledge for all agents on this host.";
+  }
   var storeAt = path.indexOf("stores.");
   if (storeAt !== -1) {
     var n = after && after.agents ? after.agents.length : 0;
@@ -108,7 +111,7 @@ function libSetupRefusalText(refusal) {
   var text = typeof refusal === "string" ? refusal : String((refusal && refusal.message) || refusal);
   var held = /memory slot is ([^;]+);/.exec(text);
   if (!held) return text;
-  return held[1].trim().toLowerCase() === "none" ? "Nothing handles the squad's memory yet." : "The squad's memory is handled by " + held[1] + " today.";
+  return held[1].trim().toLowerCase() === "none" ? "This host has no memory provider." : "This host currently uses " + held[1] + " for memory.";
 }
 function libSetupNeedsMemory(plan) {
   for (var i = 0; plan && i < plan.refusals.length; i++) {
@@ -134,7 +137,7 @@ function libSetupPlanMarkup(u) {
     html += "</ul>";
   }
   if (needsMemory || u.switchMemory) {
-    html += '<label class="chk"><input type="checkbox" data-libsetup-switch="1"' + (u.switchMemory ? " checked" : "") + "> Switch the squad's memory to Knowledge</label>";
+    html += '<label class="chk"><input type="checkbox" data-libsetup-switch="1"' + (u.switchMemory ? " checked" : "") + (u.busy ? " disabled" : "") + "> Switch memory to Knowledge for all agents on this host</label>";
   }
   var blocked = u.busy || (u.plan.refusals.length > 0);
   html +=
@@ -152,10 +155,10 @@ function libSetupPanelMarkup() {
     '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '">Use a wiki folder</button></div>';
   if (u.choice === "knowledge") {
     html +=
-      '<fieldset class="libq"><legend>How should the library be shared?</legend>' +
+      '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
       '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
       '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
-      libSetupPlanMarkup(u) + errorsMarkup();
+      libSetupPlanMarkup(u) + errorsMarkup("libsetup");
   } else if (u.choice === "wiki") {
     html += inferenceMarkupFor("library");
   }
@@ -308,23 +311,32 @@ async function sendClip(args, sentKey) {
   poll();
   libraryReloadNow();
 }
+// Keep the request open through the config write. Replying early closes the host's work scope.
+function postLibrarySetup(u, confirm) {
+  return post("/plugins/clawsquads/panel/action", {
+    nonce: SNAPSHOT.nonce, action: "library-setup",
+    args: { mode: u.mode, switchMemory: u.switchMemory, confirm: confirm }
+  }, "libsetup");
+}
 async function libSetupPlan() {
   var u = libSetupState();
-  if (!u.mode) return;
+  if (!u.mode || u.busy || u.planning) return;
   u.planning = true;
   u.plan = null;
   render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "library-setup", args: { mode: u.mode, switchMemory: u.switchMemory, confirm: false } });
+  var body = await postLibrarySetup(u, false);
+  if (state.libSetup !== u) return;
   u.planning = false;
   u.plan = body && body.ok && body.plan ? body.plan : null;
   render();
 }
 async function libSetupRun() {
   var u = libSetupState();
-  if (u.busy || !u.mode) return;
+  if (u.busy || !u.mode || !u.plan || u.plan.refusals.length) return;
   u.busy = true;
   render();
-  var out = await postJob("library-setup", { mode: u.mode, switchMemory: u.switchMemory, confirm: true }, "libsetup");
+  var out = await postLibrarySetup(u, true);
+  if (state.libSetup !== u) return;
   u.busy = false;
   if (out && out.ok) {
     u.done = true;

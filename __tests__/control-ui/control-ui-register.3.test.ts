@@ -488,7 +488,7 @@ describe("registerControlUiPanel: panel/action route", () => {
     const res = fakeRes();
     await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "assign", args: { member: "member-two", task: "x" } })), res.io);
     expect(res.res.statusCode).toBe(500);
-    expect(JSON.parse(res.res.body)).toEqual({ ok: false, errors: ["The action did not finish: a file or folder it needs is missing. The gateway log has the detail."] });
+    expect(JSON.parse(res.res.body)).toEqual({ ok: false, errors: ["The action did not finish: a file or folder it needs is missing. The gateway log has the detail."], nonce: expect.any(String) });
     expect(res.res.body).not.toContain("/Users");
     expect(logged).toContain(`clawsquads: The action did not finish: ${raw}`);
   });

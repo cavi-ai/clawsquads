@@ -286,6 +286,6 @@ async function answerSquadAction(ctx: PanelRouteContext, parsed: PanelActionBody
     return true;
   } catch (error) {
     // Handlers never throw a stack at the caller: a 500 carries one plain sentence, and the log the message.
-    return answerFailure(res, cors, ctx.warn, "The action did not finish", error);
+    return answerFailure(res, cors, ctx.warn, "The action did not finish", error, { nonce: nonces.mint(scope()) });
   }
 }

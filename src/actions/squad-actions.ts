@@ -88,9 +88,11 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
     const plan = planLibrary({ manifest, hostConfig: await readHostLibraryConfig(deps.run), mode, switchMemory });
     return { ok: true, plan: { changes: plan.changes, refusals: plan.refusals.map((r) => r.message) } };
   }
-  const busy = await (deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)))();
-  if (busy) return { ok: false, errors: [busy] };
-  const result = await runLibrarySetup({ manifest, mode, switchMemory, noPing: args.ping === false, run: deps.run, mutateConfig, hostConfig: deps.readHostConfig?.() });
+  const result = await runLibrarySetup({
+    manifest, mode, switchMemory, noPing: args.ping === false, run: deps.run, mutateConfig,
+    hostConfig: deps.readHostConfig?.(),
+    liveSwapRefusal: deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)),
+  });
   if (result.refusals.length) return { ok: false, errors: result.refusals.map((r) => r.message) };
   return {
     ok: true,

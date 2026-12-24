@@ -156,6 +156,7 @@ function enterSquad() {
   state.libraryDoc = null;
   state.libraryScope = "all";
   state.libraryTag = "";
+  state.libSetup = null;
   state.libClip = null;
   state.mcpDraft = null;
   state.mcpPlan = null;

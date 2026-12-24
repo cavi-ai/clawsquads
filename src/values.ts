@@ -57,6 +57,7 @@ const HANDLER_CAUSES: [RegExp, string][] = [
   [/\b(ENOENT|ENOTDIR)\b/, "a file or folder it needs is missing"],
   [/\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EHOSTUNREACH)\b/, "the host can't be reached right now"],
   [/\bETIMEDOUT\b|timed? ?out|timeout/i, "the host took too long to answer"],
+  [/\bABORT_ERR\b|\boperation was aborted\b/i, "the operation was cancelled"],
 ];
 
 /**

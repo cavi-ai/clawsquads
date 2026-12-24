@@ -8,10 +8,12 @@ import { runPanelAction, type PanelActionDeps } from "../../src/control-ui/panel
 import { classifyHostError, errorSummary } from "../../src/control-ui/data/error-summary.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { buildPanelSnapshot } from "../../src/control-ui/panel/panel-data.js";
-import { ASYNC_PANEL_ACTIONS } from "../../src/control-ui/register.js";
+import { PANEL_ACTION_PATH, PANEL_PATH } from "../../src/control-ui/register.js";
 import { LIBRARY_CARD_TITLE } from "../../src/library/library-run.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { hostFixture } from "../helpers/host-fixture.js";
+import { fakeRes, harness, req } from "../helpers/panel-route-harness.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -115,8 +117,34 @@ describe("library-setup action", () => {
     } as PanelActionDeps;
   }
 
-  it("runs as a job when the page sends async: true", () => {
-    expect(ASYNC_PANEL_ACTIONS.has("library-setup")).toBe(true);
+  it("keeps the write in the request, discounts that request once and lets an aborted setup retry", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "memory-core" } } }, { rootRequests: 1 });
+    const registry = createStaticRegistry([{ id: "garden", manifest: manifest(), path: path.join(dir, "squad.json") }], dir);
+    let attempts = 0;
+    const { routes } = harness(registry, {
+      run: host.run,
+      mutateConfig: async params => {
+        if (++attempts === 1) throw new DOMException("This operation was aborted", "AbortError");
+        await host.mutateConfig(params);
+      },
+    });
+    const page = fakeRes();
+    await routes.find(r => r.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), page.io);
+    const { nonce } = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const submit = async (nonce: string) => {
+      const response = fakeRes();
+      const body = { nonce, squad: "garden", action: "library-setup", async: true, args: { mode: "team", switchMemory: true, confirm: true } };
+      await routes.find(r => r.path === PANEL_ACTION_PATH)!.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify(body)), response.io);
+      return { status: response.res.statusCode, ...JSON.parse(response.res.body) };
+    };
+    const failed = await submit(nonce);
+    expect(failed).toMatchObject({ status: 500, ok: false, errors: [expect.stringContaining("cancelled")], nonce: expect.any(String) });
+    expect(failed.nonce).not.toBe(nonce);
+    expect(host.cards).toHaveLength(0);
+    expect(await submit(failed.nonce)).toMatchObject({ status: 200, ok: true, guide: "written", cards: { created: 2 } });
+    expect(host.calls.filter(args => args[2] === "status")).toHaveLength(2);
+    expect(host.config).toMatchObject({ plugins: { slots: { memory: "knowledge" } } });
+    expect(await fs.readFile(path.join(dir, "shared", "LIBRARY.md"), "utf8")).toContain("knowledge_lookup");
   });
 
   it("without confirm returns the plan and writes nothing", async () => {
