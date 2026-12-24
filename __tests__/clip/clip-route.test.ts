@@ -39,6 +39,7 @@ function setup(opts: { workboard?: boolean } = {}) {
   const calls: string[][] = [];
   const run: ClawCommandRunner = async (args) => {
     calls.push(args);
+    if (args[0] === "workboard" && args[1] === "list") return { code: 0, stdout: '{"cards":[]}', stderr: "" };
     if (args[0] === "gateway" && args[2] === "workboard.cards.create") {
       return opts.workboard === false
         ? { code: 1, stdout: "", stderr: "unknown method: workboard.cards.create" }
@@ -136,6 +137,17 @@ describe("clip route", () => {
     writeFileSync(second.json.path, saved.replace(/\nhash: "[^"]*"\n/, `\nhash: "${legacyHash}"\n`));
     rmSync(path.join(path.dirname(second.json.path), ".index.json"));
     expect((await s.call("POST", CLIP_PATH, body)).json).toMatchObject({ existing: true, path: second.json.path });
+  });
+
+  it("queues a clip saved without ingest when the same page is submitted with ingest enabled", async () => {
+    const s = setup();
+    const saved = await s.call("POST", CLIP_PATH, { ...base, ingest: false });
+    const content = readFileSync(saved.json.path, "utf8");
+    const queued = await s.call("POST", CLIP_PATH, base);
+    expect(queued.json).toMatchObject({ ok: true, existing: true, path: saved.json.path, card: { id: "card-77" } });
+    expect((await s.call("POST", CLIP_PATH, base)).json.card).toBeUndefined();
+    expect(readFileSync(saved.json.path, "utf8")).toBe(content);
+    expect(s.calls.filter((args) => args[2] === "workboard.cards.create")).toHaveLength(1);
   });
 
   it("refuses each limit naming the field", async () => {

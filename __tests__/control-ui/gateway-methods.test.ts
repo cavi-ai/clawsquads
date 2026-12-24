@@ -9,6 +9,7 @@ import {
 import { currentBuildInfo } from "../../src/build-info.js";
 import { resolveSkin } from "../../src/manifest/skins.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
+import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { SquadRegistry } from "../../src/squad/squad-registry.js";
@@ -364,5 +365,28 @@ describe("gateway-methods", () => {
     expect(h.expireLive).toHaveBeenCalledTimes(2);
     boardUnavailable = true;
     expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [], approvalError: expect.stringMatching(/workboard/i) } });
+  });
+
+  it("archives the exact held Workboard card on cancellation and keeps its dependents blocked", async () => {
+    const manifest = sampleManifest({ id: "cancel-studio", board: { adapter: "internal" } });
+    manifest.workflows![0]!.steps.push({ id: "release", title: "Release", runner: "writer", needs: ["cut"] });
+    const run = vi.fn(async (_args: string[]) => ({ code: 0, stderr: "", stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "script ready" }] } }) }));
+    const board = createInternalBoardPort({ run });
+    const h = harness(manifest, { run, getLive: (squad) => buildLiveData(squad, {}, { run, workboard: board }) });
+    const start = { squadId: manifest.id, workflowId: "launch-reel", engine: "workboard" };
+    expect(await h.call("clawsquads.workflow.start", start)).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(manifest.id);
+    const status = () => h.call("clawsquads.squad.status", { squadId: manifest.id });
+    const ready = (await status()).payload as { squad: { pendingApprovals: Array<{ cardId: string; updatedAt: number }> } };
+    const [gate] = ready.squad.pendingApprovals;
+    expect(gate).toMatchObject({ stepId: "cut", run: 1 });
+    const decision = { ...start, ...gate, cancel: true };
+    expect(await h.call("clawsquads.workflow.approve", { ...decision, updatedAt: gate!.updatedAt + 1 })).toMatchObject({ ok: false });
+    expect(await h.call("clawsquads.workflow.approve", decision)).toMatchObject({ ok: true, payload: { status: "cancelled" } });
+    expect(await board.showCard(gate!.cardId)).toMatchObject({ ok: true, value: { metadata: { archivedAt: expect.any(Number) } } });
+    expect(await status()).toMatchObject({ payload: { squad: { pendingApprovals: [] } } });
+    expect(await h.call("clawsquads.workflow.approve", { ...decision, cancel: false })).toMatchObject({ ok: false });
+    expect(await h.call("clawsquads.workflow.start", start)).toMatchObject({ ok: true, payload: { run: 1, started: [] } });
+    expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
   });
 });

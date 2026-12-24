@@ -17,7 +17,8 @@ import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/eph
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
-import { readDirectApprovals, type SavedDirectApproval } from "../../workflow/direct/direct-runner.js";
+import { blockInterruptedDirectMirrors } from "../../workflow/direct/direct-runner.js";
+import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
 import { createSwrCache } from "./stores/swr-cache.js";
 import { memberMatrix } from "./views/member-matrix.js";
@@ -52,7 +53,7 @@ export type LedgerLiveData = SampleCardsResult & {
 };
 /** What a running card's member has done so far in this run. */
 export type CardActivity = { calls: number; tokens: number; tools: number; lastAt: number; tool?: string; toolAt?: number; thinkingSince?: number };
-export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
+export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; interruptedDirectRuns?: DirectRunIdentity[]; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
 export type LiveDataDeps = {
   modelLocality?: ModelLocality;
   run: ClawCommandRunner;
@@ -181,13 +182,15 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   });
 
   const records = new Map<string, Record<string, unknown>>();
-  const directApprovals = source("workboard", deps, () => readDirectApprovals(manifest));
+  const directRuns = source("workboard", deps, () => readDirectRunCheckpoints(manifest, undefined, (deps.now ?? Date.now)()));
   const cards = source("workboard", deps, async () => {
     type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
     const port = boardPortFor(manifest, { run: deps.run, hostConfig: deps.hostConfig?.(), workboard: deps.workboard });
     const listed = await port.listCards(manifest.id, { share: true });
     if (!listed.ok) throw new Error(failureText(listed));
-    const parsed = { cards: listed.value as Card[] };
+    const direct = await directRuns;
+    const boardCards = direct.ok ? await blockInterruptedDirectMirrors(port, manifest.id, listed.value, direct.data.interrupted) : listed.value;
+    const parsed = { cards: boardCards as Card[] };
     const byMember: CardsByMember["byMember"] = {};
     for (const id of members) byMember[id] = { counts: {}, stranded: 0 };
     const finishedCandidates: Array<{ updatedAt: number; card: FinishedCard }> = [];
@@ -262,9 +265,8 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const workflowRuns: Record<string, number> = {};
     const latestWorkflows = latestWorkflowCards(manifest.id, parsed.cards ?? []);
     const latestWorkboard = latestWorkflowCards(manifest.id, parsed.cards ?? [], "workboard");
-    const direct = await directApprovals;
     const pendingApprovals = pendingWorkflowApprovals(manifest, latestWorkboard).filter((gate) =>
-      !direct.ok || !direct.data.some((entry) => entry.workflowId === gate.workflowId && entry.run === gate.run && entry.stepId === gate.stepId));
+      !direct.ok || !direct.data.approvals.some((entry) => entry.workflowId === gate.workflowId && entry.run === gate.run && entry.stepId === gate.stepId));
     for (const gate of pendingApprovals) {
       const workboard = latestWorkboard.get(gate.workflowId);
       if (workboard) latestWorkflows.set(gate.workflowId, workboard);
@@ -279,7 +281,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       }
     }
     const workflowApprovals: NonNullable<CardsByMember["workflowApprovals"]> = {};
-    deps.onBoardRead?.(manifest, listed.value, pendingApprovals);
+    deps.onBoardRead?.(manifest, boardCards, pendingApprovals);
     const pendingKeys = new Map(pendingApprovals.map((target) => [target.cardId, approvalKey(target)]));
     const revisions = new Map<string, string>();
     for (const row of deps.readWorkflowApprovals?.(manifest.id) ?? []) {
@@ -349,7 +351,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
         })()
       : undefined;
 
-  const [g, c, u, k, r, d] = await Promise.all([gateway, cards, usage, knowledge, runs, directApprovals]);
+  const [g, c, u, k, r, d] = await Promise.all([gateway, cards, usage, knowledge, runs, directRuns]);
 
   const readGuard = deps.readGuard;
   const guard =
@@ -417,7 +419,12 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
 
   const reviews = deps.readReviews?.(manifest.id) ?? [];
   const live = { at: (deps.now ?? Date.now)(), gateway: g, cards: c, usage: u, knowledge: k, ...(squadBudget ? { squadBudget } : {}), ...(ledger ? { ledger } : {}), ...(reviews.length ? { reviews } : {}), ...(r ? { runs: r } : {}), ...(guard ? { guard } : {}) };
-  const activity = { ...live, ...(d.ok && d.data.length ? { directApprovals: d.data } : {}), ...(ledger?.ok && promotions.length ? { promotions } : {}) };
+  const activity = {
+    ...live,
+    ...(d.ok && d.data.approvals.length ? { directApprovals: d.data.approvals } : {}),
+    ...(d.ok && d.data.interrupted.length ? { interruptedDirectRuns: d.data.interrupted } : {}),
+    ...(ledger?.ok && promotions.length ? { promotions } : {}),
+  };
   const snapshot = { ...activity, matrix: memberMatrix(manifest, runtimeConfig, activity, grades) };
   boardRecords.set(snapshot, records);
   return snapshot;

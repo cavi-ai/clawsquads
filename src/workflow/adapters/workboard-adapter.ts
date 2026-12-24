@@ -95,16 +95,13 @@ export const workboardEngineAdapter: WorkflowEngineAdapter = {
     if (!ctx.stepId) {
       return { ok: false, engine: "workboard", errors: ["workboard engine resume requires stepId"] };
     }
-    if (!ctx.approved) {
-      return { ok: true, engine: "workboard", status: "cancelled", stepId: ctx.stepId };
-    }
     const res = await runWorkflowApprove(ctx.panelDeps, ctx.manifest, {
       ...(ctx.args ?? {}),
       workflowId: ctx.workflow.id,
       stepId: ctx.stepId,
-    });
+    }, ctx.approved);
     if (!res.ok) return { ok: false, engine: "workboard", errors: res.errors };
     const pending = Array.isArray(res.pendingApprovals) && res.pendingApprovals.length > 0;
-    return { ...res, engine: "workboard", status: pending ? "needs_approval" : "ok" };
+    return { ...res, engine: "workboard", status: ctx.approved ? (pending ? "needs_approval" : "ok") : "cancelled" };
   },
 };

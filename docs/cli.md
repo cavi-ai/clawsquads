@@ -301,13 +301,14 @@ openclaw clawsquads workflow run --squad research-desk --workflow weekly-digest 
 
 ### `workflow resume`
 
-Resumes or cancels a paused Lobster checkpoint. Exits `1` on failure.
+Resumes or cancels a paused workflow checkpoint. An interrupted Direct run can be cancelled by run ID. Review its agent sessions before starting a new run. Exits `1` on failure.
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--squad <id>` | required | Squad that owns the checkpoint. |
 | `--token <token>` | — | Lobster resume token. |
 | `--approval-id <id>` | — | Short Lobster approval id. |
+| `--run-id <id>` | — | Direct run ID. |
 | `--approve` | off (approve is the default action) | Approve the checkpoint. |
 | `--reject` | off | Reject the checkpoint. |
 | `--cancel` | off | Cancel the checkpoint. |
