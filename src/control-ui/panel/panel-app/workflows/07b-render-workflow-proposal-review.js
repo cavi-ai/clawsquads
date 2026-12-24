@@ -79,7 +79,8 @@ function renderWorkflowDesign() {
   if (state.workflowProposal) return header + renderWorkflowProposalReview();
   var busy = state.workflowAskBusy;
   var askLabel = busy ? "Asking " + esc(coordinatorId) + "…" : "Ask " + esc(coordinatorId);
-  var askHint = progressMarkup("workflow-ask", "Asking " + coordinatorId, busy) + (busy ? sessionKeyLine(coordinatorSessionKey(coordinatorId, "design")) : "");
+  var askHint = progressMarkup("workflow-ask", "Asking " + coordinatorId, busy) +
+    sessionKeyLine(busy ? coordinatorSessionKey(coordinatorId, "design") : state.workflowSessionKey);
   return (
     header +
     '<p class="dim" style="margin:0 0 10px">' + esc(coordinatorId) + " reads this goal and proposes a graph of steps with dependencies. Nothing is saved until you review and approve it below.</p>" +
@@ -255,14 +256,15 @@ async function askWorkflowPropose() {
   if (state.workflowAskRequest !== askArgs) return;
   state.workflowAskRequest = null;
   state.workflowAskBusy = false;
-  if (state.workflowProposal || !body || !body.ok || !body.proposal) { render(); return; }
+  if (state.workflowProposal) { render(); return; }
+  state.workflowSessionKey = body?.sessionKey || "";
+  if (!body || !body.ok || !body.proposal) { render(); return; }
   // The operator's Project pick is the only source of a workflow's project: whatever the
   // coordinator's reply carried is dropped, the pick (or its absence) is written on.
   delete body.proposal.project;
   if (project) body.proposal.project = project;
   body.proposal.id = newWorkflowId(body.proposal.id);
   state.workflowProposal = body.proposal;
-  state.workflowSessionKey = body.sessionKey || "";
   render();
 }
 async function refineWorkflowWithAgent(stepId) {
@@ -293,6 +295,7 @@ async function refineWorkflowWithAgent(stepId) {
   var body = await postJob("workflow-refine", args, "workflow-ask", "drawer");
   if (state.workflowRefineBusy !== request) return;
   state.workflowRefineBusy = false;
+  if (state.workflowProposal === proposal && body?.sessionKey) state.workflowSessionKey = body.sessionKey;
   if (!body || !body.ok || !body.proposal) { render(); return; }
   if (state.add !== "workflow" || state.workflowProposal !== proposal || JSON.stringify(workflowProposalFromForm()) !== JSON.stringify(current)) {
     toast("The workflow draft changed while refinement was running. Ask again to revise the current draft.", "err");
@@ -300,7 +303,6 @@ async function refineWorkflowWithAgent(stepId) {
     return;
   }
   state.workflowProposal = body.proposal;
-  state.workflowSessionKey = body.sessionKey || state.workflowSessionKey || "";
   state.workflowRefineDrafts[key] = "";
   if (args.stepId) state.workflowFocusStep = args.stepId;
   render(true);

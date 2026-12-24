@@ -193,11 +193,12 @@ describe("askWorkflowPropose", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("a propose failure leaves state.workflowProposal null and posts nothing further — the manifest route is never touched", async () => {
-    const post = vi.fn(() => Promise.resolve({ ok: false, errors: ["coordinator unreachable"] }));
+  it("keeps the reported session available after interruption without posting another request", async () => {
+    const post = vi.fn(() => Promise.resolve({ ok: false, errors: ["Check the session before retrying."], sessionKey: "agent:atlas:design-turn" }));
     const state = baseWorkflowState();
-    const { askWorkflowPropose } = loadWorkflowHelpers(workflowSnapshot(), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Ship it" }));
+    const { askWorkflowPropose, renderWorkflowDesign } = loadWorkflowHelpers(workflowSnapshot(), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Ship it" }));
     await askWorkflowPropose();
+    expect(renderWorkflowDesign()).toContain('<code data-session-key="1">agent:atlas:design-turn</code>');
     expect(state.workflowAskBusy).toBe(false);
     expect(state.workflowProposal).toBeNull();
     expect(post).toHaveBeenCalledTimes(1);

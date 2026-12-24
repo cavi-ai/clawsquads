@@ -68,6 +68,7 @@ async function resumeJob() {
   }
   // A completed design job can predate the page load. Its draft is useful,
   // but its cached snapshot and nonce must not replace this page's versions.
+  if (design && job.state === "failed") state.workflowSessionKey = job.result?.sessionKey || "";
   var outcome = jobOutcome(job, workshop ? "workshop" : action === "workflow-start" || action === "workflow-approve" ? "work" : "drawer", design);
   jobNotice(action, outcome);
   if (workshop) {

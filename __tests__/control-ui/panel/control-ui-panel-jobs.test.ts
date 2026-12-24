@@ -290,7 +290,7 @@ describe("postJob and resume", () => {
 
   it("restores the goal and selected project when a resumed workflow request fails", async () => {
     const args = { goal: "Ship <demo>", project: "docs" };
-    const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"] }] });
+    const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"], result: { sessionKey: "agent:atlas:design-turn" } }] });
     api.state.jobRef = "job-f.workflow-propose";
     await api.resumeJob();
     const snapshot = workflowSnapshot();
@@ -300,18 +300,20 @@ describe("postJob and resume", () => {
     expect(markup).toContain("Ship &lt;demo&gt;</textarea>");
     expect(markup).toContain('<option value="docs" selected>');
     expect(markup).toContain("interrupted");
+    expect(markup).toContain("agent:atlas:design-turn");
   });
 
   it("recovers the edited pending draft and instruction when reattaching to a failed refinement", async () => {
     const workflow = { id: "plan", steps: [{ id: "build", title: "Edited title", runner: "lead" }] };
     const api = load({ fetchJobs: [{
-      state: "failed", errors: ["agent interrupted"],
+      state: "failed", errors: ["agent interrupted"], result: { sessionKey: "agent:lead:revision" },
       args: { workflow, instruction: "Add a review", stepId: "build", pendingId: "plan", proposalId: "original" },
     }] });
     api.state.jobRef = "job-f.workflow-refine";
     await api.resumeJob();
     expect(api.state).toMatchObject({
       workflowProposal: workflow, workflowPendingId: "plan", workflowPendingRevision: "original",
+      workflowSessionKey: "agent:lead:revision",
       workflowFocusStep: "build", workflowRefineDrafts: { build: "Add a review" },
       errors: ["agent interrupted"], errorsAt: "drawer", workflowAskBusy: false,
     });
@@ -328,7 +330,7 @@ describe("postJob and resume", () => {
     const refine = async (state: Record<string, unknown>, first: boolean) => {
       const editor = loadWorkflowHelpers(snapshot, state, vi.fn(), vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
       if (first && mode === "pending") editor.reviewPendingWorkflow(workflow.id);
-      const postJob = vi.fn().mockResolvedValue({ ok: false });
+      const postJob = vi.fn().mockResolvedValue({ ok: false, sessionKey: "agent:lead:retry" });
       const doc = { querySelector: () => ({ value: "Add a check" }) };
       const run = new Function("state", "SNAPSHOT", "document", "workflowProposalFromForm", "postJob", "clearErrors", "render", "go",
         extractFunction(PANEL_APP_SOURCE, "openWorkflowEditor") + "\nasync " + extractFunction(PANEL_APP_SOURCE, "refineWorkflowWithAgent") +
@@ -336,6 +338,7 @@ describe("postJob and resume", () => {
       )(state, snapshot, doc, editor.workflowProposalFromForm, postJob, vi.fn(), vi.fn(), vi.fn());
       await run(first && mode === "saved");
       expect(postJob.mock.calls[0][1]).toEqual(args);
+      expect(state.workflowSessionKey).toBe("agent:lead:retry");
     };
     await refine({ add: "workflow" }, true);
     const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"] }] });
