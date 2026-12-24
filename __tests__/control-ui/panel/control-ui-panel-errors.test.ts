@@ -138,12 +138,21 @@ describe("a manifest save names the manifest it was made from", () => {
     [200, null], [200, "bad"], [200, []], [200, {}],
     [200, { ok: "false" }], [500, { ok: true }], [202, { ok: true, jobId: 4 }],
     [200, { ok: true, snapshot: "broken" }], [422, { ok: false, errors: "bad" }],
+    [202, { ok: true, jobId: "unfinished" }], [503, { ok: false }], [422, { ok: false, errors: [] }],
+    [409, { ok: false, errors: ["  "] }],
   ] as const)("reports an invalid action response (HTTP %i, %j) without throwing or accepting it", async (status, reply) => {
     const { api, state } = loadPost(status, reply, { squad: { id: "s" } });
     const response = await api.post("/plugins/clawsquads/panel/action", { action: "library-setup" }, "work");
     expect(response).toMatchObject({ ok: false });
     expect(state.errorsAt).toBe("work");
     expect(state.errors?.[0]).toContain("HTTP " + status);
+  });
+
+  it("preserves a nested gateway refusal in the setup form and the response", async () => {
+    const { api, state } = loadPost(503, { ok: false, errors: [], error: { message: "Knowledge is unavailable" } }, { squad: { id: "s" } });
+    const reply = await api.post("/plugins/clawsquads/panel/action", { action: "library-setup" }, "libsetup");
+    expect(reply).toMatchObject({ ok: false, errors: ["Knowledge is unavailable"] });
+    expect(state.errors).toEqual(["Knowledge is unavailable"]);
   });
 
   it("sends the page's manifest digest with a manifest save and not with an action", async () => {

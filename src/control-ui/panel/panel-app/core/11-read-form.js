@@ -196,13 +196,19 @@ async function post(path, body, at, stale) {
   if (stale && stale()) return null;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.ok !== "boolean" ||
       (parsed.ok && (r.status < 200 || r.status >= 300 ||
-        (r.status === 202 && (typeof parsed.jobId !== "string" || !parsed.jobId.trim())))) ||
+        (r.status === 202 && (body.async !== true || typeof parsed.jobId !== "string" || !parsed.jobId.trim())))) ||
       (parsed.snapshot != null && (typeof parsed.snapshot !== "object" || Array.isArray(parsed.snapshot))) ||
       (parsed.errors != null && (!Array.isArray(parsed.errors) || !parsed.errors.every(function (line) { return typeof line === "string"; }))) ||
       (parsed.findings != null && (!Array.isArray(parsed.findings) || !parsed.findings.every(function (item) { return item && typeof item === "object"; })))) {
     parsed = { ok: false, errors: ["Invalid gateway response (HTTP " + r.status + ")."] };
   }
   if (!parsed.ok) {
+    var reasons = (parsed.errors || []).filter(function (line) { return line.trim(); });
+    if (!reasons.length) {
+      var message = [parsed.message, parsed.error, parsed.error?.message].find(function (line) { return typeof line === "string" && line.trim(); });
+      reasons = [message || "The gateway refused the request (HTTP " + r.status + ")."];
+    }
+    parsed.errors = reasons;
     var refreshed = parsed.code === "conflict" && !!parsed.snapshot;
     if (refreshed) {
       Object.assign(SNAPSHOT, parsed.snapshot);
