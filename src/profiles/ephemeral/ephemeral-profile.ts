@@ -17,7 +17,7 @@ import { backingAgentId, hasEphemeralBacking } from "./ephemeral-backing.js";
 import { ephemeralSpawnIssue, effortToThinking, listFirstClassMembers, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
 
 export const PROFILE_SUPPORT_NOTE =
-  "Model, thinking, run timeout, tool allow/deny policies, skills, and personas are enforced at runtime on spawned lanes without persistent backing agents. Private memory and OpenShell policies use a backing agent; sharedRoots are declared only.";
+  "Runtime tool policies restrict the tools the host already provides. Skill references and persona guidance are included in the spawn task. Use a backing agent for independent tool grants, private memory, or OpenShell policies. Shared roots are declared only.";
 
 /**
  * Overrides the spawn seam accepts per call, and that this plugin injects.
@@ -52,7 +52,7 @@ export type ResolvedEphemeralProfile = {
   applied: EphemeralSpawnOverrides;
   /** Runtime-enforced tool policy when running without a persistent backing agent. */
   runtimeTools?: { allow?: string[]; deny?: string[] };
-  /** Runtime-enforced skill references injected into spawned lane prompt/task. */
+  /** Skill references included in the spawned lane's task. */
   runtimeSkills?: string[];
   /** True when persona markdown is injected at runtime without a backing agent. */
   runtimePersona?: boolean;

@@ -150,8 +150,6 @@ export type BuildMemberConfigPatchOptions = {
   /** The squad's shared directory. Given, every standing member's entry indexes it for memory_search. */
   sharedDir?: string;
   backings?: readonly { agentId: string; owner?: string; domain?: string }[];
-  /** Union of runtime-scoped lane tools per managed member, for subagent inheritance only (blocked on director sessions at runtime). */
-  runtimeLaneToolsByMember?: ReadonlyMap<string, readonly string[]>;
   /** True when a member has callable ephemeral lanes (triggers `delegationMode: "prefer"`). */
   hasCallableLanes?: (agentId: string) => boolean;
 };
@@ -206,12 +204,7 @@ export function buildMemberConfigPatch(
       action.kind !== "attach" ? Boolean(action.sharedMountConfig) : options.hostSandboxed?.(action.agentId) === true;
     const hostBackend = options.hostBackend?.(action.agentId);
     const mount = action.sharedMountConfig;
-    const runtimeLaneTools = action.kind !== "attach" ? options.runtimeLaneToolsByMember?.get(action.agentId) : undefined;
-    const scopedAction =
-      runtimeLaneTools?.length && action.tools?.allow?.length
-        ? { ...action, tools: { ...action.tools, allow: dedupe([...action.tools.allow, ...runtimeLaneTools]) } }
-        : action;
-    const tools = memberTools(scopedAction, grant, sandboxed);
+    const tools = memberTools(action, grant, sandboxed);
     const common = {
       ...delegation,
       ...memory,

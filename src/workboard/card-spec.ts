@@ -41,6 +41,7 @@ export type SquadCardSpec = {
   status?: "blocked" | "scheduled";
   /** Declared workflow outputs that must be published via `squad_handoff` before completion. */
   handoffOutputs?: { text: string[]; references: string[] };
+  handoffInputs?: string[];
 };
 
 export type BuildSquadCardSpecInput = {

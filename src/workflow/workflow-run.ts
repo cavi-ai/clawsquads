@@ -8,52 +8,27 @@ import { workboardPort, type WorkboardPort } from "../host/host-port.js";
 import type { TaskLink } from "../ledger/quality.js";
 import type { LedgerWorkflowApproval } from "../ledger/store.js";
 import { withWriteLock } from "../memory/fact-file.js";
-import { listProjects, listWorkflows, squadWorkflowSchema, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
-import { referenceArtifacts, textArtifacts } from "./artifacts.js";
+import { referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
 import { fail, type Failure } from "../values.js";
 import { isDirectWorkflowCard, parseWorkflowCardKey, workflowCardKey, workflowLinkOfCard, type WorkflowBoardCard } from "./workflow-card-link.js";
+import { recordedWorkflowRevision, workflowRevision, workflowRevisionTags, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
 
 export { parseWorkflowCardKey, workflowCardKey, type WorkflowBoardCard } from "./workflow-card-link.js";
+export { recordedWorkflowRevision, workflowRevision } from "./workflow-revision.js";
 
 export const WORKFLOW_DONE_STATUSES = ["done"];
 
 /** Marks a step's card that Workboard holds until the step's approval is recorded. */
 export const WORKFLOW_APPROVAL_LABEL = "clawsquads:awaiting-approval";
-const REVISION_PREFIX = "clawsquads:v:";
-
-/** Canonical schema order and omitted empty needs are stable across the approval editor. */
-export function workflowRevision(workflow: SquadWorkflow): string {
-  const parsed = squadWorkflowSchema.parse(workflow);
-  for (const step of parsed.steps) if (!step.needs?.length) delete step.needs;
-  return createHash("sha256").update(JSON.stringify(parsed)).digest("hex").slice(0, 24);
-}
 
 export function workflowCardLabels(workflow: SquadWorkflow, stepId: string, held: boolean): string[] {
-  return [workflowStepLabel(workflow.id, stepId), REVISION_PREFIX + workflowRevision(workflow), ...(held ? [WORKFLOW_APPROVAL_LABEL] : [])];
-}
-
-function revisionTags(card: WorkflowBoardCard) {
-  return Array.isArray(card.labels)
-    ? card.labels.filter((label): label is string => typeof label === "string" && label.startsWith(REVISION_PREFIX))
-    : [];
-}
-
-/** Mixed, missing or ambiguous provenance must never imply a specific revision. */
-export function recordedWorkflowRevision(cards: readonly WorkflowBoardCard[]): string | undefined {
-  let revision: string | undefined;
-  for (const card of cards) {
-    const tags = revisionTags(card);
-    if (tags.length !== 1) return undefined;
-    const value = tags[0]!.slice(REVISION_PREFIX.length);
-    if (!/^[a-f0-9]{24}$/.test(value) || (revision && revision !== value)) return undefined;
-    revision = value;
-  }
-  return revision;
+  return [workflowStepLabel(workflow.id, stepId), WORKFLOW_REVISION_PREFIX + workflowRevision(workflow), ...(held ? [WORKFLOW_APPROVAL_LABEL] : [])];
 }
 
 export function hasWorkflowApprovalLabel(card: { labels?: unknown }): boolean {
@@ -166,7 +141,7 @@ const isDone = (card: WorkflowStepCard): boolean => typeof card.status === "stri
 function currentRun(latest: WorkflowCards, workflow: SquadWorkflow): WorkflowRunState {
   const cards = [...latest.cards.values()];
   const state: WorkflowRunState = { ...latest, doneCardIds: new Set(cards.filter(isDone).map((card) => card.id)) };
-  const tagged = cards.filter(card => revisionTags(card).length);
+  const tagged = cards.filter(card => workflowRevisionTags(card).length);
   if (tagged.length && recordedWorkflowRevision(tagged) !== workflowRevision(workflow)) {
     state.stale = `Run ${latest.run} of ${workflow.id} no longer matches this workflow. Restore its revision or archive the remaining cards before restarting.`;
   }
@@ -199,7 +174,7 @@ export type WorkflowStepGate = { state: "open" } | { state: "waiting"; waitingOn
 /** A tagged card can only restart against its own definition. A queued card
  * without provenance still cannot inherit a new or changed approval gate. */
 export function staleWorkflowCard(workflow: SquadWorkflow | undefined, step: SquadWorkflowStep | undefined, card: WorkflowBoardCard): string | undefined {
-  if (!revisionTags(card).length) {
+  if (!workflowRevisionTags(card).length) {
     if (step?.approval && (isQueuedStatus(card.status) || card.status === "blocked")) {
       return `The card for step ${step.id} no longer matches this workflow approval.`;
     }
@@ -332,10 +307,12 @@ export function buildWorkflowStepCardSpec(input: {
   if (!built.ok) return built;
   const text = input.handoff === "internal" ? textArtifacts(manifest, step.outputs) : [];
   const references = input.handoff === "internal" ? referenceArtifacts(manifest, step.outputs) : [];
+  const inputs = input.handoff === "internal" ? transferNames(manifest, step.inputs) : [];
   const spec: SquadCardSpec = {
     ...built.spec,
     ...(holdStatus ? { status: holdStatus } : {}),
     ...(text.length || references.length ? { handoffOutputs: { text, references } } : {}),
+    ...(inputs.length ? { handoffInputs: inputs } : {}),
   };
   return { ok: true, spec };
 }

@@ -18,8 +18,9 @@ import type { OpenClawPluginApi } from "../../../api.js";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { configuredAgentModel, configuredChildModel } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
-import { appliedBackingIssue, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
+import { appliedBackingIssue, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
+import type { LaneSpawnRequest } from "./lane-runtime-enforce.js";
 import { ephemeralSpawnIssue, listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim, type SquadRouter } from "../../squad/squad-registry.js";
 import { localSpawnTarget, verifyModelRoutes } from "../../squad/routing/model-routing.js";
@@ -48,7 +49,7 @@ export type EphemeralSpawnHookDeps = {
   /** Every squad declaring a profile with this id — the fallback for a spawner that is in no squad. */
   squadsForProfile: (profileId: string) => SquadManifest[];
   /** Records a pending lane spawn so subagent_spawned binds its child session for runtime enforcement. */
-  onLaneSpawn?: (entry: { requesterAgentId?: string; squadId: string; profileId: string; label: string }) => void;
+  onLaneSpawn?: (entry: LaneSpawnRequest) => void;
 };
 
 /**
@@ -379,18 +380,30 @@ export function registerEphemeralSpawnHook(
     }
     const laneIssue = checkLane(typeof target === "string" ? normalizeAgentId(target) : ctx?.agentId, decision.params.model, decision.params);
     if (laneIssue) return laneIssue;
-    deps.onLaneSpawn?.({
-      ...(ctx?.agentId ? { requesterAgentId: ctx.agentId } : {}),
-      squadId: squad.manifest.id,
-      profileId: decision.profileId,
-      label: typeof decision.params.label === "string" ? decision.params.label : decision.profileId,
-    });
+    const profile = squad.manifest.ephemerals.find((entry) => entry.id === decision.profileId)!;
+    const targetAgentId = typeof target === "string" ? normalizeAgentId(target) : ctx?.agentId;
+    if (hasRuntimeToolPolicy(profile) && (!deps.onLaneSpawn || !ctx?.sessionKey || !ctx.agentId || targetAgentId !== ctx.agentId ||
+        !listFirstClassMembers(squad.manifest).some((member) => member.id === ctx.agentId))) {
+      return { block: true, blockReason: "Runtime-scoped tools require a native child session of a standing squad member." };
+    }
+    const finish = (next: Record<string, unknown>) => {
+      if (ctx?.sessionKey && targetAgentId) {
+        deps.onLaneSpawn?.({
+          requesterSessionKey: ctx.sessionKey,
+          targetAgentId,
+          squadId: squad.manifest.id,
+          profileId: decision.profileId,
+          label: typeof next.label === "string" ? next.label : decision.profileId,
+        });
+      }
+      return { params: next };
+    };
     api.logger.info(
       `clawsquads: applied ephemeral profile ${decision.profileId} of squad ${squad.manifest.id}` +
         (decision.applied.length ? ` (${decision.applied.join(", ")})` : " (no overrides declared)"),
     );
     return squad.manifest.modelRouting === "local-only"
-      ? checkLocalSpawn(squad.manifest, ctx?.agentId, decision.params)
-      : { params: decision.params };
+      ? checkLocalSpawn(squad.manifest, ctx?.agentId, decision.params).then((result) => result.params ? finish(result.params) : result)
+      : finish(decision.params);
   });
 }

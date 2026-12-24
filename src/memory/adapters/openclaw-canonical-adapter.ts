@@ -7,6 +7,7 @@ import type {
 } from "../memory-adapter.js";
 import { SquadMemoryStore } from "../sqlite-memory-store.js";
 import type { MemoryFact, MemoryStore, RecallHit, RecallQuery } from "../types.js";
+import { mergeCanonicalRecall } from "./canonical-format.js";
 
 export function wrapCanonicalCorpusStore(
   local: MemoryStore,
@@ -38,27 +39,7 @@ export function wrapCanonicalCorpusStore(
         local.recall(query),
         provider.search({ query: query.query, maxResults: limit }).catch(() => []),
       ]);
-      const seen = new Set(localHits.map((hit) => hit.fact.id));
-      const merged: RecallHit[] = [...localHits];
-      for (const hit of remoteHits) {
-        const id = hit.id ?? hit.path;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const now = hit.updatedAt ?? new Date().toISOString();
-        merged.push({
-          fact: {
-            id,
-            text: hit.snippet,
-            scope: {},
-            source: hit.source ?? hit.sourcePath ?? hit.corpus,
-            createdAt: now,
-            updatedAt: now,
-          },
-          // Canonical scores are higher-is-better; invert to FTS5 rank convention (lower-is-better).
-          score: -hit.score,
-        });
-      }
-      return merged.slice(0, limit);
+      return mergeCanonicalRecall(localHits, remoteHits, limit);
     },
   };
 }

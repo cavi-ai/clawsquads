@@ -29,7 +29,7 @@ import { verifyModelRoutes } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
-import { directArtifactTransferIssue, referenceArtifacts, textArtifacts } from "../workflow/artifacts.js";
+import { directArtifactTransferIssue, referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
 import { latestDirectRunNumber } from "../workflow/direct/direct-runner.js";
 import {
   workflowCardLabels,
@@ -177,6 +177,7 @@ export function registerSquadWorkboardTools(
       parents,
       idempotencyKey: workflowCardKey(manifest.id, workflow.id, state.run, step.id),
       handoffMode,
+      handoffInputs: handoffMode === "internal" ? transferNames(manifest, step.inputs) : undefined,
       handoffOutputs: handoffMode === "internal"
         ? { text: textArtifacts(manifest, step.outputs), references: referenceArtifacts(manifest, step.outputs) }
         : undefined,
@@ -305,6 +306,7 @@ export function registerSquadWorkboardTools(
             throw new SquadToolError(`workspace path ${built.spec.workspace.path} resolves outside squad ${manifest.id}'s projects.`);
           }
           if (workflowStep?.holdStatus) built.spec.status = workflowStep.holdStatus;
+          if (workflowStep?.handoffInputs?.length) built.spec.handoffInputs = workflowStep.handoffInputs;
           if (workflowStep?.handoffOutputs && (workflowStep.handoffOutputs.text.length || workflowStep.handoffOutputs.references.length)) {
             built.spec.handoffOutputs = workflowStep.handoffOutputs;
           }

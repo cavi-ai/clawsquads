@@ -17,6 +17,8 @@ import { createLaneSessionRegistry, registerLaneRuntimeEnforcement } from "./src
 import { syncSquadMemberDocs } from "./src/profiles/member/member-sync.js";
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "./src/memory/memory-tools.js";
 import { createSquadMemoryCorpusSupplement } from "./src/memory/corpus-supplement.js";
+import { searchNativeCanonicalMemory } from "./src/memory/adapters/native-canonical-recall.js";
+import { openclawCanonicalMemoryAdapter } from "./src/memory/adapters/openclaw-canonical-adapter.js";
 import { registerSquadTools } from "./src/tools.js";
 import { registerSquadWorkflowTool } from "./src/workflow/workflow-proposal-tool.js";
 import { registerSquadPlanContextTool } from "./src/squad/lifecycle/squad-plan-context.js";
@@ -219,7 +221,11 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // Shared with the memory corpus supplement below, so the two never open a second SQLite handle
     // for the same squad's memory tree.
     const memoryStoreFor = createSquadMemoryStoreResolver({ memoryDir: pluginConfig.memoryDir, readHostConfig });
-    registerSquadMemoryTools(api, { router, storeFor: memoryStoreFor });
+    registerSquadMemoryTools(api, {
+      router,
+      storeFor: memoryStoreFor,
+      canonicalRecall: { adapterId: openclawCanonicalMemoryAdapter.id, search: searchNativeCanonicalMemory },
+    });
     // Serves the same squad facts to the host's own memory_search/memory_get, next to its other
     // memory sources, rather than only through squad_memory_recall.
     api.registerMemoryCorpusSupplement(

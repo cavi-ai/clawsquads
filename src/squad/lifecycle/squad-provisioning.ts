@@ -11,7 +11,7 @@ import {
 } from "../../host/openshell/openshell-policy.js";
 import { openshellProbe } from "../../host/run-readiness.js";
 import { listFirstClassMembers, squadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { applyBackingConfig, backingApprovalMessage, hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { applyBackingConfig, backingApprovalMessage, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { profilesForCaller } from "../../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { enforceLocalRoutes, verifyModelRoutes } from "../routing/model-routing.js";
@@ -26,23 +26,12 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
   const backings = listEphemeralBackings(manifest);
   const missingBackings = backings.filter((entry) => !agentEntry(hostConfig, entry.agentId));
   const defaultBackend = hostDefaultBackend(hostConfig);
-  const runtimeLaneToolsByMember = new Map<string, string[]>();
-  for (const action of actions) {
-    if (action.kind === "attach") continue;
-    const laneTools = new Set<string>();
-    for (const profile of profilesForCaller(manifest, action.agentId)) {
-      if (hasEphemeralBacking(profile)) continue;
-      for (const tool of profile.tools?.allow ?? []) laneTools.add(tool);
-    }
-    if (laneTools.size) runtimeLaneToolsByMember.set(action.agentId, [...laneTools]);
-  }
   const patch = buildMemberConfigPatch(actions, {
     sandboxEnabled: manifest.sandbox.enabled,
     hostSandboxed: (id) => hostSandboxFacts(hostConfig, id).sandboxed,
     hostBackend: (id) => attachedIds.has(id) ? hostSandboxFacts(hostConfig, id).backend : defaultBackend,
     sharedDir: manifest.sharedDir,
     backings,
-    runtimeLaneToolsByMember,
     hasCallableLanes: (id) => profilesForCaller(manifest, id).length > 0,
   });
   return { manifest, hostConfig, hostBoundary: squadHostBoundary(manifest), attachedIds, backings, missingBackings, defaultBackend, patch };

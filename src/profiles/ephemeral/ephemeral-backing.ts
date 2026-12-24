@@ -63,6 +63,10 @@ export function hasEphemeralBacking(profile: SquadManifest["ephemerals"][number]
   );
 }
 
+export function hasRuntimeToolPolicy(profile: SquadManifest["ephemerals"][number]): boolean {
+  return !hasEphemeralBacking(profile) && Boolean(profile.tools?.allow?.length || profile.tools?.deny?.length);
+}
+
 export function isRuntimeScopedProfile(profile: SquadManifest["ephemerals"][number]): boolean {
   return (
     Boolean(

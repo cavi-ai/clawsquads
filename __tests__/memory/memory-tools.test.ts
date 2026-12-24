@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
@@ -156,6 +156,25 @@ describe("squad_memory_store", () => {
 });
 
 describe("squad_memory_recall", () => {
+  it("includes canonical results for the identified caller and keeps shared and domain searches local", async () => {
+    squad!.memory = { adapter: "test-corpus" };
+    const fake = fakeApi();
+    const store = new SquadMemoryStore({ baseDir: path.join(root, "facts") });
+    opened.push(store);
+    const searchCanonical = vi.fn(async () => [{ corpus: "native", path: "memory/sample.md", score: 1, snippet: "A native fact." }]);
+    registerSquadMemoryTools(fake.api, {
+      router: router(),
+      storeFor: () => store,
+      canonicalRecall: { adapterId: "test-corpus", search: searchCanonical },
+    });
+    tools = fake.tools;
+    expect(text(await call("squad_memory_recall", { query: "fact" }, "member-two"))).toContain("A native fact.");
+    expect(searchCanonical).toHaveBeenCalledWith(expect.objectContaining({ agentId: "member-two" }), undefined, "fact", 20);
+    expect(text(await call("squad_memory_recall", { query: "fact", shared: true }, "member-two"))).not.toContain("A native fact.");
+    expect(text(await call("squad_memory_recall", { query: "fact", domainShared: true }, "member-two"))).not.toContain("A native fact.");
+    expect(searchCanonical).toHaveBeenCalledTimes(1);
+  });
+
   it("returns squad and own facts, but not a teammate's", async () => {
     await call("squad_memory_store", { text: "squad ships on Thursday", agentId: "member-one", shared: true });
     await call("squad_memory_store", { text: "member-two private habit" }, "member-two");

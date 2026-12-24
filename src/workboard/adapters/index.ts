@@ -92,7 +92,7 @@ export function resolveBoardPort(
   if (adapter?.id === DEFAULT_BOARD_ADAPTER_ID && ctx.openclawWorkboard) {
     return { adapterId, port: ctx.openclawWorkboard };
   }
-  return { adapterId, port: adapter?.createPort(ctx) ?? unavailableBoard(adapterId) };
+  return { adapterId, port: adapter?.createPort({ ...ctx, manifest: manifest ?? undefined }) ?? unavailableBoard(adapterId) };
 }
 
 /** Convenience wrapper returning just the resolved `WorkboardPort`. */

@@ -30,10 +30,10 @@ function mediaManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
     name: "Media",
     sharedDir: "/tmp/media/shared",
     privateRoot: "/tmp/media/private",
-    coordinator: { id: "machine", role: "media lead", source: "host" },
+    coordinator: { id: "lead", role: "media lead", source: "host" },
     specialists: [
       {
-        id: "pac",
+        id: "arranger",
         role: "music director",
         domain: "music",
         source: "agent",
@@ -41,7 +41,7 @@ function mediaManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
         tools: { allow: ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"] },
       },
       {
-        id: "butcher",
+        id: "illustrator",
         role: "visual director",
         domain: "visuals",
         source: "agent",
@@ -54,20 +54,20 @@ function mediaManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
         id: "music-compose",
         purpose: "Composition and arrangement",
         domain: "music",
-        owner: "pac",
+        owner: "arranger",
         model: "anthropic/claude-sonnet-5-5",
-        tools: { allow: ["read", "write", "edit", "music_generate", "cavi-producer__*", "exec", "process"], deny: ["video_generate"] },
-        skills: ["pac"],
+        tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*", "exec", "process"], deny: ["video_generate"] },
+        skills: ["arrangement"],
         persona: "Stay in the requested genre and tempo.",
       },
       {
         id: "visual-generate",
         purpose: "Generate real video clips",
         domain: "visuals",
-        owner: "butcher",
+        owner: "illustrator",
         model: "google/gemini-4-hydrogen",
         tools: { allow: ["read", "write", "edit", "image_generate", "video_generate", "view_image"] },
-        skills: ["butcher"],
+        skills: ["illustration"],
       },
     ],
     sandbox: { enabled: false },
@@ -77,8 +77,8 @@ function mediaManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
   return parsed.manifest;
 }
 
-describe("runtime-enforced profile isolation model", () => {
-  it("keeps ordinary tool/skill/persona profiles runtime-enforced with zero backing agents", () => {
+describe("runtime-scoped profile isolation model", () => {
+  it("keeps ordinary tool scopes and prompt guidance on the native child session", () => {
     const manifest = mediaManifest();
     expect(listEphemeralBackings(manifest)).toEqual([]);
     for (const profile of manifest.ephemerals) {
@@ -100,7 +100,7 @@ describe("runtime-enforced profile isolation model", () => {
         {
           id: "backed-memory",
           purpose: "Private memory lane",
-          owner: "pac",
+          owner: "arranger",
           memory: "private",
           model: "openai/gpt-6.1-terra",
           tools: { allow: ["read", "write", "memory_search", "memory_get"] },
@@ -123,7 +123,7 @@ describe("runtime-enforced profile isolation model", () => {
         {
           id: "bad-mem",
           purpose: "Runtime with private memory",
-          owner: "pac",
+          owner: "arranger",
           memory: "private",
           isolation: "runtime",
           tools: { allow: ["read", "write", "memory_search", "memory_get"] },
@@ -136,25 +136,28 @@ describe("runtime-enforced profile isolation model", () => {
 
 describe("lane-runtime-enforce", () => {
   it("matches exact and wildcard patterns case-insensitively", () => {
-    expect(matchesToolPattern("cavi-producer__graph_plan", "cavi-producer__*")).toBe(true);
-    expect(matchesToolPattern("CAVI-PRODUCER__RENDER", "cavi-producer__*")).toBe(true);
-    expect(matchesToolPattern("video_generate", "cavi-producer__*")).toBe(false);
+    expect(matchesToolPattern("example-tools__graph_plan", "example-tools__*")).toBe(true);
+    expect(matchesToolPattern("EXAMPLE-TOOLS__RENDER", "example-tools__*")).toBe(true);
+    expect(matchesToolPattern("video_generate", "example-tools__*")).toBe(false);
     expect(matchesToolPattern("read", "read")).toBe(true);
   });
 
   it("blocks specialist directors from MCPs, tool search/describe/call, and lane execution tools", () => {
     const manifest = mediaManifest();
-    const pac = { ...manifest.specialists[0]!, tier: "specialist" as const };
-    expect(evaluateDirectorToolCall(manifest, pac, "cavi-producer__graph_plan").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, pac, "tool_search").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, pac, "tool_describe").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, pac, "tool_call").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, pac, "music_generate").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, pac, "exec").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, pac, "video_generate").allowed).toBe(false);
+    const director = { ...manifest.specialists[0]!, tier: "specialist" as const };
+    expect(evaluateDirectorToolCall(manifest, director, "example-tools__graph_plan").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, director, "tool_search").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, director, "tool_describe").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, director, "tool_call").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, director, "music_generate").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, director, "exec").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, director, "video_generate").allowed).toBe(false);
+
+    const denyOnly = { ...manifest, ephemerals: [{ ...manifest.ephemerals[0]!, tools: { deny: ["exec"] } }] };
+    expect(evaluateDirectorToolCall(denyOnly, director, "tool_search").allowed).toBe(false);
 
     for (const allowedTool of ["read", "write", "edit", "view_image", "sessions_spawn", "squad_roster", "workboard_complete"]) {
-      expect(evaluateDirectorToolCall(manifest, pac, allowedTool), allowedTool).toEqual({ allowed: true });
+      expect(evaluateDirectorToolCall(manifest, director, allowedTool), allowedTool).toEqual({ allowed: true });
     }
   });
 
@@ -162,9 +165,11 @@ describe("lane-runtime-enforce", () => {
     const manifest = mediaManifest();
     const compose = manifest.ephemerals[0]!;
     expect(evaluateLaneToolCall(compose, "music_generate")).toEqual({ allowed: true });
-    expect(evaluateLaneToolCall(compose, "cavi-producer__graph_plan")).toEqual({ allowed: true });
+    expect(evaluateLaneToolCall(compose, "example-tools__graph_plan")).toEqual({ allowed: true });
     expect(evaluateLaneToolCall(compose, "tool_search")).toEqual({ allowed: true });
-    expect(evaluateLaneToolCall(compose, "tool_call", { id: "cavi-producer__graph_plan" })).toEqual({ allowed: true });
+    expect(evaluateLaneToolCall(compose, "tool_call", { id: "example-tools__graph_plan" })).toEqual({ allowed: true });
+    const directOnly = { ...compose, tools: { ...compose.tools, deny: ["tool_call"] } };
+    expect(evaluateLaneToolCall(directOnly, "tool_call", { id: "example-tools__graph_plan" }).allowed).toBe(false);
     expect(evaluateLaneToolCall(compose, "video_generate").allowed).toBe(false);
     expect(evaluateLaneToolCall(compose, "tool_call", { id: "video_generate" }).allowed).toBe(false);
     expect(evaluateLaneToolCall(compose, "tool_call", {}).allowed).toBe(false);
@@ -186,34 +191,42 @@ describe("lane-runtime-enforce", () => {
     registerLaneRuntimeEnforcement(api, {
       registry,
       squadForId: (id) => (id === manifest.id ? manifest : undefined),
-      squadForMember: (id) => (["machine", "pac", "butcher"].includes(id) ? manifest : undefined),
+      squadForMember: (id) => (["lead", "arranger", "illustrator"].includes(id) ? manifest : undefined),
     });
 
     const beforeTool = handlers.get("before_tool_call")!;
     const onSpawned = handlers.get("subagent_spawned")!;
     const onEnded = handlers.get("subagent_ended")!;
 
-    // Director main session is blocked from MCPs and execution tools.
-    expect(beforeTool({ toolName: "cavi-producer__graph_plan", params: {} }, { agentId: "pac", sessionKey: "agent:pac:main" })).toMatchObject({ block: true });
+    const requesterSessionKey = "agent:arranger:main";
+    const childSessionKey = "agent:arranger:subagent:lane-1";
+    const agentId = "arranger";
+    const context = { agentId, sessionKey: childSessionKey };
+    const tool = { toolName: "example-tools__graph_plan", params: {} };
+    expect(beforeTool(tool, { agentId, sessionKey: requesterSessionKey })).toMatchObject({ block: true });
+    expect(beforeTool(tool, context)).toMatchObject({ block: true });
 
-    // Spawned lane is bound and permitted its own tools, blocked from others.
-    registry.recordPendingSpawn({ requesterAgentId: "pac", squadId: "media", profileId: "music-compose", label: "music-compose" });
-    onSpawned({ childSessionKey: "agent:pac:subagent:lane-1", agentId: "pac", label: "music-compose" });
-    expect(beforeTool({ toolName: "cavi-producer__graph_plan", params: {} }, { agentId: "pac", sessionKey: "agent:pac:subagent:lane-1" })).toBeUndefined();
-    expect(beforeTool({ toolName: "tool_call", params: { id: "video_generate" } }, { agentId: "pac", sessionKey: "agent:pac:subagent:lane-1" })).toMatchObject({ block: true });
+    const label = "music-compose";
+    registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: agentId, squadId: manifest.id, profileId: label, label });
+    const event = { childSessionKey, agentId, label };
+    onSpawned(event, { requesterSessionKey: "agent:arranger:other" });
+    expect(beforeTool(tool, context)).toMatchObject({ block: true });
+    onSpawned(event, { requesterSessionKey });
+    expect(beforeTool(tool, context)).toBeUndefined();
+    expect(beforeTool({ toolName: "tool_call", params: { id: "video_generate" } }, context)).toMatchObject({ block: true });
 
-    // After subagent_ended, the session is released.
-    onEnded({ targetSessionKey: "agent:pac:subagent:lane-1" });
-    expect(registry.getActiveLane("agent:pac:subagent:lane-1")).toBeUndefined();
+    onEnded({ targetSessionKey: childSessionKey });
+    expect(registry.getActiveLane(childSessionKey)).toBeUndefined();
+    expect(beforeTool(tool, context)).toMatchObject({ block: true });
   });
 
   it("injects persona, skills, and enforced tool bounds into decideSpawn even without backing agents", () => {
     const manifest = mediaManifest();
-    const res = decideSpawn(manifest, { label: "eph:music-compose", task: "Compose a 90bpm groove" }, "pac");
+    const res = decideSpawn(manifest, { label: "eph:music-compose", task: "Review the proposed arrangement" }, "arranger");
     expect(res.kind).toBe("apply");
     if (res.kind !== "apply") return;
     expect(String(res.params.task)).toContain("Stay in the requested genre and tempo.");
-    expect(String(res.params.task)).toContain("Required skills: pac.");
+    expect(String(res.params.task)).toContain("Required skills: arrangement.");
     expect(String(res.params.task)).toContain("Allowed tools:");
     expect(String(res.params.task)).toContain("Denied tools: video_generate.");
     expect(res.applied).toContain("persona");
@@ -226,15 +239,15 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
   it("sets delegationMode prefer for directors with lanes and delegateToolsWithoutOwnAllowlist for backings", () => {
     const manifest = mediaManifest();
     const policy = resolveSquadPolicy(manifest, {});
-    expect(policy.patch.agents.entries.pac?.subagents?.delegationMode).toBe("prefer");
-    expect(policy.patch.agents.entries.pac?.tools.allow).toContain("cavi-producer__*");
+    expect(policy.patch.agents.entries.arranger?.subagents?.delegationMode).toBe("prefer");
+    expect(policy.patch.agents.entries.arranger?.tools.allow).not.toContain("example-tools__*");
 
     const backedManifest = mediaManifest({
       ephemerals: [
         {
           id: "backed-lane",
           purpose: "Backed",
-          owner: "pac",
+          owner: "arranger",
           isolation: "backing",
           model: "openai/gpt-6.1-terra",
           tools: { allow: ["read", "exec"] },
@@ -243,7 +256,7 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     });
     const backedAction = memberPolicyAction(backedManifest, { ...backedManifest.specialists[0]!, tier: "specialist" });
     const patch = buildMemberConfigPatch([backedAction], { backings: listEphemeralBackings(backedManifest) });
-    expect(patch.agents.entries.pac?.subagents).toEqual({
+    expect(patch.agents.entries.arranger?.subagents).toEqual({
       allowAgents: ["media-eph-backed-lane"],
       delegationMode: "prefer",
       delegateToolsTo: ["media-eph-backed-lane"],
@@ -263,17 +276,17 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     expect(devNote).not.toContain("more.");
 
     const manifest = mediaManifest();
-    const pac = { ...manifest.specialists[0]!, tier: "specialist" as const };
-    const skill = renderMemberSkill(manifest, pac);
+    const director = { ...manifest.specialists[0]!, tier: "specialist" as const };
+    const skill = renderMemberSkill(manifest, director);
     expect(skill).toContain("## As domain director");
     expect(skill).toContain('sessions_spawn(label="eph:<id>")');
     expect(skill).toContain("model: anthropic/claude-sonnet-5-5");
 
-    const note = renderMemberNote(manifest, pac)["AGENTS.md"];
+    const note = renderMemberNote(manifest, director)["AGENTS.md"];
     expect(note).toContain("Director delegation rule:");
     expect(note).toContain("do NOT have access to MCPs");
 
-    const directorCtx = squadContextFor({ squadForMember: () => manifest, readHostConfig: () => ({}) }, "pac")!;
+    const directorCtx = squadContextFor({ squadForMember: () => manifest, readHostConfig: () => ({}) }, "arranger")!;
     expect(directorCtx.length).toBeGreaterThan(SQUAD_CONTEXT_MAX_CHARS > 0 ? 10 : 0);
     expect(directorCtx.length).toBeLessThanOrEqual(SQUAD_DIRECTOR_CONTEXT_MAX_CHARS);
     expect(directorCtx).toContain("Director rule:");
@@ -286,12 +299,12 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
         activeLaneForSession: () => ({ squadId: "media", profileId: "music-compose" }),
         readHostConfig: () => ({}),
       },
-      "pac",
+      "arranger",
       false,
-      "agent:pac:subagent:lane-1",
+      "agent:arranger:subagent:lane-1",
     )!;
     expect(laneCtx).toContain("## Squad lane context");
-    expect(laneCtx).toContain("Skills (read each SKILL.md before executing): pac.");
+    expect(laneCtx).toContain("Skills (read each SKILL.md before executing): arrangement.");
     expect(laneCtx).toContain("Stay in the requested genre and tempo.");
   });
 
@@ -299,15 +312,15 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     const manifest = mediaManifest({
       specialists: [
         {
-          id: "pac",
+          id: "arranger",
           role: "music director",
           domain: "music",
           source: "agent",
           model: "google/gemini-4-neon",
-          tools: { allow: ["read", "cavi-producer__*", "music_generate", "exec"] },
+          tools: { allow: ["read", "example-tools__*", "music_generate", "exec"] },
         },
         {
-          id: "butcher",
+          id: "illustrator",
           role: "visual director",
           domain: "visuals",
           source: "agent",
@@ -320,7 +333,7 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
           id: "music-sound-design",
           purpose: "Sound design",
           domain: "music",
-          skills: ["pac"],
+          skills: ["arrangement"],
         },
       ],
     });
@@ -335,12 +348,12 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
   it("syncs SKILL.md and AGENTS.md squad sections via syncSquadMemberDocs", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-sync-"));
     try {
-      await fs.writeFile(path.join(dir, "AGENTS.md"), "# Pac\n", "utf8");
-      await fs.writeFile(path.join(dir, "IDENTITY.md"), "- **Name:** Pac\n", "utf8");
+      await fs.writeFile(path.join(dir, "AGENTS.md"), "# Arranger\n", "utf8");
+      await fs.writeFile(path.join(dir, "IDENTITY.md"), "- **Name:** Arranger\n", "utf8");
       const manifest = mediaManifest({
         specialists: [
           {
-            id: "pac",
+            id: "arranger",
             role: "music director",
             domain: "music",
             source: "host",
@@ -353,15 +366,15 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
             id: "music-compose",
             purpose: "Composition and arrangement",
             domain: "music",
-            owner: "pac",
+            owner: "arranger",
             model: "anthropic/claude-sonnet-5-5",
             tools: { allow: ["read", "write", "edit", "music_generate"] },
-            skills: ["pac"],
+            skills: ["arrangement"],
           },
         ],
       });
-      const outcomes = await syncSquadMemberDocs(manifest, () => ({ agents: { entries: { pac: { workspace: dir } } } }));
-      expect(outcomes).toEqual([{ id: "pac", skillState: "created", notesChanged: true, notesSettled: true }]);
+      const outcomes = await syncSquadMemberDocs(manifest, () => ({ agents: { entries: { arranger: { workspace: dir } } } }));
+      expect(outcomes).toEqual([{ id: "arranger", skillState: "created", notesChanged: true, notesSettled: true }]);
       expect(await fs.readFile(path.join(dir, "skills/clawsquads-member/SKILL.md"), "utf8")).toContain("## As domain director");
       expect(await fs.readFile(path.join(dir, "AGENTS.md"), "utf8")).toContain("Director delegation rule:");
     } finally {

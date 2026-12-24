@@ -151,7 +151,7 @@ describe("adapter-first routing & artifact handoff fixes", () => {
     }
   });
 
-  it("Bug #2 & #4: internal board transfers declared OpenShell artifacts via squad_handoff, injects parent summaries, and blocks missing outputs", async () => {
+  it.each([true, false])("checks OpenShell handoffs before completing an internal card (reads input=%s)", async (readsInput) => {
     const dir = await makeTempDir();
     const prevState = process.env.OPENCLAW_STATE_DIR;
     process.env.OPENCLAW_STATE_DIR = dir;
@@ -190,8 +190,10 @@ describe("adapter-first routing & artifact handoff fixes", () => {
           await tool.execute("t1", { action: "write", cardId, fileName: "setup.json", content: '{"probe":"ok-42"}' });
           return { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "setup-summary-42" }] } }), stderr: "" };
         }
-        const readRes = await tool.execute("t2", { cardId, fileName: "setup.json" });
-        childReadText = readRes.content[0]!.text;
+        if (readsInput) {
+          const readRes = await tool.execute("t2", { cardId, fileName: "setup.json" });
+          childReadText = readRes.content[0]!.text;
+        }
         await tool.execute("t3", { action: "write", cardId, fileName: "probe.json", content: '{"verified":"ok-42"}' });
         return { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "verified-42" }] } }), stderr: "" };
       });
@@ -222,11 +224,14 @@ describe("adapter-first routing & artifact handoff fixes", () => {
       expect(started.ok).toBe(true);
       await drainInternalBoardRuns(manifest.id);
 
-      expect(childReadText).toBe('{"probe":"ok-42"}');
+      expect(childReadText).toBe(readsInput ? '{"probe":"ok-42"}' : "");
       expect(prompts[1]?.message).toContain("setup-summary-42");
       expect(prompts[1]?.message).toContain("Card ID: card_");
       const listed = await board.listCards(manifest.id);
-      expect(listed.ok && listed.value.map((c) => c.status)).toEqual(["done", "done"]);
+      expect(listed.ok && listed.value.map((c) => c.status)).toEqual(["done", readsInput ? "done" : "blocked"]);
+      if (!readsInput && listed.ok) {
+        expect(listed.value[1]?.execution).toMatchObject({ error: expect.stringContaining("Read required handoff input") });
+      }
 
       // Missing required output must block the card instead of silently marking it done.
       const silentRun = async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "forgot output" }] } }), stderr: "" });

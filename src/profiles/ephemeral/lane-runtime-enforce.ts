@@ -8,6 +8,7 @@ import type { OpenClawPluginApi } from "../../../api.js";
 import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
 import { DIRECTOR_ORCHESTRATOR_TOOLS, isDirectorRole } from "../director-profiles.js";
+import { hasRuntimeToolPolicy } from "./ephemeral-backing.js";
 import { profilesForCaller } from "./ephemeral-profile.js";
 
 const PENDING_TTL_MS = 5 * 60 * 1000;
@@ -59,7 +60,8 @@ const matchesAny = (toolName: string, patterns: readonly string[] | undefined): 
   Boolean(patterns?.some((pattern) => matchesToolPattern(toolName, pattern)));
 
 export type ActiveLane = { squadId: string; profileId: string; agentId?: string };
-type PendingSpawn = { requesterAgentId?: string; squadId: string; profileId: string; label: string; createdAt: number };
+export type LaneSpawnRequest = { requesterSessionKey: string; targetAgentId: string; squadId: string; profileId: string; label: string };
+type PendingSpawn = LaneSpawnRequest & { createdAt: number };
 
 export function createLaneSessionRegistry(now: () => number = Date.now) {
   const pending: PendingSpawn[] = [];
@@ -73,26 +75,24 @@ export function createLaneSessionRegistry(now: () => number = Date.now) {
   };
 
   return {
-    recordPendingSpawn(entry: { requesterAgentId?: string; squadId: string; profileId: string; label: string }) {
+    recordPendingSpawn(entry: LaneSpawnRequest) {
       prunePending();
       pending.push({ ...entry, createdAt: now() });
       prunePending();
     },
-    bindSpawnedSession(
-      event: { childSessionKey: string; agentId?: string; label?: string },
-      resolveByLabel?: (agentId: string | undefined, label: string | undefined) => { squadId: string; profileId: string } | undefined,
-    ) {
+    bindSpawnedSession(event: { childSessionKey: string; agentId: string; label?: string; requesterSessionKey?: string }) {
       prunePending();
       const label = event.label?.trim();
-      const idx = pending.findIndex((item) => (!label || item.label === label) && (!event.agentId || !item.requesterAgentId || item.requesterAgentId === event.agentId));
-      const matched = idx >= 0 ? pending.splice(idx, 1)[0] : undefined;
-      const resolved = matched ?? resolveByLabel?.(event.agentId, label);
-      if (!resolved) return;
+      if (!label || !event.requesterSessionKey) return;
+      const idx = pending.findIndex((item) => item.label === label && item.targetAgentId === event.agentId &&
+        item.requesterSessionKey === event.requesterSessionKey);
+      if (idx < 0) return;
+      const [resolved] = pending.splice(idx, 1);
       if (active.size >= MAX_ACTIVE) {
         const oldest = active.keys().next().value;
         if (oldest) active.delete(oldest);
       }
-      active.set(event.childSessionKey, { squadId: resolved.squadId, profileId: resolved.profileId, ...(event.agentId ? { agentId: event.agentId } : {}), boundAt: now() });
+      active.set(event.childSessionKey, { squadId: resolved!.squadId, profileId: resolved!.profileId, agentId: event.agentId, boundAt: now() });
     },
     releaseSession(sessionKey: string | undefined) {
       if (sessionKey) active.delete(sessionKey);
@@ -124,6 +124,9 @@ export function evaluateLaneToolCall(
   const lowered = toolName.trim().toLowerCase();
   const allow = profile.tools?.allow;
   const deny = profile.tools?.deny;
+  if (matchesAny(toolName, deny)) {
+    return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
+  }
   if (lowered === "tool_call") {
     const target = extractProxiedToolName(params);
     if (!target) {
@@ -132,16 +135,10 @@ export function evaluateLaneToolCall(
     return evaluateLaneToolCall(profile, target);
   }
   if (lowered === "tool_search" || lowered === "tool_describe") {
-    if (matchesAny(lowered, deny)) {
-      return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
-    }
     if (!allow?.length || allow.some((p) => p.includes("__") || p.trim() === "*" || matchesToolPattern(lowered, p))) {
       return { allowed: true };
     }
     return { allowed: false, reason: `Lane "${profile.id}" does not allow MCP discovery tool "${toolName}".` };
-  }
-  if (matchesAny(toolName, deny)) {
-    return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
   }
   if (allow?.length && !matchesAny(toolName, allow)) {
     return { allowed: false, reason: `Lane "${profile.id}" restricts tools to [${allow.join(", ")}]; "${toolName}" is not permitted.` };
@@ -160,8 +157,7 @@ export function evaluateDirectorToolCall(
   const lanes = profilesForCaller(manifest, member.id).filter(
     (p) => p.owner === member.id || (Boolean(member.domain) && p.domain === member.domain),
   );
-  if (!lanes.some((p) => Boolean(p.tools?.allow?.length))) return { allowed: true };
-  if (matchesAny(toolName, DIRECTOR_ALWAYS_ALLOWED_PATTERNS)) return { allowed: true };
+  if (!lanes.length) return { allowed: true };
 
   const role = member.role ?? member.id;
   const laneRefs = lanes.map((l) => `eph:${l.id}`).join(", ");
@@ -172,6 +168,7 @@ export function evaluateDirectorToolCall(
       reason: `As ${role}, you do not have access to MCP tools or MCP tool search — your role is strictly planning and routing. Spawn a scoped lane via sessions_spawn(label="eph:<id>"): ${laneRefs}.`,
     };
   }
+  if (matchesAny(toolName, DIRECTOR_ALWAYS_ALLOWED_PATTERNS)) return { allowed: true };
   const matching = lanes.filter(
     (l) => matchesAny(toolName, l.tools?.allow) && !matchesAny(toolName, l.tools?.deny),
   );
@@ -196,20 +193,9 @@ export type LaneRuntimeEnforcementDeps = {
   squadForMember: (agentId: string) => SquadManifest | undefined;
 };
 
-const LABEL_PROFILE_RE = /^([a-z0-9][a-z0-9-]*)(?:\s+[—-]\s+.*)?$/i;
-
 export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: LaneRuntimeEnforcementDeps): void {
-  api.on("subagent_spawned", (event) => {
-    deps.registry.bindSpawnedSession(
-      { childSessionKey: event.childSessionKey, agentId: event.agentId, label: event.label },
-      (agentId, label) => {
-        if (!agentId || !label) return undefined;
-        const manifest = deps.squadForMember(agentId);
-        const profileId = LABEL_PROFILE_RE.exec(label)?.[1]?.toLowerCase();
-        if (!manifest || !profileId) return undefined;
-        return manifest.ephemerals.some((e) => e.id === profileId) ? { squadId: manifest.id, profileId } : undefined;
-      },
-    );
+  api.on("subagent_spawned", (event, ctx) => {
+    deps.registry.bindSpawnedSession({ ...event, requesterSessionKey: ctx.requesterSessionKey });
   });
   api.on("subagent_ended", (event) => {
     deps.registry.releaseSession(event.targetSessionKey);
@@ -222,14 +208,21 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
     if (activeLane) {
       const manifest = deps.squadForId(activeLane.squadId);
       const profile = manifest?.ephemerals.find((e) => e.id === activeLane.profileId);
-      if (!profile) return undefined;
+      if (!profile || activeLane.agentId !== ctx?.agentId) {
+        return { block: true, blockReason: "The active lane policy could not be verified. Start a new scoped lane." };
+      }
       const decision = evaluateLaneToolCall(profile, event.toolName, event.params);
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
-    if (!isSpawnedSession(ctx?.sessionKey) && ctx?.agentId) {
+    if (ctx?.agentId) {
       const manifest = deps.squadForMember(ctx.agentId);
       const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
       if (!manifest || !member) return undefined;
+      if (isSpawnedSession(ctx.sessionKey)) {
+        return profilesForCaller(manifest, member.id).some(hasRuntimeToolPolicy)
+          ? { block: true, blockReason: "This child session has no verified lane policy. Use a scoped lane." }
+          : undefined;
+      }
       const decision = evaluateDirectorToolCall(manifest, member, event.toolName);
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
