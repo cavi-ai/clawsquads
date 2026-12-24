@@ -6,12 +6,11 @@
 
 import { Type } from "typebox";
 
-import type { OpenClawPluginApi } from "../../api.js";
+import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
 import { MemoryScopeDeniedError, resolveMemoryAdapter } from "./index.js";
-import type { MemoryAdapter } from "./memory-adapter.js";
+import type { CanonicalMemorySearchResult, MemoryAdapter } from "./memory-adapter.js";
 import type { MemoryStore } from "./types.js";
-import { searchNativeCanonicalMemory } from "./adapters/native-canonical-recall.js";
-import { mergeCanonicalRecall } from "./adapters/openclaw-canonical-adapter.js";
+import { mergeCanonicalRecall } from "./adapters/canonical-format.js";
 import { notAMemberMessage, resolveCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import {
@@ -34,7 +33,12 @@ export type SquadMemoryToolDeps = {
    * SQLite handle for the same squad.
    */
   storeFor?: SquadMemoryStoreResolver;
-  searchCanonical?: typeof searchNativeCanonicalMemory;
+  canonicalRecall?: {
+    adapterId: string;
+    search(
+      ctx: OpenClawPluginToolContext, config: OpenClawPluginApi["config"], query: string, maxResults: number,
+    ): Promise<CanonicalMemorySearchResult[] | undefined>;
+  };
 };
 
 export type SquadMemoryStoreResolver = (manifest: SquadManifest) => MemoryStore;
@@ -208,20 +212,21 @@ export function registerSquadMemoryTools(
         if (!resolved.ok) {
           return textResult(`Nothing was searched: ${failureText(resolved)}`, { ...resolved, hits: [] });
         }
-        const nativeRecall = bound.manifest.memory?.adapter === "openclaw-canonical" &&
-          bound.manifest.modelRouting !== "local-only" && bound.identified && !input.shared && !input.domainShared;
+        const canonicalRecall = bound.manifest.memory?.adapter === deps.canonicalRecall?.adapterId &&
+          bound.manifest.modelRouting !== "local-only" && bound.identified && !input.shared && !input.domainShared
+          ? deps.canonicalRecall : undefined;
         const limit = input.limit ?? 20;
         const [local, canonical] = await Promise.all([bound.store.recall({
           query: input.query,
           scope: resolved.scope,
           ...(input.shared ? { sharedOnly: true } : {}),
           limit: input.limit,
-        }), nativeRecall ? (deps.searchCanonical ?? searchNativeCanonicalMemory)(ctx, api.config, input.query, limit).catch(() => undefined) : undefined]);
+        }), canonicalRecall?.search(ctx, api.config, input.query, limit).catch(() => undefined)]);
         const hits = canonical ? mergeCanonicalRecall(local, canonical, limit, resolved.scope) : local;
         const text = hits.length
           ? hits.map((hit) => `- [${hit.fact.id}] ${hit.fact.text}`).join("\n")
           : `Nothing in ${resolved.label} memory matches that.`;
-        const warning = nativeRecall && !canonical ? "OpenClaw canonical memory is unavailable." : undefined;
+        const warning = canonicalRecall && !canonical ? "Canonical memory is unavailable." : undefined;
         return textResult(warning ? text + "\n" + warning : text, {
           ok: true,
           scopeLabel: resolved.label,

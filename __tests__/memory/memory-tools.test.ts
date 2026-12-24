@@ -157,12 +157,16 @@ describe("squad_memory_store", () => {
 
 describe("squad_memory_recall", () => {
   it("includes canonical results for the identified caller and keeps shared and domain searches local", async () => {
-    squad!.memory = { adapter: "openclaw-canonical" };
+    squad!.memory = { adapter: "test-corpus" };
     const fake = fakeApi();
     const store = new SquadMemoryStore({ baseDir: path.join(root, "facts") });
     opened.push(store);
     const searchCanonical = vi.fn(async () => [{ corpus: "native", path: "memory/sample.md", score: 1, snippet: "A native fact." }]);
-    registerSquadMemoryTools(fake.api, { router: router(), storeFor: () => store, searchCanonical });
+    registerSquadMemoryTools(fake.api, {
+      router: router(),
+      storeFor: () => store,
+      canonicalRecall: { adapterId: "test-corpus", search: searchCanonical },
+    });
     tools = fake.tools;
     expect(text(await call("squad_memory_recall", { query: "fact" }, "member-two"))).toContain("A native fact.");
     expect(searchCanonical).toHaveBeenCalledWith(expect.objectContaining({ agentId: "member-two" }), undefined, "fact", 20);
