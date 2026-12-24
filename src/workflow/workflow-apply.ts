@@ -47,7 +47,13 @@ export function removedApprovalSteps(saved: SquadWorkflow | undefined, next: Squ
   }
   return saved.steps.filter((step) => lost.has(step.id)).map((step) => step.id);
 }
-type WorkflowApplyOptions = ManifestChange & { operatorApproved?: boolean; sourceRevision?: string };
+type WorkflowApplyOptions = ManifestChange & {
+  operatorApproved?: boolean;
+  sourceRevision?: string;
+  expectedRevision?: string | null;
+  coordinator?: string;
+  stillPending?: () => Promise<boolean>;
+};
 export type WorkflowApplier = (squadId: string, workflow: SquadWorkflow, options?: WorkflowApplyOptions) => Promise<WorkflowApplyResult>;
 
 export type WorkflowApplierDeps = {
@@ -63,18 +69,32 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
   let chain: Promise<unknown> = Promise.resolve();
 
   const apply = async (squadId: string, workflow: SquadWorkflow, options?: WorkflowApplyOptions): Promise<WorkflowApplyResult> => {
+    if (options?.stillPending && !await options.stillPending()) {
+      return { ok: false, errors: ["The pending workflow proposal changed before the write."] };
+    }
     deps.registry.invalidate();
     const entry = deps.registry.get(squadId);
     const current = entry?.manifest;
     if (!entry || !current) {
       return { ok: false, errors: [`squad ${JSON.stringify(squadId)} is not served by this install`] };
     }
+    if (options?.coordinator && options.coordinator !== current.coordinator.id) {
+      return { ok: false, errors: ["The squad coordinator changed before the write."] };
+    }
     const checked = validateWorkflowProposal(current, workflow, deps.readHostConfig?.());
     if (!checked.ok) return checked;
     const existing = current.workflows ?? [];
     const previous = existing.find((wf) => wf.id === checked.workflow.id);
-    if (options?.sourceRevision && (!previous || workflowRevision(previous) !== options.sourceRevision)) {
+    const revision = previous ? workflowRevision(previous) : null;
+    // A verified pending item may be retried after a successful save interrupted before cleanup.
+    if (options?.stillPending && previous && revision === workflowRevision(checked.workflow)) {
+      return options.sourceRevision ? { ok: true, saved: previous } : { ok: true };
+    }
+    if (options?.sourceRevision && revision !== options.sourceRevision) {
       return { ok: false, errors: ["The graded workflow changed. Review the current version before applying a draft."] };
+    }
+    if (options?.expectedRevision !== undefined && revision !== options.expectedRevision) {
+      return { ok: false, errors: ["The saved workflow changed. Review the current version before replacing it."] };
     }
     const removed = removedApprovalSteps(previous, checked.workflow);
     if (removed.length && !options?.operatorApproved) {
@@ -96,12 +116,11 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
       return { ok: false, errors: [formatErrorMessage(error)] };
     }
     deps.registry.invalidate();
-    if (options?.sourceRevision) {
-      const saved = deps.registry.get(squadId)?.manifest?.workflows?.find((wf) => wf.id === checked.workflow.id);
-      if (!saved) return { ok: false, errors: ["The saved workflow could not be verified. Refresh the Workshop."] };
-      return { ok: true, saved };
+    const saved = deps.registry.get(squadId)?.manifest?.workflows?.find((wf) => wf.id === checked.workflow.id);
+    if (!saved || workflowRevision(saved) !== workflowRevision(checked.workflow)) {
+      return { ok: false, errors: ["The saved workflow could not be verified. Refresh the Workshop."] };
     }
-    return { ok: true };
+    return options?.sourceRevision ? { ok: true, saved } : { ok: true };
   };
 
   return (squadId, workflow, options) => {
@@ -167,11 +186,20 @@ export async function applyCoordinatorProposals(deps: CoordinatorSweepDeps): Pro
     const pending = await deps.store.list(manifest.id);
     for (const proposal of pending) {
       if (proposal.audit || proposal.submittedBy !== manifest.coordinator.id) continue;
-      const result = await deps.apply(manifest.id, proposal.workflow);
+      // A submission without a recorded base may create a workflow but cannot replace a different one.
+      const digest = proposalDigest(proposal);
+      const result = await deps.apply(manifest.id, proposal.workflow, {
+        coordinator: proposal.submittedBy,
+        expectedRevision: proposal.retryFrom ?? null,
+        stillPending: async () => (await deps.store.list(manifest.id)).some((item) => proposalDigest(item) === digest),
+      });
       if (result.ok) {
-        await deps.store.remove(manifest.id, proposal.workflow.id, {
-          only: (entry) => proposalDigest(entry) === proposalDigest(proposal),
-        });
+        const removed = await deps.store.remove(manifest.id, proposal.workflow.id, {
+          only: (entry) => proposalDigest(entry) === digest,
+        }).catch(() => false);
+        if (!removed) deps.logger?.warn?.(
+          `clawsquads: workflow ${proposal.workflow.id} for squad ${manifest.id} was saved but pending cleanup could not be verified.`,
+        );
       } else if (!result.needsApproval) {
         deps.logger?.warn?.(
           `clawsquads: workflow ${proposal.workflow.id} for squad ${manifest.id} stays pending: ${result.errors.join("; ")}`,

@@ -157,6 +157,8 @@ type AuditSource = { gradeId: string; suggestionId: string; sourceRevision: stri
 
 export type PendingWorkflowProposal = {
   workflow: SquadWorkflow;
+  /** Saved workflow observed before a direct write failed. Null means it was a creation. */
+  retryFrom?: string | null;
   audit?: { gradeId: string; suggestionId: string; proposal: WorkflowSuggestionProposal };
   /** The agent that submitted it, when the caller knew. */
   submittedBy?: string;
@@ -182,7 +184,7 @@ export type WorkflowProposalStore = {
     squadId: string,
     workflow: SquadWorkflow,
     submittedBy?: string,
-    source?: AuditSource,
+    source?: AuditSource | { retryFrom: string | null },
     /** For a failed direct save, replace only the observed proposal. Null requires an empty slot. */
     expectedProposalId?: string | null,
   ) => Promise<{ ok: true; entry: PendingWorkflowProposal } | { ok: false; errors: string[] }>;
@@ -206,6 +208,7 @@ function isPendingEntry(value: unknown): value is PendingWorkflowProposal {
   const workflow = entry.workflow as { id?: unknown } | undefined;
   const audit = entry.audit;
   return (
+    (entry.retryFrom === undefined || entry.retryFrom === null || typeof entry.retryFrom === "string") &&
     (audit === undefined || (!!audit && typeof audit.gradeId === "string" && typeof audit.suggestionId === "string" &&
       typeof audit.proposal?.id === "string" && typeof audit.proposal.revision === "string" &&
       typeof audit.proposal.sourceRevision === "string")) &&
@@ -278,7 +281,7 @@ export function createWorkflowProposalStore(
       if (!file) return { ok: false, errors: [`squad id ${JSON.stringify(squadId)} is not a valid squad id`] };
       const entry: PendingWorkflowProposal = {
         workflow,
-        ...(source ? { audit: {
+        ...(source && "retryFrom" in source ? { retryFrom: source.retryFrom } : source ? { audit: {
           gradeId: source.gradeId,
           suggestionId: source.suggestionId,
           proposal: { id: randomUUID(), sourceRevision: source.sourceRevision, revision: workflowRevision(workflow) },

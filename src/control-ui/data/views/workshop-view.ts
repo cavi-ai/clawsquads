@@ -64,7 +64,8 @@ function itemMarkup(item: WorkshopItem): string {
       ? [`proposed by ${item.submittedBy ?? "an agent"}${item.submittedAt ? ` on ${stamp(item.submittedAt)}` : ""}`]
       : []),
   ];
-  const canApply = !item.errors.length && item.diff.length > 0;
+  // A pending proposal can still need confirmation after the manifest write succeeded.
+  const canApply = !item.errors.length && (item.source === "proposal" || item.diff.length > 0);
   return (
     `<section class="panel ws-item" data-ws-item="${esc(item.id)}">` +
     `<header class="ws-head"><span class="ws-kind">${esc(KIND_LABELS[item.kind])}</span><h2>${esc(item.title)}</h2></header>` +

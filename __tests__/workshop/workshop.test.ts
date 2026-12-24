@@ -125,6 +125,38 @@ describe("findWorkshopItem", () => {
 describe("a proposal that is submitted again while the operator acts on it", () => {
   const newer = { ...notesPass, goal: "A newer goal nobody has read" };
 
+  it("does not apply a proposal withdrawn while its write was queued", async () => {
+    const { deps, manifest, proposals, workflowIds } = await workshopFixture(roots);
+    await proposals.put("crew", notesPass, "quill");
+    const queued = { ...deps, apply: async (...args: Parameters<typeof deps.apply>) => {
+      await proposals.remove("crew", "notes-pass");
+      return deps.apply(...args);
+    } };
+    expect(await applyWorkshopItem(queued, manifest(), "proposal:notes-pass")).toMatchObject({ ok: false });
+    expect(await workflowIds()).toEqual([]);
+  });
+
+  it.each(["refusal", "exception", "unreadable store"])("reports a written workflow if the pending removal fails with %s", async reason => {
+    const { deps, manifest, proposals, workflowIds } = await workshopFixture(roots);
+    await proposals.put("crew", notesPass, "quill");
+    let readable = true;
+    const interrupted = { ...deps, proposals: {
+      ...proposals,
+      list: async (squadId: string) => readable ? proposals.list(squadId) : [],
+      remove: async () => {
+        if (reason === "exception") throw new Error("Entry is locked");
+        readable = reason !== "unreadable store";
+        return false;
+      },
+    } };
+    const result = await applyWorkshopItem(interrupted, manifest(), "proposal:notes-pass");
+    expect(result).toMatchObject({ ok: false, errors: [expect.stringMatching(/written.*pending/i)] });
+    expect(await workflowIds()).toEqual(["notes-pass"]);
+    expect(await proposals.list("crew")).toHaveLength(1);
+    expect((await applyWorkshopItem(deps, manifest(), "proposal:notes-pass")).ok).toBe(true);
+    expect(await proposals.list("crew")).toHaveLength(0);
+  });
+
   it("stays pending when the version before it is applied", async () => {
     const { deps, manifest, proposals, workflowIds } = await workshopFixture(roots);
     await proposals.put("crew", notesPass as never, "quill");

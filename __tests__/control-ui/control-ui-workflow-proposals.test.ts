@@ -2,6 +2,7 @@
 // the squad's pending proposals, Approve (the manifest route with approvedWorkflow) retires the
 // pending entry only after the manifest write succeeds, and workflow-reject removes one.
 import { mkdtempSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -12,6 +13,8 @@ import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, registerControlUiPa
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { manifestReadDigest, rememberManifestRead } from "../../src/manifest/squad-manifest-file.js";
+import { workflowRevision } from "../../src/workflow/workflow-run.js";
 import { createWorkflowProposalStore, type WorkflowProposalStore } from "../../src/workflow/workflow-proposals.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { res } from "../helpers/route-response.js";
@@ -49,7 +52,7 @@ const flow = {
   ],
 };
 
-function setup(overrides: { writeManifest?: () => Promise<void> } = {}) {
+function setup(overrides: { writeManifest?: (file: string, manifest: SquadManifest) => Promise<void> } = {}) {
   const routes: RouteParams[] = [];
   const api = {
     registerHttpRoute: (params: RouteParams) => routes.push(params),
@@ -58,20 +61,22 @@ function setup(overrides: { writeManifest?: () => Promise<void> } = {}) {
     logger: { info() {}, warn() {}, error() {}, debug() {} },
   } as unknown as OpenClawPluginApi;
   const m = squad();
-  const store: WorkflowProposalStore = createWorkflowProposalStore(mkdtempSync(path.join(os.tmpdir(), "wf-pending-")));
+  const ledger = openLedger(":memory:");
+  const manifestPath = path.join(mkdtempSync(path.join(os.tmpdir(), "wf-squad-")), "squad.json");
+  const store: WorkflowProposalStore = createWorkflowProposalStore(mkdtempSync(path.join(os.tmpdir(), "wf-pending-")), undefined, ledger);
   registerControlUiPanel(api, {
-    registry: createStaticRegistry([{ id: "squad-alpha", path: "/srv/squads/squad-alpha/squad.json", manifest: m }]),
+    registry: createStaticRegistry([{ id: "squad-alpha", path: manifestPath, manifest: m }]),
     run: host,
-    ledger: openLedger(":memory:"),
+    ledger,
     lastSquadPath: path.join(mkdtempSync(path.join(os.tmpdir(), "wf-last-")), "last.json"),
     workflowProposals: store,
     archetypes: async () => [],
     getLive: async () => ({ at: 1, gateway: { ok: true, data: {}, ms: 0 }, cards: { ok: false, reason: "off", ms: 0 }, usage: { ok: true, data: {}, ms: 0 } }) as LiveData,
     prewarm: false,
-    writeManifest: overrides.writeManifest ?? (async () => {}),
+    writeManifest: overrides.writeManifest ?? ((file, manifest) => writeFile(file, JSON.stringify(manifest))),
   });
   const route = (p: string) => routes.find((r) => r.path === p)!;
-  return { m, store, get: route(PANEL_PATH), manifestRoute: route(PANEL_MANIFEST_PATH), action: route(PANEL_ACTION_PATH) };
+  return { m, store, ledger, manifestPath, get: route(PANEL_PATH), manifestRoute: route(PANEL_MANIFEST_PATH), action: route(PANEL_ACTION_PATH) };
 }
 
 function post(url: string, body: unknown) {
@@ -149,6 +154,74 @@ describe("pending workflow proposals in the tab", () => {
     expect(await store.list(m.id)).toMatchObject([{ workflow: flow }]);
   });
 
+  it.each([false, true])("verifies the operator's edited workflow before retiring it (superseded: %s)", async superseded => {
+    const { get, store, manifestRoute, m } = setup({ writeManifest: async (file, manifest) => {
+      await writeFile(file, JSON.stringify(superseded ? { ...manifest, workflows: [flow] } : manifest));
+    } });
+    await store.put(m.id, flow, "member-one");
+    const page = await loadPage(get);
+    const r = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, manifest: { ...m, workflows: [{ ...flow, name: "Edited" }] },
+      approvedWorkflow: flow.id, approvedProposalId: page.workflowProposals[0].proposalId,
+    }), r.io);
+    expect(r.out.statusCode).toBe(superseded ? 409 : 200);
+    expect(await store.list(m.id)).toHaveLength(superseded ? 1 : 0);
+  });
+
+  it.each(["exact", "superseded", "edited", "changed on disk", "unrelated edit"])("handles an audit cleanup retry with %s content", async kind => {
+    const writeManifest = vi.fn(async () => {});
+    const { m, store, ledger, manifestPath, get, manifestRoute } = setup({ writeManifest });
+    const draft = { ...flow, name: "Reviewed revision" };
+    const newer = { ...flow, name: "Later operator revision" };
+    m.workflows = [kind === "superseded" ? newer : draft];
+    rememberManifestRead(m, JSON.stringify(m));
+    await writeFile(manifestPath, JSON.stringify(m));
+    const source = { gradeId: "grade", suggestionId: "review", sourceRevision: workflowRevision(flow) };
+    const dim = { score: 80, rationale: "Reviewed" };
+    ledger.recordWorkflowGrade!({
+      id: source.gradeId, squad: m.id, workflow: flow.id, runNumber: 1, trigger: "on-demand",
+      auditorModel: "test/reviewer", auditorProvider: "test", impartiality: "operator-override",
+      scoredAt: 1000, overallScore: 80, summary: "Review",
+      rubric: { quality: dim, completeness: dim, efficiency: dim, adherence: dim, reliability: dim },
+      metrics: {
+        revision: source.sourceRevision, tasks: 1, completed: 1, failed: 0, firstPass: 1, sentBack: 0,
+        tokens: 20, inputTokens: 10, outputTokens: 10, cost: null, durationMs: 100, toolCalls: 1, denials: 0, successRatePct: 100,
+      },
+      findings: [], suggestions: [{ id: source.suggestionId, kind: "workflow_patch", target: flow.id, summary: "Rename", rationale: "Clarify", status: "pending" }],
+    });
+    const stored = await store.put(m.id, draft, undefined, source);
+    expect(stored.ok).toBe(true);
+    const page = await loadPage(get);
+    if (kind === "changed on disk") await writeFile(manifestPath, JSON.stringify({ ...m, workflows: [newer] }));
+    const r = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, baseDigest: manifestReadDigest(m),
+      manifest: { ...m, ...(kind === "unrelated edit" ? { name: "New squad name" } : {}), workflows: [kind === "edited" ? newer : draft] },
+      approvedWorkflow: flow.id, approvedProposalId: page.workflowProposals[0].proposalId,
+    }), r.io);
+    expect(r.out.statusCode).toBe(kind === "exact" ? 200 : 409);
+    expect(writeManifest).not.toHaveBeenCalled();
+    expect(await store.list(m.id)).toHaveLength(kind === "exact" ? 0 : 1);
+    expect(ledger.getWorkflowGrade!(source.gradeId)?.suggestions[0]?.status).toBe(kind === "exact" ? "applied" : "proposed");
+    if (kind === "exact") expect(JSON.parse(r.out.body).snapshot.manifestDigest).toBe(manifestReadDigest(m));
+  });
+
+  it("reports a saved workflow separately from a failed pending cleanup", async () => {
+    const { get, store, manifestRoute, m } = setup();
+    await store.put(m.id, flow, "member-one");
+    const page = await loadPage(get);
+    vi.spyOn(store, "remove").mockRejectedValueOnce(new Error("disk full"));
+    const r = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, manifest: { ...m, workflows: [flow] },
+      approvedWorkflow: flow.id, approvedProposalId: page.workflowProposals[0].proposalId,
+    }), r.io);
+    expect(r.out.statusCode).toBe(409);
+    expect(JSON.parse(r.out.body).errors[0]).toContain("Manifest written");
+    expect(await store.list(m.id)).toHaveLength(1);
+  });
+
   it("a failed manifest write leaves the proposal pending", async () => {
     const { get, store, manifestRoute, m } = setup({ writeManifest: async () => { throw new Error("disk full"); } });
     await store.put(m.id, flow as never, "member-one");
@@ -186,7 +259,10 @@ describe("pending workflow proposals in the tab", () => {
   it("keeps a replacement submitted while the reviewed manifest is being written", async () => {
     const replacement = { ...flow, name: "Revised workflow" };
     const { get, store, manifestRoute, m } = setup({
-      writeManifest: async () => { await store.put(m.id, replacement, "member-two"); },
+      writeManifest: async (file, manifest) => {
+        await writeFile(file, JSON.stringify(manifest));
+        await store.put(m.id, replacement, "member-two");
+      },
     });
     await store.put(m.id, flow, "member-one");
     const page = await loadPage(get);
