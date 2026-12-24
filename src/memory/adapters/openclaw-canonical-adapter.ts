@@ -2,28 +2,12 @@
 // storage so third-party memory plugins speaking OpenClaw's canonical schema plug straight in.
 import type {
   CanonicalMemoryCorpusProvider,
-  CanonicalMemorySearchResult,
   MemoryAdapter,
   MemoryAdapterContext,
 } from "../memory-adapter.js";
 import { SquadMemoryStore } from "../sqlite-memory-store.js";
-import type { MemoryFact, MemoryScope, MemoryStore, RecallHit, RecallQuery } from "../types.js";
-
-export function mergeCanonicalRecall(localHits: readonly RecallHit[], remoteHits: readonly CanonicalMemorySearchResult[], limit: number, scope: MemoryScope = {}): RecallHit[] {
-  const seen = new Set(localHits.map((hit) => hit.fact.id));
-  const merged = [...localHits];
-  for (const hit of remoteHits) {
-    const id = hit.id ?? hit.path;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const now = hit.updatedAt ?? new Date().toISOString();
-    merged.push({
-      fact: { id, text: hit.snippet, scope, source: hit.source ?? hit.sourcePath ?? hit.corpus, createdAt: now, updatedAt: now },
-      score: -hit.score,
-    });
-  }
-  return merged.slice(0, limit);
-}
+import type { MemoryFact, MemoryStore, RecallHit, RecallQuery } from "../types.js";
+import { mergeCanonicalRecall } from "./canonical-format.js";
 
 export function wrapCanonicalCorpusStore(
   local: MemoryStore,
