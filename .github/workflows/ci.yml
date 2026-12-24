@@ -34,4 +34,6 @@ jobs:
 
       - run: pnpm build
 
+      - run: pnpm exec eslint index.ts api.ts src
+
       - run: pnpm test --pool=threads --maxWorkers=4 --no-isolate

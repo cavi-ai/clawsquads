@@ -10,7 +10,7 @@ import { memberFolder, type MemberFolder } from "../host/member/member-folder.js
 import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { fail, type Failure } from "../values.js";
 import { workflowRevision } from "../workflow/workflow-run.js";
-import { approvalRestrictedSteps, foldSwarmBoard, parseBoardTranscript, type SwarmBoardState } from "./swarm-board.js";
+import { approvalRestrictedSteps, foldSwarmBoard, parseBoardTranscript, swarmPrerequisitesComplete, type SwarmBoardState } from "./swarm-board.js";
 import { renderSwarmBrief } from "./swarm-brief.js";
 import { isSafeRunId, resolveSwarmRunDir, resolveSwarmRunReference, SWARM_DIR_NAME } from "./swarm-paths.js";
 import { compileSwarmBundle, SWARM_PLAN_SCHEMA, type SwarmBundle, type SwarmPlan, type SwarmWorker } from "./swarm-plan.js";
@@ -286,12 +286,17 @@ export async function ingestSwarmRun(manifest: SquadManifest, runDirInput: strin
 
   const inWorkflow = state.steps.filter((step) => known.has(step.id));
   const approvalRestricted = approvalRestrictedSteps(workflowSteps);
+  const completedSteps = inWorkflow.filter((step) => step.status === "done" && !approvalRestricted.has(step.id)).map((step) => step.id);
+  const prerequisitesComplete = swarmPrerequisitesComplete(workflowSteps, new Set(completedSteps));
+  const awaitingApproval = new Set(inWorkflow.filter((step) => step.awaitingApproval).map((step) => step.id));
   const squad: SwarmSquadSync = {
     ...(workflow ? { workflowId: workflow.id } : {}),
-    completedSteps: inWorkflow.filter((step) => step.status === "done" && !approvalRestricted.has(step.id)).map((step) => step.id),
+    completedSteps,
     blockedSteps: inWorkflow.filter((step) => step.status === "blocked").map((step) => step.id),
     activeSteps: inWorkflow.filter((step) => step.status === "working").map((step) => step.id),
-    pendingApprovals: workflowSteps.flatMap((step) => step.approval ? [{ stepId: step.id, prompt: step.approval.prompt }] : []),
+    pendingApprovals: workflowSteps.flatMap((step) => step.approval && awaitingApproval.has(step.id) && prerequisitesComplete(step.id)
+      ? [{ stepId: step.id, prompt: step.approval.prompt }]
+      : []),
   };
   const result: IngestSwarmResult = { ok: true, state, squad, warnings };
   if (options.persist) {

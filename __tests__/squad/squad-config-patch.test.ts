@@ -330,6 +330,19 @@ describe("OpenShell and host-owned sandbox settings", () => {
 });
 
 describe("removeMemberConfigPatch: binds the squad does not own", () => {
+  it("preserves an attached agent's image, network and allowlist when removing its only bind", () => {
+    const own = { image: "own:1", network: "none", allowedBindSources: ["/own"] };
+    const draft: HostConfigDraft = { agents: { entries: { vale: { sandbox: { docker: structuredClone(own) } } } } };
+    const attachedIds = new Set(["vale"]);
+    const patch = buildMemberConfigPatch([attach({ sharedMountConfig })], { hostSandboxed: () => true });
+    applyMemberConfigPatch(draft, patch, { attachedIds, writeBindAllowlist: true });
+    expect(draft.agents?.entries?.vale?.sandbox?.docker?.binds).toEqual(["/shared:/squad:rw"]);
+
+    removeMemberConfigPatch(draft, ["vale"], "/shared", attachedIds);
+
+    expect(draft.agents?.entries?.vale?.sandbox?.docker).toEqual(own);
+  });
+
   it("keeps an agent's own binds and image and removes only the squad bind", () => {
     const draft: HostConfigDraft = {
       agents: { entries: { vale: { sandbox: { docker: { binds: ["/own/a:/a:rw", "/srv/shared:/squad:rw", "/own/b:/b:ro"], image: "own:1", network: "none", allowedBindSources: ["/own", "/srv/shared"] } } } } },

@@ -144,14 +144,18 @@ export function parseClipBody(input: unknown): ClipParse {
   return { ok: true, clip: { squad, url, sourceKind, title, markdown, ...(selection ? { selection } : {}), ...(legacyText ? { legacyText } : {}), tags, media, files, ingest: body.ingest !== false } };
 }
 
-/** The same page, text and attachments hash the same, whatever the title and tags. */
+/** The same page, text, media links and attachments hash the same, whatever the title and tags. */
 export function clipHash(clip: Clip): string {
   return clipHasher(clip)();
 }
 
 /** Reuses attachment digests while comparing the incoming clip to saved notes. */
-export function clipHasher(clip: Clip): (url?: string, text?: ClipText) => string {
+export function clipHasher(clip: Clip): (url?: string, text?: ClipText, format?: "legacy") => string {
   const files = clip.files.map((f) => `${f.name}:${createHash("sha256").update(f.data).digest("hex")}`);
-  return (url = clip.url, { markdown, selection } = clip) =>
-    createHash("sha256").update(JSON.stringify({ url, markdown, selection: selection ?? "", files })).digest("hex");
+  const media = clip.media.map((item) => item.url.trim());
+  return (url = clip.url, { markdown, selection } = clip, format) =>
+    createHash("sha256").update(JSON.stringify({
+      url, markdown, selection: selection ?? "", files,
+      ...(media.length && format !== "legacy" ? { media } : {}),
+    })).digest("hex");
 }

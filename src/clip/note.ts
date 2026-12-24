@@ -12,6 +12,7 @@ export type ClipNote = {
   /** When it was clipped, as the note states it: a date or a timestamp. Empty when absent. */
   created: string;
   tags: string[];
+  media?: string[];
   /** Present only on a note the squad's own clip writer saved. */
   hash?: string;
   author: string[];
@@ -42,11 +43,13 @@ export function readClipNote(document: string): ClipNote | undefined {
   const hash = clippedAt && source === url ? text("hash") : undefined;
   const published = text("published");
   const description = text("description");
+  const media = frontmatterList(data.media);
   return {
     title: text("title") ?? "",
     source,
     created: clippedAt ?? text("created") ?? "",
     tags: frontmatterTags(data.tags),
+    ...(media.length ? { media } : {}),
     ...(hash ? { hash } : {}),
     author: frontmatterList(data.author).map((name) => name.replace(/^\[\[|\]\]$/g, "").trim()).filter(Boolean),
     ...(published ? { published } : {}),

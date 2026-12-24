@@ -167,7 +167,7 @@ describe("status derivation", () => {
     board(runDir, [{ agent: "director", text: "[done] brief" }, { agent: "director", text: "working on approve" }]);
     const s = await state(runDir);
     expect(byId(s.steps, "brief").status).toBe("done");
-    expect(byId(s.steps, "approve").status).toBe("working");
+    expect(byId(s.steps, "approve")).toMatchObject({ status: "working", awaitingApproval: false });
   });
 
   it("flags messages from agents that are not on the roster", async () => {
@@ -258,7 +258,8 @@ describe("Swarm -> Squad round trip", () => {
     const { manifest, runDir, sharedDir } = await exported("trip");
     const before = await ingestSwarmRun(manifest, runDir);
     if (!before.ok) throw new Error(before.errors.join("; "));
-    expect(before.squad).toMatchObject({ workflowId: "release-video", completedSteps: [], pendingApprovals: [{ stepId: "approve", prompt: "Approve final video?" }] });
+    expect(before.squad).toMatchObject({ workflowId: "release-video", completedSteps: [], pendingApprovals: [] });
+    expect(byId(before.state.steps, "approve")).toMatchObject({ awaitingApproval: false, status: "waiting" });
 
     fs.mkdirSync(path.join(sharedDir, "shots"));
     board(runDir, [
@@ -269,7 +270,7 @@ describe("Swarm -> Squad round trip", () => {
     ]);
     const mid = await ingestSwarmRun(manifest, runDir, { persist: true, now: () => new Date("2026-12-24T06:00:00Z") });
     if (!mid.ok) throw new Error(mid.errors.join("; "));
-    expect(mid.squad).toMatchObject({ completedSteps: ["brief", "audio"], blockedSteps: ["scenes"], activeSteps: [] });
+    expect(mid.squad).toMatchObject({ completedSteps: ["brief", "audio"], blockedSteps: ["scenes"], activeSteps: [], pendingApprovals: [] });
     expect(mid.state.screenshots).toEqual([expect.objectContaining({ caption: "Mixer open", path: path.join(sharedDir, "shots", "mix.png") })]);
     const saved = JSON.parse(fs.readFileSync(mid.statePath!, "utf8"));
     expect(saved).toMatchObject({ schema: "swarm-state-v1", syncedAt: "2026-12-24T06:00:00.000Z", status: "blocked", squad: { blockedSteps: ["scenes"] } });
@@ -289,6 +290,21 @@ describe("Swarm -> Squad round trip", () => {
     expect(after.squad).toMatchObject({ completedSteps: ["brief", "audio", "scenes"], blockedSteps: [], pendingApprovals: [{ stepId: "approve" }] });
     expect(after.state.status).toBe("working");
     expect(await listSwarmRuns(sharedDir)).toEqual([expect.objectContaining({ runId: "trip", workflowId: "release-video", goal: "Release Video", synced: true })]);
+  });
+
+  it("shows a gate only after its prerequisites pass verification", async () => {
+    const { manifest, runDir } = await exported("verified-prerequisites");
+    const prerequisites = [
+      { agent: "director", text: "[done] brief" },
+      { agent: "composer", text: "[done] audio" },
+      { agent: "visuals", text: "[done] scenes" },
+    ];
+    board(runDir, prerequisites);
+    expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({ ok: true, squad: { pendingApprovals: [] } });
+    board(runDir, [...prerequisites, { agent: "verifier", text: "[done] audio" }]);
+    expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({
+      ok: true, squad: { pendingApprovals: [{ stepId: "approve", prompt: "Approve final video?" }] },
+    });
   });
 
   it("refuses a run that belongs to another squad or to a workflow the squad no longer has", async () => {
@@ -347,7 +363,7 @@ describe("Swarm -> Squad round trip", () => {
     }
     fs.writeFileSync(run.files.plan, JSON.stringify(plan));
     await expect(ingestSwarmRun(manifest, run.runId)).resolves.toMatchObject({
-      ok: true, squad: { completedSteps: [], pendingApprovals: [{ stepId: "approve" }] },
+      ok: true, squad: { completedSteps: [], pendingApprovals: [] },
     });
   });
 
