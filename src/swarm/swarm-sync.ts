@@ -286,8 +286,9 @@ export async function ingestSwarmRun(manifest: SquadManifest, runDirInput: strin
 
   const inWorkflow = state.steps.filter((step) => known.has(step.id));
   const approvalRestricted = approvalRestrictedSteps(workflowSteps);
-  const completedSteps = inWorkflow.filter((step) => step.status === "done" && !approvalRestricted.has(step.id)).map((step) => step.id);
-  const prerequisitesComplete = swarmPrerequisitesComplete(workflowSteps, new Set(completedSteps));
+  const reportedDone = inWorkflow.filter((step) => step.status === "done" && !approvalRestricted.has(step.id)).map((step) => step.id);
+  const prerequisitesComplete = swarmPrerequisitesComplete(workflowSteps, new Set(reportedDone));
+  const completedSteps = reportedDone.filter(prerequisitesComplete);
   const awaitingApproval = new Set(inWorkflow.filter((step) => step.awaitingApproval).map((step) => step.id));
   const squad: SwarmSquadSync = {
     ...(workflow ? { workflowId: workflow.id } : {}),

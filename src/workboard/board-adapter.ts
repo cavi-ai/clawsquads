@@ -1,6 +1,7 @@
 // Pluggable board adapter contract so squads can use OpenClaw Workboard or ClawSquads' own
 // durable internal board without tight coupling to either implementation.
 import type { WorkboardPort } from "../host/host-port.js";
+import type { SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 
@@ -25,6 +26,7 @@ export type BoardAdapterDescriptor = {
 
 export type BoardAdapterContext = {
   run: ClawCommandRunner;
+  manifest?: SquadManifest;
   callGateway?: GatewayRpcCaller;
   hostConfig?: unknown;
   stateDir?: string;

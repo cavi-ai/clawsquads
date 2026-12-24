@@ -382,7 +382,11 @@ function workflowLangGraphEntry(workflowId) {
   if (!Object.prototype.hasOwnProperty.call(state.workflowLangGraph, workflowId)) {
     state.workflowLangGraph[workflowId] = { busy: false, result: null, error: "" };
   }
-  return state.workflowLangGraph[workflowId];
+  var entry = state.workflowLangGraph[workflowId];
+  var saved = state.live?.langGraphApprovals?.find(function (run) { return run.workflowId === workflowId; });
+  if (!entry.result && saved) entry.result = Object.assign({ status: "needs_approval" }, saved);
+  if (entry.result?.threadId === saved?.threadId && saved) entry.result.stale = saved.stale;
+  return entry;
 }
 async function runWorkflowLangGraph(workflowId) {
   var entry = workflowLangGraphEntry(workflowId);
@@ -451,7 +455,7 @@ function renderWorkflowLangGraphResult(workflowId) {
     var controls = approvals.map(function (approval, index) {
       var attrs = ' data-wf-id="' + esc(workflowId) + '" data-wf-lg-approval="' + index + '"' + (entry.busy ? " disabled" : "");
       return '<p>' + esc(approval.prompt) + '</p><div class="wf-gate-actions">' +
-        '<button type="button" class="btn primary" data-wf-langgraph-resume="approve"' + attrs + '>Approve &amp; resume</button>' +
+        '<button type="button" class="btn primary" data-wf-langgraph-resume="approve"' + attrs + (res.stale && !entry.busy ? " disabled" : "") + '>Approve &amp; resume</button>' +
         '<button type="button" class="btn ghost sm" data-wf-langgraph-resume="reject"' + attrs + '>Reject</button></div>';
     }).join("");
     return (

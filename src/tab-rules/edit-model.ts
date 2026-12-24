@@ -217,7 +217,7 @@ const MEMORY_ADAPTER_HELP = {
   knowledge: "Uses OpenClaw's shared knowledge store.",
   "obsidian-vault": "Reads markdown notes from a local Obsidian vault folder.",
   "sqlite-markdown": "Stores squad facts in SQLite with markdown sync.",
-  "openclaw-canonical": "Reads and writes OpenClaw's canonical memory index.",
+  "openclaw-canonical": "Searches the caller's OpenClaw memory alongside scoped squad facts.",
 };
 const MEMORY_VAULT_MAX_LEN = 1024;
 const ABSOLUTE_PATH_RE = /^(\/|[A-Za-z]:[\\/])/;

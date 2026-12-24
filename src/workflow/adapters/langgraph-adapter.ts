@@ -2,6 +2,7 @@
 // JSON spec + runnable Python StateGraph source, and dispatches/resumes runs against a LangGraph
 // Server HTTP API with explicit approval interrupts and `Command(resume=...)`.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { createHash } from "node:crypto";
 import { squadWorkflowSessionKey } from "../../host/session-key.js";
 import { listProjects, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import { computeWaves, formatStepCardNotes } from "../../squad/squad-workflow.js";
@@ -16,6 +17,9 @@ import type {
   WorkflowEngineValidation,
 } from "../engine-adapter.js";
 import { fail, type Failure } from "../../values.js";
+import { withWriteLock } from "../../memory/fact-file.js";
+import { workflowRevision } from "../workflow-run.js";
+import { langGraphCheckpointPath, loadLangGraphCheckpoint, saveLangGraphCheckpoint } from "./langgraph-checkpoints.js";
 
 export type LangGraphNodeSpec = {
   id: string;
@@ -317,6 +321,8 @@ function langGraphInterrupts(payload: unknown, workflow: SquadWorkflow) {
   return { interrupted, approvals };
 }
 
+const endpointIdentity = (url: string) => createHash("sha256").update(url).digest("hex");
+
 const localOnlyRefusal = (): WorkflowEngineRunResult => ({
   ok: false, engine: "langgraph", errors: ["Local-only squads can export a LangGraph spec. Use Workboard or Lobster to run it in OpenClaw."],
 });
@@ -412,54 +418,64 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
 
     if (ctx.manifest.modelRouting === "local-only") return localOnlyRefusal();
     const fetchFn = ctx.fetch ?? globalThis.fetch;
-    const options = requestOptions(ctx, env);
     const assistantId = typeof ctx.args?.assistantId === "string" && ctx.args.assistantId.trim()
       ? ctx.args.assistantId.trim()
       : ctx.workflow.id;
 
     try {
-      const threadRes = await fetchFn(`${endpoint.url}/threads`, {
-        ...options,
-        method: "POST",
-        body: JSON.stringify({ metadata: { squad_id: ctx.manifest.id, workflow_id: ctx.workflow.id, assistant_id: assistantId } }),
-      });
-      if (!threadRes.ok) {
-        return { ok: false, engine: "langgraph", errors: [`LangGraph POST /threads failed (${threadRes.status})`] };
-      }
-      const threadJson = (await threadRes.json()) as { thread_id?: string };
-      const threadId = typeof threadJson.thread_id === "string" ? threadJson.thread_id.trim() : "";
-      if (!/^[a-zA-Z0-9_-]+$/.test(threadId)) {
-        return { ok: false, engine: "langgraph", errors: ["LangGraph /threads response has an invalid thread_id"] };
-      }
+      const file = langGraphCheckpointPath(ctx.manifest.id, ctx.workflow.id, ctx.stateDir);
+      return await withWriteLock(file, async (): Promise<WorkflowEngineRunResult> => {
+        const existing = await loadLangGraphCheckpoint(file);
+        if (existing && !existing.closed) {
+          return { ok: false, engine: "langgraph", errors: ["This workflow already has a LangGraph run waiting for approval."] };
+        }
+        const options = requestOptions(ctx, env);
+        const threadRes = await fetchFn(`${endpoint.url}/threads`, {
+          ...options,
+          method: "POST",
+          body: JSON.stringify({ metadata: { squad_id: ctx.manifest.id, workflow_id: ctx.workflow.id, assistant_id: assistantId } }),
+        });
+        if (!threadRes.ok) {
+          return { ok: false, engine: "langgraph", errors: [`LangGraph POST /threads failed (${threadRes.status})`] };
+        }
+        const threadJson = (await threadRes.json()) as { thread_id?: string };
+        const threadId = typeof threadJson.thread_id === "string" ? threadJson.thread_id.trim() : "";
+        if (!/^[a-zA-Z0-9_-]+$/.test(threadId)) {
+          return { ok: false, engine: "langgraph", errors: ["LangGraph /threads response has an invalid thread_id"] };
+        }
 
-      const runRes = await fetchFn(`${endpoint.url}/threads/${encodeURIComponent(threadId)}/runs/wait`, {
-        ...options,
-        method: "POST",
-        body: JSON.stringify({
-          assistant_id: assistantId,
-          input: {
-            squad_id: ctx.manifest.id,
-            workflow_id: ctx.workflow.id,
-            inputs: ctx.args?.inputs ?? {},
-          },
-          config: spec.assistantConfig,
-        }),
+        const runRes = await fetchFn(`${endpoint.url}/threads/${encodeURIComponent(threadId)}/runs/wait`, {
+          ...options,
+          method: "POST",
+          body: JSON.stringify({
+            assistant_id: assistantId,
+            input: {
+              squad_id: ctx.manifest.id,
+              workflow_id: ctx.workflow.id,
+              inputs: ctx.args?.inputs ?? {},
+            },
+            config: spec.assistantConfig,
+          }),
+        });
+        if (!runRes.ok) {
+          return { ok: false, engine: "langgraph", errors: [`LangGraph POST /runs/wait failed (${runRes.status})`] };
+        }
+        const output = await runRes.json();
+        const { interrupted, approvals } = langGraphInterrupts(output, ctx.workflow);
+        if (interrupted) {
+          await saveLangGraphCheckpoint(file, { threadId, assistantId, revision: workflowRevision(ctx.workflow), endpoint: endpointIdentity(endpoint.url!), approvals });
+        }
+        return {
+          ok: true,
+          engine: "langgraph",
+          status: interrupted ? "needs_approval" : "ok",
+          threadId,
+          assistantId,
+          output,
+          spec,
+          ...(interrupted ? { approvals } : {}),
+        };
       });
-      if (!runRes.ok) {
-        return { ok: false, engine: "langgraph", errors: [`LangGraph POST /runs/wait failed (${runRes.status})`] };
-      }
-      const output = await runRes.json();
-      const { interrupted, approvals } = langGraphInterrupts(output, ctx.workflow);
-      return {
-        ok: true,
-        engine: "langgraph",
-        status: interrupted ? "needs_approval" : "ok",
-        threadId,
-        assistantId,
-        output,
-        spec,
-        ...(interrupted ? { approvals } : {}),
-      };
     } catch (error) {
       return {
         ok: false,
@@ -474,7 +490,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
     if (!threadId || !/^[a-zA-Z0-9_-]+$/.test(threadId)) {
       return { ok: false, engine: "langgraph", errors: ["LangGraph resume requires a valid threadId"] };
     }
-    if (!ctx.stepId || !ctx.workflow.steps.some((step) => step.id === ctx.stepId && step.approval)) {
+    if (!ctx.stepId) {
       return { ok: false, engine: "langgraph", errors: ["LangGraph resume requires the id of a gated step"] };
     }
     const env = ctx.env ?? process.env;
@@ -486,44 +502,68 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
     }
 
     const fetchFn = ctx.fetch ?? globalThis.fetch;
-    const options = requestOptions(ctx, env);
     const assistantId = typeof ctx.args?.assistantId === "string" && ctx.args.assistantId.trim()
       ? ctx.args.assistantId.trim()
       : ctx.workflow.id;
 
     try {
-      const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(threadId)}`;
-      const thread = await fetchFn(threadUrl, options);
-      if (!thread.ok) return { ok: false, engine: "langgraph", errors: [`LangGraph thread lookup failed (${thread.status})`] };
-      const { metadata } = (await thread.json()) as { metadata?: Record<string, unknown> };
-      if (metadata?.squad_id !== ctx.manifest.id || metadata.workflow_id !== ctx.workflow.id || metadata.assistant_id !== assistantId) {
-        return { ok: false, engine: "langgraph", errors: ["The LangGraph thread belongs to a different squad, workflow, or assistant"] };
-      }
-      const decision = { approved: ctx.approved, stepId: ctx.stepId };
-      const runRes = await fetchFn(`${endpoint.url}/threads/${encodeURIComponent(threadId)}/runs/wait`, {
-        ...options,
-        method: "POST",
-        body: JSON.stringify({
-          assistant_id: assistantId,
-          command: {
-            resume: ctx.approvalId ? { [ctx.approvalId]: decision } : decision,
-          },
-        }),
+      const file = langGraphCheckpointPath(ctx.manifest.id, ctx.workflow.id, ctx.stateDir);
+      return await withWriteLock(file, async (): Promise<WorkflowEngineRunResult> => {
+        const saved = await loadLangGraphCheckpoint(file);
+        const revision = workflowRevision(ctx.workflow);
+        if (saved?.closed && saved.threadId === threadId) {
+          return { ok: false, engine: "langgraph", errors: ["This LangGraph approval has already been resolved."] };
+        }
+        if (saved && !saved.closed) {
+          if (saved.threadId !== threadId || saved.assistantId !== assistantId || saved.endpoint !== endpointIdentity(endpoint.url!) ||
+              !saved.approvals.some((approval) => approval.stepId === ctx.stepId && approval.approvalId === ctx.approvalId)) {
+            return { ok: false, engine: "langgraph", errors: ["This approval does not match the saved LangGraph checkpoint."] };
+          }
+          if (ctx.approved && saved.revision !== revision) {
+            return { ok: false, engine: "langgraph", errors: ["The workflow changed. Reject the saved approval or restore its workflow revision."] };
+          }
+        } else if (!ctx.workflow.steps.some((step) => step.id === ctx.stepId && step.approval)) {
+          return { ok: false, engine: "langgraph", errors: ["LangGraph resume requires the id of a gated step"] };
+        }
+        const options = requestOptions(ctx, env);
+        const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(threadId)}`;
+        const thread = await fetchFn(threadUrl, options);
+        if (!thread.ok) return { ok: false, engine: "langgraph", errors: [`LangGraph thread lookup failed (${thread.status})`] };
+        const { metadata } = (await thread.json()) as { metadata?: Record<string, unknown> };
+        if (metadata?.squad_id !== ctx.manifest.id || metadata.workflow_id !== ctx.workflow.id || metadata.assistant_id !== assistantId) {
+          return { ok: false, engine: "langgraph", errors: ["The LangGraph thread belongs to a different squad, workflow, or assistant"] };
+        }
+        const decision = { approved: ctx.approved, stepId: ctx.stepId };
+        const runRes = await fetchFn(`${endpoint.url}/threads/${encodeURIComponent(threadId)}/runs/wait`, {
+          ...options,
+          method: "POST",
+          body: JSON.stringify({
+            assistant_id: assistantId,
+            command: {
+              resume: ctx.approvalId ? { [ctx.approvalId]: decision } : decision,
+            },
+          }),
+        });
+        if (!runRes.ok) {
+          return { ok: false, engine: "langgraph", errors: [`LangGraph resume /runs/wait failed (${runRes.status})`] };
+        }
+        const output = await runRes.json();
+        const { interrupted, approvals } = langGraphInterrupts(output, ctx.workflow);
+        await saveLangGraphCheckpoint(file, {
+          threadId, assistantId, revision: saved && !saved.closed ? saved.revision : revision,
+          endpoint: endpointIdentity(endpoint.url!), approvals,
+          ...(!interrupted ? { closed: true as const } : {}),
+        });
+        return {
+          ok: true,
+          engine: "langgraph",
+          status: interrupted ? "needs_approval" : ctx.approved ? "ok" : "cancelled",
+          threadId,
+          assistantId,
+          output,
+          ...(interrupted ? { approvals } : {}),
+        };
       });
-      if (!runRes.ok) {
-        return { ok: false, engine: "langgraph", errors: [`LangGraph resume /runs/wait failed (${runRes.status})`] };
-      }
-      const output = await runRes.json();
-      const { interrupted, approvals } = langGraphInterrupts(output, ctx.workflow);
-      return {
-        ok: true,
-        engine: "langgraph",
-        status: interrupted ? "needs_approval" : ctx.approved ? "ok" : "cancelled",
-        threadId,
-        assistantId,
-        output,
-        ...(interrupted ? { approvals } : {}),
-      };
     } catch (error) {
       return {
         ok: false,

@@ -66,7 +66,10 @@ async function squadOnDisk() {
     await writeMemberSkill(ws, renderMemberSkill(manifest, member));
   }
   const roster = [{ id: "alpha-lead", workspace: leadWs }, { id: "vale", workspace: valeWs }];
-  const run = async (args: string[]) => (args[0] === "agents" && args[1] === "list" ? ok(JSON.stringify(roster)) : { code: 1, stdout: "", stderr: "unhandled" });
+  const run = async (args: string[]) => {
+    if (args[0] === "automations" && args[1] === "list") return ok('{"jobs":[]}');
+    return args[0] === "agents" && args[1] === "list" ? ok(JSON.stringify(roster)) : { code: 1, stdout: "", stderr: "unhandled" };
+  };
   return { root, squadsDir, squadDir, leadWs, valeWs, shared, manifest, manifestPath, run };
 }
 
@@ -121,7 +124,9 @@ describe("disbandSquad", () => {
 
   it("keeps a created member's workspace when the host roster cannot be read", async () => {
     const s = await squadOnDisk();
-    const result = await disbandSquad({ run: async () => ({ code: 1, stdout: "", stderr: "gateway down" }) }, s.manifest, s.squadDir);
+    const result = await disbandSquad({
+      run: (args) => args[0] === "automations" ? s.run(args) : Promise.resolve({ code: 1, stdout: "", stderr: "gateway down" }),
+    }, s.manifest, s.squadDir);
     expect(result.kept).toEqual([s.leadWs]);
     expect(await fs.readFile(path.join(s.leadWs, "AGENTS.md"), "utf8")).toBe(AGENTS);
     expect(result.skipped).toEqual([{ id: "vale", reason: "the host roster reports no workspace" }]);
@@ -137,6 +142,31 @@ describe("disbandSquad", () => {
     expect(await exists(s.manifestPath)).toBe(false);
     expect(await fs.readFile(privateNote, "utf8")).toBe("retained note");
     expect(await fs.readFile(customPipeline, "utf8")).toBe("custom workflow");
+  });
+
+  it("clears this squad's schedules before deleting the manifest and leaves unrelated automations", async () => {
+    const s = await squadOnDisk();
+    const jobs = [
+      { id: "current", declarationKey: "clawsquads:workflow:alpha:ship" },
+      { id: "old", declarationKey: "clawsquads:workflow:alpha:renamed", enabled: false },
+      { id: "other", declarationKey: "clawsquads:workflow:alpha-two:ship" },
+    ];
+    let refuse = true;
+    const run = async (args: string[]) => {
+      if (args[0] === "automations" && args[1] === "list") return ok(JSON.stringify({ jobs }));
+      if (args[0] === "automations" && args[1] === "rm") {
+        if (refuse) return { code: 1, stdout: "", stderr: "automation unavailable" };
+        jobs.splice(jobs.findIndex((job) => job.id === args[2]), 1);
+        return ok("{}");
+      }
+      return s.run(args);
+    };
+    await expect(disbandSquad({ run }, s.manifest, s.squadDir)).rejects.toThrow(/automation unavailable/);
+    expect(await exists(s.manifestPath)).toBe(true);
+    refuse = false;
+    await disbandSquad({ run }, s.manifest, s.squadDir);
+    expect(await exists(s.manifestPath)).toBe(false);
+    expect(jobs.map(({ id }) => id)).toEqual(["other"]);
   });
 });
 
@@ -239,6 +269,7 @@ describe("up then disband", () => {
     const draft: HostConfigDraft = { agents: { entries: {} } };
     const run = async (args: string[]) => {
       const [a, b, c] = args;
+      if (a === "automations" && b === "list") return ok('{"jobs":[]}');
       if (a === "agents" && b === "list") return ok(JSON.stringify([...roster].map(([id, workspace]) => ({ id, workspace }))));
       if (a === "agents" && b === "add") {
         await fs.mkdir(leadWs, { recursive: true });

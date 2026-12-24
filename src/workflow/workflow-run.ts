@@ -12,7 +12,7 @@ import { listProjects, listWorkflows, squadWorkflowSchema, type SquadManifest, t
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
-import { referenceArtifacts, textArtifacts } from "./artifacts.js";
+import { referenceArtifacts, textArtifacts, transferNames } from "./artifacts.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
 import { fail, type Failure } from "../values.js";
@@ -332,10 +332,12 @@ export function buildWorkflowStepCardSpec(input: {
   if (!built.ok) return built;
   const text = input.handoff === "internal" ? textArtifacts(manifest, step.outputs) : [];
   const references = input.handoff === "internal" ? referenceArtifacts(manifest, step.outputs) : [];
+  const inputs = input.handoff === "internal" ? transferNames(manifest, step.inputs) : [];
   const spec: SquadCardSpec = {
     ...built.spec,
     ...(holdStatus ? { status: holdStatus } : {}),
     ...(text.length || references.length ? { handoffOutputs: { text, references } } : {}),
+    ...(inputs.length ? { handoffInputs: inputs } : {}),
   };
   return { ok: true, spec };
 }

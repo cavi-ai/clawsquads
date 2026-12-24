@@ -99,6 +99,13 @@ describe("board parsing", () => {
 });
 
 describe("status derivation", () => {
+  it("withholds completion when a worker reports done before its prerequisite", async () => {
+    const { manifest, runDir } = await exported("blocked-parent");
+    board(runDir, [{ agent: "director", text: "[blocked] brief" }, { agent: "visuals", text: "[done] scenes" }]);
+    expect(byId((await state(runDir)).steps, "scenes")).toMatchObject({ status: "waiting" });
+    expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({ ok: true, squad: { completedSteps: [], blockedSteps: ["brief"] } });
+  });
+
   it("walks a board from waiting to done through blocked, re-work and verifier gates", async () => {
     const { runDir } = await exported();
     expect(await state(runDir)).toMatchObject({ status: "waiting", progress: { done: 0, total: 4 }, messageCount: 0 });

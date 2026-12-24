@@ -14,6 +14,7 @@ import { listBoardCards, workboardExecution } from "../host/host-port.js";
 import { resolveBoardAdapterId, resolveBoardPort } from "./adapters/index.js";
 import { validateHttpsArtifactUrl, validateTextAttachmentBase64 } from "./internal-board-attachments.js";
 import { failureText } from "../values.js";
+import { handoffAttemptStart as attemptStart, recordHandoffRead } from "./handoff-receipts.js";
 
 type Attachment = { id: string; cardId: string; fileName: string; byteSize: number; createdAt: number };
 type Metadata = {
@@ -26,21 +27,6 @@ type Metadata = {
   archivedAt?: number;
 };
 type Worker = { agentId?: string; sessionKey?: string };
-
-// A retry keeps the card's first startedAt and its old uploads. The execution and
-// attempt history survive release to review. A manual send-back can also be moved
-// into running without a new execution, so include actual transitions into running.
-function attemptStart(card: WorkflowBoardCard): number {
-  const metadata = card.metadata as Metadata | undefined;
-  const execution = card.execution as { startedAt?: number } | undefined;
-  const events = card.events as { kind: string; fromStatus?: string; toStatus?: string; at: number }[] | undefined;
-  const times = [
-    card.startedAt, execution?.startedAt, metadata?.claim?.claimedAt,
-    ...(metadata?.attempts ?? []).map(attempt => attempt.startedAt),
-    ...(events ?? []).filter(e => e.kind === "moved" && e.fromStatus !== "running" && e.toStatus === "running").map(e => e.at),
-  ];
-  return Math.max(0, ...times.filter((t): t is number => typeof t === "number" && Number.isSafeInteger(t)));
-}
 
 function artifactLink(artifacts: unknown, name: string, since?: number): { url: string; createdAt?: number } {
   const result = Array.isArray(artifacts) && artifacts.slice().reverse().find(entry =>
@@ -224,7 +210,7 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
   async function resolve(manifest: SquadManifest, id: string, worker: Worker) {
     const { hostConfig, port, cards } = await resolveBoardAndCards(manifest);
     const transfer = handoffFor(manifest, cards, id, worker, false, hostConfig);
-    return { port, cards, transfer };
+    return { port, cards, transfer, hostConfig };
   }
   api.registerTool((ctx) => ({
     name: "squad_handoff",
@@ -243,9 +229,9 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
       const { cardId, fileName } = inputParams;
       const manifest = ctx.agentId && deps.squadForMember(ctx.agentId);
       if (!manifest || !ctx.sessionKey) throw new Error("A squad worker session is required.");
-      const { port, cards, transfer } = await resolve(manifest, cardId, ctx);
+      const { port, cards, transfer, hostConfig } = await resolve(manifest, cardId, ctx);
+      const card = cards.find((entry) => entry.id === cardId);
       if (inputParams.action === "write") {
-        const card = cards.find((entry) => entry.id === cardId);
         if (!transfer || !card) throw new Error("This card has no declared outputs for handoff.");
         const written = await writeHandoffOutput(port, card, transfer, inputParams);
         return { content: [{ type: "text" as const, text: written.text }], details: written.details };
@@ -255,6 +241,10 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
       const { text, ...receipt } = "url" in input
         ? { text: input.url, fileName, cardId: input.cardId, sha256: input.id }
         : await readAttachment(deps.call, input, port);
+      if (port && card && resolveBoardAdapterId(manifest, hostConfig) !== "openclaw") {
+        await recordHandoffRead(port, card, fileName);
+        return { content: [{ type: "text" as const, text }], details: receipt };
+      }
       const workerKey = key(ctx.sessionKey, cardId, transfer?.attempt);
       const reads = received.get(workerKey) ?? new Map<string, string>();
       reads.set(input.id, receipt.sha256);

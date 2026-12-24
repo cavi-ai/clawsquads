@@ -374,7 +374,7 @@ describe("M1 template model/identity parity, remove-squad, and journey TS parity
     await fs.writeFile(manifestPath, JSON.stringify(parsed.manifest));
     const registry = createSquadRegistry({ squadsDir });
     const deps = {
-      run: async () => ok("{}"),
+      run: async (args: string[]) => args[0] === "automations" ? ok('{"jobs":[]}') : ok("{}"),
       getManifest: () => parsed.manifest,
       manifestPath,
       registry,

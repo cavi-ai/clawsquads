@@ -130,21 +130,12 @@ describe("Wave 6C — server-side LangGraph UI & 1-click studio discovery", () =
     expect(expHtml).toContain("Copy JSON");
     expect(expHtml).toContain("Copy Python");
 
-    const statePaused = {
-      workflowLangGraph: {
-        "short-production": {
-          busy: false,
-          error: "",
-          result: {
-            ok: true,
-            engine: "langgraph",
-            status: "needs_approval",
-            threadId: "thr-99",
-            approvals: [{ stepId: "approve", approvalId: "approval-99", prompt: "Approve the final release packet?" }],
-          },
-        },
-      },
-    };
+    const statePaused = { live: { langGraphApprovals: [{
+      workflowId: "short-production",
+      threadId: "thr-99",
+      assistantId: "short-production",
+      approvals: [{ stepId: "approve", approvalId: "approval-99", prompt: "Approve the final release packet?" }],
+    }] } };
     const renderPaused = new Function("state", body)(statePaused) as (id: string) => string;
     const pausedHtml = renderPaused("short-production");
     expect(pausedHtml).toContain("LangGraph interrupt");

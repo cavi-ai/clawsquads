@@ -53,6 +53,15 @@ function agentOk(text: string): ClawCommandResult {
 }
 
 describe("direct workflow engine (zero Workboard dependency)", () => {
+  it("rejects a project that requires a worktree before calling an agent", async () => {
+    const workflow: SquadWorkflow = { id: "isolated", project: "repo", steps: [{ id: "write", title: "Write", runner: "lead" }] };
+    const manifest = squad({ workflows: [workflow], projects: [{ id: "repo", path: "/tmp/sample-repo", isolate: "worktree" }] });
+    const run = async () => { throw new Error("unexpected agent dispatch"); };
+    expect(await runDirectWorkflow({ manifest, workflow, run })).toMatchObject({
+      ok: false, errors: [expect.stringContaining("requires worktree isolation")],
+    });
+  });
+
   it.each([
     { steps: [], error: /no steps/ },
     { steps: [{ id: "start", title: "Start", runner: "lead" }, { id: "end", title: "End", runner: "missing" }], error: /missing/ },

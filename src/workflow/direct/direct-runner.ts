@@ -20,7 +20,8 @@ import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflo
 import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
-import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../artifacts.js";
+import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
+import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
 import type { WorkflowEngineValidation } from "../engine-adapter.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
@@ -282,6 +283,8 @@ export async function runDirectWorkflowStep(
   const startedAt = (deps.now ?? Date.now)();
   const bareKey = directStepSessionKey(manifest.id, workflow.id, runNumber, step.id);
   const sessionKey = `agent:${step.runner}:${bareKey}`;
+  const isolationError = directProjectIsolationError(manifest, workflow);
+  if (isolationError) return { ok: false, stepId: step.id, runner: step.runner, sessionKey, error: isolationError, durationMs: 0 };
   if (!listFirstClassMembers(manifest).some((member) => member.id === step.runner)) {
     return {
       ok: false,
@@ -342,6 +345,8 @@ export function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadW
   if (workflow.project && !listProjects(manifest).some((entry) => entry.id === workflow.project)) {
     errors.push(`workflow ${JSON.stringify(workflow.id)} names unknown project ${JSON.stringify(workflow.project)}`);
   }
+  const isolationError = directProjectIsolationError(manifest, workflow);
+  if (isolationError) errors.push(isolationError);
   if (errors.length) return { ok: false, errors };
   let waves: string[][];
   try {
@@ -356,6 +361,13 @@ export function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadW
     .filter((step) => ephemeralIds.has(step.runner))
     .map((step) => `step ${JSON.stringify(step.id)} uses ephemeral profile ${JSON.stringify(step.runner)} and runs manually`);
   return { ok: true, waves, approvalSteps, runnableSteps, ...(warnings.length ? { warnings } : {}) };
+}
+
+function directProjectIsolationError(manifest: SquadManifest, workflow: SquadWorkflow): string | undefined {
+  const project = workflow.project && listProjects(manifest).find((entry) => entry.id === workflow.project);
+  if (project && project.isolate === "worktree") {
+    return `Project ${JSON.stringify(project.id)} requires worktree isolation. Use the Workboard workflow engine for this project.`;
+  }
 }
 
 async function preflight(options: DirectWorkflowOptions): Promise<{ waves: string[][] } | { errors: string[] }> {
@@ -495,16 +507,20 @@ async function executeWaves(
       const step = stepById.get(raw.stepId)!;
       let res = raw;
       const cardId = boardCardIds.get(raw.stepId);
-      if (raw.ok && useHandoff && options.board && cardId && step.outputs?.length) {
+      if (raw.ok && useHandoff && options.board && cardId && (step.inputs?.length || step.outputs?.length)) {
         const shown = await options.board.showCard(cardId).catch(() => undefined);
-        const missing = shown?.ok ? missingRequiredOutputs(shown.value, waveStartedAt) : step.outputs;
-        if (missing.length) {
+        const inputs = transferNames(manifest, step.inputs);
+        const unread = shown?.ok ? missingHandoffInputs(shown.value, inputs) : inputs;
+        const missing = shown?.ok ? missingRequiredOutputs(shown.value, waveStartedAt) : step.outputs ?? [];
+        if (unread.length || missing.length) {
           res = {
             ok: false,
             stepId: raw.stepId,
             runner: raw.runner,
             sessionKey: raw.sessionKey,
-            error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").`,
+            error: unread.length
+              ? `Read required handoff input(s) with squad_handoff: ${unread.join(", ")}.`
+              : `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").`,
             durationMs: raw.durationMs,
           };
         }

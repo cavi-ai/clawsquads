@@ -1,13 +1,12 @@
 // `clawsquads workflow schedule|unschedule`: a squad workflow started on a schedule by the host's own
 // Automations. The automation holds a command, so a scheduled start makes no model call.
 import { listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { openclawCliArgv, type ClawCommandResult, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { openclawCliArgv } from "../../runners/claws-add-runner.js";
 import { parseJsonOutput } from "../cli-output.js";
 import type { CliCommand, CliContext } from "../helpers.js";
 import { fail, type Failure } from "../../values.js";
-
-/** One automation per workflow: scheduling again replaces it, and unschedule finds it by this key. */
-export const workflowScheduleKey = (squadId: string, workflowId: string): string => `clawsquads:workflow:${squadId}:${workflowId}`;
+import { automationError, removeWorkflowSchedules, withWorkflowScheduleLock, workflowScheduleKey } from "../../workflow/workflow-schedules.js";
+export { workflowScheduleKey } from "../../workflow/workflow-schedules.js";
 
 /** What a scheduled start runs: the workflow's configured engine (defaulting to workboard). */
 export const workflowStartArgs = (squadId: string, workflowId: string, engine = "workboard"): string[] => [
@@ -37,23 +36,7 @@ function scheduleWhen(opts: ScheduleOptions): When {
   return { ok: true, flags: [flag, value, ...(tz ? ["--tz", tz] : [])], words };
 }
 
-const hostSaid = (result: ClawCommandResult): string => (result.stderr.trim() || result.stdout.trim()).split("\n").pop()?.trim() || `exit ${result.code}`;
-
 type HostAutomation = { id: string; enabled: boolean };
-
-/** The host automations that carry this key, switched-off ones included. */
-async function keyedAutomations(run: ClawCommandRunner, key: string): Promise<{ ok: true; jobs: HostAutomation[] } | Failure> {
-  const listed = await run(["automations", "list", "--all", "--json"]);
-  if (listed.code !== 0) return fail(`the host did not list its automations: ${hostSaid(listed)}`);
-  const jobs = parseJsonOutput<{ jobs?: unknown }>(listed.stdout)?.jobs;
-  if (!Array.isArray(jobs)) return fail("the host's automations list held no jobs");
-  return {
-    ok: true,
-    jobs: jobs.flatMap((job: { id?: unknown; declarationKey?: unknown; enabled?: unknown } | null) =>
-      job?.declarationKey === key && typeof job.id === "string" ? [{ id: job.id, enabled: job.enabled !== false }] : [],
-    ),
-  };
-}
 
 export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ctx: CliContext, helpers: WorkflowCommandHelpers): void {
   const { api, deps, writeJson, runClawCommand } = ctx;
@@ -70,7 +53,7 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
     .option("--at <when>", "One start at an ISO time")
     .option("--disabled", "Save the automation switched off", false)
     .option("--json", "Print JSON", false)
-    .action(async (opts: ScheduleOptions) => {
+    .action((opts: ScheduleOptions) => withWorkflowScheduleLock((opts.squad as string).trim(), async () => {
       const squadId = (opts.squad as string).trim();
       const workflowId = (opts.workflow as string).trim();
       const manifest = helpers.squad(squadId);
@@ -95,7 +78,7 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
         ...when.flags,
         ...(opts.disabled ? ["--disabled"] : []),
       ]);
-      if (added.code !== 0) return helpers.fail(opts, [`the host did not schedule ${workflowId}: ${hostSaid(added)}`]);
+      if (added.code !== 0) return helpers.fail(opts, [`the host did not schedule ${workflowId}: ${automationError(added)}`]);
       // The host preserves the enabled state when updating an existing declaration.
       const saved = parseJsonOutput<{ job?: HostAutomation }>(added.stdout)?.job;
       if (opts.json) {
@@ -106,7 +89,7 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
       api.logger.info(`scheduled ${workflowId} of ${squadId}: ${when.words}${off ? ", switched off" : ""}${saved ? ` (automation ${saved.id})` : ""}`);
       if (off && saved && !opts.disabled) api.logger.info(`It was switched off before and stays off. Switch it on with: openclaw automations enable ${saved.id}`);
       api.logger.info("Each start puts the workflow's steps on the board with no model call. Edit or pause it in the host's Automations.");
-    });
+    }));
 
   workflowCommand
     .command("unschedule")
@@ -117,13 +100,9 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
     .action(async (opts: { squad?: string; workflow?: string; json?: boolean }) => {
       const squadId = (opts.squad as string).trim();
       const workflowId = (opts.workflow as string).trim();
-      const found = await keyedAutomations(runClawCommand, workflowScheduleKey(squadId, workflowId));
-      if (!found.ok) return helpers.fail(opts, found.errors);
-      const ids = found.jobs.map((job) => job.id);
-      for (const id of ids) {
-        const removed = await runClawCommand(["automations", "rm", id]);
-        if (removed.code !== 0) return helpers.fail(opts, [`the host did not remove automation ${id}: ${hostSaid(removed)}`]);
-      }
+      const removed = await withWorkflowScheduleLock(squadId, () => removeWorkflowSchedules(runClawCommand, squadId, workflowId));
+      if (!removed.ok) return helpers.fail(opts, removed.errors);
+      const { ids } = removed;
       if (opts.json) {
         writeJson({ ok: true, squad: squadId, workflowId, removed: ids });
         return;

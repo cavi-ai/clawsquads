@@ -7,6 +7,8 @@ import path from "node:path";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
 import { resolveStateDir } from "../../api.js";
+import { usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { listWorkflows } from "../manifest/squad-manifest.js";
 import type {
   BoardAttachmentRecord,
   HostReply,
@@ -26,8 +28,11 @@ import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
 import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
+import { missingHandoffInputs } from "./handoff-receipts.js";
 import { asRecord, fail } from "../values.js";
-import { isDirectWorkflowCard } from "../workflow/workflow-card-link.js";
+import { transferNames } from "../workflow/artifacts.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
+import { recordedWorkflowRevision, workflowRevision } from "../workflow/workflow-run.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";
@@ -222,6 +227,16 @@ function applyCardMutation(
   });
 }
 
+function legacyHandoffInputs(ctx: BoardAdapterContext, card: WorkboardCardRecord): string[] | undefined {
+  const { manifest, hostConfig } = ctx;
+  if (!manifest || asRecord(asRecord(card.metadata)?.automation)?.requiredInputs !== undefined) return;
+  const link = workflowLinkOfCard(card);
+  if (!link || link.squadId !== manifest.id) return;
+  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
+  if (!workflow || recordedWorkflowRevision([card]) !== workflowRevision(workflow) || !usesOpenShellHandoff(manifest, hostConfig, workflow)) return;
+  return transferNames(manifest, workflow.steps.find((step) => step.id === link.stepId)?.inputs);
+}
+
 async function runInternalCard(
   ctx: BoardAdapterContext,
   withBoard: BoardTx,
@@ -251,7 +266,10 @@ async function runInternalCard(
     const execution = asRecord(card.execution) ?? {};
     const startedAt = typeof execution.startedAt === "number" ? execution.startedAt : 0;
     const missing = outcome.ok ? missingRequiredOutputs(card, startedAt) : [];
-    const finalOutcome = missing.length
+    const unread = outcome.ok ? missingHandoffInputs(card, legacyHandoffInputs(ctx, card)) : [];
+    const finalOutcome = unread.length
+      ? { ok: false as const, error: `Read required handoff input(s) with squad_handoff: ${unread.join(", ")}.` }
+      : missing.length
       ? { ok: false as const, error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").` }
       : outcome;
     const at = now();
@@ -382,6 +400,7 @@ function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
         boardId: spec.boardId,
         ...(spec.idempotencyKey ? { idempotencyKey: spec.idempotencyKey } : {}),
         ...(spec.workspace ? { workspace: spec.workspace } : {}),
+        ...(spec.handoffInputs?.length ? { requiredInputs: spec.handoffInputs } : {}),
         ...(spec.handoffOutputs?.text.length ? { requiredOutputs: spec.handoffOutputs.text } : {}),
         ...(spec.handoffOutputs?.references.length ? { requiredReferences: spec.handoffOutputs.references } : {}),
       },

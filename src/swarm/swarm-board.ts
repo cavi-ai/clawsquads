@@ -255,12 +255,13 @@ export function foldSwarmBoard(plan: SwarmPlan, workers: readonly Pick<SwarmWork
   const steps: SwarmStepState[] = plan.steps.map((step) => {
     const raw = flags.explicit.get(step.id);
     const beyondApproval = step.needs.some((need) => approvalRestricted.has(need));
-    const awaitingVerification = !beyondApproval && gated.has(step.id) && raw === "done" && !flags.verified.has(step.id);
-    const approvalReady = Boolean(step.approval) && prerequisitesComplete(step.id);
+    const ready = prerequisitesComplete(step.id);
+    const awaitingVerification = ready && gated.has(step.id) && raw === "done" && !flags.verified.has(step.id);
+    const approvalReady = Boolean(step.approval) && ready;
     const awaitingApproval = approvalReady && raw !== "blocked";
-    const ready = step.needs.every((need) => flags.explicit.get(need) === "done" && (!gated.has(need) || flags.verified.has(need)));
     let status = raw ?? (posted.has(step.worker) && ready ? "working" : "waiting");
     if (beyondApproval) status = raw === "blocked" ? "blocked" : "waiting";
+    else if (!ready && raw === "done") status = "waiting";
     else if (awaitingVerification || (step.approval && raw === "done")) status = "working";
     return { id: step.id, title: step.title, worker: step.worker, thread: step.thread, status, awaitingVerification, awaitingApproval };
   });

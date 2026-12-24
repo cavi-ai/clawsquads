@@ -19,7 +19,8 @@ import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { boardPortFor, resolveBoardAdapterId, resolveBoardPort } from "../../workboard/adapters/index.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
-import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../artifacts.js";
+import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
+import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
 import { directStepSessionKey, latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
@@ -342,10 +343,14 @@ function directStepRegistry(
       const handoffInstruction = board && (step.inputs?.length || step.outputs?.length) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
       const raw = await runDirectWorkflowStep({ run }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
       let result = raw;
-      if (raw.ok && board && cardId && step.outputs?.length) {
+      if (raw.ok && board && cardId && (step.inputs?.length || step.outputs?.length)) {
         const shown = await board.showCard(cardId).catch(() => undefined);
-        const missing = shown?.ok ? missingRequiredOutputs(shown.value, startedAt) : step.outputs;
-        if (missing.length) {
+        const inputs = transferNames(manifest, step.inputs);
+        const unread = shown?.ok ? missingHandoffInputs(shown.value, inputs) : inputs;
+        const missing = shown?.ok ? missingRequiredOutputs(shown.value, startedAt) : step.outputs ?? [];
+        if (unread.length) {
+          result = { ...raw, ok: false, error: `Read required handoff input(s) with squad_handoff: ${unread.join(", ")}.` };
+        } else if (missing.length) {
           result = { ...raw, ok: false, error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").` };
         }
       }
