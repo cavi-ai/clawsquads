@@ -18,7 +18,7 @@ import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
 import { asRecord, fail } from "../values.js";
-import { isDirectWorkflowCard } from "../workflow/workflow-run.js";
+import { isDirectWorkflowCard } from "../workflow/workflow-card-link.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";

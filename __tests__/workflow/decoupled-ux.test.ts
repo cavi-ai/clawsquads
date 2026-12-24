@@ -21,7 +21,7 @@ import { openShellHandoffIssues } from "../../src/workflow/artifacts.js";
 import { compareWorkflowEngines, defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../src/workflow/adapters/index.js";
 import { createWorkflowEngineRegistry, type WorkflowEngineAdapter } from "../../src/workflow/engine-adapter.js";
 import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-runner.js";
-import { workflowLinkOfCard } from "../../src/workflow/workflow-run.js";
+import { workflowLinkOfCard } from "../../src/workflow/workflow-card-link.js";
 import { cliHarness } from "../helpers/cli-harness.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";

@@ -22,17 +22,15 @@ import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { directArtifactTransferIssue } from "../artifacts.js";
+import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
-  DIRECT_WORKFLOW_CARD_LABEL,
   WORKFLOW_APPROVAL_LABEL,
   buildWorkflowStepCardSpec,
-  isDirectWorkflowCard,
   isWorkflowApprovalHeld,
   latestWorkflowCards,
   recordedWorkflowRevision,
   withWorkflowRunLock,
   workflowCardLabels,
-  workflowLinkOfCard,
   workflowRevision,
 } from "../workflow-run.js";
 
