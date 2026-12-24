@@ -17,7 +17,7 @@ import { backingAgentId, hasEphemeralBacking } from "./ephemeral-backing.js";
 import { ephemeralSpawnIssue, effortToThinking, listFirstClassMembers, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
 
 export const PROFILE_SUPPORT_NOTE =
-  "Runtime tool policies restrict the tools the host already provides. Skill references and persona guidance are included in the spawn task. Use a backing agent for independent tool grants, private memory, or OpenShell policies. Shared roots are declared only.";
+  "Managed members with an explicit tool allowlist provide runtime lane tools to their spawned sessions. ClawSquads enforces the lane's policy in the verified child session and includes skill references and persona guidance in its task. Private memory and OpenShell policies use a backing agent. Shared roots are declared only.";
 
 /**
  * Overrides the spawn seam accepts per call, and that this plugin injects.
@@ -113,6 +113,28 @@ export function resolveEphemeralProfile(
 export function profilesForCaller(manifest: SquadManifest, caller?: string): SquadEphemeral[] {
   const member = listFirstClassMembers(manifest).find((entry) => entry.id === caller);
   return manifest.ephemerals.filter((profile) => !ephemeralSpawnIssue(profile, member));
+}
+
+// OpenClaw resolves these policy aliases before exposing tools to the model.
+const RUNTIME_TOOL_ALIASES = new Map([
+  ["bash", "exec"],
+  ["apply-patch", "apply_patch"],
+  ["tool_call", "dispatch_action"],
+  ["cron", "automations"],
+]);
+
+export function normalizeRuntimeToolName(tool: string): string {
+  const name = tool.trim().toLowerCase();
+  return RUNTIME_TOOL_ALIASES.get(name) ?? name;
+}
+
+export function runtimeLaneToolGrants(profiles: readonly SquadEphemeral[]): string[] {
+  const tools = profiles
+    .filter((profile) => !hasEphemeralBacking(profile))
+    .flatMap((profile) => profile.tools?.allow ?? [])
+    .map(normalizeRuntimeToolName);
+  // Lane rules match tool names and patterns, while OpenClaw expands group selectors.
+  return [...new Set(tools.filter((tool) => tool && !tool.startsWith("group:")))];
 }
 
 export function resolveEphemeralProfiles(manifest: SquadManifest): ResolvedEphemeralProfile[] {

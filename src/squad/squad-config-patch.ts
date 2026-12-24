@@ -50,12 +50,12 @@ export function lobsterGranted(member: { tier: "coordinator" | "specialist"; lob
   return member.tier === "coordinator" ? member.lobster !== false : member.lobster === true;
 }
 
-function lobsterGrant(action: SquadConfiguredAction): readonly string[] {
-  return lobsterGranted(action) ? COORDINATOR_GRANTED_TOOLS : [];
-}
-
-function dashboardGrant(action: { tier: "coordinator" | "specialist" }): readonly string[] {
-  return action.tier === "coordinator" ? COORDINATOR_DASHBOARD_TOOLS : [];
+export function memberToolGrants(member: { tier: "coordinator" | "specialist"; lobster?: boolean }): string[] {
+  return [
+    ...MEMBER_GRANTED_TOOLS,
+    ...(lobsterGranted(member) ? COORDINATOR_GRANTED_TOOLS : []),
+    ...(member.tier === "coordinator" ? COORDINATOR_DASHBOARD_TOOLS : []),
+  ];
 }
 
 /**
@@ -150,6 +150,8 @@ export type BuildMemberConfigPatchOptions = {
   /** The squad's shared directory. Given, every standing member's entry indexes it for memory_search. */
   sharedDir?: string;
   backings?: readonly { agentId: string; owner?: string; domain?: string }[];
+  /** Managed members' runtime lane grants, inherited by verified child sessions. */
+  runtimeLaneTools?: (agentId: string) => readonly string[];
   /** True when a member has callable ephemeral lanes (triggers `delegationMode: "prefer"`). */
   hasCallableLanes?: (agentId: string) => boolean;
 };
@@ -197,14 +199,17 @@ export function buildMemberConfigPatch(
     ? { memory: { search: { extraPaths: [options.sharedDir] } } }
     : {};
   for (const action of actions) {
-    const grant = [...MEMBER_GRANTED_TOOLS, ...lobsterGrant(action), ...dashboardGrant(action)];
+    const grant = memberToolGrants(action);
     const delegation =
       action.kind !== "attach" ? { subagents: memberSubagents(action, actions, options.backings ?? [], options.hasCallableLanes) } : {};
     const sandboxed =
       action.kind !== "attach" ? Boolean(action.sharedMountConfig) : options.hostSandboxed?.(action.agentId) === true;
     const hostBackend = options.hostBackend?.(action.agentId);
     const mount = action.sharedMountConfig;
-    const tools = memberTools(action, grant, sandboxed);
+    const laneTools = action.kind !== "attach" && action.tools?.allow?.length
+      ? options.runtimeLaneTools?.(action.agentId) ?? []
+      : [];
+    const tools = memberTools(action, [...grant, ...laneTools], sandboxed);
     const common = {
       ...delegation,
       ...memory,

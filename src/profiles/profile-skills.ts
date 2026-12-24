@@ -7,7 +7,7 @@ import { memberFolder } from "../host/member/member-folder.js";
 import { MEMBER_SKILL_NAME, skillFrontmatterName } from "./member/member-skill.js";
 import { profilePersonaSchema } from "../manifest/squad-manifest.js";
 
-const SKILL_TOOL_REF_RE = /`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/gu;
+const SKILL_TOOL_REF_RE = /`((?:(?:mcp__)?[a-z0-9][a-z0-9_-]*?__[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+))`/gu;
 
 function normalizeMcpName(raw: string): string {
   const lowered = raw.trim().toLowerCase();

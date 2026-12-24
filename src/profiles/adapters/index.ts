@@ -125,7 +125,7 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
             errors.push(`cavi-producer server ${server} repeats a tool`);
           }
           totalTools += names.length;
-          providers[server] = names;
+          (providers[server] ??= []).push(...names);
         }
       }
     }
@@ -170,7 +170,7 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
     if (total > CAVI_PRODUCER_MAX_TOOLS) {
       throw new Error(`Profile "${profile.id}" lists ${total} tools; cavi-producer limit is ${CAVI_PRODUCER_MAX_TOOLS}.`);
     }
-    return {
+    const output = {
       version: 1,
       id: profile.id,
       brief: profile.brief ?? profile.role ?? `Specialist profile ${profile.id}`,
@@ -178,6 +178,9 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
       tools,
       ...(Object.keys(servers).length ? { servers } : {}),
     };
+    const validated = caviProducerProfileAdapter.fromExternal(output);
+    if (!validated.ok) throw new Error(`Profile "${profile.id}": ${validated.errors.join("; ")}`);
+    return output;
   },
 };
 

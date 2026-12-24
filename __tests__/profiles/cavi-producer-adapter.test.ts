@@ -94,6 +94,21 @@ describe("cavi-producer profile adapter", () => {
 
     expect(caviProducerProfileAdapter.fromExternal({ ...DRUMS_SPECIALIST, id: "Bad_ID" }).ok).toBe(false);
   });
+
+  it("keeps both tool lists when the optional servers map includes the primary provider", () => {
+    const input = { ...DRUMS_SPECIALIST, servers: { ableton: ["inspect_clip"] } };
+    expect(importProfileViaAdapter(input, "auto")).toMatchObject({
+      ok: true,
+      profile: { providers: { ableton: [...DRUMS_SPECIALIST.tools, "inspect_clip"] } },
+    });
+  });
+
+  it("rejects export when the target format cannot import the resulting tool list", () => {
+    expect(() => exportProfileViaAdapter(
+      { version: 1, id: "example", providers: { "example-tools": ["lookup"] } },
+      "cavi-producer",
+    )).toThrow("non-empty tools array");
+  });
 });
 
 describe("dual MCP naming and capability-v1 pipeline interop", () => {
@@ -103,6 +118,7 @@ describe("dual MCP naming and capability-v1 pipeline interop", () => {
         "mcp__ableton__list_tracks",
         "cavi-producer__graph_plan",
         "splice__describe_a_sound",
+        "mcp__example-tools__group__lookup",
         "read",
       ]),
     ).toEqual({
@@ -110,6 +126,7 @@ describe("dual MCP naming and capability-v1 pipeline interop", () => {
         ableton: { list_tracks: {} },
         "cavi-producer": { graph_plan: {} },
         splice: { describe_a_sound: {} },
+        "example-tools": { group__lookup: {} },
       },
       host_tools: ["read"],
     });
@@ -168,6 +185,13 @@ describe("findSkillToolDrift", () => {
         "delete_track",
       ]),
     ).toEqual([]);
+  });
+
+  it("reports qualified references and matches both MCP name forms", () => {
+    expect(findSkillToolDrift(
+      "Use `mcp__example-tools__lookup` and `example-tools__preview` before `example-tools__publish`.",
+      ["example-tools__lookup", "mcp__example-tools__preview"],
+    )).toEqual(["example-tools__publish"]);
   });
 });
 

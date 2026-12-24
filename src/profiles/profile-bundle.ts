@@ -187,9 +187,8 @@ export function splitAllowlistToProviders(allow: readonly string[]): {
   const providers: Record<string, Record<string, Record<string, never>>> = Object.create(null);
   const hostTools: string[] = [];
   for (const entry of [...new Set(allow)].sort()) {
-    const mcpPrefixed = /^mcp__([a-z0-9][a-z0-9_-]*)__(.+)$/i.exec(entry);
-    const barePrefixed = !entry.startsWith("mcp__") ? /^([a-z0-9][a-z0-9_-]*)__(.+)$/i.exec(entry) : null;
-    const match = mcpPrefixed ?? barePrefixed;
+    const name = /^mcp__/i.test(entry) ? entry.slice(5) : entry;
+    const match = /^([a-z0-9][a-z0-9_-]*?)__(.+)$/i.exec(name);
     if (match) {
       const server = match[1]!;
       const tool = match[2]!;

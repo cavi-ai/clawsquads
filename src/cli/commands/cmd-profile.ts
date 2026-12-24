@@ -218,6 +218,9 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
         if (Boolean(opts.file) === Boolean(opts.dir)) {
           throw new Error("Pass exactly one of --file <path> or --dir <path>.");
         }
+        if (opts.resetModel && opts.model) {
+          throw new Error("Pass either --model or --reset-model.");
+        }
         const inspectResetFields = (raw: unknown) => {
           const input = raw && typeof raw === "object" ? raw : {};
           return {

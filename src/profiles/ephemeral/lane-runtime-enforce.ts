@@ -6,10 +6,11 @@
 // direct calls and proxied `tool_call` invocations without requiring `*-eph-*` backing agents.
 import type { OpenClawPluginApi } from "../../../api.js";
 import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { memberToolGrants } from "../../squad/squad-config-patch.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
 import { DIRECTOR_ORCHESTRATOR_TOOLS, isDirectorRole } from "../director-profiles.js";
 import { hasRuntimeToolPolicy } from "./ephemeral-backing.js";
-import { profilesForCaller } from "./ephemeral-profile.js";
+import { normalizeRuntimeToolName, profilesForCaller, runtimeLaneToolGrants } from "./ephemeral-profile.js";
 
 const PENDING_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING = 256;
@@ -21,8 +22,6 @@ export const TOOL_SEARCH_CONTROL_TOOLS: ReadonlySet<string> = new Set([
   "tool_call",
   "dispatch_action",
 ]);
-
-const TOOL_SEARCH_CONTROL_LIST = [...TOOL_SEARCH_CONTROL_TOOLS] as const;
 
 export const DIRECTOR_ALWAYS_ALLOWED_PATTERNS: readonly string[] = [
   ...new Set([
@@ -50,7 +49,7 @@ const isSpawnedSession = (sessionKey: string | undefined): boolean =>
   /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
 function normalizeMcpToolName(raw: string): string {
-  const lowered = raw.trim().toLowerCase();
+  const lowered = normalizeRuntimeToolName(raw);
   if (lowered.startsWith("mcp__")) {
     const rest = lowered.slice(5);
     if (rest.includes("__")) return rest;
@@ -76,6 +75,23 @@ const allowsMcp = (patterns: readonly string[] | undefined): boolean =>
 
 function dedupeTools(list: readonly string[]): string[] {
   return [...new Set(list.filter((entry) => entry.trim().length > 0))];
+}
+
+function expandPromptToolNames(list: readonly string[]): string[] {
+  return dedupeTools(list.flatMap((entry) => {
+    const bare = normalizeMcpToolName(entry);
+    return bare.includes("__") ? [entry, bare, `mcp__${bare}`] : [entry];
+  }));
+}
+
+function scopedPromptTools(allow: readonly string[], deny: readonly string[] | undefined): string[] {
+  const kept = allow.filter((entry) => !matchesAny(entry, deny));
+  if (allowsMcp(kept)) {
+    for (const control of TOOL_SEARCH_CONTROL_TOOLS) {
+      if (!matchesAny(control, deny)) kept.push(control);
+    }
+  }
+  return expandPromptToolNames(kept);
 }
 
 export type ActiveLane = { squadId: string; profileId: string; agentId?: string };
@@ -135,18 +151,32 @@ function extractProxiedToolName(params: Record<string, unknown> | undefined): st
   return undefined;
 }
 
+function usesLaneOnlyTool(
+  member: SquadFirstClassMember,
+  profiles: readonly SquadEphemeral[],
+  toolName: string,
+  params?: Record<string, unknown>,
+): boolean {
+  if (member.source === "host" || !member.tools?.allow?.length) return false;
+  const laneTools = runtimeLaneToolGrants(profiles);
+  const standingTools = [...member.tools.allow, ...memberToolGrants(member)];
+  const laneOnly = (name: string) => matchesAny(name, laneTools) && !matchesAny(name, standingTools);
+  const target = normalizeRuntimeToolName(toolName) === "dispatch_action" ? extractProxiedToolName(params) : undefined;
+  return laneOnly(toolName) || Boolean(target && laneOnly(target));
+}
+
 export function evaluateLaneToolCall(
   profile: SquadEphemeral,
   toolName: string,
   params?: Record<string, unknown>,
 ): ToolGateDecision {
-  const lowered = toolName.trim().toLowerCase();
+  const lowered = normalizeRuntimeToolName(toolName);
   const allow = profile.tools?.allow;
   const deny = profile.tools?.deny;
   if (matchesAny(toolName, deny)) {
     return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
   }
-  if (lowered === "tool_call" || lowered === "dispatch_action") {
+  if (lowered === "dispatch_action") {
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `Lane "${profile.id}" blocked ${lowered} without a target tool id/name.` };
@@ -169,14 +199,7 @@ export function evaluateLaneToolCall(
 export function resolveLaneToolsAllow(profile: SquadEphemeral): string[] | undefined {
   const allow = profile.tools?.allow;
   if (!allow?.length) return undefined;
-  const deny = profile.tools?.deny;
-  const kept = allow.filter((entry) => !matchesAny(entry, deny));
-  if (allowsMcp(kept)) {
-    for (const control of TOOL_SEARCH_CONTROL_LIST) {
-      if (!matchesAny(control, deny)) kept.push(control);
-    }
-  }
-  return dedupeTools(kept);
+  return scopedPromptTools(allow, profile.tools?.deny);
 }
 
 function isScopedDirector(
@@ -194,13 +217,10 @@ function isScopedDirector(
   return { scoped, lanes, strictSpecialistDirector };
 }
 
-function memberBaseGrants(member: SquadFirstClassMember): string[] {
-  const hasLobster = member.tier === "coordinator" ? member.lobster !== false : member.lobster === true;
-  return [
-    ...MEMBER_GRANTED_TOOLS,
-    ...(hasLobster ? COORDINATOR_GRANTED_TOOLS : []),
-    ...(member.tier === "coordinator" ? COORDINATOR_DASHBOARD_TOOLS : []),
-  ];
+function resolveMemberToolsAllow(member: SquadFirstClassMember): string[] {
+  const allow = [...(member.tools?.allow ?? []), ...memberToolGrants(member)];
+  const tools = scopedPromptTools(allow, member.tools?.deny);
+  return allowsMcp(tools) ? tools : tools.filter((tool) => !TOOL_SEARCH_CONTROL_TOOLS.has(normalizeRuntimeToolName(tool)));
 }
 
 /** Prompt-level `toolsAllow` list for directors/coordinators with tool-scoped lanes. */
@@ -211,12 +231,10 @@ export function resolveDirectorToolsAllow(
   const { scoped, lanes, strictSpecialistDirector } = isScopedDirector(manifest, member);
   if (!scoped) return undefined;
   const deny = member.tools?.deny;
-  const baseGrants = memberBaseGrants(member);
   if (strictSpecialistDirector) {
     const candidates = dedupeTools([
       ...(member.tools?.allow?.length ? member.tools.allow : DIRECTOR_ORCHESTRATOR_TOOLS),
       ...DIRECTOR_ALWAYS_ALLOWED_PATTERNS,
-      ...baseGrants,
     ]);
     return candidates.filter((entry) => {
       const lowered = entry.trim().toLowerCase();
@@ -227,16 +245,7 @@ export function resolveDirectorToolsAllow(
       return !laneOwns;
     });
   }
-  const ownAllow = dedupeTools([...(member.tools?.allow ?? []), ...baseGrants]);
-  const kept = ownAllow.filter((entry) => !matchesAny(entry, deny));
-  if (allowsMcp(kept)) {
-    for (const control of TOOL_SEARCH_CONTROL_LIST) {
-      if (!matchesAny(control, deny)) kept.push(control);
-    }
-  } else {
-    return dedupeTools(kept.filter((entry) => !TOOL_SEARCH_CONTROL_TOOLS.has(entry.trim().toLowerCase())));
-  }
-  return dedupeTools(kept);
+  return resolveMemberToolsAllow(member);
 }
 
 export function evaluateDirectorToolCall(
@@ -251,7 +260,10 @@ export function evaluateDirectorToolCall(
 
   const role = member.role ?? member.id;
   const laneRefs = lanes.map((l) => `eph:${l.id}`).join(", ");
-  const lowered = toolName.trim().toLowerCase();
+  const lowered = normalizeRuntimeToolName(toolName);
+  if (matchesAny(toolName, member.tools?.deny)) {
+    return { allowed: false, reason: `As ${role}, "${toolName}" is denied by your manifest policy.` };
+  }
   if (strictSpecialistDirector || (isSpecDir && lanes.length > 0)) {
     if (TOOL_SEARCH_CONTROL_TOOLS.has(lowered) || toolName.includes("__")) {
       return {
@@ -279,10 +291,7 @@ export function evaluateDirectorToolCall(
   }
 
   // Coordinator / non-specialist with explicit tools.allow + runtime-scoped lanes.
-  if (matchesAny(toolName, member.tools?.deny)) {
-    return { allowed: false, reason: `As ${role}, "${toolName}" is denied by your manifest policy.` };
-  }
-  if (lowered === "tool_call" || lowered === "dispatch_action") {
+  if (lowered === "dispatch_action") {
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `As ${role}, blocked ${lowered} without a target tool id/name.` };
@@ -295,7 +304,7 @@ export function evaluateDirectorToolCall(
     }
     return evaluateDirectorToolCall(manifest, member, target);
   }
-  if (matchesAny(toolName, DIRECTOR_ALWAYS_ALLOWED_PATTERNS) || matchesAny(toolName, member.tools?.allow)) {
+  if (matchesAny(toolName, resolveMemberToolsAllow(member))) {
     return { allowed: true };
   }
   const matching = lanes.filter(
@@ -338,14 +347,20 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
         return { block: true, blockReason: "The active lane policy could not be verified. Start a new scoped lane." };
       }
       const decision = evaluateLaneToolCall(profile, event.toolName, event.params);
-      return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
+      if (!decision.allowed) return { block: true, blockReason: decision.reason };
+      if (profile.tools?.allow?.length) return undefined;
     }
     if (ctx?.agentId) {
       const manifest = deps.squadForMember(ctx.agentId);
       const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
       if (!manifest || !member) return undefined;
+      const profiles = profilesForCaller(manifest, member.id);
+      if (usesLaneOnlyTool(member, profiles, event.toolName, event.params)) {
+        return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
+      }
+      if (activeLane) return undefined;
       if (isSpawnedSession(ctx.sessionKey)) {
-        return profilesForCaller(manifest, member.id).some(hasRuntimeToolPolicy)
+        return profiles.some(hasRuntimeToolPolicy)
           ? { block: true, blockReason: "This child session has no verified lane policy. Use a scoped lane." }
           : undefined;
       }
@@ -363,10 +378,13 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       const toolsAllow = resolveLaneToolsAllow(profile);
       return toolsAllow ? { toolsAllow } : undefined;
     }
-    if (ctx?.agentId && !isSpawnedSession(ctx.sessionKey)) {
+    if (ctx?.agentId) {
       const manifest = deps.squadForMember(ctx.agentId);
       const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
       if (!manifest || !member) return undefined;
+      if (isSpawnedSession(ctx.sessionKey)) {
+        return profilesForCaller(manifest, member.id).some(hasRuntimeToolPolicy) ? { toolsAllow: [] } : undefined;
+      }
       const toolsAllow = resolveDirectorToolsAllow(manifest, member);
       return toolsAllow ? { toolsAllow } : undefined;
     }
