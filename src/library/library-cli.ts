@@ -87,6 +87,8 @@ export function registerLibraryCommands(command: CliCommand, ctx: LibraryCliCont
         for (const refusal of result.refusals) ctx.logger.info(`refused: ${refusal.message}`);
       }
       if (result.refusals.length) throw new Error(`library setup refused: ${result.refusals[0]!.message}`);
+      const failed = result.cards?.failed[0];
+      if (failed) throw new Error(`library setup incomplete: guide card for ${failed.member} failed: ${failed.error}`);
     });
 
   scope(library.command("status").description("Show whether Knowledge is on and who the squad store holds")).action(

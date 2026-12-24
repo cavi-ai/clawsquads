@@ -40,10 +40,20 @@ export async function configGet<T>(run: ClawCommandRunner, path: string): Promis
     throw new Error(commandErrorMessage(result));
   }
   const trimmed = stream.trim();
-  if (!trimmed) return undefined;
   try {
     return JSON.parse(trimmed) as T;
   } catch {
+    // Notices can precede either a multi-line object or a single JSON value such as a plugin id.
+    const object = parseJsonOutput<T>(trimmed);
+    if (object !== undefined) return object;
+    const lastLine = trimmed.lastIndexOf("\n");
+    if (lastLine >= 0) {
+      try {
+        return JSON.parse(trimmed.slice(lastLine + 1)) as T;
+      } catch {
+        // A malformed reply is not evidence that the setting is unset.
+      }
+    }
     throw new Error(`config get ${path} returned no JSON`);
   }
 }

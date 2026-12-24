@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyLibraryChanges } from "../../src/library/knowledge-setup.js";
-import { LIBRARY_CARD_TITLE, runLibrarySetup } from "../../src/library/library-run.js";
+import { LIBRARY_CARD_TITLE, readHostLibraryConfig, runLibrarySetup } from "../../src/library/library-run.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { hostFixture } from "../helpers/host-fixture.js";
 
@@ -31,6 +31,57 @@ function manifest() {
 }
 
 describe("runLibrarySetup", () => {
+  it("does not mistake a memory provider for an empty slot after CLI notices", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "other-memory" }, entries: { knowledge: { enabled: true } } } });
+    const run = async (args: string[]) => {
+      const result = await host.run(args);
+      if (args[0] === "config") result.stdout = "[plugins] loaded\n" + result.stdout;
+      return result;
+    };
+    expect(await readHostLibraryConfig(run)).toEqual(host.config);
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "own", run, mutateConfig: host.mutateConfig });
+    expect(result.refusals[0]?.code).toBe("memory-slot-taken");
+    expect(host.config).toMatchObject({ plugins: { slots: { memory: "other-memory" } } });
+    expect(host.cards).toHaveLength(0);
+  });
+
+  it.each(["", "not JSON", "42"])("stops before a write on an unreadable memory slot (%j)", async stdout => {
+    const host = hostFixture();
+    await expect(runLibrarySetup({
+      manifest: manifest(), mode: "team", mutateConfig: host.mutateConfig,
+      run: async args => args[2] === "plugins.slots.memory" ? { code: 0, stdout, stderr: "" } : host.run(args),
+    })).rejects.toThrow(/plugins.slots.memory/);
+    expect(host.config).toEqual({});
+    expect(host.cards).toHaveLength(0);
+  });
+
+  it("does not overwrite a provider changed between the status check and config mutation", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "old-provider" } } });
+    const result = await runLibrarySetup({
+      manifest: manifest(), mode: "team", switchMemory: true, run: host.run,
+      mutateConfig: async params => {
+        host.config.plugins = { slots: { memory: "new-provider" } };
+        return host.mutateConfig(params);
+      },
+    });
+    expect(result.refusals[0]?.code).toBe("config-changed");
+    expect(host.config).toEqual({ plugins: { slots: { memory: "new-provider" } } });
+    expect(host.cards).toHaveLength(0);
+    await expect(fs.stat(path.join(dir, "shared", "LIBRARY.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("finishes the guide and cards without requesting a plugin swap when config already matches", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "knowledge" }, entries: { knowledge: { enabled: true } } } });
+    const result = await runLibrarySetup({
+      manifest: manifest(), mode: "own", run: host.run, mutateConfig: host.mutateConfig,
+      liveSwapRefusal: async () => "other work in progress",
+    });
+    expect(result.refusals).toEqual([]);
+    expect(result.applied).toEqual([]);
+    expect(result.file?.state).toBe("written");
+    expect(host.cards).toHaveLength(2);
+  });
+
   it("applies the plan, writes LIBRARY.md and creates one card per member", async () => {
     const host = hostFixture();
     const result = await runLibrarySetup({ manifest: manifest(), mode: "team", run: host.run, mutateConfig: host.mutateConfig });

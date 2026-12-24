@@ -3,9 +3,10 @@
 
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
-import { commandErrorMessage, type ClawCommandRunner } from "../runners/claws-add-runner.js";
-import { parseJsonOutput } from "../cli/cli-output.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { configGet } from "../host/catalog/host-catalog.js";
 import { cliWorkboardPort } from "../host/host-port.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
 import { seedFile } from "../squad/lifecycle/squad-apply.js";
@@ -32,35 +33,18 @@ export const LIBRARY_FILE = "LIBRARY.md";
 
 type MutateConfig = (params: { mutate: (draft: Record<string, unknown>) => void }) => Promise<unknown>;
 
-function parseValue(output: string): unknown {
-  try {
-    return JSON.parse(output.trim());
-  } catch {
-    // Log lines around the JSON: read it from the first brace.
-    return parseJsonOutput(output);
-  }
-}
-
-async function readKey(run: ClawCommandRunner, key: string): Promise<unknown> {
-  const result = await run(["config", "get", key, "--json"]);
-  if (result.code !== 0) {
-    const stream = result.stdout.trim() ? result.stdout : result.stderr;
-    const parsed = parseJsonOutput<{ ok?: boolean; error?: { message?: unknown } }>(stream);
-    if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset/i.test(parsed.error.message)) {
-      return undefined;
-    }
-    throw new Error(commandErrorMessage(result));
-  }
-  return parseValue(result.stdout.trim() ? result.stdout : result.stderr);
-}
-
 /** The three host keys the library touches, read through `config get`. */
 export async function readHostLibraryConfig(run: ClawCommandRunner): Promise<HostLibraryConfig> {
   const [slot, enabled, stores] = await Promise.all([
-    readKey(run, "plugins.slots.memory"),
-    readKey(run, "plugins.entries.knowledge.enabled"),
-    readKey(run, "plugins.entries.knowledge.config.stores"),
+    configGet(run, "plugins.slots.memory"),
+    configGet(run, "plugins.entries.knowledge.enabled"),
+    configGet(run, "plugins.entries.knowledge.config.stores"),
   ]);
+  if (slot != null && typeof slot !== "string") throw new Error("Invalid plugins.slots.memory value");
+  if (enabled != null && typeof enabled !== "boolean") throw new Error("Invalid plugins.entries.knowledge.enabled value");
+  if (stores != null && (typeof stores !== "object" || Array.isArray(stores))) {
+    throw new Error("Invalid plugins.entries.knowledge.config.stores value");
+  }
   return {
     plugins: {
       ...(typeof slot === "string" ? { slots: { memory: slot } } : {}),
@@ -241,11 +225,22 @@ export async function runLibrarySetup(input: {
   const base = { squadId: plan.squadId, mode, ...(plan.storeKey ? { storeKey: plan.storeKey } : {}) };
   if (plan.refusals.length) return { ...base, applied: [], refusals: plan.refusals };
 
-  const guard = input.liveSwapRefusal ?? (planSwapsPlugin(plan) ? () => liveSwapRefusal(run) : undefined);
-  const refusal = await guard?.();
-  if (refusal) return { ...base, applied: [], refusals: [{ code: "gateway-busy", message: refusal }] };
   if (plan.changes.length) {
-    await input.mutateConfig({ mutate: (draft) => applyLibraryChanges(draft, plan.changes) });
+    const guard = input.liveSwapRefusal ?? (planSwapsPlugin(plan) ? () => liveSwapRefusal(run) : undefined);
+    const refusal = await guard?.();
+    if (refusal) return { ...base, applied: [], refusals: [{ code: "gateway-busy", message: refusal }] };
+    // Another writer can change the provider or store membership while the gateway is checked.
+    const changed = new Error("Library settings changed during setup. Review the current settings and try again.");
+    try {
+      await input.mutateConfig({ mutate: (draft) => {
+        const current = planLibrary({ manifest, mode, switchMemory: input.switchMemory, hostConfig: draft });
+        if (!isDeepStrictEqual(current, plan)) throw changed;
+        applyLibraryChanges(draft, plan.changes);
+      } });
+    } catch (error) {
+      if (error !== changed) throw error;
+      return { ...base, applied: [], refusals: [{ code: "config-changed", message: changed.message }] };
+    }
   }
 
   const target = path.join(path.resolve(manifest.sharedDir), LIBRARY_FILE);
