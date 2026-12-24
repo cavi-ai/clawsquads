@@ -175,6 +175,38 @@ describe("squad-internal board store & WorkboardPort contract", () => {
     const after = await port.showCard(held.value.cardId);
     expect(after.ok && after.value.status).toBe("blocked");
   });
+
+  it("recovers interrupted attempts on a board read and waits for an operator retry", async () => {
+    const dir = await makeTempDir("cs-ib-recovery-");
+    const manifest = makeManifest(dir);
+    const run = vi.fn(async () => agentOk("finished"));
+    const oldBoard = createInternalBoardPort({ stateDir: dir, run, now: () => 1000 });
+    const create = (title: string, parents?: string[]) => oldBoard.createCard({
+      boardId: manifest.id, agentId: "lead", title, priority: "normal", parents,
+    });
+    const root = await create("Plan");
+    const live = await create("Still active");
+    if (!root.ok || !live.ok) throw new Error("Could not create test cards");
+    const rootId = root.value.cardId;
+    const liveId = live.value.cardId;
+    const child = await create("Build", [rootId]);
+    if (!child.ok) throw new Error("Could not create dependent card");
+    const execution = { runId: "run_0123456789ab", startedAt: 1000, ownerPid: process.pid };
+    await oldBoard.updateCard({ id: rootId, patch: { status: "running", execution: { ...execution, ownerStartedAt: performance.timeOrigin - 1000 } } });
+    await oldBoard.updateCard({ id: liveId, patch: { status: "running", execution: { ...execution, ownerStartedAt: performance.timeOrigin } } });
+
+    const restarted = createInternalBoardPort({ stateDir: dir, run, now: () => 2000 });
+    expect(await restarted.dispatch(manifest.id)).toMatchObject({ ok: true, value: { started: [] } });
+    expect(await restarted.showCard(rootId)).toMatchObject({ ok: true, value: { status: "blocked", execution: { finishedAt: 2000 } } });
+    expect(await restarted.showCard(liveId)).toMatchObject({ ok: true, value: { status: "running" } });
+    expect(run).not.toHaveBeenCalled();
+
+    const { deps } = harness({ run, workboard: restarted, manifestPath: path.join(dir, "squad.json") }, manifest);
+    expect(await runPanelAction(deps, "card-retry", { cardId: rootId })).toMatchObject({ ok: true, started: true });
+    await drainInternalBoardRuns(manifest.id);
+    expect(await restarted.showCard(child.value.cardId)).toMatchObject({ ok: true, value: { status: "done" } });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("board adapter resolution & Control UI integration", () => {

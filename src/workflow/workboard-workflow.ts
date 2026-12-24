@@ -15,6 +15,7 @@ import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
 import { startSquadCardViaGateway, type CreateSquadCardResult } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
+import { latestDirectRunNumber } from "./direct/direct-runner.js";
 import {
   approvalBinding,
   approvalKey,
@@ -30,6 +31,7 @@ import {
   workflowHoldStatus,
   workflowRunState,
   workflowStepGate,
+  withWorkflowRunLock,
 } from "./workflow-run.js";
 
 export const WORKFLOW_PROJECT_ID_MAX = 48;
@@ -64,7 +66,7 @@ export async function runWorkflowStart(deps: PanelActionDeps, manifest: SquadMan
   }
   const failure = await workflowRouteFailure(deps, manifest, workflow);
   if (failure) return failure;
-  return startVerifiedWorkflow(deps, manifest, workflow);
+  return withWorkflowRunLock(manifest.id, workflow.id, () => startVerifiedWorkflow(deps, manifest, workflow));
 }
 
 async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, verifiedCards?: WorkflowBoardCard[]): Promise<PanelActionResult> {
@@ -110,7 +112,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
-  const state = workflowRunState(manifest, workflow, board.cards);
+  const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
   if (state.stale) return { ok: false, errors: [state.stale] };
   if (manifest.modelRouting === "local-only") {
     const pending = new Set([...state.cards.values()].filter((card) => !card.archived && isQueuedStatus(card.status)).map((card) => card.id));
@@ -272,6 +274,12 @@ export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadM
   }
   const failure = await workflowRouteFailure(deps, manifest, workflow);
   if (failure) return failure;
+  return withWorkflowRunLock(manifest.id, workflow.id, () => approveVerifiedWorkflow(deps, manifest, workflow, step, args));
+}
+
+async function approveVerifiedWorkflow(
+  deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflow["steps"][number], args: Record<string, unknown>,
+): Promise<PanelActionResult> {
   const ledger = deps.ledger;
   if (!ledger || ledger.unavailable) {
     return { ok: false, errors: [`The approval record is unavailable: ${ledger?.unavailable ?? "no ledger"}`] };
@@ -289,7 +297,7 @@ export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadM
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
-  const state = workflowRunState(manifest, workflow, board.cards);
+  const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
   const approved = approvedSteps(ledger.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }), workflow, state);
   const gate = workflowStepGate({ manifest, workflow, step, state, approved });
   if (gate.state === "stale") return { ok: false, errors: [gate.error] };

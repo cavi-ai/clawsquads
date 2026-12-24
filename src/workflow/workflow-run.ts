@@ -1,10 +1,13 @@
 // Workflow step keys, run numbers, the approval gate and the step card, shared by the tab,
 // squad_assign, the tool-call gate and the Lobster export.
 import { createHash } from "node:crypto";
+import path from "node:path";
 
+import { resolveStateDir } from "../../api.js";
 import { workboardPort, type WorkboardPort } from "../host/host-port.js";
 import type { TaskLink } from "../ledger/quality.js";
 import type { LedgerWorkflowApproval } from "../ledger/store.js";
+import { withWriteLock } from "../memory/fact-file.js";
 import { listProjects, listWorkflows, squadWorkflowSchema, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
@@ -17,6 +20,7 @@ export const WORKFLOW_DONE_STATUSES = ["done"];
 
 /** Marks a step's card that Workboard holds until the step's approval is recorded. */
 export const WORKFLOW_APPROVAL_LABEL = "clawsquads:awaiting-approval";
+export const DIRECT_WORKFLOW_CARD_LABEL = "clawsquads:engine:direct";
 const REVISION_PREFIX = "clawsquads:v:";
 
 /** Canonical schema order and omitted empty needs are stable across the approval editor. */
@@ -86,21 +90,40 @@ export function workflowStepKey(squadId: string, workflowId: string, stepId: str
 }
 
 /** The Workboard idempotency key of a step's card in one run; runs count from 1. */
-export function workflowCardKey(squadId: string, workflowId: string, run: number, stepId: string): string {
-  return `clawsquads:${squadId}:${workflowId}:r${run}:${stepId}`;
+export function workflowCardKey(squadId: string, workflowId: string, run: number, stepId: string, engine?: "direct"): string {
+  return `clawsquads:${squadId}:${workflowId}:${engine === "direct" ? "d" : "r"}${run}:${stepId}`;
 }
 
-const CARD_KEY_RE = /^clawsquads:([^:]+):([^:]+):r([1-9]\d*):([^:]+)$/;
+const CARD_KEY_RE = /^clawsquads:([^:]+):([^:]+):([rd])([1-9]\d*):([^:]+)$/;
 
-export function parseWorkflowCardKey(key: string): { squadId: string; workflowId: string; run: number; stepId: string } | undefined {
+type WorkflowCardLink = { squadId: string; workflowId: string; run: number; stepId: string; engine?: "direct" };
+
+export function parseWorkflowCardKey(key: string): WorkflowCardLink | undefined {
   const match = CARD_KEY_RE.exec(key);
   if (!match) return undefined;
-  const run = Number(match[3]);
+  const run = Number(match[4]);
   if (!Number.isSafeInteger(run)) return undefined;
-  return { squadId: match[1]!, workflowId: match[2]!, run, stepId: match[4]! };
+  return { squadId: match[1]!, workflowId: match[2]!, run, stepId: match[5]!, ...(match[3] === "d" ? { engine: "direct" } : {}) };
 }
 
 export type WorkflowBoardCard = Record<string, unknown>;
+
+export function workflowLinkOfCard(card: WorkflowBoardCard): WorkflowCardLink | undefined {
+  const key = (card.metadata as { automation?: { idempotencyKey?: unknown } } | undefined)?.automation?.idempotencyKey;
+  return typeof key === "string" ? parseWorkflowCardKey(key) : undefined;
+}
+
+export function isDirectWorkflowCard(card: WorkflowBoardCard, link = workflowLinkOfCard(card)): boolean {
+  if (!link) return false;
+  if (link.engine === "direct" || (Array.isArray(card.labels) && card.labels.includes(DIRECT_WORKFLOW_CARD_LABEL))) return true;
+  return typeof card.agentId === "string" && card.sessionKey ===
+    `agent:${card.agentId}:clawsquads:${link.squadId}:wf:${link.workflowId}:r${link.run}:${link.stepId}`;
+}
+
+/** Serialize allocation across the Gateway and CLI, including when they select different engines. */
+export function withWorkflowRunLock<T>(squadId: string, workflowId: string, run: () => Promise<T>): Promise<T> {
+  return withWriteLock(path.join(resolveStateDir(), "clawsquads", "workflow-runs", squadId, workflowId), run);
+}
 
 /** The squad board's cards, archived ones included: every page through the gateway call when one is given, else one CLI run. */
 export async function readBoardCards(
@@ -114,7 +137,7 @@ export async function readBoardCards(
 }
 
 /** `awaitingApproval`: the card carries an approval hold. A queued hold is restored before dispatch. */
-export type WorkflowStepCard = { id: string; updatedAt?: number; status: unknown; archived: boolean; labels: string[]; awaitingApproval: boolean };
+export type WorkflowStepCard = { id: string; updatedAt?: number; status: unknown; archived: boolean; labels: string[]; awaitingApproval: boolean; direct?: true };
 type WorkflowCards = { run: number; cards: Map<string, WorkflowStepCard> };
 export type WorkflowRunState = { run: number; cards: Map<string, WorkflowStepCard>; doneCardIds: Set<string>; stale?: string };
 
@@ -122,10 +145,9 @@ export type WorkflowRunState = { run: number; cards: Map<string, WorkflowStepCar
 export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoardCard[]): Map<string, WorkflowCards> {
   const workflows = new Map<string, WorkflowCards>();
   for (const card of cards) {
-    const metadata = card.metadata as { archivedAt?: unknown; automation?: { idempotencyKey?: unknown } } | undefined;
-    const idempotencyKey = metadata?.automation?.idempotencyKey;
-    if (typeof card.id !== "string" || typeof idempotencyKey !== "string") continue;
-    const parsed = parseWorkflowCardKey(idempotencyKey);
+    const metadata = card.metadata as { archivedAt?: unknown } | undefined;
+    if (typeof card.id !== "string") continue;
+    const parsed = workflowLinkOfCard(card);
     if (!parsed || parsed.squadId !== squadId) continue;
     let latest = workflows.get(parsed.workflowId);
     if (latest && parsed.run < latest.run) continue;
@@ -141,6 +163,7 @@ export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoa
       archived: metadata?.archivedAt !== undefined,
       labels,
       awaitingApproval: isWorkflowApprovalHeld(card),
+      ...(isDirectWorkflowCard(card, parsed) ? { direct: true as const } : {}),
     });
   }
   return workflows;
@@ -177,12 +200,13 @@ function currentRun(latest: WorkflowCards, workflow: SquadWorkflow): WorkflowRun
 }
 
 /** The run a start acts on: the newest one while it has work left, otherwise the next one. */
-export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflow, cards: readonly WorkflowBoardCard[]): WorkflowRunState {
+export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflow, cards: readonly WorkflowBoardCard[], reservedRun = 0): WorkflowRunState {
   const latest = latestWorkflowCards(manifest.id, cards).get(workflow.id);
-  if (!latest) return { run: 1, cards: new Map(), doneCardIds: new Set() };
+  const next = (): WorkflowRunState => ({ run: Math.max(latest?.run ?? 0, reservedRun) + 1, cards: new Map(), doneCardIds: new Set() });
+  if (!latest) return next();
   const { run: newest, cards: found } = latest;
-  const next = (): WorkflowRunState => ({ run: newest + 1, cards: new Map(), doneCardIds: new Set() });
   const states = [...found.values()];
+  if (reservedRun >= newest || states.some((card) => card.direct)) return next();
   if (states.some((card) => !isDone(card) && !card.archived)) return currentRun(latest, workflow);
   if (states.some((card) => card.archived && !isDone(card))) return next();
   // A newly approved step belongs to a fresh run. Never append it to the finished baseline.
@@ -257,7 +281,7 @@ export function approvalKey(binding: WorkflowApprovalBinding): string {
 
 export function heldApproval(workflow: SquadWorkflow, state: WorkflowCards, step: SquadWorkflowStep, expectedRevision?: string): PendingWorkflowApproval | undefined {
   const card = state.cards.get(step.id);
-  if (!step.approval || !card?.awaitingApproval || card.archived || card.updatedAt === undefined) return undefined;
+  if (!step.approval || !card?.awaitingApproval || card.direct || card.archived || card.updatedAt === undefined) return undefined;
   const revision = recordedWorkflowRevision([card]);
   if (!revision || revision !== (expectedRevision ?? workflowRevision(workflow))) return undefined;
   return {
@@ -312,6 +336,7 @@ export function buildWorkflowStepCardSpec(input: {
   parents: string[];
   holdStatus?: SquadCardSpec["status"];
   handoff?: boolean;
+  engine?: "direct";
 }): BuildSquadCardSpecResult {
   const { manifest, workflow, step, run, parents, holdStatus } = input;
   const project = workflow.project ? listProjects(manifest).find((entry) => entry.id === workflow.project) : undefined;
@@ -323,7 +348,7 @@ export function buildWorkflowStepCardSpec(input: {
     priority: step.priority,
     labels: workflowCardLabels(workflow, step.id, !!holdStatus),
     parents,
-    idempotencyKey: workflowCardKey(manifest.id, workflow.id, run, step.id),
+    idempotencyKey: workflowCardKey(manifest.id, workflow.id, run, step.id, input.engine),
     ...(project ? { workspace: { kind: "dir", path: project.path } } : {}),
   });
   return built.ok && holdStatus ? { ok: true, spec: { ...built.spec, status: holdStatus } } : built;

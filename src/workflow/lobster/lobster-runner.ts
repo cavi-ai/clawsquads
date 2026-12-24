@@ -17,7 +17,7 @@ import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime
 import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { directArtifactTransferIssue } from "../artifacts.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
-import { runDirectWorkflowStep } from "../direct/direct-runner.js";
+import { latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRunState, workflowStepGate } from "../workflow-run.js";
 import { asRecord, fail, type Failure } from "../../values.js";
@@ -385,7 +385,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
       }
       const board = await readBoardCards(options.approvals.run, options.manifest.id, options.approvals.callGateway);
       if (!board.ok) return fail(...board.errors);
-      const state = workflowRunState(options.manifest, options.workflow, board.cards);
+      const state = workflowRunState(options.manifest, options.workflow, board.cards, await latestDirectRunNumber(options.manifest.id, options.workflow.id));
       if (state.stale) return fail(state.stale);
       runNumber = state.run;
     }
@@ -470,7 +470,7 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
       }
       const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway);
       if (!board.ok) return fail(...board.errors);
-      const state = workflowRunState(options.manifest, workflow, board.cards);
+      const state = workflowRunState(options.manifest, workflow, board.cards, await latestDirectRunNumber(options.manifest.id, workflow.id));
       if (state.run !== checkpoint.runNumber) return fail("This workflow run has ended. Cancel its Lobster checkpoint.");
       const filter = { squad: options.manifest.id, workflow: workflow.id, run: state.run };
       const approved = approvedSteps(ledger.listWorkflowApprovals(filter), workflow, state);

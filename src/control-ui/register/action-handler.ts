@@ -99,7 +99,8 @@ function squadActionFor(ctx: PanelRouteContext, parsed: PanelActionBody, entry: 
   const workflowRequest = workflowId && workflowAction
     ? JSON.stringify([
         entry.id, parsed.action, workflowId,
-        ...(parsed.action === "workflow-approve" ? [args.stepId, args.cardId, args.run, args.revision, args.updatedAt] : []),
+        ...(parsed.action === "workflow-start" ? [args.engine, args.forceDirect, args.forceWorkboard] : []),
+        ...(parsed.action === "workflow-approve" ? [args.engine, args.stepId, args.cardId, args.run, args.revision, args.updatedAt, args.runId, args.cancel, args.approve, args.approved] : []),
         ...(parsed.action === "workflow-grade" ? [args.runNumber !== undefined, args.runNumber, args.auditorModel] : []),
       ])
     : undefined;

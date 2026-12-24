@@ -1,10 +1,15 @@
 import fs from "node:fs/promises";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { OpenClawPluginApi } from "../../api.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
+import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { buildPanelSnapshot } from "../../src/control-ui/panel/panel-data.js";
+import { PANEL_PATH, registerControlUiPanel } from "../../src/control-ui/register.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createInstallHealthChecks } from "../../src/squad/lifecycle/install-checks.js";
 import { WORKFLOW_RULES } from "../../src/squad/method/squad-method-workflow.js";
@@ -13,8 +18,11 @@ import { shouldBypassWorkboardForWorkflow } from "../../src/workboard/dispatch-c
 import { openShellHandoffIssues } from "../../src/workflow/artifacts.js";
 import { compareWorkflowEngines, defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../src/workflow/adapters/index.js";
 import { createWorkflowEngineRegistry, type WorkflowEngineAdapter } from "../../src/workflow/engine-adapter.js";
+import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-runner.js";
+import { workflowLinkOfCard } from "../../src/workflow/workflow-run.js";
 import { cliHarness } from "../helpers/cli-harness.js";
 import { harness } from "../helpers/panel-actions-harness.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -167,6 +175,123 @@ describe("adapter-first workflow engine UX", () => {
     expect(snap.workflowExecution?.wf1).toMatchObject({ effectiveEngine: "direct", bypassesWorkboard: true });
     expect(snap.workflowPipelines?.wf1?.lobster).toContain("clawsquads.step");
   });
+
+  it("preserves Workboard history when both engines allocate on the same board", async () => {
+    const { dir, manifest, workflow } = await makeSquad();
+    workflow.id = "history";
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "step-ok" }] } }), stderr: "" });
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    const { deps } = harness({ run, workboard: board, manifestPath: path.join(dir, "squad.json") }, manifest);
+    const args = { workflowId: workflow.id };
+
+    expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 1 });
+    await drainInternalBoardRuns(manifest.id);
+    const first = await board.listCards(manifest.id);
+    if (!first.ok || first.value.length !== 1) throw new Error("Workboard run was not recorded");
+    const history = first.value[0];
+
+    // Direct reserves its number before publishing a mirror. Workboard must see that reservation.
+    const reachedMirror = Promise.withResolvers<void>();
+    const releaseMirror = Promise.withResolvers<void>();
+    const directBoard = { ...board, async upsertBoard(spec: Parameters<typeof board.upsertBoard>[0]) {
+      reachedMirror.resolve();
+      await releaseMirror.promise;
+      return board.upsertBoard(spec);
+    } };
+    const nextDirect = runPanelAction({ ...deps, workboard: directBoard }, "workflow-start", { ...args, engine: "direct" });
+    try {
+      await Promise.race([reachedMirror.promise, nextDirect.then(() => { throw new Error("Direct run never reached its board mirror"); })]);
+      expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 3 });
+    } finally {
+      releaseMirror.resolve();
+      await nextDirect;
+    }
+    expect(await nextDirect).toMatchObject({ ok: true, run: 2, status: "ok" });
+    await drainInternalBoardRuns(manifest.id);
+    const cards = await board.listCards(manifest.id);
+    if (!cards.ok) throw new Error(cards.errors.join("\n"));
+    expect(cards.value.find((card) => card.id === history?.id)).toEqual(history);
+    expect(cards.value.map(workflowLinkOfCard)).toEqual([
+      { squadId: manifest.id, workflowId: workflow.id, run: 1, stepId: "plan" },
+      { squadId: manifest.id, workflowId: workflow.id, run: 3, stepId: "plan" },
+      { squadId: manifest.id, workflowId: workflow.id, run: 2, stepId: "plan", engine: "direct" },
+    ]);
+  });
+
+  it("resumes the saved Direct approval from fresh live data and updates its original mirror", async () => {
+    const { dir, manifest, workflow } = await makeSquad();
+    workflow.id = "review";
+    workflow.steps.push({ id: "release", title: "Release", runner: "dev", needs: ["plan"], approval: { prompt: "Release?" } });
+    const sessions: string[] = [];
+    const run = async (args: string[]) => {
+      if (args[0] === "agent") sessions.push(args[args.indexOf("--session-key") + 1]!);
+      return { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "step-ok" }] } }), stderr: "" };
+    };
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    const { deps } = harness({ run, workboard: board, manifestPath: path.join(dir, "squad.json") }, manifest);
+    expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id, engine: "direct" })).toMatchObject({ ok: true, runId: "review-r1", status: "needs_approval" });
+
+    const loaded = await buildLiveData(manifest, {}, { run, workboard: board });
+    const [approval] = loaded.directApprovals ?? [];
+    expect(approval).toMatchObject({ workflowId: workflow.id, runId: "review-r1", stepId: "release", stale: false });
+    expect(loaded.cards).toMatchObject({ ok: true, data: { pendingApprovals: [] } });
+    const held = await board.listCards(manifest.id);
+    if (!held.ok || !approval) throw new Error("Direct approval was not restored");
+    const mirror = held.value.find((card) => card.status === "blocked");
+    if (!mirror) throw new Error("Direct approval has no held card");
+
+    expect(await runPanelAction(deps, "workflow-approve", approval)).toMatchObject({ ok: true, engine: "direct", status: "ok" });
+    expect(await loadDirectWorkflowRun(manifest.id, approval.runId)).toMatchObject({ status: "ok" });
+    expect(await board.showCard(String(mirror.id))).toMatchObject({ ok: true, value: { status: "done" } });
+    expect(sessions).toEqual(["clawsquads:ux-squad:wf:review:r1:plan", "clawsquads:ux-squad:wf:review:r1:release"]);
+  });
+
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("approves the paused Direct run after reloading the Workflows tab in Chrome", async ({ onTestFinished }) => {
+    const { chromium } = await import("playwright-core");
+    const { dir, manifest, workflow } = await makeSquad({ engine: "direct", boardAdapter: "openclaw" });
+    workflow.id = "reload-approval";
+    workflow.steps[0]!.approval = { prompt: "Start the plan?" };
+    const manifestPath = path.join(dir, "squad.json");
+    const run = async (args: string[]) => args[0] === "agent"
+      ? { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "planned" }] } }), stderr: "" }
+      : { code: 1, stdout: "", stderr: "Host query unavailable in this fixture" };
+    const { deps } = harness({ run, manifestPath }, manifest);
+    expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id })).toMatchObject({
+      ok: true, runId: "reload-approval-r1", status: "needs_approval",
+    });
+
+    type Route = Parameters<OpenClawPluginApi["registerHttpRoute"]>[0];
+    const routes = new Map<string, Route["handler"]>();
+    const api = {
+      registerHttpRoute: (route: Route) => routes.set(route.path, route.handler),
+      session: { controls: { registerControlUiDescriptor: () => {} } },
+    } as unknown as OpenClawPluginApi;
+    registerControlUiPanel(api, {
+      registry: createStaticRegistry([{ id: manifest.id, path: manifestPath, manifest }]),
+      ledgerPath: path.join(dir, "ledger.sqlite"), run, prewarm: false,
+    });
+    const server = createServer((req, res) => {
+      const route = routes.get(new URL(req.url ?? "/", "http://localhost").pathname);
+      if (route) void route(req, res);
+      else res.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Panel listener is unavailable");
+
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    onTestFinished(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=${manifest.id}#workflows`);
+    const approve = page.locator('[data-wf-direct-resume="approve"][data-wf-run-id="reload-approval-r1"]');
+    await approve.waitFor();
+    await page.reload();
+    await approve.click();
+    await expect.poll(() => loadDirectWorkflowRun(manifest.id, "reload-approval-r1"), { timeout: 10_000 }).toMatchObject({ status: "ok" });
+  }, 30_000);
 
   it("mirrors direct workflow runs and approval holds into an injected board port", async () => {
     const { dir, manifest } = await makeSquad({ engine: "direct" });

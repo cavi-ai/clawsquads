@@ -82,6 +82,7 @@ function renderWorkflowCard(workflow, index) {
     (typeof renderWorkflowEngineCompareResult === "function" ? renderWorkflowEngineCompareResult(workflow.id) : "") +
     renderWorkflowApprovalGates(workflow, entry, stepStatuses) +
     renderWorkflowStartResult(entry) +
+    renderSavedDirectApprovals(workflow.id, entry) +
     renderWorkflowGradePanel(workflow.id) +
     '<details class="wf-steps" data-keep="' + esc("wf-steps:" + workflow.id) + '"><summary>Step details</summary>' + renderWorkflowStepsTable(workflow) + "</details>" +
     renderWorkflowInspect(workflow.id)
