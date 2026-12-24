@@ -149,6 +149,9 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
   },
   toExternal(profile: PortableProfile) {
     const expanded = expandProfileTools(profile);
+    if (expanded.deny?.length) {
+      throw new Error(`Profile "${profile.id}" has tool denials that cavi-producer format cannot represent.`);
+    }
     const split = splitAllowlistToProviders(expanded.allow);
     const providers: Record<string, string[]> = Object.create(null);
     for (const [server, tools] of Object.entries(split.providers ?? {})) {

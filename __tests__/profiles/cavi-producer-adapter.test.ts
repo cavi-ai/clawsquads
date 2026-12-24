@@ -109,6 +109,15 @@ describe("cavi-producer profile adapter", () => {
       "cavi-producer",
     )).toThrow("non-empty tools array");
   });
+
+  it("rejects export when the target format would drop a tool denial", () => {
+    expect(() => exportProfileViaAdapter({
+      version: 1,
+      id: "example",
+      providers: { ableton: ["lookup", "preview"] },
+      tools: { deny: ["mcp__ableton__preview"] },
+    }, "cavi-producer")).toThrow("tool denials that cavi-producer format cannot represent");
+  });
 });
 
 describe("dual MCP naming and capability-v1 pipeline interop", () => {
