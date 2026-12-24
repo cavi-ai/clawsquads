@@ -1,5 +1,6 @@
 import path from "node:path";
-import { listWorkflows, type SquadManifest, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
+import { usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 
 /** Setup files describe intended sharing. Only the per-turn context can confirm a Docker bind. */
 export function handoffGuidance(manifest: SquadManifest): string {
@@ -48,6 +49,37 @@ export function referenceArtifacts(manifest: SquadManifest, paths: SquadWorkflow
 
 export function transferNames(manifest: SquadManifest, paths: SquadWorkflowStep["outputs"]) {
   return [...textArtifacts(manifest, paths), ...referenceArtifacts(manifest, paths)];
+}
+
+/** The doctor and proposal writers must reject the same untransferable OpenShell handoffs. */
+export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig?: unknown) {
+  if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return [];
+  const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
+  const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));
+  const issues: { stepIndex: number; message: string }[] = [];
+  for (const [stepIndex, step] of workflow.steps.entries()) {
+    const deny = members.get(step.runner)?.tools?.deny ?? [];
+    for (const field of ["inputs", "outputs"] as const) {
+      for (const file of step[field] ?? []) {
+        if (!artifactName(manifest, file.replace(/\/$/, ""))) {
+          issues.push({ stepIndex, message: `${field}: ${JSON.stringify(file)} is not a valid Workboard handoff path.` });
+        }
+      }
+    }
+    if (textArtifacts(manifest, step.outputs).length && deny.includes("workboard_attachment_add")) {
+      issues.push({ stepIndex, message: step.runner + " denies workboard_attachment_add for required outputs." });
+    }
+    for (const name of outputs[stepIndex]!) {
+      if (name.length > 240) issues.push({ stepIndex, message: "Workboard handoff names must fit in 240 characters." });
+    }
+    for (const name of transferNames(manifest, step.inputs)) {
+      const sources = workflow.steps.filter((candidate, k) => step.needs?.includes(candidate.id) &&
+        members.has(candidate.runner) && outputs[k]!.has(name));
+      if (sources.length !== 1) issues.push({ stepIndex, message: step.id + " needs exactly one direct producer for " + name + "." });
+      if (deny.includes("squad_handoff")) issues.push({ stepIndex, message: step.runner + " denies squad_handoff for " + name + "." });
+    }
+  }
+  return issues;
 }
 
 export const HANDOFF_INSTRUCTION = "Workboard handoff: attach text (up to 256 KiB) with workboard_attachment_add (id, token, relative fileName, contentBase64). Read parent inputs with squad_handoff (your full cardId, fileName). For media or directories pass workboard_complete artifacts, each with its relative path and an https URL where it can be fetched. Omit trailing slashes.";

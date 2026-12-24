@@ -1,7 +1,6 @@
 // The team method, part: workflows, the board and the shared memory.
 import { listFirstClassMembers, listProjects, listWorkflows } from "../../manifest/squad-manifest.js";
-import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
-import { textArtifacts, transferNames } from "../../workflow/artifacts.js";
+import { openShellHandoffIssues } from "../../workflow/artifacts.js";
 import {
   hostIds,
   type MethodRule,
@@ -14,32 +13,11 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
     code: "openshell-handoff",
     severity: "error",
     summary: "OpenShell handoffs have one direct producer, valid names and the required tools",
-    check: (manifest, ctx) => {
-      const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
-      return listWorkflows(manifest).flatMap((workflow, i) => {
-        if (!usesOpenShellHandoff(manifest, ctx.hostConfig, workflow)) return [];
-        const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));
-        return workflow.steps.flatMap((step, j) => {
-          const path = `workflows.${i}.steps.${j}`;
-          const issues: RuleFinding[] = [];
-          const deny = members.get(step.runner)?.tools?.deny ?? [];
-          const files = textArtifacts(manifest, step.outputs);
-          if (files.length && deny.includes("workboard_attachment_add")) {
-            issues.push({ path, message: step.runner + " denies workboard_attachment_add for required outputs." });
-          }
-          for (const name of outputs[j]!) {
-            if (name.length > 240) issues.push({ path, message: "Workboard handoff names must fit in 240 characters." });
-          }
-          for (const name of transferNames(manifest, step.inputs)) {
-            const sources = workflow.steps.filter((candidate, k) => step.needs?.includes(candidate.id) &&
-              members.has(candidate.runner) && outputs[k]!.has(name));
-            if (sources.length !== 1) issues.push({ path, message: step.id + " needs exactly one direct producer for " + name + "." });
-            if (deny.includes("squad_handoff")) issues.push({ path, message: step.runner + " denies squad_handoff for " + name + "." });
-          }
-          return issues;
-        });
-      });
-    },
+    check: (manifest, ctx) => listWorkflows(manifest).flatMap((workflow, i) =>
+      openShellHandoffIssues(manifest, workflow, ctx.hostConfig).map(({ stepIndex, message }) => ({
+        path: `workflows.${i}.steps.${stepIndex}`, message,
+      })),
+    ),
   },
   {
     code: "workflow-cycle",

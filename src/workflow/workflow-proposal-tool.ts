@@ -12,7 +12,7 @@ import type { WorkshopMode } from "../config.js";
 import type { SquadNotifications } from "../notifications.js";
 import { notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { WorkflowApplier } from "./workflow-apply.js";
-import { proposalDigest, validateWorkflowProposal, type WorkflowProposalStore } from "./workflow-proposals.js";
+import { proposalDigest, validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
 import { SquadToolError } from "../workboard/tools.js";
 import { failureText } from "../values.js";
 
@@ -20,6 +20,7 @@ export type SquadWorkflowToolDeps = {
   router: SquadRouter;
   store: WorkflowProposalStore;
   apply: WorkflowApplier;
+  readHostConfig?: () => unknown;
   notifications?: Pick<SquadNotifications, "workflow">;
   /** `auto` saves any standing member's workflow at once; `propose` (the default) keeps it pending. */
   mode?: WorkshopMode;
@@ -89,19 +90,21 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         if (input.squad && input.squad !== manifest.id) {
           throw new SquadToolError(`You are a member of squad ${manifest.id}, not ${JSON.stringify(input.squad)}; a workflow is proposed for your own squad.`);
         }
-        const checked = validateWorkflowProposal(manifest, input.workflow);
+        const checked = validateWorkflowProposal(manifest, input.workflow, deps.readHostConfig?.());
         if (!checked.ok) {
           throw new SquadToolError(`Workflow not submitted:\n- ${checked.errors.join("\n- ")}`);
         }
         let applyFailure: string | undefined;
         let needsApproval: string[] | undefined;
+        let expectedProposalId: string | null | undefined;
         const isCoordinator = caller.agentId === manifest.coordinator.id;
         if (isCoordinator || mode === "auto") {
           const pending = (await store.list(manifest.id)).find((entry) => entry.workflow.id === checked.workflow.id);
+          expectedProposalId = pending ? workflowProposalId(pending) : null;
           const applied = await apply(manifest.id, checked.workflow, { actor: caller.agentId });
           if (applied.ok) {
-            if (pending) await store.remove(manifest.id, checked.workflow.id, {
-              only: (entry) => proposalDigest(entry) === proposalDigest(pending),
+            if (expectedProposalId) await store.remove(manifest.id, checked.workflow.id, {
+              proposalId: expectedProposalId,
               superseded: true,
             });
             return {
@@ -118,7 +121,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
           else applyFailure = applied.errors.join("; ");
         }
         // The sender recorded is the caller the host named: the startup sweep saves the coordinator's entries.
-        const stored = await store.put(manifest.id, checked.workflow, caller.agentId);
+        const stored = await store.put(manifest.id, checked.workflow, caller.agentId, undefined, expectedProposalId);
         if (!stored.ok) {
           throw new SquadToolError(`Workflow not submitted:\n- ${stored.errors.join("\n- ")}`);
         }

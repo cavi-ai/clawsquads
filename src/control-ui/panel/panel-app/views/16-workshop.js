@@ -57,9 +57,10 @@ function workshopDiscardAsk(title) {
   return { title: "Discard " + (title || "this suggestion") + "?", message: "It leaves the workshop. The squad's settings are not touched.", confirmLabel: "Discard" };
 }
 /** Asks in the danger dialog before discarding a workshop item; only its red button discards it. */
-function askWorkshopDiscard(id, title) {
+function askWorkshopDiscard(id, title, digest) {
+  var ws = workshopFor();
   return confirmDanger(workshopDiscardAsk(title)).then(function (ok) {
-    if (ok) return workshopAct("workshop-item-discard", id, "");
+    if (ok && ws && workshopFor() === ws) return workshopAct("workshop-item-discard", id, digest);
   });
 }
 async function workshopAct(action, id, digest) {
@@ -92,7 +93,7 @@ document.addEventListener("click", function (ev) {
   if (discard) {
     var item = discard.closest("[data-ws-item]");
     var head = item && item.querySelector("h2");
-    askWorkshopDiscard(discard.getAttribute("data-ws-discard"), head ? head.textContent : "");
+    askWorkshopDiscard(discard.getAttribute("data-ws-discard"), head ? head.textContent : "", discard.getAttribute("data-ws-digest"));
     return;
   }
   if (ev.target.closest("[data-ws-refresh]")) {

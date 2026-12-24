@@ -46,6 +46,7 @@ const squadRow = (suggestion: SquadSuggestion): string => `${suggestion.id}  ${s
 export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): void {
   const { api, pluginConfig, writeJson, registry, workflowProposals, runClawCommand, ledger } = ctx;
   const mode = resolveWorkshopMode(pluginConfig);
+  const readHostConfig = () => api.config;
   const deps: WorkshopDeps = {
     sources: {
       run: runClawCommand,
@@ -55,7 +56,8 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
     },
     proposals: workflowProposals,
     store: createWorkshopStore(resolveWorkshopDir(pluginConfig)),
-    apply: createWorkflowApplier({ registry, workboard: cliWorkboardPort(runClawCommand) }),
+    readHostConfig,
+    apply: createWorkflowApplier({ registry, workboard: cliWorkboardPort(runClawCommand), readHostConfig }),
     actor: "cli",
   };
   const workshop = command

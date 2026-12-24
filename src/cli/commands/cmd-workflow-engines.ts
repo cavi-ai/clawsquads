@@ -135,7 +135,7 @@ function registerImportGraphCommand(scope: WorkflowCommandScope): void {
         ...(opts.project?.trim() ? { project: opts.project.trim() } : {}),
       });
       if (!imported.ok) return workflowFail(opts, imported.errors);
-      const checked = validateWorkflowProposal(manifest, imported.workflow);
+      const checked = validateWorkflowProposal(manifest, imported.workflow, api.config);
       if (!checked.ok) return workflowFail(opts, checked.errors);
       const stored = await workflowProposals.put(squadId, checked.workflow, opts.by?.trim() || undefined);
       if (!stored.ok) return workflowFail(opts, stored.errors);

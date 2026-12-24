@@ -111,7 +111,7 @@ function registerProposeCommand(scope: WorkflowCommandScope): void {
       } catch (error) {
         return workflowFail(opts, [`the proposal is not valid JSON: ${formatErrorMessage(error)}`]);
       }
-      const checked = validateWorkflowProposal(manifest, raw);
+      const checked = validateWorkflowProposal(manifest, raw, api.config);
       if (!checked.ok) return workflowFail(opts, checked.errors);
       const stored = await workflowProposals.put(squadId, checked.workflow, opts.by?.trim() || undefined);
       if (!stored.ok) return workflowFail(opts, stored.errors);
@@ -134,7 +134,7 @@ function registerPendingCommand(scope: WorkflowCommandScope): void {
       const squadId = (opts.squad as string).trim();
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
-      const pending = viewPendingProposals(manifest, await workflowProposals.list(squadId)).map((entry) => ({
+      const pending = viewPendingProposals(manifest, await workflowProposals.list(squadId), api.config).map((entry) => ({
         workflowId: entry.workflow.id,
         ...(entry.workflow.name ? { name: entry.workflow.name } : {}),
         steps: entry.workflow.steps.length,

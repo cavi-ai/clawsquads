@@ -9,7 +9,7 @@ import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
-import { workflowProposalId } from "../../workflow/workflow-proposals.js";
+import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
@@ -184,10 +184,16 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       const proposalId = pending && workflowProposalId(pending);
       if (workflowId) {
         const base = current.workflows?.find((workflow) => workflow.id === workflowId);
-        if (!proposalId || !edit.manifest.workflows?.some((workflow) => workflow.id === workflowId) ||
+        const edited = edit.manifest.workflows?.find((workflow) => workflow.id === workflowId);
+        if (!proposalId || !edited ||
             parsed.approvedProposalId !== proposalId ||
             (proposal && (!base || workflowRevision(base) !== proposal.sourceRevision))) {
           json(res, 409, cors, { ok: false, errors: ["This proposal or its source workflow changed. Review the current version."], nonce: nonces.mint(scope()) });
+          return true;
+        }
+        const checked = validateWorkflowProposal(edit.manifest, edited, ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+        if (!checked.ok) {
+          json(res, 422, cors, { ok: false, errors: checked.errors, nonce: nonces.mint(scope()) });
           return true;
         }
       }

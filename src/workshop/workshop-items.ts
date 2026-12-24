@@ -34,6 +34,7 @@ export type WorkshopItem = {
 };
 
 export type WorkshopSources = {
+  hostConfig?: unknown;
   suggestions: readonly WorkflowSuggestion[];
   proposals: readonly PendingWorkflowProposal[];
   discarded?: readonly string[];
@@ -43,8 +44,8 @@ export const workflowText = (workflow: SquadWorkflow): string => `${JSON.stringi
 
 type WorkflowFacts = Pick<WorkshopItem, "workflowId" | "replaces" | "errors" | "workflow" | "diff" | "digest">;
 
-function workflowFacts(manifest: SquadManifest, raw: SquadWorkflow, submission?: string): WorkflowFacts {
-  const checked = validateWorkflowProposal(manifest, raw);
+function workflowFacts(manifest: SquadManifest, raw: SquadWorkflow, hostConfig: unknown, submission?: string): WorkflowFacts {
+  const checked = validateWorkflowProposal(manifest, raw, hostConfig);
   const workflow = checked.ok ? checked.workflow : raw;
   const live = listWorkflows(manifest).find((entry) => entry.id === workflow.id);
   const before = live ? workflowText(live) : "";
@@ -62,7 +63,7 @@ function workflowFacts(manifest: SquadManifest, raw: SquadWorkflow, submission?:
   };
 }
 
-function suggestionItem(manifest: SquadManifest, suggestion: WorkflowSuggestion): WorkshopItem {
+function suggestionItem(manifest: SquadManifest, suggestion: WorkflowSuggestion, hostConfig: unknown): WorkshopItem {
   return {
     id: suggestion.id,
     source: "suggestion",
@@ -70,11 +71,11 @@ function suggestionItem(manifest: SquadManifest, suggestion: WorkflowSuggestion)
     title: suggestion.title,
     why: suggestion.why,
     evidence: suggestion.evidence,
-    ...workflowFacts(manifest, suggestion.workflow),
+    ...workflowFacts(manifest, suggestion.workflow, hostConfig),
   };
 }
 
-function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal): WorkshopItem {
+function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal, hostConfig: unknown): WorkshopItem {
   const submission = proposalDigest(proposal);
   return {
     id: PROPOSAL_ITEM_PREFIX + proposal.workflow.id,
@@ -87,7 +88,7 @@ function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal
     submittedAt: proposal.submittedAt,
     proposalDigest: submission,
     ...(proposal.audit ? { sourceRevision: proposal.audit.proposal.sourceRevision } : {}),
-    ...workflowFacts(manifest, proposal.workflow, submission),
+    ...workflowFacts(manifest, proposal.workflow, hostConfig, submission),
   };
 }
 
@@ -98,10 +99,10 @@ function proposalItem(manifest: SquadManifest, proposal: PendingWorkflowProposal
 export function workshopItems(manifest: SquadManifest, input: WorkshopSources): WorkshopItem[] {
   const discarded = new Set(input.discarded ?? []);
   return [
-    ...input.proposals.map((proposal) => proposalItem(manifest, proposal)),
+    ...input.proposals.map((proposal) => proposalItem(manifest, proposal, input.hostConfig)),
     ...input.suggestions
       .filter((suggestion) => !discarded.has(suggestion.id))
-      .map((suggestion) => suggestionItem(manifest, suggestion))
+      .map((suggestion) => suggestionItem(manifest, suggestion, input.hostConfig))
       .filter((item) => !(item.replaces && item.diff.length === 0)),
   ];
 }

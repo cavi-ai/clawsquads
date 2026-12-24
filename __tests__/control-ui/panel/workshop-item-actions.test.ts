@@ -63,19 +63,21 @@ describe("runPanelAction: workshop-item-apply", () => {
   });
 
   it("saves a pending proposal and clears it from pending", async () => {
-    const { panelDeps, proposals, workflowIds } = await setup();
+    const { panelDeps, proposals, workflowIds, deps, manifest } = await setup();
     await proposals.put("crew", notesPass as never, "quill");
-    const result = await runPanelAction(panelDeps, "workshop-item-apply", { id: "proposal:notes-pass" });
+    const { id, digest } = (await listWorkshop(deps, manifest())).items[0]!;
+    const result = await runPanelAction(panelDeps, "workshop-item-apply", { id, digest });
     expect(result).toEqual({ ok: true, id: "proposal:notes-pass", workflowId: "notes-pass", applied: true });
     expect(await workflowIds()).toEqual(["notes-pass"]);
     expect(await proposals.list("crew")).toEqual([]);
   });
 
   it("refuses a proposal the squad cannot run, an unknown item and a call without an id", async () => {
-    const { panelDeps, proposals, text } = await setup();
+    const { panelDeps, proposals, text, deps, manifest } = await setup();
     await proposals.put("crew", { id: "ghosted", steps: [{ id: "draft", title: "Draft it", runner: "ghost" }] } as never, "quill");
     const before = await text();
-    const refused = await runPanelAction(panelDeps, "workshop-item-apply", { id: "proposal:ghosted" });
+    const { id, digest } = (await listWorkshop(deps, manifest())).items[0]!;
+    const refused = await runPanelAction(panelDeps, "workshop-item-apply", { id, digest });
     expect(refused.ok).toBe(false);
     expect(refused.ok ? "" : refused.errors.join(" ")).toContain("ghost");
     expect((await proposals.list("crew")).map((entry) => entry.workflow.id)).toEqual(["ghosted"]);
@@ -93,6 +95,21 @@ describe("runPanelAction: workshop-item-apply", () => {
 });
 
 describe("runPanelAction: workshop-item-discard", () => {
+  it.each(["workshop-item-apply", "workshop-item-discard"])("does not let %s act on a replacement under the same ID", async action => {
+    const { panelDeps, deps, proposals, manifest, text } = await setup();
+    const before = await text();
+    await proposals.put("crew", notesPass, "quill");
+    const shown = (await listWorkshop(deps, manifest())).items[0]!;
+    const next = { ...notesPass, goal: "Updated after review" };
+    await proposals.put("crew", next, "quill");
+    for (const digest of [shown.digest, undefined]) {
+      const result = await runPanelAction(panelDeps, action, { id: shown.id, digest });
+      expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("Refresh the Workshop")] });
+    }
+    expect(await proposals.list("crew")).toMatchObject([{ workflow: next }]);
+    expect(await text()).toBe(before);
+  });
+
   it("changes no manifest and keeps the suggestion out of the list", async () => {
     const { panelDeps, ids, text, store } = await setup();
     const before = await text();
@@ -106,11 +123,12 @@ describe("runPanelAction: workshop-item-discard", () => {
   });
 
   it("removes a pending proposal and leaves the manifest", async () => {
-    const { panelDeps, proposals, ids, text } = await setup();
+    const { panelDeps, proposals, ids, text, deps, manifest } = await setup();
     await proposals.put("crew", notesPass as never, "quill");
     expect((await ids())[0]).toBe("proposal:notes-pass");
     const before = await text();
-    expect(await runPanelAction(panelDeps, "workshop-item-discard", { id: "proposal:notes-pass" })).toEqual({ ok: true, id: "proposal:notes-pass", discarded: true });
+    const { id, digest } = (await listWorkshop(deps, manifest())).items[0]!;
+    expect(await runPanelAction(panelDeps, "workshop-item-discard", { id, digest })).toEqual({ ok: true, id: "proposal:notes-pass", discarded: true });
     expect(await proposals.list("crew")).toEqual([]);
     expect(await text()).toBe(before);
     expect(await runPanelAction(panelDeps, "workshop-item-discard", {})).toEqual({ ok: false, errors: ["workshop-item-discard needs id"] });

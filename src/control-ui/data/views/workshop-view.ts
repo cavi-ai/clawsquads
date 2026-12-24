@@ -75,7 +75,7 @@ function itemMarkup(item: WorkshopItem): string {
     diffMarkup(item) +
     '<div class="ws-actions">' +
     (canApply ? `<button type="button" class="btn" data-ws-apply="${esc(item.id)}" data-ws-digest="${esc(item.digest)}">Apply</button>` : "") +
-    `<button type="button" class="btn danger" data-ws-discard="${esc(item.id)}">Discard</button>` +
+    `<button type="button" class="btn danger" data-ws-discard="${esc(item.id)}" data-ws-digest="${esc(item.digest)}">Discard</button>` +
     "</div></section>"
   );
 }

@@ -48,11 +48,22 @@ describe("destructive actions ask in the danger dialog and act only on its red b
   });
 
   it("Discard on a workshop item", async () => {
+    const ws = { squad: "crew" };
     const seen = await both((confirmDanger, acted) =>
-      load(["workshopDiscardAsk", "askWorkshopDiscard"], { confirmDanger, workshopAct: async (...args: unknown[]) => { acted.push(args); } })("item-1", "Tighter review step"),
+      load(["workshopDiscardAsk", "askWorkshopDiscard"], { workshopFor: () => ws, confirmDanger, workshopAct: async (...args: unknown[]) => { acted.push(args); } })("item-1", "Tighter review step", "reviewed"),
     );
     expect(seen[0]).toEqual({ asked: [{ title: "Discard Tighter review step?", message: "It leaves the workshop. The squad's settings are not touched.", confirmLabel: "Discard" }], acted: [] });
-    expect(seen[1].acted).toEqual([["workshop-item-discard", "item-1", ""]]);
+    expect(seen[1].acted).toEqual([["workshop-item-discard", "item-1", "reviewed"]]);
+  });
+
+  it("ignores a discard confirmation after switching squads", async () => {
+    let ws = { squad: "crew" };
+    const acted: unknown[] = [];
+    await load(["workshopDiscardAsk", "askWorkshopDiscard"], {
+      workshopFor: () => ws, confirmDanger: async () => { ws = { squad: "other" }; return true; },
+      workshopAct: async (...args: unknown[]) => { acted.push(args); },
+    })("proposal:notes", "Notes", "reviewed");
+    expect(acted).toEqual([]);
   });
 
   it("Clear voice, for the member whose drawer is still open", async () => {

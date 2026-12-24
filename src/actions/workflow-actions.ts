@@ -63,7 +63,7 @@ function validateDesignReply(
       return { ok: false, errors: [`Project ${projectId} changed during workflow design. Review the project and ask again.`] };
     }
   }
-  return validateWorkflowProposal(latest, draft);
+  return validateWorkflowProposal(latest, draft, deps.readHostConfig?.());
 }
 
 export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>, model?: string): Promise<PanelActionResult> {
@@ -185,7 +185,7 @@ export async function runWorkflowRefine(
   if (instruction.length > MAX_REFINE_INSTRUCTION_CHARS) {
     return { ok: false, errors: [`instruction must be at most ${MAX_REFINE_INSTRUCTION_CHARS} characters`] };
   }
-  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow);
+  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow, deps.readHostConfig?.());
   if (!parsedCurrent.ok) return parsedCurrent;
   const current = parsedCurrent.workflow;
   const stepId = str(args.stepId)?.trim() || undefined;
@@ -350,7 +350,7 @@ export function runWorkflowEngineCompare(
 
 /** Imports a declarative Graph v1 JSON object into a validated workflow proposal (never writes the manifest). */
 export function runWorkflowGraphImport(
-  _deps: PanelActionDeps,
+  deps: PanelActionDeps,
   manifest: SquadManifest,
   args: Record<string, unknown>,
 ): PanelActionResult {
@@ -361,7 +361,7 @@ export function runWorkflowGraphImport(
     ...(project ? { project } : {}),
   });
   if (!imported.ok) return { ok: false, errors: imported.errors };
-  const checked = validateWorkflowProposal(manifest, imported.workflow);
+  const checked = validateWorkflowProposal(manifest, imported.workflow, deps.readHostConfig?.());
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, proposal: checked.workflow, graphId: imported.graph.id };
 }

@@ -84,7 +84,7 @@ describe("the Workshop view's markup", () => {
     expect(html).toContain('<span class="ws-l ws-del">-      &quot;runner&quot;: &quot;brick&quot;</span>');
     expect(html).toContain('<span class="ws-l ws-add">+      &quot;runner&quot;: &quot;&lt;quill&gt;&quot;</span>');
     expect(html).toContain('<button type="button" class="btn" data-ws-apply="sent-back-step:ship:build" data-ws-digest="0123456789abcdef">Apply</button>');
-    expect(html).toContain('<button type="button" class="btn danger" data-ws-discard="sent-back-step:ship:build">Discard</button>');
+    expect(html).toContain('<button type="button" class="btn danger" data-ws-discard="sent-back-step:ship:build" data-ws-digest="0123456789abcdef">Discard</button>');
     expect(html).toContain('<p class="ws-count"><b>1</b> item to review</p>');
   });
 
