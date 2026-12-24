@@ -33,6 +33,7 @@ function renderWorkflowProposalReview() {
   var rows = "";
   for (var i = 0; i < proposal.steps.length; i++) rows += renderWorkflowStepRow(proposal.steps[i], i, proposal.steps, lockedIds);
   var pendingEntry = state.workflowPendingId ? pendingWorkflowById(state.workflowPendingId) : null;
+  if (pendingEntry && pendingEntry.proposalId !== state.workflowPendingRevision) pendingEntry = null;
   var coordinatorId = (SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.coordinator && SNAPSHOT.manifest.coordinator.id) || (SNAPSHOT && SNAPSHOT.members && SNAPSHOT.members[0] && SNAPSHOT.members[0].id) || "coordinator";
   var refineBusy = !!(state && state.workflowRefineBusy);
   var wholeRefine =
@@ -98,8 +99,11 @@ function openWorkflowEditor(workflowId, focusStepId) {
     if (list[i].id === workflowId) { target = list[i]; break; }
   }
   if (!target) return;
+  state.workflowAskRequest = null;
+  state.workflowAskBusy = false;
   state.workflowProposal = JSON.parse(JSON.stringify(target));
   state.workflowPendingId = null;
+  state.workflowPendingRevision = null;
   state.workflowSessionKey = "";
   state.workflowFocusStep = focusStepId || "";
   state.workflowEditing = true;
@@ -107,18 +111,25 @@ function openWorkflowEditor(workflowId, focusStepId) {
   clearErrors();
   go(state.view + "/add=workflow");
 }
-function buildManualWorkflowDraft() {
-  var goal = workflowGoalValue();
-  var project = workflowProjectValue();
-  var baseId = (goal ? kebab(goal).slice(0, 32) : "") || "new-workflow";
+/** Only edits and pending revisions may replace a saved workflow. Keep suffixes inside the manifest limit. */
+function newWorkflowId(baseId) {
   var existing = (SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || [];
   var used = Object.create(null);
   for (var i = 0; i < existing.length; i++) used[existing[i].id] = true;
   var id = baseId;
   var n = 2;
-  while (used[id]) { id = baseId + "-" + n; n++; }
+  while (used[id]) {
+    var suffix = "-" + n++;
+    id = baseId.slice(0, 48 - suffix.length) + suffix;
+  }
+  return id;
+}
+function buildManualWorkflowDraft() {
+  var goal = workflowGoalValue();
+  var project = workflowProjectValue();
+  var baseId = (goal ? kebab(goal).slice(0, 32) : "") || "new-workflow";
   var draft = {
-    id: id,
+    id: newWorkflowId(baseId),
     name: goal ? goal.slice(0, 60) : "New workflow",
     steps: [{ id: "step-1", title: "First step", runner: SNAPSHOT.manifest.coordinator.id }],
   };
@@ -126,6 +137,7 @@ function buildManualWorkflowDraft() {
   if (project) draft.project = project;
   state.workflowProposal = draft;
   state.workflowPendingId = null;
+  state.workflowPendingRevision = null;
   state.workflowSessionKey = "";
   state.workflowFocusStep = "";
   clearErrors();
@@ -204,21 +216,25 @@ function workflowGoalValue() {
 /** "Ask <coordinator>": posts workflow-propose for the typed goal, busy-guarded, and lands the reply in state.workflowProposal for renderWorkflowProposalReview.
  * A failed or non-JSON reply leaves it null (post() sets state.errors), so the goal box stays up and shows the error. */
 async function askWorkflowPropose() {
-  if (state.workflowAskBusy) return;
+  if (state.workflowAskBusy || state.workflowProposal) return;
   var goal = workflowGoalValue();
   if (!goal) return;
   var project = workflowProjectValue();
   var askArgs = { goal: goal };
   if (project) askArgs.project = project;
+  state.workflowAskRequest = askArgs;
   state.workflowAskBusy = true;
   render();
   var body = await postJob("workflow-propose", askArgs, "workflow-ask", "drawer");
+  if (state.workflowAskRequest !== askArgs) return;
+  state.workflowAskRequest = null;
   state.workflowAskBusy = false;
-  if (!body || !body.ok) { render(); return; }
+  if (state.workflowProposal || !body || !body.ok || !body.proposal) { render(); return; }
   // The operator's Project pick is the only source of a workflow's project: whatever the
   // coordinator's reply carried is dropped, the pick (or its absence) is written on.
   delete body.proposal.project;
   if (project) body.proposal.project = project;
+  body.proposal.id = newWorkflowId(body.proposal.id);
   state.workflowProposal = body.proposal;
   state.workflowSessionKey = body.sessionKey || "";
   render();
@@ -241,6 +257,11 @@ async function refineWorkflowWithAgent(stepId) {
   clearErrors();
   render();
   var args = { workflow: current, instruction: instruction };
+  if (state.workflowEditing) args.editing = true;
+  if (state.workflowPendingId) {
+    args.pendingId = state.workflowPendingId;
+    args.proposalId = state.workflowPendingRevision;
+  }
   if (stepIndex >= 0) args.stepId = current.steps[stepIndex].id;
   var body = await postJob("workflow-refine", args, "workflow-ask", "drawer");
   if (state.workflowRefineBusy !== request) return;
@@ -261,6 +282,7 @@ function discardWorkflowProposal() {
   var wasPending = !!state.workflowPendingId;
   state.workflowProposal = null;
   state.workflowPendingId = null;
+  state.workflowPendingRevision = null;
   state.workflowFocusStep = "";
   if (wasPending || state.workflowEditing) { go(state.view); return; }
   state.workflowSessionKey = "";
@@ -326,6 +348,7 @@ function workflowProposalFromForm() {
   if (name) result.name = name;
   if (proposal.goal) result.goal = proposal.goal;
   if (proposal.project) result.project = proposal.project;
+  if (proposal.engine) result.engine = proposal.engine;
   return result;
 }
 /** Approve: builds the edited workflow from the live form and posts it as one manifest edit (clone SNAPSHOT.manifest,
@@ -334,7 +357,9 @@ async function approveWorkflowProposal() {
   if (state.workflowSaveBusy) return;
   var workflow = workflowProposalFromForm();
   if (!workflow) return;
-  state.workflowSaveBusy = true;
+  var proposal = state.workflowProposal;
+  if (!state.workflowEditing && !state.workflowPendingId) workflow.id = newWorkflowId(workflow.id);
+  state.workflowSaveBusy = proposal;
   render();
   var manifest = JSON.parse(JSON.stringify(SNAPSHOT.manifest));
   var existing = manifest.workflows || [];
@@ -354,13 +379,15 @@ async function approveWorkflowProposal() {
   // A pending (agent-submitted) proposal is retired by the server once this manifest write succeeds.
   if (state.workflowPendingId) {
     save.approvedWorkflow = state.workflowPendingId;
-    if (state.workflowAuditProposalId) save.approvedProposalId = state.workflowAuditProposalId;
+    save.approvedProposalId = state.workflowPendingRevision;
   }
   var body = await post("/plugins/clawsquads/panel/manifest", save, "drawer");
+  if (state.workflowSaveBusy !== proposal) return;
   state.workflowSaveBusy = false;
-  if (!body || !body.ok) { render(); return; }
+  if (state.workflowProposal !== proposal || !body || !body.ok) { render(); return; }
   state.workflowProposal = null;
   state.workflowPendingId = null;
+  state.workflowPendingRevision = null;
   go(state.view);
   poll();
 }
@@ -389,9 +416,10 @@ async function deleteWorkflow(workflowId, baseDigest) {
   if (next.length) manifest.workflows = next;
   else delete manifest.workflows;
   state.wfDeleteFor = workflowId;
-  state.workflowSaveBusy = true;
+  state.workflowSaveBusy = manifest;
   render();
   var body = await post("/plugins/clawsquads/panel/manifest", { nonce: SNAPSHOT.nonce, manifest: manifest, baseDigest: baseDigest }, "workflow-delete");
+  if (state.workflowSaveBusy !== manifest) return;
   state.workflowSaveBusy = false;
   if (!body || !body.ok) { render(); return; }
   state.wfDeleteFor = "";

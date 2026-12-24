@@ -27,7 +27,7 @@ import {
   type LibraryPlan,
   type LibraryRefusal,
 } from "./knowledge-setup.js";
-import { failureText, trimmedString } from "../values.js";
+import { asRecord, failureText, trimmedString } from "../values.js";
 
 export const LIBRARY_CARD_TITLE = "Read the squad library guide";
 export const LIBRARY_FILE = "LIBRARY.md";
@@ -41,10 +41,24 @@ export async function readHostLibraryConfig(run: ClawCommandRunner): Promise<Hos
     configGet(run, "plugins.entries.knowledge.enabled"),
     configGet(run, "plugins.entries.knowledge.config.stores"),
   ]);
+  return libraryConfigFromValues(slot, enabled, stores);
+}
+
+function libraryConfigFromValues(slot: unknown, enabled: unknown, stores: unknown): HostLibraryConfig {
   if (slot != null && typeof slot !== "string") throw new Error("Invalid plugins.slots.memory value");
   if (enabled != null && typeof enabled !== "boolean") throw new Error("Invalid plugins.entries.knowledge.enabled value");
-  if (stores != null && (typeof stores !== "object" || Array.isArray(stores))) {
-    throw new Error("Invalid plugins.entries.knowledge.config.stores value");
+  if (stores != null) {
+    const entries = asRecord(stores);
+    if (!entries) throw new Error("Invalid plugins.entries.knowledge.config.stores value");
+    for (const [key, value] of Object.entries(entries)) {
+      const store = asRecord(value);
+      if (!Array.isArray(store?.agents) || !store.agents.every(agent => typeof agent === "string")) {
+        throw new Error(`Invalid plugins.entries.knowledge.config.stores.${key}.agents value`);
+      }
+      if (store.label !== undefined && typeof store.label !== "string") {
+        throw new Error(`Invalid plugins.entries.knowledge.config.stores.${key}.label value`);
+      }
+    }
   }
   return {
     plugins: {
@@ -52,9 +66,7 @@ export async function readHostLibraryConfig(run: ClawCommandRunner): Promise<Hos
       entries: {
         knowledge: {
           ...(typeof enabled === "boolean" ? { enabled } : {}),
-          ...(stores && typeof stores === "object" && !Array.isArray(stores)
-            ? { config: { stores: stores as LibraryStores } }
-            : {}),
+          ...(stores != null ? { config: { stores: stores as LibraryStores } } : {}),
         },
       },
     },
@@ -66,38 +78,10 @@ export async function readHostLibraryConfig(run: ClawCommandRunner): Promise<Hos
  * Returns `null` when `hostConfig` has no `plugins` object so minimal configs fall back to CLI.
  */
 export function hostLibraryConfigFromConfig(hostConfig: unknown): HostLibraryConfig | null {
-  if (!hostConfig || typeof hostConfig !== "object" || Array.isArray(hostConfig)) return null;
-  const plugins = (hostConfig as Record<string, unknown>).plugins;
-  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins)) return null;
-  const pluginsObj = plugins as Record<string, unknown>;
-  const slots = pluginsObj.slots && typeof pluginsObj.slots === "object" && !Array.isArray(pluginsObj.slots)
-    ? (pluginsObj.slots as Record<string, unknown>)
-    : undefined;
-  const entries = pluginsObj.entries && typeof pluginsObj.entries === "object" && !Array.isArray(pluginsObj.entries)
-    ? (pluginsObj.entries as Record<string, unknown>)
-    : undefined;
-  const knowledge = entries?.knowledge && typeof entries.knowledge === "object" && !Array.isArray(entries.knowledge)
-    ? (entries.knowledge as Record<string, unknown>)
-    : undefined;
-  const kConfig = knowledge?.config && typeof knowledge.config === "object" && !Array.isArray(knowledge.config)
-    ? (knowledge.config as Record<string, unknown>)
-    : undefined;
-  const slot = slots?.memory;
-  const enabled = knowledge?.enabled;
-  const stores = kConfig?.stores;
-  return {
-    plugins: {
-      ...(typeof slot === "string" ? { slots: { memory: slot } } : {}),
-      entries: {
-        knowledge: {
-          ...(typeof enabled === "boolean" ? { enabled } : {}),
-          ...(stores && typeof stores === "object" && !Array.isArray(stores)
-            ? { config: { stores: stores as LibraryStores } }
-            : {}),
-        },
-      },
-    },
-  };
+  const plugins = asRecord(asRecord(hostConfig)?.plugins);
+  if (!plugins) return null;
+  const knowledge = asRecord(asRecord(plugins.entries)?.knowledge);
+  return libraryConfigFromValues(asRecord(plugins.slots)?.memory, knowledge?.enabled, asRecord(knowledge?.config)?.stores);
 }
 
 export function libraryGuideText(manifest: SquadManifest, mode: LibraryMode): string {
@@ -216,6 +200,8 @@ export async function runLibrarySetup(input: {
   mode: LibraryMode;
   switchMemory?: boolean;
   noPing?: boolean;
+  /** The panel confirms a previously displayed plan. CLI setup is a single operation. */
+  matchesPreview?: (plan: LibraryPlan) => boolean;
   /** The panel's guard discounts the HTTP request that is still carrying this write. */
   liveSwapRefusal?: () => Promise<string | undefined>;
   run: ClawCommandRunner;
@@ -229,6 +215,9 @@ export async function runLibrarySetup(input: {
     switchMemory: input.switchMemory,
   });
   const base = { squadId: plan.squadId, mode, ...(plan.storeKey ? { storeKey: plan.storeKey } : {}) };
+  if (input.matchesPreview && !input.matchesPreview(plan)) {
+    return { ...base, applied: [], refusals: [{ code: "config-changed", message: "The squad or library settings changed. Review the changes before continuing." }] };
+  }
   if (plan.refusals.length) return { ...base, applied: [], refusals: plan.refusals };
 
   const target = path.join(path.resolve(manifest.sharedDir), LIBRARY_FILE);
@@ -247,7 +236,7 @@ export async function runLibrarySetup(input: {
     const changed = new Error("Library settings changed during setup. Review the current settings and try again.");
     try {
       await input.mutateConfig({ mutate: (draft) => {
-        const current = planLibrary({ manifest, mode, switchMemory: input.switchMemory, hostConfig: draft });
+        const current = planLibrary({ manifest, mode, switchMemory: input.switchMemory, hostConfig: hostLibraryConfigFromConfig(draft) ?? {} });
         if (!isDeepStrictEqual(current, plan)) throw changed;
         applyLibraryChanges(draft, plan.changes);
       } });

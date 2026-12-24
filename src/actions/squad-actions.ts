@@ -6,7 +6,9 @@ import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-man
 import { disbandSquad, managedSquadDir } from "../squad/lifecycle/squad-disband.js";
 import { resolveMemberScope, resolveSquadMemoryDir } from "../squad/squad-memory.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
-import { planLibrary } from "../library/knowledge-setup.js";
+import { planLibrary, type LibraryPlan } from "../library/knowledge-setup.js";
+import { manifestDigest } from "../manifest/squad-manifest-file.js";
+import { asRecord } from "../values.js";
 import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.js";
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
 import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
@@ -84,16 +86,34 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
   if (args.mode !== "team" && args.mode !== "own") return { ok: false, errors: ["mode must be team or own"] };
   const mode = args.mode;
   const switchMemory = args.switchMemory === true;
+  const noPing = args.ping === false;
+  // Keep the intended recipients separate from the config write. A retry may only need to
+  // finish the guide and cards after the first attempt already applied the reviewed changes.
+  const reviewFor = (plan: LibraryPlan) => ({
+    target: manifestDigest(JSON.stringify([
+      manifest.id, manifest.name, manifest.sharedDir, manifest.sharedMount, manifest.sandbox,
+      plan.members, mode, switchMemory, noPing,
+    ])),
+    changes: manifestDigest(JSON.stringify(plan.changes)),
+  });
   if (args.confirm !== true) {
     const plan = planLibrary({ manifest, hostConfig: await readHostLibraryConfig(deps.run), mode, switchMemory });
-    return { ok: true, plan: { changes: plan.changes, refusals: plan.refusals.map((r) => r.message) } };
+    return { ok: true, plan: { review: reviewFor(plan), changes: plan.changes, refusals: plan.refusals.map((r) => r.message) } };
   }
+  const review = asRecord(args.review);
   const result = await runLibrarySetup({
-    manifest, mode, switchMemory, noPing: args.ping === false, run: deps.run, mutateConfig,
+    manifest, mode, switchMemory, noPing, run: deps.run, mutateConfig,
+    matchesPreview: plan => {
+      const current = reviewFor(plan);
+      return review?.target === current.target && (!plan.changes.length || review.changes === current.changes);
+    },
     hostConfig: deps.readHostConfig?.(),
     liveSwapRefusal: deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)),
   });
-  if (result.refusals.length) return { ok: false, errors: result.refusals.map((r) => r.message) };
+  if (result.refusals.length) {
+    const reviewRequired = result.refusals.some(r => r.code !== "gateway-busy" && r.code !== "invalid-guide");
+    return { ok: false, errors: result.refusals.map(r => r.message), ...(reviewRequired ? { reviewRequired } : {}) };
+  }
   if (result.cards?.failed.length) {
     return { ok: false, errors: result.cards.failed.map(({ member, error }) => `Guide card for ${member}: ${error}`) };
   }

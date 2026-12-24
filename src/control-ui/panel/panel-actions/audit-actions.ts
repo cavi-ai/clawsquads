@@ -166,6 +166,7 @@ export async function runGradeSuggestionAction(
       ...(proposed.proposal as object),
       id: workflow.id,
       goal: workflow.goal,
+      ...(workflow.engine ? { engine: workflow.engine } : {}),
       ...(workflow.project ? { project: workflow.project } : {}),
     });
     if (!validated.ok) return validated;

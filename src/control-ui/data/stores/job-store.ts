@@ -54,11 +54,6 @@ export function createJobStore(o: { ttlMs?: number; maxRunMs?: number; max?: num
       const expired = job.state === "running" ? now() - job.startedAt > maxRun : now() - (job.finishedAt ?? job.startedAt) > ttl;
       if (expired) jobs.delete(id);
     }
-    while (jobs.size > max) {
-      const oldest = jobs.keys().next().value;
-      if (oldest === undefined) break;
-      jobs.delete(oldest);
-    }
     return jobs;
   };
   const view = (job: Entry): JobView => {
@@ -71,6 +66,12 @@ export function createJobStore(o: { ttlMs?: number; maxRunMs?: number; max?: num
       const jobs = prune(scope);
       for (const job of jobs.values()) {
         if (job.state === "running" && job.dedupeKey === dedupeKey) return { job: view(job), existing: true };
+      }
+      // Losing an active job also loses its duplicate guard. Make room only after checking for a join.
+      if (jobs.size >= max) {
+        const finished = [...jobs.values()].find(job => job.state !== "running");
+        if (!finished) throw Object.assign(new Error("All job slots are running."), { code: "JOB_CAPACITY" });
+        jobs.delete(finished.id);
       }
       const job: Entry = { id: newId(), action, dedupeKey, state: "running", args, startedAt: now() };
       jobs.set(job.id, job);

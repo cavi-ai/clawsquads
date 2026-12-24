@@ -17,6 +17,7 @@ import { workflowFixture, workflowSnapshot, baseWorkflowState, fakeWorkflowDrawe
 describe("agent-submitted workflow proposals in the tab", () => {
   const pendingEntry = (overrides: Record<string, unknown> = {}) => ({
     workflow: workflowFixture({ id: "career-hunt", name: "Career hunt" }),
+    proposalId: "original",
     submittedBy: "martina",
     submittedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     errors: [],
@@ -62,14 +63,19 @@ describe("agent-submitted workflow proposals in the tab", () => {
     expect(html).toContain('data-wfpending-reject="career-hunt"');
   });
 
-  it("Approve posts the manifest edit with approvedWorkflow so the server removes the pending entry", async () => {
+  it("Approve identifies the reviewed revision after another proposal replaces it", async () => {
     const post = vi.fn(() => Promise.resolve({ ok: true }));
-    const state = baseWorkflowState({ workflowProposal: workflowFixture({ id: "career-hunt" }), workflowPendingId: "career-hunt" });
-    const { approveWorkflowProposal } = loadWorkflowHelpers(pendingSnapshot([pendingEntry()]), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+    const state = baseWorkflowState();
+    const snapshot = pendingSnapshot([pendingEntry()]);
+    const { reviewPendingWorkflow, approveWorkflowProposal, renderWorkflowProposalReview } = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+    reviewPendingWorkflow("career-hunt");
+    snapshot.workflowProposals = [pendingEntry({ proposalId: "replacement", submittedBy: "replacement-author" })];
+    expect(renderWorkflowProposalReview()).not.toContain("replacement-author");
     await approveWorkflowProposal();
-    const call = post.mock.calls[0] as unknown as [string, { approvedWorkflow?: string; manifest: { workflows: WorkflowFixture[] } }];
+    const call = post.mock.calls[0] as unknown as [string, { approvedWorkflow?: string; approvedProposalId?: string; manifest: { workflows: WorkflowFixture[] } }];
     expect(call[0]).toBe("/plugins/clawsquads/panel/manifest");
     expect(call[1].approvedWorkflow).toBe("career-hunt");
+    expect(call[1].approvedProposalId).toBe("original");
     expect(call[1].manifest.workflows.map((w) => w.id)).toEqual(["career-hunt"]);
     expect(state.workflowPendingId).toBeNull();
   });
@@ -82,12 +88,41 @@ describe("agent-submitted workflow proposals in the tab", () => {
     expect((post.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]).not.toHaveProperty("approvedWorkflow");
   });
 
+  it("never reopens an old design after reviewing and dismissing a pending one", async () => {
+    const state = baseWorkflowState();
+    const api = loadWorkflowHelpers(pendingSnapshot([pendingEntry()]), state, async () => ({ ok: true, proposal: workflowFixture() }),
+      vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Another workflow" }));
+    const pending = api.askWorkflowPropose();
+    api.reviewPendingWorkflow("career-hunt");
+    api.discardWorkflowProposal();
+    await pending;
+    expect(state.workflowProposal).toBeNull();
+    expect(state.workflowAskBusy).toBe(false);
+  });
+
   it("Reject posts workflow-reject and leaves the manifest unposted", async () => {
     const post = vi.fn(() => Promise.resolve({ ok: true }));
     const state = baseWorkflowState();
     const { rejectPendingWorkflow } = loadWorkflowHelpers(pendingSnapshot([pendingEntry()]), state, post, vi.fn(), vi.fn(), vi.fn());
     await rejectPendingWorkflow("career-hunt");
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n1", action: "workflow-reject", args: { workflowId: "career-hunt" } }, "proposals");
+    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n1", action: "workflow-reject", args: { workflowId: "career-hunt", proposalId: "original" } }, "proposals");
+  });
+
+  it("rejects only the reviewed revision and keeps a replacement open when the response arrives", async () => {
+    const snapshot = pendingSnapshot([pendingEntry()]);
+    const post = vi.fn(async () => ({ ok: true }));
+    const state = baseWorkflowState();
+    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn());
+    api.reviewPendingWorkflow("career-hunt");
+    snapshot.workflowProposals = [pendingEntry({ proposalId: "replacement" })];
+    const pending = api.rejectPendingWorkflow("career-hunt");
+    api.reviewPendingWorkflow("career-hunt");
+    await pending;
+    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", {
+      nonce: "n1", action: "workflow-reject", args: { workflowId: "career-hunt", proposalId: "original" },
+    }, "drawer");
+    expect(state.workflowPendingId).toBe("career-hunt");
+    expect(state.workflowProposal).toMatchObject({ id: "career-hunt" });
   });
 });

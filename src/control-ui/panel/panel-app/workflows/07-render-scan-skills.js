@@ -34,9 +34,10 @@ async function fetchDiscoverEphemerals() {
     var r = await fetch(location.pathname + "?scan=ephemerals&async=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
     var body = await r.json();
     if (body && body.jobId) {
-      setJobRef(body.jobId + ".scan-ephemerals");
+      var ref = body.jobId + ".scan-ephemerals";
+      setJobRef(ref);
       var job = await waitJob(body.jobId, "discover");
-      setJobRef("");
+      finishJobRef(ref, job);
       if (job.state === "done" && job.result && job.result.candidates) {
         state.discover = job.result.candidates;
         state.discoverUnscanned = job.result.unscanned || [];

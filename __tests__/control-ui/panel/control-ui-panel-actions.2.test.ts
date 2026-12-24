@@ -36,10 +36,10 @@ describe("runPanelAction: workflow-propose", () => {
 
   it("a project arg puts that project's path in the prompt; an unknown or over-long one is refused before any call", async () => {
     const proposal = { id: "wf-auto", steps: [{ id: "s1", title: "Do the thing", runner: "member-two" }] };
-    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ...proposal, project: "web" }));
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ...proposal, project: "elsewhere", engine: "langgraph" }));
     const { deps } = harness({ run }, { ...manifest(), projects: [{ id: "web", name: "Web app", path: "/work/web" }] });
     const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it", project: "web" });
-    // A coordinator never assigns a project: the reply's own `project` is dropped.
+    // The panel applies the operator's project and the squad supplies its default engine.
     expect(result).toEqual({ ok: true, proposal, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
     expect(run).toHaveBeenCalledWith(expect.arrayContaining(["--message", expect.stringContaining("/work/web")]));
 
@@ -51,6 +51,62 @@ describe("runPanelAction: workflow-propose", () => {
     const long = await runPanelAction(refused.deps, "workflow-propose", { goal: "x", project: "p".repeat(500) });
     expect(long.ok).toBe(false);
     expect(refused.run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { steps: [], error: /at least one step/ },
+    { steps: [{ id: "plan", title: "Plan", runner: "stranger" }], error: /not a standing member/ },
+    { steps: [{ id: "plan", title: "Plan", runner: "scout" }], error: /ephemeral profile/ },
+    { steps: [{ id: "plan", title: "Plan", runner: "member-one", needs: ["missing"] }], error: /not a step/ },
+    { steps: [{ id: "plan", title: "Plan", runner: "member-one", needs: ["plan"] }], error: /dependency cycle/ },
+  ])("rejects an invalid generated workflow before review ($error)", async ({ steps, error }) => {
+    const { deps, createCard, writeNewFile } = harness({ run: async () => agentEnvelope({ id: "new", steps }) });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it" });
+    expect(result).toMatchObject({
+      ok: false, errors: [expect.stringMatching(error)], sessionKey: "agent:member-one:clawsquads:squad-alpha:design",
+    });
+    expect(createCard).not.toHaveBeenCalled();
+    expect(writeNewFile).not.toHaveBeenCalled();
+  });
+
+  it("checks the roster that exists when a coordinator finishes", async () => {
+    let squad = manifest();
+    const { deps } = harness({
+      getManifest: () => squad,
+      run: async () => {
+        squad = { ...squad, specialists: [] };
+        return agentEnvelope({ id: "new", steps: [{ id: "plan", title: "Plan", runner: "member-two" }] });
+      },
+    });
+    expect(await runPanelAction(deps, "workflow-propose", { goal: "Ship it" }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("member-two")] });
+  });
+
+  it("rejects a project whose location changed during design", async () => {
+    let folder = "/work/web";
+    const { deps } = harness({
+      getManifest: () => ({ ...manifest(), projects: [{ id: "web", path: folder }] }),
+      run: async () => {
+        folder = "/work/other";
+        return agentEnvelope({ id: "new", steps: [{ id: "plan", title: "Plan", runner: "member-two" }] });
+      },
+    });
+    expect(await runPanelAction(deps, "workflow-propose", { goal: "Ship it", project: "web" }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("web")] });
+  });
+
+  it.each([
+    { scope: { engine: "workboard", project: "web" }, drift: {} },
+    { scope: { engine: "workboard", project: "web" }, drift: { engine: "langgraph", project: "elsewhere" } },
+    { scope: {}, drift: { engine: "langgraph", project: "elsewhere" } },
+  ])("retains the selected scope and engine on a whole workflow refinement ($scope, $drift)", async ({ scope, drift }) => {
+    const step = { id: "plan", title: "Plan", runner: "member-one" };
+    const revised = { ...step, title: "Plan release" };
+    const workflow = { id: "new", steps: [step], ...scope };
+    const { deps } = harness({ run: async () => agentEnvelope({ id: "renamed", steps: [revised], ...drift }) },
+      { ...manifest(), projects: [{ id: "web", path: "/work/web" }] });
+    const result = await runPanelAction(deps, "workflow-refine", { workflow, instruction: "Clarify the task" });
+    expect(result.ok && result.proposal).toStrictEqual({ ...workflow, steps: [revised] });
   });
 
   it("refuses a missing goal without calling the coordinator", async () => {

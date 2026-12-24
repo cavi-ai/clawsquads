@@ -7,7 +7,7 @@ export type WorkflowStepFixture = {
   id: string; title: string; runner: string; needs?: string[]; priority?: string; notes?: string;
   approval?: { prompt: string }; ephemeral?: string; ephemeralMode?: "context"; inputs?: string[]; outputs?: string[]; check?: string;
 };
-export type WorkflowFixture = { id: string; name?: string; goal?: string; project?: string; steps: WorkflowStepFixture[] };
+export type WorkflowFixture = { id: string; name?: string; goal?: string; project?: string; engine?: string; steps: WorkflowStepFixture[] };
 export type WorkflowGraphNodeLike = { id: string; runner: string; titleLines: string[]; runnerLabel: string; x: number; y: number; w: number; h: number };
 export type WorkflowGraphLike = { width: number; height: number; nodes: WorkflowGraphNodeLike[]; edges: Array<{ from: string; to: string; d: string }> };
 export type WorkflowStartResult = {

@@ -24,6 +24,7 @@ function manifest(): SquadManifest {
       {
         id: "launch-clip",
         name: "Launch clip",
+        engine: "workboard",
         goal: "Ship a launch clip",
         steps: [{ id: "script", title: "Draft script", runner: "writer" }],
       },
@@ -146,7 +147,7 @@ describe("audit panel actions", () => {
     expect(wfRes.ok).toBe(true);
     expect(prompts[2]).toContain("Needs punchier tone");
     expect(prompts[2]).toContain("Add QA review step");
-    expect(await workflowProposals.list("studio")).toMatchObject([{ workflow: { id: "launch-clip" } }]);
+    expect(await workflowProposals.list("studio")).toMatchObject([{ workflow: { id: "launch-clip", engine: "workboard" } }]);
     expect(ledger.getWorkflowGrade!(gradeId)?.suggestions.every((s) => s.status !== "pending")).toBe(true);
     ledger.close();
   });

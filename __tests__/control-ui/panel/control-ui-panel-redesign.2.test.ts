@@ -356,8 +356,14 @@ describe("LIBRARY setup", () => {
     expect(html.indexOf("/Users/x/vault")).toBeGreaterThan(html.indexOf("<details"));
   });
 
+  it("does not mark members as missing when Knowledge uses individual libraries", () => {
+    const live = { knowledge: { enabled: true, memorySlot: "knowledge", store: null, missing: ["lead", "builder"] } };
+    const { api } = load({ ...noLibrary, live }, async () => ({ ok: true }));
+    expect(api.libraryHeaderMarkup(null)).not.toContain("Not in the library yet");
+  });
+
   it("previews and confirms setup without starting a background job", async () => {
-    const plan = { changes: [{ path: "plugins.entries.knowledge.enabled", before: false, after: true }], refusals: [] };
+    const plan = { review: { target: "garden", changes: "enable" }, changes: [{ path: "plugins.entries.knowledge.enabled", before: false, after: true }], refusals: [] };
     const { api, calls } = load({ ...noLibrary }, async (_p, body) => ((body.args as { confirm: boolean }).confirm ? { ok: true, changes: [], guide: "written", cards: { created: 2, reused: 0 }, refusals: [] } : { ok: true, plan }));
     const ui = api.libSetupState();
     ui.mode = "team";
@@ -365,10 +371,46 @@ describe("LIBRARY setup", () => {
     expect(calls[0]).toMatchObject({ action: "library-setup", args: { mode: "team", switchMemory: false, confirm: false } });
     expect(ui.plan).toEqual(plan);
     await api.libSetupRun();
-    expect(calls[1]).toEqual({ nonce: "n1", action: "library-setup", args: { mode: "team", switchMemory: false, confirm: true } });
+    expect(calls[1]).toEqual({ nonce: "n1", action: "library-setup", args: { mode: "team", switchMemory: false, confirm: true, review: plan.review } });
     expect(ui.done).toBe(true);
     expect(reloads.count).toBe(1);
     expect(api.libraryHeaderMarkup(null)).toContain("Library ready. Each member got a card with the guide.");
+  });
+
+  it("recovers a failed preview in the selected mode without confirming a write", async () => {
+    const plan = { review: { target: "garden", changes: "enable" }, changes: [], refusals: [] };
+    let attempts = 0;
+    const { api, calls } = load({ ...noLibrary }, async () => ++attempts === 1
+      ? { ok: false, errors: ["Gateway unavailable"] }
+      : { ok: true, plan });
+    Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team" });
+    await api.libSetupPlan();
+    const failed = api.libraryHeaderMarkup(null);
+    expect(failed).toContain("Gateway unavailable");
+    expect(failed).toContain("Review changes");
+    await api.libSetupRun();
+    expect(calls[1]).toMatchObject({ args: { mode: "team", confirm: false } });
+    expect(api.libSetupState().plan).toEqual(plan);
+    expect(api.libraryHeaderMarkup(null)).not.toContain("Gateway unavailable");
+  });
+
+  it("drops permission to switch memory and requests a fresh preview after the provider changes", async () => {
+    const state = structuredClone(noLibrary);
+    const oldPlan = { review: { target: "garden", changes: "old" }, changes: [], refusals: [] };
+    const nextPlan = { review: { target: "garden", changes: "new" }, changes: [], refusals: ["the memory slot is replacement; pass --switch-memory"] };
+    const { api, calls } = load(state, async (_path, body) => (body.args as { confirm: boolean }).confirm
+      ? { ok: false, errors: ["Settings changed"], reviewRequired: true }
+      : { ok: true, plan: nextPlan });
+    Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team", switchMemory: true, plan: oldPlan });
+    await api.libSetupRun();
+    state.live.knowledge.enabled = true;
+    expect(api.libSetupState()).toMatchObject({ plan: null, switchMemory: false });
+    expect(api.libraryHeaderMarkup(null)).toContain("Review changes");
+    await api.libSetupRun();
+    expect(calls[1]).toMatchObject({ args: { switchMemory: false, confirm: false } });
+    expect(api.libraryHeaderMarkup(null)).toContain("currently uses replacement");
+    await api.libSetupRun();
+    expect(calls).toHaveLength(2);
   });
 
   it("retains the setup failure and retry across a live refresh until the guide cards succeed", async () => {

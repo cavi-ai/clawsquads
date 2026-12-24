@@ -310,7 +310,7 @@ function jobPollDelay(n) {
   return Math.min(5000, 400 + n * 400);
 }
 /** Polls ?job=<id> until it leaves "running"; step/of land in the progress slot. Resolves with the
- * job ({ state: done|failed, result?, error? }); a lost gateway or an expired token is a failed job. */
+ * job or a resumable polling failure when the gateway stops answering. */
 async function waitJob(id, slot, onJob, squadId) {
   var n = 0;
   var bad = 0;
@@ -319,13 +319,16 @@ async function waitJob(id, slot, onJob, squadId) {
     var job = null;
     try {
       var r = await fetch(location.pathname + "?job=" + encodeURIComponent(id) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
-      if (r.status === 401) return { state: "failed", errors: ["session expired, reload the tab to pick this job back up"] };
+      if (r.status === 401) return { state: "failed", resumable: true, errors: ["session expired, reload the tab to pick this job back up"] };
       if (r.status === 404) return { state: "failed", errors: ["the job is no longer available"] };
-      job = await r.json();
+      if (r.status !== 200) throw new Error("HTTP " + r.status);
+      var reply = await r.json();
+      if (!reply || !["running", "done", "failed"].includes(reply.state)) throw new Error("Invalid job state");
+      job = reply;
       bad = 0;
     } catch (e) {
       bad++;
-      if (bad > 5) return { state: "failed", errors: ["lost contact with the gateway"] };
+      if (bad > 5) return { state: "failed", resumable: true, errors: ["lost contact with the gateway"] };
     }
     if (job) {
       if (onJob) onJob(job);
@@ -342,6 +345,9 @@ async function waitJob(id, slot, onJob, squadId) {
 function setJobRef(ref) {
   state.jobRef = ref || "";
   syncWfHash();
+}
+function finishJobRef(ref, job) {
+  if (!job.resumable && state.jobRef === ref) setJobRef("");
 }
 /** A finished job as the synchronous reply it replaces: applies its fresh nonce and snapshot, or
  * sets state.errors and renders. Returns { ok, result with ok set. */
@@ -381,12 +387,20 @@ function jobNotice(action, outcome) {
  * resolves exactly like post() does for a synchronous reply. */
 async function postJob(action, args, slot, at) {
   var squadId = SNAPSHOT.squad?.id;
+  var request = action === "workflow-propose" ? state.workflowAskRequest : action === "workflow-refine" ? state.workflowRefineBusy : null;
+  function stale() {
+    return squadId !== SNAPSHOT.squad?.id ||
+      (action === "workflow-propose" && request !== state.workflowAskRequest) ||
+      (action === "workflow-refine" && request !== state.workflowRefineBusy);
+  }
   var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args, async: true }, at);
+  if (stale()) return null;
   if (!body || !body.ok || !body.jobId) return body;
-  setJobRef(body.jobId + "." + action);
+  var ref = body.jobId + "." + action;
+  setJobRef(ref);
   var job = await waitJob(body.jobId, slot, undefined, squadId);
-  if (squadId !== SNAPSHOT.squad?.id) return null;
-  setJobRef("");
+  if (squadId === SNAPSHOT.squad?.id) finishJobRef(ref, job);
+  if (stale()) return null;
   var outcome = jobOutcome(job, at);
   jobNotice(action, outcome);
   return outcome;

@@ -52,6 +52,9 @@ export function failureText(failure: Pick<Failure, "errors">): string {
 }
 
 const HANDLER_CAUSES: [RegExp, string][] = [
+  [/\bJOB_CAPACITY\b/, "all job slots are busy, try again when a job finishes"],
+  [/\bInvalid plugins\.(?:slots\.memory|entries\.knowledge)\b/, "the host returned invalid Knowledge settings"],
+  [/\bconfig get plugins\.(?:slots\.memory|entries\.knowledge)\b.*returned no JSON/, "the host returned unreadable Knowledge settings"],
   [/\b(ENOSPC|EDQUOT)\b/, "the disk is full"],
   [/\b(EACCES|EPERM|EROFS)\b/, "the host refused access to a file"],
   [/\b(ENOENT|ENOTDIR)\b/, "a file or folder it needs is missing"],

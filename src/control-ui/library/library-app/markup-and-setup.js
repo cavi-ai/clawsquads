@@ -88,6 +88,8 @@ function libSetupState() {
 /** True while the squad has no library home: Knowledge is off and no wiki folder exists. */
 function libSetupApplies() {
   if (state.libSetup && state.libSetup.done) return false;
+  // A poll can see Knowledge enabled while the operator still has a preview or an unfinished setup.
+  if (state.libSetup && state.libSetup.choice === "knowledge" && state.libSetup.mode) return true;
   var k = state.live && state.live.knowledge;
   var lib = state.inference && state.inference.library;
   return !!(k && !k.error && k.enabled === false && lib && lib.exists === false);
@@ -122,7 +124,7 @@ function libSetupNeedsMemory(plan) {
 }
 function libSetupPlanMarkup(u) {
   if (u.planning) return progressMarkup("libplan", "Checking what would change", true);
-  if (!u.plan) return "";
+  if (!u.plan) return u.errors ? libSetupSubmitMarkup(u) : "";
   var html = "";
   var needsMemory = libSetupNeedsMemory(u.plan);
   if (u.plan.changes.length) {
@@ -143,8 +145,8 @@ function libSetupPlanMarkup(u) {
   return html + libSetupSubmitMarkup(u);
 }
 function libSetupSubmitMarkup(u) {
-  var blocked = u.busy || u.plan.refusals.length > 0;
-  var label = u.busy ? "Setting up…" : u.errors ? "Retry setup" : "Set up";
+  var blocked = u.busy || u.planning || (u.plan && u.plan.refusals.length > 0);
+  var label = u.busy ? "Setting up…" : !u.plan ? "Review changes" : u.errors ? "Retry setup" : "Set up";
   return '<div class="row"><button type="button" class="btn" data-libsetup-run="1"' + (blocked ? " disabled" : "") + ">" + label + "</button></div>" +
     progressMarkup("libsetup", "Setting up the library", u.busy);
 }
@@ -154,8 +156,8 @@ function libSetupPanelMarkup() {
   var html =
     '<section class="panel libsetup"><h2>Give the squad a library</h2>' +
     "<p>A library is where every member keeps notes, facts and guides the whole squad can find again.</p>" +
-    '<div class="row"><button type="button" class="btn" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '">Set up on Knowledge</button>' +
-    '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '">Use a wiki folder</button></div>';
+    '<div class="row"><button type="button" class="btn" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '"' + (u.busy || u.planning ? " disabled" : "") + '>Set up on Knowledge</button>' +
+    '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '"' + (u.busy || u.planning ? " disabled" : "") + '>Use a wiki folder</button></div>';
   if (u.choice === "knowledge") {
     html +=
       '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
@@ -258,12 +260,8 @@ function libraryHeaderMarkup(snapshot) {
   if (u.done) html += '<p class="ok" role="status">Library ready. Each member got a card with the guide.</p>';
   if (k && k.error) html += degradedNote([[{ ok: false, reason: k.error, errorSummary: k.errorSummary }, "Library"]]);
   if (libSetupApplies()) return html + libSetupPanelMarkup();
-  // A poll can see Knowledge enabled before the guide and member cards have been written.
-  if (u.busy || u.errors) {
-    return html + '<section class="panel libsetup">' + errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u) + "</section>";
-  }
   if (k && !k.error && k.enabled) {
-    if (k.missing && k.missing.length) {
+    if (k.store && k.missing && k.missing.length) {
       var names = [];
       for (var i = 0; i < k.missing.length; i++) names.push(esc(displayNameOf(k.missing[i])));
       html += '<p class="warn">Not in the library yet: ' + names.join(", ") + "</p>";
@@ -320,9 +318,10 @@ async function sendClip(args, sentKey) {
 }
 // Keep the request open through the config write. Replying early closes the host's work scope.
 function postLibrarySetup(u, confirm) {
+  var args = { mode: u.mode, switchMemory: u.switchMemory, confirm: confirm };
+  if (confirm) args.review = u.plan.review;
   return post("/plugins/clawsquads/panel/action", {
-    nonce: SNAPSHOT.nonce, action: "library-setup",
-    args: { mode: u.mode, switchMemory: u.switchMemory, confirm: confirm }
+    nonce: SNAPSHOT.nonce, action: "library-setup", args: args
   }, "libsetup");
 }
 async function libSetupPlan() {
@@ -335,12 +334,15 @@ async function libSetupPlan() {
   var body = await postLibrarySetup(u, false);
   if (state.libSetup !== u) return;
   u.planning = false;
-  u.plan = body && body.ok && body.plan ? body.plan : null;
+  u.plan = body && body.ok && body.plan && body.plan.review ? body.plan : null;
+  if (!u.plan) u.errors = (body && body.errors) || (state.errorsAt === "libsetup" && state.errors) || ["Could not preview library settings."];
   render();
 }
 async function libSetupRun() {
   var u = libSetupState();
-  if (u.busy || !u.mode || !u.plan || u.plan.refusals.length) return;
+  if (u.busy || u.planning || !u.mode) return;
+  if (!u.plan) return libSetupPlan();
+  if (u.plan.refusals.length) return;
   u.busy = true;
   u.errors = null;
   render();
@@ -356,7 +358,11 @@ async function libSetupRun() {
     libraryReloadNow();
     return;
   }
-  u.errors = (state.errorsAt === "libsetup" && state.errors) || (out && out.errors) || ["Library setup did not finish."];
+  if (out && out.reviewRequired) {
+    u.plan = null;
+    u.switchMemory = false;
+  }
+  u.errors = (out && out.errors) || (state.errorsAt === "libsetup" && state.errors) || ["Library setup did not finish."];
   render();
 }
 document.addEventListener("click", function (ev) {

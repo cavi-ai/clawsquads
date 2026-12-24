@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ControlUiPanelDeps } from "../../src/control-ui/register.js";
 import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH } from "../../src/control-ui/register.js";
+import { createJobStore } from "../../src/control-ui/data/stores/job-store.js";
 import { type SetMemberIdentityResult } from "../../src/runners/identity-set.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { type LiveData } from "../../src/control-ui/data/live-data.js";
@@ -169,6 +170,31 @@ describe("registerControlUiPanel: panel/action route", () => {
     const job = await pollJob(get, started.jobId, "failed");
     expect(job.result).toMatchObject({ ok: false, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
     expect(job.errors[0]).toBeTruthy();
+  });
+
+  it.each(["workshop-teach", "squad-proposal-approve"])("renews the nonce after %s reaches job capacity and accepts a retry", async action => {
+    const jobs = createJobStore({ max: 1 });
+    const { get, post, registry } = actionHarness({ jobs });
+    let finish!: () => void;
+    const active = new Promise<void>(resolve => { finish = resolve; });
+    const busy = jobs.start(registry.squadsDir, "active", "scan", {}, async () => {
+      await active;
+      return { ok: true, result: "done" };
+    });
+    const submit = async (nonce: string) => {
+      const response = fakeRes();
+      await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({
+        nonce, squad: "squad-alpha", action, async: true, args: {},
+      })), response.io);
+      return JSON.parse(response.res.body);
+    };
+    const nonce = await mintedNonce(get);
+    const blocked = await submit(nonce);
+    expect(blocked).toMatchObject({ ok: false, errors: [expect.stringContaining("all job slots are busy")], nonce: expect.any(String) });
+    expect(blocked.nonce).not.toBe(nonce);
+    finish();
+    await pollJob(get, busy.job.id, "done");
+    expect(await submit(blocked.nonce)).toMatchObject({ ok: true, jobId: expect.any(String) });
   });
 
   it("a long action answers its jobId at once, a double submit returns the running job, and the finished job carries the snapshot", async () => {

@@ -15,7 +15,7 @@
 // `{ runId, status, summary, result: { payloads: [{ text }] }, deliveryStatus }` (host source:
 // buildGatewayJsonResponse in openclaw's src/commands/agent-via-gateway.ts). The agent's answer is
 // the `text` of those payloads, and the JSON we asked for is a string inside it. So the envelope is
-// parsed first, the payload texts are joined, a markdown fence is stripped, and only then is the
+// parsed first, the final payload texts are joined, and only then is the
 // plugin's usual "find the JSON in CLI output" convention (parseJsonOutput) applied to what the
 // agent actually said. Parsing the stream directly would validate the envelope against the caller's
 // schema and fail every single time.
@@ -28,7 +28,8 @@
 // operator-facing change in this plugin. Nothing here touches a manifest.
 import type { z } from "zod";
 
-import { commandErrorMessage, type ClawCommandRunner } from "./claws-add-runner.js";
+import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } from "./claws-add-runner.js";
+import { trimmedString } from "../values.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { scopedSquadSessionKey, squadSessionKey, type SquadSessionPurpose } from "../host/session-key.js";
 
@@ -83,9 +84,14 @@ function unfence(raw: string): string {
 
 export function validateJsonReply<T>(raw: string, schema: z.ZodType<T>, subject: string):
   { ok: true; data: T } | { ok: false; errors: string[] } {
-  const parsed = parseJsonOutput(unfence(raw));
+  // An interrupted tool result can follow code or an earlier draft. Neither is the final answer.
+  if (/^\s*Tool call interrupted(?:\.| before a result was recorded)/im.test(raw)) {
+    return { ok: false, errors: [`${subject} was interrupted before the tool returned a result. Check the session before retrying.`] };
+  }
+  // Parse a complete reply first. Markdown inside a JSON string is part of the data.
+  const parsed = parseJsonOutput(raw) ?? parseJsonOutput(unfence(raw));
   if (parsed === undefined) {
-    return { ok: false, errors: [`${subject} did not reply with JSON: ${raw.trim().slice(0, 200)}`] };
+    return { ok: false, errors: [`${subject} did not reply with JSON.`] };
   }
   const validated = schema.safeParse(parsed);
   if (!validated.success) {
@@ -99,30 +105,40 @@ export function validateJsonReply<T>(raw: string, schema: z.ZodType<T>, subject:
   return { ok: true, data: validated.data };
 }
 
-/** The gateway envelope `openclaw agent --json` prints. Only the fields this module reads. */
-type GatewayAgentEnvelope = {
+type AgentReply = {
+  payloads?: { text?: unknown; isError?: boolean; isStatusNotice?: boolean; isCommentary?: boolean; isReasoning?: boolean }[];
+  meta?: { aborted?: boolean; continuationPending?: boolean; error?: { message?: unknown } };
+};
+type GatewayAgentEnvelope = AgentReply & {
   status?: unknown;
   summary?: unknown;
-  result?: { payloads?: { text?: unknown }[] };
+  error?: { message?: unknown } | string;
+  message?: unknown;
+  result?: AgentReply;
 };
 
-/**
- * What the agent actually said, pulled out of the gateway envelope.
- *
- * `undefined` means the envelope itself was unreadable or carried no reply — a turn that timed out,
- * was still `in_flight`, or produced no payload. That is a different failure from "the agent replied
- * with something that is not JSON", and the caller is told which one it was.
- */
-function replyTextFromEnvelope(stream: string): string | undefined {
-  const envelope = parseJsonOutput<GatewayAgentEnvelope>(stream);
-  if (!envelope || typeof envelope !== "object") {
-    return undefined;
+/** The gateway nests the reply in result. A local agent turn prints the payloads directly. */
+function agentReply(result: ClawCommandResult, subject: string): { text: string } | { error: string } {
+  const envelope = [result.stdout, result.stderr]
+    .map(stream => parseJsonOutput<GatewayAgentEnvelope>(stream))
+    .find(reply => reply && (reply.result || reply.payloads || reply.status));
+  const { payloads, meta } = envelope?.result ?? envelope ?? {};
+  const status = trimmedString(envelope?.status);
+  if (meta?.aborted || meta?.continuationPending || meta?.error || (status && status !== "ok" && status !== "completed")) {
+    const error = typeof envelope?.error === "string" ? envelope.error : envelope?.error?.message;
+    const reason = meta?.aborted ? "aborted" : meta?.continuationPending ? "still in progress"
+      : trimmedString(meta?.error?.message) ?? trimmedString(error) ?? trimmedString(envelope?.message)
+        ?? trimmedString(envelope?.summary) ?? status ?? "the turn failed";
+    return { error: `${subject} returned no reply: ${reason.slice(0, 240)}` };
   }
-  const payloads = Array.isArray(envelope.result?.payloads) ? envelope.result.payloads : [];
+  if (result.code !== 0) return { error: commandErrorMessage(result) };
+  if (!Array.isArray(payloads)) return { error: `${subject} returned no reply.` };
+  if (payloads.some(payload => payload?.isError)) return { error: `${subject} returned an error. Check the session for details.` };
   const texts = payloads
+    .filter(payload => !payload?.isStatusNotice && !payload?.isReasoning && !payload?.isCommentary)
     .map((payload) => (typeof payload?.text === "string" ? payload.text : ""))
     .filter((text) => text.trim().length > 0);
-  return texts.length ? texts.join("\n") : undefined;
+  return texts.length ? { text: texts.join("\n") } : { error: `${subject} returned no reply.` };
 }
 
 /** Ask `agentId` a question and validate its reply as JSON against `schema`. Never throws on a bad model reply. */
@@ -141,20 +157,10 @@ export async function askAgentForJson<T>(
     "--json",
     "--timeout", String(timeoutSeconds),
   ]);
-  if (result.code !== 0) {
-    return { ok: false, errors: [commandErrorMessage(result)], sessionKey };
-  }
-  const stream = result.stdout || result.stderr;
-  const raw = replyTextFromEnvelope(stream);
-  if (raw === undefined) {
-    return {
-      ok: false,
-      errors: [
-        `agent "${request.agentId}" returned no reply: ${stream.trim().slice(0, 200)}`,
-      ],
-      sessionKey,
-    };
-  }
-  const validated = validateJsonReply(raw, request.schema, `agent "${request.agentId}"`);
+  const subject = `agent "${request.agentId}"`;
+  const reply = agentReply(result, subject);
+  if ("error" in reply) return { ok: false, errors: [reply.error], sessionKey };
+  const raw = reply.text;
+  const validated = validateJsonReply(raw, request.schema, subject);
   return validated.ok ? { ...validated, raw, sessionKey } : { ...validated, sessionKey };
 }

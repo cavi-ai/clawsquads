@@ -165,6 +165,11 @@ export function proposalDigest(entry: PendingWorkflowProposal): string {
   return createHash("sha256").update(JSON.stringify(entry)).digest("hex");
 }
 
+/** Audit entries already carry the ledger's unique ID. Pin other entries by their complete submission. */
+export function workflowProposalId(entry: PendingWorkflowProposal): string {
+  return entry.audit?.proposal.id ?? proposalDigest(entry);
+}
+
 export type WorkflowProposalStore = {
   /** Newest first. A missing, oversized or unparseable file reads as none. */
   list: (squadId: string) => Promise<PendingWorkflowProposal[]>;
@@ -178,7 +183,7 @@ export type WorkflowProposalStore = {
   /** Test the caller's selection under the same lock that removes the entry. */
   remove: (squadId: string, workflowId: string, decision?: {
     only?: (entry: PendingWorkflowProposal) => boolean;
-    proposalId?: string | null;
+    proposalId?: string;
     saved?: SquadWorkflow;
     superseded?: boolean;
   }) => Promise<boolean>;
@@ -315,7 +320,7 @@ export function createWorkflowProposalStore(
         const { entries } = saved;
         const current = entries.find((entry) => entry.workflow.id === workflowId);
         if (!current || (decision?.only && !decision.only(current))) return false;
-        if (decision?.proposalId !== undefined && decision.proposalId !== (current.audit?.proposal.id ?? null)) return false;
+        if (decision?.proposalId !== undefined && decision.proposalId !== workflowProposalId(current)) return false;
         const kept = entries.filter((existing) => existing !== current);
         const confirmed = await writeEntries(file, kept, saved.raw, () => {
           if (!current.audit) return true;
@@ -333,11 +338,11 @@ export function createWorkflowProposalStore(
 /** A pending proposal as the tab shows it: with the validation errors it has against the squad's
  * current manifest (a runner removed since it was submitted), so the tab shows the errors instead
  * of an Approve button. */
-export type PendingWorkflowView = PendingWorkflowProposal & { errors: string[] };
+export type PendingWorkflowView = PendingWorkflowProposal & { proposalId: string; errors: string[] };
 
 export function viewPendingProposals(manifest: SquadManifest, pending: PendingWorkflowProposal[]): PendingWorkflowView[] {
   return pending.map((entry) => {
     const checked = validateWorkflowProposal(manifest, entry.workflow);
-    return { ...entry, errors: checked.ok ? [] : checked.errors };
+    return { ...entry, proposalId: workflowProposalId(entry), errors: checked.ok ? [] : checked.errors };
   });
 }

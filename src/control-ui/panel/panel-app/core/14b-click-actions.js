@@ -221,7 +221,7 @@ document.addEventListener("click", function (ev) {
   }
   var wfpReject = ev.target.closest("[data-wfpending-reject]");
   if (wfpReject) {
-    rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"));
+    rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"), wfpReject.getAttribute("data-proposal-id"));
     return;
   }
   var wfdisc = ev.target.closest("[data-workflow-discard]");
@@ -275,8 +275,11 @@ document.addEventListener("click", function (ev) {
     return;
   }
   if (ev.target.closest("[data-wf-new]")) {
+    state.workflowAskRequest = null;
+    state.workflowAskBusy = false;
     state.workflowProposal = null;
     state.workflowPendingId = null;
+    state.workflowPendingRevision = null;
     state.workflowSessionKey = "";
     state.workflowFocusStep = "";
     state.workflowEditing = false;
