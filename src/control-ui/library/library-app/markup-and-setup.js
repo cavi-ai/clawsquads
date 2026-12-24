@@ -338,8 +338,11 @@ async function libSetupPlan() {
   var body = await postLibrarySetup(u, false);
   if (state.libSetup !== u) return;
   u.planning = false;
-  u.plan = body && body.ok && body.plan && body.plan.review ? body.plan : null;
-  if (!u.plan) u.errors = (body && body.errors) || (state.errorsAt === "libsetup" && state.errors) || ["Could not preview library settings."];
+  var plan = body && body.ok && body.plan;
+  u.plan = plan && typeof plan.review?.target === "string" && typeof plan.review.changes === "string" &&
+    Array.isArray(plan.changes) && plan.changes.every(function (change) { return typeof change?.path === "string"; }) &&
+    Array.isArray(plan.refusals) && plan.refusals.every(function (line) { return typeof line === "string"; }) ? plan : null;
+  if (!u.plan) u.errors = body?.errors?.length ? body.errors : (state.errorsAt === "libsetup" && state.errors) || ["Could not preview library settings."];
   render();
 }
 async function libSetupRun() {
@@ -353,7 +356,10 @@ async function libSetupRun() {
   var out = await postLibrarySetup(u, true);
   if (state.libSetup !== u) return;
   u.busy = false;
-  if (out && out.ok) {
+  if (out && out.ok && (out.guide === "written" || out.guide === "kept") &&
+      Number.isSafeInteger(out.cards?.created) && out.cards.created >= 0 &&
+      Number.isSafeInteger(out.cards.reused) && out.cards.reused >= 0 &&
+      Array.isArray(out.refusals) && !out.refusals.length) {
     u.done = true;
     u.plan = null;
     u.choice = null;
@@ -366,7 +372,7 @@ async function libSetupRun() {
     u.plan = null;
     u.switchMemory = false;
   }
-  u.errors = (out && out.errors) || (state.errorsAt === "libsetup" && state.errors) || ["Library setup did not finish."];
+  u.errors = out?.errors?.length ? out.errors : (state.errorsAt === "libsetup" && state.errors) || ["The gateway did not confirm the library guide and cards."];
   render();
 }
 document.addEventListener("click", function (ev) {

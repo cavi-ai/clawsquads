@@ -182,12 +182,21 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         : undefined;
       const proposal = pending?.audit?.proposal;
       const proposalId = pending && workflowProposalId(pending);
+      const edited = workflowId ? edit.manifest.workflows?.find((workflow) => workflow.id === workflowId) : undefined;
+      let cleanupOnly = false;
       if (workflowId) {
         const base = current.workflows?.find((workflow) => workflow.id === workflowId);
-        const edited = edit.manifest.workflows?.find((workflow) => workflow.id === workflowId);
+        const revision = base && workflowRevision(base);
+        // A failed retirement can leave the approved audit revision on disk. Only finish its
+        // cleanup when the request contains that exact workflow and no other changes.
+        if (proposal && base && edited && revision === proposal.revision && workflowRevision(edited) === revision) {
+          const workflows = edit.manifest.workflows?.map(workflow => workflow.id === workflowId ? base : workflow);
+          cleanupOnly = !skinDraft && parsed.openshellPresets === undefined &&
+            isDeepStrictEqual(current, { ...edit.manifest, workflows });
+        }
         if (!proposalId || !edited ||
             parsed.approvedProposalId !== proposalId ||
-            (proposal && (!base || workflowRevision(base) !== proposal.sourceRevision))) {
+            (proposal && !cleanupOnly && revision !== proposal.sourceRevision)) {
           json(res, 409, cors, { ok: false, errors: ["This proposal or its source workflow changed. Review the current version."], nonce: nonces.mint(scope()) });
           return true;
         }
@@ -210,8 +219,10 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         }
       }
       try {
-        const workboard = ctx.deps.host?.workboard ?? boardPortFor(edit.manifest, { run: ctx.run, callGateway: ctx.directGateway, hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig });
-        await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard, ...(readDigest ? { baseDigest: readDigest } : {}) });
+        if (!cleanupOnly) {
+          const workboard = ctx.deps.host?.workboard ?? boardPortFor(edit.manifest, { run: ctx.run, callGateway: ctx.directGateway, hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig });
+          await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard, ...(readDigest ? { baseDigest: readDigest } : {}) });
+        }
       } catch (error) {
         await rollbackSkin?.().catch(() => {});
         if (error instanceof ManifestConflictError) return refuseStale();
@@ -226,12 +237,13 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       ctx.expireLive(edit.manifest);
       ctx.expireLibrary(edit.manifest);
       ctx.expireCatalog();
-      if (workflowId && proposalId) {
-        const saved = proposal
-          ? (await readSquadManifest(manifestPath).catch(() => undefined))?.workflows?.find((workflow) => workflow.id === workflowId)
-          : undefined;
-        if ((proposal && !saved) ||
-            !await workflowProposals.remove(current.id, workflowId, { proposalId, saved })) {
+      if (workflowId && proposalId && edited) {
+        const onDisk = await readSquadManifest(manifestPath).catch(() => undefined);
+        if (cleanupOnly && (!onDisk || !isDeepStrictEqual(current, onDisk) ||
+            (readDigest && manifestReadDigest(onDisk) !== readDigest))) return refuseStale();
+        const saved = onDisk?.workflows?.find((workflow) => workflow.id === workflowId);
+        if (!saved || workflowRevision(saved) !== workflowRevision(edited) ||
+            !await workflowProposals.remove(current.id, workflowId, { proposalId, saved }).catch(() => false)) {
           json(res, 409, cors, { ok: false, errors: ["Manifest written. The proposal could not be verified. Refresh before retrying."], nonce: nonces.mint(scope()) });
           return true;
         }
@@ -265,7 +277,11 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       // Built from the edit just applied, not a re-read through the registry: the write above
       // already put it on disk, but the snapshot the caller sees should not depend on a second
       // round-trip through the (now-invalidated) manifest cache.
-      const snapshot = await snapshotFor({ manifest: edit.manifest, manifestDigest: savedManifestDigest(edit.manifest), manifestPath, doctor: findings });
+      const snapshot = await snapshotFor({
+        manifest: cleanupOnly ? current : edit.manifest,
+        manifestDigest: cleanupOnly ? readDigest : savedManifestDigest(edit.manifest),
+        manifestPath, doctor: findings,
+      });
       const nonce = nonces.mint(scope());
       if (snapshot.configured) {
         snapshot.nonce = nonce;

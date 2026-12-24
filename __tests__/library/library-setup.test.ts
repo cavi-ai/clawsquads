@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyLibraryChanges } from "../../src/library/knowledge-setup.js";
-import { hostLibraryConfigFromConfig, LIBRARY_CARD_TITLE, readHostLibraryConfig, runLibrarySetup } from "../../src/library/library-run.js";
+import { hostLibraryConfigFromConfig, LIBRARY_CARD_TITLE, pingMembers, readHostLibraryConfig, runLibrarySetup } from "../../src/library/library-run.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { hostFixture } from "../helpers/host-fixture.js";
 
@@ -182,6 +182,26 @@ describe("runLibrarySetup", () => {
     expect(await fs.readFile(other, "utf8")).toBe("other file");
   });
 
+  it("coalesces guide cards when two setup requests read the board before either has written", async () => {
+    const host = hostFixture();
+    const squad = manifest();
+    const [first, second] = await Promise.all([pingMembers(squad, host.run), pingMembers(squad, host.run)]);
+    expect(host.cards).toHaveLength(2);
+    expect(first.created).toEqual(second.created);
+    expect(first.created.map(card => card.member)).toEqual(["lead", "builder"]);
+  });
+
+  it("keeps retries distinct from completed or renamed guide cards", async () => {
+    const host = hostFixture();
+    const squad = manifest();
+    await pingMembers(squad, host.run);
+    host.cards[0]!.title = "Another task";
+    host.cards[1]!.status = "done";
+    await Promise.all([pingMembers(squad, host.run), pingMembers(squad, host.run)]);
+    expect(host.cards).toHaveLength(4);
+    expect(host.cards.slice(2).map(card => card.agentId)).toEqual(["lead", "builder"]);
+  });
+
   it("asks again once the earlier card is done", async () => {
     const host = hostFixture();
     const input = { manifest: manifest(), mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig };
@@ -195,7 +215,7 @@ describe("runLibrarySetup", () => {
     const host = hostFixture();
     const input = { manifest: manifest(), mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig };
     await runLibrarySetup(input);
-    Object.assign(host.cards[0]!, { metadata: { archivedAt: 1234 } });
+    Object.assign(host.cards[0]!, { metadata: { ...host.cards[0]!.metadata, archivedAt: 1234 } });
     const retry = await runLibrarySetup(input);
     expect(retry.cards?.created).toEqual([{ member: "lead", cardId: "card-3" }]);
     expect(retry.cards?.reused).toEqual([{ member: "builder", cardId: "card-2" }]);

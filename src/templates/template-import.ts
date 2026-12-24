@@ -26,7 +26,7 @@ async function readSquadExport(dir: string): Promise<SquadExportRead> {
   } catch (error) {
     return { ok: false, errors: [`cannot read ${file}: ${formatErrorMessage(error)}. Write it with ` + "`openclaw clawsquads export`."] };
   }
-  const parsed = parseSquadProposalInput({ goal: document.goal, squad: document.squad });
+  const parsed = parseSquadProposalInput({ goal: document.goal, squad: document.squad }, { portable: true });
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
   const packages: string[] = [];
   const errors: string[] = [];

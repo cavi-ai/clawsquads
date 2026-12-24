@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { extractFunction } from "../../helpers/runtime-source.js";
 import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
-import { workflowSnapshot } from "../../helpers/panel-app-runtime.js";
+import { fakeWorkflowDrawerDocument, workflowFixture, workflowSnapshot } from "../../helpers/panel-app-runtime.js";
 
 type Job = { state: string; id?: string; action?: string; step?: number; of?: number; result?: unknown; errors?: string[]; args?: unknown };
 type Api = {
@@ -145,7 +145,7 @@ describe("postJob and resume", () => {
       fetchJobs: [{ state: "running" }, { state: "done", result: { ok: true, proposal: { id: "wf" }, nonce: "n2", snapshot: { marker: 1 } } }],
     });
     const outcome = await api.postJob("workflow-propose", { goal: "g" }, "workflow-ask", "drawer");
-    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n0", action: "workflow-propose", args: { goal: "g" }, async: true }, "drawer");
+    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n0", action: "workflow-propose", args: { goal: "g" }, async: true }, "drawer", expect.any(Function));
     expect(outcome).toMatchObject({ ok: true, proposal: { id: "wf" } });
     expect(api.SNAPSHOT).toMatchObject({ nonce: "n2", marker: 1 });
     expect(api.refs).toEqual(["job-1.workflow-propose", ""]);
@@ -204,6 +204,20 @@ describe("postJob and resume", () => {
     api.state.jobRef = "job-next.workflow-propose";
     await pending;
     expect(api.state.jobRef).toBe("job-next.workflow-propose");
+  });
+
+  it("stops a discarded refinement poll without clearing the same job rejoined by a retry", async () => {
+    const api = load({
+      post: async () => ({ ok: true, jobId: "shared-job" }),
+      fetchJobs: [{ state: "running" }, { state: "done" }],
+    });
+    api.state.workflowRefineBusy = {};
+    const old = api.postJob("workflow-refine", {}, "workflow-ask", "drawer");
+    await Promise.resolve();
+    api.state.workflowRefineBusy = {};
+    expect(await old).toBeNull();
+    expect(api.state.jobRef).toBe("shared-job.workflow-refine");
+    expect(api.delays).toEqual([]);
   });
 
   it("after a reload the hash's job id is re-attached and its proposal lands where the synchronous reply would", async () => {
@@ -276,7 +290,7 @@ describe("postJob and resume", () => {
 
   it("restores the goal and selected project when a resumed workflow request fails", async () => {
     const args = { goal: "Ship <demo>", project: "docs" };
-    const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"] }] });
+    const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"], result: { sessionKey: "agent:atlas:design-turn" } }] });
     api.state.jobRef = "job-f.workflow-propose";
     await api.resumeJob();
     const snapshot = workflowSnapshot();
@@ -286,21 +300,69 @@ describe("postJob and resume", () => {
     expect(markup).toContain("Ship &lt;demo&gt;</textarea>");
     expect(markup).toContain('<option value="docs" selected>');
     expect(markup).toContain("interrupted");
+    expect(markup).toContain("agent:atlas:design-turn");
   });
 
   it("recovers the edited pending draft and instruction when reattaching to a failed refinement", async () => {
     const workflow = { id: "plan", steps: [{ id: "build", title: "Edited title", runner: "lead" }] };
     const api = load({ fetchJobs: [{
-      state: "failed", errors: ["agent interrupted"],
+      state: "failed", errors: ["agent interrupted"], result: { sessionKey: "agent:lead:revision" },
       args: { workflow, instruction: "Add a review", stepId: "build", pendingId: "plan", proposalId: "original" },
     }] });
     api.state.jobRef = "job-f.workflow-refine";
     await api.resumeJob();
     expect(api.state).toMatchObject({
       workflowProposal: workflow, workflowPendingId: "plan", workflowPendingRevision: "original",
+      workflowSessionKey: "agent:lead:revision",
       workflowFocusStep: "build", workflowRefineDrafts: { build: "Add a review" },
       errors: ["agent interrupted"], errorsAt: "drawer", workflowAskBusy: false,
     });
+  });
+
+  it.each(["saved", "pending"])("passes the original %s revision through refinement, reload and retry", async mode => {
+    const workflow = workflowFixture();
+    const snapshot = {
+      ...workflowSnapshot([workflow]), workflowRevisions: { [workflow.id]: "source" },
+      workflowProposals: [{ workflow, proposalId: "pending-id" }],
+    };
+    const args = { workflow, sourceRevision: "source", stepId: "plan", instruction: "Add a check",
+      ...(mode === "saved" ? { editing: true } : { pendingId: workflow.id, proposalId: "pending-id" }) };
+    const refine = async (state: Record<string, unknown>, first: boolean) => {
+      const editor = loadWorkflowHelpers(snapshot, state, vi.fn(), vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+      if (first && mode === "pending") editor.reviewPendingWorkflow(workflow.id);
+      const postJob = vi.fn().mockResolvedValue({ ok: false, sessionKey: "agent:lead:retry" });
+      const doc = { querySelector: () => ({ value: "Add a check" }) };
+      const run = new Function("state", "SNAPSHOT", "document", "workflowProposalFromForm", "postJob", "clearErrors", "render", "go",
+        extractFunction(PANEL_APP_SOURCE, "openWorkflowEditor") + "\nasync " + extractFunction(PANEL_APP_SOURCE, "refineWorkflowWithAgent") +
+        "\nreturn function (open) { if (open) openWorkflowEditor('dev-team', 'plan'); return refineWorkflowWithAgent('plan'); };",
+      )(state, snapshot, doc, editor.workflowProposalFromForm, postJob, vi.fn(), vi.fn(), vi.fn());
+      await run(first && mode === "saved");
+      expect(postJob.mock.calls[0][1]).toEqual(args);
+      expect(state.workflowSessionKey).toBe("agent:lead:retry");
+    };
+    await refine({ add: "workflow" }, true);
+    const api = load({ fetchJobs: [{ state: "failed", args, errors: ["interrupted"] }] });
+    Object.assign(api.SNAPSHOT, snapshot);
+    api.state.jobRef = "job.workflow-refine";
+    await api.resumeJob();
+    await refine(api.state, false);
+  });
+
+  it.each(["done", "failed"])("keeps the source revision and fresh page snapshot after a %s refinement", async state => {
+    const workflow = { id: "plan", steps: [{ id: "write", title: "Write", runner: "atlas" }] };
+    const api = load({ fetchJobs: [{
+      state, args: { workflow, editing: true, sourceRevision: "original", instruction: "Tighten" },
+      result: { proposal: workflow, nonce: "old", snapshot: { workflowRevisions: { plan: "original" } } },
+    }] });
+    Object.assign(api.SNAPSHOT, workflowSnapshot([workflow]), { workflowRevisions: { plan: "replacement" } });
+    api.state.jobRef = "job-f.workflow-refine";
+    await api.resumeJob();
+    expect(api.SNAPSHOT).toMatchObject({ nonce: "n1", workflowRevisions: { plan: "replacement" } });
+    expect(api.state).toMatchObject({ workflowSourceRevision: "original", workflowEditing: true });
+    const post = vi.fn().mockResolvedValue({ ok: true });
+    const editor = loadWorkflowHelpers(api.SNAPSHOT, api.state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+    await editor.approveWorkflowProposal();
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("keeps the reviewed proposal identity when reattaching to a refinement", async () => {
@@ -317,7 +379,7 @@ describe("postJob and resume", () => {
     const post = vi.fn(async () => ({ ok: true, jobId: "job-t", nonce: "n1" }));
     const posted = load({ post, fetchJobs: [{ state: "done", result: { ok: true, skill: "triage", changes: [], nonce: "n2" } }] });
     const outcome = await posted.postJob("workshop-teach", { cardId: "c1" }, "teach", "drawer");
-    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n0", action: "workshop-teach", args: { cardId: "c1" }, async: true }, "drawer");
+    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n0", action: "workshop-teach", args: { cardId: "c1" }, async: true }, "drawer", expect.any(Function));
     expect(outcome).toMatchObject({ ok: true, skill: "triage" });
     expect(posted.refs).toEqual(["job-t.workshop-teach", ""]);
     expect(posted.toasts).toEqual([["Teach finished.", "ok"]]);

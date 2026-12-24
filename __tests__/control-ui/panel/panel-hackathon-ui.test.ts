@@ -37,6 +37,24 @@ describe("PANEL_APP_SOURCE invariants", () => {
 });
 
 describe("proposalCardMarkup hackathon fields", () => {
+  it("lets the operator repair a new member's missing identity rationale", () => {
+    const coordinator = { id: "lead", name: "Lead", role: "Plan work", why: " " };
+    const squad = { coordinator, specialists: [{ id: "existing", source: "host", role: "Review" }] };
+    const view = load(["proposalEditorMarkup", "updateProposalDraftField"], {
+      state: { propEdit: { squad } },
+      esc,
+      newSandboxField: () => "",
+      modelRoutingFields: () => "",
+      proposalExtrasMarkup: () => "",
+      proposalHostModel: () => "",
+      errorsMarkup: () => "",
+    });
+    expect(view.proposalEditorMarkup!({ id: "draft" }, squad, false)).toContain('data-pf="coord.why"');
+    expect(view.proposalEditorMarkup!({ id: "draft" }, squad, false)).not.toContain('data-pf="spec.0.why"');
+    view.updateProposalDraftField!("coord.why", "The team needs a standing coordinator.");
+    expect(coordinator.why).toBe("The team needs a standing coordinator.");
+  });
+
   it("restores the proposal’s network grants when switching back to OpenShell", () => {
     const policy = { presets: ["npm"] };
     const squad = { sandbox: { enabled: true, backend: "openshell", openshellPolicy: policy } };

@@ -102,6 +102,7 @@ export async function captureSquadProposal(
   const stored = await deps.store.put({ goal: parsed.goal, squad: parsed.squad }, input.agentId);
   const { errors, warnings } = await evaluateProposal(parsed.squad, {
     registry: deps.registry,
+    draft: true,
     ...(deps.run ? { run: deps.run } : {}),
     proposedBy: input.agentId,
     agentId: input.agentId,
@@ -195,7 +196,7 @@ export function createSquadProposalCapture(deps: SquadProposalCaptureDeps): Squa
       if (!ctx.agentId || event.success === false || !event.messages?.length) return { status: "none" };
       const captured = await captureSquadProposal(deps, { agentId: ctx.agentId, messages: event.messages, sandboxed: ctx.sandboxed });
       const handedTo =
-        captured.status === "filed" && captured.errors.length === 0
+        captured.status === "filed" && captured.errors.length === 0 && !captured.warnings.some((issue) => ["persistent-backings", "proposal-policy", "reserved-lane-model"].includes(issue.code))
           ? await deps.handOff?.({
               proposalId: captured.proposalId, squadId: captured.squadId, proposedBy: ctx.agentId,
               sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,

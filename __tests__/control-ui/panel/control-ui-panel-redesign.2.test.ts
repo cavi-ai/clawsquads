@@ -377,6 +377,20 @@ describe("LIBRARY setup", () => {
     expect(api.libraryHeaderMarkup(null)).toContain("Library ready. Each member got a card with the guide.");
   });
 
+  it("keeps an incomplete preview or confirmation out of the ready state", async () => {
+    const { api } = load({ ...noLibrary }, async () => ({ ok: true, errors: [], plan: { review: {} } }));
+    const ui = api.libSetupState();
+    Object.assign(ui, { choice: "knowledge", mode: "team" });
+    await api.libSetupPlan();
+    expect(ui.plan).toBeNull();
+    expect(api.libraryHeaderMarkup(null)).toContain("Review changes");
+    ui.plan = { changes: [], refusals: [], review: { target: "garden", changes: "enable" } };
+    await api.libSetupRun();
+    expect(ui.done).toBe(false);
+    expect(api.libraryHeaderMarkup(null)).toContain("Retry setup");
+    expect(api.libraryHeaderMarkup(null)).toContain("did not confirm");
+  });
+
   it("recovers a failed preview in the selected mode without confirming a write", async () => {
     const plan = { review: { target: "garden", changes: "enable" }, changes: [], refusals: [] };
     let attempts = 0;
@@ -416,7 +430,8 @@ describe("LIBRARY setup", () => {
   it("retains the setup failure and retry across a live refresh until the guide cards succeed", async () => {
     const state = structuredClone(noLibrary);
     let failed = true;
-    const { api } = load(state, async () => failed ? { ok: false, errors: ["Guide card for <builder> failed"] } : { ok: true });
+    const { api } = load(state, async () => failed ? { ok: false, errors: ["Guide card for <builder> failed"] }
+      : { ok: true, guide: "kept", cards: { created: 1, reused: 1 }, changes: [], refusals: [] });
     Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team", switchMemory: true, plan: { changes: [], refusals: [] } });
     await api.libSetupRun();
     state.live.knowledge.enabled = true;

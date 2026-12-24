@@ -236,6 +236,9 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
       if (!id) return block("squad_apply needs proposalId");
       const proposal = await store.get(id);
       if (!proposal) return block(`No pending squad proposal ${JSON.stringify(id.slice(0, 80))}.`);
+      if (proposal.squad.ephemerals?.some((profile) => profile.tools?.allow?.length)) {
+        return block("Review and approve persistent backing agent IDs directly in the ClawSquads tab.");
+      }
       if (proposal.squad.modelRouting === "local-only") {
         return block("Approve local-only squad proposals directly in the ClawSquads tab.");
       }

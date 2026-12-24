@@ -10,8 +10,8 @@ import {
   renderBaselineOpenShellPolicy, requiredLandlock, writeBaselineOpenShellPolicy, writeSquadOpenShellPolicies,
 } from "../../host/openshell/openshell-policy.js";
 import { openshellProbe } from "../../host/run-readiness.js";
-import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { applyBackingConfig, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { listFirstClassMembers, squadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { applyBackingConfig, backingApprovalMessage, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { enforceLocalRoutes, verifyModelRoutes } from "../routing/model-routing.js";
 import { applyMemberConfigPatch, buildMemberConfigPatch, type HostConfigDraft } from "../squad-config-patch.js";
@@ -23,6 +23,7 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
   actions: SquadConfiguredAction[] = listFirstClassMembers(manifest).map(member => memberPolicyAction(manifest, member))) {
   const attachedIds = new Set(actions.filter((a) => a.kind === "attach").map((a) => a.agentId));
   const backings = listEphemeralBackings(manifest);
+  const missingBackings = backings.filter((entry) => !agentEntry(hostConfig, entry.agentId));
   const defaultBackend = hostDefaultBackend(hostConfig);
   const patch = buildMemberConfigPatch(actions, {
     sandboxEnabled: manifest.sandbox.enabled,
@@ -31,7 +32,7 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
     sharedDir: manifest.sharedDir,
     backings,
   });
-  return { manifest, hostConfig, attachedIds, backings, defaultBackend, patch };
+  return { manifest, hostConfig, hostBoundary: squadHostBoundary(manifest), attachedIds, backings, missingBackings, defaultBackend, patch };
 }
 
 export function resolveProvisioning(manifest: SquadManifest, plan: SquadPlan, hostConfig: unknown) {
@@ -50,7 +51,14 @@ type Provisioning = ReturnType<typeof resolveProvisioning>;
 const probe = openshellProbe();
 
 /** Fail before creating directories or agents, even for manifests written outside the wizard. */
-export async function checkProvisioning(plan: Provisioning, run: ClawCommandRunner, registry: SquadRegistry): Promise<void> {
+export function assertBackingApproval(plan: Provisioning, approvedBackings: readonly string[] = []): void {
+  const unapproved = plan.missingBackings.filter((entry) => !approvedBackings.includes(entry.agentId));
+  if (unapproved.length) throw new Error(backingApprovalMessage(unapproved.map((entry) => entry.agentId)));
+  const unexpected = approvedBackings.filter((id) => !plan.backings.some((entry) => entry.agentId === id));
+  if (unexpected.length) throw new Error(`These backing IDs are not declared by the squad: ${unexpected.join(", ")}. Review the current plan.`);
+}
+
+export async function checkProvisioning(plan: Provisioning, run: ClawCommandRunner, registry: SquadRegistry, approvedBackings?: readonly string[]): Promise<void> {
   const { manifest, hostConfig, baseline, plugin, landlock } = plan;
   assertUniqueAgentClaims(manifest, registry);
   if (!hostConfig || typeof hostConfig !== "object") throw new Error("Unable to read Gateway settings. Check the Gateway and retry.");
@@ -63,6 +71,7 @@ export async function checkProvisioning(plan: Provisioning, run: ClawCommandRunn
   const errors = findings.filter((f) => f.severity === "error" &&
     (f.code.startsWith("openshell-") || f.code === "backing-conflict" || f.code === "ephemeral-unenforced" || f.code === "profile-memory"));
   if (errors.length) throw new Error(errors.map((f) => [f.message, f.fix].filter(Boolean).join(" ")).join("\n"));
+  assertBackingApproval(plan, approvedBackings);
   if (baseline) {
     if (plugin.policy) {
       const error = await creationPolicyError(plugin.policy, landlock);
@@ -101,7 +110,7 @@ export function mismatchedEntries(expected: HostConfigDraft, actual: unknown, id
 export async function commitProvisioning(
   plan: Provisioning, mutateConfig: typeof mutateConfigFile, writeBindAllowlist: boolean, registry: SquadRegistry,
 ) {
-  const { manifest, patch, backings, defaultBackend, attachedIds, baseline, image, plugin, landlock } = plan;
+  const { manifest, patch, backings, defaultBackend, attachedIds, baseline, image, plugin, landlock, hostBoundary } = plan;
   const policies: string[] = [];
   if (baseline) {
     if (!plugin.policy) policies.push(await writeBaselineOpenShellPolicy(undefined, landlock));
@@ -136,7 +145,7 @@ export async function commitProvisioning(
         if (!current.policy) settings.policy = baseline;
         if (!current.from) settings.from = image;
       }
-      const backingIds = applyBackingConfig(draft, backings, { sandbox: manifest.sandbox, hostDefaultBackend: defaultBackend });
+      const backingIds = applyBackingConfig(draft, backings, { sandbox: manifest.sandbox, hostDefaultBackend: defaultBackend, hostBoundary });
       applyMemberConfigPatch(draft, patch, { writeBindAllowlist, attachedIds });
       enforceLocalRoutes(draft, manifest);
       for (const id of [...ids, ...backingIds]) expected.agents!.entries![id] = structuredClone(draft.agents?.entries?.[id]);

@@ -4,7 +4,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { runWorkflowAudit } from "../../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../../audit/workflow-trends.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
-import { validateWorkflowProposal } from "../../../workflow/workflow-proposals.js";
+import { validateWorkflowProposal, workflowProposalId } from "../../../workflow/workflow-proposals.js";
 import { workflowRevision } from "../../../workflow/workflow-run.js";
 import { str } from "../../../actions/helpers.js";
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
@@ -160,9 +160,15 @@ export async function runGradeSuggestionAction(
       `Rationale: ${suggestion.rationale}`,
       ...(operatorNote ? [operatorNote] : []),
     ].join("\n");
+    const pending = (await deps.workflowProposals.list(manifest.id)).find(entry => entry.workflow.id === workflow.id);
     const proposed = await runWorkflowPropose(deps, manifest, { goal, ...(workflow.project ? { project: workflow.project } : {}) }, grade.auditorModel);
     if (!proposed.ok) return proposed;
-    const validated = validateWorkflowProposal(manifest, {
+    const latest = deps.getManifest();
+    const current = latest && listWorkflows(latest).find(entry => entry.id === workflow.id);
+    if (!latest || latest.id !== manifest.id || !current || workflowRevision(current) !== sourceRevision) {
+      return { ok: false, errors: ["The audited workflow changed. Grade its latest run before proposing another revision."] };
+    }
+    const validated = validateWorkflowProposal(latest, {
       ...(proposed.proposal as object),
       id: workflow.id,
       goal: workflow.goal,
@@ -176,7 +182,8 @@ export async function runGradeSuggestionAction(
     if (workflowRevision(validated.workflow) === sourceRevision) {
       return { ok: false, errors: ["The proposed workflow does not change the current revision."] };
     }
-    const stored = await deps.workflowProposals.put(manifest.id, validated.workflow, undefined, { gradeId, suggestionId, sourceRevision });
+    const stored = await deps.workflowProposals.put(manifest.id, validated.workflow, undefined,
+      { gradeId, suggestionId, sourceRevision }, pending ? workflowProposalId(pending) : null);
     if (!stored.ok) return stored;
     const updated = ledger.getWorkflowGrade(gradeId);
     return { ok: true, proposal: stored.entry.workflow, decision, kind: suggestion.kind, grade: updated };

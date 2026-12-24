@@ -111,7 +111,7 @@ describe("improvement history", () => {
     expect(compareWorkflowGrades([next, { ...previous, squad: "other" }])?.comparison).toBeUndefined();
   });
 
-  it("applies only the grade reviewed in Workshop when another run proposes the same change", async () => {
+  it.each([false, true])("applies only the grade reviewed in Workshop (cleanup interrupted: %s)", async (interrupted) => {
     const home = path.join(root, manifest.id);
     await mkdir(home);
     const file = path.join(home, "squad.json");
@@ -136,7 +136,19 @@ describe("improvement history", () => {
     const fresh = await propose(2);
     expect((await applyWorkshopItem(deps, current, itemId, old.digest)).ok).toBe(false);
     expect((await readSquadManifest(file)).workflows).toEqual([workflow]);
-    expect((await applyWorkshopItem(deps, current, itemId, fresh.digest)).ok).toBe(true);
+    if (interrupted) {
+      const unavailable = { ...store, remove: async () => { throw new Error("pending write interrupted"); } };
+      expect(await applyWorkshopItem({ ...deps, proposals: unavailable }, current, itemId, fresh.digest)).toMatchObject({
+        ok: false, errors: [expect.stringContaining("written")],
+      });
+      const reloaded = registry.get(manifest.id)!.manifest!;
+      const retry = await findWorkshopItem(deps, reloaded, itemId);
+      if (!retry.ok) throw new Error(retry.errors.join(", "));
+      expect(retry.item.diff).toEqual([]);
+      expect((await applyWorkshopItem(deps, reloaded, itemId, retry.item.digest)).ok).toBe(true);
+    } else {
+      expect((await applyWorkshopItem(deps, current, itemId, fresh.digest)).ok).toBe(true);
+    }
     const saved = (await readSquadManifest(file)).workflows![0]!;
     expect(saved).toEqual(reviewed);
     expect(await store.list(manifest.id)).toEqual([]);

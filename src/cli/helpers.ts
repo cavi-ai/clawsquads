@@ -19,7 +19,7 @@ import type { Failure } from "../values.js";
 export type ManifestOptions = { manifest?: string; squad?: string; json?: boolean };
 export type DoctorOptions = ManifestOptions & { sync?: boolean; lint?: boolean; all?: boolean; fix?: boolean; only?: string[]; skip?: string[]; severityMin?: string };
 export type WorkflowProposeOptions = { squad?: string; file?: string; by?: string; json?: boolean };
-export type ApplyOptions = ManifestOptions & { write?: boolean };
+export type ApplyOptions = ManifestOptions & { write?: boolean; approveBacking?: string[] };
 export type AssignOptions = ManifestOptions & {
   member?: string;
   task?: string;
@@ -29,6 +29,7 @@ export type AssignOptions = ManifestOptions & {
   labels?: string;
 };
 export type InitOptions = ManifestOptions & {
+  approveBacking?: string[];
   modelRouting?: string;
   localModel?: string;
   id?: string;
