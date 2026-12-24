@@ -125,11 +125,7 @@ function parseHash() {
   state.view = landingView(SNAPSHOT, state.live, view);
   state.node = rest && rest.indexOf("node=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
   state.add = rest && rest.indexOf("add=") === 0 ? decodeURIComponent(rest.slice(4)) : null;
-  if (state.add !== "workflow" && state.workflowEditing) {
-    state.workflowProposal = null;
-    state.workflowFocusStep = "";
-    state.workflowEditing = false;
-  }
+  if (state.add !== "workflow" && state.workflowEditing) resetWorkflowDraft();
   state.move = rest && rest.indexOf("move=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
 }
 

@@ -99,6 +99,19 @@ describe("agent-submitted workflow proposals in the tab", () => {
     expect((post.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]).not.toHaveProperty("approvedWorkflow");
   });
 
+  it("does not overwrite a workflow created after its pending proposal was opened", async () => {
+    const post = vi.fn().mockResolvedValue({ ok: true });
+    const state = baseWorkflowState();
+    const snapshot = pendingSnapshot([pendingEntry()]);
+    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
+    api.reviewPendingWorkflow("career-hunt");
+    Object.assign(snapshot, { ...workflowSnapshot([workflowFixture({ id: "career-hunt" })]), workflowRevisions: { "career-hunt": "new" } });
+    await api.approveWorkflowProposal();
+    expect(post).not.toHaveBeenCalled();
+    expect(state.errorsAt).toBe("drawer");
+    expect(state.workflowPendingRevision).toBe("original");
+  });
+
   it("never reopens an old design after reviewing and dismissing a pending one", async () => {
     const state = baseWorkflowState();
     const api = loadWorkflowHelpers(pendingSnapshot([pendingEntry()]), state, async () => ({ ok: true, proposal: workflowFixture() }),

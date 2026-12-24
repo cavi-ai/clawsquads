@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { askModelForJson, isCompatibleReturnedModel } from "../../src/runners/ask-model.js";
-import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
+import { cliCommandTimeoutMs, type ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 
 const schema = z.object({ answer: z.string() });
 const request = (prompt: string) => ({ agentId: "atlas", model: "anthropic/claude-opus-5", prompt, schema });
@@ -45,5 +45,24 @@ describe("a one-shot model prompt", () => {
   it("reports a failure from the host command", async () => {
     const h = host({ code: 1, stdout: "", stderr: "model is offline" });
     expect(await askModelForJson(h.run, request("Is it ready?"))).toEqual({ ok: false, errors: ["model is offline"] });
+  });
+
+  it("allows CLI startup and shutdown around the gateway's 120 second model call", async () => {
+    const h = host({ code: 1, stdout: "", stderr: "model is offline" });
+    await askModelForJson(h.run, request("Is it ready?"));
+    expect(cliCommandTimeoutMs(h.seen[0]!.args)).toBe(150_000);
+    expect(cliCommandTimeoutMs(["infer", "model", "list"])).toBe(120_000);
+  });
+
+  it.each(['{"level":"info","msg":"ready"}\n', "model ready "])("reads a model reply after a startup notice %s", async notice => {
+    const reply = { ok: true, provider: "anthropic", model: "claude-opus-5", outputs: [{ text: '{"answer":"yes"}' }] };
+    const h = host({ code: 0, stdout: notice + JSON.stringify(reply, null, 2), stderr: "" });
+    expect(await askModelForJson(h.run, request("Is it ready?"))).toEqual({ ok: true, data: { answer: "yes" } });
+  });
+
+  it("keeps an inference failure after a structured startup notice", async () => {
+    const error = { ok: false, error: { type: "cli_error", message: "Provider unreachable." } };
+    const h = host({ code: 1, stdout: '{"level":"info","msg":"ready"}\n' + JSON.stringify(error, null, 2), stderr: "" });
+    expect(await askModelForJson(h.run, request("Is it ready?"))).toEqual({ ok: false, errors: ["Provider unreachable."] });
   });
 });

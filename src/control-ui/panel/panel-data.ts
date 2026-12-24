@@ -147,6 +147,7 @@ export type PanelSnapshot =
       openshellPolicies?: Array<Pick<MemberOpenShellPolicy, "memberId" | "agentId" | "tier" | "networkMode" | "presets" | "landlock" | "yaml"> & { policyPath: string }>;
       workflowPatterns?: RecommendedWorkflow[];
       workflowPipelines?: Record<string, { lobster: string; mermaid: string }>;
+      /** Source revisions for workflow edits, recovered refinements and approval gates. */
       workflowRevisions?: Record<string, string>;
       nonce?: string;
       readToken?: string;
@@ -369,7 +370,7 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
   const workflowPipelines: Record<string, { lobster: string; mermaid: string }> = {};
   const workflowRevisions: Record<string, string> = {};
   for (const wf of listWorkflows(manifest)) {
-    if (wf.steps.some((step) => step.approval)) workflowRevisions[wf.id] = workflowRevision(wf);
+    workflowRevisions[wf.id] = workflowRevision(wf);
     try {
       workflowPipelines[wf.id] = {
         lobster: renderSquadPipeline(manifest, wf),

@@ -167,7 +167,7 @@ function copyText(text) {
  * on success, its refreshed snapshot. Returns the parsed body (null on an unreachable gateway); on failure it has already set state.errors
  * and rendered, so the caller need only bail out.
  */
-async function post(path, body, at) {
+async function post(path, body, at, stale) {
   body.squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad.id;
   // A manifest save names the manifest it was made from; the gateway refuses it when the squad has changed since.
   if (path === "/plugins/clawsquads/panel/manifest" && body.baseDigest === undefined) body.baseDigest = SNAPSHOT.manifestDigest;
@@ -179,7 +179,7 @@ async function post(path, body, at) {
       body: JSON.stringify(body),
     });
   } catch (e) {
-    if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
+    if ((body.squad && body.squad !== SNAPSHOT.squad?.id) || (stale && stale())) return null;
     setErrors(["could not reach the gateway: " + String((e && e.message) || e)], at);
     render();
     return null;
@@ -191,7 +191,9 @@ async function post(path, body, at) {
     parsed = { ok: false, errors: ["HTTP " + r.status] };
   }
   if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
-  if (typeof parsed?.nonce === "string" && parsed.nonce) SNAPSHOT.nonce = parsed.nonce;
+  // Even a discarded request may have consumed the nonce still on this page.
+  if (typeof parsed?.nonce === "string" && parsed.nonce && SNAPSHOT.nonce === body.nonce) SNAPSHOT.nonce = parsed.nonce;
+  if (stale && stale()) return null;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.ok !== "boolean" ||
       (parsed.ok && (r.status < 200 || r.status >= 300 ||
         (r.status === 202 && (typeof parsed.jobId !== "string" || !parsed.jobId.trim())))) ||
@@ -209,7 +211,7 @@ async function post(path, body, at) {
       state.openshellPresetsDraft = null;
     }
     setErrors(refusalLines(parsed, body.manifest), at);
-    render(refreshed);
+    render(refreshed && state.add !== "workflow");
     return parsed;
   }
   // create-squad's snapshot is a different squad: the caller swaps it in with replaceSnapshot() instead of merging it.
@@ -318,11 +320,12 @@ function jobPollDelay(n) {
   return Math.min(5000, 400 + n * 400);
 }
 /** Polls ?job=<id> until it leaves "running"; step/of land in the progress slot. Resolves with the
- * job or a resumable polling failure when the gateway stops answering. */
-async function waitJob(id, slot, onJob, squadId, action) {
+ * job, a resumable failure if the gateway stops answering, or null for a detached request. */
+async function waitJob(id, slot, onJob, squadId, action, stale) {
   var n = 0;
   var bad = 0;
   for (;;) {
+    if (stale && stale()) return null;
     if (squadId && SNAPSHOT.squad?.id !== squadId) return { state: "failed", errors: ["the active squad changed"] };
     var job = null;
     try {
@@ -343,6 +346,7 @@ async function waitJob(id, slot, onJob, squadId, action) {
       bad++;
       if (bad > 5) return { state: "failed", resumable: true, errors: ["lost contact with the gateway"] };
     }
+    if (stale && stale()) return null;
     if (job) {
       if (onJob) onJob(job);
       if (slot && PROG[slot] && job.of) {
@@ -364,11 +368,11 @@ function finishJobRef(ref, job) {
 }
 /** A finished job as the synchronous reply it replaces: applies its fresh nonce and snapshot, or
  * sets state.errors and renders. Returns { ok, result with ok set. */
-function jobOutcome(job, at) {
+function jobOutcome(job, at, keepSnapshot) {
   var result = job.result && typeof job.result === "object" ? job.result : {};
-  if (result.nonce) SNAPSHOT.nonce = result.nonce;
+  if (!keepSnapshot && result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state === "done") {
-    if (result.snapshot) {
+    if (!keepSnapshot && result.snapshot) {
       Object.assign(SNAPSHOT, result.snapshot);
       applySkin(SNAPSHOT.skin);
     }
@@ -406,14 +410,14 @@ async function postJob(action, args, slot, at) {
       (action === "workflow-propose" && request !== state.workflowAskRequest) ||
       (action === "workflow-refine" && request !== state.workflowRefineBusy);
   }
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args, async: true }, at);
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args, async: true }, at, stale);
   if (stale()) return null;
   if (!body || !body.ok || !body.jobId) return body;
   var ref = body.jobId + "." + action;
   setJobRef(ref);
-  var job = await waitJob(body.jobId, slot, undefined, squadId, action);
-  if (squadId === SNAPSHOT.squad?.id) finishJobRef(ref, job);
-  if (stale()) return null;
+  var job = await waitJob(body.jobId, slot, undefined, squadId, action, stale);
+  if (!job || stale()) return null;
+  finishJobRef(ref, job);
   var outcome = jobOutcome(job, at);
   jobNotice(action, outcome);
   return outcome;

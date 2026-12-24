@@ -9,6 +9,7 @@ import { resolveMemberWorkspace } from "../../../src/squad/lifecycle/squad-plan.
 import { resolveSquadMemoryDir } from "../../../src/squad/squad-memory.js";
 import { serializeFacts } from "../../../src/memory/fact-format.js";
 import { factsFilePath } from "../../../src/memory/paths.js";
+import { workflowRevision } from "../../../src/workflow/workflow-run.js";
 
 const roots: string[] = [];
 
@@ -44,6 +45,16 @@ function manifest(privateRoot: string): SquadManifest {
 }
 
 describe("buildPanelSnapshot", () => {
+  it("provides revisions for edits to workflows without approval gates", async () => {
+    const root = await tempDir();
+    const workflow = { id: "plan", steps: [{ id: "draft", title: "Draft", runner: "member-one" }] };
+    const snap = await buildPanelSnapshot({
+      manifest: { ...manifest(root), workflows: [workflow] }, squads: [], squadsDir: root, presets: [],
+    });
+    if (!snap.configured) throw new Error("expected configured");
+    expect(snap.workflowRevisions?.plan).toBe(workflowRevision(workflow));
+  });
+
   it("assembles squad, members with provisioned, domains, graph, archetypes and workboard path", async () => {
     const privateRoot = await tempDir();
     const m = manifest(privateRoot);

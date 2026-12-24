@@ -4,7 +4,7 @@
 
 import { spawn } from "node:child_process";
 
-import { parseJsonOutput } from "../cli/cli-output.js";
+import { parseCliJsonValue, parseJsonOutput } from "../cli/cli-output.js";
 
 export type ClawCommandResult = { code: number; stdout: string; stderr: string };
 export type ClawCommandRunner = (args: string[], input?: string) => Promise<ClawCommandResult>;
@@ -51,7 +51,8 @@ export function commandErrorMessage(result: ClawCommandResult): string {
   // The CLI reports errors as JSON on either stream, sometimes pretty-printed and nested as
   // { error: { message } }; taking a raw "last line" of that would yield "}".
   for (const stream of [result.stdout, result.stderr]) {
-    const obj = parseJsonOutput<{ message?: unknown; error?: unknown; blockers?: unknown }>(stream);
+    type CommandError = { message?: unknown; error?: unknown; blockers?: unknown };
+    const obj = parseCliJsonValue<CommandError>(stream) ?? parseJsonOutput<CommandError>(stream);
     if (!obj) {
       continue;
     }
@@ -77,17 +78,23 @@ export type CliRunnerOptions = {
 };
 
 const DEFAULT_CLI_TIMEOUT_MS = 120_000;
+const MODEL_GATEWAY_TIMEOUT_MS = 120_000;
+const CLI_OVERHEAD_MS = 30_000;
 const DEFAULT_CLI_MAX_BYTES = 16 * 1024 * 1024;
 const SIGKILL_GRACE_MS = 2_000;
 
-/** Agent turns use seconds. Allow the CLI to start up and deliver the final gateway reply. */
+/** Allow the CLI to start up and deliver the final gateway reply. */
 export function cliCommandTimeoutMs(args: readonly string[]): number {
+  // The model command uses a fixed gateway timeout and has no timeout flag.
+  if (args[0] === "infer" && args[1] === "model" && args[2] === "run") {
+    return MODEL_GATEWAY_TIMEOUT_MS + CLI_OVERHEAD_MS;
+  }
   if (args[0] !== "agent") return DEFAULT_CLI_TIMEOUT_MS;
   const flag = args.lastIndexOf("--timeout");
   if (flag === -1) return DEFAULT_CLI_TIMEOUT_MS;
   const seconds = Number(args[flag + 1]);
   return Number.isSafeInteger(seconds) && seconds > 0
-    ? (seconds + 30) * 1000
+    ? seconds * 1000 + CLI_OVERHEAD_MS
     : DEFAULT_CLI_TIMEOUT_MS;
 }
 

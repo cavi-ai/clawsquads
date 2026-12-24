@@ -163,7 +163,11 @@ function agentReply(result: ClawCommandResult, subject: string): { text: string 
     .filter(payload => !payload?.isStatusNotice && !payload?.isReasoning && !payload?.isCommentary)
     .map((payload) => (typeof payload?.text === "string" ? payload.text : ""))
     .filter((text) => text.trim().length > 0);
-  return texts.length ? { text: texts.join("\n") } : { error: `${subject} returned no reply.` };
+  if (texts.length) return { text: texts.join("\n") };
+  if (meta?.yielded) {
+    return { error: `${subject} yielded without a readable follow-up. Check the session before retrying.` };
+  }
+  return { error: `${subject} returned no reply.` };
 }
 
 /** Ask `agentId` a question and validate its reply as JSON against `schema`. Never throws on a bad model reply. */
