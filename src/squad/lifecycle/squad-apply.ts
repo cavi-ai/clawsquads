@@ -35,8 +35,26 @@ async function ensureDirectory(target: string): Promise<SquadApplyOutcome> {
   return { target, state: "created" };
 }
 
+export class InvalidSeedPathError extends Error {}
+
+/** The shared file reader rejects symlinks and hardlinks, so neither can satisfy a seed. */
+export async function seedFileExists(target: string): Promise<boolean> {
+  try {
+    const entry = await fs.lstat(target);
+    if (!entry.isFile() || entry.nlink !== 1) {
+      throw new InvalidSeedPathError(`Expected a regular file without links at ${target}.`);
+    }
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return false;
+    if (code === "ENOTDIR") throw new InvalidSeedPathError(`A parent of ${target} is not a directory.`);
+    throw error;
+  }
+}
+
 export async function seedFile(target: string, contents: string): Promise<SquadApplyOutcome> {
-  if (existsSync(target)) {
+  if (await seedFileExists(target)) {
     return { target, state: "existing" };
   }
   await fs.mkdir(path.dirname(target), { recursive: true });
@@ -52,7 +70,7 @@ export async function seedFile(target: string, contents: string): Promise<SquadA
 
 /** Same idempotency contract as `seedFile`, for a binary asset copied from the host instead of text. */
 export async function seedFileFromSource(target: string, sourcePath: string): Promise<SquadApplyOutcome> {
-  if (existsSync(target)) {
+  if (await seedFileExists(target)) {
     return { target, state: "existing" };
   }
   await fs.mkdir(path.dirname(target), { recursive: true });

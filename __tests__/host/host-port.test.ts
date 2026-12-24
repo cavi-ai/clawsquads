@@ -62,11 +62,21 @@ describe("the Workboard port", () => {
     expect(calls).toEqual([["workboard", "list", "--board", "squad-alpha", "--include-archived", "--json"]]);
   });
 
+  it("does not let an unrelated JSON notice hide a board on stderr", async () => {
+    const { port } = cli(() => ({ code: 0, stdout: '{"notice":"loaded"}', stderr: JSON.stringify({ cards }) }));
+    expect(await port.listCards("squad-alpha")).toEqual({ ok: true, value: cards });
+  });
+
+  it.each(['{"cards":null}', '{"error":"offline"}', '[null]', '[[]]'])("refuses an invalid card list %s", async stdout => {
+    const { port } = cli(() => ({ code: 0, stdout, stderr: "" }));
+    expect(await port.listCards("squad-alpha")).toMatchObject({ ok: false, kind: "unreadable" });
+  });
+
   it("tells a call the host refused from an answer it cannot read", async () => {
     const refused = cli(() => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: { message: "board is locked" } }) }));
     expect(await refused.port.listCards("squad-alpha")).toEqual({ ok: false, kind: "refused", errors: ["board is locked"] });
     const silent = cli(() => ({ code: 0, stdout: "done", stderr: "" }));
-    expect(await silent.port.listCards("squad-alpha")).toEqual({ ok: false, kind: "unreadable", errors: ["workboard list returned no JSON"] });
+    expect(await silent.port.listCards("squad-alpha")).toEqual({ ok: false, kind: "unreadable", errors: ["workboard list returned no readable card list"] });
     expect(await silent.port.showCard("card-1")).toEqual({ ok: false, kind: "unreadable", errors: ["workboard show returned no card"] });
     const down = gateway(() => {
       throw new Error("gateway closed");

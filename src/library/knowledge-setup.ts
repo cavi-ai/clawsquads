@@ -24,9 +24,16 @@ export const PATH_ENABLED = "plugins.entries.knowledge.enabled";
 export const PATH_MEMORY_SLOT = "plugins.slots.memory";
 const STORES_PATH = "plugins.entries.knowledge.config.stores";
 const STORE_KEY_RE = /^[a-z][a-z0-9-]{0,47}$/;
+// Knowledge's shared store schema is narrower than the squad manifest.
+const STORE_AGENT_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+const STORE_AGENT_LIMIT = 100;
+const STORE_LABEL_LIMIT = 80;
 
 export type LibraryChange = { path: string; before: unknown; after: unknown };
-export type LibraryRefusal = { code: "member-in-other-store" | "memory-slot-taken" | "gateway-busy"; message: string };
+export type LibraryRefusal = {
+  code: "member-in-other-store" | "memory-slot-taken" | "gateway-busy" | "config-changed" | "invalid-store-member" | "store-full" | "invalid-guide";
+  message: string;
+};
 
 export type LibraryPlan = {
   squadId: string;
@@ -108,7 +115,21 @@ export function planLibrary(input: {
   if (mode === "team") {
     const before = stores[ownKey];
     const agents = [...new Set([...(before?.agents ?? []), ...members])];
-    const after = { label: before?.label ?? `${manifest.name ?? manifest.id} library`, agents };
+    const invalid = members.filter(member => !STORE_AGENT_RE.test(member));
+    if (invalid.length) {
+      refusals.push({
+        code: "invalid-store-member",
+        message: `Shared Knowledge stores require member IDs starting with a letter. Check ${invalid.join(", ")}.`,
+      });
+    }
+    if (agents.length > STORE_AGENT_LIMIT) {
+      refusals.push({
+        code: "store-full",
+        message: `Store ${ownKey} would have ${agents.length} agents. Knowledge allows at most ${STORE_AGENT_LIMIT}.`,
+      });
+    }
+    const label = `${manifest.name ?? manifest.id} library`;
+    const after = { label: before?.label ?? (label.length <= STORE_LABEL_LIMIT ? label : `${manifest.id} library`), agents };
     const same =
       before !== undefined &&
       before.label === after.label &&

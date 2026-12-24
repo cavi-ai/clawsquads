@@ -25,6 +25,22 @@ export type CatalogSkill = {
  * coordinator's workspace root that `source: "openclaw-workspace"` skills resolve against. */
 export type CatalogSkills = { agent: string; list: CatalogSkill[]; workspaceDir?: string };
 
+function parseConfigOutput<T>(output: string): T | undefined {
+  const trimmed = output.trim();
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    // OpenClaw prints a pretty-printed object or array on its own lines after any notices.
+    const containerStart = trimmed.search(/^(?:\{|\[)[ \t]*\r?$/m);
+    const start = containerStart >= 0 ? containerStart : trimmed.lastIndexOf("\n") + 1;
+    try {
+      return JSON.parse(trimmed.slice(start)) as T;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 /** `config get <path> --json` prints the raw value on success (a string, number, object, or `null`
  * for a valid path with no value) and `{ ok: false, error: { message } }` on failure. A path that is
  * declared but never set is not an error — its message says so — so it resolves to `undefined`
@@ -33,19 +49,15 @@ export async function configGet<T>(run: ClawCommandRunner, path: string): Promis
   const result = await run(["config", "get", path, "--json"]);
   const stream = result.stdout.trim() ? result.stdout : result.stderr;
   if (result.code !== 0) {
-    const parsed = parseJsonOutput<{ ok?: boolean; error?: { message?: unknown } }>(stream);
+    const parsed = parseConfigOutput<{ ok?: boolean; error?: { message?: unknown } }>(stream);
     if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset/i.test(parsed.error.message)) {
       return undefined;
     }
     throw new Error(commandErrorMessage(result));
   }
-  const trimmed = stream.trim();
-  if (!trimmed) return undefined;
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    throw new Error(`config get ${path} returned no JSON`);
-  }
+  const value = parseConfigOutput<T>(stream);
+  if (value === undefined) throw new Error(`config get ${path} returned no JSON`);
+  return value;
 }
 
 type RawSkill = {

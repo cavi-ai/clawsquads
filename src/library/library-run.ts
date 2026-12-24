@@ -3,12 +3,14 @@
 
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
-import { commandErrorMessage, type ClawCommandRunner } from "../runners/claws-add-runner.js";
-import { parseJsonOutput } from "../cli/cli-output.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { configGet } from "../host/catalog/host-catalog.js";
 import { cliWorkboardPort } from "../host/host-port.js";
+import { hasSharedBind } from "../host/host-sandbox.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
-import { seedFile } from "../squad/lifecycle/squad-apply.js";
+import { InvalidSeedPathError, seedFile, seedFileExists } from "../squad/lifecycle/squad-apply.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import { buildSquadCardSpec } from "../workboard/card-spec.js";
@@ -25,42 +27,25 @@ import {
   type LibraryPlan,
   type LibraryRefusal,
 } from "./knowledge-setup.js";
-import { failureText } from "../values.js";
+import { failureText, trimmedString } from "../values.js";
 
 export const LIBRARY_CARD_TITLE = "Read the squad library guide";
 export const LIBRARY_FILE = "LIBRARY.md";
 
 type MutateConfig = (params: { mutate: (draft: Record<string, unknown>) => void }) => Promise<unknown>;
 
-function parseValue(output: string): unknown {
-  try {
-    return JSON.parse(output.trim());
-  } catch {
-    // Log lines around the JSON: read it from the first brace.
-    return parseJsonOutput(output);
-  }
-}
-
-async function readKey(run: ClawCommandRunner, key: string): Promise<unknown> {
-  const result = await run(["config", "get", key, "--json"]);
-  if (result.code !== 0) {
-    const stream = result.stdout.trim() ? result.stdout : result.stderr;
-    const parsed = parseJsonOutput<{ ok?: boolean; error?: { message?: unknown } }>(stream);
-    if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset/i.test(parsed.error.message)) {
-      return undefined;
-    }
-    throw new Error(commandErrorMessage(result));
-  }
-  return parseValue(result.stdout.trim() ? result.stdout : result.stderr);
-}
-
 /** The three host keys the library touches, read through `config get`. */
 export async function readHostLibraryConfig(run: ClawCommandRunner): Promise<HostLibraryConfig> {
   const [slot, enabled, stores] = await Promise.all([
-    readKey(run, "plugins.slots.memory"),
-    readKey(run, "plugins.entries.knowledge.enabled"),
-    readKey(run, "plugins.entries.knowledge.config.stores"),
+    configGet(run, "plugins.slots.memory"),
+    configGet(run, "plugins.entries.knowledge.enabled"),
+    configGet(run, "plugins.entries.knowledge.config.stores"),
   ]);
+  if (slot != null && typeof slot !== "string") throw new Error("Invalid plugins.slots.memory value");
+  if (enabled != null && typeof enabled !== "boolean") throw new Error("Invalid plugins.entries.knowledge.enabled value");
+  if (stores != null && (typeof stores !== "object" || Array.isArray(stores))) {
+    throw new Error("Invalid plugins.entries.knowledge.config.stores value");
+  }
   return {
     plugins: {
       ...(typeof slot === "string" ? { slots: { memory: slot } } : {}),
@@ -146,21 +131,21 @@ export function libraryGuideText(manifest: SquadManifest, mode: LibraryMode): st
     "## Who the librarian is",
     "The librarian is the member that runs the library: Sage, from the librarian template, when the squad has one. Files and clips go to the librarian on a card; do not publish them yourself.",
     "",
-    `This guide lives at ${manifest.sharedMount}/${LIBRARY_FILE}. Edit it to fit how the squad works; setup never overwrites an edited copy.`,
+    `The squad keeps ${LIBRARY_FILE} in its shared folder. Setup preserves your edits.`,
     "",
   ].join("\n");
 }
 
-type CardRow = { id?: unknown; title?: unknown; agentId?: unknown; agent?: unknown; status?: unknown; archived?: unknown; archivedAt?: unknown };
+type CardRow = { id?: unknown; title?: unknown; agentId?: unknown; agent?: unknown; status?: unknown; archived?: unknown; archivedAt?: unknown; metadata?: { archivedAt?: unknown } };
 
 async function listBoardCards(run: ClawCommandRunner, boardId: string): Promise<CardRow[]> {
-  const listed = await cliWorkboardPort(run).listCards(boardId, { includeArchived: true });
+  const listed = await cliWorkboardPort(run).listCards(boardId);
   if (!listed.ok) throw new Error(failureText(listed));
   return listed.value;
 }
 
 function isOpenCard(row: CardRow): boolean {
-  return row.status !== "done" && !row.archived && !row.archivedAt;
+  return row.status !== "done" && !row.archived && !row.archivedAt && row.metadata?.archivedAt === undefined;
 }
 
 export type LibraryCards = {
@@ -185,7 +170,9 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
       (row) => row.title === LIBRARY_CARD_TITLE && (row.agentId ?? row.agent) === member && isOpenCard(row),
     );
     if (open) {
-      out.reused.push({ member, cardId: String(open.id ?? "") });
+      const cardId = trimmedString(open.id);
+      if (cardId) out.reused.push({ member, cardId });
+      else out.failed.push({ member, error: "Workboard returned a guide card without an ID." });
       continue;
     }
     const issue = await acpDispatchIssue(manifest, [member], hostConfig, "config");
@@ -193,11 +180,14 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
       out.failed.push({ member, error: issue });
       continue;
     }
+    const mounted = manifest.sandbox.enabled && hasSharedBind(hostConfig, member, manifest);
     const built = buildSquadCardSpec({
       manifest,
       member,
       task: LIBRARY_CARD_TITLE,
-      notes: `Read ${manifest.sharedMount}/${LIBRARY_FILE}: how this squad searches, remembers and promotes facts in its library.`,
+      notes: mounted
+        ? `Read ${path.posix.join(manifest.sharedMount, LIBRARY_FILE)}: how this squad searches, remembers and promotes facts in its library.`
+        : `Read ${LIBRARY_FILE} in the shared folder named in your Squad context. If no folder is listed, request the guide on this card.`,
     });
     if (!built.ok) {
       out.failed.push({ member, error: failureText(built) });
@@ -241,14 +231,32 @@ export async function runLibrarySetup(input: {
   const base = { squadId: plan.squadId, mode, ...(plan.storeKey ? { storeKey: plan.storeKey } : {}) };
   if (plan.refusals.length) return { ...base, applied: [], refusals: plan.refusals };
 
-  const guard = input.liveSwapRefusal ?? (planSwapsPlugin(plan) ? () => liveSwapRefusal(run) : undefined);
-  const refusal = await guard?.();
-  if (refusal) return { ...base, applied: [], refusals: [{ code: "gateway-busy", message: refusal }] };
+  const target = path.join(path.resolve(manifest.sharedDir), LIBRARY_FILE);
+  // Catch a blocked guide before changing the host. The seed checks again after the mutation.
+  try {
+    await seedFileExists(target);
+  } catch (error) {
+    if (!(error instanceof InvalidSeedPathError)) throw error;
+    return { ...base, applied: [], refusals: [{ code: "invalid-guide", message: error.message }] };
+  }
   if (plan.changes.length) {
-    await input.mutateConfig({ mutate: (draft) => applyLibraryChanges(draft, plan.changes) });
+    const guard = input.liveSwapRefusal ?? (planSwapsPlugin(plan) ? () => liveSwapRefusal(run) : undefined);
+    const refusal = await guard?.();
+    if (refusal) return { ...base, applied: [], refusals: [{ code: "gateway-busy", message: refusal }] };
+    // Another writer can change the provider or store membership while the gateway is checked.
+    const changed = new Error("Library settings changed during setup. Review the current settings and try again.");
+    try {
+      await input.mutateConfig({ mutate: (draft) => {
+        const current = planLibrary({ manifest, mode, switchMemory: input.switchMemory, hostConfig: draft });
+        if (!isDeepStrictEqual(current, plan)) throw changed;
+        applyLibraryChanges(draft, plan.changes);
+      } });
+    } catch (error) {
+      if (error !== changed) throw error;
+      return { ...base, applied: [], refusals: [{ code: "config-changed", message: changed.message }] };
+    }
   }
 
-  const target = path.join(path.resolve(manifest.sharedDir), LIBRARY_FILE);
   const seeded = await seedFile(target, libraryGuideText(manifest, mode));
   return {
     ...base,

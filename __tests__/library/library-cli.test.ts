@@ -36,6 +36,7 @@ async function setup(config: Record<string, unknown> = {}) {
         : { code: 0, stdout: JSON.stringify(cursor), stderr: "" };
     }
     if (args[0] === "gateway") return { code: 0, stdout: JSON.stringify({ shutdownBudget: { activeWork: {} } }), stderr: "" };
+    if (args[0] === "workboard" && args[1] === "list") return { code: 1, stdout: "", stderr: "board offline" };
     return { code: 1, stdout: "", stderr: "unexpected" };
   };
   const written: Record<string, unknown> = {};
@@ -74,6 +75,12 @@ describe("clawsquads library", () => {
     await expect(cli.run("clawsquads library setup", { squad: "garden", mode: "own", json: true })).rejects.toThrow(/memory-core/);
     expect(out[0]).toMatchObject({ refusals: [{ code: "memory-slot-taken" }] });
     expect(written).toEqual({});
+  });
+
+  it("reports partial setup and fails the command when the guide cards could not be assigned", async () => {
+    const { cli, out } = await setup();
+    await expect(cli.run("clawsquads library setup", { squad: "garden", mode: "team", json: true })).rejects.toThrow(/board offline/);
+    expect(out[0]).toMatchObject({ file: { state: "written" }, cards: { failed: [{ member: "lead" }, { member: "builder" }] } });
   });
 
   it("status reports a missing member", async () => {

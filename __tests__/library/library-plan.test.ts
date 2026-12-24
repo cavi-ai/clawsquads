@@ -41,6 +41,31 @@ describe("libraryStoreKey", () => {
 });
 
 describe("planLibrary team mode", () => {
+  it("uses the squad id when the generated label would exceed the Knowledge limit", () => {
+    const manifest = { ...manifestFor("garden"), name: "a".repeat(120) };
+    const plan = planLibrary({ manifest, hostConfig: {}, mode: "team" });
+    expect(plan.changes.at(-1)?.after).toMatchObject({ label: "garden library" });
+    expect(plan.refusals).toEqual([]);
+  });
+
+  it("flags digit-leading member ids only for a shared Knowledge store", () => {
+    const input = { manifest: manifestFor("garden", ["2nd-reader"]), hostConfig: {} };
+    const team = planLibrary({ ...input, mode: "team" });
+    expect(team.refusals).toEqual([expect.objectContaining({ message: expect.stringContaining("2nd-reader") })]);
+    expect(planLibrary({ ...input, mode: "own" }).refusals).toEqual([]);
+  });
+
+  it("counts existing members once and refuses to exceed the 100-agent store limit", () => {
+    const agents = Array.from({ length: 99 }, (_, i) => "member-" + i);
+    const stores = { "squad-garden": { agents } };
+    const hostConfig = { plugins: { entries: { knowledge: { config: { stores } } } } };
+    const plan = planLibrary({ manifest: manifestFor("garden"), hostConfig, mode: "team" });
+    expect(plan.refusals[0]?.message).toContain("100");
+    const fits = planLibrary({ manifest: manifestFor("garden", ["member-0"]), hostConfig, mode: "team" });
+    expect(fits.refusals).toEqual([]);
+    expect(agents).toHaveLength(99);
+  });
+
   it("enables Knowledge, selects the memory slot and creates one store with every member", () => {
     const plan = planLibrary({ manifest: manifestFor("garden"), hostConfig: {}, mode: "team" });
     expect(plan.refusals).toEqual([]);
