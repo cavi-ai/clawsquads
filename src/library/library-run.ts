@@ -8,8 +8,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { configGet } from "../host/catalog/host-catalog.js";
 import { cliWorkboardPort } from "../host/host-port.js";
+import { hasSharedBind } from "../host/host-sandbox.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
-import { seedFile } from "../squad/lifecycle/squad-apply.js";
+import { InvalidSeedPathError, seedFile, seedFileExists } from "../squad/lifecycle/squad-apply.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import { buildSquadCardSpec } from "../workboard/card-spec.js";
@@ -130,21 +131,21 @@ export function libraryGuideText(manifest: SquadManifest, mode: LibraryMode): st
     "## Who the librarian is",
     "The librarian is the member that runs the library: Sage, from the librarian template, when the squad has one. Files and clips go to the librarian on a card; do not publish them yourself.",
     "",
-    `This guide lives at ${manifest.sharedMount}/${LIBRARY_FILE}. Edit it to fit how the squad works; setup never overwrites an edited copy.`,
+    `The squad keeps ${LIBRARY_FILE} in its shared folder. Setup preserves your edits.`,
     "",
   ].join("\n");
 }
 
-type CardRow = { id?: unknown; title?: unknown; agentId?: unknown; agent?: unknown; status?: unknown; archived?: unknown; archivedAt?: unknown };
+type CardRow = { id?: unknown; title?: unknown; agentId?: unknown; agent?: unknown; status?: unknown; archived?: unknown; archivedAt?: unknown; metadata?: { archivedAt?: unknown } };
 
 async function listBoardCards(run: ClawCommandRunner, boardId: string): Promise<CardRow[]> {
-  const listed = await cliWorkboardPort(run).listCards(boardId, { includeArchived: true });
+  const listed = await cliWorkboardPort(run).listCards(boardId);
   if (!listed.ok) throw new Error(failureText(listed));
   return listed.value;
 }
 
 function isOpenCard(row: CardRow): boolean {
-  return row.status !== "done" && !row.archived && !row.archivedAt;
+  return row.status !== "done" && !row.archived && !row.archivedAt && row.metadata?.archivedAt === undefined;
 }
 
 export type LibraryCards = {
@@ -177,11 +178,14 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
       out.failed.push({ member, error: issue });
       continue;
     }
+    const mounted = manifest.sandbox.enabled && hasSharedBind(hostConfig, member, manifest);
     const built = buildSquadCardSpec({
       manifest,
       member,
       task: LIBRARY_CARD_TITLE,
-      notes: `Read ${manifest.sharedMount}/${LIBRARY_FILE}: how this squad searches, remembers and promotes facts in its library.`,
+      notes: mounted
+        ? `Read ${path.posix.join(manifest.sharedMount, LIBRARY_FILE)}: how this squad searches, remembers and promotes facts in its library.`
+        : `Read ${LIBRARY_FILE} in the shared folder named in your Squad context. If no folder is listed, request the guide on this card.`,
     });
     if (!built.ok) {
       out.failed.push({ member, error: failureText(built) });
@@ -225,6 +229,14 @@ export async function runLibrarySetup(input: {
   const base = { squadId: plan.squadId, mode, ...(plan.storeKey ? { storeKey: plan.storeKey } : {}) };
   if (plan.refusals.length) return { ...base, applied: [], refusals: plan.refusals };
 
+  const target = path.join(path.resolve(manifest.sharedDir), LIBRARY_FILE);
+  // Catch a blocked guide before changing the host. The seed checks again after the mutation.
+  try {
+    await seedFileExists(target);
+  } catch (error) {
+    if (!(error instanceof InvalidSeedPathError)) throw error;
+    return { ...base, applied: [], refusals: [{ code: "invalid-guide", message: error.message }] };
+  }
   if (plan.changes.length) {
     const guard = input.liveSwapRefusal ?? (planSwapsPlugin(plan) ? () => liveSwapRefusal(run) : undefined);
     const refusal = await guard?.();
@@ -243,7 +255,6 @@ export async function runLibrarySetup(input: {
     }
   }
 
-  const target = path.join(path.resolve(manifest.sharedDir), LIBRARY_FILE);
   const seeded = await seedFile(target, libraryGuideText(manifest, mode));
   return {
     ...base,

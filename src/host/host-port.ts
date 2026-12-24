@@ -8,7 +8,7 @@ import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } f
 import type { GatewayRpcCaller, GatewayRpcScopes } from "../runners/gateway-rpc.js";
 import type { BoardUpsertSpec } from "../workboard/board-spec.js";
 import type { SquadCardSpec } from "../workboard/card-spec.js";
-import { fail, type Failure } from "../values.js";
+import { asRecord, fail, trimmedString, type Failure } from "../values.js";
 
 /** `refused`: the host turned the call down. `unreadable`: it answered with nothing this port can read. */
 export type HostReply<T> = { ok: true; value: T } | (Failure & { kind: "refused" | "unreadable" });
@@ -53,8 +53,10 @@ const unreadable = (error: string) => ({ ...fail(error), kind: "unreadable" as c
 // The plugin logger writes to stderr and the CLI to stdout, so an answer can be on either stream.
 function cardsOf(stream: string): WorkboardCardRecord[] | undefined {
   const reply = parseJsonOutput<{ cards?: unknown }>(stream);
-  if (reply && Array.isArray(reply.cards)) return reply.cards as WorkboardCardRecord[];
-  return parseJsonArrayOutput<WorkboardCardRecord>(stream) ?? (reply ? [] : undefined);
+  const cards = reply ? reply.cards : parseJsonArrayOutput(stream);
+  // Only an explicit empty list means the board is empty. Treating a notice as one duplicates cards.
+  if (!Array.isArray(cards) || !cards.every(card => trimmedString(asRecord(card)?.id))) return undefined;
+  return cards;
 }
 
 function cardOf(stream: string): WorkboardCardRecord | undefined {
@@ -118,7 +120,7 @@ export function cliWorkboardPort(run: ClawCommandRunner): WorkboardPort {
       const result = await run(["workboard", "list", "--board", boardId, ...(options?.includeArchived ? ["--include-archived"] : []), "--json"]);
       if (result.code !== 0) return refused(result);
       const cards = cardsOf(result.stdout) ?? cardsOf(result.stderr);
-      return cards ? { ok: true, value: cards } : unreadable("workboard list returned no JSON");
+      return cards ? { ok: true, value: cards } : unreadable("workboard list returned no readable card list");
     },
     async showCard(cardId) {
       const result = await run(["workboard", "show", cardId, "--json"]);

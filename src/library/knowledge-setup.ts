@@ -31,7 +31,7 @@ const STORE_LABEL_LIMIT = 80;
 
 export type LibraryChange = { path: string; before: unknown; after: unknown };
 export type LibraryRefusal = {
-  code: "member-in-other-store" | "memory-slot-taken" | "gateway-busy" | "config-changed" | "invalid-store-member" | "store-full";
+  code: "member-in-other-store" | "memory-slot-taken" | "gateway-busy" | "config-changed" | "invalid-store-member" | "store-full" | "invalid-guide";
   message: string;
 };
 

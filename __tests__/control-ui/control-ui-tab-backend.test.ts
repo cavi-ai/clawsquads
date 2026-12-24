@@ -213,11 +213,27 @@ describe("library-setup action", () => {
     expect(host.cards.map(c => c.agentId)).toEqual(["lead", "builder"]);
   });
 
-  it("can retry a failed guide write after Knowledge has been enabled", async () => {
+  it("refuses a blocked shared directory before enabling Knowledge", async () => {
     const host = hostFixture({}, { rootRequests: 1 });
     const { openTab, submit } = setupRoute(host);
     const shared = path.join(dir, "shared");
     await fs.writeFile(shared, "blocks the shared directory");
+    const failed = await submit(await openTab());
+    expect(failed).toMatchObject({ status: 422, ok: false, errors: [expect.stringContaining("LIBRARY.md")] });
+    expect(host.config).toEqual({});
+    expect(host.cards).toHaveLength(0);
+    expect(await fs.readFile(shared, "utf8")).toBe("blocks the shared directory");
+  });
+
+  it("can retry a failed guide write after Knowledge has been enabled", async () => {
+    const host = hostFixture({}, { rootRequests: 1 });
+    const shared = path.join(dir, "shared");
+    const { openTab, submit } = setupRoute(host, {
+      mutateConfig: async params => {
+        await host.mutateConfig(params);
+        await fs.writeFile(shared, "blocks the shared directory");
+      },
+    });
     const failed = await submit(await openTab());
     expect(failed).toMatchObject({ status: 500, ok: false, errors: [expect.any(String)], nonce: expect.any(String) });
     expect(host.config).toMatchObject({ plugins: { slots: { memory: "knowledge" } } });
