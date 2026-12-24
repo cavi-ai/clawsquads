@@ -107,6 +107,31 @@ Each step the operator starts becomes a Workboard card assigned to its named run
 Do not invent CLI flags for `clawsquads status` beyond `--manifest`, `--squad`, `--json`
 (`src/cli.ts` in this plugin) — this skill only reads state with it, and never writes.
 
+### Acceptance and validation contract
+
+Use this contract for publishing, destructive actions, and changes to rosters, model routing, or
+permissions. Put the checks in step `notes` and use `approval.prompt` to tell the operator what to
+review. These checks are run procedures, not automatic guarantees.
+
+- **Independent validation:** Use a validator that did not produce the candidate and works in a
+  separate session. It can be another standing member or a scoped ephemeral under the same
+  standing owner. Keep the standing member as `runner`; set `ephemeral: <profile-id>` (bare ID,
+  not `eph:<id>`) and omit `ephemeralMode` to delegate the check.
+- **Handoffs and evidence:** Name the candidate and validation report in their respective
+  `outputs`. List each artifact the validator or gate reads in that step's `inputs` and add its
+  producer step directly to `needs`. Use `squad_handoff` to read the inputs. The report records
+  the candidate identity and each result (pass, fail, or not run), including a known-bad case
+  the validator must reject. Missing or failed required checks block acceptance.
+- **Approval and readback:** In the static prompt, name the artifacts and say approval covers only
+  the reviewed candidate. Before approving, the operator verifies and records the binding to the
+  actual workflow revision, run, producer card, and exact artifact version against the report.
+  Before acting, the gate runner reads back both inputs and confirms they match that binding;
+  stop on a mismatch. After acting, read back the resulting state and compare it with the
+  approved outcome before marking the step complete. If the candidate or validation evidence
+  changes, check it again (including the negative test) and obtain fresh approval before acting.
+
+For team setup, see [step 4 of Build a team](../build-a-team/SKILL.md#4-pick-the-sandbox-backend-and-propose-an-initial-workflow).
+
 ## 6. Hand off the run
 
 Once the workflow appears in Workflows, give the operator these commands. The CLI validates the
