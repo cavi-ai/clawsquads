@@ -35,7 +35,7 @@ const proposal = {
   ],
 };
 
-function setup(stdin = JSON.stringify(proposal)) {
+function setup(stdin = JSON.stringify(proposal), hostConfig?: Record<string, unknown>) {
   const out: unknown[] = [];
   const dir = mkdtempSync(path.join(os.tmpdir(), "cli-wf-"));
   const store = createWorkflowProposalStore(dir);
@@ -45,7 +45,7 @@ function setup(stdin = JSON.stringify(proposal)) {
     workflowProposals: store,
     readStdin: async () => stdin,
     runClawCommand: async () => ({ code: 1, stdout: "", stderr: "no host" }),
-  });
+  }, {}, hostConfig);
   return { cli, out, store, dir };
 }
 
@@ -54,6 +54,15 @@ afterEach(() => {
 });
 
 describe("workflow propose", () => {
+  it("checks handoffs against the host's default sandbox before storing a workflow", async () => {
+    const draft = { ...proposal, steps: [{ ...proposal.steps[0], inputs: ["missing.md"] }] };
+    const host = { agents: { defaults: { sandbox: { backend: "openshell" } } } };
+    const { cli, out, store } = setup(JSON.stringify(draft), host);
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true });
+    expect(out[0]).toMatchObject({ ok: false, errors: [expect.stringContaining("one direct producer")] });
+    expect(await store.list("ds-squad")).toEqual([]);
+  });
+
   it("stores the stdin proposal as pending, prints {ok,squad,workflowId,pending:true}, exits 0, writes no manifest", async () => {
     const { cli, out, store } = setup();
     await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true, by: "ds-lead" });

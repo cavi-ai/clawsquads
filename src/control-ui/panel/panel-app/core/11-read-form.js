@@ -191,7 +191,15 @@ async function post(path, body, at) {
     parsed = { ok: false, errors: ["HTTP " + r.status] };
   }
   if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
-  if (parsed.nonce) SNAPSHOT.nonce = parsed.nonce;
+  if (typeof parsed?.nonce === "string" && parsed.nonce) SNAPSHOT.nonce = parsed.nonce;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.ok !== "boolean" ||
+      (parsed.ok && (r.status < 200 || r.status >= 300 ||
+        (r.status === 202 && (typeof parsed.jobId !== "string" || !parsed.jobId.trim())))) ||
+      (parsed.snapshot != null && (typeof parsed.snapshot !== "object" || Array.isArray(parsed.snapshot))) ||
+      (parsed.errors != null && (!Array.isArray(parsed.errors) || !parsed.errors.every(function (line) { return typeof line === "string"; }))) ||
+      (parsed.findings != null && (!Array.isArray(parsed.findings) || !parsed.findings.every(function (item) { return item && typeof item === "object"; })))) {
+    parsed = { ok: false, errors: ["Invalid gateway response (HTTP " + r.status + ")."] };
+  }
   if (!parsed.ok) {
     var refreshed = parsed.code === "conflict" && !!parsed.snapshot;
     if (refreshed) {
@@ -311,7 +319,7 @@ function jobPollDelay(n) {
 }
 /** Polls ?job=<id> until it leaves "running"; step/of land in the progress slot. Resolves with the
  * job or a resumable polling failure when the gateway stops answering. */
-async function waitJob(id, slot, onJob, squadId) {
+async function waitJob(id, slot, onJob, squadId, action) {
   var n = 0;
   var bad = 0;
   for (;;) {
@@ -324,6 +332,11 @@ async function waitJob(id, slot, onJob, squadId) {
       if (r.status !== 200) throw new Error("HTTP " + r.status);
       var reply = await r.json();
       if (!reply || !["running", "done", "failed"].includes(reply.state)) throw new Error("Invalid job state");
+      var resultSquad = reply.result?.snapshot?.squad?.id;
+      if ((reply.id && reply.id !== id) || (action && reply.action && reply.action !== action) ||
+          (squadId && resultSquad && resultSquad !== squadId)) {
+        return { state: "failed", errors: ["The gateway returned a different job or squad."] };
+      }
       job = reply;
       bad = 0;
     } catch (e) {
@@ -398,7 +411,7 @@ async function postJob(action, args, slot, at) {
   if (!body || !body.ok || !body.jobId) return body;
   var ref = body.jobId + "." + action;
   setJobRef(ref);
-  var job = await waitJob(body.jobId, slot, undefined, squadId);
+  var job = await waitJob(body.jobId, slot, undefined, squadId, action);
   if (squadId === SNAPSHOT.squad?.id) finishJobRef(ref, job);
   if (stale()) return null;
   var outcome = jobOutcome(job, at);

@@ -43,6 +43,42 @@ const errorsOf = (raw: unknown) => {
 };
 
 describe("validateWorkflowProposal", () => {
+  it("requires one direct producer and transferable paths for OpenShell handoffs", () => {
+    const manifest = squad();
+    const draft = (inputs: string[], needs: string[], output = "report.md") => workflow({ steps: [
+      step("find", "scout", { outputs: [output] }),
+      step("apply", "mira", { inputs, needs }),
+    ] });
+    manifest.sandbox.backend = "docker";
+    expect(validateWorkflowProposal(manifest, draft(["report.md"], [])).ok).toBe(true);
+    manifest.sandbox.backend = "openshell";
+    expect(validateWorkflowProposal(manifest, draft(["report.md"], []))).toMatchObject({
+      ok: false, errors: [expect.stringMatching(/apply.*one direct producer.*report.md/)],
+    });
+    expect(validateWorkflowProposal(manifest, draft(["../report.md"], ["find"], "/tmp/report.md"))).toMatchObject({
+      ok: false, errors: [expect.stringMatching(/find.*outputs.*report.md/), expect.stringMatching(/apply.*inputs.*report.md/)],
+    });
+    expect(validateWorkflowProposal(manifest, draft(["report.md"], ["find"], manifest.sharedMount + "/report.md")).ok).toBe(true);
+    expect(validateWorkflowProposal(manifest, draft(["reports"], ["find"], "reports/")).ok).toBe(true);
+  });
+
+  it("rejects OpenShell handoffs when tool deny patterns cover required transfers", () => {
+    const manifest = squad();
+    manifest.sandbox.backend = "openshell";
+    manifest.specialists[0]!.tools = { deny: ["WORKBOARD_*"] };
+    manifest.coordinator.tools = { deny: ["SQUAD_HANDOFF"] };
+    const draft = workflow({ steps: [
+      step("find", "scout", { outputs: ["report.md"] }),
+      step("apply", "mira", { inputs: ["report.md"], needs: ["find"] }),
+    ] });
+    expect(validateWorkflowProposal(manifest, draft)).toEqual({
+      ok: false, errors: [
+        'step "find": scout denies workboard_attachment_add for required outputs.',
+        'step "apply": mira denies squad_handoff for report.md.',
+      ],
+    });
+  });
+
   it("only accepts an owned profile on its owner's step before saving a proposal", () => {
     const manifest = squad();
     manifest.ephemerals[0]!.owner = "scout";

@@ -7,6 +7,16 @@ const status = (activeWork: unknown): string => JSON.stringify({ shutdownBudget:
 const ok = (stdout: string): ClawCommandResult => ({ code: 0, stdout, stderr: "" });
 
 describe("parseActiveWork", () => {
+  it.each([null, false, "", [], -1, 0.5].map(count => ({ count })))("does not assume the gateway is idle for invalid counts ($count)", ({ count }) => {
+    expect(parseActiveWork(status({ rootRequests: count }), 1).state).toBe("unreadable");
+  });
+
+  it("reads the actual activity after a startup message with braces", () => {
+    expect(parseActiveWork("[plugins] loaded {board}\n" + status({ rootRequests: 2 }), 1)).toEqual({
+      state: "busy", busy: { rootRequests: 1 },
+    });
+  });
+
   it("is idle when every count is zero", () => {
     expect(parseActiveWork(status({ rootRequests: 0, pluginCalls: 0 }))).toEqual({ state: "idle" });
   });

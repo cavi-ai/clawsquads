@@ -7,7 +7,7 @@ import { type SetMemberIdentityResult } from "../../src/runners/identity-set.js"
 import type { ClawCommandResult, ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { type LiveData } from "../../src/control-ui/data/live-data.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
-import { manifest, one, type RouteParams, doctorHostStub, harness, fakeRes, fakeReq, req } from "../helpers/panel-route-harness.js";
+import { manifest, one, two, type RouteParams, doctorHostStub, harness, fakeRes, fakeReq, req } from "../helpers/panel-route-harness.js";
 
 describe("registerControlUiPanel: panel/action route", () => {
   const ok = (stdout: string): ClawCommandResult => ({ code: 0, stdout, stderr: "" });
@@ -158,7 +158,7 @@ describe("registerControlUiPanel: panel/action route", () => {
 
   it("a refused workflow-propose job fails with the dedicated session it ran in", async () => {
     const run = vi.fn(async () => ok(JSON.stringify({ status: "ok", result: { payloads: [{ text: "not json at all" }] } })));
-    const { get, post } = actionHarness({ run });
+    const { get, post } = actionHarness({ run }, two());
     const nonce = await mintedNonce(get);
     const res = fakeRes();
     await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "workflow-propose", args: { goal: "ship it" }, async: true })), res.io);
@@ -170,6 +170,15 @@ describe("registerControlUiPanel: panel/action route", () => {
     const job = await pollJob(get, started.jobId, "failed");
     expect(job.result).toMatchObject({ ok: false, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
     expect(job.errors[0]).toBeTruthy();
+    for (const squad of ["squad-beta", "broken", "unknown"]) {
+      const other = fakeRes();
+      await get.handler(fakeReq(`${PANEL_PATH}?job=${started.jobId}&squad=${squad}`), other.io);
+      expect(other.res.statusCode).toBe(404);
+      expect(other.res.body).not.toContain("ship it");
+    }
+    const resumed = fakeRes();
+    await get.handler(fakeReq(`${PANEL_PATH}?job=${started.jobId}&squad=squad-alpha`), resumed.io);
+    expect(JSON.parse(resumed.res.body)).toMatchObject({ args: { goal: "ship it" } });
   });
 
   it.each(["workshop-teach", "squad-proposal-approve"])("renews the nonce after %s reaches job capacity and accepts a retry", async action => {
@@ -205,7 +214,7 @@ describe("registerControlUiPanel: panel/action route", () => {
       if (args[0] === "agent" || args[0] === "gateway") await gate;
       return ok(reply);
     });
-    const { get, post } = actionHarness({ run });
+    const { get, post, registry } = actionHarness({ run });
     const nonce = await mintedNonce(get);
     const first = fakeRes();
     await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "workflow-propose", args: { goal: "ship it" }, async: true })), first.io);
@@ -217,9 +226,11 @@ describe("registerControlUiPanel: panel/action route", () => {
     const second = fakeRes();
     await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce: started.nonce, squad: "squad-alpha", action: "workflow-propose", args: { goal: "ship it" }, async: true })), second.io);
     expect(JSON.parse(second.res.body)).toMatchObject({ ok: true, jobId: started.jobId, existing: true });
+    // A different tab can save the squad while the coordinator is still working.
+    registry.get("squad-alpha")!.manifest = { ...manifest(), name: "Updated squad" };
     release(undefined);
     const job = await pollJob(get, started.jobId, "done");
-    expect(job.result).toMatchObject({ ok: true, snapshot: { configured: true } });
+    expect(job.result).toMatchObject({ ok: true, snapshot: { configured: true, manifest: { name: "Updated squad" } } });
     expect(typeof job.result.nonce).toBe("string");
   });
 

@@ -250,10 +250,8 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
   ) {
     expireWorkshop(current.id);
   }
-  // Re-read the manifest after actions that write it so the tab sees the changes.
-  const manifestChanged = parsed.action === "set-identity" || isManifestHistoryAction(parsed.action) || parsed.action === "voice-set" || parsed.action === "voice-clear" || parsed.action === "workshop-item-apply" || parsed.action === "model-suggest-apply" || guardEdit;
-  const manifestForSnapshot = manifestChanged ? (getManifest() ?? current) : current;
-  const snapshot = await snapshotFor({ manifest: manifestForSnapshot, manifestPath });
+  // Even read-only actions can outlast a save from another tab.
+  const snapshot = await snapshotFor({ manifest: getManifest() ?? current, manifestPath });
   const nonce = nonces.mint(scope());
   if (snapshot.configured) {
     snapshot.nonce = nonce;
@@ -283,7 +281,7 @@ async function answerSquadAction(ctx: PanelRouteContext, parsed: PanelActionBody
           ctx.warn(`clawsquads: The action did not finish: ${formatErrorMessage(error)}`);
           return { ok: false, errors: [handlerError("The action did not finish", error)], result: { nonce: nonces.mint(scope()) } };
         }
-      });
+      }, entry.id);
       json(res, 202, cors, { ok: true, jobId: started.job.id, existing: started.existing, startedAt: started.job.startedAt, nonce: nonces.mint(scope()) });
       return true;
     }

@@ -20,7 +20,7 @@ async function resumeJob() {
   else if (action === "scan-ephemerals") state.discoverBusy = true;
   PROG[slot] = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
   render();
-  var job = await waitJob(id, slot, undefined, squad);
+  var job = await waitJob(id, slot, undefined, squad, action);
   if (workshop) {
     delete PROG[slot];
     state.workshopRecovery = null;
@@ -46,6 +46,23 @@ async function resumeJob() {
     jobNotice(action, { ok: !!found, errors: job.errors || [] });
     render();
     return;
+  }
+  // A failed design job still carries the operator's edits. Reopen them before
+  // jobOutcome displays the error, since navigating clears the previous errors.
+  if (action === "workflow-propose" && job.state === "failed" && typeof args.goal === "string") {
+    resetWorkflowDraft();
+    state.workflowAskDraft = args;
+    go(state.view + "/add=workflow");
+  } else if (action === "workflow-refine" && job.state === "failed" && Array.isArray(args.workflow?.steps)) {
+    resetWorkflowDraft();
+    state.workflowProposal = args.workflow;
+    state.workflowEditing = args.editing === true;
+    state.workflowPendingId = args.pendingId || null;
+    state.workflowPendingRevision = args.proposalId || null;
+    state.workflowFocusStep = args.stepId || "";
+    state.workflowRefineDrafts = Object.create(null);
+    state.workflowRefineDrafts[args.stepId || "__all__"] = args.instruction || "";
+    go(state.view + "/add=workflow");
   }
   var outcome = jobOutcome(job, workshop ? "workshop" : action === "workflow-start" || action === "workflow-approve" ? "work" : "drawer");
   jobNotice(action, outcome);

@@ -163,13 +163,8 @@ function enterSquad() {
   state.mcpPicked = {};
   state.mcpBusy = false;
   state.mcpSaveBusy = false;
-  state.workflowProposal = null;
-  state.workflowAskRequest = null;
-  state.workflowAskBusy = false;
+  resetWorkflowDraft();
   state.workflowSaveBusy = false;
-  state.workflowPendingRevision = null;
-  state.workflowRefineBusy = false;
-  state.workflowRefineDrafts = null;
   state.workflowShowAll = false;
   state.jobRef = "";
   state.studioBrief = null;
@@ -184,10 +179,6 @@ function enterSquad() {
   state.workflowLangGraph = null;
   state.workflowEngineCompare = null;
   state.workflowGradeUi = null;
-  state.workflowPendingId = null;
-  state.workflowSessionKey = "";
-  state.workflowFocusStep = "";
-  state.workflowEditing = false;
   state.wfDeleteFor = "";
   // The catalog is per-squad; clear it on a switch so the tab does not offer another coordinator's skills.
   // CATALOG_GEN drops a fetch still in flight for the squad switched away from.

@@ -26,6 +26,7 @@ import {
 } from "../manifest/squad-manifest.js";
 import { findDanglingNeeds, findWorkflowCycle } from "../squad/squad-workflow.js";
 import { workflowRevision } from "./workflow-run.js";
+import { openShellHandoffIssues } from "./artifacts.js";
 import { clipText } from "../values.js";
 
 /** The manifest's own caps on the free-text fields of a workflow (squadWorkflowSchema). */
@@ -88,7 +89,7 @@ export type WorkflowProposalValidation = { ok: true; workflow: SquadWorkflow } |
  * The one validation a workflow proposal passes before it is stored or shown for approval. Every
  * error names the step id and the field it is about.
  */
-export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown): WorkflowProposalValidation {
+export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, hostConfig?: unknown): WorkflowProposalValidation {
   const parsed = workflowProposalSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, errors: parsed.error.issues.map((issue) => schemaIssueLine(raw, issue)) };
@@ -117,6 +118,9 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown):
         ? `step ${JSON.stringify(step.id)} runner: ${JSON.stringify(step.runner)} is an ephemeral profile; ephemerals cannot run a Workboard card`
         : `step ${JSON.stringify(step.id)} runner: ${JSON.stringify(step.runner)} is not a standing member of squad ${manifest.id} (members: ${[...standing.keys()].join(", ")})`,
     );
+  }
+  for (const { stepIndex, message } of openShellHandoffIssues(manifest, workflow, hostConfig)) {
+    errors.push(`step ${JSON.stringify(workflow.steps[stepIndex]!.id)}: ${message}`);
   }
   for (const dangling of findDanglingNeeds(workflow.steps)) {
     errors.push(
@@ -179,6 +183,8 @@ export type WorkflowProposalStore = {
     workflow: SquadWorkflow,
     submittedBy?: string,
     source?: AuditSource,
+    /** For a failed direct save, replace only the observed proposal. Null requires an empty slot. */
+    expectedProposalId?: string | null,
   ) => Promise<{ ok: true; entry: PendingWorkflowProposal } | { ok: false; errors: string[] }>;
   /** Test the caller's selection under the same lock that removes the entry. */
   remove: (squadId: string, workflowId: string, decision?: {
@@ -267,7 +273,7 @@ export function createWorkflowProposalStore(
       const file = fileFor(squadId);
       return file ? byNewest((await readEntries(file, "list"))?.entries ?? []) : [];
     },
-    async put(squadId, workflow, submittedBy, source) {
+    async put(squadId, workflow, submittedBy, source, expectedProposalId) {
       const file = fileFor(squadId);
       if (!file) return { ok: false, errors: [`squad id ${JSON.stringify(squadId)} is not a valid squad id`] };
       const entry: PendingWorkflowProposal = {
@@ -289,6 +295,9 @@ export function createWorkflowProposalStore(
         if (!current) return { ok: false as const, errors: [`Cannot safely read pending workflow proposals for ${squadId}.`] };
         const { entries } = current;
         const previous = entries.find((existing) => existing.workflow.id === workflow.id);
+        if (expectedProposalId !== undefined && expectedProposalId !== (previous ? workflowProposalId(previous) : null)) {
+          return { ok: false as const, errors: ["The pending workflow proposal changed while saving. Review the current proposal before submitting again."] };
+        }
         const others = entries.filter((existing) => existing.workflow.id !== workflow.id);
         if (others.length >= PENDING_PROPOSALS_MAX) {
           return {
@@ -340,9 +349,9 @@ export function createWorkflowProposalStore(
  * of an Approve button. */
 export type PendingWorkflowView = PendingWorkflowProposal & { proposalId: string; errors: string[] };
 
-export function viewPendingProposals(manifest: SquadManifest, pending: PendingWorkflowProposal[]): PendingWorkflowView[] {
+export function viewPendingProposals(manifest: SquadManifest, pending: PendingWorkflowProposal[], hostConfig?: unknown): PendingWorkflowView[] {
   return pending.map((entry) => {
-    const checked = validateWorkflowProposal(manifest, entry.workflow);
+    const checked = validateWorkflowProposal(manifest, entry.workflow, hostConfig);
     return { ...entry, proposalId: workflowProposalId(entry), errors: checked.ok ? [] : checked.errors };
   });
 }

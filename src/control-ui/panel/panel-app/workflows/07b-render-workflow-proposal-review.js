@@ -67,7 +67,8 @@ function workflowProjectSelectMarkup(disabled) {
   var projects = SNAPSHOT.manifest.projects || [];
   var options = '<option value="">Squad-wide</option>';
   for (var i = 0; i < projects.length; i++) {
-    options += '<option value="' + esc(projects[i].id) + '">' + esc(projects[i].name || projects[i].id) + " — " + esc(projects[i].path) + "</option>";
+    var selected = state.workflowAskDraft?.project === projects[i].id ? " selected" : "";
+    options += '<option value="' + esc(projects[i].id) + '"' + selected + '>' + esc(projects[i].name || projects[i].id) + " — " + esc(projects[i].path) + "</option>";
   }
   return '<div class="field"><span class="lbl">Project</span><select data-f="wfProject"' + (disabled ? " disabled" : "") + ">" + options + "</select></div>";
 }
@@ -83,7 +84,7 @@ function renderWorkflowDesign() {
     header +
     '<p class="dim" style="margin:0 0 10px">' + esc(coordinatorId) + " reads this goal and proposes a graph of steps with dependencies. Nothing is saved until you review and approve it below.</p>" +
     '<div class="form">' + workflowProjectSelectMarkup(busy) +
-    '<div class="field"><span class="lbl">Goal</span><textarea data-f="goal" rows="4"' + (busy ? " disabled" : "") + "></textarea></div></div>" +
+    '<div class="field"><span class="lbl">Goal</span><textarea data-f="goal" rows="4"' + (busy ? " disabled" : "") + ">" + esc(state.workflowAskDraft?.goal || "") + "</textarea></div></div>" +
     errorsMarkup("drawer") +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
     '<button type="button" class="btn" data-workflow-ask="1"' + (busy ? " disabled" : "") + ">" + askLabel + "</button>" +
@@ -92,6 +93,21 @@ function renderWorkflowDesign() {
     askHint
   );
 }
+/** The same drawer and step IDs can belong to unrelated workflow drafts. */
+function resetWorkflowDraft() {
+  state._drawerKey = "";
+  state.workflowAskDraft = null;
+  state.workflowAskRequest = null;
+  state.workflowAskBusy = false;
+  state.workflowProposal = null;
+  state.workflowPendingId = null;
+  state.workflowPendingRevision = null;
+  state.workflowRefineBusy = false;
+  state.workflowRefineDrafts = null;
+  state.workflowSessionKey = "";
+  state.workflowFocusStep = "";
+  state.workflowEditing = false;
+}
 function openWorkflowEditor(workflowId, focusStepId) {
   var list = (SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || [];
   var target = null;
@@ -99,15 +115,10 @@ function openWorkflowEditor(workflowId, focusStepId) {
     if (list[i].id === workflowId) { target = list[i]; break; }
   }
   if (!target) return;
-  state.workflowAskRequest = null;
-  state.workflowAskBusy = false;
+  resetWorkflowDraft();
   state.workflowProposal = JSON.parse(JSON.stringify(target));
-  state.workflowPendingId = null;
-  state.workflowPendingRevision = null;
-  state.workflowSessionKey = "";
   state.workflowFocusStep = focusStepId || "";
   state.workflowEditing = true;
-  state._drawerKey = "";
   clearErrors();
   go(state.view + "/add=workflow");
 }
@@ -158,7 +169,8 @@ function addWorkflowDraftStep() {
   synced.steps.push({ id: "step-" + n, title: "New step", runner: SNAPSHOT.manifest.coordinator.id });
   state.workflowProposal = synced;
   state.workflowFocusStep = "step-" + n;
-  render();
+  // The synced dependency IDs may have changed since the checkboxes were drawn.
+  render(true);
 }
 function removeWorkflowDraftStep(index) {
   if (state.workflowSaveBusy) return;
@@ -222,6 +234,7 @@ async function askWorkflowPropose() {
   var project = workflowProjectValue();
   var askArgs = { goal: goal };
   if (project) askArgs.project = project;
+  state.workflowAskDraft = askArgs;
   state.workflowAskRequest = askArgs;
   state.workflowAskBusy = true;
   render();
@@ -279,13 +292,9 @@ async function refineWorkflowWithAgent(stepId) {
   render(true);
 }
 function discardWorkflowProposal() {
-  var wasPending = !!state.workflowPendingId;
-  state.workflowProposal = null;
-  state.workflowPendingId = null;
-  state.workflowPendingRevision = null;
-  state.workflowFocusStep = "";
-  if (wasPending || state.workflowEditing) { go(state.view); return; }
-  state.workflowSessionKey = "";
+  var close = state.workflowPendingId || state.workflowEditing;
+  resetWorkflowDraft();
+  if (close) { go(state.view); return; }
   render();
 }
 /** The edited proposal Approve is about to post: state.workflowProposal's id/goal untouched, each step's fields overlaid
@@ -385,9 +394,7 @@ async function approveWorkflowProposal() {
   if (state.workflowSaveBusy !== proposal) return;
   state.workflowSaveBusy = false;
   if (state.workflowProposal !== proposal || !body || !body.ok) { render(); return; }
-  state.workflowProposal = null;
-  state.workflowPendingId = null;
-  state.workflowPendingRevision = null;
+  resetWorkflowDraft();
   go(state.view);
   poll();
 }

@@ -24,7 +24,7 @@ afterEach(async () => {
 const step = (id: string, runner: string, extra: Record<string, unknown> = {}) => ({ id, title: `Do ${id}`, runner, ...extra });
 const workflow = (id = "job-hunt") => ({ id, steps: [step("find", "scout"), step("apply", "mira", { needs: ["find"] })] });
 
-async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"], mode?: "propose" | "auto") {
+async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"], mode?: "propose" | "auto", readHostConfig?: () => unknown) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-apply-")));
   roots.push(root);
   const squadsDir = path.join(root, "squads");
@@ -43,11 +43,11 @@ async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"
   );
   const registry = createSquadRegistry({ squadsDir });
   const store = createWorkflowProposalStore(path.join(root, "proposals"));
-  const apply = createWorkflowApplier({ registry, workboard: cliWorkboardPort(workshopRun), ...(write ? { write } : {}) });
+  const apply = createWorkflowApplier({ registry, workboard: cliWorkboardPort(workshopRun), readHostConfig, ...(write ? { write } : {}) });
   type Tool = { description: string; execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }>; details: unknown }> };
   let factory: ((ctx: { agentId?: string }) => Tool) | undefined;
   const api = { registerTool: (f: typeof factory) => { factory = f; } } as unknown as OpenClawPluginApi;
-  registerSquadWorkflowTool(api, { router: routerFor(registry), store, apply, ...(mode ? { mode } : {}) });
+  registerSquadWorkflowTool(api, { router: routerFor(registry), store, apply, readHostConfig, ...(mode ? { mode } : {}) });
   const call = (agentId: string | undefined, params: unknown) => factory!({ agentId }).execute("t", params);
   const manifestWorkflows = async () =>
     ((JSON.parse(await fs.readFile(manifestPath, "utf8")) as { workflows?: Array<{ id: string }> }).workflows ?? []).map((wf) => wf.id);
@@ -56,6 +56,18 @@ async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"
 }
 
 describe("squad_workflow_propose: coordinator direct apply", () => {
+  it("checks inherited OpenShell handoffs before direct writes and pending submission", async () => {
+    const { call, store, apply, manifestWorkflows } = await setup(undefined, undefined, () => ({
+      agents: { defaults: { sandbox: { backend: "openshell" } } },
+    }));
+    const draft = { ...workflow(), steps: [step("apply", "mira", { inputs: ["missing.txt"] })] };
+    await expect(call("mira", { workflow: draft })).rejects.toThrow(/one direct producer/);
+    await expect(call("scout", { workflow: draft })).rejects.toThrow(/one direct producer/);
+    expect(await apply("career", draft)).toMatchObject({ ok: false, errors: [expect.stringMatching(/one direct producer/)] });
+    expect(await store.list("career")).toEqual([]);
+    expect(await manifestWorkflows()).toEqual([]);
+  });
+
   it("writes the coordinator's workflow into squad.json and reports applied", async () => {
     const { call, store, manifestWorkflows } = await setup();
     const result = await call("mira", { workflow: workflow() });
@@ -94,6 +106,18 @@ describe("squad_workflow_propose: coordinator direct apply", () => {
     await expect(call("scout", { workflow: workflow(), agentId: "mira" })).rejects.toThrow(/not "mira"|not \\"mira\\"/);
     expect(await manifestWorkflows()).toEqual([]);
     expect(await store.list("career")).toEqual([]);
+  });
+
+  it.each([false, true])("protects a newer submission when a direct save fails (previous pending: %s)", async hadPending => {
+    const newer = { ...workflow(), name: "A later submission" };
+    const { call, store, manifestWorkflows } = await setup(async () => {
+      await store.put("career", newer, "scout");
+      throw new Error("disk full");
+    });
+    if (hadPending) await store.put("career", { ...workflow(), name: "Earlier" }, "scout");
+    await expect(call("mira", { workflow: workflow() })).rejects.toThrow(/pending workflow proposal changed/i);
+    expect(await store.list("career")).toMatchObject([{ workflow: newer, submittedBy: "scout" }]);
+    expect(await manifestWorkflows()).toEqual([]);
   });
 
   it("keeps the proposal pending when the manifest write fails", async () => {

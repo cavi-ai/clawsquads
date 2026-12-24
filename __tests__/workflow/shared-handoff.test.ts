@@ -93,6 +93,10 @@ describe("Workboard handoff", () => {
     expect(findings()[0]?.message).toContain("direct producer");
     draft.coordinator.tools = { deny: ["workboard_attachment_add"] };
     expect(findings().some(f => f.message.includes("workboard_attachment_add"))).toBe(true);
+    draft.workflows![0]!.steps[0]!.outputs = ["../private/report.md"];
+    expect(findings()).toContainEqual(expect.objectContaining({
+      path: "workflows.0.steps.0", message: expect.stringContaining("../private/report.md"),
+    }));
   });
   it("uses only the latest named attachment and returns media references without fetching them", () => {
     const board = cards();

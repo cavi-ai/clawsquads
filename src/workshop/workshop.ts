@@ -11,6 +11,7 @@ import { PROPOSAL_ITEM_PREFIX, workshopItems, type WorkshopItem } from "./worksh
 import type { WorkshopStore } from "./workshop-store.js";
 
 export type WorkshopDeps = {
+  readHostConfig?: () => unknown;
   sources: SuggestSources;
   proposals: WorkflowProposalStore;
   store: WorkshopStore;
@@ -42,7 +43,7 @@ export async function listWorkshop(deps: WorkshopDeps, manifest: SquadManifest):
   const { notes: squadNotes, ...squadInput } = await gatherSquadInput(deps.sources, manifest, skills, (deps.now ?? Date.now)());
   const dropped = new Set(discarded);
   return {
-    items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded }),
+    items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded, hostConfig: deps.readHostConfig?.() }),
     squad: suggestSquadChanges({ manifest, skills, ...squadInput }).filter((suggestion) => !dropped.has(suggestion.id)),
     notes: [...notes, ...squadNotes].sort(),
   };
@@ -76,11 +77,14 @@ export async function discardSquadSuggestion(deps: WorkshopDeps, manifest: Squad
 }
 
 /** One item by id. A proposal is read from the pending store alone; a suggestion needs the whole list. */
-export async function findWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string): Promise<WorkshopResult> {
+export async function findWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string, digest?: string): Promise<WorkshopResult> {
   const items = itemId.startsWith(PROPOSAL_ITEM_PREFIX)
-    ? workshopItems(manifest, { suggestions: [], proposals: await deps.proposals.list(manifest.id) })
+    ? workshopItems(manifest, { suggestions: [], proposals: await deps.proposals.list(manifest.id), hostConfig: deps.readHostConfig?.() })
     : (await listWorkshop(deps, manifest)).items;
   const item = items.find((entry) => entry.id === itemId);
+  if (item && digest !== undefined && digest !== item.digest) {
+    return { ok: false, errors: [`${item.id} changed since it was shown. Refresh the Workshop and read it again.`] };
+  }
   return item ? { ok: true, item } : { ok: false, errors: [noItem(manifest, itemId)] };
 }
 
@@ -93,12 +97,9 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
   if (isSquadSuggestionId(itemId)) {
     return { ok: false, errors: [`${itemId} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`] };
   }
-  const found = await findWorkshopItem(deps, manifest, itemId);
+  const found = await findWorkshopItem(deps, manifest, itemId, digest);
   if (!found.ok) return found;
   const { item } = found;
-  if (digest && digest !== item.digest) {
-    return { ok: false, errors: [`${item.id} changed since it was shown. Refresh the Workshop and read it again.`] };
-  }
   if (item.errors.length) return { ok: false, errors: item.errors };
   const baseDigest = manifestReadDigest(manifest);
   const applied = await deps.apply(manifest.id, item.workflow, {
@@ -119,8 +120,8 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
 }
 
 /** Drops the item without touching the manifest: a proposal leaves the pending store, a suggestion is remembered as discarded. */
-export async function discardWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string): Promise<WorkshopResult> {
-  const found = await findWorkshopItem(deps, manifest, itemId);
+export async function discardWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string, digest?: string): Promise<WorkshopResult> {
+  const found = await findWorkshopItem(deps, manifest, itemId, digest);
   if (!found.ok) return found;
   const { item } = found;
   const dropped = item.source === "proposal" ? await removeProposal(deps, manifest.id, item) : await deps.store.discard(manifest.id, item.id);

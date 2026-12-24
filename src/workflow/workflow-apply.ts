@@ -52,6 +52,7 @@ export type WorkflowApplier = (squadId: string, workflow: SquadWorkflow, options
 
 export type WorkflowApplierDeps = {
   registry: SquadRegistry;
+  readHostConfig?: () => unknown;
   workboard?: ManifestChange["workboard"];
   write?: typeof writeManifestAtomic;
 };
@@ -68,7 +69,7 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
     if (!entry || !current) {
       return { ok: false, errors: [`squad ${JSON.stringify(squadId)} is not served by this install`] };
     }
-    const checked = validateWorkflowProposal(current, workflow);
+    const checked = validateWorkflowProposal(current, workflow, deps.readHostConfig?.());
     if (!checked.ok) return checked;
     const existing = current.workflows ?? [];
     const previous = existing.find((wf) => wf.id === checked.workflow.id);

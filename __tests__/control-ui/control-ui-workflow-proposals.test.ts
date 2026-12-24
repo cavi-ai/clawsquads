@@ -130,6 +130,25 @@ describe("pending workflow proposals in the tab", () => {
     expect(JSON.parse(r.out.body).snapshot.workflowProposals).toEqual([]);
   });
 
+  it.each([
+    { steps: [], reason: /at least one step/ },
+    { steps: [{ ...flow.steps[0]!, runner: "scout" }], reason: /ephemeral profile/ },
+  ])("revalidates edited steps on approval for $reason", async ({ steps, reason }) => {
+    const writeManifest = vi.fn(async () => {});
+    const { get, store, manifestRoute, m } = setup({ writeManifest });
+    await store.put(m.id, flow, "member-one");
+    const page = await loadPage(get);
+    const r = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, manifest: { ...m, workflows: [{ ...flow, steps }] },
+      approvedWorkflow: flow.id, approvedProposalId: page.workflowProposals[0].proposalId,
+    }), r.io);
+    expect(r.out.statusCode).toBe(422);
+    expect(JSON.parse(r.out.body).errors.join(" ")).toMatch(reason);
+    expect(writeManifest).not.toHaveBeenCalled();
+    expect(await store.list(m.id)).toMatchObject([{ workflow: flow }]);
+  });
+
   it("a failed manifest write leaves the proposal pending", async () => {
     const { get, store, manifestRoute, m } = setup({ writeManifest: async () => { throw new Error("disk full"); } });
     await store.put(m.id, flow as never, "member-one");

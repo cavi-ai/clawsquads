@@ -275,15 +275,7 @@ document.addEventListener("click", function (ev) {
     return;
   }
   if (ev.target.closest("[data-wf-new]")) {
-    state.workflowAskRequest = null;
-    state.workflowAskBusy = false;
-    state.workflowProposal = null;
-    state.workflowPendingId = null;
-    state.workflowPendingRevision = null;
-    state.workflowSessionKey = "";
-    state.workflowFocusStep = "";
-    state.workflowEditing = false;
-    state._drawerKey = "";
+    resetWorkflowDraft();
     clearErrors();
     go(state.view + "/add=workflow");
     return;
