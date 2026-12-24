@@ -69,6 +69,8 @@ function dashboardGrant(action: { tier: "coordinator" | "specialist" }): readonl
 export type SquadMemberSubagents = {
   allowAgents: string[];
   delegationMode?: "prefer";
+  delegateToolsTo?: string[];
+  delegateToolsWithoutOwnAllowlist?: boolean;
 };
 
 export type SquadMemberConfigEntry = {
@@ -148,6 +150,8 @@ export type BuildMemberConfigPatchOptions = {
   /** The squad's shared directory. Given, every standing member's entry indexes it for memory_search. */
   sharedDir?: string;
   backings?: readonly { agentId: string; owner?: string; domain?: string }[];
+  /** True when a member has callable ephemeral lanes (triggers `delegationMode: "prefer"`). */
+  hasCallableLanes?: (agentId: string) => boolean;
 };
 
 /**
@@ -160,6 +164,7 @@ function memberSubagents(
   action: Exclude<SquadConfiguredAction, { kind: "attach" }>,
   actions: SquadConfiguredAction[],
   backings: NonNullable<BuildMemberConfigPatchOptions["backings"]>,
+  hasCallableLanes?: (agentId: string) => boolean,
 ): SquadMemberSubagents {
   const backing = backingIdsForMember(backings, action);
   // Sorted, not in action order: `plan` walks the roster while `apply` groups created members before
@@ -170,7 +175,12 @@ function memberSubagents(
       (action.tier === "coordinator" || (other.tier === "specialist" && action.delegates?.includes(other.agentId))))
     .map((other) => other.agentId)
     .sort();
-  return others.length ? { allowAgents: [...others, ...backing], delegationMode: "prefer" } : { allowAgents: backing };
+  const prefer = others.length > 0 || backing.length > 0 || hasCallableLanes?.(action.agentId) === true;
+  return {
+    allowAgents: [...others, ...backing],
+    ...(prefer ? { delegationMode: "prefer" as const } : {}),
+    ...(backing.length > 0 ? { delegateToolsTo: [...backing], delegateToolsWithoutOwnAllowlist: true } : {}),
+  };
 }
 
 /**
@@ -189,7 +199,7 @@ export function buildMemberConfigPatch(
   for (const action of actions) {
     const grant = [...MEMBER_GRANTED_TOOLS, ...lobsterGrant(action), ...dashboardGrant(action)];
     const delegation =
-      action.kind !== "attach" ? { subagents: memberSubagents(action, actions, options.backings ?? []) } : {};
+      action.kind !== "attach" ? { subagents: memberSubagents(action, actions, options.backings ?? [], options.hasCallableLanes) } : {};
     const sandboxed =
       action.kind !== "attach" ? Boolean(action.sharedMountConfig) : options.hostSandboxed?.(action.agentId) === true;
     const hostBackend = options.hostBackend?.(action.agentId);
@@ -434,6 +444,13 @@ export function applyMemberConfigPatch(
       } else {
         delete subagents.delegationMode;
       }
+      if (entry.subagents.delegateToolsTo?.length) {
+        subagents.delegateToolsTo = [...entry.subagents.delegateToolsTo];
+        subagents.delegateToolsWithoutOwnAllowlist = true;
+      } else {
+        delete subagents.delegateToolsTo;
+        delete subagents.delegateToolsWithoutOwnAllowlist;
+      }
     }
     if (entry.sandbox && options.attachedIds?.has(id)) {
       if (entry.sandbox.docker) {
@@ -535,6 +552,8 @@ export function removeMemberConfigPatch(
     if (subagents && !attached) {
       delete subagents.allowAgents;
       delete subagents.delegationMode;
+      delete subagents.delegateToolsTo;
+      delete subagents.delegateToolsWithoutOwnAllowlist;
       if (Object.keys(subagents).length === 0) {
         delete target.subagents;
       }

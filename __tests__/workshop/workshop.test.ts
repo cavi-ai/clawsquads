@@ -46,7 +46,7 @@ describe("squad suggestions in the list", () => {
   });
 
   it("offers only agents the Existing-agent form offers: none in another squad, none that backs an ephemeral", async () => {
-    const { deps, manifest } = await workshopFixture(roots, { ephemerals: [{ id: "digger", owner: "atlas", purpose: "Digs through sources.", tools: { allow: ["read"] } }] });
+    const { deps, manifest } = await workshopFixture(roots, { ephemerals: [{ id: "digger", owner: "atlas", purpose: "Digs through sources.", isolation: "backing", tools: { allow: ["read"] } }] });
     const backing = listEphemeralBackings(manifest())[0]!;
     const researcher = (id: string, workspace?: string) => ({ id, ...(workspace ? { workspace } : {}) });
     const run: typeof workshopRun = async (args) => {

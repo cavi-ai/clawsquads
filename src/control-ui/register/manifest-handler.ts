@@ -12,6 +12,7 @@ import { workflowRevision } from "../../workflow/workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
 import { MAX_EDIT_BODY_BYTES } from "./constants.js";
 import { asRecord, fail, failureText } from "../../values.js";
@@ -253,6 +254,9 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       ctx.expireLive(edit.manifest);
       ctx.expireLibrary(edit.manifest);
       ctx.expireCatalog();
+      if (!cleanupOnly) {
+        await syncSquadMemberDocs(edit.manifest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig).catch(() => undefined);
+      }
       if (workflowId && proposalId && edited) {
         const onDisk = await readSquadManifest(manifestPath).catch(() => undefined);
         if (cleanupOnly && (!onDisk || !isDeepStrictEqual(current, onDisk) ||

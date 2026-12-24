@@ -104,7 +104,7 @@ describe("openshell-allow", () => {
     if (ephemeral) {
       manifest.ephemerals.push({
         id: "scout", purpose: "Read-only survey",
-        ...(ephemeral === "backed" ? { tools: { allow: ["read"] } } : {}),
+        ...(ephemeral === "backed" ? { isolation: "backing" as const, tools: { allow: ["read"] } } : {}),
         openshellPolicy: { allowEndpoints: [{ host: "example.com", port: 443, binaries: ["/usr/bin/curl"], protocol: "rest", access: "read-only" }] },
       });
     }

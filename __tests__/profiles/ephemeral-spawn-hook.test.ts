@@ -18,6 +18,7 @@ const scout = {
   model: "anthropic/sonnet-4.6",
   thinking: "low",
   runTimeoutSeconds: 300,
+  isolation: "backing" as const,
   tools: { allow: ["read"] },
 };
 
@@ -143,6 +144,9 @@ describe("spawn decision", () => {
         "You hold no Workboard card and you are not a squad member: leave Workboard and squad tools alone.",
         "Reply with what you made, the full paths of its files, and anything you could not do. Only cite files that exist.",
         "",
+        "Profile guidance:",
+        "Allowed tools: read.",
+        "",
         "Requested task:",
         "survey",
       ].join("\n"),
@@ -172,7 +176,7 @@ describe("spawn decision", () => {
       params: {
         agentId: "squad-alpha-eph-scout",
         thinking: "max",
-        task: expect.stringMatching(/^You are the scout lane of the squad-alpha squad\.[\s\S]*\n\nProfile guidance:\nCheck the source first\.\n\nRequested task:\nReview the mix\.$/),
+        task: expect.stringMatching(/^You are the scout lane of the squad-alpha squad\.[\s\S]*\n\nProfile guidance:\nCheck the source first\.\nAllowed tools: read\.\n\nRequested task:\nReview the mix\.$/),
       },
     });
   });
@@ -261,7 +265,7 @@ describe("hook registration", () => {
   });
 
   it.each([undefined, "research"])("requires reapplied permissions for direct and labelled spawns (domain %s)", (domain) => {
-    const original = manifest([{ ...scout, domain, tools: { allow: ["read", "exec"] } }]);
+    const original = manifest([{ ...scout, domain, isolation: "backing", tools: { allow: ["read", "exec"] } }]);
     const revised = manifest([{ ...scout, domain }]);
     const config = provision([original]);
     const handler = harness([revised], config).get("before_tool_call")!;

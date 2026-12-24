@@ -23,7 +23,7 @@ function squad(id: string, overrides: Record<string, unknown> = {}): SquadHealth
       { id: "vale", role: "builder", domain: "delivery", identity: { emoji: "🔨" } },
       { id: "rue", role: "reviewer", domain: "review", identity: { emoji: "🔍" } },
     ],
-    ephemerals: [{ id: "scout", purpose: "read-only survey", identity: { emoji: "🛰️" } }],
+    ephemerals: [{ id: "scout", purpose: "read-only survey", model: "anthropic/claude-sonnet-4-6", identity: { emoji: "🛰️" } }],
     sandbox: { enabled: true },
     ...overrides,
   });

@@ -17,7 +17,7 @@ import { backingAgentId, hasEphemeralBacking } from "./ephemeral-backing.js";
 import { ephemeralSpawnIssue, effortToThinking, listFirstClassMembers, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
 
 export const PROFILE_SUPPORT_NOTE =
-  "Model, thinking, and run timeout are injected into the spawn call. Backed profiles run as their backing agent and include declared persona guidance in the task. Unbacked skills and personas, mount roots, and a tools.deny without tools.allow are declared only.";
+  "Runtime tool policies restrict the tools the host already provides. Skill references and persona guidance are included in the spawn task. Use a backing agent for independent tool grants, private memory, or OpenShell policies. Shared roots are declared only.";
 
 /**
  * Overrides the spawn seam accepts per call, and that this plugin injects.
@@ -50,6 +50,12 @@ export type ResolvedEphemeralProfile = {
   memory?: "private";
   /** Applied by the current runtime through documented spawn overrides. */
   applied: EphemeralSpawnOverrides;
+  /** Runtime-enforced tool policy when running without a persistent backing agent. */
+  runtimeTools?: { allow?: string[]; deny?: string[] };
+  /** Skill references included in the spawned lane's task. */
+  runtimeSkills?: string[];
+  /** True when persona markdown is injected at runtime without a backing agent. */
+  runtimePersona?: boolean;
   /** Skill refs that `up` attempts to install in the backing agent's workspace. */
   workspaceSkills?: string[];
   /** Declared but not yet enforceable without host profile support. Empty when nothing is pending. */
@@ -72,13 +78,15 @@ export function resolveEphemeralProfile(
   ]);
   const backed = hasEphemeralBacking(ephemeral);
   const skills = nonEmpty(ephemeral.skills);
+  const allow = nonEmpty(ephemeral.tools?.allow);
+  const deny = nonEmpty(ephemeral.tools?.deny);
   const thinking = ephemeral.thinking ?? (ephemeral.effort ? effortToThinking(ephemeral.effort) : undefined);
   const pending: EphemeralUnenforcedFields = {
-    ...(!backed && nonEmpty(ephemeral.tools?.deny) ? { toolsDeny: ephemeral.tools?.deny } : {}),
-    ...(!backed && skills ? { skills } : {}),
-    ...(!backed && ephemeral.persona ? { persona: true } : {}),
     ...(sharedRoots ? { sharedRoots } : {}),
   };
+  const runtimeTools = !backed && (allow || deny)
+    ? { ...(allow ? { allow: [...allow] } : {}), ...(deny ? { deny: [...deny] } : {}) }
+    : undefined;
   return {
     id: ephemeral.id,
     purpose: ephemeral.purpose,
@@ -93,6 +101,9 @@ export function resolveEphemeralProfile(
         ? { runTimeoutSeconds: ephemeral.runTimeoutSeconds }
         : {}),
     },
+    ...(runtimeTools ? { runtimeTools } : {}),
+    ...(!backed && skills ? { runtimeSkills: [...skills] } : {}),
+    ...(!backed && ephemeral.persona ? { runtimePersona: true } : {}),
     ...(backed && skills ? { workspaceSkills: [...skills] } : {}),
     requiresProfileSupport: pending,
   };
@@ -130,6 +141,8 @@ export function formatEphemeralProfiles(profiles: ResolvedEphemeralProfile[]): s
       profile.owner ? `owner ${profile.owner}` : undefined,
       profile.memory ? "private workspace memory" : undefined,
       profile.applied.agentId ? `tools scoped, runs as ${profile.applied.agentId}` : undefined,
+      profile.runtimeTools ? `runtime-scoped tools` : undefined,
+      profile.runtimeSkills?.length ? `skills ${profile.runtimeSkills.join(", ")}` : undefined,
       profile.applied.model ? `model ${profile.applied.model}` : undefined,
       profile.applied.thinking ? `thinking ${profile.applied.thinking}` : undefined,
       profile.applied.runTimeoutSeconds !== undefined

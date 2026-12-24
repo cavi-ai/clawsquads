@@ -4,7 +4,7 @@
 // <squads home>/.proposals/.
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { exactLaneModel, laneModelKey, readReservedLaneModels } from "../routing/lane-model-policy.js";
-import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -82,6 +82,7 @@ export const proposalEphemeralSchema = z
     openshellPolicy: openShellPolicyConfigSchema.optional(),
     why: short(400).optional(),
     backingWhy: short(600).optional(),
+    isolation: z.enum(["runtime", "backing"]).optional(),
   })
   .strict();
 
@@ -150,7 +151,12 @@ export const squadProposalInputSchema = proposalModelPairSchema.superRefine(({ s
   squad.specialists.forEach((member, index) => checkMember(member, ["squad", "specialists", index]));
   if (squadHostBoundary(squad) === "host-attached") {
     squad.ephemerals?.forEach((profile, index) => {
-      if (profile.model && profile.tools?.allow?.length && !profile.backingWhy?.trim()) {
+      const needsBacking = Boolean(
+        profile.tools?.allow?.length &&
+          profile.isolation !== "runtime" &&
+          (profile.isolation === "backing" || profile.memory === "private" || profile.openshellPolicy !== undefined),
+      );
+      if (profile.model && needsBacking && !profile.backingWhy?.trim()) {
         addIssue(["squad", "ephemerals", index, "backingWhy"], backingWhyRequired);
       }
     });
@@ -171,7 +177,8 @@ const approvalSchema = squadProposalInputSchema.superRefine(({ squad }, ctx) => 
     const path = ["squad", "ephemerals", index];
     if (!profile.model || !exactLaneModel(profile.model)) addIssue([...path, "model"], "choose an explicit provider/model key for this lane");
     if (!profile.modelWhy?.trim()) addIssue([...path, "modelWhy"], "explain why this model fits this lane");
-    if (profile.tools?.allow?.length && !profile.backingWhy?.trim() &&
+    const needsBacking = hasEphemeralBacking(profile as SquadManifest["ephemerals"][number]);
+    if (needsBacking && !profile.backingWhy?.trim() &&
         !(profile.model && squadHostBoundary(squad) === "host-attached")) {
       addIssue([...path, "backingWhy"], backingWhyRequired);
     }
@@ -246,6 +253,7 @@ function manifestEphemeral(ephemeral: ProposalEphemeral): Record<string, unknown
     ...(ephemeral.tools ? { tools: ephemeral.tools } : {}),
     ...(ephemeral.skills ? { skills: ephemeral.skills } : {}),
     ...(ephemeral.openshellPolicy ? { openshellPolicy: ephemeral.openshellPolicy } : {}),
+    ...(ephemeral.isolation ? { isolation: ephemeral.isolation } : {}),
   };
 }
 

@@ -190,7 +190,8 @@ describe("createMemberNoteKeeper", () => {
       readHostConfig: () => ({ agents: { entries: { chief: { workspace: dir }, loner: { workspace: dir } } } }),
     });
     await keep("chief");
-    expect(await fs.readdir(dir)).toEqual([]);
+    expect(await fs.readdir(dir)).toEqual(["skills"]);
+    expect(await fs.readFile(path.join(dir, MEMBER_SKILL_PATH), "utf8")).toContain("squad-alpha");
 
     await fs.writeFile(path.join(dir, "AGENTS.md"), "# AGENTS.md\n");
     await fs.writeFile(path.join(dir, "IDENTITY.md"), "- **Name:** Vale\n");
