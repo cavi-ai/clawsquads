@@ -70,7 +70,7 @@ export function commandErrorMessage(result: ClawCommandResult): string {
 }
 
 export type CliRunnerOptions = {
-  /** Terminate the child process if it runs longer than this many ms (default 120000). */
+  /** Override the command's time limit in milliseconds. */
   timeoutMs?: number;
   /** Terminate the child process if stdout + stderr exceed this many bytes (default 16 MiB). */
   maxBytes?: number;
@@ -79,6 +79,17 @@ export type CliRunnerOptions = {
 const DEFAULT_CLI_TIMEOUT_MS = 120_000;
 const DEFAULT_CLI_MAX_BYTES = 16 * 1024 * 1024;
 const SIGKILL_GRACE_MS = 2_000;
+
+/** Agent turns use seconds. Allow the CLI to start up and deliver the final gateway reply. */
+export function cliCommandTimeoutMs(args: readonly string[]): number {
+  if (args[0] !== "agent") return DEFAULT_CLI_TIMEOUT_MS;
+  const flag = args.lastIndexOf("--timeout");
+  if (flag === -1) return DEFAULT_CLI_TIMEOUT_MS;
+  const seconds = Number(args[flag + 1]);
+  return Number.isSafeInteger(seconds) && seconds > 0
+    ? (seconds + 30) * 1000
+    : DEFAULT_CLI_TIMEOUT_MS;
+}
 
 /** The argv that runs this same OpenClaw CLI with `args`, carrying the active profile; undefined when the entry is unknown. */
 export function openclawCliArgv(args: readonly string[], argv: readonly string[] = process.argv, execPath: string = process.execPath): string[] | undefined {
@@ -95,7 +106,6 @@ export function openclawCliRunner(
   options: CliRunnerOptions = {},
 ): ClawCommandRunner {
   const entry = argv[1];
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
   const maxBytes = options.maxBytes ?? DEFAULT_CLI_MAX_BYTES;
   // Under the real CLI argv[1] is its entry script. With no entry there is nothing to re-invoke, and
   // spawning node with the bare args would only produce a cryptic "bad option" — say what is missing.
@@ -108,6 +118,7 @@ export function openclawCliRunner(
   }
   return (args, input) =>
     new Promise<ClawCommandResult>((resolve) => {
+      const timeoutMs = options.timeoutMs ?? cliCommandTimeoutMs(args);
       const [, ...full] = openclawCliArgv(args, argv, execPath) as string[];
       const child = spawn(execPath, full, { env: process.env });
       const stdout: Buffer[] = [];

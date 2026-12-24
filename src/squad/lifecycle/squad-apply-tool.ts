@@ -12,7 +12,7 @@ import { liveSwapRefusal } from "../../host/gateway-active-work.js";
 import { agentSandboxMode, hostSandboxFacts } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import type { SquadNotifications } from "../../notifications.js";
-import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { commandErrorMessage } from "../../runners/claws-add-runner.js";
 import { SquadToolError } from "../../workboard/tools.js";
 import { resolveProvisioning } from "./squad-provisioning.js";
 import { buildSquadPlan } from "./squad-plan.js";
@@ -40,8 +40,6 @@ export type SquadApplyDeps = {
   readHostConfig: () => unknown;
   /** The system agent's workspace, where its operator skills live. */
   workspaceFor: (agentId: string) => string | undefined;
-  /** Runs the system agent's turns; needs a timeout past the approval wait. Defaults to the proposals runner. */
-  runTurn?: ClawCommandRunner;
   notifications?: Pick<SquadNotifications, "proposal" | "outcome">;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
@@ -182,7 +180,6 @@ function resultMessage(proposalId: string, squadId: string, result: PanelActionR
 export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyDeps): SquadApply {
   const { registry, run } = deps.proposals;
   const store = deps.proposals.proposals;
-  const runTurn = deps.runTurn ?? run;
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   /** Prompts the operator allowed, until squad_apply takes them. */
@@ -360,7 +357,7 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
     if (!result.ok && !result.missing) {
       await deps.notifications?.outcome(id, `Squad ${approval.squadId} could not be created. Review the proposal in ClawSquads.`, false, "apply-failed");
     }
-    const turn = await systemAgentTurn(runTurn, {
+    const turn = await systemAgentTurn(run, {
       agentId: approval.agentId,
       squadId: approval.squadId,
       message: resultMessage(id, approval.squadId, result),
@@ -398,7 +395,7 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
       const workspace = deps.workspaceFor(agentId);
       if (!workspace || !(await applySkillInstalled(workspace))) return undefined;
       track(
-        systemAgentTurn(runTurn, { agentId, squadId: input.squadId, message: handoffMessage(input) }).then((turn) => {
+        systemAgentTurn(run, { agentId, squadId: input.squadId, message: handoffMessage(input) }).then((turn) => {
           if (turn.code !== 0) {
             deps.logger?.warn?.(`clawsquads: the system agent's turn for proposal ${input.proposalId} failed: ${commandErrorMessage(turn)}`);
           }

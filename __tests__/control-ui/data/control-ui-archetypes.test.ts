@@ -17,11 +17,13 @@ describe("listArchetypes", () => {
     expect(list[2]).toEqual({ key: "one:ephemeral:0", tier: "ephemeral", purpose: "survey", source: "one" });
   });
 
-  it("reads the shipped presets by default and finds builder, reviewer, investigator, synthesizer, scout", async () => {
+  it("finds the shipped specialist roles and Knowledge Lab fact-checker by default", async () => {
     const list = await listArchetypes();
     const roles = list.filter((a) => a.tier === "specialist").map((a) => a.role);
-    expect(roles).toEqual(expect.arrayContaining(["builder", "reviewer", "investigator", "synthesizer"]));
-    expect(list.some((a) => a.tier === "ephemeral" && a.purpose?.includes("survey"))).toBe(true);
+    expect(roles).toEqual(expect.arrayContaining(["builder", "reviewer", "researcher", "librarian", "evidence analyst", "brief synthesizer"]));
+    expect(list).toContainEqual(expect.objectContaining({
+      tier: "ephemeral", source: "knowledge-lab", purpose: expect.stringContaining("primary sources"),
+    }));
     expect(list.at(-1)).toEqual({ key: "custom:ephemeral", tier: "ephemeral", source: "custom" });
   });
 

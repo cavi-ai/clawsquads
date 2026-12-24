@@ -7,7 +7,7 @@ import {
   JSON_ONLY_INSTRUCTION,
   type AskLeaderDeps,
 } from "../../src/runners/ask-coordinator.js";
-import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { cliCommandTimeoutMs, type ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 
 // `openclaw agent --json` prints the gateway envelope, not the agent's words: the reply is the
 // `text` of `result.payloads[]` (host source: buildGatewayJsonResponse in openclaw's
@@ -48,6 +48,7 @@ describe("askAgentForJson: argv", () => {
       "--json",
       "--timeout", String(DEFAULT_ASK_LEADER_TIMEOUT_SECONDS),
     ]);
+    expect(cliCommandTimeoutMs(run.mock.calls[0]![0])).toBe(330_000);
   });
 
   it("carries a caller-supplied timeout instead of the default", async () => {
@@ -55,6 +56,7 @@ describe("askAgentForJson: argv", () => {
     await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "x", schema: proposalSchema, timeoutSeconds: 30 });
     expect(run.mock.calls[0]![0]).toContain("--timeout");
     expect(run.mock.calls[0]![0]).toContain("30");
+    expect(cliCommandTimeoutMs(run.mock.calls[0]![0])).toBe(60_000);
   });
 
   it("passes the caller's prompt through verbatim, only appending the JSON-only line", async () => {

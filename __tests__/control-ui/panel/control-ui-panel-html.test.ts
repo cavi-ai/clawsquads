@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
+import { planLibrary } from "../../../src/library/knowledge-setup.js";
 import type { CatalogAgent } from "../../../src/control-ui/data/catalog.js";
 import type { LiveData } from "../../../src/control-ui/data/live-data.js";
 import { memberMatrix } from "../../../src/control-ui/data/views/member-matrix.js";
@@ -70,6 +71,59 @@ describe("serializeSnapshotForScript", () => {
 });
 
 describe("renderPanelHtml", () => {
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("shows the host-wide memory switch and inline setup failures in Chrome", async ({ onTestFinished }) => {
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    const page = await browser.newPage({ viewport: { width: 1160, height: 780 } });
+    onTestFinished(async () => { await page.close(); await browser.close(); }, 30_000);
+    page.setDefaultTimeout(5_000);
+    await page.setContent(renderPanelHtml({ ...snapshot(), installed: true }));
+    await page.locator('.views a[href="#library"]').click();
+    await page.getByText("The library could not load.", { exact: true }).waitFor();
+    const setup = page.locator("#view-library .libsetup");
+    const hostConfig = { plugins: { slots: { memory: "memory-core" } } };
+    const showPlan = async (switchMemory: boolean) => {
+      const plan = planLibrary({ manifest: manifest(), hostConfig, mode: "team", switchMemory });
+      await page.evaluate(({ plan, switchMemory }) => {
+        const panel = window as unknown as {
+          state: { live: unknown; inference: unknown };
+          libSetupState(): object;
+          render(): void;
+        };
+        panel.state.live = { knowledge: { enabled: false } };
+        panel.state.inference = { library: { exists: false } };
+        Object.assign(panel.libSetupState(), { choice: "knowledge", mode: "team", switchMemory, plan });
+        panel.render();
+      }, { plan: { changes: plan.changes, refusals: plan.refusals.map(r => r.message) }, switchMemory });
+    };
+    await showPlan(false);
+    const submit = setup.getByRole("button", { name: "Set up", exact: true });
+    expect(await submit.isDisabled()).toBe(true);
+    if (process.env.CLAWSQUADS_CAPTURE_DIR) await setup.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "library-switch.png") });
+    expect(await setup.getByRole("checkbox", { name: /all agents on this host/i }).count()).toBe(1);
+    await showPlan(true);
+    expect(await submit.isEnabled()).toBe(true);
+    // This standalone page has no gateway. The real POST must leave the refusal on the form.
+    await submit.click();
+    await setup.getByText(/could not reach the gateway/i).waitFor();
+    const retry = setup.getByRole("button", { name: "Retry setup" });
+    expect(await retry.isEnabled()).toBe(true);
+    if (process.env.CLAWSQUADS_CAPTURE_DIR) await setup.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "library-error.png") });
+    await page.evaluate(() => {
+      const panel = window as unknown as { state: { live: unknown }; clearErrors(): void; render(): void };
+      panel.state.live = { knowledge: { enabled: true, missing: [] } };
+      panel.clearErrors();
+      panel.render();
+    });
+    await setup.getByText(/could not reach the gateway/i).waitFor();
+    expect(await retry.isEnabled()).toBe(true);
+    expect(await setup.getByRole("checkbox").count()).toBe(0);
+    if (process.env.CLAWSQUADS_CAPTURE_DIR) await setup.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "library-retry.png") });
+    await retry.click();
+    await page.waitForFunction(() => (window as unknown as { state: { errorsAt: string } }).state.errorsAt === "libsetup");
+    expect(await retry.isEnabled()).toBe(true);
+  }, 20_000);
+
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("updates member health, Swarm Sync eligibility and Guard retries in Chrome", async ({ onTestFinished }) => {
     const { chromium } = await import("playwright-core");
     const browser = await chromium.launch({ headless: true, channel: "chrome" });

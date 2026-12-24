@@ -11,7 +11,7 @@ export const PANEL_ACTION_PATH = "/plugins/clawsquads/panel/action";
 export const ASYNC_PANEL_ACTIONS: ReadonlySet<string> = new Set([
   "workflow-propose", "workflow-refine", "scan-propose", "workflow-start", "workflow-approve", "workflow-grade",
   "grade-suggestion", "workshop-teach", "workshop-item-apply", "workshop-item-discard",
-  "squad-up", "squad-proposal-approve", "library-setup", "workflow-engine-run", "workflow-engine-resume", "review-run",
+  "squad-up", "squad-proposal-approve", "workflow-engine-run", "workflow-engine-resume", "review-run",
 ]);
 
 /** Refuse an edit body over this size outright, before it is even parsed. */

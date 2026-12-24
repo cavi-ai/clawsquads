@@ -4,6 +4,7 @@ on:
   pull_request:
     paths-ignore:
       - "README.md"
+      - "CHANGELOG.md"
       - "LICENSE"
 
 permissions:
@@ -33,4 +34,6 @@ jobs:
 
       - run: pnpm build
 
-      - run: pnpm test --pool=threads --maxWorkers=2
+      - run: pnpm test --pool=threads --maxWorkers=4
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache

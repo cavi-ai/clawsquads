@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { commandErrorMessage, openclawCliRunner, readProfileFlag, type ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { cliCommandTimeoutMs, commandErrorMessage, openclawCliRunner, readProfileFlag, type ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 
 const fail = (stdout: string, stderr = ""): ClawCommandResult => ({ code: 1, stdout, stderr });
 
@@ -17,6 +17,13 @@ describe("readProfileFlag", () => {
 });
 
 describe("openclawCliRunner", () => {
+  it("allows agent turns to finish without interpreting gateway timeouts as seconds", () => {
+    expect(cliCommandTimeoutMs(["agent", "--message", "--timeout", "--json", "--timeout", "900"])).toBe(930_000);
+    expect(cliCommandTimeoutMs(["gateway", "call", "status", "--timeout", "8000"])).toBe(120_000);
+    expect(cliCommandTimeoutMs(["agent", "--timeout", "invalid"])).toBe(120_000);
+    expect(cliCommandTimeoutMs(["config", "get", "plugins.slots.memory"])).toBe(120_000);
+  });
+
   it("fails clearly, without spawning, when there is no CLI entry to re-invoke", async () => {
     // argv[1] is the OpenClaw CLI entry when the plugin runs under the real CLI; embedded or
     // unusual hosts may not have one, and spawning node with junk args would only yield a cryptic error.
