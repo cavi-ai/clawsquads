@@ -11,6 +11,7 @@ import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backin
 import { removeMemberNotes, removeMemberSkill } from "../../profiles/member/member-note.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { squadPipelinePath, validateSquadPipeline } from "../../workflow/lobster/lobster-pipeline.js";
+import { removeWorkflowSchedules, withWorkflowScheduleLock } from "../../workflow/workflow-schedules.js";
 import { removeMemberConfigPatch, type HostConfigDraft } from "../squad-config-patch.js";
 import { buildSquadPlan, resolveMemberWorkspace } from "./squad-plan.js";
 import { SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
@@ -69,6 +70,14 @@ async function removeEmptyDir(dir: string): Promise<void> {
  * managed one; nothing outside it is deleted, and a member workspace is only ever edited.
  */
 export async function disbandSquad(deps: DisbandDeps, manifest: SquadManifest, squadDir: string): Promise<DisbandResult> {
+  return withWorkflowScheduleLock(manifest.id, async () => {
+    const schedules = await removeWorkflowSchedules(deps.run, manifest.id);
+    if (!schedules.ok) throw new Error(schedules.errors.join("\n"));
+    return disbandAfterUnscheduling(deps, manifest, squadDir);
+  });
+}
+
+async function disbandAfterUnscheduling(deps: DisbandDeps, manifest: SquadManifest, squadDir: string): Promise<DisbandResult> {
   const members = listFirstClassMembers(manifest);
   const roster = await (deps.listAgents ?? listHostAgents)(deps.run).catch((): HostAgent[] => []);
   const cleaned: string[] = [];

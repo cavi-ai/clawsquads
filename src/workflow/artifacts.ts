@@ -1,9 +1,11 @@
-import path from "node:path";
 import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShell, usesOpenShellHandoff } from "../host/host-sandbox.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { matchesTool } from "../squad/member-tool-policy.js";
 import { resolveBoardAdapter, resolveBoardAdapterId } from "../workboard/adapters/index.js";
+import { artifactName, textArtifacts, transferNames } from "./artifact-names.js";
+
+export { artifactName, referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
 
 /** True when a squad uses direct/internal execution where Workboard attachment handoffs are unnecessary. */
 export function usesInternalHandoff(manifest: SquadManifest, hostConfig?: unknown): boolean {
@@ -25,15 +27,6 @@ export function handoffGuidance(manifest: SquadManifest, hostConfig?: unknown): 
   return "Use " + manifest.sharedMount + " only when the current turn confirms that Docker mount. On OpenShell, use Workboard attachments and squad_handoff.";
 }
 
-/** Names are relative to the team root, including paths prefixed with that root. */
-export function artifactName(manifest: SquadManifest, value: string): string | undefined {
-  const root = manifest.sandbox.enabled ? manifest.sharedMount : manifest.sharedDir;
-  const prefix = root.endsWith("/") ? root : root + "/";
-  const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
-  if (/[:\\\u0000-\u001f\u007f]/.test(name) || name.split("/").some((part) => !part || part.startsWith("."))) return undefined;
-  return name;
-}
-
 export function outputNames(manifest: SquadManifest): Set<string> {
   const names = new Set<string>();
   for (const workflow of listWorkflows(manifest)) {
@@ -45,26 +38,6 @@ export function outputNames(manifest: SquadManifest): Set<string> {
     }
   }
   return names;
-}
-
-/** Large media and directories require externally retrievable artifact references. */
-export function textArtifacts(manifest: SquadManifest, paths: SquadWorkflowStep["outputs"]): string[] {
-  return [...new Set((paths ?? []).flatMap((file) => {
-    const name = artifactName(manifest, file);
-    return name && /^\.(?:md|txt|csv|json|yaml|yml|srt|vtt|patch|diff)$/i.test(path.posix.extname(name)) ? [name] : [];
-  }))];
-}
-
-export function referenceArtifacts(manifest: SquadManifest, paths: SquadWorkflowStep["outputs"]): string[] {
-  const text = new Set(textArtifacts(manifest, paths));
-  return [...new Set((paths ?? []).flatMap((file) => {
-    const name = artifactName(manifest, file.replace(/\/$/, ""));
-    return name && !text.has(name) ? [name] : [];
-  }))];
-}
-
-export function transferNames(manifest: SquadManifest, paths: SquadWorkflowStep["outputs"]) {
-  return [...textArtifacts(manifest, paths), ...referenceArtifacts(manifest, paths)];
 }
 
 export function boardSupportsAttachments(board: WorkboardPort | undefined): boolean {

@@ -22,6 +22,7 @@ import { compareWorkflowEngines, defaultWorkflowEngineRegistry, resolveWorkflowE
 import { createWorkflowEngineRegistry, type WorkflowEngineAdapter } from "../../src/workflow/engine-adapter.js";
 import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-runner.js";
 import { saveRunState } from "../../src/workflow/direct/direct-state.js";
+import { langGraphCheckpointPath, loadLangGraphCheckpoint } from "../../src/workflow/adapters/langgraph-checkpoints.js";
 import { workflowLinkOfCard } from "../../src/workflow/workflow-card-link.js";
 import { workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import { cliHarness } from "../helpers/cli-harness.js";
@@ -315,10 +316,11 @@ describe("adapter-first workflow engine UX", () => {
     expect(calls.some(([command]) => command === "agent")).toBe(false);
   });
 
-  it.runIf(process.env.CLAWSQUADS_BROWSER === "1").each(["approve", "cancel"] as const)("can %s a saved Direct run after reloading the Workflows tab in Chrome", async (action) => {
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1").each(["approve", "cancel", "langgraph"] as const)("continues a saved workflow (%s) after reloading the Workflows tab in Chrome", async (action) => {
     const { chromium } = await import("playwright-core");
     const interrupted = action === "cancel";
-    const { dir, manifest, workflow } = await makeSquad({ engine: "direct", boardAdapter: interrupted ? "internal" : "openclaw" });
+    const langgraph = action === "langgraph";
+    const { dir, manifest, workflow } = await makeSquad({ engine: langgraph ? "langgraph" : "direct", boardAdapter: interrupted ? "internal" : "openclaw" });
     workflow.id = `reload-${action}`;
     const runId = `${workflow.id}-r1`;
     workflow.steps[0]!.approval = { prompt: "Start the plan?" };
@@ -339,7 +341,7 @@ describe("adapter-first workflow engine UX", () => {
       });
       if (!mirror.ok) throw new Error(mirror.errors.join(", "));
       mirrorId = mirror.value.cardId;
-    } else {
+    } else if (!langgraph) {
       const { deps } = harness({ run, manifestPath }, manifest);
       expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id })).toMatchObject({
         ok: true, runId, status: "needs_approval",
@@ -356,8 +358,25 @@ describe("adapter-first workflow engine UX", () => {
       registry: createStaticRegistry([{ id: manifest.id, path: manifestPath, manifest }]),
       ledgerPath: path.join(dir, "ledger.sqlite"), run, prewarm: false,
     });
-    const server = createServer((req, res) => {
-      const route = routes.get(new URL(req.url ?? "/", "http://localhost").pathname);
+    const decisions: unknown[] = [];
+    const threadId = "reload-thread";
+    const server = createServer(async (req, res) => {
+      const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+      if (langgraph && pathname.startsWith("/test-langgraph/threads")) {
+        res.setHeader("Content-Type", "application/json");
+        if (pathname.endsWith("/threads")) res.end(JSON.stringify({ thread_id: threadId }));
+        else if (pathname.endsWith("/runs/wait")) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { command?: unknown };
+          if (body.command) {
+            decisions.push(body.command);
+            res.end(JSON.stringify({ status: "completed" }));
+          } else res.end(JSON.stringify({ __interrupt__: [{ id: "review-plan", value: { stepId: "plan" } }] }));
+        } else res.end(JSON.stringify({ metadata: { squad_id: manifest.id, workflow_id: workflow.id, assistant_id: workflow.id } }));
+        return;
+      }
+      const route = routes.get(pathname);
       if (route) void route(req, res);
       else res.writeHead(404).end();
     });
@@ -370,11 +389,30 @@ describe("adapter-first workflow engine UX", () => {
     }, 20_000);
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Panel listener is unavailable");
+    if (langgraph) {
+      const previous = process.env.LANGGRAPH_API_URL;
+      process.env.LANGGRAPH_API_URL = `http://127.0.0.1:${address.port}/test-langgraph`;
+      onTestFinished(() => {
+        if (previous === undefined) delete process.env.LANGGRAPH_API_URL;
+        else process.env.LANGGRAPH_API_URL = previous;
+      });
+    }
 
     browser = await chromium.launch({ headless: true, channel: "chrome" });
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=${manifest.id}#workflows`);
+    if (langgraph) {
+      await page.locator(`[data-workflow-start="${workflow.id}"]`).first().click();
+      const approve = page.locator('[data-wf-langgraph-resume="approve"]');
+      await approve.waitFor();
+      await page.reload();
+      await approve.click();
+      const file = langGraphCheckpointPath(manifest.id, workflow.id);
+      await expect.poll(() => loadLangGraphCheckpoint(file), { timeout: 10_000 }).toMatchObject({ threadId, closed: true });
+      expect(decisions).toEqual([{ resume: { "review-plan": { approved: true, stepId: "plan" } } }]);
+      return;
+    }
     const button = page.locator(`[data-wf-direct-resume="${action}"][data-wf-run-id="${runId}"]`);
     await button.waitFor();
     if (mirrorId) {

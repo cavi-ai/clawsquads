@@ -19,6 +19,7 @@ import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../li
 import { readHostLibraryConfig } from "../../library/library-run.js";
 import { reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
 import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
+import { readLangGraphApprovals } from "../../workflow/adapters/langgraph-checkpoints.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
 import { createSwrCache } from "./stores/swr-cache.js";
 import { memberMatrix } from "./views/member-matrix.js";
@@ -53,7 +54,7 @@ export type LedgerLiveData = SampleCardsResult & {
 };
 /** What a running card's member has done so far in this run. */
 export type CardActivity = { calls: number; tokens: number; tools: number; lastAt: number; tool?: string; toolAt?: number; thinkingSince?: number };
-export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; interruptedDirectRuns?: DirectRunIdentity[]; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
+export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; interruptedDirectRuns?: DirectRunIdentity[]; langGraphApprovals?: Awaited<ReturnType<typeof readLangGraphApprovals>>; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
 export type LiveDataDeps = {
   modelLocality?: ModelLocality;
   run: ClawCommandRunner;
@@ -183,6 +184,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
 
   const records = new Map<string, Record<string, unknown>>();
   const directRuns = source("workboard", deps, () => readDirectRunCheckpoints(manifest, undefined, (deps.now ?? Date.now)()));
+  const langGraph = readLangGraphApprovals(manifest);
   const cards = source("workboard", deps, async () => {
     type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
     const port = boardPortFor(manifest, { run: deps.run, hostConfig: deps.hostConfig?.(), workboard: deps.workboard });
@@ -351,7 +353,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
         })()
       : undefined;
 
-  const [g, c, u, k, r, d] = await Promise.all([gateway, cards, usage, knowledge, runs, directRuns]);
+  const [g, c, u, k, r, d, l] = await Promise.all([gateway, cards, usage, knowledge, runs, directRuns, langGraph]);
 
   const readGuard = deps.readGuard;
   const guard =
@@ -423,6 +425,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     ...live,
     ...(d.ok && d.data.approvals.length ? { directApprovals: d.data.approvals } : {}),
     ...(d.ok && d.data.interrupted.length ? { interruptedDirectRuns: d.data.interrupted } : {}),
+    ...(l.length ? { langGraphApprovals: l } : {}),
     ...(ledger?.ok && promotions.length ? { promotions } : {}),
   };
   const snapshot = { ...activity, matrix: memberMatrix(manifest, runtimeConfig, activity, grades) };
