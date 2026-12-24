@@ -8,7 +8,8 @@ import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
-import { recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
+import { workflowHandoffLink, type WorkflowBoardCard } from "../workflow/workflow-card-link.js";
+import { recordedWorkflowRevision, workflowRevision } from "../workflow/workflow-run.js";
 import { listBoardCards, workboardExecution } from "../host/host-port.js";
 import { resolveBoardAdapterId, resolveBoardPort } from "./adapters/index.js";
 import { validateHttpsArtifactUrl, validateTextAttachmentBase64 } from "./internal-board-attachments.js";
@@ -60,15 +61,14 @@ function attachment(card: WorkflowBoardCard, name: string) {
 
 /** Bind the caller to its dispatched card and the exact upstream run, never to a supplied attachment ID. */
 export function handoffFor(manifest: SquadManifest, cards: WorkflowBoardCard[], cardId: string, worker: Worker, review = false, hostConfig?: unknown) {
-  const links = workflowCardLinks(manifest.id, cards);
-  const link = links.get(cardId);
   const card = cards.find((entry) => entry.id === cardId);
   if (!card) throw new Error("Card missing from this squad's Workboard.");
-  if (!link) return undefined;
+  const link = workflowHandoffLink(card);
+  if (!link || link.squadId !== manifest.id) return undefined;
   const metadata = card.metadata as Metadata | undefined;
-  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflow);
+  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
   if (workflow && !usesOpenShellHandoff(manifest, hostConfig, workflow)) return undefined;
-  const step = workflow?.steps.find((entry) => entry.id === link.step);
+  const step = workflow?.steps.find((entry) => entry.id === link.stepId);
   const { sessionKey: session, runId } = workboardExecution(card);
   if (card.status !== (review ? "review" : "running") ||
       (!review && (!worker.agentId || !worker.sessionKey || card.agentId !== worker.agentId || session !== worker.sessionKey)) ||
@@ -88,11 +88,11 @@ export function handoffFor(manifest: SquadManifest, cards: WorkflowBoardCard[], 
     if (sources.length !== 1) throw new Error("Expected one direct producer for " + name);
     const candidates = cards.filter((c) => {
       if (typeof c.id !== "string" || !parents.has(c.id) || c.status !== "done") return false;
-      const parent = links.get(c.id);
+      const parent = workflowHandoffLink(c);
       const meta = c.metadata as Metadata | undefined;
-      return parent?.workflow === link.workflow && parent.run === link.run && meta?.automation?.boardId === manifest.id &&
+      return parent?.squadId === manifest.id && parent.workflowId === link.workflowId && parent.runKey === link.runKey && meta?.automation?.boardId === manifest.id &&
         meta.archivedAt === undefined && recordedWorkflowRevision([c]) === revision &&
-        sources.some((s) => s.id === parent.step && s.runner === c.agentId);
+        sources.some((s) => s.id === parent.stepId && s.runner === c.agentId);
     });
     if (references.has(name) && candidates.length === 1) {
       const source = candidates[0]!;

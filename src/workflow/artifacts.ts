@@ -30,7 +30,7 @@ export function artifactName(manifest: SquadManifest, value: string): string | u
   const root = manifest.sandbox.enabled ? manifest.sharedMount : manifest.sharedDir;
   const prefix = root.endsWith("/") ? root : root + "/";
   const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
-  if (/[:\\\u0000-\u001f]/.test(name) || name.split("/").some((part) => !part || part.startsWith("."))) return undefined;
+  if (/[:\\\u0000-\u001f\u007f]/.test(name) || name.split("/").some((part) => !part || part.startsWith("."))) return undefined;
   return name;
 }
 
@@ -75,10 +75,10 @@ export function directArtifactTransferIssue(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
   hostConfig: unknown,
-  options?: { board?: WorkboardPort },
+  options?: { board?: WorkboardPort; nativeWorkboard?: boolean },
 ) {
   if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return;
-  if (boardSupportsAttachments(options?.board)) return;
+  if (boardSupportsAttachments(options?.board)) return handoffContractIssues(manifest, workflow, options?.nativeWorkboard === true)[0];
   const stepIndex = workflow.steps.findIndex((step) => step.inputs?.length || step.outputs?.length);
   if (stepIndex === -1) return;
   return { stepIndex, message: "This OpenShell workflow needs a board adapter with artifact handoffs for its declared files. Select a board and engine that support those handoffs." };
@@ -94,10 +94,13 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
     const issue = directArtifactTransferIssue(manifest, workflow, hostConfig);
     return issue ? [issue] : [];
   }
+  return handoffContractIssues(manifest, workflow, adapter?.id === "openclaw");
+}
+
+function handoffContractIssues(manifest: SquadManifest, workflow: SquadWorkflow, nativeWorkboard: boolean) {
   const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
   const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));
   const issues: { stepIndex: number; message: string }[] = [];
-  const isOpenClawBoard = adapter?.id === "openclaw";
   for (const [stepIndex, step] of workflow.steps.entries()) {
     const deny = members.get(step.runner)?.tools?.deny ?? [];
     for (const field of ["inputs", "outputs"] as const) {
@@ -107,11 +110,10 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
         }
       }
     }
-    if (textArtifacts(manifest, step.outputs).length) {
-      const writeTool = isOpenClawBoard ? "workboard_attachment_add" : "squad_handoff";
-      if (matchesTool(deny, writeTool)) {
-        issues.push({ stepIndex, message: `${step.runner} denies ${writeTool} for required outputs.` });
-      }
+    const writeTool = nativeWorkboard ? "workboard_attachment_add" : "squad_handoff";
+    const hasOutputs = nativeWorkboard ? textArtifacts(manifest, step.outputs).length : outputs[stepIndex]!.size;
+    if (hasOutputs && matchesTool(deny, writeTool)) {
+      issues.push({ stepIndex, message: `${step.runner} denies ${writeTool} for required outputs.` });
     }
     for (const name of outputs[stepIndex]!) {
       if (name.length > 240) issues.push({ stepIndex, message: "Workboard handoff names must fit in 240 characters." });

@@ -21,7 +21,7 @@ import { directEngineAdapter } from "../../src/workflow/adapters/direct-adapter.
 import { openShellHandoffIssues } from "../../src/workflow/artifacts.js";
 import { registerWorkflowAssignGate } from "../../src/workflow/assign-gate.js";
 import { runDirectWorkflow } from "../../src/workflow/direct/direct-runner.js";
-import { runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
+import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import { runWorkflowStart } from "../../src/workflow/workboard-workflow.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { cliHarness } from "../helpers/cli-harness.js";
@@ -253,7 +253,7 @@ describe("adapter-first routing & artifact handoff fixes", () => {
     }
   });
 
-  it("Bug #2: direct engine succeeds on internal board with declared outputs, refuses openclaw board without attachments", async () => {
+  it("refuses Direct handoffs on a board without attachments and rejects invalid declarations before dispatch", async () => {
     const dir = await makeTempDir();
     const manifest = makeOpenShellManifest(dir);
     const wf = manifest.workflows![0]!;
@@ -266,20 +266,76 @@ describe("adapter-first routing & artifact handoff fixes", () => {
     });
     expect(openclawNoMirror.ok).toBe(false);
     if (!openclawNoMirror.ok) expect(openclawNoMirror.errors[0]).toMatch(/artifact handoffs/);
+    const run = vi.fn(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+    wf.steps[0]!.outputs = ["bad:name"];
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    expect(await runDirectWorkflow({ manifest, workflow: wf, board, run, hostConfig: OPENSHELL_CFG, stateDir: dir }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("not a valid Workboard handoff path")] });
+    expect(run).not.toHaveBeenCalled();
+  });
 
-    // Direct Lobster on an internal-board squad with declared outputs runs without rejecting upfront.
-    const lobsterErr = await runSquadLobsterWorkflow({
-      manifest,
-      workflow: wf,
-      hostConfig: OPENSHELL_CFG,
-      stateDir: path.join(dir, "lobster"),
-      approvals: { run: async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "ok" }] } }), stderr: "" }) },
-      runtime: {
-        runToolRequest: async () => ({ ok: true, status: "ok", output: [] }),
-        resumeToolRequest: async () => ({ ok: true, status: "ok", output: [] }),
-      },
+  it.each(["listCards", "createCard", "updateCard"] as const)("refuses Direct dispatch when the required board %s fails", async (method) => {
+    const dir = await makeTempDir();
+    const manifest = makeOpenShellManifest(dir);
+    const run = vi.fn(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+    const internal = createInternalBoardPort({ stateDir: dir, run });
+    const board = { ...internal, [method]: async () => ({ ok: false as const, kind: "unreadable" as const, errors: ["Board unavailable"] }) };
+    const result = await runDirectWorkflow({
+      manifest, workflow: manifest.workflows![0]!, run, board, hostConfig: OPENSHELL_CFG, stateDir: dir,
     });
-    expect(lobsterErr.ok).toBe(true);
+    expect(result).toMatchObject({ ok: false, errors: [expect.stringMatching(/handoff/i)] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("restores Direct Lobster handoff cards across an approval", async ({ onTestFinished }) => {
+    const dir = await makeTempDir();
+    vi.stubEnv("OPENCLAW_STATE_DIR", dir);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    const manifest = makeOpenShellManifest(dir);
+    const workflow = manifest.workflows![0]!;
+    workflow.steps[0]!.outputs = ["/squad/setup.json"];
+    workflow.steps[1]!.inputs = ["/squad/setup.json"];
+    workflow.steps[1]!.approval = { prompt: "Verify the probe?" };
+    type HandoffFactory = (ctx: { agentId: string; sessionKey: string }) => {
+      execute(id: string, params: Record<string, string>): Promise<{ content: Array<{ text: string }> }>;
+    };
+    let handoff: HandoffFactory | undefined;
+    const api = {
+      registerTool: (factory: HandoffFactory) => { handoff = factory; },
+      on: () => {},
+    } as unknown as OpenClawPluginApi;
+    const run = vi.fn(async (args: string[]) => {
+      const agentId = args[args.indexOf("--agent") + 1]!;
+      const sessionKey = `agent:${agentId}:${args[args.indexOf("--session-key") + 1]}`;
+      const prompt = args[args.indexOf("--message") + 1]!;
+      const cardId = /Card ID: (card_[a-f0-9]+)/.exec(prompt)?.[1];
+      if (!cardId || !handoff) throw new Error("Missing handoff card or tool");
+      const tool = handoff({ agentId, sessionKey });
+      if (agentId === "lead") {
+        expect(prompt).toContain("Outputs: setup.json");
+        await tool.execute("write-setup", { action: "write", cardId, fileName: "setup.json", content: '{"setup":true}' });
+      } else {
+        expect(prompt).toContain("Inputs: setup.json");
+        const read = await tool.execute("read-setup", { cardId, fileName: "setup.json" });
+        expect(read.content[0]?.text).toBe('{"setup":true}');
+        await tool.execute("write-probe", { action: "write", cardId, fileName: "probe.json", content: '{"verified":true}' });
+      }
+      return { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "finished" }] } }), stderr: "" };
+    });
+    registerHandoff(api, { call: async () => { throw new Error("Unexpected Workboard RPC"); }, run, squadForMember: () => manifest, readHostConfig: () => OPENSHELL_CFG });
+    const board = createInternalBoardPort({ run });
+    const options = { manifest, workflow, direct: true, board, hostConfig: OPENSHELL_CFG, stateDir: path.join(dir, "lobster"), approvals: { run } };
+    const paused = await runSquadLobsterWorkflow(options);
+    if (!paused.ok) throw new Error(paused.errors.join("\n"));
+    expect(paused.status).toBe("needs_approval");
+    expect(run).toHaveBeenCalledTimes(1);
+
+    const resumed = await resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval?.resumeToken });
+    if (!resumed.ok) throw new Error(resumed.errors.join("\n"));
+    expect(resumed.status).toBe("ok");
+    expect(run).toHaveBeenCalledTimes(2);
+    const listed = await board.listCards(manifest.id);
+    expect(listed).toMatchObject({ ok: true, value: [{ status: "done" }, { status: "done" }] });
   });
 
   it("Bug #3: assign-gate, records-data, and direct-adapter route through resolved board adapters", async () => {

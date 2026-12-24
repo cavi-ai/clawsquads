@@ -91,7 +91,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
     now: deps.now,
   });
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port }) : undefined;
+  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
   if (transfer) return fail(transfer.message);
   const createCard = usePort
     ? async (spec: SquadCardSpec): Promise<CreateSquadCardResult> => {

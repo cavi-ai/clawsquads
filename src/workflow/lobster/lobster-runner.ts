@@ -9,7 +9,7 @@ import { Readable, Writable } from "node:stream";
 import { coerceSecretRef, resolveSecretRefValues, resolveStateDir, type OpenClawPluginApi } from "../../../api.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import type { LedgerStatus, WorkflowApprovalPort } from "../../ledger/ledger-types.js";
-import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
@@ -23,7 +23,7 @@ import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_H
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
 import { directStepSessionKey, latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
-import { DIRECT_WORKFLOW_CARD_LABEL } from "../workflow-card-link.js";
+import { DIRECT_WORKFLOW_CARD_LABEL, lobsterWorkflowCardKey, workflowHandoffLink } from "../workflow-card-link.js";
 import { approvalBinding, approvalKey, approvedSteps, buildWorkflowStepCardSpec, heldApproval, readBoardCards, workflowCardLabels, workflowRevision, workflowRunState, workflowStepGate } from "../workflow-run.js";
 import { asRecord, fail, type Failure } from "../../values.js";
 
@@ -268,6 +268,40 @@ function directBoardFor(
   return resolveBoardPort(manifest, { run, callGateway, hostConfig }).port;
 }
 
+async function prepareLobsterHandoff(
+  board: WorkboardPort, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflowStep, runKey: string, startedAt: number,
+): Promise<string> {
+  const parents: string[] = [];
+  if (step.needs?.length) {
+    const listed = await board.listCards(manifest.id, { includeArchived: false });
+    if (!listed.ok) throw new Error(listed.errors.join("\n"));
+    const parentCards = new Map<string, string>();
+    for (const card of listed.value) {
+      const link = workflowHandoffLink(card);
+      if (link?.squadId === manifest.id && link.workflowId === workflow.id && link.runKey === runKey &&
+          card.status === "done" && typeof card.id === "string" && asRecord(card.metadata)?.archivedAt === undefined) {
+        parentCards.set(link.stepId, card.id);
+      }
+    }
+    for (const id of step.needs) {
+      const parent = parentCards.get(id);
+      if (!parent) throw new Error(`Missing completed handoff card for step ${id}.`);
+      parents.push(parent);
+    }
+  }
+  const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: 1, parents, handoff: "internal", engine: "direct" });
+  if (!built.ok) throw new Error(built.errors.join("\n"));
+  const created = await board.createCard({ ...built.spec, idempotencyKey: lobsterWorkflowCardKey(manifest.id, workflow.id, runKey, step.id), status: "blocked" });
+  if (!created.ok) throw new Error(created.errors.join("\n"));
+  const id = created.value.cardId;
+  const sessionKey = `agent:${step.runner}:${directStepSessionKey(manifest.id, workflow.id, runKey, step.id)}`;
+  const updated = await board.updateCard({
+    id, patch: { status: "running", startedAt, sessionKey, labels: [...workflowCardLabels(workflow, step.id, false), DIRECT_WORKFLOW_CARD_LABEL] },
+  });
+  if (!updated.ok) throw new Error(updated.errors.join("\n"));
+  return id;
+}
+
 function directStepRegistry(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
@@ -275,8 +309,8 @@ function directStepRegistry(
   runKey: string,
   handoff?: { board: WorkboardPort; hostConfig: unknown },
 ) {
-  const stepCards = new Map<string, string>();
-  const useHandoff = Boolean(handoff && boardSupportsAttachments(handoff.board) && usesOpenShellHandoff(manifest, handoff.hostConfig, workflow));
+  const board = handoff && boardSupportsAttachments(handoff.board) && usesOpenShellHandoff(manifest, handoff.hostConfig, workflow) &&
+    workflow.steps.some((step) => step.inputs?.length || step.outputs?.length) ? handoff.board : undefined;
   const command = {
     name: DIRECT_LOBSTER_STEP_COMMAND,
     meta: {
@@ -303,22 +337,8 @@ function directStepRegistry(
         typeof prior[id] === "string" ? [[id, prior[id]]] : []));
       ctx.assertInvocationCurrent?.();
       ctx.onNonRetryableSideEffect?.();
-      let cardId: string | undefined;
       const startedAt = Date.now();
-      const board = useHandoff ? handoff!.board : undefined;
-      if (board) {
-        const parents = (step.needs ?? []).map((need) => stepCards.get(need)).filter((id): id is string => Boolean(id));
-        const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: 1, parents, handoff: "internal", engine: "direct" });
-        if (built.ok) {
-          const created = await board.createCard({ ...built.spec, idempotencyKey: `${built.spec.idempotencyKey}:lobster:${runKey}`, status: "running" as typeof built.spec.status });
-          if (created.ok) {
-            cardId = created.value.cardId;
-            stepCards.set(step.id, cardId);
-            const sessionKey = `agent:${step.runner}:${directStepSessionKey(manifest.id, workflow.id, runKey, step.id)}`;
-            await board.updateCard({ id: cardId, patch: { status: "running", startedAt, sessionKey, labels: [...workflowCardLabels(workflow, step.id, false), DIRECT_WORKFLOW_CARD_LABEL] } });
-          }
-        }
-      }
+      const cardId = board ? await prepareLobsterHandoff(board, manifest, workflow, step, runKey, startedAt) : undefined;
       const handoffInstruction = board && (step.inputs?.length || step.outputs?.length) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
       const raw = await runDirectWorkflowStep({ run }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
       let result = raw;
@@ -330,7 +350,10 @@ function directStepRegistry(
         }
       }
       if (board && cardId) {
-        await board.updateCard({ id: cardId, patch: { status: result.ok ? "done" : "blocked", metadata: { automation: { summary: result.ok ? result.text : result.error } } } }).catch(() => undefined);
+        const updated = await board.updateCard({
+          id: cardId, patch: { status: result.ok ? "done" : "blocked", metadata: { automation: { summary: result.ok ? result.text : result.error } } },
+        }).catch(() => undefined);
+        if (result.ok && !updated?.ok) throw new Error(`Could not finish the handoff card for step ${step.id}.`);
       }
       if (!result.ok) throw new Error(`Direct step ${step.id} failed: ${result.error}`);
       return { output: Readable.from([{ details: { step: { ...result, status: "done" } } }]) };

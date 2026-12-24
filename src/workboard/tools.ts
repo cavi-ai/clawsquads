@@ -139,7 +139,7 @@ export function registerSquadWorkboardTools(
     }
     const hostConfig = deps.readHostConfig();
     const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-    const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port }) : undefined;
+    const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
     if (transfer) throw new SquadToolError(transfer.message);
     const step = workflow.steps.find((entry) => entry.id === stepId);
     if (!step) {
