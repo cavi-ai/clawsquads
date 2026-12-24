@@ -24,6 +24,8 @@ describe("parseCardId", () => {
   });
   it("reads a nested card.id behind the [plugins] log prefix", () => {
     expect(parseCardId('[plugins] {"card":{"id":"card-2","title":"x"}}')).toBe("card-2");
+    expect(parseCardId('[plugins] {\n  "card": {"id":"card-3"}\n}')).toBe("card-3");
+    expect(parseCardId('[plugins] loaded {board}\n{"id":"card-4"}')).toBe("card-4");
   });
   it("is undefined when there is no id", () => {
     expect(parseCardId("nothing here")).toBeUndefined();

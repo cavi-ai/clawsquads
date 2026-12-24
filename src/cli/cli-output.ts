@@ -17,7 +17,7 @@ export function parseCliJsonValue<T>(output: string): T | undefined {
   }
 }
 
-/** A JSON object after optional prose or a notice, starting at its first brace. */
+/** A JSON object after optional prose or a plugin notice. */
 export function parseJsonOutput<T = Record<string, unknown>>(output: string): T | undefined {
   const start = output.indexOf("{");
   if (start < 0) {
@@ -26,8 +26,10 @@ export function parseJsonOutput<T = Record<string, unknown>>(output: string): T 
   try {
     return JSON.parse(output.slice(start)) as T;
   } catch {
-    // The text after the first brace is not JSON.
-    return undefined;
+    // The first brace can belong to a startup notice rather than the command result.
+    if (!output.slice(0, start).includes("[plugins]")) return undefined;
+    const reply = parseCliJsonValue<unknown>(output);
+    return reply && typeof reply === "object" && !Array.isArray(reply) ? reply as T : undefined;
   }
 }
 

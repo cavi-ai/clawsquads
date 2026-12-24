@@ -1,4 +1,5 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { parseCliJsonValue } from "../cli/cli-output.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 
 /**
@@ -15,23 +16,18 @@ export type GatewayWork =
 const STATUS_TIMEOUT_MS = "8000";
 
 export function parseActiveWork(stdout: string, ownRootRequests = 0): GatewayWork {
-  const start = stdout.indexOf("{");
-  if (start < 0) return { state: "unreadable", reason: "status printed no JSON" };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout.slice(start));
-  } catch {
-    return { state: "unreadable", reason: "status JSON did not parse" };
-  }
-  const budget = (parsed as { shutdownBudget?: { activeWork?: unknown } } | null)?.shutdownBudget;
-  const work = budget?.activeWork;
+  const status = parseCliJsonValue<{ shutdownBudget?: { activeWork?: unknown } }>(stdout);
+  if (status === undefined) return { state: "unreadable", reason: "status returned no readable JSON" };
+  const work = status?.shutdownBudget?.activeWork;
   if (!work || typeof work !== "object" || Array.isArray(work)) {
     return { state: "unreadable", reason: "status reports no shutdownBudget.activeWork" };
   }
   const busy: Record<string, number> = {};
   for (const [key, count] of Object.entries(work as Record<string, unknown>)) {
-    let n = Number(count);
-    if (!Number.isFinite(n)) return { state: "unreadable", reason: `activeWork.${key} is not a number` };
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+      return { state: "unreadable", reason: `activeWork.${key} is not a valid count` };
+    }
+    let n = count;
     // The caller's own HTTP request is active root work to the host; it is not work to wait for.
     if (key === "rootRequests") n = Math.max(0, n - Math.max(0, ownRootRequests));
     if (n > 0) busy[key] = n;

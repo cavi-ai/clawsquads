@@ -31,6 +31,26 @@ function manifest() {
 }
 
 describe("runLibrarySetup", () => {
+  it.each(["status", "list", "create"])("finishes setup after a plugin notice before %s output", async stage => {
+    const host = hostFixture();
+    const run = async (args: string[]) => {
+      const result = await host.run(args);
+      const operation = args[0] === "workboard" ? "list" : args[2] === "workboard.cards.create" ? "create" : args[2];
+      if (operation === stage) {
+        const body = stage === "list" ? { cards: JSON.parse(result.stdout) } : JSON.parse(result.stdout);
+        result.stdout = "[plugins] loaded {board}\n" + JSON.stringify(body, null, 2);
+      }
+      return result;
+    };
+    const input = { manifest: manifest(), mode: "team" as const, run, mutateConfig: host.mutateConfig };
+    const setup = await runLibrarySetup(input);
+    expect(setup.refusals).toEqual([]);
+    expect(setup.cards?.failed).toEqual([]);
+    expect(setup.cards?.created).toHaveLength(2);
+    expect((await runLibrarySetup(input)).cards?.reused).toHaveLength(2);
+    expect(host.cards).toHaveLength(2);
+  });
+
   it.each(["lead", ["lead", 5], null, {}])("rejects malformed store membership %j on both host read paths", async agents => {
     const stores = { "squad-garden": { agents } };
     const host = hostFixture({ plugins: { entries: { knowledge: { config: { stores } } } } });
