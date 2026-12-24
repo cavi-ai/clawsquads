@@ -13,6 +13,8 @@ import { registerClawsquadsCli } from "./src/cli.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "./src/manifest/squad-manifest-file.js";
 import { createSquadRegistry, findNativeAgentClaim, routerFor } from "./src/squad/squad-registry.js";
 import { registerEphemeralSpawnHook } from "./src/profiles/ephemeral/ephemeral-spawn-hook.js";
+import { createLaneSessionRegistry, registerLaneRuntimeEnforcement } from "./src/profiles/ephemeral/lane-runtime-enforce.js";
+import { syncSquadMemberDocs } from "./src/profiles/member/member-sync.js";
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "./src/memory/memory-tools.js";
 import { createSquadMemoryCorpusSupplement } from "./src/memory/corpus-supplement.js";
 import { registerSquadTools } from "./src/tools.js";
@@ -207,6 +209,12 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
           api.logger?.warn?.(`clawsquads: pending workflow apply failed: ${formatErrorMessage(error)}`);
         },
       );
+      for (const entry of registry.list()) {
+        if (!entry.manifest) continue;
+        void syncSquadMemberDocs(entry.manifest, readHostConfig).catch((error: unknown) => {
+          api.logger?.warn?.(`clawsquads: member docs sync failed for ${entry.id}: ${formatErrorMessage(error)}`);
+        });
+      }
     });
     // Shared with the memory corpus supplement below, so the two never open a second SQLite handle
     // for the same squad's memory tree.
@@ -227,6 +235,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       const claim = findNativeAgentClaim(listManifests(), agentId);
       return claim && claim !== "ambiguous" ? claim.manifest : undefined;
     };
+    const laneRegistry = createLaneSessionRegistry();
     registerEphemeralSpawnHook(api, {
       callGateway,
       router,
@@ -234,6 +243,12 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       readHostConfig,
       listManifests,
       squadsForProfile: (profileId) => registry.byEphemeral(profileId).map((entry) => entry.manifest!),
+      onLaneSpawn: (entry) => laneRegistry.recordPendingSpawn(entry),
+    });
+    registerLaneRuntimeEnforcement(api, {
+      registry: laneRegistry,
+      squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+      squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
     });
     // Apply the member policy before the first command and record denials after commands finish.
     const enforcement = registerOpenShellPolicyEnforcement(api, {
@@ -279,6 +294,8 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const proposalCapture = createSquadProposalCapture({ registry, store: squadProposals, run, readHostConfig, handOff: squadApply.handOff });
     registerSquadContextHook(api, {
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
+      squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+      activeLaneForSession: (sessionKey) => laneRegistry.getActiveLane(sessionKey),
       readHostConfig,
       notice: (ctx) => proposalCapture.noticeFor(ctx),
       guide: (ctx) => proposalCapture.guideFor(ctx),

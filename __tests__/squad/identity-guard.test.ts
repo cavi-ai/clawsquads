@@ -23,7 +23,7 @@ function fixture(root: string, tools?: { allow: string[] }, model: string | null
   const parsed = parseSquadManifest({
     schemaVersion: 1, id: "team", sharedDir: path.join(root, "shared"), privateRoot: path.join(root, "private"),
     coordinator: { id: "lead", source: "host", role: "Lead" }, specialists: [], sandbox: { enabled: false },
-    ephemerals: [{ id: profile.id, purpose: profile.purpose, ...(model ? { model } : {}), ...(tools ? { tools } : {}) }],
+    ephemerals: [{ id: profile.id, purpose: profile.purpose, ...(model ? { model } : {}), ...(tools ? { isolation: "backing", tools } : {}) }],
   });
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
   return parsed.manifest;
@@ -34,19 +34,19 @@ describe("persistent identity review", () => {
     for (const entry of [
       { ...profile, model: undefined },
       { ...profile, modelWhy: "  " },
-      { ...profile, tools: { allow: ["read"] } },
+      { ...profile, isolation: "backing" as const, tools: { allow: ["read"] } },
     ]) {
       expect(parseSquadProposalInput({ goal: "Review", squad: { ...proposal, ephemerals: [entry] } })).toMatchObject({ ok: false });
     }
     expect(parseSquadProposalInput({ goal: "Review", squad: { ...proposal, ephemerals: [profile] } })).toMatchObject({ ok: true });
     expect(parseSquadProposalInput({ goal: "Review", squad: {
-      ...proposal, ephemerals: [{ ...profile, tools: { allow: ["read"] }, backingWhy: "No reusable reader; a prompt-only lane cannot enforce read-only tools." }],
+      ...proposal, ephemerals: [{ ...profile, isolation: "backing" as const, tools: { allow: ["read"] }, backingWhy: "No reusable reader; a prompt-only lane cannot enforce read-only tools." }],
     } })).toMatchObject({ ok: true });
   });
 
   it("rechecks an older pending proposal instead of allowing it to provision", async () => {
     const registry = createSquadRegistry({ squadsDir: path.join(os.tmpdir(), "clawsquads-nonexistent-identity-fixture") });
-    const result = await evaluateProposal({ ...proposal, ephemerals: [{ ...profile, tools: { allow: ["read"] } }] }, { registry });
+    const result = await evaluateProposal({ ...proposal, ephemerals: [{ ...profile, isolation: "backing", tools: { allow: ["read"] } }] }, { registry });
     expect(result.errors).toEqual(expect.arrayContaining([{ code: "proposal-policy", message: expect.stringContaining("backingWhy") }]));
   });
 

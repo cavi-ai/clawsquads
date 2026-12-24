@@ -94,6 +94,35 @@ type SpecialistLike = (SquadCoordinator | SquadSpecialist | SquadFirstClassMembe
   delegates?: string[];
 };
 
+const HEAVY_EXECUTION_TOOLS = new Set([
+  "exec",
+  "process",
+  "music_generate",
+  "video_generate",
+  "image_generate",
+  "code_execution",
+]);
+
+/**
+ * True when a managed coordinator or director declares an explicit `tools.allow` that still pulls
+ * in MCP wildcards (`*__*`) or heavy execution tools directly while the squad declares ephemerals.
+ */
+export function isOverbroadDirectorAllowlist(manifest: SquadManifest, member: SpecialistLike): boolean {
+  if (!manifest.ephemerals.length) return false;
+  const allow = member.tools?.allow;
+  if (!Array.isArray(allow) || !allow.length) return false;
+  const isDirector =
+    member.id === manifest.coordinator.id ||
+    isDirectorRole(member.role) ||
+    Boolean(member.domain && isDirectorRole(member.domain)) ||
+    Boolean(Array.isArray(member.delegates) && member.delegates.length > 0);
+  if (!isDirector) return false;
+  return allow.some((entry) => {
+    const trimmed = entry.trim().toLowerCase();
+    return trimmed.includes("__*") || HEAVY_EXECUTION_TOOLS.has(trimmed);
+  });
+}
+
 /**
  * True when a coordinator — or a specialist with a director/domain-lead role or delegates —
  * omits `tools.allow` while the squad declares ephemeral profiles. Without an explicit allowlist,

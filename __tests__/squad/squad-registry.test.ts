@@ -51,7 +51,7 @@ describe("native agent ownership", () => {
   const agentId = "alpha-eph-beta-eph-notes";
   const backed = (id: string, profile: string, lead = `${id}-lead`) => JSON.stringify({
     ...JSON.parse(squadJson(id, [lead])),
-    ephemerals: [{ id: profile, purpose: "Review notes", tools: { allow: ["read"] } }],
+    ephemerals: [{ id: profile, purpose: "Review notes", isolation: "backing", tools: { allow: ["read"] } }],
   });
 
   it.each([

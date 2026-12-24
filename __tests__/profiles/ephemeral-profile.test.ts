@@ -31,6 +31,7 @@ const scout = {
   purpose: "read-only survey of an unfamiliar codebase",
   model: "anthropic/sonnet-4.6",
   thinking: "low",
+  isolation: "backing" as const,
   tools: { allow: ["read", "grep"], deny: ["write"] },
   skills: ["code-search"],
   sharedRoots: ["/srv/reference"],
@@ -61,14 +62,16 @@ describe("ephemeral profiles", () => {
     expect(runSquadDoctor(squad).findings).toContainEqual(expect.objectContaining({ code: "ephemeral-unenforced", severity: "error" }));
   });
 
-  it("keeps skills declared-only on an unbacked profile without tools.allow", () => {
+  it("enforces skills and persona at runtime on a profile without a backing agent", () => {
     const [profile] = resolveEphemeralProfiles(
       parsed([{ id: "unbacked", purpose: "survey", skills: ["code-search"], persona: "Stay concise." }]),
     );
     expect(profile?.applied.agentId).toBeUndefined();
     expect(profile?.workspaceSkills).toBeUndefined();
-    expect(profile?.requiresProfileSupport.skills).toEqual(["code-search"]);
-    expect(profile?.requiresProfileSupport.persona).toBe(true);
+    expect(profile?.runtimeSkills).toEqual(["code-search"]);
+    expect(profile?.runtimePersona).toBe(true);
+    expect(profile?.requiresProfileSupport.skills).toBeUndefined();
+    expect(profile?.requiresProfileSupport.persona).toBeUndefined();
   });
 
   it("derives applied.thinking from effort when thinking is omitted, and lets explicit thinking win", () => {
@@ -82,10 +85,11 @@ describe("ephemeral profiles", () => {
     expect(explicit?.applied.thinking).toBe("low");
   });
 
-  it("keeps a tools.deny without tools.allow declared and spawns as the caller", () => {
+  it("enforces tools.deny at runtime without a backing agent and spawns as the caller", () => {
     const [profile] = resolveEphemeralProfiles(parsed([{ id: "scout", purpose: "survey", tools: { deny: ["write"] } }]));
     expect(profile?.applied.agentId).toBeUndefined();
-    expect(profile?.requiresProfileSupport.toolsDeny).toEqual(["write"]);
+    expect(profile?.runtimeTools).toEqual({ deny: ["write"] });
+    expect(profile?.requiresProfileSupport.toolsDeny).toBeUndefined();
   });
 
   it("never reports a run timeout as unenforceable", () => {

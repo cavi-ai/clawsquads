@@ -7,6 +7,7 @@ import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { withManifestUpdate, type ManifestTextWriter } from "../../manifest/squad-history.js";
 import { atomicWrite } from "../../memory/fact-file.js";
 import { clusterMcpTools, computeFanoutCostProof, toProposalEphemerals } from "../../profiles/mcp-profiler.js";
+import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import {
   exportProfileViaAdapter,
   importProfileViaAdapter,
@@ -87,6 +88,7 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
               }
               await write(formatManifest(validated.manifest), { actor: "cli" });
               registry.invalidate();
+              await syncSquadMemberDocs(validated.manifest, () => api.config).catch(() => undefined);
               return { written: true as const, manifestPath, added, updated };
             });
           }
@@ -292,6 +294,7 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
           if (write) {
             await write(formatManifest(validated.manifest), { actor: "cli" });
             registry.invalidate();
+            await syncSquadMemberDocs(validated.manifest, () => api.config).catch(() => undefined);
           }
         };
         if (opts.write) await withManifestUpdate(manifestPath, importProfile);

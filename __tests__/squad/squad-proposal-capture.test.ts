@@ -350,7 +350,7 @@ describe("the standing guide for an agent with no squad_propose", () => {
       privateRoot: "/srv/squads/studio/private",
       coordinator: { id: "atlas", role: "planner" },
       specialists: [{ id: "scout", role: "researcher", domain: "research" }],
-      ephemerals: [{ id: "digger", purpose: "survey", tools: { allow: ["read"] } }],
+      ephemerals: [{ id: "digger", purpose: "survey", isolation: "backing", tools: { allow: ["read"] } }],
     }));
     h.deps.registry.invalidate();
     expect(h.system("scout")).toContain("## Squad context");

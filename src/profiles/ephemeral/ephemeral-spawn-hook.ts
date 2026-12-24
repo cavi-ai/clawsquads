@@ -47,6 +47,8 @@ export type EphemeralSpawnHookDeps = {
   listManifests: () => readonly SquadManifest[];
   /** Every squad declaring a profile with this id — the fallback for a spawner that is in no squad. */
   squadsForProfile: (profileId: string) => SquadManifest[];
+  /** Records a pending lane spawn so subagent_spawned binds its child session for runtime enforcement. */
+  onLaneSpawn?: (entry: { requesterAgentId?: string; squadId: string; profileId: string; label: string }) => void;
 };
 
 /**
@@ -188,14 +190,23 @@ export function decideSpawn(
   }
   // A lane sees only its task, so the task opens with what the lane is and what it sends back.
   if (typeof params.task === "string" && params.task.trim()) {
-    const persona = agentId !== undefined ? manifest.ephemerals.find((entry) => entry.id === profile.id)?.persona?.trim() : undefined;
-    const guidance = [persona];
+    const persona = rawProfile.persona?.trim();
+    const skills = rawProfile.skills?.length
+      ? `Required skills: ${rawProfile.skills.join(", ")}. Read each skill's SKILL.md before executing.`
+      : undefined;
+    const toolBounds = [
+      rawProfile.tools?.allow?.length ? `Allowed tools: ${rawProfile.tools.allow.join(", ")}.` : undefined,
+      rawProfile.tools?.deny?.length ? `Denied tools: ${rawProfile.tools.deny.join(", ")}.` : undefined,
+    ].filter(Boolean).join(" ");
+    const guidance = [persona, skills, toolBounds || undefined];
     if (profile.memory === "private") {
       guidance.push("Use memory_search and memory_get for prior notes. Write private notes to memory/*.md in your own workspace.");
       applied.push("memory=private");
     }
     next.task = [laneBrief(manifest, profile), ...(guidance.some(Boolean) ? [`Profile guidance:\n${guidance.filter(Boolean).join("\n")}`] : []), `Requested task:\n${params.task}`].join("\n\n");
     if (persona) applied.push("persona");
+    if (skills) applied.push("skills");
+    if (toolBounds) applied.push("tools");
   }
   if (model !== undefined) {
     next.model = model;
@@ -368,6 +379,12 @@ export function registerEphemeralSpawnHook(
     }
     const laneIssue = checkLane(typeof target === "string" ? normalizeAgentId(target) : ctx?.agentId, decision.params.model, decision.params);
     if (laneIssue) return laneIssue;
+    deps.onLaneSpawn?.({
+      ...(ctx?.agentId ? { requesterAgentId: ctx.agentId } : {}),
+      squadId: squad.manifest.id,
+      profileId: decision.profileId,
+      label: typeof decision.params.label === "string" ? decision.params.label : decision.profileId,
+    });
     api.logger.info(
       `clawsquads: applied ephemeral profile ${decision.profileId} of squad ${squad.manifest.id}` +
         (decision.applied.length ? ` (${decision.applied.join(", ")})` : " (no overrides declared)"),

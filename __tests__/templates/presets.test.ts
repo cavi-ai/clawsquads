@@ -373,16 +373,19 @@ describe("listPresetSummaries", () => {
     }
   });
 
-  it("media-production has no doctor findings with a host lead and only warnings with its own lead", async () => {
+  it("media-production has only model-assignment warnings with a host lead and specialist-count with its own lead", async () => {
     const findingsFor = async (coordinator?: string) => {
       const parsed = parseSquadManifest(instantiatePreset(await loadPreset("media-production"), { ...INSTALL, coordinator }));
       if (!parsed.ok) throw new Error(parsed.errors.join("; "));
       return runSquadDoctor(parsed.manifest, {}).findings;
     };
-    expect(await findingsFor("vale")).toEqual([]);
-    expect((await findingsFor()).map((finding) => [finding.severity, finding.code])).toEqual([
-      ["warn", "specialist-count"],
-    ]);
+    const hostFindings = await findingsFor("vale");
+    expect(hostFindings.filter((f) => f.severity === "error")).toEqual([]);
+    expect(hostFindings.every((f) => f.code === "ephemeral-missing-model")).toBe(true);
+    const ownFindings = await findingsFor();
+    expect(ownFindings.filter((f) => f.severity === "error")).toEqual([]);
+    expect(ownFindings.map((finding) => [finding.severity, finding.code])).toContainEqual(["warn", "specialist-count"]);
+    expect(ownFindings.every((f) => f.code === "specialist-count" || f.code === "ephemeral-missing-model")).toBe(true);
   });
 });
 

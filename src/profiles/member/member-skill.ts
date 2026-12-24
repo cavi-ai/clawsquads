@@ -16,6 +16,7 @@ import {
   type SquadFirstClassMember,
   type SquadManifest,
 } from "../../manifest/squad-manifest.js";
+import { isDirectorRole } from "../director-profiles.js";
 import { profilesForCaller } from "../ephemeral/ephemeral-profile.js";
 import { MEMBER_SKILL_NAME, MEMBER_SKILL_PATH } from "./member-skill-paths.js";
 
@@ -34,6 +35,7 @@ export function renderMemberSkill(manifest: SquadManifest, member: SquadFirstCla
   const members = listFirstClassMembers(manifest);
   const coordinator = manifest.coordinator;
   const isCoordinator = member.tier === "coordinator";
+  const isDomainDirector = !isCoordinator && (isDirectorRole(member.role) || Boolean(member.domain)) && lanes.length > 0;
   const projects = listProjects(manifest);
   const lines: string[] = [
     "---",
@@ -88,9 +90,18 @@ export function renderMemberSkill(manifest: SquadManifest, member: SquadFirstCla
           "",
           "## Lanes",
           "",
-          "A lane is a short run you start for one task. Keep ownership of the Workboard card in your session.",
+          "A lane is an isolated short run you start for one task with `sessions_spawn(label=\"eph:<lane id>\")`. Keep ownership of the Workboard card in your session.",
           "",
-          ...lanes.map((lane) => `- \`${lane.id}\`: ${lane.purpose}`),
+          ...lanes.map((lane) => {
+            const meta = [
+              lane.model ? `model: ${lane.model}` : "",
+              lane.domain ? `domain: ${lane.domain}` : "",
+              lane.owner ? `owner: ${lane.owner}` : "",
+              lane.tools?.allow?.length ? `tools: ${lane.tools.allow.join(", ")}` : "",
+              lane.skills?.length ? `skills: ${lane.skills.join(", ")}` : "",
+            ].filter(Boolean);
+            return `- \`${lane.id}\`: ${lane.purpose}${meta.length ? ` [${meta.join("; ")}]` : ""}`;
+          }),
           "",
           "- Start a lane with `sessions_spawn`: `label: \"eph:<lane id>\"` and a `task` you write yourself. The lane cannot read your card, so the task names the work and the full path of every file the lane reads and writes.",
           "- Wait for the lane's reply and check what it made. Its reply is all you get from it.",
@@ -104,6 +115,18 @@ export function renderMemberSkill(manifest: SquadManifest, member: SquadFirstCla
     "- When blocked, say so on the card: what you tried, what you need, from whom.",
     `- Escalate to ${isCoordinator ? "the operator" : `the coordinator (\`${coordinator.id}\`)`} when a decision or a missing input is not yours to make.`,
     "- Stay inside your own workspace, the shared folder your Squad context names, and the project directories your card names.",
+    ...(isDomainDirector
+      ? [
+          "",
+          "## As domain director",
+          "",
+          "- **Plan, route, and delegate — do NOT execute lane work directly.**",
+          "- You do **not** have direct access to MCPs, MCP tool search, or lane execution tools; your lanes hold that access.",
+          "- Call `squad_roster` at task start to confirm your live lane matrix and models.",
+          "- Decompose domain tasks and spawn isolated profile lanes via `sessions_spawn(label=\"eph:<id>\")` with explicit absolute file paths and acceptance checks.",
+          "- Verify lane outputs against domain quality gates before completing your Workboard card.",
+        ]
+      : []),
     ...(isCoordinator
       ? [
           "",
