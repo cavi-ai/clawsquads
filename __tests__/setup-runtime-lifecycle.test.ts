@@ -219,6 +219,7 @@ describe("Setup and runtime lifecycle", () => {
 
   it("leaves a restricted OpenShell child queued without sending a start request", async () => {
     const { manifest, manifestPath } = await installManifest("openshell");
+    manifest.board = { adapter: "openclaw" };
     const board = await boardFixture();
     const { patch } = resolveSquadPolicy(manifest, {});
     const { deps } = harness({

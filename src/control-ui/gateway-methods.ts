@@ -348,19 +348,43 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
   method("clawsquads.workflow.start", "operator.write", async (params) => {
     const squadId = trimmedString(params?.squadId);
     const workflowId = trimmedString(params?.workflowId);
+    const engine = trimmedString(params?.engine);
     if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
-    return accepted(await runBoardWrite(deps, squad(squadId), "workflow-start", { workflowId }));
+    return accepted(await runBoardWrite(deps, squad(squadId), "workflow-start", {
+      workflowId,
+      ...(engine ? { engine } : {}),
+    }));
   });
 
   method("clawsquads.workflow.approve", "operator.write", async (params) => {
     const squadId = trimmedString(params?.squadId);
     const workflowId = trimmedString(params?.workflowId);
     const stepId = trimmedString(params?.stepId);
+    const engine = trimmedString(params?.engine);
+    const runId = trimmedString(params?.runId);
+    const token = trimmedString(params?.token);
+    const approvalId = trimmedString(params?.approvalId);
+    const threadId = trimmedString(params?.threadId);
+    const isAdapterResume = Boolean(engine || runId || token || approvalId || threadId);
+    if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
+    if (isAdapterResume) {
+      return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
+        workflowId,
+        ...(stepId ? { stepId } : {}),
+        ...(engine ? { engine } : {}),
+        ...(runId ? { runId } : {}),
+        ...(token ? { token } : {}),
+        ...(approvalId ? { approvalId } : {}),
+        ...(threadId ? { threadId } : {}),
+        ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
+        ...(params?.cancel === true ? { cancel: true } : {}),
+      }));
+    }
     const cardId = trimmedString(params?.cardId);
     const run = params?.run;
     const revision = trimmedString(params?.revision);
     const updatedAt = params?.updatedAt;
-    if (!squadId || !workflowId || !stepId || !cardId || !Number.isSafeInteger(run) || !revision || !Number.isSafeInteger(updatedAt)) {
+    if (!stepId || !cardId || !Number.isSafeInteger(run) || !revision || !Number.isSafeInteger(updatedAt)) {
       throw invalid("squadId, workflowId, stepId, cardId, run, revision and updatedAt are required");
     }
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", { workflowId, stepId, cardId, run, revision, updatedAt }));

@@ -1,0 +1,92 @@
+// Default board adapter registry (`openclaw` default, `internal` auto-selected for OpenShell
+// and Workboard-disabled hosts). External plugins can register custom adapters via `registerBoardAdapter`.
+import type { WorkboardPort } from "../../host/host-port.js";
+import { usesOpenShell } from "../../host/host-sandbox.js";
+import type { SquadManifest } from "../../manifest/squad-manifest.js";
+import {
+  createBoardAdapterRegistry,
+  DEFAULT_BOARD_ADAPTER_ID,
+  type BoardAdapter,
+  type BoardAdapterContext,
+  type BoardAdapterDescriptor,
+  type BoardAdapterRegistry,
+} from "../board-adapter.js";
+import { workboardPluginDisabled } from "../dispatch-confinement.js";
+import { internalBoardAdapter } from "./internal-board-adapter.js";
+import { openclawBoardAdapter } from "./openclaw-board-adapter.js";
+
+export { DEFAULT_BOARD_ADAPTER_ID };
+export { internalBoardAdapter } from "./internal-board-adapter.js";
+export { openclawBoardAdapter } from "./openclaw-board-adapter.js";
+export { createInternalBoardPort, drainInternalBoardRuns } from "../internal-board-store.js";
+
+export const defaultBoardAdapterRegistry: BoardAdapterRegistry = createBoardAdapterRegistry(
+  [openclawBoardAdapter, internalBoardAdapter],
+  DEFAULT_BOARD_ADAPTER_ID,
+);
+
+export function registerBoardAdapter(adapter: BoardAdapter): void {
+  defaultBoardAdapterRegistry.register(adapter);
+}
+
+export function listBoardAdapters(): BoardAdapterDescriptor[] {
+  return defaultBoardAdapterRegistry.list();
+}
+
+/**
+ * Resolves the board adapter id for a squad:
+ * explicit override -> manifest.board.adapter -> internal when Workboard plugin is disabled or
+ * squad uses OpenShell -> openclaw default.
+ */
+export function resolveBoardAdapterId(
+  manifest: SquadManifest | null | undefined,
+  hostConfig: unknown,
+  explicit?: string,
+): string {
+  const override = explicit?.trim().toLowerCase();
+  if (override) return override;
+  const configured = manifest?.board?.adapter?.trim().toLowerCase();
+  if (configured) return configured;
+  if (hostConfig !== undefined && workboardPluginDisabled(hostConfig)) return "internal";
+  if (manifest && hostConfig !== undefined && usesOpenShell(manifest, hostConfig)) return "internal";
+  return DEFAULT_BOARD_ADAPTER_ID;
+}
+
+export function resolveBoardAdapter(
+  manifest: SquadManifest | null | undefined,
+  hostConfig: unknown,
+  registry: BoardAdapterRegistry = defaultBoardAdapterRegistry,
+  explicit?: string,
+): BoardAdapter {
+  const id = resolveBoardAdapterId(manifest, hostConfig, explicit);
+  return registry.get(id) ?? registry.get(DEFAULT_BOARD_ADAPTER_ID) ?? openclawBoardAdapter;
+}
+
+export type ResolveBoardPortContext = BoardAdapterContext & {
+  workboard?: WorkboardPort;
+  boardRegistry?: BoardAdapterRegistry;
+  explicitAdapter?: string;
+};
+
+/** Returns both the resolved adapter id and its concrete `WorkboardPort`. */
+export function resolveBoardPort(
+  manifest: SquadManifest | null | undefined,
+  ctx: ResolveBoardPortContext,
+): { adapterId: string; port: WorkboardPort } {
+  if (ctx.workboard) {
+    return {
+      adapterId: resolveBoardAdapterId(manifest, ctx.hostConfig, ctx.explicitAdapter),
+      port: ctx.workboard,
+    };
+  }
+  const adapter = resolveBoardAdapter(manifest, ctx.hostConfig, ctx.boardRegistry, ctx.explicitAdapter);
+  return { adapterId: adapter.id, port: adapter.createPort(ctx) };
+}
+
+/** Convenience wrapper returning just the resolved `WorkboardPort`. */
+export function boardPortFor(
+  manifest: SquadManifest | null | undefined,
+  ctx: ResolveBoardPortContext,
+): WorkboardPort {
+  return resolveBoardPort(manifest, ctx).port;
+}

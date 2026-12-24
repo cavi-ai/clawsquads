@@ -11,7 +11,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { isInsideDir, type SquadCardSpec } from "./card-spec.js";
 import type { createSquadCard, CreateSquadCardResult } from "./workboard-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
-import { workboardPort } from "../host/host-port.js";
+import { workboardPort, type WorkboardPort } from "../host/host-port.js";
 import { fail, failureText, kebab } from "../values.js";
 
 export type CardBranchLedger = CardBranchPort & LedgerStatus;
@@ -39,6 +39,7 @@ export type CreateCardDeps = {
   run: ClawCommandRunner;
   create: typeof createSquadCard;
   callGateway?: GatewayRpcCaller;
+  board?: WorkboardPort;
   git: GitPort;
   ledger?: CardBranchLedger;
   now?: () => number;
@@ -92,7 +93,7 @@ export async function createCardInWorktree(deps: CreateCardDeps, manifest: Squad
     let created = await deps.create(isolated, deps.run, deps.callGateway);
     if (!created.ok && created.uncertain) {
       // Never replay the create or remove a checkout a worker may already be using.
-      const board = await workboardPort(deps.run, deps.callGateway).listCards(spec.boardId, { includeArchived: true });
+      const board = await (deps.board ?? workboardPort(deps.run, deps.callGateway)).listCards(spec.boardId, { includeArchived: true });
       const matches = board.ok ? board.value.filter((card) => {
         const meta = card.metadata as { automation?: { workspace?: { path?: string }; idempotencyKey?: string } } | undefined;
         return card.agentId === spec.agentId && meta?.automation?.workspace?.path === isolated.workspace!.path &&

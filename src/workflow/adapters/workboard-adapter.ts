@@ -2,9 +2,12 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { listProjects, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
+import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
+import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { runWorkflowApprove, runWorkflowStart } from "../workboard-workflow.js";
 import type {
   WorkflowEngineAdapter,
+  WorkflowEngineCompatibility,
   WorkflowEngineResumeContext,
   WorkflowEngineRunContext,
   WorkflowEngineRunResult,
@@ -56,6 +59,23 @@ export const workboardEngineAdapter: WorkflowEngineAdapter = {
     resume: true,
   },
   validate: validateWorkboardWorkflow,
+  compatibility(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig: unknown): WorkflowEngineCompatibility {
+    if (resolveBoardAdapterId(manifest, hostConfig) === "internal") {
+      return { compatible: true };
+    }
+    const bypass = shouldBypassWorkboardForWorkflow(manifest, workflow, hostConfig);
+    if (!bypass.bypass) return { compatible: true };
+    const message =
+      bypass.reason === "workboard-disabled"
+        ? "Workboard plugin is disabled; use direct, lobster, or internal board."
+        : `Restricted Workboard cards are not supported on OpenShell runners (${bypass.runners.join(", ")}); use direct, lobster, or internal board.`;
+    return {
+      compatible: false,
+      reason: bypass.reason,
+      warnings: [message],
+      fallbackEngine: "direct",
+    };
+  },
   async run(ctx: WorkflowEngineRunContext): Promise<WorkflowEngineRunResult> {
     if (!ctx.panelDeps) {
       return { ok: false, engine: "workboard", errors: ["workboard engine requires panelDeps (run, createLinkedCard, ledger)"] };

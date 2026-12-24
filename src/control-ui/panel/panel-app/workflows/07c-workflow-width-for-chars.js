@@ -123,13 +123,34 @@ function workflowStartEntry(workflowId) {
 /** Start workflow: posts workflow-start for one workflow id and renders every part of the answer: created cards (with parents), reused steps
  * (card already existed), and guidance (an ephemeral-runner step this process cannot start), so a run that creates nothing still says why
  * (renderWorkflowStartResult). Busy-guarded like runDispatchAction/runSyncBoardAction; a successful start polls so BOARD shows the new cards. */
-async function runWorkflowStart(workflowId) {
+async function runWorkflowStart(workflowId, extraArgs) {
   var entry = workflowStartEntry(workflowId);
   if (entry.busy) return;
   entry.busy = true;
   entry.result = null;
   render();
-  var body = await postJob("workflow-start", { workflowId: workflowId }, "wfstart:" + workflowId, "work");
+  var payload = Object.assign({ workflowId: workflowId }, extraArgs || {});
+  var body = await postJob("workflow-start", payload, "wfstart:" + workflowId, "work");
+  entry.busy = false;
+  if (!body || !body.ok) { render(); return; }
+  entry.result = workflowStartResult(workflowId, body);
+  render();
+  poll();
+}
+async function resumeDirectWorkflowAction(button) {
+  var workflowId = button.getAttribute("data-wf-id");
+  var mode = button.getAttribute("data-wf-direct-resume");
+  var target = {
+    workflowId: workflowId,
+    runId: button.getAttribute("data-wf-run-id"),
+    stepId: button.getAttribute("data-wf-step"),
+    cancel: mode === "cancel",
+  };
+  var entry = workflowStartEntry(workflowId);
+  if (entry.busy) return;
+  entry.busy = true;
+  render();
+  var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
   entry.busy = false;
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
@@ -161,6 +182,19 @@ async function approveWorkflowGate(button) {
   poll();
 }
 function workflowStartResult(workflowId, body) {
+  if (body.engine === "direct") {
+    return {
+      workflowId: workflowId,
+      engine: "direct",
+      status: body.status || "ok",
+      runId: body.runId || "",
+      run: body.run || 0,
+      steps: body.steps || {},
+      completedSteps: body.completedSteps || [],
+      guidance: body.guidance || [],
+      pendingApprovals: body.pendingApprovals || [],
+    };
+  }
   return {
     workflowId: workflowId,
     run: body.run || 0,
@@ -185,6 +219,26 @@ function workflowStepTitle(workflowId, stepId) {
 function renderWorkflowStartResult(entry) {
   var r = entry.result;
   if (!r) return "";
+  if (r.engine === "direct") {
+    var dHtml = '<p class="dim" role="status" style="margin:8px 0 2px"><span class="chip lo">' + esc("Direct: " + (r.status === "ok" ? "Completed" : r.status === "needs_approval" ? "Waiting for approval" : r.status)) + "</span>" + (r.runId ? " " + esc(r.runId) : "") + "</p>";
+    var stepKeys = Object.keys(r.steps || {});
+    if (stepKeys.length) {
+      dHtml += '<ul style="margin:4px 0 6px">';
+      for (var ds = 0; ds < stepKeys.length; ds++) {
+        var st = r.steps[stepKeys[ds]];
+        var preview = st && st.text ? " — " + esc(String(st.text).slice(0, 140)) : st && st.error ? " — " + esc(st.error) : "";
+        dHtml += "<li><strong>" + esc(stepKeys[ds]) + "</strong> (" + esc(st.status) + ")" + preview + "</li>";
+      }
+      dHtml += "</ul>";
+    }
+    if (r.status === "needs_approval" && r.pendingApprovals && r.pendingApprovals.length) {
+      var gate = r.pendingApprovals[0];
+      dHtml += '<div class="wf-gate-card" style="margin-top:8px"><div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.stepId) + '</strong></div><p class="wf-gate-prompt">' + esc(gate.prompt) + '</p><div class="wf-gate-actions">' +
+        '<button type="button" class="btn primary" data-wf-direct-resume="approve" data-wf-id="' + esc(r.workflowId) + '" data-wf-run-id="' + esc(r.runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (entry.busy ? " disabled" : "") + '>Approve &amp; continue</button>' +
+        '<button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' + esc(r.workflowId) + '" data-wf-run-id="' + esc(r.runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (entry.busy ? " disabled" : "") + ">Cancel</button></div></div>";
+    }
+    return dHtml;
+  }
   var html = "";
   if (r.created.length) {
     html += '<p class="ok" style="margin:8px 0 2px">Created</p><ul style="margin:0 0 6px">';

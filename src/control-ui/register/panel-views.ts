@@ -4,6 +4,7 @@ import type { PluginHookSkillChangedEvent, PluginHookSkillContext } from "../../
 import type { HostAgent } from "../../host/host-roster.js";
 import type { ModelLocality } from "../../ledger/report.js";
 import { invalidateBoardRead } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file.js";
@@ -30,7 +31,7 @@ function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
   const { run, host, ledger, directGateway, readAgentSkills, workflowProposals, writeManifest } = wiring;
   const workshop: WorkshopDeps = {
     sources: {
-      run, ledger, activity: ledger, callGateway: directGateway, readAgentSkills, listAgents: host.listAgents,
+      run, ledger, activity: ledger, callGateway: directGateway, readHostConfig: wiring.readHostConfig, readAgentSkills, listAgents: host.listAgents,
       squadAgents: () => deps.registry.list().flatMap((entry) => (entry.manifest ? listFirstClassMembers(entry.manifest).map((member) => member.id) : [])),
     },
     proposals: workflowProposals,
@@ -46,7 +47,7 @@ function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
 }
 
 function createLiveViews(wiring: PanelWiring, deps: ControlUiPanelDeps, checkSources: (manifest: SquadManifest | null) => void, modelLocality: () => ModelLocality | undefined) {
-  const { run, host, readHostConfig, ledger, sampler, getVoices } = wiring;
+  const { run, host, directGateway, readHostConfig, ledger, sampler, getVoices } = wiring;
   const liveCache = deps.getLive
     ? undefined
     : createLiveDataCache(LIVE_TTL_MS, (manifest) =>
@@ -55,7 +56,7 @@ function createLiveViews(wiring: PanelWiring, deps: ControlUiPanelDeps, checkSou
         Object.fromEntries(listFirstClassMembers(manifest).map((m) => [m.id, resolveMemberWorkspace(manifest, m.id)])),
         {
           run,
-          workboard: host.workboard,
+          workboard: deps.host ? host.workboard : boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: readHostConfig() }),
           onBoardRead: deps.onBoardRead,
           readHostAgents: host.listAgents,
           readLibraryConfig: host.libraryConfig,

@@ -4,7 +4,7 @@ import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-
 import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
 import { ManifestConflictError } from "../../manifest/squad-history.js";
 import { WorkflowEditError } from "../../workflow/workflow-edit.js";
-import { workboardPort } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
@@ -210,7 +210,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         }
       }
       try {
-        const workboard = ctx.deps.host?.workboard ?? workboardPort(ctx.run, ctx.directGateway);
+        const workboard = ctx.deps.host?.workboard ?? boardPortFor(edit.manifest, { run: ctx.run, callGateway: ctx.directGateway, hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig });
         await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard, ...(readDigest ? { baseDigest: readDigest } : {}) });
       } catch (error) {
         await rollbackSkin?.().catch(() => {});

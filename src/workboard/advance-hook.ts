@@ -4,7 +4,7 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
-import { workboardPort } from "../host/host-port.js";
+import { boardPortFor } from "./adapters/index.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import { dispatchDiagnostic } from "./dispatch-confinement.js";
@@ -85,7 +85,7 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
       // A coalesced pass can run after the manifest or the host's model selection changed.
       const manifest = deps.listManifests().find((entry) => entry.id === squadId);
       if (!manifest) return;
-      const port = workboardPort(deps.run, deps.callGateway);
+      const port = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig() });
       await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig(), deps.callGateway);
       const dispatched = await port.dispatch(squadId);
       const diagnostic = dispatchDiagnostic(dispatched);

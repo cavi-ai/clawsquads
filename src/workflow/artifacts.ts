@@ -54,6 +54,9 @@ export function transferNames(manifest: SquadManifest, paths: SquadWorkflowStep[
 
 /** The doctor and proposal writers must reject the same untransferable OpenShell handoffs. */
 export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig?: unknown) {
+  const configured = (workflow.engine ?? manifest.workflowEngine)?.trim().toLowerCase();
+  if (configured === "direct") return [];
+  if (manifest.board?.adapter === "internal") return [];
   if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return [];
   const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
   const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));

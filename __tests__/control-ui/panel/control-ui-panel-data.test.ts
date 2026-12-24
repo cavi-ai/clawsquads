@@ -60,7 +60,7 @@ describe("buildPanelSnapshot", () => {
     expect(snap.domains).toEqual([{ id: "delivery", specialists: ["member-two"] }]);
     expect(snap.graph.nodes.map((n) => n.id)).toEqual(["member-one", "member-two", "member-three", "scout"]);
     expect(snap.archetypes).toEqual([{ key: "custom:specialist", tier: "specialist", source: "custom" }]);
-    expect(snap.workboard).toEqual({ boardId: "squad-alpha", path: "/workboard/squad-alpha" });
+    expect(snap.workboard).toEqual({ boardId: "squad-alpha", path: "/workboard/squad-alpha", adapter: "openclaw" });
     expect(snap.ephemerals[0]?.applied.model).toBe("anthropic/sonnet-4.6");
     expect(snap.scopes.map((s) => s.label)).toEqual(["squad", "delivery", "member-one", "delivery/member-two", "member-three"]);
     expect(snap.manifest.id).toBe("squad-alpha");

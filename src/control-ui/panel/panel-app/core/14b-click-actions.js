@@ -244,6 +244,21 @@ document.addEventListener("click", function (ev) {
     runWorkflowStart(wfadv.dataset.workflowStart);
     return;
   }
+  var wfDirect = ev.target.closest("[data-wf-direct-run]");
+  if (wfDirect) {
+    runWorkflowStart(wfDirect.getAttribute("data-wf-direct-run"), { engine: "direct" });
+    return;
+  }
+  var wfWb = ev.target.closest("[data-wf-workboard-run]");
+  if (wfWb) {
+    runWorkflowStart(wfWb.getAttribute("data-wf-workboard-run"), { engine: "workboard" });
+    return;
+  }
+  var wfDirectResume = ev.target.closest("[data-wf-direct-resume]");
+  if (wfDirectResume) {
+    resumeDirectWorkflowAction(wfDirectResume);
+    return;
+  }
   var wfgrade = ev.target.closest("[data-workflow-grade]");
   if (wfgrade) {
     runWorkflowGrade(wfgrade.getAttribute("data-workflow-grade"));

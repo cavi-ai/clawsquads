@@ -9,8 +9,10 @@ import type { HealthCheck, HealthCheckContext, HealthFinding, HealthRepairContex
 
 import { formatBuildInfo, parseBuildInfo, type BuildInfo } from "../../build-info.js";
 import { parseJsonOutput } from "../../cli/cli-output.js";
-import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { usesOpenShell } from "../../host/host-sandbox.js";
+import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { lobsterGranted } from "../squad-config-patch.js";
 import { SQUAD_HEALTH_SOURCE, squadHealthCheckId } from "../health/squad-health.js";
 import { resolveSquadMemoryDir } from "../squad-memory.js";
@@ -235,7 +237,25 @@ export function createInstallHealthChecks(deps: InstallHealthDeps): HealthCheck[
     check(
       "plugin-workboard",
       "The host's Workboard plugin is on.",
-      (ctx) => pluginFindings(ctx, "plugin-workboard", "workboard", "squads cannot hand out cards, run workflows or record tasks"),
+      async (ctx) => {
+        const findings = await pluginFindings(ctx, "plugin-workboard", "workboard", "squads cannot hand out cards, run workflows or record tasks");
+        if (!findings.length) return findings;
+        const manifests = deps.listManifests();
+        const allInternalBoard = manifests.length > 0 && manifests.every((manifest) => manifest.board?.adapter === "internal" || usesOpenShell(manifest, ctx.cfg));
+        const workflows = manifests.flatMap((manifest) => listWorkflows(manifest).map((workflow) => ({ manifest, workflow })));
+        const allBypass = allInternalBoard || (workflows.length > 0 && workflows.every(({ manifest, workflow }) => {
+          const explicit = (workflow.engine ?? manifest.workflowEngine)?.trim().toLowerCase();
+          return explicit === "direct" || explicit === "swarm" || explicit === "langgraph" ||
+            shouldBypassWorkboardForWorkflow(manifest, workflow, ctx.cfg).bypass;
+        }));
+        return allBypass
+          ? findings.map((entry) => ({
+              ...entry,
+              severity: "info" as const,
+              message: "the workboard plugin is off (optional for internal board / direct / OpenShell workflows; enable only if you want OpenClaw Workboard cards)",
+            }))
+          : findings;
+      },
       enable("workboard", "squads hand out cards and run workflows through Workboard; restart the gateway to load it"),
     ),
     check(

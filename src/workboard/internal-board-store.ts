@@ -1,0 +1,457 @@
+// Durable squad-internal WorkboardPort backed by owner-only JSON files under ClawSquads state.
+// Gives OpenShell and Workboard-disabled hosts full card tracking, DAG dispatch, approval holds,
+// and Control UI visibility without touching OpenClaw's restricted Workboard plugin.
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+
+import { resolveStateDir } from "../../api.js";
+import type {
+  HostReply,
+  WorkboardBoardRecord,
+  WorkboardCardRecord,
+  WorkboardDispatchReply,
+  WorkboardPort,
+} from "../host/host-port.js";
+import { atomicWrite } from "../memory/fact-file.js";
+import { extractAgentReply } from "../runners/ask-coordinator.js";
+import { createKeyedMutex } from "../util/concurrency.js";
+import { asRecord, fail } from "../values.js";
+import type { BoardAdapterContext } from "./board-adapter.js";
+import type { BoardUpsertSpec } from "./board-spec.js";
+import type { SquadCardSpec } from "./card-spec.js";
+
+const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
+const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const BOARDS_INDEX_FILE = "_boards.json";
+const DEFAULT_CARD_TIMEOUT_SECONDS = 600;
+const APPROVAL_HOLD_LABEL = "clawsquads:awaiting-approval";
+const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
+const SUMMARY_MAX_CHARS = 4000;
+
+const boardMutex = createKeyedMutex();
+const inFlightRuns = new Map<string, { boardId: string; boardsDir: string; promise: Promise<void> }>();
+
+function refused(message: string) {
+  return { ...fail(message), kind: "refused" as const };
+}
+
+function defaultBoardsDir(): string {
+  return path.join(resolveStateDir(), "clawsquads", "boards");
+}
+
+function boardFilePath(boardsDir: string, boardId: string): string {
+  return path.join(boardsDir, `${boardId}.json`);
+}
+
+function boardsIndexPath(boardsDir: string): string {
+  return path.join(boardsDir, BOARDS_INDEX_FILE);
+}
+
+function validBoardId(boardId: string): boolean {
+  return SAFE_BOARD_ID_RE.test(boardId) && boardId !== "_boards";
+}
+
+function isApprovalHeld(card: WorkboardCardRecord): boolean {
+  const status = card.status;
+  const labels = Array.isArray(card.labels) ? card.labels : [];
+  return (
+    (status === "blocked" || status === "scheduled" || status === "triage" || QUEUED_STATUSES.has(String(status))) &&
+    labels.includes(APPROVAL_HOLD_LABEL)
+  );
+}
+
+function cardParents(card: WorkboardCardRecord): string[] {
+  if (Array.isArray(card.parents)) {
+    return card.parents.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+  }
+  const links = asRecord(card.metadata)?.links;
+  if (!Array.isArray(links)) return [];
+  return links
+    .map((link) => asRecord(link))
+    .filter((link) => link?.type === "parent" && typeof link.targetCardId === "string" && link.targetCardId.length > 0)
+    .map((link) => link!.targetCardId as string);
+}
+
+async function readJson<T>(filePath: string, fallback: T): Promise<T> {
+  try {
+    return JSON.parse(await fs.readFile(filePath, "utf8")) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+    throw error;
+  }
+}
+
+async function readBoardCardsFile(boardsDir: string, boardId: string): Promise<WorkboardCardRecord[]> {
+  const raw = await readJson<unknown>(boardFilePath(boardsDir, boardId), []);
+  return Array.isArray(raw) ? raw.filter((row): row is WorkboardCardRecord => Boolean(asRecord(row))) : [];
+}
+
+async function writeBoardCardsFile(boardsDir: string, boardId: string, cards: WorkboardCardRecord[]): Promise<void> {
+  await atomicWrite(boardFilePath(boardsDir, boardId), `${JSON.stringify(cards, null, 2)}\n`, OWNER_ONLY);
+}
+
+async function listBoardIdsOnDisk(boardsDir: string): Promise<string[]> {
+  let entries: string[];
+  try {
+    entries = await fs.readdir(boardsDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return entries
+    .filter((name) => name.endsWith(".json") && name !== BOARDS_INDEX_FILE)
+    .map((name) => name.slice(0, -5))
+    .filter(validBoardId);
+}
+
+function nextRevision(current: unknown, now: number): number {
+  return typeof current === "number" && Number.isSafeInteger(current) && current >= now ? current + 1 : now;
+}
+
+function formatCardPrompt(card: WorkboardCardRecord): string {
+  const lines = [`Task card ${String(card.id ?? "")}: ${String(card.title ?? "")}`];
+  const notes = typeof card.notes === "string" ? card.notes.trim() : "";
+  if (notes) lines.push(notes);
+  const workspace = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspace);
+  if (workspace?.kind === "dir" && typeof workspace.path === "string" && workspace.path.trim()) {
+    lines.push(`Workspace folder: ${workspace.path.trim()}`);
+  }
+  lines.push("Reply concisely with the result, including any file paths or verification output.");
+  return lines.join("\n\n");
+}
+
+function clipSummary(text: string): string {
+  return text.length > SUMMARY_MAX_CHARS ? text.slice(0, SUMMARY_MAX_CHARS) : text;
+}
+
+function mergeMetadata(current: unknown, patch: unknown): Record<string, unknown> {
+  const base = asRecord(current) ?? {};
+  const next = asRecord(patch);
+  if (!next) return { ...base };
+  const merged: Record<string, unknown> = { ...base, ...next };
+  if (asRecord(base.automation) || asRecord(next.automation)) {
+    merged.automation = { ...(asRecord(base.automation) ?? {}), ...(asRecord(next.automation) ?? {}) };
+  }
+  if (!("links" in next) && base.links !== undefined) merged.links = base.links;
+  if (!("attempts" in next) && base.attempts !== undefined) merged.attempts = base.attempts;
+  return merged;
+}
+
+function appendEvent(card: WorkboardCardRecord, event: Record<string, unknown>): Record<string, unknown>[] {
+  const existing = Array.isArray(card.events) ? (card.events as Record<string, unknown>[]) : [];
+  return [...existing, event];
+}
+
+/** Awaits all currently running (and auto-chained) internal board card executions. */
+export async function drainInternalBoardRuns(boardId?: string): Promise<void> {
+  while (true) {
+    const pending = [...inFlightRuns.values()]
+      .filter((entry) => boardId === undefined || entry.boardId === boardId)
+      .map((entry) => entry.promise);
+    if (pending.length === 0) return;
+    await Promise.allSettled(pending);
+  }
+}
+
+type BoardTx = <T>(
+  boardId: string,
+  fn: (cards: WorkboardCardRecord[]) => Promise<{ result: HostReply<T>; save?: WorkboardCardRecord[] }>,
+) => Promise<HostReply<T>>;
+
+function applyCardMutation(
+  withBoard: BoardTx,
+  locateCard: (cardId: string) => Promise<{ boardId: string; card: WorkboardCardRecord } | undefined>,
+  id: string,
+  expectedUpdatedAt: number | undefined,
+  mutate: (card: WorkboardCardRecord) => WorkboardCardRecord,
+): Promise<HostReply<void>> {
+  return locateCard(id).then((found) => {
+    if (!found) return refused(`Card ${id} was not found on the internal board.`);
+    return withBoard(found.boardId, async (cards) => {
+      const idx = cards.findIndex((card) => card.id === id);
+      if (idx === -1) return { result: refused(`Card ${id} was not found on the internal board.`) };
+      const card = cards[idx]!;
+      if (expectedUpdatedAt !== undefined && card.updatedAt !== expectedUpdatedAt) {
+        return { result: refused(`Card ${id} changed since revision ${expectedUpdatedAt}; refresh and retry.`) };
+      }
+      const next = [...cards];
+      next[idx] = mutate(card);
+      return { result: { ok: true, value: undefined }, save: next };
+    });
+  });
+}
+
+async function runInternalCard(
+  ctx: BoardAdapterContext,
+  withBoard: BoardTx,
+  now: () => number,
+  dispatchBoard: (boardId: string) => Promise<unknown>,
+  job: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string },
+): Promise<void> {
+  const { boardId, cardId, agentId, bareKey, prompt, runId } = job;
+  let outcome: { ok: true; text: string } | { ok: false; error: string };
+  try {
+    const res = await ctx.run([
+      "agent", "--agent", agentId, "--session-key", bareKey,
+      "--message", prompt, "--json", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS),
+    ]);
+    const reply = extractAgentReply(res, `card ${cardId} (${agentId})`);
+    outcome = "error" in reply ? { ok: false, error: reply.error } : { ok: true, text: reply.text };
+  } catch (error) {
+    outcome = { ok: false, error: formatErrorMessage(error) };
+  }
+  await withBoard(boardId, async (cards) => {
+    const idx = cards.findIndex((card) => card.id === cardId);
+    if (idx === -1) return { result: { ok: true, value: undefined } };
+    const card = cards[idx]!;
+    const at = now();
+    const fromStatus = typeof card.status === "string" ? card.status : "running";
+    const toStatus = outcome.ok ? "done" : "blocked";
+    const summary = clipSummary(outcome.ok ? outcome.text : outcome.error);
+    const updated: WorkboardCardRecord = {
+      ...card,
+      status: toStatus,
+      updatedAt: nextRevision(card.updatedAt, at),
+      ...(outcome.ok ? { completedAt: at } : {}),
+      execution: { ...(asRecord(card.execution) ?? {}), runId, finishedAt: at, ...(outcome.ok ? {} : { error: outcome.error }) },
+      metadata: mergeMetadata(card.metadata, { automation: { summary } }),
+      events: appendEvent(
+        { ...card, events: appendEvent(card, { kind: "moved", fromStatus, toStatus, at }) },
+        { kind: outcome.ok ? "completed" : "failed", at },
+      ),
+    };
+    const next = [...cards];
+    next[idx] = updated;
+    return { result: { ok: true, value: undefined }, save: next };
+  });
+  if (outcome.ok) await dispatchBoard(boardId);
+}
+
+async function startInternalCard(
+  ctx: BoardAdapterContext,
+  boardsDir: string,
+  withBoard: BoardTx,
+  locateCard: (cardId: string) => Promise<{ boardId: string; card: WorkboardCardRecord } | undefined>,
+  now: () => number,
+  dispatchBoard: (boardId: string) => Promise<unknown>,
+  cardId: string,
+): Promise<HostReply<void>> {
+  const found = await locateCard(cardId);
+  if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
+  let launch: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string } | undefined;
+  const started = await withBoard(found.boardId, async (cards) => {
+    const idx = cards.findIndex((card) => card.id === cardId);
+    if (idx === -1) return { result: refused(`Card ${cardId} was not found on the internal board.`) };
+    const card = cards[idx]!;
+    if (asRecord(card.metadata)?.archivedAt !== undefined) return { result: refused(`Card ${cardId} is archived.`) };
+    if (isApprovalHeld(card)) return { result: refused(`Card ${cardId} is held for approval.`) };
+    if (!QUEUED_STATUSES.has(String(card.status))) return { result: refused(`Card ${cardId} is ${String(card.status)} and cannot be started.`) };
+    const byId = new Map(cards.map((entry) => [String(entry.id), entry]));
+    const waiting = cardParents(card).filter((parentId) => byId.get(parentId)?.status !== "done");
+    if (waiting.length > 0) return { result: refused(`Card ${cardId} waits on parent card(s): ${waiting.join(", ")}.`) };
+    const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
+    if (!agentId) return { result: refused(`Card ${cardId} has no assigned agentId.`) };
+    const at = now();
+    const runId = `run_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const bareKey = `clawsquads:${found.boardId}:card:${cardId}`;
+    const sessionKey = `agent:${agentId}:${bareKey}`;
+    const meta = asRecord(card.metadata) ?? {};
+    const updated: WorkboardCardRecord = {
+      ...card, status: "running", startedAt: at, updatedAt: nextRevision(card.updatedAt, at),
+      sessionKey, execution: { sessionKey, runId, startedAt: at },
+      metadata: { ...meta, attempts: Array.isArray(meta.attempts) ? [...meta.attempts, { startedAt: at, runId }] : [{ startedAt: at, runId }] },
+      events: appendEvent(card, { kind: "moved", fromStatus: typeof card.status === "string" ? card.status : "todo", toStatus: "running", at }),
+    };
+    const next = [...cards];
+    next[idx] = updated;
+    launch = { boardId: found.boardId, cardId, agentId, bareKey, prompt: formatCardPrompt(updated), runId };
+    return { result: { ok: true, value: undefined }, save: next };
+  });
+  if (!started.ok || !launch) return started;
+  const key = `${boardsDir}\0${found.boardId}\0${cardId}`;
+  const promise = runInternalCard(ctx, withBoard, now, dispatchBoard, launch).finally(() => {
+    if (inFlightRuns.get(key)?.promise === promise) inFlightRuns.delete(key);
+  });
+  inFlightRuns.set(key, { boardId: found.boardId, boardsDir, promise });
+  return { ok: true, value: undefined };
+}
+
+function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
+  const cardId = `card_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const parents = [...(spec.parents ?? [])];
+  const status = spec.status ?? "todo";
+  return {
+    id: cardId, boardId: spec.boardId, title: spec.title,
+    ...(spec.notes !== undefined ? { notes: spec.notes } : {}),
+    status, priority: spec.priority, agentId: spec.agentId, labels: [...(spec.labels ?? [])], parents,
+    createdAt: at, updatedAt: nextRevision(undefined, at),
+    events: [{ kind: "created", toStatus: status, at }],
+    metadata: {
+      links: parents.map((targetCardId) => ({ type: "parent", targetCardId })),
+      attempts: [],
+      automation: {
+        boardId: spec.boardId,
+        ...(spec.idempotencyKey ? { idempotencyKey: spec.idempotencyKey } : {}),
+        ...(spec.workspace ? { workspace: spec.workspace } : {}),
+      },
+    },
+  };
+}
+
+export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort {
+  const boardsDir = ctx.stateDir ?? defaultBoardsDir();
+  const now = ctx.now ?? Date.now;
+  const lockKey = (boardId: string) => `${boardsDir}\0${boardId}`;
+
+  const withBoard: BoardTx = (boardId, fn) => {
+    if (!validBoardId(boardId)) return Promise.resolve(refused(`Invalid internal board id: ${JSON.stringify(boardId)}`));
+    return boardMutex.runExclusive(lockKey(boardId), async () => {
+      try {
+        const cards = await readBoardCardsFile(boardsDir, boardId);
+        const { result, save } = await fn(cards);
+        if (save) await writeBoardCardsFile(boardsDir, boardId, save);
+        return result;
+      } catch (error) {
+        return refused(formatErrorMessage(error));
+      }
+    });
+  };
+
+  const locateCard = async (cardId: string): Promise<{ boardId: string; card: WorkboardCardRecord } | undefined> => {
+    for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
+      const hit = (await readBoardCardsFile(boardsDir, boardId)).find((card) => card.id === cardId);
+      if (hit) return { boardId, card: hit };
+    }
+    return undefined;
+  };
+
+  const port: WorkboardPort = {
+    listBoards: () =>
+      boardMutex.runExclusive(lockKey("_boards"), async () => {
+        try {
+          const index = await readJson<Record<string, WorkboardBoardRecord>>(boardsIndexPath(boardsDir), {});
+          const out = new Map<string, WorkboardBoardRecord>();
+          for (const [id, record] of Object.entries(index)) {
+            if (asRecord(record)) out.set(id, { id, ...record });
+          }
+          for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
+            if (!out.has(boardId)) out.set(boardId, { id: boardId });
+          }
+          return { ok: true, value: [...out.values()] };
+        } catch (error) {
+          return refused(formatErrorMessage(error));
+        }
+      }),
+
+    upsertBoard(spec: BoardUpsertSpec) {
+      if (!validBoardId(spec.id)) return Promise.resolve(refused(`Invalid internal board id: ${JSON.stringify(spec.id)}`));
+      return boardMutex.runExclusive(lockKey("_boards"), async () => {
+        try {
+          const index = await readJson<Record<string, WorkboardBoardRecord>>(boardsIndexPath(boardsDir), {});
+          const nextBoard: WorkboardBoardRecord = { ...(asRecord(index[spec.id]) ?? {}), ...spec, updatedAt: now() };
+          index[spec.id] = nextBoard;
+          await atomicWrite(boardsIndexPath(boardsDir), `${JSON.stringify(index, null, 2)}\n`, OWNER_ONLY);
+          return { ok: true, value: nextBoard };
+        } catch (error) {
+          return refused(formatErrorMessage(error));
+        }
+      });
+    },
+
+    listCards: (boardId, options) =>
+      withBoard(boardId, async (cards) => ({
+        result: {
+          ok: true,
+          value: options?.includeArchived === false
+            ? cards.filter((card) => asRecord(card.metadata)?.archivedAt === undefined)
+            : cards,
+        },
+      })),
+
+    async showCard(cardId) {
+      try {
+        const found = await locateCard(cardId);
+        return found ? { ok: true, value: found.card } : refused(`Card ${cardId} was not found on the internal board.`);
+      } catch (error) {
+        return refused(formatErrorMessage(error));
+      }
+    },
+
+    createCard: (spec: SquadCardSpec) =>
+      withBoard(spec.boardId, async (cards) => {
+        if (spec.idempotencyKey) {
+          const existing = cards.find((card) => {
+            const meta = asRecord(card.metadata);
+            return meta?.archivedAt === undefined && asRecord(meta?.automation)?.idempotencyKey === spec.idempotencyKey;
+          });
+          if (existing && typeof existing.id === "string") return { result: { ok: true, value: { cardId: existing.id } } };
+        }
+        const card = buildNewCard(spec, now());
+        return { result: { ok: true, value: { cardId: String(card.id) } }, save: [...cards, card] };
+      }),
+
+    moveCard: ({ id, status, expectedUpdatedAt }) =>
+      applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {
+        const at = now();
+        const fromStatus = typeof card.status === "string" ? card.status : undefined;
+        return {
+          ...card, status, updatedAt: nextRevision(card.updatedAt, at),
+          ...(status === "done" ? { completedAt: at } : {}),
+          events: appendEvent(card, { kind: "moved", ...(fromStatus ? { fromStatus } : {}), toStatus: status, at }),
+        };
+      }),
+
+    updateCard: ({ id, patch, expectedUpdatedAt }) =>
+      applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {
+        const at = now();
+        const fromStatus = typeof card.status === "string" ? card.status : undefined;
+        const nextStatus = typeof patch.status === "string" ? patch.status : fromStatus;
+        return {
+          ...card, ...patch,
+          ...(Array.isArray(patch.labels) ? { labels: [...patch.labels] } : card.labels !== undefined ? { labels: card.labels } : {}),
+          ...(patch.metadata !== undefined ? { metadata: mergeMetadata(card.metadata, patch.metadata) } : {}),
+          updatedAt: nextRevision(card.updatedAt, at),
+          ...(nextStatus === "done" && card.completedAt === undefined ? { completedAt: at } : {}),
+          events: nextStatus !== fromStatus
+            ? appendEvent(card, { kind: "moved", ...(fromStatus ? { fromStatus } : {}), toStatus: nextStatus, at })
+            : (Array.isArray(card.events) ? card.events : []),
+        };
+      }),
+
+    archiveCard: ({ id, expectedUpdatedAt }) =>
+      applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {
+        const at = now();
+        return {
+          ...card, updatedAt: nextRevision(card.updatedAt, at),
+          metadata: mergeMetadata(card.metadata, { archivedAt: at }),
+          events: appendEvent(card, { kind: "archived", at }),
+        };
+      }),
+
+    startCard: (cardId) =>
+      startInternalCard(ctx, boardsDir, withBoard, locateCard, now, (id) => port.dispatch(id), cardId),
+
+    async dispatch(boardId): Promise<HostReply<WorkboardDispatchReply>> {
+      const listed = await port.listCards(boardId, { includeArchived: false });
+      if (!listed.ok) return listed;
+      const all = await port.listCards(boardId, { includeArchived: true });
+      if (!all.ok) return all;
+      const byId = new Map(all.value.map((card) => [String(card.id), card]));
+      const ready = listed.value.filter((card) =>
+        QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+      );
+      const started: string[] = [];
+      const startFailures: Array<{ cardId: string; error: string }> = [];
+      for (const card of ready) {
+        const res = await port.startCard(String(card.id));
+        if (res.ok) started.push(String(card.id));
+        else startFailures.push({ cardId: String(card.id), error: res.errors.join("; ") });
+      }
+      return { ok: true, value: { started, startFailures } };
+    },
+  };
+
+  return port;
+}

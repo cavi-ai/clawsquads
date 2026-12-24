@@ -12,8 +12,9 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
 import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
-import { workboardPort } from "../host/host-port.js";
+import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { resolveBoardPort } from "./adapters/index.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
@@ -43,8 +44,8 @@ import {
 } from "../workflow/workflow-run.js";
 import { buildBoardUpsert } from "./board-spec.js";
 import { buildSquadCardSpec, isInsideDir } from "./card-spec.js";
-import { createSquadCard, defaultWorkboardRunner, upsertBoard } from "./workboard-runner.js";
-import { failureText } from "../values.js";
+import { createSquadCard, defaultWorkboardRunner, upsertBoard, type CreateSquadCardResult } from "./workboard-runner.js";
+import { fail, failureText } from "../values.js";
 
 export type SquadWorkboardToolDeps = {
   /** The squad whose standing member this is, or null. */
@@ -57,6 +58,10 @@ export type SquadWorkboardToolDeps = {
   git?: GitPort;
   /** Injected in tests; defaults to the real OpenClaw CLI. */
   run?: ClawCommandRunner;
+  /** Optional board port override (defaults to the squad's resolved board adapter). */
+  workboard?: WorkboardPort;
+  /** Optional state dir override for the squad-internal board store. */
+  boardStateDir?: string;
   onAssignment?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, squadId: string, cardId: string, assignedAt?: number) => Promise<void>;
   /** The in-process gateway call for Workboard operations. */
   callGateway?: GatewayRpcCaller;
@@ -107,9 +112,17 @@ export function registerSquadWorkboardTools(
   deps: SquadWorkboardToolDeps,
 ): void {
   const run = deps.run ?? defaultWorkboardRunner();
+  const portFor = (manifest: SquadManifest | null) =>
+    resolveBoardPort(manifest, {
+      run,
+      callGateway: deps.callGateway,
+      hostConfig: deps.readHostConfig(),
+      workboard: deps.workboard,
+      stateDir: deps.boardStateDir,
+    });
 
   /** The key and label of a workflow step's card in the current run; undefined for a plain task. */
-  async function workflowStepCard(manifest: SquadManifest, member: string, workflowId: string | undefined, stepId: string | undefined, boardId: string | undefined) {
+  async function workflowStepCard(manifest: SquadManifest, member: string, workflowId: string | undefined, stepId: string | undefined, boardId: string | undefined, port: WorkboardPort, usePort: boolean) {
     if (workflowId === undefined && stepId === undefined) return undefined;
     if (workflowId === undefined || stepId === undefined) {
       throw new SquadToolError("squad_assign needs both workflow and step, or neither.");
@@ -130,7 +143,7 @@ export function registerSquadWorkboardTools(
     }
     const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
     if (errors.length) throw new SquadToolError(errors.join(" "));
-    const board = await readBoardCards(run, manifest.id, deps.callGateway);
+    const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port });
     if (!board.ok) {
       throw new SquadToolError(`Could not read the ${manifest.id} board: ${failureText(board)}`);
     }
@@ -151,7 +164,7 @@ export function registerSquadWorkboardTools(
       existing,
       parents,
       idempotencyKey: workflowCardKey(manifest.id, workflow.id, state.run, step.id),
-      notes: formatStepCardNotes(step, manifest, usesOpenShellHandoff(manifest, deps.readHostConfig(), workflow)),
+      notes: formatStepCardNotes(step, manifest, !usePort && usesOpenShellHandoff(manifest, deps.readHostConfig(), workflow)),
       // A pipeline passes the step's notes as it rendered them; the card carries this run's rendering only.
       renderings: [formatStepCardNotes(step, manifest, true), formatStepCardNotes(step, manifest, false)],
       labels: workflowCardLabels(workflow, step.id, !open),
@@ -250,7 +263,9 @@ export function registerSquadWorkboardTools(
             throw new SquadToolError(formatErrorMessage(error));
           }
         }
-        const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board);
+        const { adapterId, port } = portFor(manifest);
+        const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
+        const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board, port, usePort);
         const callerNotes = workflowStep?.renderings.includes(input.notes) ? undefined : input.notes;
         const built = buildSquadCardSpec({
           manifest,
@@ -281,15 +296,23 @@ export function registerSquadWorkboardTools(
           if (refusal) throw new SquadToolError(refusal);
         }
         if (existing?.awaitingApproval && !workflowStep?.holdStatus) {
-          const released = await releaseWorkflowStepCard(run, existing, deps.callGateway);
+          const released = await releaseWorkflowStepCard(run, existing, deps.callGateway, port);
           if (!released.ok) throw new SquadToolError(`Could not release the approved card ${existing.id}: ${failureText(released)}`);
         } else if (existing?.awaitingApproval && (isQueuedStatus(existing.status) || existing.status === "triage")) {
-          const held = await holdWorkflowStepCard(run, existing, deps.callGateway);
+          const held = await holdWorkflowStepCard(run, existing, deps.callGateway, port);
           if (!held.ok) throw new SquadToolError(`Could not restore the approval hold on ${existing.id}: ${failureText(held)}`);
         }
+        const createCard = usePort
+          ? async (spec: typeof built.spec): Promise<CreateSquadCardResult> => {
+              const res = await port.createCard(spec);
+              return res.ok
+                ? { ok: true, cardId: res.value.cardId }
+                : { ...fail(...res.errors), ...(res.kind === "unreadable" ? { uncertain: true as const } : {}) };
+            }
+          : createSquadCard;
         // A replay already has a canonical card. Recreating it can also provision a second worktree.
         const created = existing ? { ok: true as const, cardId: existing.id }
-          : await createCardInWorktree({ run, callGateway: deps.callGateway, create: createSquadCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger }, manifest, built.spec);
+          : await createCardInWorktree({ run, callGateway: deps.callGateway, board: port, create: createCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger }, manifest, built.spec);
         if (!created.ok) {
           throw new SquadToolError(`Could not create the Workboard card: ${failureText(created)}`);
         }
@@ -297,7 +320,12 @@ export function registerSquadWorkboardTools(
           await deps.onAssignment?.({ agentId: ctx.agentId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId }, manifest.id, created.cardId, assignedAt);
         }
         // A new card implicitly creates its board. Naming that board is best-effort.
-        const boardResult = existing ? undefined : await upsertBoard(run, buildBoardUpsert(manifest, built.spec.boardId), deps.callGateway);
+        const boardSpec = buildBoardUpsert(manifest, built.spec.boardId);
+        const boardResult = existing
+          ? undefined
+          : usePort
+            ? await port.upsertBoard(boardSpec)
+            : await upsertBoard(run, boardSpec, deps.callGateway);
         const board = !boardResult ? { upserted: false } : boardResult.ok ? { upserted: true } : { upserted: false, reason: failureText(boardResult) };
         const card = { cardId: created.cardId, ...built.spec };
         return {
@@ -337,7 +365,8 @@ export function registerSquadWorkboardTools(
         const callerSquad = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
         if (ctx.agentId && !callerSquad) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
         const { cardId } = params as { cardId: string };
-        const shown = await workboardPort(run, deps.callGateway).showCard(cardId);
+        const { port } = portFor(callerSquad);
+        const shown = await port.showCard(cardId);
         if (!shown.ok && shown.kind === "refused") {
           throw new SquadToolError(`Workboard could not show card ${cardId}: ${failureText(shown)}`);
         }
@@ -354,7 +383,7 @@ export function registerSquadWorkboardTools(
         } else {
           let verified = false;
           for (const boardId of boards) {
-            const board = await readBoardCards(run, boardId, deps.callGateway);
+            const board = await readBoardCards(run, boardId, deps.callGateway, { board: port });
             if (!board.ok && callerSquad) throw new SquadToolError(`Could not read the ${boardId} board: ${failureText(board)}`);
             if (board.ok && board.cards.some((entry) => entry.id === card.cardId)) {
               verified = true;
@@ -397,7 +426,8 @@ export function registerSquadWorkboardTools(
         if (!caller.ok) throw new SquadToolError(`No board read: ${failureText(caller)}`);
         const manifest = deps.squadForMember(caller.agentId);
         if (!manifest) throw new SquadToolError(notAMemberMessage(caller.agentId, deps.squadIds()));
-        const board = await readBoardCards(run, manifest.id, deps.callGateway);
+        const { port } = portFor(manifest);
+        const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port });
         if (!board.ok) throw new SquadToolError(`Could not read the ${manifest.id} board: ${failureText(board)}`);
         const status = input.status?.trim();
         const member = input.member?.trim();

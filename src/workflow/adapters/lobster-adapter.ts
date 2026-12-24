@@ -4,6 +4,7 @@ import { validateSquadPipeline } from "../lobster/lobster-pipeline.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../lobster/lobster-runner.js";
 import type {
   WorkflowEngineAdapter,
+  WorkflowEngineCompatibility,
   WorkflowEngineExport,
   WorkflowEngineResumeContext,
   WorkflowEngineRunContext,
@@ -53,32 +54,53 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
     exportFormat: "yaml",
   },
   validate: validateLobster,
+  compatibility(): WorkflowEngineCompatibility {
+    return { compatible: true };
+  },
   exportSpec: exportLobster,
   async run(ctx: WorkflowEngineRunContext): Promise<WorkflowEngineRunResult> {
+    const run = ctx.run ?? ctx.panelDeps?.run;
+    const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
+    const ledger = ctx.panelDeps?.ledger ?? (ctx.args?.ledger as import("../../ledger/ledger-types.js").LedgerStatus & import("../../ledger/ledger-types.js").WorkflowApprovalPort | undefined);
+    const gatewayUrl = typeof ctx.args?.gatewayUrl === "string" ? ctx.args.gatewayUrl : undefined;
+    const gatewayToken = typeof ctx.args?.gatewayToken === "string" ? ctx.args.gatewayToken : undefined;
     const res = await runSquadLobsterWorkflow({
       manifest: ctx.manifest,
       workflow: ctx.workflow,
       args: ctx.args,
+      gatewayUrl,
+      gatewayToken,
       hostConfig: ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.(),
       env: ctx.env,
       signal: ctx.signal,
-      ...(ctx.panelDeps ? { approvals: { run: ctx.panelDeps.run, ledger: ctx.panelDeps.ledger }, runtime: ctx.panelDeps.lobsterRuntime } : {}),
+      stateDir: ctx.stateDir,
+      ...(run ? { approvals: { run, callGateway, ledger } } : {}),
+      ...(ctx.panelDeps?.lobsterRuntime ? { runtime: ctx.panelDeps.lobsterRuntime } : {}),
     });
     if (!res.ok) return { ok: false, engine: "lobster", errors: res.errors };
     return { ...res, engine: "lobster", workflowId: ctx.workflow.id };
   },
   async resume(ctx: WorkflowEngineResumeContext): Promise<WorkflowEngineRunResult> {
     const cancel = ctx.args?.cancel === true;
+    const run = ctx.run ?? ctx.panelDeps?.run;
+    const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
+    const ledger = ctx.panelDeps?.ledger ?? (ctx.args?.ledger as import("../../ledger/ledger-types.js").LedgerStatus & import("../../ledger/ledger-types.js").WorkflowApprovalPort | undefined);
+    const gatewayUrl = typeof ctx.args?.gatewayUrl === "string" ? ctx.args.gatewayUrl : undefined;
+    const gatewayToken = typeof ctx.args?.gatewayToken === "string" ? ctx.args.gatewayToken : undefined;
     const res = await resumeSquadLobsterWorkflow({
       manifest: ctx.manifest,
       token: ctx.token,
       approvalId: ctx.approvalId,
       approve: ctx.approved,
       cancel,
+      gatewayUrl,
+      gatewayToken,
       hostConfig: ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.(),
       env: ctx.env,
       signal: ctx.signal,
-      ...(ctx.panelDeps ? { approvals: { run: ctx.panelDeps.run, ledger: ctx.panelDeps.ledger }, runtime: ctx.panelDeps.lobsterRuntime } : {}),
+      stateDir: ctx.stateDir,
+      ...(run ? { approvals: { run, callGateway, ledger } } : {}),
+      ...(ctx.panelDeps?.lobsterRuntime ? { runtime: ctx.panelDeps.lobsterRuntime } : {}),
     });
     if (!res.ok) return { ok: false, engine: "lobster", errors: res.errors };
     return { ...res, engine: "lobster" };

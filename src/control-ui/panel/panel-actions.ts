@@ -45,7 +45,9 @@ import {
 } from "../../actions/squad-actions.js";
 import type { LiveCardBrief, PanelActionDeps, PanelActionResult, SquadProposalActionDeps } from "../../actions/types.js";
 import {
+  runBoardAdapterList,
   runMemoryAdapterList,
+  runWorkflowApproveAction,
   runWorkflowEngineCompare,
   runWorkflowEngineExport,
   runWorkflowEngineList,
@@ -57,8 +59,8 @@ import {
   runWorkflowPropose,
   runWorkflowRefine,
   runWorkflowReject,
+  runWorkflowStartAction,
 } from "../../actions/workflow-actions.js";
-import { runWorkflowApprove, runWorkflowStart } from "../../workflow/workboard-workflow.js";
 
 export type { LiveCardBrief, PanelActionDeps, PanelActionResult, SquadProposalActionDeps };
 export { browseDir, runProposerGrant, runSquadProposalAction, runSystemAgentSetup, SQUAD_PROPOSAL_ACTIONS };
@@ -136,7 +138,7 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
     case "export-templates":
       return runExportTemplates(deps, manifest, a);
     case "workflow-start":
-      return runWorkflowStart(deps, manifest, a);
+      return runWorkflowStartAction(deps, manifest, a);
     case "workflow-lobster-run":
       return runWorkflowLobsterRun(deps, manifest, a);
     case "workflow-lobster-resume":
@@ -159,8 +161,10 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runSwarmSync(deps, manifest, a);
     case "memory-adapter-list":
       return runMemoryAdapterList(manifest);
+    case "board-adapter-list":
+      return runBoardAdapterList(manifest, deps);
     case "workflow-approve":
-      return runWorkflowApprove(deps, manifest, a);
+      return runWorkflowApproveAction(deps, manifest, a);
     case "workflow-propose":
       return runWorkflowPropose(deps, manifest, a);
     case "workflow-refine":

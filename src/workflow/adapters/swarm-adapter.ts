@@ -8,6 +8,7 @@ import { defaultSwarmRunId, exportSquadSwarmBundle } from "../../swarm/swarm-syn
 import type { SquadManifest, SquadWorkflow } from "../../manifest/squad-manifest.js";
 import type {
   WorkflowEngineAdapter,
+  WorkflowEngineCompatibility,
   WorkflowEngineExport,
   WorkflowEngineRunContext,
   WorkflowEngineRunResult,
@@ -44,6 +45,9 @@ export const swarmEngineAdapter: WorkflowEngineAdapter = {
     exportFormat: SWARM_PLAN_SCHEMA,
   },
   validate: validateSwarmWorkflow,
+  compatibility(): WorkflowEngineCompatibility {
+    return { compatible: true };
+  },
   exportSpec: exportSwarm,
   async run(ctx: WorkflowEngineRunContext): Promise<WorkflowEngineRunResult> {
     const runId = typeof ctx.args?.runId === "string" && ctx.args.runId.trim() ? ctx.args.runId.trim() : undefined;

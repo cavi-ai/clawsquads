@@ -22,12 +22,27 @@ function renderWorkflowCard(workflow, index) {
   var lg = typeof workflowLangGraphEntry === "function" ? workflowLangGraphEntry(workflow.id) : { busy: false, result: null, error: "" };
   var lgPaused = lg.result && lg.result.status === "needs_approval";
   var project = workflowProjectOf(workflow);
+  var execMode = (SNAPSHOT && SNAPSHOT.workflowExecution && SNAPSHOT.workflowExecution[workflow.id]) || null;
+  var boardAdapter = SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter;
+  var directChip = (boardAdapter === "internal" ? ' <span class="chip lo">Internal board</span>' : "") +
+    (execMode && execMode.effectiveEngine === "direct"
+      ? ' <span class="chip lo">' + esc(execMode.reason === "openshell-confinement" ? "Direct · OpenShell" : "Direct") + "</span>"
+      : "");
+  var startTitle = execMode && execMode.effectiveEngine === "direct"
+    ? "Runs steps directly through OpenClaw agents (no Workboard cards)"
+    : boardAdapter === "internal"
+      ? "Creates cards on ClawSquads' internal board and runs them directly"
+      : "Puts each step on the board as a card for its member";
   var deleting = state.wfDeleteFor === workflow.id;
   var saving = state.workflowSaveBusy ? " disabled" : "";
   var menu =
     '<details class="wf-more" data-keep="' + esc("wf-more:" + workflow.id) + '"><summary class="btn ghost" aria-label="More workflow actions">More</summary><div class="wf-menu">' +
+    '<button type="button" data-wf-direct-run="' + esc(workflow.id) + '"' + (entry.busy ? " disabled" : "") + '><b>Run directly (no Workboard)</b><span>Runs steps through OpenClaw agent sessions — works on OpenShell without Workboard.</span></button>' +
     '<button type="button" data-workflow-lobster-run="' + esc(workflow.id) + '"' + (lob.busy || lobPaused ? " disabled" : "") + "><b>" +
-    (lob.busy ? "Running Lobster…" : "Run via Lobster") + "</b><span>Runs the same steps as one Lobster pipeline instead of cards on the board.</span></button>" +
+    (lob.busy ? "Running Lobster…" : "Run via Lobster") + "</b><span>Runs as a Lobster pipeline (bypasses Workboard automatically on OpenShell).</span></button>" +
+    (execMode && execMode.effectiveEngine === "direct"
+      ? '<button type="button" data-wf-workboard-run="' + esc(workflow.id) + '"' + (entry.busy ? " disabled" : "") + "><b>Run via Workboard</b><span>Creates board cards (restricted cards require Docker or Podman).</span></button>"
+      : "") +
     '<button type="button" data-wf-langgraph-run="' + esc(workflow.id) + '"' + (lg.busy || lgPaused ? " disabled" : "") + "><b>" +
     (lg.busy ? "Running LangGraph…" : "Run via LangGraph") + "</b><span>Dispatches to LangGraph Server, or exports runnable JSON/Python offline.</span></button>" +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="json"><b>Export LangGraph JSON</b></button>' +
@@ -36,11 +51,11 @@ function renderWorkflowCard(workflow, index) {
     '<button type="button" class="danger" data-wf-delete="' + esc(workflow.id) + '"' + saving + "><b>" + (deleting && state.workflowSaveBusy ? "Deleting…" : "Delete workflow") + "</b></button>" +
     "</div></details>";
   return (
-    '<div class="wf-head"><div class="wf-title"><h3>' + esc(workflow.name || workflow.id) + "</h3>" +
+    '<div class="wf-head"><div class="wf-title"><h3>' + esc(workflow.name || workflow.id) + directChip + "</h3>" +
     (project ? '<p class="dim" data-workflow-project="' + esc(project.id) + '">' + esc(project.name || project.id) + " — " + esc(project.path) + "</p>" : "") +
     (workflow.goal ? '<p class="dim">' + esc(workflow.goal) + "</p>" : "") + "</div>" +
     '<div class="wf-actions">' +
-    '<button type="button" class="btn" data-workflow-start="' + esc(workflow.id) + '" title="Puts each step on the board as a card for its member"' +
+    '<button type="button" class="btn" data-workflow-start="' + esc(workflow.id) + '" title="' + esc(startTitle) + '"' +
     (entry.busy ? " disabled" : "") + ">" +
     (entry.busy ? "Starting…" : "Start workflow") + "</button>" +
     '<button type="button" class="btn ghost" data-workflow-grade="' + esc(workflow.id) + '"' + (workflowGradeEntry(workflow.id).busy ? " disabled" : "") + ">" +

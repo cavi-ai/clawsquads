@@ -2,8 +2,10 @@ import type { ListDir } from "../host/dir-listing.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
 import type { GitPort } from "../host/git-port.js";
+import type { WorkboardPort } from "../host/host-port.js";
 import type { ProbeExec } from "../host/run-readiness.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
+import type { BoardAdapterRegistry } from "../workboard/board-adapter.js";
 import type { LobsterRuntime } from "../workflow/lobster/lobster-runner.js";
 import type { WorkflowEngineRegistry } from "../workflow/engine-adapter.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
@@ -90,6 +92,12 @@ export type PanelActionDeps = {
   lobsterRuntime?: LobsterRuntime;
   /** Optional pluggable workflow engine registry override (defaults to Workboard, Lobster, LangGraph). */
   workflowEngines?: WorkflowEngineRegistry;
+  /** Optional injected Workboard/board port for this action. */
+  workboard?: WorkboardPort;
+  /** Optional pluggable board adapter registry override. */
+  boardAdapters?: BoardAdapterRegistry;
+  /** Optional state directory override for the squad-internal board store. */
+  boardStateDir?: string;
   /** Optional fetch override for remote workflow engine adapters (e.g. LangGraph Server). */
   engineFetch?: typeof globalThis.fetch;
 };

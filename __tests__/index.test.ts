@@ -176,6 +176,7 @@ describe("plugin entry", () => {
       "squad_profile_mcp",
       "squad_propose",
       "squad_roster",
+      "squad_step_run",
       "squad_swarm_export",
       "squad_swarm_sync",
       "squad_workflow_propose",
@@ -196,11 +197,12 @@ describe("plugin entry", () => {
     // or a member could be granted a tool that never loads, or denied one that does.
     // squad_propose and squad_plan_context are the operator's agent's tools and squad_apply the system agent's, never a member's.
     expect([...SQUAD_TOOL_NAMES].sort()).toEqual(
-      pluginManifest().contracts.tools.filter((name) => name !== "squad_propose" && name !== "squad_plan_context" && name !== "squad_apply").sort(),
+      pluginManifest().contracts.tools.filter((name) => name !== "squad_propose" && name !== "squad_plan_context" && name !== "squad_apply" && name !== "squad_step_run").sort(),
     );
     expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_apply");
     expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_propose");
     expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_plan_context");
+    expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_step_run");
   });
 
   it("grants members the Workboard worker tools too, so a member can run a card", () => {

@@ -6,7 +6,8 @@ import { selectImpartialAuditorModel } from "../audit/auditor-select.js";
 import { loadCatalogModels, readConfigDefaults, type CatalogModel } from "../host/catalog/host-catalog.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import type { GitDiff, GitPort } from "../host/git-port.js";
-import { workboardPort, type WorkboardPort } from "../host/host-port.js";
+import type { WorkboardPort } from "../host/host-port.js";
+import { resolveBoardPort } from "./adapters/index.js";
 import { availableLocalModel, strictHostRoute } from "../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import { REVIEW_PRIORITIES, type BranchReviewComment, type CardBranchPort, type LedgerCardBranch } from "../ledger/ports/card-branches.js";
@@ -207,13 +208,15 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   const sentBack = `sent back, round ${reviewed.rounds} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then call workboard_complete again.`;
   const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];
   const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
-  const returned = await returnCardWithNotes(workboardPort(deps.run, deps.callGateway), { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
+  const { adapterId, port } = resolveBoardPort(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+  const returned = await returnCardWithNotes(port, { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
   if (!returned.ok) {
     deps.ledger.saveCardBranch({ ...reviewed, error: `the card was not sent back: ${failureText(returned)}`, failedState: await branch.settledHead() });
     return fail(...returned.errors);
   }
   deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: row.member, decision: "sent-back", note: review.summary, at: now() });
-  await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway);
+  if (adapterId !== "openclaw") await port.startCard(row.cardId);
+  else await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway);
   return { ok: true, row: reviewed };
 }
 
@@ -226,7 +229,8 @@ export async function reviewWaitingBranches(deps: BranchReviewDeps, manifest: Sq
     .listCardBranches({ squad: manifest.id, ...(onlyCardId ? { cardId: onlyCardId } : {}) })
     .filter((row) => row.state === "open" || row.state === "changes");
   if (!rows.length) return out;
-  const listed = await workboardPort(deps.run, deps.callGateway).listCards(manifest.id, { share: true });
+  const port = resolveBoardPort(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() }).port;
+  const listed = await port.listCards(manifest.id, { share: true });
   if (!listed.ok) {
     out.errors.push(...listed.errors);
     return out;

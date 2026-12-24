@@ -24,6 +24,7 @@ function fixture(backend = "openshell") {
   const squad = manifest();
   squad.sharedDir = join(root, "shared");
   squad.privateRoot = join(root, "private");
+  squad.board = { adapter: "openclaw" };
   const sandbox = { mode: "all", backend: "openshell" };
   const config = { agents: { defaults: { sandbox }, entries: { "member-two": { sandbox: { backend } } } } };
   return harness({ readHostConfig: () => config, manifestPath: join(root, "squad.json") }, squad);
@@ -90,7 +91,7 @@ describe("restricted Workboard dispatch", () => {
     child.agentId = "member-one";
     child.metadata.automation.idempotencyKey = workflowCardKey("squad-alpha", "wf1", 1, "build");
     run.mockResolvedValueOnce(boardList({ ...card(true), status: "running" }, child));
-    expect(await runPanelAction(deps, "workflow-start", { workflowId: "wf1" })).toMatchObject({ started: [], startFailures: [] });
+    expect(await runPanelAction(deps, "workflow-start", { workflowId: "wf1", engine: "workboard" })).toMatchObject({ started: [], startFailures: [] });
     expect(run).toHaveBeenCalledTimes(1);
   });
 
@@ -105,7 +106,7 @@ describe("restricted Workboard dispatch", () => {
   it.each([true, false])("reports workflow start failures with restriction known=%s", async (known) => {
     const { deps, run } = fixture();
     run.mockResolvedValueOnce(known ? boardList(card(false)) : boardList()).mockResolvedValue(fail("", refusal));
-    expect(await runPanelAction(deps, "workflow-start", { workflowId: "wf1" })).toMatchObject({
+    expect(await runPanelAction(deps, "workflow-start", { workflowId: "wf1", engine: "workboard" })).toMatchObject({
       ok: true, started: [], startFailures: [{ stepId: "plan", error: expect.stringMatching(guidance) }],
     });
     expect(run).toHaveBeenCalledTimes(known ? 1 : 2);

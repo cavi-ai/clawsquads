@@ -14,7 +14,8 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
-import { validateSquadPipeline } from "./lobster-pipeline.js";
+import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
+import { validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRunState, workflowStepGate } from "../workflow-run.js";
 import { fail, type Failure } from "../../values.js";
@@ -180,8 +181,9 @@ export async function resolveGatewayInvokeConfigAsync(
 export async function ensureSquadPipelineFile(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
+  options?: RenderPipelineOptions,
 ): Promise<{ ok: true; pipelinePath: string; waves: string[][]; approvalSteps: string[]; runnableSteps: string[] } | { ok: false; errors: string[] }> {
-  const validated = validateSquadPipeline(manifest, workflow);
+  const validated = validateSquadPipeline(manifest, workflow, options);
   if (!validated.ok) return validated;
   const file = await writeSquadPipelineFile(manifest.sharedDir, workflow.id, validated.yaml);
   if (!file.ok) return fail(...file.errors);
@@ -259,6 +261,7 @@ type Checkpoint = {
   workflowId: string;
   pendingSteps: string[];
   runNumber?: number;
+  direct?: boolean;
   resumeToken?: string;
   approvalId?: string;
 };
@@ -285,6 +288,7 @@ async function recordCheckpoint(
 export type RunSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
   workflow: SquadWorkflow;
+  direct?: boolean;
   args?: Record<string, unknown>;
   stateDir?: string;
   approvals?: ApprovalContext;
@@ -309,7 +313,8 @@ async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSqua
 }
 
 export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
-  const validated = validateSquadPipeline(options.manifest, options.workflow);
+  const direct = options.direct ?? shouldBypassWorkboardForWorkflow(options.manifest, options.workflow, options.hostConfig).bypass;
+  const validated = validateSquadPipeline(options.manifest, options.workflow, { direct });
   if (!validated.ok) return fail(...validated.errors);
   const stateDir = options.stateDir ?? squadLobsterStateDir(options.manifest.id);
   const digest = createHash("sha256").update(validated.yaml).digest("hex");
@@ -320,7 +325,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     const runtime = await loadLobsterRuntime(options.runtime);
     const invoke = await resolveGatewayInvokeConfigAsync(options);
     let runNumber: number | undefined;
-    if (validated.approvalSteps.length && options.approvals) {
+    if (!direct && validated.approvalSteps.length && options.approvals) {
       if (!options.approvals.ledger || options.approvals.ledger.unavailable) {
         return fail("The Workboard approval ledger is unavailable");
       }
@@ -344,6 +349,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     const result = normalizeEnvelope(envelope, pipelinePath);
     await recordCheckpoint(stateDir, result, {
       pipelinePath, gatewayUrl: invoke.url, workflowId: options.workflow.id, pendingSteps: validated.approvalSteps, runNumber,
+      ...(direct ? { direct: true } : {}),
     });
     return result;
   } catch (error) {
@@ -388,13 +394,13 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
     const runtime = await loadLobsterRuntime(options.runtime);
     const invoke = await resolveGatewayInvokeConfigAsync(options);
     if (invoke.url !== checkpoint.gatewayUrl) return fail("Use the gateway that started this Lobster workflow");
-    if (!options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
+    if (!checkpoint.direct && !options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
       const approvals = options.approvals;
       const ledger = approvals?.ledger;
       if (!approvals || !ledger || ledger.unavailable) return fail("The Workboard approval ledger is unavailable");
       const step = workflow?.steps.find((entry) => entry.id === checkpoint.pendingSteps[0]);
       if (!workflow || !step?.approval) return fail("This workflow approval has changed. Cancel the checkpoint and run the updated workflow.");
-      const validated = validateSquadPipeline(options.manifest, workflow);
+      const validated = validateSquadPipeline(options.manifest, workflow, { direct: false });
       if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }

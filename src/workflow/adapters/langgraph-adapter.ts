@@ -8,6 +8,7 @@ import { computeWaves, formatStepCardNotes } from "../../squad/squad-workflow.js
 import { compileDeclarativeGraphV1 } from "../declarative-graph.js";
 import type {
   WorkflowEngineAdapter,
+  WorkflowEngineCompatibility,
   WorkflowEngineExport,
   WorkflowEngineResumeContext,
   WorkflowEngineRunContext,
@@ -331,6 +332,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
     exportFormat: "langgraph-json",
   },
   validate: validateLangGraph,
+  compatibility(): WorkflowEngineCompatibility {
+    return { compatible: true };
+  },
   exportSpec(
     manifest: SquadManifest,
     workflow: SquadWorkflow,

@@ -1,6 +1,8 @@
 // The team method, part: workflows, the board and the shared memory.
 import { listFirstClassMembers, listProjects, listWorkflows } from "../../manifest/squad-manifest.js";
 import { openShellHandoffIssues } from "../../workflow/artifacts.js";
+import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
+import { workflowWorkboardConfinementRunners } from "../../workboard/dispatch-confinement.js";
 import {
   hostIds,
   type MethodRule,
@@ -9,6 +11,26 @@ import {
 import { findDanglingNeeds, findWorkflowCycle } from "../squad-workflow.js";
 
 export const WORKFLOW_RULES: readonly MethodRule[] = [
+  {
+    code: "workflow-workboard-openshell",
+    severity: "warn",
+    summary: "workflows explicitly pinned to Workboard do not target OpenShell runners",
+    check: (manifest, ctx) => {
+      if (ctx.hostConfig === undefined) return [];
+      return listWorkflows(manifest).flatMap((workflow, i) => {
+        const explicit = (workflow.engine ?? manifest.workflowEngine)?.trim().toLowerCase();
+        if (explicit !== "workboard") return [];
+        if (resolveBoardAdapterId(manifest, ctx.hostConfig) === "internal") return [];
+        const runners = workflowWorkboardConfinementRunners(manifest, workflow, ctx.hostConfig);
+        if (!runners.length) return [];
+        return [{
+          path: `workflows.${i}.engine`,
+          message: `workflow ${JSON.stringify(workflow.id)} pins engine "workboard", which rejects restricted cards on OpenShell runners (${runners.join(", ")}).`,
+          fix: "Remove engine: \"workboard\" or switch to engine: \"direct\" / \"lobster\" to run on OpenShell.",
+        }];
+      });
+    },
+  },
   {
     code: "openshell-handoff",
     severity: "error",

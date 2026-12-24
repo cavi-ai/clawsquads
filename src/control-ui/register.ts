@@ -283,7 +283,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
     nativeVoiceSetup,
     getVoices,
     hostIdentity,
-    snapshotFor: createSnapshotFor({ deps, registry, items, archetypes, hostIdentity, presets, hostAgentsFor, doctorFor, skillChangesFor, workflowGradesFor, workflowProposalsFor, getVoices }),
+    snapshotFor: createSnapshotFor({ deps, registry, items, archetypes, hostIdentity, presets, hostAgentsFor, doctorFor, skillChangesFor, workflowGradesFor, workflowProposalsFor, getVoices, readHostConfig }),
     ownRootRequests,
     squadWriteMutex,
     workflowRunFlight,

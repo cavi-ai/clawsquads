@@ -64,6 +64,7 @@ export type SnapshotParts = Pick<PanelRouteContext, "deps" | "registry" | "items
   hostAgentsFor: (manifest: SquadManifest) => NonNullable<SnapshotOptions["hostAgents"]>;
   skillChangesFor: (manifest: SquadManifest) => NonNullable<SnapshotOptions["skillChanges"]>;
   workflowGradesFor: (manifest: SquadManifest) => NonNullable<SnapshotOptions["workflowGrades"]>;
+  readHostConfig?: () => unknown;
 };
 
 /** The one snapshot every route answers with. The Workboard half of the doctor is left to `?doctor=1` (`syncPending`). */
@@ -84,6 +85,7 @@ export function createSnapshotFor(parts: SnapshotParts): SnapshotFor {
       skillChanges: manifest ? parts.skillChangesFor(manifest) : [],
       workflowGrades: manifest ? parts.workflowGradesFor(manifest) : {},
       workflowProposals: manifest ? await parts.workflowProposalsFor(manifest) : [],
+      ...(parts.readHostConfig ? { hostConfig: parts.readHostConfig() } : {}),
       syncPending: true,
       ...(reason ? { reason } : {}),
       ...(unknownSquad !== undefined ? { unknownSquad } : {}),
