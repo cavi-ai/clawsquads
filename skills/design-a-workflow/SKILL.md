@@ -119,16 +119,21 @@ review. These checks are run procedures, not automatic guarantees.
   not `eph:<id>`) and omit `ephemeralMode` to delegate the check.
 - **Handoffs and evidence:** Name the candidate and validation report in their respective
   `outputs`. List each artifact the validator or gate reads in that step's `inputs` and add its
-  producer step directly to `needs`. Use `squad_handoff` to read the inputs. The report records
-  the candidate identity and each result (pass, fail, or not run), including a known-bad case
-  the validator must reject. Missing or failed required checks block acceptance.
+  producer step directly to `needs`. The standing runner reads inputs using `squad_handoff` when
+  the card says "Workboard handoff", or from the shared folder named in the card. For delegated
+  validation, the standing runner passes the inputs to the ephemeral and publishes its report
+  from the standing card. The report records the exact candidate version and each result
+  (pass, fail, or not run), including a known-bad case the validator must reject. Missing or
+  failed required checks block acceptance.
 - **Approval and readback:** In the static prompt, name the artifacts and say approval covers only
-  the reviewed candidate. Before approving, the operator verifies and records the binding to the
-  actual workflow revision, run, producer card, and exact artifact version against the report.
-  Before acting, the gate runner reads back both inputs and confirms they match that binding;
-  stop on a mismatch. After acting, read back the resulting state and compare it with the
-  approved outcome before marking the step complete. If the candidate or validation evidence
-  changes, check it again (including the negative test) and obtain fresh approval before acting.
+  the reviewed candidate. Before approving, the operator checks the report and makes an approval
+  record available to the gate runner with the workflow revision, run, producer cards, and exact
+  versions of both inputs. Use the attachment ID and content digest for attached text. For a
+  shared file or HTTPS reference, use an immutable version or a digest of the content read.
+  Before acting, the gate runner reads both inputs again and compares them with the operator's
+  record. Stop if the record is missing or either input differs. After acting, read back the
+  resulting state and compare it with the approved outcome before marking the step complete.
+  If either input changes, check it again (including the negative test) and obtain fresh approval.
 
 For team setup, see [step 4 of Build a team](../build-a-team/SKILL.md#4-pick-the-sandbox-backend-and-propose-an-initial-workflow).
 
