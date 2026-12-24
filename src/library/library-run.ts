@@ -120,7 +120,11 @@ export function libraryGuideText(manifest: SquadManifest, mode: LibraryMode): st
   ].join("\n");
 }
 
-type CardRow = { id?: unknown; title?: unknown; agentId?: unknown; agent?: unknown; status?: unknown; archived?: unknown; archivedAt?: unknown; metadata?: { archivedAt?: unknown } };
+type CardRow = {
+  id?: unknown; title?: unknown; agentId?: unknown; agent?: unknown; status?: unknown;
+  archived?: unknown; archivedAt?: unknown;
+  metadata?: { archivedAt?: unknown; automation?: { idempotencyKey?: unknown } };
+};
 
 async function listBoardCards(run: ClawCommandRunner, boardId: string): Promise<CardRow[]> {
   const listed = await cliWorkboardPort(run).listCards(boardId);
@@ -149,6 +153,9 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
     out.failed.push(...members.map((member) => ({ member, error: message })));
     return out;
   }
+  // The CLI and panel can both list the same board before either creates a card.
+  // Workboard keeps keys even when a card is completed, renamed or archived.
+  const keys = new Set(existing.map(card => card.metadata?.automation?.idempotencyKey));
   for (const member of members) {
     const open = existing.find(
       (row) => row.title === LIBRARY_CARD_TITLE && (row.agentId ?? row.agent) === member && isOpenCard(row),
@@ -165,10 +172,14 @@ export async function pingMembers(manifest: SquadManifest, run: ClawCommandRunne
       continue;
     }
     const mounted = manifest.sandbox.enabled && hasSharedBind(hostConfig, member, manifest);
+    const prefix = `clawsquads:guide:${member}:`;
+    let attempt = 1;
+    while (keys.has(prefix + attempt)) attempt++;
     const built = buildSquadCardSpec({
       manifest,
       member,
       task: LIBRARY_CARD_TITLE,
+      idempotencyKey: prefix + attempt,
       notes: mounted
         ? `Read ${path.posix.join(manifest.sharedMount, LIBRARY_FILE)}: how this squad searches, remembers and promotes facts in its library.`
         : `Read ${LIBRARY_FILE} in the shared folder named in your Squad context. If no folder is listed, request the guide on this card.`,

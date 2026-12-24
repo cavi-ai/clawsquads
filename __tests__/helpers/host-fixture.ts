@@ -1,7 +1,7 @@
 // A host held in memory: its config, its board cards and every command it was sent.
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 
-export type Card = { id: string; title: string; agentId: string; status: string };
+export type Card = { id: string; title: string; agentId: string; status: string; metadata?: { automation: { idempotencyKey: string } } };
 
 export function hostFixture(initialConfig: Record<string, unknown> = {}, activeWork: Record<string, number> = { rootRequests: 0 }) {
   const config: Record<string, unknown> = structuredClone(initialConfig);
@@ -18,8 +18,12 @@ export function hostFixture(initialConfig: Record<string, unknown> = {}, activeW
         : reply(0, JSON.stringify(cursor));
     }
     if (args[0] === "gateway" && args[2] === "workboard.cards.create") {
-      const params = JSON.parse(args[4]!) as { title: string; agentId: string };
-      const card = { id: `card-${cards.length + 1}`, title: params.title, agentId: params.agentId, status: "todo" };
+      const params = JSON.parse(args[4]!) as { title: string; agentId: string; idempotencyKey?: string };
+      const key = params.idempotencyKey;
+      const existing = key && cards.find(card => card.metadata?.automation?.idempotencyKey === key);
+      if (existing) return reply(0, JSON.stringify({ card: { id: existing.id } }));
+      const card = { id: `card-${cards.length + 1}`, title: params.title, agentId: params.agentId, status: "todo",
+        ...(key ? { metadata: { automation: { idempotencyKey: key } } } : {}) };
       cards.push(card);
       return reply(0, JSON.stringify({ card: { id: card.id } }));
     }
