@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createOpenShellPolicyEnforcer } from "../../src/host/openshell/openshell-enforce.js";
 import { generateMergedSquadOpenShellPolicy, writeBaselineOpenShellPolicy } from "../../src/host/openshell/openshell-policy.js";
-import { resolveOpenShellRuntime } from "../../src/host/openshell/openshell-runtime.js";
+import { recoverErrorOpenShellSandbox, resolveOpenShellRuntime } from "../../src/host/openshell/openshell-runtime.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 
 const SESSION = "agent:scout:card-1";
@@ -201,5 +201,75 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("recoverErrorOpenShellSandbox", () => {
+  it("deletes Error-phase mirror and default-mode sandboxes", async () => {
+    for (const mode of ["mirror", undefined] as const) {
+      const calls: string[][] = [];
+      const result = await recoverErrorOpenShellSandbox(
+        "oc-dead123",
+        "agent:scout:card-1",
+        { plugins: { entries: { openshell: { enabled: true, config: mode ? { mode } : {} } } } },
+        undefined,
+        async (_command, args) => {
+          calls.push(args);
+          if (args.includes("get")) return { stdout: JSON.stringify({ phase: "Error" }), stderr: "" };
+          return { stdout: "", stderr: "" };
+        },
+      );
+      expect(result).toBe("recreated");
+      expect(calls).toEqual([
+        ["sandbox", "get", "oc-dead123", "--output", "json"],
+        ["sandbox", "delete", "oc-dead123"],
+      ]);
+    }
+  });
+
+  it("fails fast without deleting Error-phase remote sandboxes", async () => {
+    const calls: string[][] = [];
+    await expect(
+      recoverErrorOpenShellSandbox(
+        "oc-remote1",
+        "agent:scout:card-1",
+        { plugins: { entries: { openshell: { enabled: true, config: { mode: "remote" } } } } },
+        undefined,
+        async (_command, args) => {
+          calls.push(args);
+          return { stdout: JSON.stringify({ phase: "Error" }), stderr: "" };
+        },
+      ),
+    ).rejects.toThrow(/phase "Error".*openclaw sandbox recreate --session agent:scout:card-1/);
+    expect(calls).toEqual([["sandbox", "get", "oc-remote1", "--output", "json"]]);
+  });
+
+  it("leaves Ready and missing sandboxes untouched", async () => {
+    const readyCalls: string[][] = [];
+    expect(
+      await recoverErrorOpenShellSandbox("oc-ok1", "agent:scout:card-1", {}, undefined, async (_c, args) => {
+        readyCalls.push(args);
+        return { stdout: JSON.stringify({ phase: "Ready" }), stderr: "" };
+      }),
+    ).toBe("ok");
+    expect(readyCalls).toEqual([["sandbox", "get", "oc-ok1", "--output", "json"]]);
+
+    const missingCalls: string[][] = [];
+    expect(
+      await recoverErrorOpenShellSandbox("oc-new1", "agent:scout:card-1", {}, undefined, async (_c, args) => {
+        missingCalls.push(args);
+        throw Object.assign(new Error("command failed"), { stderr: "sandbox not found" });
+      }),
+    ).toBe("ok");
+    expect(missingCalls).toEqual([["sandbox", "get", "oc-new1", "--output", "json"]]);
+  });
+
+  it("treats concurrent sandbox deletion as recreated", async () => {
+    expect(
+      await recoverErrorOpenShellSandbox("oc-race1", "agent:scout:card-1", {}, undefined, async (_c, args) => {
+        if (args.includes("get")) return { stdout: JSON.stringify({ phase: "Error" }), stderr: "" };
+        throw Object.assign(new Error("command failed"), { stderr: "Error: sandbox not found" });
+      }),
+    ).toBe("recreated");
   });
 });
