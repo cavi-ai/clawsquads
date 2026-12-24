@@ -210,6 +210,16 @@ describe("squad-internal board store & WorkboardPort contract", () => {
 });
 
 describe("board adapter resolution & Control UI integration", () => {
+  it("refuses reads and writes instead of redirecting a missing adapter to OpenClaw", async () => {
+    const dir = await makeTempDir("cs-unknown-board-");
+    const run = vi.fn(async () => agentOk("unexpected"));
+    const manifest = makeManifest(dir, { board: { adapter: "missing" } });
+    const { port } = resolveBoardPort(manifest, { run });
+    expect(await port.listCards(manifest.id)).toMatchObject({ ok: false, errors: [expect.stringContaining("missing")] });
+    expect(await port.startCard("one")).toMatchObject({ ok: false });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("auto-selects internal on OpenShell or disabled Workboard, openclaw on Docker, and honors overrides and custom adapters", async () => {
     const dir = await makeTempDir("cs-ib-res-");
     const osManifest = makeManifest(dir);

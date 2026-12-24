@@ -4,7 +4,7 @@ import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-
 import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
 import { ManifestConflictError } from "../../manifest/squad-history.js";
 import { WorkflowEditError } from "../../workflow/workflow-edit.js";
-import { resolveBoardAdapter, resolveBoardPort } from "../../workboard/adapters/index.js";
+import { missingBoardMessage, resolveBoardAdapter, resolveBoardAdapterId, resolveBoardPort } from "../../workboard/adapters/index.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
@@ -228,6 +228,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           };
           const currentBoard = resolveBoardPort(current, boardContext);
           const nextAdapter = resolveBoardAdapter(edit.manifest, boardContext.hostConfig);
+          if (!nextAdapter) throw new WorkflowEditError(missingBoardMessage(resolveBoardAdapterId(edit.manifest, boardContext.hostConfig)));
           if (nextAdapter.id !== currentBoard.adapterId) {
             const cards = await currentBoard.port.listCards(current.id, { includeArchived: false });
             if (!cards.ok) throw new WorkflowEditError(`Cannot verify the current board: ${failureText(cards)}`);
