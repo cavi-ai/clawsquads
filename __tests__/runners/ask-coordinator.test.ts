@@ -1,0 +1,164 @@
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import {
+  askAgentForJson,
+  DEFAULT_ASK_LEADER_TIMEOUT_SECONDS,
+  JSON_ONLY_INSTRUCTION,
+  type AskLeaderDeps,
+} from "../../src/runners/ask-coordinator.js";
+import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+
+// `openclaw agent --json` prints the gateway envelope, not the agent's words: the reply is the
+// `text` of `result.payloads[]` (host source: buildGatewayJsonResponse in openclaw's
+// src/commands/agent-via-gateway.ts). Every fixture here is that envelope, because a fixture of
+// bare JSON on stdout would pass against code that reads the stream directly — and that code is
+// wrong against the real CLI.
+const envelope = (...texts: string[]): string =>
+  JSON.stringify({
+    runId: "run_01",
+    status: "ok",
+    summary: "agent replied",
+    result: { payloads: texts.map((text) => ({ text })) },
+  });
+
+const ok = (stdout: string): ClawCommandResult => ({ code: 0, stdout, stderr: "" });
+const reply = (...texts: string[]): ClawCommandResult => ok(envelope(...texts));
+const fail = (stdout: string, stderr = ""): ClawCommandResult => ({ code: 1, stdout, stderr });
+
+const proposalSchema = z.object({ name: z.string(), steps: z.array(z.string()) }).strict();
+
+function harness(result: ClawCommandResult) {
+  const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValue(result);
+  const deps: AskLeaderDeps = { run };
+  return { deps, run };
+}
+
+describe("askAgentForJson: argv", () => {
+  it("shells `agent --agent <id> --session-key clawsquads:<squad>:<purpose> --message <text> --json --timeout <seconds>` exactly", async () => {
+    const { deps, run } = harness(reply('{"name":"scout","steps":["a"]}'));
+    await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose a specialist", schema: proposalSchema });
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toEqual([
+      "agent",
+      "--agent", "specialist-one",
+      "--session-key", "clawsquads:squad-a:design",
+      "--message", `propose a specialist\n\n${JSON_ONLY_INSTRUCTION}`,
+      "--json",
+      "--timeout", String(DEFAULT_ASK_LEADER_TIMEOUT_SECONDS),
+    ]);
+  });
+
+  it("carries a caller-supplied timeout instead of the default", async () => {
+    const { deps, run } = harness(reply('{"name":"scout","steps":["a"]}'));
+    await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "x", schema: proposalSchema, timeoutSeconds: 30 });
+    expect(run.mock.calls[0]![0]).toContain("--timeout");
+    expect(run.mock.calls[0]![0]).toContain("30");
+  });
+
+  it("passes the caller's prompt through verbatim, only appending the JSON-only line", async () => {
+    const { deps, run } = harness(reply('{"name":"scout","steps":["a"]}'));
+    await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "do NOT rephrase this", schema: proposalSchema });
+    const message = run.mock.calls[0]![0][6];
+    expect(message).toBe(`do NOT rephrase this\n\n${JSON_ONLY_INSTRUCTION}`);
+  });
+});
+
+describe("askAgentForJson: a well-formed reply", () => {
+  it("validates and returns typed data plus the raw reply", async () => {
+    const { deps } = harness(reply('{"name":"scout","steps":["survey","report"]}'));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result).toEqual({
+      ok: true,
+      data: { name: "scout", steps: ["survey", "report"] },
+      raw: '{"name":"scout","steps":["survey","report"]}',
+      sessionKey: "agent:specialist-one:clawsquads:squad-a:design",
+    });
+  });
+
+  it("joins multi-payload replies before parsing", async () => {
+    const { deps } = harness(reply("Here you go:", '{"name":"scout","steps":["survey"]}'));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.data).toEqual({ name: "scout", steps: ["survey"] });
+  });
+});
+
+describe("askAgentForJson: the gateway envelope itself", () => {
+  it("never validates the envelope against the caller's schema", async () => {
+    // The envelope parses as JSON and would satisfy a loose schema; reading the stream directly
+    // instead of result.payloads[].text is the bug this test exists to catch.
+    const envelopeShaped = z.object({ runId: z.string(), status: z.string() });
+    const { deps } = harness(reply('{"runId":"nope","status":"nope"}'));
+    const result = await askAgentForJson(deps, {
+      agentId: "specialist-one",
+      prompt: "propose",
+      schema: envelopeShaped,
+    });
+    expect(result.ok && result.data).toEqual({ runId: "nope", status: "nope" });
+  });
+
+  it("returns ok:false when the turn produced no payload (timeout or in_flight)", async () => {
+    const { deps } = harness(ok(JSON.stringify({ runId: "run_01", status: "in_flight", result: { payloads: [] } })));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(false);
+    expect(result.ok || result.errors[0]).toMatch(/returned no reply/);
+  });
+
+  it("returns ok:false when stdout is not an envelope at all", async () => {
+    const { deps } = harness(ok("gateway unreachable"));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(false);
+    expect(result.ok || result.errors[0]).toMatch(/returned no reply/);
+  });
+});
+
+describe("askAgentForJson: a reply wrapped in prose and a code fence", () => {
+  it("still parses via parseJsonOutput after the fence is stripped", async () => {
+    const fenced = [
+      "Sure, here is my proposal:",
+      "```json",
+      '{"name":"scout","steps":["survey","report"]}',
+      "```",
+      "Let me know if you want changes.",
+    ].join("\n");
+    const { deps } = harness(reply(fenced));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.data).toEqual({ name: "scout", steps: ["survey", "report"] });
+  });
+});
+
+describe("askAgentForJson: prose with no JSON at all", () => {
+  it("returns ok:false instead of throwing", async () => {
+    const { deps } = harness(reply("I don't think this needs a specialist."));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(false);
+    expect(result.ok || result.errors[0]).toMatch(/did not reply with JSON/);
+  });
+});
+
+describe("askAgentForJson: a schema mismatch", () => {
+  it("returns ok:false naming the offending field", async () => {
+    const { deps } = harness(reply('{"name":"scout"}'));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(false);
+    expect(result.ok || result.errors.some((e) => e.startsWith("steps:"))).toBe(true);
+  });
+
+  it("never returns a silent partial object on a wrong-shape reply", async () => {
+    const { deps } = harness(reply('{"name":42,"steps":"not-an-array"}'));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result.ok).toBe(false);
+    expect(result).not.toHaveProperty("data");
+  });
+});
+
+describe("askAgentForJson: a non-zero exit", () => {
+  it("returns ok:false carrying the command error", async () => {
+    const { deps } = harness(fail("", '{"message":"agent specialist-one not found"}'));
+    const result = await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose", schema: proposalSchema });
+    expect(result).toEqual({ ok: false, errors: ["agent specialist-one not found"], sessionKey: "agent:specialist-one:clawsquads:squad-a:design" });
+  });
+});

@@ -1,0 +1,193 @@
+// What the host config says about an agent's sandbox, the OpenShell plugin and the sandbox tool allowlists.
+// Pure reads of the host config object; missing or malformed pieces read as unset and nothing throws.
+import path from "node:path";
+import { listFirstClassMembers, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { asRecord, asString } from "../values.js";
+
+export type HostSandboxFacts = { sandboxed: boolean; backend: string; binds: number; image?: string; refusedBind?: string };
+export type OpenShellPluginInfo = {
+  enabled: boolean;
+  command: string;
+  gateway?: string;
+  gatewayEndpoint?: string;
+  workspace?: string;
+  policy?: string;
+  mode?: "mirror" | "remote";
+  from?: string;
+};
+
+export const IMAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
+// OpenShell 0.1.12 expects a full image reference. Pin the amd64 + arm64 index.
+export const OPEN_SHELL_IMAGE = "ghcr.io/nvidia/openshell-community/sandboxes/openclaw@sha256:c116946b3f9e84791630f21f115ac35c9c9f669af70ec0eef3035d79833a9550";
+export const OPEN_SHELL_SETUP = "Install with `openclaw plugins install @openclaw/openshell-sandbox` or enable the installed plugin with `openclaw plugins enable openshell`. Restart the OpenClaw Gateway and check `openshell sandbox list`.";
+const COMMAND_NAME = /^[A-Za-z0-9_.\/-]+$/;
+const PLAIN_NAME = /^[A-Za-z0-9_.-]+$/;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f]/;
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function validGatewayEndpoint(raw: unknown): string | undefined {
+  const value = asString(raw)?.trim();
+  if (!value || /\s/.test(value) || CONTROL_CHAR_RE.test(value)) return undefined;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    return value;
+  } catch {
+    // Not a URL.
+    return undefined;
+  }
+}
+
+function safeTokenText(raw: unknown): string | undefined {
+  const value = asString(raw)?.trim();
+  if (!value || CONTROL_CHAR_RE.test(value)) return undefined;
+  return value;
+}
+
+/** One agent's own config entry, from `agents.entries` or `agents.list`. */
+export function agentEntry(hostConfig: unknown, agentId: string): Record<string, unknown> | undefined {
+  const agents = asRecord(asRecord(hostConfig)?.agents);
+  const wanted = agentId.trim().toLowerCase();
+  const entries = asRecord(agents?.entries);
+  if (entries) {
+    const key = Object.keys(entries).find((k) => k.trim().toLowerCase() === wanted);
+    return key === undefined ? undefined : asRecord(entries[key]);
+  }
+  const list = agents?.list;
+  return Array.isArray(list) ? list.map(asRecord).find((agent) => typeof agent?.id === "string" && agent.id.trim().toLowerCase() === wanted) : undefined;
+}
+
+function insideDir(target: string, dir: string): boolean {
+  const relative = path.relative(path.resolve(dir), path.resolve(target));
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+export function agentSandboxMode(hostConfig: unknown, agentId: string): string {
+  const defaults = asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults);
+  return asString(asRecord(agentEntry(hostConfig, agentId)?.sandbox)?.mode) ?? asString(asRecord(defaults?.sandbox)?.mode) ?? "off";
+}
+
+export function agentSandboxScope(hostConfig: unknown, agentId: string): string {
+  const defaults = asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults);
+  return asString(asRecord(agentEntry(hostConfig, agentId)?.sandbox)?.scope) ?? asString(asRecord(defaults?.sandbox)?.scope) ?? "agent";
+}
+
+export function hostDefaultBackend(hostConfig: unknown): string {
+  return asString(asRecord(asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults)?.sandbox)?.backend)?.trim() || "docker";
+}
+
+/** Desired isolation for managed members and backing agents, independent of per-agent drift. */
+export function managedUsesOpenShell(manifest: SquadManifest, hostConfig: unknown): boolean {
+  return manifest.sandbox.enabled && (manifest.sandbox.backend ?? hostDefaultBackend(hostConfig)) === "openshell";
+}
+
+/** A workflow uses one transport when its Workboard runners span different sandboxes. */
+export function usesOpenShellHandoff(manifest: SquadManifest, hostConfig: unknown, workflow: SquadWorkflow): boolean {
+  const runners = new Set(workflow.steps.map((step) => step.runner));
+  return listFirstClassMembers(manifest).some((member) => {
+    if (!runners.has(member.id)) return false;
+    if (member.source !== "host") return managedUsesOpenShell(manifest, hostConfig);
+    const facts = hostSandboxFacts(hostConfig, member.id);
+    return facts.sandboxed && facts.backend === "openshell";
+  });
+}
+
+export function hasSharedBind(
+  hostConfig: unknown,
+  agentId: string,
+  manifest: Pick<SquadManifest, "sharedDir" | "sharedMount">,
+): boolean {
+  const facts = hostSandboxFacts(hostConfig, agentId);
+  if (!facts.sandboxed || facts.backend !== "docker" || facts.refusedBind) return false;
+  const defaults = asRecord(asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults)?.sandbox);
+  const own = asRecord(agentEntry(hostConfig, agentId)?.sandbox);
+  return [...strings(asRecord(defaults?.docker)?.binds), ...strings(asRecord(own?.docker)?.binds)]
+    .includes(`${path.resolve(manifest.sharedDir)}:${manifest.sharedMount}:rw`);
+}
+
+/** Attachments retain the host's settings even when they differ from the squad. */
+export function usesOpenShell(manifest: SquadManifest, hostConfig: unknown): boolean {
+  if (!manifest.sandbox.enabled) return false;
+  const managed = managedUsesOpenShell(manifest, hostConfig);
+  if (managed && manifest.ephemerals.some((e) => e.tools?.allow?.length)) return true;
+  return listFirstClassMembers(manifest).some((member) => {
+    if (member.source !== "host") return managed;
+    const facts = hostSandboxFacts(hostConfig, member.id);
+    return facts.sandboxed && facts.backend === "openshell";
+  });
+}
+
+/** Whether the host sandboxes an agent's work, with which backend, how many Docker binds it resolves to, and the image it names. */
+export function hostSandboxFacts(hostConfig: unknown, agentId: string): HostSandboxFacts {
+  const defaults = asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults)?.sandbox;
+  const defaultSandbox = asRecord(defaults);
+  const own = asRecord(agentEntry(hostConfig, agentId)?.sandbox);
+  const mode = agentSandboxMode(hostConfig, agentId);
+  const backend = asString(own?.backend)?.trim() || hostDefaultBackend(hostConfig);
+  const ownDocker = asRecord(own?.docker);
+  const defaultDocker = asRecord(defaultSandbox?.docker);
+  const sources = [...strings(defaultDocker?.binds), ...strings(ownDocker?.binds)];
+  const binds = sources.length;
+  const image = asString(ownDocker?.image) ?? asString(defaultDocker?.image);
+  const workspace = asString(agentEntry(hostConfig, agentId)?.workspace)?.trim();
+  const allowsOutside = (ownDocker?.dangerouslyAllowExternalBindSources ?? defaultDocker?.dangerouslyAllowExternalBindSources) === true;
+  const roots = [...(workspace ? [workspace] : []), ...strings(defaultDocker?.allowedBindSources), ...strings(ownDocker?.allowedBindSources)];
+  const refusedBind =
+    workspace && !allowsOutside
+      ? sources.map((bind) => bind.split(":")[0] ?? "").find((source) => source !== "" && !roots.some((root) => insideDir(source, root)))
+      : undefined;
+  return {
+    sandboxed: mode === "non-main" || mode === "all",
+    backend,
+    binds,
+    ...(image !== undefined && IMAGE_NAME.test(image) ? { image } : {}),
+    ...(refusedBind !== undefined ? { refusedBind } : {}),
+  };
+}
+
+/** Leading OpenShell CLI connection flags (`--gateway`, `--gateway-endpoint`, `--workspace`). */
+export function buildOpenShellBaseArgs(
+  plugin: Pick<OpenShellPluginInfo, "gateway" | "gatewayEndpoint" | "workspace"> = {},
+): string[] {
+  return [
+    ...(plugin.gateway ? ["--gateway", plugin.gateway] : []),
+    ...(plugin.gatewayEndpoint ? ["--gateway-endpoint", plugin.gatewayEndpoint] : []),
+    ...(plugin.workspace ? ["--workspace", plugin.workspace] : []),
+  ];
+}
+
+/** The host's OpenShell plugin settings; tokens and URLs are kept only when valid. */
+export function openshellPlugin(hostConfig: unknown): OpenShellPluginInfo {
+  const entry = asRecord(asRecord(asRecord(hostConfig)?.plugins)?.entries)?.openshell;
+  const config = asRecord(asRecord(entry)?.config);
+  const command = asString(config?.command);
+  const gateway = asString(config?.gateway);
+  const gatewayEndpoint = validGatewayEndpoint(config?.gatewayEndpoint);
+  const workspace = asString(config?.workspace);
+  const policy = safeTokenText(config?.policy);
+  const mode = config?.mode === "mirror" || config?.mode === "remote" ? config.mode : undefined;
+  const from = safeTokenText(config?.from);
+  return {
+    enabled: asRecord(entry)?.enabled === true,
+    command: command !== undefined && COMMAND_NAME.test(command) ? command : "openshell",
+    ...(gateway !== undefined && PLAIN_NAME.test(gateway) ? { gateway } : {}),
+    ...(gatewayEndpoint !== undefined ? { gatewayEndpoint } : {}),
+    ...(workspace !== undefined && PLAIN_NAME.test(workspace) ? { workspace } : {}),
+    ...(policy !== undefined ? { policy } : {}),
+    ...(mode !== undefined ? { mode } : {}),
+    ...(from !== undefined ? { from } : {}),
+  };
+}
+
+/** The sandbox layer's allowed tool names for an agent: the global allow and alsoAllow plus the agent's own. */
+export function sandboxToolsAllowed(hostConfig: unknown, agentId: string): string[] {
+  const layer = (tools: unknown) => {
+    const policy = asRecord(asRecord(asRecord(tools)?.sandbox)?.tools);
+    return [...strings(policy?.allow), ...strings(policy?.alsoAllow)];
+  };
+  return [...new Set([...layer(asRecord(hostConfig)?.tools), ...layer(agentEntry(hostConfig, agentId)?.tools)])];
+}

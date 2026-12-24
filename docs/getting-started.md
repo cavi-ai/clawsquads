@@ -1,0 +1,120 @@
+---
+title: Getting started
+description: Install ClawSquads, provision the Guarded Delivery preset and run your first workflow.
+order: 2
+---
+
+# Getting started
+
+## Prerequisites
+
+| Requirement | Notes |
+| --- | --- |
+| OpenClaw `>= 2026.12.15` | The plugin's peer dependency |
+| Node.js `>= 22` | ClawSquads uses `node:sqlite` and has no native addons |
+| pnpm | Needed to build from source |
+| `openshell` and `workboard` plugins | Enabled on the Gateway. OpenShell is the default sandbox; Workboard dispatches work and handoffs |
+| A working model route | Any model your OpenClaw Gateway can reach |
+
+Optional integrations: `memory-wiki` and `lobster`.
+
+### Set up OpenShell
+
+New managed members run in per-session [OpenShell](https://docs.nvidia.com/openshell/latest/) sandboxes. Install OpenShell on the Gateway host and check it as the account that runs the Gateway:
+
+```sh
+openshell status
+openshell sandbox list
+openclaw plugins install @openclaw/openshell-sandbox
+openclaw gateway restart
+openclaw plugins inspect openshell --runtime --json
+```
+
+If the backend is installed but disabled, run `openclaw plugins enable openshell` instead of the install step. Provisioning stops if OpenClaw cannot load the plugin or verify its gateway.
+
+## Install the plugin
+
+From a source checkout:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm sync:local
+```
+
+`pnpm sync:local` builds the plugin and installs it into the local OpenClaw Gateway. It never restarts the Gateway. If the Gateway is busy it installs nothing and exits non-zero; run it again when the Gateway is idle.
+
+Confirm the installed build:
+
+```sh
+openclaw clawsquads version
+```
+
+## Create the Guarded Delivery squad
+
+Guarded Delivery has a planner, a researcher, a builder and a reviewer. The researcher can reach GitHub, the builder can reach npm, and the reviewer has no network access.
+
+```sh
+openclaw clawsquads presets
+openclaw clawsquads init --id delivery --preset guarded-crew
+openclaw clawsquads plan --squad delivery
+openclaw clawsquads up --squad delivery
+openclaw clawsquads doctor --squad delivery
+```
+
+| Command | Effect |
+| --- | --- |
+| `init` | Writes the squad manifest. Nothing is provisioned yet |
+| `plan` | Shows what `up` will create, with each role's model, isolation, tools and delegation |
+| `up` | Provisions every member |
+| `doctor` | Checks the squad against the Gateway's settings |
+
+Add `--up` to `init` to write and provision in one step. Pass `--squad <id>` to any command when more than one squad exists.
+
+### Check a member's sandbox
+
+```sh
+openclaw clawsquads openshell-verify --squad delivery --member delivery-researcher
+```
+
+This starts or reuses a dedicated check session with that member's workspace and policy, without a model call.
+
+## Run the first workflow
+
+1. Open the OpenClaw Control UI and go to **ClawSquads → Guarded Delivery → Workflows → Ship change**.
+2. Choose **Edit workflow** and add the repository URL and the requested change to the research step's notes. Save.
+3. Select **Start workflow**.
+4. Watch the **Board**. Check the patch, the test results and the review.
+5. Approve the release handoff to let the final step run.
+
+## Create a custom squad
+
+Ask your agent:
+
+> Set up a ClawSquad to write and review our next release announcement.
+
+Review the proposed members, tools and models in the **ClawSquads** tab, then approve. To run the approval through the Gateway's system agent, run:
+
+```sh
+openclaw clawsquads setup system-agent
+```
+
+To bring an existing team instead, adopt it:
+
+```sh
+openclaw clawsquads adopt --coordinator lead --id team --specialist dev --specialist qa
+```
+
+Use `--solo` to adopt the coordinator alone.
+
+## Verify
+
+```sh
+openclaw clawsquads status --squad crew
+openclaw clawsquads doctor --all
+```
+
+## Next steps
+
+- [Concepts](concepts.md) for how squads, tiers and the brief fit together
+- [Presets and templates](presets-and-templates.md) to pick a starting point
+- [Troubleshooting](troubleshooting.md) if a check fails

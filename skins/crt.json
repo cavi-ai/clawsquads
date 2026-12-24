@@ -1,0 +1,21 @@
+{
+  "id": "crt",
+  "label": "CRT",
+  "tokens": {
+    "bg": "#020a02",
+    "bg2": "#052005",
+    "ink": "#b8ffb8",
+    "dim": "#4f9c4f",
+    "gold": "#e6ff7a",
+    "hot": "#ff8fd8",
+    "cyan": "#7af0ff",
+    "lime": "#66ff66",
+    "red": "#ff6b6b",
+    "orange": "#ffb347",
+    "shadow": "#000",
+    "tile": "#0a2a0a",
+    "tile2": "#0f3d0f"
+  },
+  "font": "\"Courier New\", \"Lucida Console\", Menlo, monospace",
+  "flags": { "pixelate": true, "scanlines": true }
+}

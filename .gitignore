@@ -1,0 +1,42 @@
+# --- Dependencies & package manager ---
+node_modules/
+.pnpm-store/
+
+# --- Build output ---
+dist/
+*.tsbuildinfo
+*.tgz
+
+# --- Test & coverage ---
+coverage/
+
+# --- Logs & temp ---
+*.log
+tmp/
+.cache/
+
+# --- Local worktrees ---
+worktrees/
+
+# --- Agent / editor tooling (local, never public) ---
+.claude/
+.cursor/
+.cursorrules
+.gemini/
+.codex/
+.aider*
+.mcp.json
+.opencode.json
+.vscode/
+.idea/
+*.swp
+
+# --- Agent workspace state ---
+.remember/
+.quarantine/
+.code-review-graph/
+
+# --- OS cruft ---
+.DS_Store
+Thumbs.db
+Desktop.ini

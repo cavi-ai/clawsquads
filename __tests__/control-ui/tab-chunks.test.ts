@@ -1,0 +1,64 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { INFERENCE_APP_SOURCE } from "../../src/control-ui/inference/inference-app.js";
+import { LIBRARY_APP_SOURCE } from "../../src/control-ui/library/library-app.js";
+import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
+import { readTabChunks } from "../../src/control-ui/tab-chunks.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const dirs: string[] = [];
+async function chunkDir(files: Record<string, string>): Promise<URL> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-tab-chunks-"));
+  dirs.push(dir);
+  for (const [name, text] of Object.entries(files)) await fs.writeFile(path.join(dir, name), text);
+  return pathToFileURL(dir + path.sep);
+}
+afterEach(async () => {
+  while (dirs.length) await fs.rm(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("readTabChunks", () => {
+  it("joins the chunks in the order named and writes each server value as JSON, in strings too", async () => {
+    const tick = String.fromCharCode(96);
+    const first = "var first = " + tick + "kept $" + "{as} written" + tick + ";\n";
+    const dir = await chunkDir({
+      "b.js": 'var names = __TAB_NAMES__;\nvar text = "at most __TAB_LIMIT__";\n',
+      "a.js": first,
+    });
+    expect(readTabChunks(dir, ["a", "b"], { NAMES: ["x", 'y"z'], LIMIT: 40 })).toBe(
+      first + 'var names = ["x","y\\"z"];\nvar text = "at most 40";\n',
+    );
+  });
+
+  it("refuses a token the server gives no value for, and a value no chunk names", async () => {
+    const dir = await chunkDir({ "a.js": "var a = __TAB_MISSING__;\n", "b.js": "var b = 1;\n" });
+    expect(() => readTabChunks(dir, ["a"], {})).toThrow("__TAB_MISSING__");
+    expect(() => readTabChunks(dir, ["b"], { EXTRA: 1 })).toThrow("__TAB_EXTRA__");
+    expect(() => readTabChunks(dir, ["absent"])).toThrow(/ENOENT/);
+  });
+
+  it("leaves no token in what the tab is served", () => {
+    expect(PANEL_APP_SOURCE + LIBRARY_APP_SOURCE + INFERENCE_APP_SOURCE).not.toMatch(/__TAB_[A-Z0-9_]+__/);
+  });
+});
+
+describe("the build's chunk copy", () => {
+  it("puts every chunk beside the compiled module that reads it, byte for byte", async () => {
+    const dist = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-tab-dist-"));
+    dirs.push(dist);
+    execFileSync(process.execPath, [path.join(root, "scripts/copy-tab-runtime.mjs"), dist], { stdio: "pipe" });
+    for (const folder of ["control-ui/panel/panel-app", "control-ui/library/library-app", "control-ui/inference/inference-app"]) {
+      const names = (await fs.readdir(path.join(root, "src", folder), { recursive: true })).map(String).filter((name) => name.endsWith(".js"));
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        const copied = await fs.readFile(path.join(dist, "src", folder, name));
+        expect(copied.equals(await fs.readFile(path.join(root, "src", folder, name)))).toBe(true);
+      }
+    }
+  });
+});

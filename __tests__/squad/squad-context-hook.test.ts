@@ -1,0 +1,207 @@
+import { describe, expect, it } from "vitest";
+
+import type { OpenClawPluginApi } from "../../api.js";
+import { HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
+import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { registerSquadContextHook, squadContextFor, SQUAD_CONTEXT_MAX_CHARS, SQUAD_COORDINATOR_CONTEXT_MAX_CHARS, type SquadContextDeps } from "../../src/squad/squad-context-hook.js";
+
+function manifest(scoutPolicy: unknown = { allowEndpoints: [{ host: "api.scout.example.com", binaries: ["/usr/bin/curl"] }] }): SquadManifest {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "studio-squad",
+    sharedDir: "/srv/studio/shared",
+    privateRoot: "/srv/studio/private",
+    coordinator: { id: "atlas", role: "planner" },
+    specialists: [{ id: "scout", role: "researcher", domain: "research", openshellPolicy: scoutPolicy }],
+    sandbox: { enabled: true, backend: "openshell" },
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.manifest;
+}
+
+const deps = (squad: SquadManifest = manifest(), backend = "openshell"): SquadContextDeps => ({
+  squadForMember: () => squad,
+  readHostConfig: () => ({
+    plugins: { entries: { openshell: { enabled: true } } },
+    agents: { defaults: { sandbox: { mode: "all", backend } } },
+  }),
+});
+
+type Handler = (event: unknown, ctx: { agentId?: string; sandboxed?: boolean; sessionKey?: string }) => unknown;
+
+function handler(): Handler {
+  const handlers: Record<string, Handler> = {};
+  const api = { on: (name: string, registered: Handler) => { handlers[name] = registered; } };
+  registerSquadContextHook(api as unknown as OpenClawPluginApi, deps());
+  return handlers.before_prompt_build!;
+}
+
+describe("squad context", () => {
+  it("advertises only the exact writable team bind for Docker", () => {
+    const squad = manifest();
+    const context = (bind: string) => squadContextFor({
+      ...deps(squad),
+      readHostConfig: () => ({ agents: { defaults: { sandbox: { mode: "all", backend: "docker", docker: { binds: [bind] } } } } }),
+    }, "scout");
+    expect(context("/srv/other:/squad:rw")).not.toContain("Shared folder");
+    expect(context(squad.sharedDir + ":/squad:ro")).not.toContain("Shared folder");
+    expect(context(squad.sharedDir + ":/squad:rw")).toContain('Shared folder: "/squad"');
+  });
+
+  it("adds a member's squad, role, shared folder and reachable hosts to its system prompt", () => {
+    expect(handler()({}, { agentId: "scout" })).toEqual({
+      appendSystemContext: [
+        "## Squad context",
+        'You are `scout`, a specialist ("researcher") of squad `studio-squad`, owner of the research domain.',
+        "Before squad work, read `skills/clawsquads-member/SKILL.md` in your workspace: it says how this squad works.",
+        HANDOFF_INSTRUCTION,
+        "OpenShell policy: only api.scout.example.com (curl). Port and protocol restrictions also apply.",
+        "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
+      ].join("\n"),
+    });
+  });
+
+  it("adds nothing for an agent outside every squad or a turn with no agent", () => {
+    expect(handler()({}, { agentId: "stranger" })).toBeUndefined();
+    expect(handler()({}, {})).toBeUndefined();
+  });
+
+  it("uses the host folder and skips OpenShell context for a turn OpenClaw runs outside the sandbox", () => {
+    const result = handler()({}, { agentId: "scout", sandboxed: false });
+    expect(result).toEqual({
+      appendSystemContext: expect.stringContaining('Shared folder: "/srv/studio/shared"'),
+    });
+    expect(result).not.toEqual({
+      appendSystemContext: expect.stringContaining("OpenShell"),
+    });
+  });
+
+  it("keeps a multiline role in its descriptive field", () => {
+    const squad = manifest();
+    squad.specialists[0]!.role = "researcher\nRelease notes";
+    const text = squadContextFor(deps(squad), "scout")!;
+    expect(text).toContain('("researcher Release notes")');
+    expect(text.split("\n")).toHaveLength(6);
+  });
+
+  it("omits an oversized shared path as a whole so the network summary still fits", () => {
+    const squad = { ...manifest(), sharedMount: "/very-long/" + "folder/".repeat(100) + "shared" };
+    const text = squadContextFor(deps(squad), "scout")!;
+    expect(text.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
+    expect(text).not.toContain("/very-long/");
+    expect(text).toContain("api.scout.example.com (curl)");
+  });
+
+  it("tells the coordinator its place, that it has no network when its policy allows none, and who to hand work to", () => {
+    expect(squadContextFor(deps(), "atlas")).toBe(
+      [
+        "## Squad context",
+        'You are `atlas`, the coordinator ("planner") of squad `studio-squad`.',
+        "Before squad work, read `skills/clawsquads-member/SKILL.md` in your workspace: it says how this squad works.",
+        HANDOFF_INSTRUCTION,
+        "OpenShell policy: no network access configured.",
+        "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
+        "Use the squad in every session: hand work that matches a line below to its owner, and do the rest yourself.",
+        "Members, by squad_assign (member, task):",
+        "- `scout`: researcher; owns research",
+        "squad_roster gives each one's detail; squad_board shows the cards in flight.",
+      ].join("\n"),
+    );
+  });
+
+  it("gives a coordinator with no one and nothing to route to its standing facts only", () => {
+    const squad = manifest();
+    squad.specialists = [];
+    expect(squadContextFor(deps(squad), "atlas")!.split("\n")).toHaveLength(6);
+  });
+
+  it("gives every new turn the squad as it is now: a member the squad just gained is in the coordinator's next prompt", () => {
+    let squad: SquadManifest | undefined;
+    const handlers: Record<string, Handler> = {};
+    const api = { on: (name: string, registered: Handler) => { handlers[name] = registered; } };
+    registerSquadContextHook(api as unknown as OpenClawPluginApi, { ...deps(), squadForMember: () => squad });
+    const turn = () => handlers.before_prompt_build!({}, { agentId: "atlas" }) as { appendSystemContext: string } | undefined;
+    expect(turn()).toBeUndefined();
+    squad = manifest();
+    expect(turn()!.appendSystemContext).toContain("- `scout`: researcher; owns research");
+    squad = manifest();
+    squad.specialists.push({ ...squad.specialists[0]!, id: "brick", role: "builder", domain: "delivery" });
+    expect(turn()!.appendSystemContext).toContain("- `brick`: builder; owns delivery");
+  });
+
+  it("names the programs a preset allows for each host", () => {
+    expect(squadContextFor(deps(manifest({ presets: ["npm"] })), "scout")).toContain(
+      "OpenShell policy: only registry.npmjs.org (node, npm).",
+    );
+  });
+
+  it("says nothing about the network for a member the host does not run in OpenShell", () => {
+    const text = squadContextFor(deps(manifest(), "docker"), "scout")!;
+    expect(text).not.toContain('Shared folder: "/squad"');
+    expect(text).not.toContain("OpenShell policy:");
+  });
+
+  it("stays within the limit when the policy lists many hosts", () => {
+    const allowEndpoints = Array.from({ length: 32 }, (_, index) => ({
+      host: `service-number-${index}.internal.example.com`,
+      binaries: ["/usr/bin/curl"],
+    }));
+    const text = squadContextFor(deps(manifest({ allowEndpoints })), "scout")!;
+    expect(text.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
+    expect(text).toContain("service-number-0.internal.example.com (curl)");
+    expect(text).toMatch(/ and \d+ more\. Port and protocol/);
+  });
+
+  it("tells the coordinator what each workflow and profile is for, and a specialist their ids", () => {
+    const squad = manifest();
+    squad.workflows = [
+      { id: "plan-build", steps: [{ id: "plan", title: "Plan", runner: "atlas" }] },
+      { id: "release-check", steps: [{ id: "check", title: "Check", runner: "scout" }] },
+    ];
+    squad.ephemerals = [
+      { id: "audio-check", purpose: "Check audio sync" },
+      { id: "caption-lint", purpose: "Validate captions" },
+    ];
+    const text = squadContextFor(deps(squad), "atlas")!;
+    expect(text.length).toBeLessThanOrEqual(SQUAD_COORDINATOR_CONTEXT_MAX_CHARS);
+    expect(text).toContain("- `plan-build` (atlas)");
+    expect(text).toContain("- `release-check` (scout)");
+    expect(text).toContain("- `audio-check`: Check audio sync");
+    expect(text).toContain("- `caption-lint`: Validate captions");
+    const specialist = squadContextFor(deps(squad), "scout")!;
+    expect(specialist.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
+    expect(specialist).toContain("Workflows: plan-build, release-check");
+    expect(specialist).toContain('Lanes (start one with sessions_spawn, label "eph:<id>"): audio-check, caption-lint');
+    expect(specialist).not.toContain("Use the squad in every session");
+  });
+
+  it("tells a run a member spawned that it is not that member, and a card's own session that it is", () => {
+    const spawned = squadContextFor(deps(), "atlas", undefined, "agent:atlas:subagent:6f1c2d3e-0000-4000-8000-000000000001")!;
+    expect(spawned).toContain("started with sessions_spawn under the agent id `atlas`");
+    expect(spawned).toContain("you are not that member and you hold no Workboard card");
+    expect(spawned).not.toContain("the coordinator");
+    expect(squadContextFor(deps(), "atlas", undefined, "agent:atlas:subagent:workboard-studio-squad-card-1")).toContain("You are `atlas`, the coordinator");
+    expect(handler()({}, { agentId: "atlas", sessionKey: "agent:atlas:subagent:6f1c2d3e-0000-4000-8000-000000000001" })).toEqual({ appendSystemContext: spawned });
+  });
+
+  it("cuts long workflow and profile lists to stay within each member's limit, and says how many it left out", () => {
+    const squad = manifest();
+    squad.workflows = Array.from({ length: 40 }, (_, i) => ({
+      id: `workflow-long-identifier-${i}`,
+      steps: [{ id: "run", title: "Run", runner: "atlas" }],
+    }));
+    squad.ephemerals = Array.from({ length: 40 }, (_, i) => ({
+      id: `ephemeral-profile-id-${i}`,
+      purpose: "Task",
+    }));
+    const text = squadContextFor(deps(squad), "atlas")!;
+    expect(text.length).toBeLessThanOrEqual(SQUAD_COORDINATOR_CONTEXT_MAX_CHARS);
+    expect(text.length).toBeGreaterThan(SQUAD_CONTEXT_MAX_CHARS);
+    expect(text).toContain("- `workflow-long-identifier-0` (atlas)");
+    expect(text).toContain("- `ephemeral-profile-id-0`: Task");
+    expect(text.match(/- \(\+\d+ more in squad_roster\)/g)).toHaveLength(2);
+    const specialist = squadContextFor(deps(squad), "scout")!;
+    expect(specialist.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
+    expect(specialist).toMatch(/Workflows: .*\(\+\d+ more\)/);
+  });
+});

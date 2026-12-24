@@ -1,0 +1,412 @@
+// Curated multi-agent workflow pattern recommender + Mermaid graph renderer.
+// Recommends reusable, validated workflow DAGs matched to the squad's actual roles.
+import {
+  listFirstClassMembers,
+  type SquadManifest,
+  type SquadWorkflow,
+  type SquadWorkflowStep,
+} from "../manifest/squad-manifest.js";
+import { computeWaves } from "../squad/squad-workflow.js";
+
+export type RoleSlot = "coordinator" | "builder" | "reviewer" | "researcher" | "librarian";
+
+type PatternStepTemplate = {
+  id: string;
+  title: string;
+  slot: RoleSlot;
+  needs?: string[];
+  notes?: string;
+  priority?: "low" | "normal" | "high" | "urgent";
+  approval?: { prompt: string };
+  inputs?: string[];
+  outputs?: string[];
+  check?: string;
+};
+
+type WorkflowPatternDef = {
+  id: string;
+  name: string;
+  goal: string;
+  why: string;
+  requiredSlots: RoleSlot[];
+  steps: PatternStepTemplate[];
+};
+
+/** Skill names by member id. */
+export type SkillsByMember = Readonly<Record<string, readonly string[]>>;
+
+/** Who fills a role slot; `skill` is set when a skill, not role text, bound the member. */
+export type SlotBinding = { member: string; skill?: string };
+
+export type SkillSlot = { slot: RoleSlot; member: string; skill: string };
+
+export type RecommendedWorkflow = {
+  patternId: string;
+  name: string;
+  score: number;
+  matchedRoles: RoleSlot[];
+  why: string;
+  workflow: SquadWorkflow;
+  /** The pattern's slots a member fills through a skill because no role text names them. */
+  skillSlots?: SkillSlot[];
+};
+
+const ROLE_MATCHERS: Record<RoleSlot, RegExp> = {
+  coordinator: /coord|lead|plan|chief|manager/i,
+  builder: /build|dev|eng|implement|cod|creator|producer/i,
+  reviewer: /review|qa|critic|audit|check|verify/i,
+  researcher: /research|scout|investigat|analy/i,
+  librarian: /librar|archiv|curat|wiki|knowledge/i,
+};
+
+const SPECIALIST_SLOTS = ["builder", "reviewer", "researcher", "librarian"] as const;
+
+/** Matched against skill names only, on a word start, so `code-review` fills the reviewer slot. */
+const SKILL_MATCHERS: Record<(typeof SPECIALIST_SLOTS)[number], RegExp> = {
+  builder: /(^|[^a-z])(build|implement|coding|develop|scaffold|refactor)/i,
+  reviewer: /(^|[^a-z])(review|audit|critic|verif|lint|qa(?![a-z]))/i,
+  researcher: /(^|[^a-z])(research|investigat|analy[sz]|scout)/i,
+  librarian: /(^|[^a-z])(librar|archiv|curat|wiki|knowledge)/i,
+};
+
+export type SpecialistSlot = (typeof SPECIALIST_SLOTS)[number];
+
+/** The first of `names` that reads as a skill for `slot`. */
+export const skillForSlot = (slot: SpecialistSlot, names: readonly string[]): string | undefined =>
+  names.find((name) => SKILL_MATCHERS[slot].test(name));
+
+const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
+  {
+    id: "plan-build-review",
+    name: "Plan, build, review",
+    goal: "Take one request from plan to verified delivery with a human sign-off gate.",
+    why: "Best default delivery loop when you have a coordinator, builder, and reviewer.",
+    requiredSlots: ["coordinator", "builder", "reviewer"],
+    steps: [
+      { id: "plan", title: "Plan the work", slot: "coordinator", notes: "Write scope and acceptance criteria in the shared folder." },
+      { id: "research", title: "Gather context and references", slot: "researcher", needs: ["plan"] },
+      { id: "build", title: "Implement the work", slot: "builder", needs: ["plan", "research"] },
+      { id: "review", title: "Review against acceptance criteria", slot: "reviewer", needs: ["build"] },
+      { id: "sign-off", title: "Approve and publish result", slot: "coordinator", needs: ["review"], approval: { prompt: "Approve final sign-off and publish?" } },
+    ],
+  },
+  {
+    id: "clip-ingest-synthesize",
+    name: "Clip, ingest, synthesize",
+    goal: "Turn clipped web pages and media into verified team library knowledge and a brief.",
+    why: "Recommended for squads with a librarian (Sage) collecting research or ClawClip feeds.",
+    requiredSlots: ["coordinator", "librarian"],
+    steps: [
+      { id: "ingest", title: "Ingest clip with source check", slot: "librarian", notes: "Verify source URL, deduplicate, and record exact passages." },
+      { id: "cross-check", title: "Cross-check claims and gaps", slot: "researcher", needs: ["ingest"] },
+      { id: "synthesize", title: "Synthesize squad brief", slot: "coordinator", needs: ["ingest", "cross-check"] },
+    ],
+  },
+  {
+    id: "mcp-creative-pipeline",
+    name: "MCP creative production pipeline",
+    goal: "Coordinate multi-stage audio, video, or game-engine work using scoped MCP profiles.",
+    why: "Ideal for large creative MCP projects: separates reference gathering, execution, QA, and release approval.",
+    requiredSlots: ["coordinator", "builder", "reviewer"],
+    steps: [
+      {
+        id: "brief",
+        title: "Define creative brief and constraints",
+        slot: "coordinator",
+        priority: "high",
+        outputs: ["/squad/creative/brief.json"],
+        check: "Brief defines target format, duration, tone, and delivery specs.",
+      },
+      {
+        id: "refs",
+        title: "Pull project references and presets",
+        slot: "librarian",
+        needs: ["brief"],
+        inputs: ["/squad/creative/brief.json"],
+        outputs: ["/squad/creative/references.md"],
+        check: "All cited references and presets exist and match brief constraints.",
+      },
+      {
+        id: "produce",
+        title: "Execute scoped MCP tool passes",
+        slot: "builder",
+        needs: ["brief", "refs"],
+        inputs: ["/squad/creative/brief.json", "/squad/creative/references.md"],
+        outputs: ["/squad/creative/render/"],
+        check: "Each scoped pass saves output under /squad/creative/render/ with clean readback.",
+      },
+      {
+        id: "qa",
+        title: "Inspect output and verify limits",
+        slot: "reviewer",
+        needs: ["produce"],
+        inputs: ["/squad/creative/brief.json", "/squad/creative/render/"],
+        outputs: ["/squad/creative/qa-report.md"],
+        check: "Rendered artifacts pass technical specs and match the creative brief.",
+      },
+      {
+        id: "bounce",
+        title: "Approve final export/bounce",
+        slot: "coordinator",
+        needs: ["qa"],
+        inputs: ["/squad/creative/render/", "/squad/creative/qa-report.md"],
+        outputs: ["/squad/creative/final/"],
+        check: "Final export verified end-to-end by the coordinator and approved for release.",
+        approval: { prompt: "Approve final creative export?" },
+      },
+    ],
+  },
+  {
+    id: "multimodal-media-production",
+    name: "Multimodal media production",
+    goal: "Run overlapping audio, visual, and comedy/copy lanes toward one cohesive final delivery verified by a multimodal coordinator.",
+    why: "Best for media teams where music, video, and captions share one brief and ship as one coordinated package.",
+    requiredSlots: ["coordinator", "builder", "reviewer"],
+    steps: [
+      {
+        id: "brief",
+        title: "Lock creative brief and shared beats",
+        slot: "coordinator",
+        priority: "high",
+        outputs: ["/squad/media/brief.json"],
+        check: "Brief sets angle, hook, tempo/duration, aspect ratio, and delivery formats.",
+      },
+      {
+        id: "audio-score",
+        title: "Produce score, stems, or voiceover",
+        slot: "builder",
+        needs: ["brief"],
+        inputs: ["/squad/media/brief.json"],
+        outputs: ["/squad/media/audio/score.wav"],
+        check: "Audio matches target duration, tempo, and loudness without clipping.",
+      },
+      {
+        id: "visual-cut",
+        title: "Generate shots and motion assets",
+        slot: "researcher",
+        needs: ["brief"],
+        inputs: ["/squad/media/brief.json"],
+        outputs: ["/squad/media/video/shots/"],
+        check: "All required shots exist at target resolution and visual continuity holds.",
+      },
+      {
+        id: "copy-comedy",
+        title: "Draft captions, hooks, and punchlines",
+        slot: "librarian",
+        needs: ["brief"],
+        inputs: ["/squad/media/brief.json"],
+        outputs: ["/squad/media/copy/lines.json"],
+        check: "Captions fit on-screen limits and match the brief's voice and claims.",
+      },
+      {
+        id: "assemble-master",
+        title: "Assemble master edit",
+        slot: "builder",
+        needs: ["audio-score", "visual-cut", "copy-comedy"],
+        inputs: ["/squad/media/audio/score.wav", "/squad/media/video/shots/", "/squad/media/copy/lines.json"],
+        outputs: ["/squad/media/deliveries/master.mp4"],
+        check: "Master cut syncs audio, video, and captions cleanly at target duration and aspect ratio.",
+      },
+      {
+        id: "meme-cutdowns",
+        title: "Render derivative meme cutdowns",
+        slot: "librarian",
+        needs: ["visual-cut", "copy-comedy"],
+        inputs: ["/squad/media/video/shots/", "/squad/media/copy/lines.json"],
+        outputs: ["/squad/media/deliveries/cutdowns/"],
+        check: "Each derivative cutdown renders cleanly with legible captions matching the brief.",
+      },
+      {
+        id: "technical-qa",
+        title: "Run audio, video, and caption QA",
+        slot: "reviewer",
+        needs: ["assemble-master", "meme-cutdowns"],
+        inputs: ["/squad/media/brief.json", "/squad/media/deliveries/master.mp4", "/squad/media/deliveries/cutdowns/"],
+        outputs: ["/squad/media/review/qa-report.md"],
+        check: "Audio loudness/clipping, A/V sync, captions, and resolution meet delivery specs with zero defects.",
+      },
+      {
+        id: "qa-and-approve",
+        title: "Review cohesion and approve release",
+        slot: "coordinator",
+        needs: ["technical-qa"],
+        inputs: ["/squad/media/brief.json", "/squad/media/deliveries/master.mp4", "/squad/media/deliveries/cutdowns/", "/squad/media/review/qa-report.md"],
+        outputs: ["/squad/media/review/signoff.json"],
+        check: "Coordinator verifies final assets against the brief and signs off (with human listen check when audio lacks native model input).",
+        approval: { prompt: "Approve final media master and cutdowns for release?" },
+      },
+      {
+        id: "release-pack",
+        title: "Package approved release bundle",
+        slot: "reviewer",
+        needs: ["qa-and-approve"],
+        inputs: ["/squad/media/deliveries/", "/squad/media/review/signoff.json"],
+        outputs: ["/squad/media/release/manifest.json"],
+        check: "Release folder includes final media, captions, provenance notes, and checksums.",
+      },
+    ],
+  },
+  {
+    id: "research-spec-implement-verify",
+    name: "Research, spec, implement, verify",
+    goal: "De-risk an unfamiliar problem by researching and writing a spec before building.",
+    why: "Fits exploratory features where requirements or APIs need verification first.",
+    requiredSlots: ["coordinator", "researcher", "builder"],
+    steps: [
+      { id: "explore", title: "Explore options and constraints", slot: "researcher" },
+      { id: "spec", title: "Write implementation spec", slot: "coordinator", needs: ["explore"] },
+      { id: "implement", title: "Build per spec", slot: "builder", needs: ["spec"] },
+      { id: "verify", title: "Verify results against spec", slot: "reviewer", needs: ["implement"] },
+    ],
+  },
+  {
+    id: "bug-triage-bisect-fix",
+    name: "Bug triage, bisect, fix",
+    goal: "Isolate a bug with a minimal repro before applying and verifying a targeted fix.",
+    why: "Prevents speculative patches by enforcing repro -> fix -> independent review.",
+    requiredSlots: ["coordinator", "builder", "reviewer"],
+    steps: [
+      { id: "triage", title: "Triage severity and scope", slot: "coordinator", priority: "high" },
+      { id: "repro", title: "Reproduce and isolate root cause", slot: "researcher", needs: ["triage"] },
+      { id: "fix", title: "Apply targeted fix and regression test", slot: "builder", needs: ["repro"] },
+      { id: "verify", title: "Verify fix closes repro", slot: "reviewer", needs: ["fix"] },
+    ],
+  },
+];
+
+/**
+ * Who fills each role slot: the coordinator, then a specialist whose role or domain text names the
+ * slot, then, when `skills` is given, a specialist with a skill named for it (one with no slot yet
+ * first).
+ */
+export function bindRoleSlots(manifest: SquadManifest, skills: SkillsByMember = {}): Map<RoleSlot, SlotBinding> {
+  const members = listFirstClassMembers(manifest);
+  const specialists = members.slice(1);
+  const map = new Map<RoleSlot, SlotBinding>();
+  map.set("coordinator", { member: members[0]!.id });
+  for (const slot of SPECIALIST_SLOTS) {
+    const match = specialists.find((m) => ROLE_MATCHERS[slot].test(m.role ?? "") || ROLE_MATCHERS[slot].test(m.domain ?? ""));
+    if (match) map.set(slot, { member: match.id });
+  }
+  for (const slot of SPECIALIST_SLOTS) {
+    if (map.has(slot)) continue;
+    const taken = new Set([...map.values()].map((binding) => binding.member));
+    const skilled = specialists.flatMap((m) => {
+      const skill = skillForSlot(slot, skills[m.id] ?? []);
+      return skill ? [{ member: m.id, skill }] : [];
+    });
+    const match = skilled.find((entry) => !taken.has(entry.member)) ?? skilled[0];
+    if (match) map.set(slot, match);
+  }
+  return map;
+}
+
+/**
+ * Recommends curated multi-agent workflows bound to `manifest`'s standing members, sorted by fit
+ * score descending. Every returned workflow is validated acyclic via `computeWaves`. With `skills`,
+ * a slot no role text names is bound through a member's skill and reported in `skillSlots`.
+ */
+export function recommendWorkflowPatterns(manifest: SquadManifest, skills?: SkillsByMember): RecommendedWorkflow[] {
+  const bindings = bindRoleSlots(manifest, skills);
+  const recommendations: RecommendedWorkflow[] = [];
+  const sharedRoot = manifest.sandbox.enabled ? manifest.sharedMount : manifest.sharedDir;
+  const artifactPath = (template: string) =>
+    template.replaceAll("/squad/", () => sharedRoot.endsWith("/") ? sharedRoot : `${sharedRoot}/`);
+
+  for (const pattern of WORKFLOW_PATTERNS) {
+    if (!pattern.requiredSlots.every((slot) => bindings.has(slot))) continue;
+
+    const matchedRoles = [...new Set(pattern.steps.map((s) => s.slot))].filter((slot) => bindings.has(slot));
+    const totalSlots = new Set(pattern.steps.map((s) => s.slot)).size;
+    const score = Math.round((matchedRoles.length / totalSlots) * 100);
+
+    // Build concrete steps; fall back unbound optional slots to coordinator so graph stays runnable
+    const steps: SquadWorkflowStep[] = pattern.steps.map((step) => {
+      const target = bindings.get(step.slot) ?? bindings.get("coordinator")!;
+      return {
+        id: step.id,
+        title: step.title,
+        runner: target.member,
+        ...(step.needs?.length ? { needs: [...step.needs] } : {}),
+        ...(step.notes ? { notes: step.notes } : {}),
+        ...(step.priority ? { priority: step.priority } : {}),
+        ...(step.approval ? { approval: { prompt: step.approval.prompt } } : {}),
+        ...(step.inputs?.length ? { inputs: step.inputs.map(artifactPath) } : {}),
+        ...(step.outputs?.length ? { outputs: step.outputs.map(artifactPath) } : {}),
+        ...(step.check ? { check: artifactPath(step.check) } : {}),
+      };
+    });
+
+    const workflow: SquadWorkflow = {
+      id: pattern.id,
+      name: pattern.name,
+      goal: pattern.goal,
+      steps,
+    };
+    // Throws only if a built-in pattern ever introduced a cycle.
+    computeWaves(workflow.steps);
+
+    const skillSlots = [...new Set(pattern.steps.map((s) => s.slot))].flatMap((slot): SkillSlot[] => {
+      const binding = bindings.get(slot);
+      return binding?.skill ? [{ slot, member: binding.member, skill: binding.skill }] : [];
+    });
+
+    recommendations.push({
+      patternId: pattern.id,
+      name: pattern.name,
+      score,
+      matchedRoles,
+      why: pattern.why,
+      workflow,
+      ...(skillSlots.length ? { skillSlots } : {}),
+    });
+  }
+
+  return recommendations.sort((a, b) => b.score - a.score || a.patternId.localeCompare(b.patternId));
+}
+
+export type OpenRoleSlot = { slot: SpecialistSlot; workflows: { id: string; name: string; required: boolean }[] };
+
+/**
+ * The role slots no member fills, each with the workflow patterns that have steps for it. A pattern
+ * that requires the slot is not recommended until a member fills it; in the others the coordinator
+ * takes those steps.
+ */
+export function openRoleSlots(manifest: SquadManifest, skills: SkillsByMember = {}): OpenRoleSlot[] {
+  const bindings = bindRoleSlots(manifest, skills);
+  return SPECIALIST_SLOTS.filter((slot) => !bindings.has(slot)).flatMap((slot) => {
+    const workflows = WORKFLOW_PATTERNS.filter((pattern) => pattern.steps.some((step) => step.slot === slot)).map((pattern) => ({
+      id: pattern.id,
+      name: pattern.name,
+      required: pattern.requiredSlots.includes(slot),
+    }));
+    return workflows.length ? [{ slot, workflows }] : [];
+  });
+}
+
+function mermaidLabel(text: string): string {
+  return text.replace(/"/g, "'").replace(/[\r\n]+/g, " ");
+}
+
+/** Renders a `SquadWorkflow` as a Mermaid `flowchart LR` diagram with approval gate diamonds. */
+export function renderWorkflowMermaid(workflow: SquadWorkflow): string {
+  const lines: string[] = ["flowchart LR"];
+  for (const step of workflow.steps) {
+    const label = mermaidLabel(`${step.title} (${step.runner})`);
+    if (step.approval) {
+      const gateId = `approve_${step.id}`;
+      lines.push(`  ${gateId}{"${mermaidLabel(step.approval.prompt)}"}`);
+      lines.push(`  ${step.id}["${label}"]`);
+      lines.push(`  ${gateId} --> ${step.id}`);
+    } else {
+      lines.push(`  ${step.id}["${label}"]`);
+    }
+  }
+  for (const step of workflow.steps) {
+    for (const need of step.needs ?? []) {
+      const target = step.approval ? `approve_${step.id}` : step.id;
+      lines.push(`  ${need} --> ${target}`);
+    }
+  }
+  return lines.join("\n") + "\n";
+}

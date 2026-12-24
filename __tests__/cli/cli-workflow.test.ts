@@ -1,0 +1,211 @@
+// `clawsquads workflow propose|pending|withdraw` and the bounded host roster in `list`.
+import { mkdtempSync } from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
+import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { createWorkflowProposalStore } from "../../src/workflow/workflow-proposals.js";
+import { cliHarness } from "../helpers/cli-harness.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
+
+function squad(): SquadManifest {
+  const result = parseSquadManifest({
+    schemaVersion: 1,
+    id: "ds-squad",
+    sharedDir: "/srv/squads/ds-squad/shared",
+    privateRoot: "/srv/squads/ds-squad/private",
+    coordinator: { id: "ds-lead", role: "coordinator" },
+    specialists: [{ id: "ds-analyst", domain: "analysis" }],
+    ephemerals: [{ id: "ds-reader", purpose: "read a file" }],
+  });
+  if (!result.ok) throw new Error(result.errors.join("; "));
+  return result.manifest;
+}
+
+const proposal = {
+  id: "weekly-report",
+  name: "Weekly report",
+  steps: [
+    { id: "pull", title: "Pull the numbers", runner: "ds-analyst" },
+    { id: "write", title: "Write it up", runner: "ds-lead", needs: ["pull"] },
+    { id: "review", title: "Review it", runner: "ds-lead", needs: ["write"] },
+  ],
+};
+
+function setup(stdin = JSON.stringify(proposal)) {
+  const out: unknown[] = [];
+  const dir = mkdtempSync(path.join(os.tmpdir(), "cli-wf-"));
+  const store = createWorkflowProposalStore(dir);
+  const cli = cliHarness({
+    writeJson: (v) => out.push(v),
+    registry: createStaticRegistry([{ id: "ds-squad", path: "/srv/squads/ds-squad/squad.json", manifest: squad() }]),
+    workflowProposals: store,
+    readStdin: async () => stdin,
+    runClawCommand: async () => ({ code: 1, stdout: "", stderr: "no host" }),
+  });
+  return { cli, out, store, dir };
+}
+
+afterEach(() => {
+  process.exitCode = undefined;
+});
+
+describe("workflow propose", () => {
+  it("stores the stdin proposal as pending, prints {ok,squad,workflowId,pending:true}, exits 0, writes no manifest", async () => {
+    const { cli, out, store } = setup();
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true, by: "ds-lead" });
+    expect(out).toEqual([{ ok: true, squad: "ds-squad", workflowId: "weekly-report", pending: true }]);
+    expect(process.exitCode).toBeUndefined();
+    const [entry] = await store.list("ds-squad");
+    expect(entry).toMatchObject({ submittedBy: "ds-lead" });
+    expect(entry!.workflow.steps).toHaveLength(3);
+  });
+
+  it("reads --file when given", async () => {
+    const { cli, out, store } = setup("not read");
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), "cli-wf-file-")), "wf.json");
+    await fs.writeFile(file, JSON.stringify(proposal));
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true, file });
+    expect(out[0]).toMatchObject({ ok: true, workflowId: "weekly-report" });
+    expect(await store.list("ds-squad")).toHaveLength(1);
+  });
+
+  it("prints {ok:false,errors} naming step and field and exits 1 for an ephemeral runner", async () => {
+    const bad = { ...proposal, steps: [{ id: "pull", title: "Pull", runner: "ds-reader" }] };
+    const { cli, out, store } = setup(JSON.stringify(bad));
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true });
+    expect(out).toEqual([{ ok: false, errors: ['step "pull" runner: "ds-reader" is an ephemeral profile; ephemerals cannot run a Workboard card'] }]);
+    expect(process.exitCode).toBe(1);
+    expect(await store.list("ds-squad")).toEqual([]);
+  });
+
+  it("refuses a dangling needs id, a cycle, invalid JSON, and an unknown squad with exit 1", async () => {
+    for (const [stdin, squadId, expected] of [
+      [JSON.stringify({ ...proposal, steps: [{ id: "pull", title: "Pull", runner: "ds-lead", needs: ["ghost"] }] }), "ds-squad", /step "pull" needs: "ghost"/],
+      [JSON.stringify({ ...proposal, steps: [{ id: "a", title: "A", runner: "ds-lead", needs: ["b"] }, { id: "b", title: "B", runner: "ds-lead", needs: ["a"] }] }), "ds-squad", /dependency cycle/],
+      ["{nope", "ds-squad", /not valid JSON/],
+      [JSON.stringify(proposal), "ghost-squad", /no squad "ghost-squad"/],
+    ] as const) {
+      process.exitCode = undefined;
+      const { cli, out } = setup(stdin);
+      await cli.run("clawsquads workflow propose", { squad: squadId, json: true });
+      expect((out[0] as { errors: string[] }).errors.join("\n")).toMatch(expected);
+      expect(process.exitCode).toBe(1);
+    }
+  });
+
+  it("a second proposal with the same workflow id replaces the first", async () => {
+    const { cli, store } = setup();
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true });
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true });
+    expect(await store.list("ds-squad")).toHaveLength(1);
+  });
+});
+
+describe("workflow pending / withdraw", () => {
+  it("lists pending proposals as JSON and withdraws one", async () => {
+    const { cli, out } = setup();
+    await cli.run("clawsquads workflow propose", { squad: "ds-squad", json: true, by: "ds-lead" });
+    out.length = 0;
+    await cli.run("clawsquads workflow pending", { squad: "ds-squad", json: true });
+    expect(out[0]).toMatchObject({ ok: true, squad: "ds-squad", pending: [{ workflowId: "weekly-report", steps: 3, submittedBy: "ds-lead", errors: [] }] });
+    out.length = 0;
+    await cli.run("clawsquads workflow withdraw", { squad: "ds-squad", workflow: "weekly-report", json: true });
+    expect(out[0]).toEqual({ ok: true, squad: "ds-squad", workflowId: "weekly-report", withdrawn: true });
+    out.length = 0;
+    await cli.run("clawsquads workflow pending", { squad: "ds-squad", json: true });
+    expect(out[0]).toEqual({ ok: true, squad: "ds-squad", pending: [] });
+  });
+
+  it("withdraw of an id that is not pending exits 1", async () => {
+    const { cli, out } = setup();
+    await cli.run("clawsquads workflow withdraw", { squad: "ds-squad", workflow: "nope", json: true });
+    expect(out[0]).toMatchObject({ ok: false });
+    expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("list with a host that never answers", () => {
+  const never: ClawCommandRunner = () => new Promise(() => {});
+
+  it("prints the squads with installed:null and hostRoster:timeout instead of hanging", async () => {
+    const out: unknown[] = [];
+    const cli = cliHarness({
+      writeJson: (v) => out.push(v),
+      registry: createStaticRegistry([{ id: "ds-squad", path: "/srv/squads/ds-squad/squad.json", manifest: squad() }]),
+      runClawCommand: never,
+      hostRosterTimeoutMs: 20,
+    });
+    await cli.run("clawsquads list", { json: true });
+    const listing = out[0] as { squads: Array<Record<string, unknown>> };
+    expect(listing.squads).toHaveLength(1);
+    expect(listing.squads[0]).toMatchObject({ id: "ds-squad", installed: null, hostRoster: "timeout", orphaned: [] });
+  });
+
+  it("status reports the roster as unavailable instead of hanging", async () => {
+    const out: unknown[] = [];
+    const cli = cliHarness({
+      writeJson: (v) => out.push(v),
+      registry: createStaticRegistry([{ id: "ds-squad", path: "/srv/squads/ds-squad/squad.json", manifest: squad() }]),
+      runClawCommand: never,
+      hostRosterTimeoutMs: 20,
+    });
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), "cli-wf-status-")), "squad.json");
+    await fs.writeFile(file, JSON.stringify(squad()));
+    await cli.run("clawsquads status", { manifest: file, json: true });
+    expect((out[0] as { rosterError: string }).rosterError).toMatch(/did not answer `agents list`/);
+  });
+});
+
+describe("workflow validate / run --dry-run / resume", () => {
+  it("validates declared workflows with the real Lobster parser and writes pipeline on --dry-run", async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "cli-wf-lobster-"));
+    const withWf = parseSquadManifest({
+      schemaVersion: 1,
+      id: "ds-squad",
+      sharedDir: path.join(tmp, "shared"),
+      privateRoot: path.join(tmp, "private"),
+      coordinator: { id: "ds-lead", role: "coordinator" },
+      specialists: [{ id: "ds-analyst", domain: "analysis" }],
+      workflows: [proposal],
+    });
+    if (!withWf.ok) throw new Error(withWf.errors.join("; "));
+    const out: unknown[] = [];
+    const cli = cliHarness({
+      writeJson: (v) => out.push(v),
+      registry: createStaticRegistry([{ id: "ds-squad", path: path.join(tmp, "squad.json"), manifest: withWf.manifest }]),
+      runClawCommand: async () => ({ code: 1, stdout: "", stderr: "no host" }),
+    });
+
+    await cli.run("clawsquads workflow validate", { squad: "ds-squad", json: true });
+    expect(out[0]).toMatchObject({
+      ok: true,
+      squad: "ds-squad",
+      lobsterParserChecked: true,
+      workflows: [{ workflowId: "weekly-report", ok: true, waves: [["pull"], ["write"], ["review"]] }],
+    });
+
+    out.length = 0;
+    await cli.run("clawsquads workflow run", { squad: "ds-squad", workflow: "weekly-report", engine: "lobster", dryRun: true, json: true });
+    expect(out[0]).toMatchObject({ ok: true, dryRun: true, engine: "lobster", workflowId: "weekly-report" });
+    const written = await fs.readFile((out[0] as { pipelinePath: string }).pipelinePath, "utf8");
+    expect(written).toContain("pipeline: >");
+    expect(written).toContain("$pull.json.details.card.cardId");
+
+    out.length = 0;
+    await cli.run("clawsquads workflow resume", { json: true });
+    expect(out[0]).toEqual({ ok: false, errors: ["workflow resume requires --token or --approval-id"] });
+    expect(process.exitCode).toBe(1);
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
+  it("prints a refused Lobster resume as { ok: false, error } under --json and exits 1", async () => {
+    const { cli, out } = setup();
+    await cli.run("clawsquads workflow resume", { squad: "ds-squad", token: "no-such-token", json: true });
+    expect(JSON.parse(JSON.stringify(out))).toEqual([{ ok: false, errors: ["No matching Lobster checkpoint in this squad"] }]);
+    expect(process.exitCode).toBe(1);
+  });
+});

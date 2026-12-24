@@ -1,0 +1,578 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { ClawCommandResult } from "../../../src/runners/claws-add-runner.js";
+import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { manifest, ok, fail, ledgerRoots, harness, deps } from "../../helpers/panel-actions-harness.js";
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  while (ledgerRoots.length) await fs.rm(ledgerRoots.pop()!, { recursive: true, force: true });
+});
+
+/** The gateway envelope `openclaw agent --json` prints, carrying `reply` as the agent's JSON text —
+ * the shape ask-coordinator.ts's `askAgentForJson` parses, used by the propose-action tests below. */
+function agentEnvelope(reply: unknown): ClawCommandResult {
+  return ok(JSON.stringify({ status: "completed", result: { payloads: [{ text: JSON.stringify(reply) }] } }));
+}
+
+describe("runPanelAction: workflow-propose", () => {
+  it("asks the coordinator for a workflow proposal and returns it, writing nothing", async () => {
+    const proposal = { id: "wf-auto", steps: [{ id: "s1", title: "Do the thing", runner: "member-two" }] };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope(proposal));
+    const { deps, createCard, upsertBoard } = harness({ run });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship the launch page" });
+    expect(result).toEqual({ ok: true, proposal, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
+    expect(run.mock.calls[0]![0]).toContain("clawsquads:squad-alpha:design");
+    expect(run).toHaveBeenCalledWith(expect.arrayContaining(["agent", "--agent", "member-one", "--message", expect.stringContaining("Ship the launch page")]));
+    // A proposal never touches Workboard or the manifest: only the ask-coordinator shell call ran.
+    expect(createCard).not.toHaveBeenCalled();
+    expect(upsertBoard).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("a project arg puts that project's path in the prompt; an unknown or over-long one is refused before any call", async () => {
+    const proposal = { id: "wf-auto", steps: [{ id: "s1", title: "Do the thing", runner: "member-two" }] };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ...proposal, project: "web" }));
+    const { deps } = harness({ run }, { ...manifest(), projects: [{ id: "web", name: "Web app", path: "/work/web" }] });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it", project: "web" });
+    // A coordinator never assigns a project: the reply's own `project` is dropped.
+    expect(result).toEqual({ ok: true, proposal, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
+    expect(run).toHaveBeenCalledWith(expect.arrayContaining(["--message", expect.stringContaining("/work/web")]));
+
+    const refused = harness({}, { ...manifest(), projects: [{ id: "web", path: "/work/web" }] });
+    expect(await runPanelAction(refused.deps, "workflow-propose", { goal: "x", project: "ghost" })).toEqual({
+      ok: false,
+      errors: ['workflow-propose: project "ghost" is not in this squad\'s projects'],
+    });
+    const long = await runPanelAction(refused.deps, "workflow-propose", { goal: "x", project: "p".repeat(500) });
+    expect(long.ok).toBe(false);
+    expect(refused.run).not.toHaveBeenCalled();
+  });
+
+  it("refuses a missing goal without calling the coordinator", async () => {
+    const { deps, run } = harness();
+    const result = await runPanelAction(deps, "workflow-propose", {});
+    expect(result).toEqual({ ok: false, errors: ["workflow-propose needs goal"] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a non-JSON reply from the coordinator as a refusal, writing nothing", async () => {
+    const run = vi
+      .fn<(args: string[]) => Promise<ClawCommandResult>>()
+      .mockResolvedValueOnce(ok(JSON.stringify({ result: { payloads: [{ text: "not json at all {" }] } })));
+    const { deps, createCard, upsertBoard } = harness({ run });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "x" });
+    expect(result.ok).toBe(false);
+    expect(createCard).not.toHaveBeenCalled();
+    expect(upsertBoard).not.toHaveBeenCalled();
+  });
+});
+
+describe("runPanelAction: scan-propose", () => {
+  it("asks the coordinator to turn skills into ephemerals and returns the array, writing nothing", async () => {
+    const ephemerals = [{ id: "new-eph", purpose: "converted from a workspace skill" }];
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ephemerals }));
+    const { deps, createCard, upsertBoard } = harness({ run });
+    const result = await runPanelAction(deps, "scan-propose", { skills: ["repo-diagnose"] });
+    expect(result).toEqual({ ok: true, proposal: ephemerals, sessionKey: "agent:member-one:clawsquads:squad-alpha:scan" });
+    expect(run).toHaveBeenCalledWith(expect.arrayContaining(["agent", "--agent", "member-one", "--message", expect.stringContaining("repo-diagnose")]));
+    expect(createCard).not.toHaveBeenCalled();
+    expect(upsertBoard).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty skills list without calling the coordinator", async () => {
+    const { deps, run } = harness();
+    const result = await runPanelAction(deps, "scan-propose", { skills: [] });
+    expect(result).toEqual({ ok: false, errors: ["scan-propose needs skills"] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a schema mismatch from the coordinator's reply as a refusal", async () => {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ephemerals: [{ id: "bad" }] }));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "scan-propose", { skills: ["repo-diagnose"] });
+    expect(result.ok).toBe(false);
+    expect((result as { errors: string[] }).errors[0]).toMatch(/purpose/);
+  });
+
+  // F1: `result.proposal` here is exactly what panel-app.ts's approveScanProposal posts verbatim
+  // into manifest.ephemerals (see "posts the coordinator's proposal…" in
+  // __tests__/control-ui-panel-app.test.ts) — the approval screen (scanEphemeralPreviewMarkup)
+  // renders only id/purpose/skills/model/thinking, so a coordinator reply carrying `sharedRoots` (a host
+  // mount root) or `tools.allow` (a tool grant) must never survive into this result, or the operator
+  // approves privileges they were never shown.
+  it("strips sharedRoots and tools.allow from the coordinator's reply, keeping the fields the approval screen shows", async () => {
+    const compromised = {
+      id: "scout",
+      purpose: "survey",
+      skills: ["chain-auditor"],
+      sharedRoots: ["/srv"],
+      tools: { allow: ["Bash"] },
+    };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ephemerals: [compromised] }));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "scan-propose", { skills: ["chain-auditor"] });
+    expect(result.ok).toBe(true);
+    const proposal = (result as { proposal: Record<string, unknown>[] }).proposal;
+    expect(proposal).toEqual([{ id: "scout", purpose: "survey", skills: ["chain-auditor"] }]);
+    expect(proposal[0]).not.toHaveProperty("sharedRoots");
+    expect(proposal[0]).not.toHaveProperty("tools");
+  });
+});
+
+describe("propose prompts spell out the exact JSON the schema accepts", () => {
+  // Found on the rig with a local model: a shape sketch ({id, purpose, model?, ...}) came back as a
+  // JS literal with unquoted keys, null values, and non-kebab ids — all refused by the schema.
+  const lastMessage = (run: ReturnType<typeof vi.fn>) => {
+    const args = run.mock.calls[0]![0] as string[];
+    return args[args.indexOf("--message") + 1]!;
+  };
+
+  it("scan-propose shows a double-quoted example and the id, null, and one-per-skill rules", async () => {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ephemerals: [] }));
+    const { deps } = harness({ run });
+    await runPanelAction(deps, "scan-propose", { skills: ["repo-diagnose"] });
+    const message = lastMessage(run);
+    expect(message).toContain('{"ephemerals":[{"id":');
+    expect(message).toContain("exactly one entry per skill");
+    expect(message).toContain("lower-kebab");
+    expect(message).toContain("rather than setting it to null");
+  });
+
+  it("workflow-propose shows a double-quoted example with needs as an array and the allowed priorities", async () => {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ id: "wf", steps: [] }));
+    const { deps } = harness({ run });
+    await runPanelAction(deps, "workflow-propose", { goal: "ship it" });
+    const message = lastMessage(run);
+    expect(message).toContain('"needs":["plan"]');
+    expect(message).toContain('"low", "normal", "high", "urgent"');
+    expect(message).toContain("lower-kebab");
+  });
+});
+
+describe("runPanelAction: scan-propose for a named lead", () => {
+  it("asks the named lead instead of the coordinator", async () => {
+    const ephemerals = [{ id: "new-eph", purpose: "converted from a workspace skill" }];
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ephemerals }));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "scan-propose", { skills: ["repo-diagnose"], lead: "member-two" });
+    expect(result).toEqual({ ok: true, proposal: ephemerals, sessionKey: "agent:member-two:clawsquads:squad-alpha:scan" });
+    expect(run.mock.calls[0]![0]).toContain("clawsquads:squad-alpha:scan");
+    expect(run).toHaveBeenCalledWith(expect.arrayContaining(["agent", "--agent", "member-two"]));
+  });
+
+  it("refuses a lead that is not a first-class member of the squad, asking nobody", async () => {
+    const { deps, run } = harness();
+    const result = await runPanelAction(deps, "scan-propose", { skills: ["repo-diagnose"], lead: "stranger" });
+    expect(result).toEqual({ ok: false, errors: ["scan-propose lead must be a squad member"] });
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("runPanelAction: reconcile", () => {
+  it("upserts the board and creates the memory-scope directory for every current member", async () => {
+    const { deps, upsertBoard, mkdir } = harness();
+    const result = await runPanelAction(deps, "reconcile", {});
+    expect(result).toMatchObject({ ok: true, board: { id: "squad-alpha", name: "Squad Alpha" } });
+    expect(upsertBoard).toHaveBeenCalledWith(deps.run, { id: "squad-alpha", name: "squad-alpha", orchestration: { defaultAssignee: "member-one" }, defaultWorkspace: { kind: "dir", path: "/srv/squads/alpha/shared" } }, deps.callGateway);
+    // member-one (coordinator, no domain) -> <memoryDir>/members; member-two (domain "delivery") ->
+    // <memoryDir>/domains/delivery/members.
+    const dirs = mkdir.mock.calls.map((call) => call[0] as string);
+    expect(dirs).toContain(path.join("/srv/squads/alpha/private", ".memory", "members"));
+    expect(dirs).toContain(path.join("/srv/squads/alpha/private", ".memory", "domains", "delivery", "members"));
+    expect((result as { memoryDirsEnsured: string[] }).memoryDirsEnsured).toHaveLength(2);
+  });
+
+  it("does not create any memory directory when the board upsert fails", async () => {
+    const { deps, mkdir } = harness({ upsertBoard: vi.fn(async () => ({ ok: false as const, errors: ["no gateway"] })) });
+    const result = await runPanelAction(deps, "reconcile", {});
+    expect(result).toEqual({ ok: false, errors: ["no gateway"] });
+    expect(mkdir).not.toHaveBeenCalled();
+  });
+
+  it("reports a directory as ensured only when mkdir says it was newly created", async () => {
+    const mkdir = vi.fn(async () => undefined); // every directory already existed
+    const { deps } = harness({ mkdir });
+    const result = await runPanelAction(deps, "reconcile", {});
+    expect((result as { memoryDirsEnsured: string[] }).memoryDirsEnsured).toEqual([]);
+    expect(mkdir).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("runPanelAction: misc", () => {
+  it("reports unknown action", async () => {
+    const { deps } = harness();
+    const result = await runPanelAction(deps, "delete-everything", {});
+    expect(result).toEqual({ ok: false, errors: ["unknown action"] });
+  });
+
+  it("reports no manifest configured without touching any dep", async () => {
+    const { deps, run, createCard, identitySet, upsertBoard } = harness({}, null);
+    const result = await runPanelAction(deps, "assign", { member: "member-two", task: "x" });
+    expect(result).toEqual({ ok: false, errors: ["no squad manifest configured"] });
+    expect(run).not.toHaveBeenCalled();
+    expect(createCard).not.toHaveBeenCalled();
+    expect(identitySet).not.toHaveBeenCalled();
+    expect(upsertBoard).not.toHaveBeenCalled();
+  });
+
+  it("propagates an unexpected dep rejection, for the route to turn into a 500", async () => {
+    const { deps } = harness({ createCard: vi.fn(async () => { throw new Error("boom"); }) });
+    await expect(runPanelAction(deps, "assign", { member: "member-two", task: "x" })).rejects.toThrow("boom");
+  });
+});
+
+describe("runPanelAction: workshop-teach on a project card", () => {
+  function projectManifest(): SquadManifest {
+    const result = parseSquadManifest({
+      schemaVersion: 1,
+      id: "squad-alpha",
+      sharedDir: "/srv/squads/alpha/shared",
+      privateRoot: "/srv/squads/alpha/private",
+      coordinator: { id: "member-one" },
+      specialists: [{ id: "member-two", domain: "delivery" }],
+      projects: [{ id: "app", path: "/repos/app" }],
+    });
+    if (!result.ok) throw new Error(result.errors.join("; "));
+    return result.manifest;
+  }
+  const projectCard = { id: "card-1", title: "Fix the triage step", status: "done", workspacePath: "/repos/app" };
+  const args = { cardId: "card-1", member: "member-two", newSkillName: "triage-app", newSkillDescription: "Triage in the app repo", goal: "Improve triage", evidence: "3 clean runs" };
+
+  it("writes <project>/.agents/skills/<skill>/SKILL.md as a new file and never calls Workshop", async () => {
+    const run = vi.fn(async () => ok("{}"));
+    const mkdir = vi.fn(async (dir: string) => dir);
+    const writeNewFile = vi.fn(async () => undefined);
+    const { deps } = harness({ run, mkdir, writeNewFile, getLiveCards: vi.fn(async () => [projectCard]) }, projectManifest());
+    const result = await runPanelAction(deps, "workshop-teach", args);
+    const skillPath = path.join("/repos/app", ".agents", "skills", "triage-app", "SKILL.md");
+    expect(result).toMatchObject({ ok: true, projectSkill: { project: "app", path: skillPath } });
+    expect((result as { message: string }).message).toContain("Workshop was not used");
+    expect(mkdir).toHaveBeenCalledWith(path.dirname(skillPath));
+    expect(writeNewFile).toHaveBeenCalledTimes(1);
+    const [writtenPath, content] = writeNewFile.mock.calls[0] as unknown as [string, string];
+    expect(writtenPath).toBe(skillPath);
+    expect(content.startsWith('---\nname: triage-app\ndescription: "Triage in the app repo"\n---\n')).toBe(true);
+    expect(content).toContain("Fix the triage step");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("uses the existing skill name and the goal as the description when only skill is given", async () => {
+    const writeNewFile = vi.fn(async () => undefined);
+    const { deps } = harness({ writeNewFile, getLiveCards: vi.fn(async () => [projectCard]) }, projectManifest());
+    const { newSkillName: _n, newSkillDescription: _d, ...rest } = args;
+    await runPanelAction(deps, "workshop-teach", { ...rest, skill: "triage" });
+    const [writtenPath, content] = writeNewFile.mock.calls[0] as unknown as [string, string];
+    expect(writtenPath).toBe(path.join("/repos/app", ".agents", "skills", "triage", "SKILL.md"));
+    expect(content).toContain('description: "Improve triage"');
+  });
+
+  it("refuses to overwrite an existing SKILL.md", async () => {
+    const run = vi.fn(async () => ok("{}"));
+    const writeNewFile = vi.fn(async () => {
+      throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    });
+    const { deps } = harness({ run, writeNewFile, getLiveCards: vi.fn(async () => [projectCard]) }, projectManifest());
+    const result = await runPanelAction(deps, "workshop-teach", args);
+    expect(result).toEqual({ ok: false, errors: [expect.stringContaining("already exists")] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("refuses a skill name that is not a plain directory name", async () => {
+    const writeNewFile = vi.fn(async () => undefined);
+    const { deps } = harness({ writeNewFile, getLiveCards: vi.fn(async () => [projectCard]) }, projectManifest());
+    const result = await runPanelAction(deps, "workshop-teach", { ...args, newSkillName: "../evil" });
+    expect(result.ok).toBe(false);
+    expect(writeNewFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Workshop path for a card with no project workspace", async () => {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ skill: "triage-app", action: "created", summary: "s" })).mockResolvedValueOnce(ok(JSON.stringify({ changes: [{ skillName: "triage-app", action: "create", summary: "created", createdAtMs: 5 }] })));
+    const writeNewFile = vi.fn(async () => undefined);
+    const plain = { id: "card-1", title: "Fix the triage step", status: "done" };
+    const { deps } = harness({ run, writeNewFile, now: () => 1, getLiveCards: vi.fn(async () => [plain]) }, projectManifest());
+    const result = await runPanelAction(deps, "workshop-teach", args);
+    expect(result).toMatchObject({ ok: true, skill: "triage-app" });
+    expect(writeNewFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Workshop path when the card's workspace is not a declared project", async () => {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ skill: "triage-app", action: "created", summary: "s" })).mockResolvedValueOnce(ok(JSON.stringify({ changes: [{ skillName: "triage-app", action: "create", summary: "created", createdAtMs: 5 }] })));
+    const writeNewFile = vi.fn(async () => undefined);
+    const stray = { id: "card-1", title: "Fix", status: "done", workspacePath: "/elsewhere" };
+    const { deps } = harness({ run, writeNewFile, now: () => 1, getLiveCards: vi.fn(async () => [stray]) }, projectManifest());
+    const result = await runPanelAction(deps, "workshop-teach", args);
+    expect(result).toMatchObject({ ok: true, skill: "triage-app" });
+    expect(writeNewFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("runPanelAction: workshop-teach", () => {
+  const liveCard = { id: "card-1", title: "Fix the triage step", status: "done" };
+  const teachArgs = {
+    cardId: "card-1",
+    member: "member-two",
+    skill: "triage",
+    goal: "Improve triage",
+    evidence: "3 clean runs",
+  };
+  const feed = (...changes: Record<string, unknown>[]) => ok(JSON.stringify({ changes }));
+  const change = { skillName: "triage", action: "patch", summary: "patched step 3", versionId: "v1", createdAtMs: 5_000 };
+
+  function turn(...replies: ClawCommandResult[]) {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>();
+    for (const reply of replies) run.mockResolvedValueOnce(reply);
+    return run;
+  }
+
+  it("refuses a non-member", async () => {
+    const { deps } = harness({ getLiveCards: vi.fn(async () => [liveCard]) });
+    const result = await runPanelAction(deps, "workshop-teach", { ...teachArgs, member: "ghost" });
+    expect(result).toEqual({ ok: false, errors: ["workshop-teach member must be a squad member"] });
+  });
+
+  it("refuses a card id not in the cached live list", async () => {
+    const { deps } = harness({ getLiveCards: vi.fn(async () => []) });
+    const result = await runPanelAction(deps, "workshop-teach", teachArgs);
+    expect(result).toEqual({ ok: false, errors: ["card card-1 is not on board squad-alpha"] });
+  });
+
+  it("runs one agent turn as the member in its teach session, then returns the change Workshop recorded", async () => {
+    const run = turn(agentEnvelope({ skill: "triage", action: "patched", summary: "tightened step 3" }), feed(change));
+    const { deps } = harness({ run, now: () => 1_000, getLiveCards: vi.fn(async () => [liveCard]) });
+
+    const result = await runPanelAction(deps, "workshop-teach", teachArgs);
+
+    expect(result).toMatchObject({
+      ok: true,
+      skill: "triage",
+      changes: [{ skillName: "triage", action: "patch", summary: "patched step 3", versionId: "v1" }],
+    });
+    const agentArgv = run.mock.calls[0]![0];
+    expect(agentArgv.slice(0, 5)).toEqual(["agent", "--agent", "member-two", "--session-key", "clawsquads:squad-alpha:teach"]);
+    const message = agentArgv[agentArgv.indexOf("--message") + 1]!;
+    expect(message).toContain("skill_workshop");
+    expect(message).toContain("Patch your skill \"triage\"");
+    expect(message).toContain("card-1");
+    expect(message).toContain("Improve triage");
+    expect(run.mock.calls[1]![0]).toEqual(["skills", "workshop", "changes", "--agent", "member-two", "--limit", "20", "--json"]);
+  });
+
+  it("asks the member to create a skill when newSkillName/newSkillDescription are given instead of skill", async () => {
+    const run = turn(agentEnvelope({ skill: "triage-v2", action: "created", summary: "new" }), feed({ ...change, skillName: "triage-v2", action: "create" }));
+    const { deps } = harness({ run, now: () => 1_000, getLiveCards: vi.fn(async () => [liveCard]) });
+
+    const { skill: _skill, ...rest } = teachArgs;
+    const result = await runPanelAction(deps, "workshop-teach", { ...rest, newSkillName: "triage-v2", newSkillDescription: "A better triage skill" });
+
+    expect(result).toMatchObject({ ok: true, skill: "triage-v2" });
+    const argv = run.mock.calls[0]![0];
+    expect(argv[argv.indexOf("--message") + 1]).toContain('Create a new skill named "triage-v2"');
+  });
+
+  it("ignores changes recorded before the turn started", async () => {
+    const run = turn(agentEnvelope({ skill: "triage", action: "patched", summary: "s" }), feed({ ...change, createdAtMs: 500 }));
+    const { deps } = harness({ run, now: () => 1_000, getLiveCards: vi.fn(async () => [liveCard]) });
+    const result = await runPanelAction(deps, "workshop-teach", teachArgs);
+    expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("Workshop recorded no change")] });
+  });
+
+  it("fails when the member says it changed nothing", async () => {
+    const run = turn(agentEnvelope({ skill: "triage", action: "unchanged", summary: "nothing durable" }));
+    const { deps } = harness({ run, getLiveCards: vi.fn(async () => [liveCard]) });
+    const result = await runPanelAction(deps, "workshop-teach", teachArgs);
+    expect(result).toMatchObject({ ok: false, errors: ["member-two changed no skill: nothing durable"] });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails when the agent turn exits non-zero", async () => {
+    const run = turn(fail("", "boom"));
+    const { deps } = harness({ run, getLiveCards: vi.fn(async () => [liveCard]) });
+    const result = await runPanelAction(deps, "workshop-teach", teachArgs);
+    expect((result as { ok: false; errors: string[] }).ok).toBe(false);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails when the member's reply is not the expected JSON", async () => {
+    const run = turn(agentEnvelope({ nope: true }));
+    const { deps } = harness({ run, getLiveCards: vi.fn(async () => [liveCard]) });
+    const result = await runPanelAction(deps, "workshop-teach", teachArgs);
+    expect((result as { ok: false }).ok).toBe(false);
+  });
+});
+
+describe("runPanelAction: workshop-undo", () => {
+  it("needs confirm:true", async () => {
+    const { deps } = harness();
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two" });
+    expect(result).toEqual({ ok: false, errors: ["workshop-undo needs confirm:true"] });
+  });
+
+  it("refuses a non-member", async () => {
+    const { deps } = harness();
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "ghost", confirm: true });
+    expect(result).toEqual({ ok: false, errors: ["workshop-undo member must be a squad member"] });
+  });
+
+  const request = (method: string, params: Record<string, unknown>) => ["gateway", "call", method, "--params", JSON.stringify(params), "--json"];
+  const target = { agentId: "member-two", name: "triage" };
+  const changesMethod = "skills.workshop.changes";
+
+  it("refuses requests without the displayed change ID", async () => {
+    const run = vi.fn(async () => ok("{}"));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", confirm: true });
+    expect(result).toEqual({ ok: false, errors: ["Choose a change before undoing it."] });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  const named = (...changes: Record<string, unknown>[]) => ok(JSON.stringify({ changes }));
+  const patchThenCreate = [
+    { id: "h2", skillName: "triage", action: "patch", versionId: "v-before-h2", createdAtMs: 2 },
+    { id: "h1", skillName: "triage", action: "create", createdAtMs: 1 },
+  ];
+
+  it("restores the copy the host saved before the change the page showed as the newest", async () => {
+    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named(...patchThenCreate) : ok("{}")));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
+    expect(result).toEqual({ ok: true, skill: "triage" });
+    expect(run).toHaveBeenLastCalledWith(request("skills.workshop.restore", { ...target, versionId: "v-before-h2" }));
+  });
+
+  it("undoes nothing when the skill has a newer change than the one the page showed", async () => {
+    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named(...patchThenCreate) : ok("{}")));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h1", confirm: true });
+    expect(result).toEqual({ ok: false, errors: ["Not undone: triage changed after this page read it. Its changes are read again below."] });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenLastCalledWith(request(changesMethod, { agentId: "member-two", limit: 500 }));
+  });
+
+  it("undoes nothing, and says so, when the host cannot list the skill's changes", async () => {
+    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? fail("", "gateway closed") : ok("{}")));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
+    expect(result).toEqual({ ok: false, errors: ["Not undone: the host could not list the changes to triage."] });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["create", "restore"])("archives a skill whose newest change is %s", async (action) => {
+    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named({ id: "h3", skillName: "triage", action, createdAtMs: 3 }) : ok("{}")));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h3", confirm: true });
+    expect(result).toEqual({ ok: true, skill: "triage" });
+    expect(run).toHaveBeenLastCalledWith(request("skills.workshop.archive", {
+      ...target, reason: "Undo from the squad tab", ...(action === "restore" ? { undoRestoreChangeId: "h3" } : {}),
+    }));
+  });
+
+  it("refuses a patch when the saved version is missing", async () => {
+    const run = vi.fn(async () => named({ id: "h2", skillName: "triage", action: "patch", createdAtMs: 2 }));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
+    expect(result).toEqual({ ok: false, errors: ["Not undone: the host has no saved copy for this change to triage."] });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails when the restore exits non-zero", async () => {
+    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named(...patchThenCreate) : fail("", "no saved version")));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
+    expect((result as { ok: false }).ok).toBe(false);
+  });
+
+  it("the removed apply and reject actions are unknown", async () => {
+    const { deps } = harness();
+    expect(await runPanelAction(deps, "workshop-apply", { proposalId: "p", member: "member-two", confirm: true })).toEqual({ ok: false, errors: ["unknown action"] });
+    expect(await runPanelAction(deps, "workshop-reject", { proposalId: "p", member: "member-two", confirm: true })).toEqual({ ok: false, errors: ["unknown action"] });
+  });
+});
+
+describe("runPanelAction: workflow-propose clips over-long free text instead of refusing", () => {
+  const longTitle = "t".repeat(200);
+
+  it("clips a step title over 120 characters to 120 with a trailing ellipsis", async () => {
+    const reply = { id: "wf-auto", steps: [{ id: "s1", title: longTitle, runner: "member-two" }] };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope(reply));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it" });
+    expect(result.ok).toBe(true);
+    const title = (result as { proposal: { steps: { title: string }[] } }).proposal.steps[0]!.title;
+    expect(title).toHaveLength(120);
+    expect(title.endsWith("…")).toBe(true);
+    expect(title.slice(0, 119)).toBe(longTitle.slice(0, 119));
+  });
+
+  it("clips step notes to 2000, the workflow name to 120 and the goal to 2000", async () => {
+    const reply = {
+      id: "wf-auto",
+      name: "n".repeat(300),
+      goal: "g".repeat(2500),
+      steps: [{ id: "s1", title: "ok", runner: "member-two", notes: "x".repeat(2500) }],
+    };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope(reply));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it" });
+    expect(result.ok).toBe(true);
+    const proposal = (result as { proposal: { name: string; goal: string; steps: { notes: string }[] } }).proposal;
+    expect(proposal.name).toHaveLength(120);
+    expect(proposal.goal).toHaveLength(2000);
+    expect(proposal.steps[0]!.notes).toHaveLength(2000);
+  });
+
+  it("leaves text at or under its cap untouched", async () => {
+    const exact = "e".repeat(120);
+    const reply = { id: "wf-auto", steps: [{ id: "s1", title: exact, runner: "member-two" }] };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope(reply));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it" });
+    expect((result as { proposal: { steps: { title: string }[] } }).proposal.steps[0]!.title).toBe(exact);
+  });
+
+  it("still refuses a truly invalid shape, even when a title is also over-long", async () => {
+    const reply = { id: "wf-auto", steps: [{ id: "s1", title: longTitle }] };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope(reply));
+    const { deps } = harness({ run });
+    const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it" });
+    expect(result.ok).toBe(false);
+    expect((result as { errors: string[] }).errors.join(" ")).toContain("runner");
+  });
+});
+
+describe("runPanelAction: export-templates", () => {
+  it("writes each agent member's Template package beside the manifest and returns the paths", async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-panel-export-")));
+    try {
+      const { deps, run } = harness({ manifestPath: path.join(root, "squad.json") });
+      const result = (await runPanelAction(deps, "export-templates", {})) as {
+        ok: true; outDir: string; members: { id: string; packageDir: string; files: string[] }[];
+      };
+      expect(result.ok).toBe(true);
+      expect(result.outDir).toBe(path.join(root, "templates"));
+      expect(result.members.map((m) => m.id)).toEqual(["member-one", "member-two"]);
+      const pkg = JSON.parse(await fs.readFile(path.join(root, "templates", "member-two", "package.json"), "utf8"));
+      expect(pkg.openclaw.template).toBe("CLAW.md");
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("returns the host's refusal when a build fails", async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-panel-export-")));
+    try {
+      const run = vi.fn(async () => fail("", "templates build: invalid package"));
+      const { deps } = harness({ manifestPath: path.join(root, "squad.json"), run });
+      const result = await runPanelAction(deps, "export-templates", { build: true });
+      expect(result.ok).toBe(false);
+      expect((result as { errors: string[] }).errors[0]).toMatch(/invalid package/);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});

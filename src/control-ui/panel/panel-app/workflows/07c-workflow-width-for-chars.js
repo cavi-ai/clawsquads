@@ -1,0 +1,374 @@
+/** The SVG fragment for one workflow's graph is workflowGraphSvg below: arrows between steps (lit once the step
+ * before is done) and one node per step with its title, its runner's face and name, and its state. */
+function workflowCardStatusMap(workflow) {
+  var out = Object.create(null);
+  var squadId = SNAPSHOT && SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
+  if (!squadId || !workflow) return out;
+  var cards = state.live && state.live.cards;
+  var statuses = cards && cards.ok && cards.data && cards.data.workflowStatuses;
+  if (!statuses) return out;
+  var prefix = "clawsquads:" + squadId + ":" + workflow.id + ":";
+  for (var i = 0; i < workflow.steps.length; i++) {
+    var id = workflow.steps[i].id;
+    var key = prefix + id;
+    if (Object.prototype.hasOwnProperty.call(statuses, key)) out[id] = statuses[key];
+  }
+  return out;
+}
+function workflowCardIdMap(workflow) {
+  var out = Object.create(null);
+  var squadId = SNAPSHOT && SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
+  if (!squadId || !workflow) return out;
+  var cards = state.live && state.live.cards;
+  var ids = cards && cards.ok && cards.data && cards.data.workflowCardIds;
+  if (!ids) return out;
+  var prefix = "clawsquads:" + squadId + ":" + workflow.id + ":";
+  for (var i = 0; i < workflow.steps.length; i++) {
+    var id = workflow.steps[i].id;
+    var key = prefix + id;
+    if (Object.prototype.hasOwnProperty.call(ids, key)) out[id] = ids[key];
+  }
+  return out;
+}
+function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
+  var statuses = stepStatuses || {};
+  var cardIds = stepCardIds || {};
+  var stepMap = {};
+  if (workflow && workflow.steps) {
+    for (var s = 0; s < workflow.steps.length; s++) stepMap[workflow.steps[s].id] = workflow.steps[s];
+  }
+  var edgesSvg = '<defs><marker id="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="wf-arrow" d="M0 0L10 5L0 10z"></path></marker></defs>';
+  for (var e = 0; e < layout.edges.length; e++) {
+    var lit = Object.prototype.hasOwnProperty.call(statuses, layout.edges[e].from) && statuses[layout.edges[e].from] === "done";
+    edgesSvg += '<path class="edge' + (lit ? " lit" : "") + '" marker-end="url(#wf-arrow)" d="' + esc(layout.edges[e].d) + '"></path>';
+  }
+  var nodesSvg = "";
+  for (var n = 0; n < layout.nodes.length; n++) {
+    var node = layout.nodes[n];
+    var status = Object.prototype.hasOwnProperty.call(statuses, node.id) ? statuses[node.id] : "";
+    var cardId = Object.prototype.hasOwnProperty.call(cardIds, node.id) ? cardIds[node.id] : "";
+    var step = Object.prototype.hasOwnProperty.call(stepMap, node.id) ? stepMap[node.id] : null;
+    var statusCls = "";
+    var statusTag = "";
+    if (status === "done") { statusCls = " wf-done"; statusTag = "done"; }
+    else if (status === "running") { statusCls = " wf-running"; statusTag = "running"; }
+    else if (status === "review") { statusCls = " wf-review"; statusTag = "in review"; }
+    else if (status === "blocked") { statusCls = " wf-blocked"; statusTag = "blocked"; }
+    else if (status === "awaiting-approval") { statusCls = " wf-gate"; statusTag = "needs you"; }
+    else if (!status && step && step.approval && step.approval.prompt) { statusCls = " wf-gate"; statusTag = "approval"; }
+    var actionAttrs = "";
+    var titleTip = "";
+    if (cardId) {
+      statusCls += " wf-click";
+      actionAttrs = ' role="button" tabindex="0" data-card="' + esc(cardId) + '"';
+      titleTip = "<title>Open the card for this step</title>";
+    } else if (workflow && workflow.id) {
+      statusCls += " wf-click";
+      actionAttrs = ' role="button" tabindex="0" data-wf-edit-step="' + esc(workflow.id + ":" + node.id) + '"';
+      titleTip = "<title>Edit this step</title>";
+    }
+    var titleSvg = "";
+    for (var t = 0; t < node.titleLines.length; t++) {
+      titleSvg += '<text x="' + (node.x + 12) + '" y="' + (node.y + 24 + t * 18) + '" class="nm" font-size="14">' + esc(node.titleLines[t]) + "</text>";
+    }
+    var rowY = layout.vertical ? node.y + node.h - 18 : node.y + 24 + (node.titleLines.length - 1) * 18 + 24;
+    var runner = node.runner ? findMember(node.runner) || { id: node.runner } : null;
+    var runnerName = node.runnerLabel;
+    if (runner && !statusTag && runnerName.endsWith("…")) {
+      runnerName = fitRow(displayNameOf(node.runner), maxRowChars(node.w - 24, WORKFLOW_RUNNER_FONT));
+    }
+    nodesSvg +=
+      '<g class="node' + statusCls + '"' + actionAttrs + ">" +
+      titleTip +
+      '<rect x="' + node.x + '" y="' + node.y + '" width="' + node.w + '" height="' + node.h + '" rx="10"></rect>' +
+      titleSvg +
+      (runner ? '<foreignObject x="' + (node.x + 10) + '" y="' + (rowY - 15) + '" width="20" height="20"><span class="wf-face">' + faceMarkup(runner) + "</span></foreignObject>" : "") +
+      '<text x="' + (node.x + (runner ? 36 : 12)) + '" y="' + rowY + '" class="badge">' + esc(runnerName) + "</text>" +
+      (statusTag ? '<text x="' + (node.x + node.w - 12) + '" y="' + rowY + '" class="badge wf-st" text-anchor="end">' + statusTag + "</text>" : "") +
+      "</g>";
+  }
+  return edgesSvg + nodesSvg;
+}
+/** SNAPSHOT.doctor findings whose path names this workflow (workflows.<index> or beneath it), in the same "finding <severity>" markup
+ * fieldFindings' callers use, so a workflow's own findings show on its card and not only in TEAM CHECK. */
+function workflowFindingsFor(index) {
+  var findings = SNAPSHOT.doctor || [];
+  var prefix = "workflows." + index;
+  var out = [];
+  for (var i = 0; i < findings.length; i++) {
+    var p = findings[i].path || "";
+    if (p === prefix || p.indexOf(prefix + ".") === 0) out.push(findings[i]);
+  }
+  return out;
+}
+function workflowFindingsMarkup(index) {
+  var findings = workflowFindingsFor(index);
+  var html = "";
+  for (var i = 0; i < findings.length; i++) {
+    var f = findings[i];
+    html += '<div class="finding ' + f.severity + '">' + esc(f.severity + " " + f.code + (f.path ? " " + f.path : "") + ": " + f.message) + "</div>";
+  }
+  return html;
+}
+/** state.workflowStart's entry for one workflow id, created on first read — { busy, result },
+ * result null until a Start workflow click resolves. Ids are validated lower-kebab everywhere they
+ * are authored, but this still guards with hasOwnProperty since the object is keyed by them. */
+function workflowStartEntry(workflowId) {
+  if (!state.workflowStart) state.workflowStart = {};
+  if (!Object.prototype.hasOwnProperty.call(state.workflowStart, workflowId)) {
+    state.workflowStart[workflowId] = { busy: false, result: null };
+  }
+  return state.workflowStart[workflowId];
+}
+/** Start workflow: posts workflow-start for one workflow id and renders every part of the answer: created cards (with parents), reused steps
+ * (card already existed), and guidance (an ephemeral-runner step this process cannot start), so a run that creates nothing still says why
+ * (renderWorkflowStartResult). Busy-guarded like runDispatchAction/runSyncBoardAction; a successful start polls so BOARD shows the new cards. */
+async function runWorkflowStart(workflowId) {
+  var entry = workflowStartEntry(workflowId);
+  if (entry.busy) return;
+  entry.busy = true;
+  entry.result = null;
+  render();
+  var body = await postJob("workflow-start", { workflowId: workflowId }, "wfstart:" + workflowId, "work");
+  entry.busy = false;
+  if (!body || !body.ok) { render(); return; }
+  entry.result = workflowStartResult(workflowId, body);
+  render();
+  poll();
+}
+/** Approve one gated step: the server records the approval, then starts the workflow. */
+async function approveWorkflowGate(button) {
+  var workflowId = button.getAttribute("data-wf-id");
+  var cardId = button.getAttribute("data-wf-card") || null;
+  var target = {
+    workflowId: workflowId,
+    stepId: button.getAttribute("data-wf-step"),
+    run: Number(button.getAttribute("data-wf-run")),
+    revision: button.getAttribute("data-wf-revision"),
+    cardId: cardId,
+    updatedAt: cardId ? Number(button.getAttribute("data-wf-updated")) : undefined,
+  };
+  var entry = workflowStartEntry(workflowId);
+  if (entry.busy) return;
+  entry.busy = true;
+  entry.result = null;
+  render();
+  var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
+  entry.busy = false;
+  if (!body || !body.ok) { render(); return; }
+  entry.result = workflowStartResult(workflowId, body);
+  render();
+  poll();
+}
+function workflowStartResult(workflowId, body) {
+  return {
+    workflowId: workflowId,
+    run: body.run || 0,
+    created: body.created || [],
+    reused: body.reused || [],
+    guidance: body.guidance || [],
+    started: body.started || [],
+    startFailures: body.startFailures || [],
+    pendingApprovals: body.pendingApprovals || [],
+  };
+}
+/** Renders created/reused/guidance each on its own; the last branch says explicitly when a run created nothing. */
+/** A workflow step's title from the manifest, falling back to the step id. */
+function workflowStepTitle(workflowId, stepId) {
+  var workflows = (SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || [];
+  for (var i = 0; i < workflows.length; i++) {
+    if (workflows[i].id !== workflowId) continue;
+    for (var j = 0; j < workflows[i].steps.length; j++) if (workflows[i].steps[j].id === stepId) return workflows[i].steps[j].title || stepId;
+  }
+  return stepId;
+}
+function renderWorkflowStartResult(entry) {
+  var r = entry.result;
+  if (!r) return "";
+  var html = "";
+  if (r.created.length) {
+    html += '<p class="ok" style="margin:8px 0 2px">Created</p><ul style="margin:0 0 6px">';
+    for (var i = 0; i < r.created.length; i++) {
+      html += "<li>" + esc(r.created[i].stepId) + " → " + esc(r.created[i].cardId) + " (" + esc(displayNameOf(r.created[i].runner)) + ")</li>";
+    }
+    html += "</ul>";
+  }
+  if (r.reused.length) {
+    html += '<p class="dim" style="margin:8px 0 2px">Already on the board: ' + esc(r.reused.join(", ")) + "</p>";
+  }
+  if (r.guidance.length) {
+    html += '<p class="finding warn" style="margin:8px 0 2px">Needs you</p><ul style="margin:0 0 6px">';
+    for (var g = 0; g < r.guidance.length; g++) {
+      html += "<li>" + esc(r.guidance[g].stepId) + ": " + esc(r.guidance[g].reason) + "</li>";
+    }
+    html += "</ul>";
+  }
+  if (r.started) {
+    html += '<p class="dim" style="margin:8px 0 2px">Started: ' + r.started.length + "</p>";
+    for (var f = 0; f < (r.startFailures || []).length; f++) {
+      html += '<p class="warn" style="margin:2px 0">' + esc(workflowStepTitle(r.workflowId, r.startFailures[f].stepId)) + ": " + esc(r.startFailures[f].error) + "</p>";
+    }
+  }
+  if (r.pendingApprovals && r.pendingApprovals.length) {
+    html += '<p class="finding warn" style="margin:8px 0 2px">Paused at approval gate</p><ul style="margin:0 0 6px">';
+    for (var p = 0; p < r.pendingApprovals.length; p++) {
+      html += "<li>" + esc(r.pendingApprovals[p].stepId) + ": " + esc(r.pendingApprovals[p].prompt) + "</li>";
+    }
+    html += "</ul>";
+  }
+  if (!r.created.length && !r.reused.length && !r.guidance.length && !(r.pendingApprovals && r.pendingApprovals.length)) {
+    html += '<p class="dim">Nothing to start — this workflow has no member steps.</p>';
+  }
+  return html;
+}
+function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
+  var waves;
+  try {
+    waves = computeWaves(workflow.steps || []);
+  } catch (e) {
+    return "";
+  }
+  var squadId = SNAPSHOT && SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
+  var live = state.live && state.live.cards;
+  var liveData = live && live.ok && live.data;
+  var approvals = (squadId && liveData && liveData.workflowApprovals) || {};
+  var runs = (liveData && liveData.workflowRuns) || {};
+  var liveRun = Object.prototype.hasOwnProperty.call(runs, workflow.id) ? runs[workflow.id] : 0;
+  var statuses = stepStatuses || {};
+  var shownRun = liveRun;
+  // A start that opened a newer run has no card on the board yet, so the live cards are an older run's.
+  if (entry.result && entry.result.run > liveRun) {
+    statuses = {};
+    approvals = {};
+    shownRun = entry.result.run;
+  }
+  var stepMap = Object.create(null);
+  for (var s = 0; s < (workflow.steps || []).length; s++) stepMap[workflow.steps[s].id] = workflow.steps[s];
+  var ephemeralIds = new Set((SNAPSHOT.ephemerals || []).map(function (e) { return e.id; }));
+  var invalidDependency = workboardDependencyErrors(workflow.steps || [], ephemeralIds)[0];
+  var held = new Set();
+  var gates = [];
+  for (var w = 0; w < waves.length; w++) {
+    for (var k = 0; k < waves[w].length; k++) {
+      var id = waves[w][k];
+      var step = stepMap[id];
+      if (!step) continue;
+      var needs = step.needs || [];
+      var blocked = false;
+      for (var n = 0; n < needs.length; n++) if (held.has(needs[n])) blocked = true;
+      if (blocked) { held.add(id); continue; }
+      var hasCard = Object.prototype.hasOwnProperty.call(statuses, id) && statuses[id] !== "awaiting-approval";
+      if (step.approval && step.approval.prompt) {
+        if (!hasCard) held.add(id);
+        gates.push(step);
+      }
+    }
+  }
+  if (!gates.length) return "";
+  var runChip = shownRun ? ' <span class="chip">' + esc("Run " + shownRun) + "</span>" : "";
+  var cardsHtml = "";
+  for (var g = 0; g < gates.length; g++) {
+    var gate = gates[g];
+    var gNeeds = gate.needs || [];
+    var ready = true;
+    var anyStarted = gNeeds.length === 0;
+    var chips = "";
+    for (var j = 0; j < gNeeds.length; j++) {
+      var needId = gNeeds[j];
+      if (stepMap[needId] && ephemeralIds.has(stepMap[needId].runner)) {
+        chips += ' <span class="chip">' + esc(needId + ": manual") + "</span>";
+        continue;
+      }
+      var needStatus = Object.prototype.hasOwnProperty.call(statuses, needId) ? statuses[needId] : "";
+      if (needStatus) anyStarted = true;
+      if (needStatus !== "done") ready = false;
+      chips += ' <span class="chip' + (needStatus === "done" ? " lo" : "") + '">' + esc(needId + ": " + (needStatus || "not started")) + "</span>";
+    }
+    var manualGate = ephemeralIds.has(gate.runner);
+    var hint = invalidDependency || (manualGate ? "Workboard cannot run this ephemeral step." :
+      ready ? "" : (!anyStarted ? "Start workflow first." : "Waiting for prerequisites to finish."));
+    var key = "clawsquads:" + squadId + ":" + workflow.id + ":" + gate.id;
+    var record = Object.prototype.hasOwnProperty.call(approvals, key) ? approvals[key] : null;
+    var when = record ? ' <span class="dim">' + esc(ago(record.at) + (record.requestedBy ? " · asked by " + displayNameOf(record.requestedBy) : "")) + "</span>" : "";
+    var approvedChip = record && record.decision === "approved"
+      ? '<span class="chip">' + esc(record.via === "lobster" ? "Approved in Lobster" : record.via === "tab" ? "Approved in the tab" : "Approved at the prompt") + "</span>" + when
+      : "";
+    var deniedChip = record && record.decision === "denied" ? ' <span class="chip">Denied at the prompt</span>' + when : "";
+    var actions;
+    if (Object.prototype.hasOwnProperty.call(statuses, gate.id) && statuses[gate.id] !== "awaiting-approval") {
+      var cardStatus = statuses[gate.id];
+      actions = approvedChip + deniedChip + ' <span class="chip' + (cardStatus === "done" ? " lo" : "") + '">' + esc(cardStatus) + "</span>";
+    } else if (approvedChip && statuses[gate.id] !== "awaiting-approval") {
+      actions = approvedChip;
+    } else {
+      var revision = (SNAPSHOT.workflowRevisions || {})[workflow.id];
+      var cardId = liveData && liveRun === shownRun && (liveData.workflowCardIds || {})[key];
+      var heldGate = cardId && (liveData.pendingApprovals || []).find(function (row) {
+        return row.cardId === cardId && row.revision === revision && row.run === shownRun;
+      });
+      var needsCard = !!cardId || statuses[gate.id] === "awaiting-approval";
+      actions = '<button type="button" class="btn" data-workflow-approve="1" data-wf-id="' + esc(workflow.id) + '" data-wf-step="' + esc(gate.id) + '"' +
+        ' data-wf-run="' + esc(shownRun || 1) + '" data-wf-revision="' + esc(revision || "") + '"' +
+        (heldGate ? ' data-wf-card="' + esc(cardId) + '" data-wf-updated="' + esc(heldGate.updatedAt) + '"' : "") +
+        (entry.busy || invalidDependency || manualGate || !ready || !liveData || !revision || (needsCard && !heldGate) ? " disabled" : "") + ">Approve &amp; continue</button>" +
+        deniedChip +
+        (hint ? ' <span class="dim">' + esc(hint) + "</span>" : "");
+    }
+    cardsHtml +=
+      '<div class="wf-gate-card" data-wf-gate="' + esc(gate.id) + '">' +
+      '<div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.id) + '</strong> <span class="dim">(' + esc(displayNameOf(gate.runner)) + ")</span>" + runChip + "</div>" +
+      '<p class="wf-gate-prompt">' + esc(gate.approval.prompt) + "</p>" +
+      (chips ? '<div class="wf-gate-deps">' + chips + "</div>" : "") +
+      '<div class="wf-gate-actions">' + actions + "</div></div>";
+  }
+  return '<div class="wf-gates">' + cardsHtml + "</div>";
+}
+async function addWorkflowPattern(patternId) {
+  var pats = (SNAPSHOT && SNAPSHOT.workflowPatterns) || [];
+  var chosen = null;
+  for (var i = 0; i < pats.length; i++) if (pats[i].patternId === patternId) chosen = pats[i];
+  if (!chosen || !SNAPSHOT.manifest) return;
+  var next = JSON.parse(JSON.stringify(SNAPSHOT.manifest));
+  next.workflows = (next.workflows || []).concat([chosen.workflow]);
+  var body = await post("/plugins/clawsquads/panel/manifest", { nonce: SNAPSHOT.nonce, manifest: next }, "work");
+  if (!body || !body.ok) return;
+  state.wf = chosen.workflow.id;
+  toast("Added workflow pattern: " + (chosen.name || chosen.patternId), "ok");
+  render();
+}
+function workflowStepDetailsMarkup(step) {
+  var lines = [];
+  if (step.ephemeral) lines.push((step.ephemeralMode === "context" ? "Private notes: " : "Profile: ") + step.ephemeral);
+  if (step.inputs && step.inputs.length) lines.push("Inputs: " + step.inputs.join(", "));
+  if (step.outputs && step.outputs.length) lines.push("Outputs: " + step.outputs.join(", "));
+  if (step.check) lines.push("Verify: " + step.check);
+  return lines.map(function (line) { return '<div class="dim why-model">' + esc(line) + "</div>"; }).join("");
+}
+function renderWorkflowStepsTable(workflow) {
+  var rows = "";
+  for (var i = 0; i < workflow.steps.length; i++) {
+    var step = workflow.steps[i];
+    var gate = step.approval && step.approval.prompt ? ' <span class="chip">Approval gate</span>' : "";
+    var needs = [];
+    for (var n = 0; n < (step.needs || []).length; n++) {
+      var before = workflowFindStep(workflow.steps, step.needs[n]);
+      needs.push(before ? before.title : step.needs[n]);
+    }
+    rows +=
+      "<tr><td>" + (i + 1) + '</td><td class="title">' + esc(step.title) + gate + workflowStepDetailsMarkup(step) + "</td><td>" + esc(displayNameOf(step.runner)) + "</td><td>" +
+      esc(needs.join(", ")) + "</td></tr>";
+  }
+  return '<table class="hs"><thead><tr><th>#</th><th>Step</th><th>Member</th><th>After</th></tr></thead><tbody>' + rows + "</tbody></table>";
+}
+function renderWorkflowInspect(workflowId) {
+  var pipes = (SNAPSHOT && SNAPSHOT.workflowPipelines) || {};
+  var p = Object.prototype.hasOwnProperty.call(pipes, workflowId) ? pipes[workflowId] : null;
+  if (!p) return "";
+  return (
+    '<details class="wf-inspect"><summary>Lobster YAML &amp; Mermaid graph</summary>' +
+    '<div class="row"><strong>Mermaid</strong><button type="button" class="btn ghost sm" data-copy="' + esc(p.mermaid) + '">Copy Mermaid</button></div>' +
+    '<pre class="code-box"><code>' + esc(p.mermaid) + "</code></pre>" +
+    '<div class="row"><strong>Lobster pipeline</strong><button type="button" class="btn ghost sm" data-copy="' + esc(p.lobster) + '">Copy YAML</button></div>' +
+    '<pre class="code-box"><code>' + esc(p.lobster) + "</code></pre></details>"
+  );
+}

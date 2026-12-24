@@ -1,0 +1,171 @@
+// Puts a squad member's standing facts into its system prompt: its place in the squad, the shared
+// folder, and what its configured OpenShell policy allows. The coordinator also gets the squad
+// brief's routing block: the other members, the workflows and the profiles, one line each.
+import path from "node:path";
+
+import type { OpenClawPluginApi } from "../../api.js";
+import { hasSharedBind, hostSandboxFacts, openshellPlugin } from "../host/host-sandbox.js";
+import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-policy.js";
+import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
+import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
+import { HANDOFF_INSTRUCTION } from "../workflow/artifacts.js";
+import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
+import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
+
+/** Longest block added to a specialist's prompt: it is paid on every turn. */
+export const SQUAD_CONTEXT_MAX_CHARS = 900;
+/** Longest block added to the coordinator's prompt, which also carries the routing block. */
+export const SQUAD_COORDINATOR_CONTEXT_MAX_CHARS = 2400;
+const MAX_HOSTS_SHOWN = 8;
+const BLOCKED_HOST_HINT = "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.";
+
+export type SquadContextDeps = {
+  squadForMember: (agentId: string) => SquadManifest | undefined;
+  readHostConfig: () => unknown;
+  /** Text for the start of this agent's turn, such as what became of a proposal it wrote in chat. */
+  notice?: (ctx: { agentId?: string; sessionKey?: string }) => string | undefined;
+  /** Standing text for an agent outside every squad, such as how it files a squad plan from chat. */
+  guide?: (ctx: { agentId?: string; sandboxed?: boolean }) => string | undefined;
+};
+
+type PolicyEntry = { endpoints?: Array<{ host?: unknown }>; binaries?: Array<{ path?: unknown }> };
+
+/** Each host the member's policy allows, with the programs allowed to reach it: `host (curl, git)`. */
+export function reachableHosts(manifest: SquadManifest, member: SquadFirstClassMember): string[] {
+  const programs = new Map<string, Set<string>>();
+  for (const entry of Object.values(generateMemberOpenShellPolicy(manifest, member).networkPolicies) as PolicyEntry[]) {
+    const names = (entry.binaries ?? []).flatMap((binary) => (typeof binary.path === "string" ? [path.posix.basename(binary.path)] : []));
+    for (const endpoint of entry.endpoints ?? []) {
+      if (typeof endpoint.host !== "string") continue;
+      const known = programs.get(endpoint.host) ?? new Set<string>();
+      for (const name of names) known.add(name);
+      programs.set(endpoint.host, known);
+    }
+  }
+  return [...programs].map(([host, names]) => `${host} (${[...names].join(", ")})`);
+}
+
+function networkLine(hosts: string[], shown: number): string {
+  if (!hosts.length) return "OpenShell policy: no network access configured.";
+  const rest = hosts.length - shown;
+  const list = shown ? `${hosts.slice(0, shown).join(", ")}${rest ? ` and ${rest} more` : ""}` : `the ${hosts.length} hosts in your policy`;
+  return `OpenShell policy: only ${list}. Port and protocol restrictions also apply.`;
+}
+
+function compactIdLine(label: string, ids: readonly string[], budget: number): string | undefined {
+  if (!ids.length || budget <= 0) return undefined;
+  const prefix = `\n${label}: `;
+  for (let count = ids.length; count > 0; count -= 1) {
+    const rest = ids.length - count;
+    const line = `${prefix}${ids.slice(0, count).join(", ")}${rest ? ` (+${rest} more)` : ""}`;
+    if (line.length <= budget) return line;
+  }
+  return undefined;
+}
+
+/** The coordinator's routing block; empty when the squad has no one and nothing to route to. */
+function coordinatorRouting(manifest: SquadManifest, agentId: string, budget: number, swarmDir: string): string {
+  try {
+    const brief = buildSquadBrief(manifest, agentId);
+    return brief ? renderSquadRouting(brief, budget, { swarmDir }) : "";
+  } catch {
+    // A brief that cannot be built leaves the coordinator its standing facts.
+    return "";
+  }
+}
+
+/** A run a member started with sessions_spawn. A Workboard card's own session is keyed `subagent:workboard-<board>-<card>`. */
+export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
+
+/** The context block for a standing squad member, or nothing for any other agent. */
+export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSandboxed?: boolean, sessionKey?: string): string | undefined {
+  const manifest = deps.squadForMember(agentId);
+  if (!manifest) return undefined;
+  const member = listFirstClassMembers(manifest).find((entry) => entry.id === agentId);
+  if (!member) return undefined;
+  if (isSpawnedRun(sessionKey)) {
+    return `## Squad context\nThis run was started with sessions_spawn under the agent id \`${member.id}\`, a member of squad \`${manifest.id}\`. In this run you are not that member and you hold no Workboard card: do the one task you were given and reply with what you made, giving the full path of each file.`;
+  }
+
+  const hostConfig = deps.readHostConfig();
+  const facts = hostSandboxFacts(hostConfig, agentId);
+  const sandboxed = turnSandboxed ?? facts.sandboxed;
+  const describeNetwork = sandboxed && facts.backend === "openshell" && openshellPlugin(hostConfig).enabled;
+  const hosts = describeNetwork ? reachableHosts(manifest, member) : [];
+  const networkSummary = describeNetwork ? `\n${networkLine(hosts, 0)}` : "";
+
+  const identity = `## Squad context\nYou are \`${member.id}\`, ${member.tier === "coordinator" ? "the coordinator" : "a specialist"}`;
+  const membership = ` of squad \`${manifest.id}\`${member.domain ? `, owner of the ${member.domain} domain` : ""}.`;
+  const role = member.role?.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+  const roleLabel = role ? ` (${JSON.stringify(role)})` : "";
+  let text = identity + membership;
+  if (text.length + roleLabel.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) {
+    text = identity + roleLabel + membership;
+  }
+  const skillLine = `\nBefore squad work, read \`${MEMBER_SKILL_PATH}\` in your workspace: it says how this squad works.`;
+  if (text.length + skillLine.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) text += skillLine;
+  const portable = sandboxed && facts.backend === "openshell";
+  const folder = sandboxed ? (manifest.sandbox.enabled && hasSharedBind(hostConfig, agentId, manifest) ? manifest.sharedMount : undefined) : manifest.sharedDir;
+  if (portable || folder) {
+    const folderLine = portable ? "\n" + HANDOFF_INSTRUCTION : `\nShared folder: ${JSON.stringify(folder)}`;
+    if (text.length + folderLine.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) text += folderLine;
+  }
+
+  let out = text + networkSummary;
+  for (let shown = Math.min(hosts.length, MAX_HOSTS_SHOWN); shown > 0; shown -= 1) {
+    const withHosts = `${text}\n${networkLine(hosts, shown)}`;
+    if (withHosts.length <= SQUAD_CONTEXT_MAX_CHARS) {
+      out = withHosts;
+      break;
+    }
+  }
+
+  if (describeNetwork && out.length + BLOCKED_HOST_HINT.length + 1 <= SQUAD_CONTEXT_MAX_CHARS) out += "\n" + BLOCKED_HOST_HINT;
+
+  const swarmDir = `${(folder ?? manifest.sharedDir).replace(/\/+$/, "")}/swarms/`;
+  if (member.tier === "coordinator") {
+    const routing = coordinatorRouting(manifest, agentId, SQUAD_COORDINATOR_CONTEXT_MAX_CHARS - out.length - 1, swarmDir);
+    return routing ? out + "\n" + routing : out;
+  }
+
+  if (member.runtime?.type === "acp") {
+    const acpLine = formatAcpSwarmLine(
+      {
+        type: "acp",
+        ...(member.runtime.acp?.agent ? { agent: member.runtime.acp.agent } : {}),
+        ...(member.runtime.acp?.backend ? { backend: member.runtime.acp.backend } : {}),
+        ...(member.runtime.acp?.swarm ? { swarm: true } : {}),
+      },
+      swarmDir,
+    );
+    if (acpLine && out.length + acpLine.length + 1 <= SQUAD_CONTEXT_MAX_CHARS) out += `\n${acpLine}`;
+  }
+
+  if (member.delegates?.length) {
+    out += compactIdLine("Specialist delegates", member.delegates, SQUAD_CONTEXT_MAX_CHARS - out.length) ?? "";
+  }
+  const wfLine = compactIdLine(
+    "Workflows",
+    (manifest.workflows ?? []).map((wf) => wf.id),
+    SQUAD_CONTEXT_MAX_CHARS - out.length,
+  );
+  if (wfLine) out += wfLine;
+
+  const ephLine = compactIdLine(
+    'Lanes (start one with sessions_spawn, label "eph:<id>")',
+    profilesForCaller(manifest, member.id).map((eph) => eph.id),
+    SQUAD_CONTEXT_MAX_CHARS - out.length,
+  );
+  if (ephLine) out += ephLine;
+
+  return out;
+}
+
+export function registerSquadContextHook(api: OpenClawPluginApi, deps: SquadContextDeps): void {
+  api.on("before_prompt_build", (_event, ctx) => {
+    const text = ctx?.agentId ? (squadContextFor(deps, ctx.agentId, ctx.sandboxed, ctx.sessionKey) ?? deps.guide?.(ctx)) : undefined;
+    const notice = ctx?.agentId ? deps.notice?.(ctx) : undefined;
+    if (!text && !notice) return undefined;
+    return { ...(text ? { appendSystemContext: text } : {}), ...(notice ? { prependContext: notice } : {}) };
+  });
+}

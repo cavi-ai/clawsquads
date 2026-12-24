@@ -1,0 +1,339 @@
+function librarySelectedNodeId() {
+  if (state.librarySel) return state.librarySel;
+  var n = state.node;
+  return n === "sun" || (n && String(n).indexOf("member:") === 0) ? n : null;
+}
+/** Whether the map is shown: only once the visitor turns it on; the list is what the view opens with. */
+function libraryMapOn() {
+  return state.libraryMap === true;
+}
+/** What a hidden button says about its node. */
+function libraryNodeLabel(node, scene) {
+  if (node.kind === "sun") return node.label + ", library, " + node.count + " shared items";
+  if (node.kind === "planet") return node.label + ", member, " + node.count + " items";
+  var owner = scene.byId[node.owner];
+  return node.itemKind + ": " + node.item.title + ", " + (owner ? owner.label : "library");
+}
+/** The canvas's accessible name: how many of each thing the scene holds. */
+function libraryCanvasLabel(scene) {
+  var c = scene.counts;
+  return "Library map: " + c.members + (c.members === 1 ? " member, " : " members, ") + c.pages + (c.pages === 1 ? " page, " : " pages, ") + c.facts + (c.facts === 1 ? " fact, " : " facts, ") + c.clips + (c.clips === 1 ? " clip, " : " clips, ") + c.files + (c.files === 1 ? " file" : " files");
+}
+/** A visually hidden list with one button per node, in scene order, so Tab and Enter reach everything the canvas draws. */
+function libraryNodeListMarkup(scene) {
+  var html = '<ul class="lib-sr" aria-label="Library nodes">';
+  for (var i = 0; i < scene.nodes.length; i++) {
+    var n = scene.nodes[i];
+    var face = n.kind === "planet" && findMember(n.memberId) && findMember(n.memberId).hasAvatar ? '<img data-avatar="' + esc(n.memberId) + '" alt="">' : "";
+    html += '<li><button type="button" data-lib-node="' + esc(n.id) + '" data-lib-kind="' + esc(n.kind) + '">' + face + esc(libraryNodeLabel(n, scene)) + "</button></li>";
+  }
+  return html + "</ul>";
+}
+/** The reader for a planet or the sun: its name, what it holds, and a row per item that opens it. */
+function libraryOwnerReaderMarkup(node, scene) {
+  var kinds = { page: 0, fact: 0, file: 0, clip: 0 };
+  var rows = "";
+  for (var i = 0; i < scene.nodes.length; i++) {
+    var m = scene.nodes[i];
+    if (m.kind !== "moon" || m.owner !== node.id) continue;
+    kinds[m.itemKind]++;
+    rows += libraryRowMarkup(m.item, state.librarySel);
+  }
+  var meta = (node.kind === "sun" ? "library" : "member") + " · " + kinds.page + " pages · " + kinds.fact + " facts · " + kinds.clip + " clips · " + kinds.file + " files";
+  return '<div class="lib-reader-head"><h3>' + esc(node.label) + '</h3><div class="dim">' + esc(meta) + "</div></div>" + (rows || '<div class="dim">Nothing here yet.</div>');
+}
+/** The reader's content: the open row, else the chosen planet or sun, else the prompt. */
+function libraryReaderHtml(all) {
+  var item = librarySelectedItem(all);
+  if (item) return libraryReaderMarkup(item, state.library, state.libraryDoc, libraryClipSendState(item.key));
+  var scene = libraryScene();
+  var node = scene && state.node ? scene.byId[state.node] : null;
+  if (node && node.kind !== "moon") return libraryOwnerReaderMarkup(node, scene);
+  return libraryReaderMarkup(null, state.library, null);
+}
+
+/** The view's HTML: search and type chips, the space canvas across the full width, then the grouped
+ * list beside the reader. Tolerates a null state.library (still loading or failed); never throws. */
+function renderLibrary() {
+  var snapshot = state.library;
+  var counters = libraryCounters(snapshot);
+  var type = state.libraryType || "all";
+  var all = libraryItems(snapshot);
+  var showRaw = !!state.libraryRaw;
+  var rawTotal = 0;
+  var counts = { page: 0, fact: 0, file: 0, clip: 0 };
+  for (var c = 0; c < all.length; c++) {
+    if (all[c].raw) rawTotal++;
+    if (showRaw || !all[c].raw) counts[all[c].kind]++;
+  }
+  var mapOn = libraryMapOn();
+  function chip(t, label, n) {
+    return '<button type="button" class="lib-chip' + (type === t ? " on" : "") + '" data-lib-type="' + t + '" aria-pressed="' + (type === t) + '">' + label + (n === null ? "" : " <b>" + n + "</b>") + "</button>";
+  }
+  var strip = '<div class="lib-strip">';
+  strip += '<input data-lib-search placeholder="Search titles and facts" aria-label="Search the library" value="' + esc(state.libraryQuery || "") + '">';
+  strip += '<span class="lib-filters" role="group" aria-label="Show">' + chip("all", "All", null) + chip("page", "Pages", counts.page) + chip("fact", "Facts", counts.fact) + chip("clip", "Clips", counts.clip) + chip("file", "Files", counts.file) + "</span>";
+  strip += '<span class="lib-views" role="group" aria-label="View">';
+  strip += '<button type="button" class="lib-chip lib-view' + (mapOn && !state.libraryMatrix ? " on" : "") + '" data-lib-map aria-pressed="' + (mapOn && !state.libraryMatrix) + '">Map</button>';
+  strip += '<button type="button" class="lib-chip lib-view' + (state.libraryMatrix ? " on" : "") + '" data-lib-matrix aria-pressed="' + !!state.libraryMatrix + '" title="Matrix mode (m)">Matrix</button></span>';
+  if (counters.shown < counters.total) strip += '<span class="dim">' + counters.shown + " of " + counters.total + " pages in this squad's slice</span>";
+  var clipCount = snapshot && snapshot.shared && snapshot.shared.clips;
+  if (clipCount && clipCount.shown < clipCount.total) strip += '<span class="dim">Newest ' + clipCount.shown + " of " + clipCount.total + " clips</span>";
+  if (state.libraryError) strip += '<span class="warn">' + esc(state.libraryError) + "</span>";
+  strip += "</div>";
+  if (rawTotal) {
+    strip += '<div class="lib-rawline"><span class="dim">' + rawTotal + " raw memory note" + (rawTotal === 1 ? "" : "s") + (showRaw ? " shown" : " hidden") + '</span><button type="button" class="lib-textbtn" data-lib-raw="1">' + (showRaw ? "Hide" : "Show") + "</button></div>";
+  }
+  var scene = mapOn ? libraryScene() : null;
+  var space = "";
+  if (mapOn) {
+    space =
+      '<div class="lib-space-wrap">' + (state.libraryMatrix ? '<canvas id="lib-rain" aria-hidden="true"></canvas>' : "") +
+      '<canvas id="lib-space" tabindex="0" aria-label="' + esc(scene ? libraryCanvasLabel(scene) : "Library map") + '"></canvas>' +
+      (scene ? libraryNodeListMarkup(scene) : "") + "</div>";
+  }
+  var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
+  var adapterLabel = adapterId === "obsidian-vault" ? "Obsidian Vault" : adapterId === "sqlite-markdown" ? "SQLite + Markdown" : adapterId === "openclaw-canonical" ? "OpenClaw Canonical" : "OpenClaw Knowledge";
+  var tagsList = (snapshot && snapshot.tags) || [];
+  var statusBar =
+    '<div class="lib-status-bar">' +
+    '<span class="chip lo">Adapter: ' + esc(adapterLabel) + "</span>" +
+    (snapshot && snapshot.vaultPath ? '<code class="lib-vault-pill" title="' + esc(snapshot.vaultPath) + '">' + esc(snapshot.vaultPath) + "</code>" : "") +
+    '<span class="dim">' + counts.page + " pages · " + counts.fact + " facts · " + counts.clip + " clips · " + counts.file + " files · " + tagsList.length + " tags</span>" +
+    "</div>";
+  var scopeFilter = state.libraryScope || "all";
+  var activeTag = state.libraryTag || "";
+  function scopeChip(id, label) {
+    var on = scopeFilter === id;
+    return '<button type="button" class="lib-chip' + (on ? " on" : "") + '" data-lib-scope="' + id + '" aria-pressed="' + on + '">' + label + '</button>';
+  }
+  var scopeBar =
+    '<div class="lib-facets">' +
+    '<span class="lib-filters" role="group" aria-label="Scope">' +
+    scopeChip("all", "All scopes") + scopeChip("shared", "Shared context") + scopeChip("member", "Member memory") + "</span>" +
+    (tagsList.length || activeTag
+      ? '<span class="lib-tag-row" role="group" aria-label="Tags">' +
+        tagsList.slice(0, 12).map(function (entry) {
+          var on = activeTag === entry.tag;
+          return '<button type="button" class="lib-tag-pill' + (on ? " on" : "") + '" data-lib-tag="' + esc(entry.tag) + '" aria-pressed="' + on + '">#' + esc(entry.tag) + ' <b>' + entry.count + "</b></button>";
+        }).join("") +
+        (activeTag ? '<button type="button" class="lib-textbtn" data-lib-tag="">Clear tag</button>' : "") +
+        "</span>"
+      : "") +
+    "</div>";
+  var left;
+  if (!snapshot) {
+    left = '<div class="dim lib-empty">' + (state.libraryError ? "The library could not load." : "Loading the library…") + "</div>";
+  } else {
+    var groups = libraryListGroups(all, type, state.libraryQuery, showRaw);
+    if (scopeFilter !== "all" || activeTag) {
+      var filteredGroups = [];
+      for (var gf = 0; gf < groups.length; gf++) {
+        var isSharedGrp = groups[gf].owner === "squad" || groups[gf].owner === "shared";
+        if (scopeFilter === "shared" && !isSharedGrp) continue;
+        if (scopeFilter === "member" && isSharedGrp) continue;
+        var keptItems = groups[gf].items;
+        if (activeTag) {
+          keptItems = [];
+          for (var ki = 0; ki < groups[gf].items.length; ki++) {
+            var cand = groups[gf].items[ki];
+            var hit = false;
+            if (cand.kind === "fact") {
+              var scs = (snapshot.memory && snapshot.memory.scopes) || [];
+              for (var si = 0; si < scs.length; si++) {
+                if (scs[si].label === cand.ref.scope) {
+                  var ff = (scs[si].facts || [])[cand.ref.index];
+                  if (ff && ff.tags && ff.tags.indexOf(activeTag) !== -1) hit = true;
+                }
+              }
+            } else if (cand.kind === "page" && snapshot.wiki && snapshot.wiki.ok) {
+              var pgs = snapshot.wiki.data.pages || [];
+              for (var pi = 0; pi < pgs.length; pi++) {
+                if (pgs[pi].path === cand.ref && pgs[pi].tags && pgs[pi].tags.indexOf(activeTag) !== -1) hit = true;
+              }
+            }
+            if (hit) keptItems.push(cand);
+          }
+        }
+        if (keptItems.length) filteredGroups.push({ owner: groups[gf].owner, label: groups[gf].label, raw: groups[gf].raw, items: keptItems });
+      }
+      groups = filteredGroups;
+    }
+    var savedTotal = all.length - rawTotal;
+    left = savedTotal ? "" : '<div class="dim lib-empty">Nothing saved yet. Facts the squad learns and files it shares show up here.</div>';
+    if (!groups.length) {
+      if (savedTotal) left = '<div class="dim lib-empty">Nothing matches.</div>';
+    } else {
+      for (var g = 0; g < groups.length; g++) {
+        left += '<div class="lib-group' + (groups[g].raw ? " raw" : "") + '"><div class="lib-owner">' + esc(groups[g].label) + ' <span class="dim">' + groups[g].items.length + "</span></div>";
+        for (var r = 0; r < groups[g].items.length; r++) left += libraryRowMarkup(groups[g].items[r], state.librarySel);
+        left += "</div>";
+      }
+    }
+  }
+  var reader = '<article id="lib-rail" class="panel lib-reader">' + libraryReaderHtml(all) + "</article>";
+  var store = libraryStoreLine();
+  return viewHead("Library", "Notes, facts and files the squad can find again." + (store ? " " + store + "." : "")) + libraryHeaderMarkup(snapshot) + statusBar + strip + scopeBar + space + '<div class="lib-grid"><div class="lib-list" role="list">' + left + "</div>" + reader + "</div>";
+}
+
+/** render()'s hook for the LIBRARY section: swaps its markup and puts focus back where it was
+ * (the search caret, a node button, or the list row by its key) — the 30 s poll re-renders this view too. */
+function renderLibraryInto(section) {
+  var active = document.activeElement;
+  var searchFocused = !!(active && active.matches && active.matches("[data-lib-search]"));
+  var caret = searchFocused && typeof active.selectionStart === "number" ? active.selectionStart : 0;
+  var rowKey = active && active.getAttribute ? active.getAttribute("data-lib-item") : null;
+  var nodeKey = active && active.getAttribute ? active.getAttribute("data-lib-node") : null;
+  var chipKey = active && active.getAttribute ? active.getAttribute("data-lib-type") : null;
+  var fieldAttr = active && active.hasAttribute("data-clip-field") ? "data-clip-field" : "data-f";
+  var fieldKey = active && section.contains(active) ? active.getAttribute(fieldAttr) : null;
+  var fieldCaret = fieldKey && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+  var canvasFocused = !!(active && active.id === "lib-space");
+  var rawFocused = !!(active && active.matches && active.matches("[data-lib-raw]"));
+  var listScroll = section.querySelector(".lib-list");
+  var scrollTop = listScroll ? listScroll.scrollTop : 0;
+  libraryApplyMatrixStyle(section, !!state.libraryMatrix);
+  section.innerHTML = renderLibrary();
+  var list = section.querySelector(".lib-list");
+  if (list) list.scrollTop = scrollTop;
+  libraryMaybeDecrypt();
+  if (canvasFocused) {
+    var canvasEl = document.getElementById("lib-space");
+    if (canvasEl) canvasEl.focus();
+  }
+  if (searchFocused) {
+    var input = section.querySelector("[data-lib-search]");
+    if (input) {
+      input.focus();
+      if (typeof input.setSelectionRange === "function") input.setSelectionRange(caret, caret);
+    }
+  } else if (fieldKey) {
+    var field = section.querySelector("[" + fieldAttr + '="' + CSS.escape(fieldKey) + '"]');
+    if (field) {
+      field.focus();
+      if (fieldCaret) field.setSelectionRange(fieldCaret[0], fieldCaret[1]);
+    }
+  } else if (nodeKey) {
+    var nodeEl = section.querySelector('[data-lib-node="' + CSS.escape(nodeKey) + '"]');
+    if (nodeEl) nodeEl.focus();
+  } else if (rowKey) {
+    var row = section.querySelector('[data-lib-item="' + CSS.escape(rowKey) + '"]');
+    if (row) row.focus();
+  } else if (chipKey) {
+    var chipEl = section.querySelector('[data-lib-type="' + CSS.escape(chipKey) + '"]');
+    if (chipEl) chipEl.focus();
+  } else if (rawFocused) {
+    var rawEl = section.querySelector("[data-lib-raw]");
+    if (rawEl) rawEl.focus();
+  }
+}
+
+/** Called at the end of every render(). Loads the snapshot when stale; draws the map while it is shown. */
+function libraryAfterRender() {
+  var mapOn = state.view === "#library" && libraryMapOn();
+  if (!mapOn && state.libraryRaf) {
+    cancelAnimationFrame(state.libraryRaf);
+    state.libraryRaf = null;
+  }
+  if (state.view !== "#library") return;
+  if (!state.libraryLoading && (!state.library || Date.now() - (state.libraryAt || 0) > 60000)) {
+    loadLibrary();
+  }
+  if (mapOn) libraryKick();
+}
+/** Schedules one frame when none is pending, and watches the canvas for resizes. A static scene
+ * (reduced motion, or a skin with motion off) is redrawn only through this. */
+function libraryKick() {
+  if (state.view !== "#library" || !libraryMapOn()) return;
+  var cv = document.getElementById("lib-space");
+  if (cv && state.libraryObserved !== cv && typeof ResizeObserver === "function") {
+    if (state.libraryRO) state.libraryRO.disconnect();
+    state.libraryRO = new ResizeObserver(function () { libraryKick(); });
+    state.libraryRO.observe(cv);
+    state.libraryObserved = cv;
+  }
+  if (!state.libraryRaf) state.libraryRaf = requestAnimationFrame(drawSpace);
+}
+
+/** Fetches the LIBRARY snapshot for the current squad. */
+async function loadLibrary() {
+  var request = {};
+  state.libraryRead = request;
+  state.libraryLoading = true;
+  state.libraryStale = false;
+  try {
+    var r = await fetch(location.pathname + "?library=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    var library = await r.json();
+    if (state.libraryRead !== request) return;
+    state.library = library;
+    state.libraryAt = Date.now();
+    state.libraryError = null;
+  } catch (e) {
+    if (state.libraryRead !== request) return;
+    state.libraryError = String((e && e.message) || e);
+  }
+  state.libraryLoading = false;
+  render();
+  if (state.libraryStale) loadLibrary();
+}
+/** Refetches the snapshot now (after a setup wrote LIBRARY.md): a load already in flight is repeated once it ends. */
+function libraryReloadNow() {
+  if (state.libraryLoading) state.libraryStale = true;
+  else loadLibrary();
+}
+
+/** Opens a row in the reader: a fact renders from the snapshot at once; a page or file fetches its
+ * body, and an answer that arrives after the operator opened something else is dropped. */
+async function openLibraryItem(key) {
+  state.librarySel = key;
+  if (state.libraryDecrypt && state.libraryDecrypt.raf) cancelAnimationFrame(state.libraryDecrypt.raf);
+  state.libraryDecrypt = null;
+  var item = librarySelectedItem(libraryItems(state.library));
+  if (!item || item.kind === "fact") {
+    state.libraryDoc = null;
+    renderLibraryReader();
+    return;
+  }
+  var pending = { key: key, loading: true };
+  state.libraryDoc = pending;
+  renderLibraryReader();
+  var param = item.kind === "page" ? "&page=" + encodeURIComponent(item.ref) : "&file=" + encodeURIComponent(item.ref);
+  var doc;
+  try {
+    var r = await fetch(location.pathname + "?library=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || "") + param, { credentials: "include" });
+    var json = await r.json();
+    doc = json && json.ok ? { key: key, body: json.body, clip: json.clip } : { key: key, error: (json && json.errors && json.errors[0]) || "HTTP " + r.status };
+  } catch (e) {
+    doc = { key: key, error: String((e && e.message) || e) };
+  }
+  if (state.libraryDoc !== pending || state.librarySel !== key) return;
+  state.libraryDoc = doc;
+  renderLibraryReader();
+}
+/** Kept for the map's Enter/OPEN path: opens a wiki page by its vault path. */
+function openLibraryPage(path) {
+  return openLibraryItem("page:" + path);
+}
+
+/** Re-renders the reader and the list's selection mark in place, leaving scroll and focus alone. */
+function renderLibraryReader() {
+  var rail = document.getElementById("lib-rail");
+  if (rail) rail.innerHTML = libraryReaderHtml(libraryItems(state.library));
+  libraryMaybeDecrypt();
+  libraryKick();
+  var rows = document.querySelectorAll("#view-library [data-lib-item]");
+  for (var i = 0; i < rows.length; i++) {
+    var on = rows[i].getAttribute("data-lib-item") === state.librarySel;
+    rows[i].classList.toggle("sel", on);
+    if (on) rows[i].setAttribute("aria-current", "true");
+    else rows[i].removeAttribute("aria-current");
+  }
+}
+/** Redraws the reader panel. */
+function renderLibraryRail() {
+  renderLibraryReader();
+}
+
+/** Counters strip: fact totals, pages by kind (wiki-degraded snapshots contribute none), and the
+ * wiki's own shown/total/skipped bookkeeping. A null snapshot is all zeros. */

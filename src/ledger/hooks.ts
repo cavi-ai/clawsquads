@@ -1,0 +1,258 @@
+// Wires token usage from the host's own hooks into the squad ledger.
+//
+// `llm_output` fires once per model call and carries that call's token usage; `agent_end` fires
+// once per agent run and carries success/duration but no usage. Neither event carries a full run
+// summary on its own, so a per-(sessionKey, runId) accumulator in memory sums `llm_output` usage
+// across calls until `agent_end` closes the run out and flushes one row to the ledger. A run whose
+// last `llm_output` is older than `staleAfterMs` (the host never sent `agent_end`, e.g. a crashed
+// or killed run) is dropped rather than kept forever; `agent_end` for a dropped run still records a
+// zero-usage row rather than being silently lost.
+//
+// The host does not guarantee `llm_output` before `agent_end` for the same run: `agent_end` can
+// land milliseconds before the run's only `llm_output`, which would then create an accumulator that
+// never flushes. A short `closed` record per just-ended run lets that late usage patch the row.
+//
+// Both handlers must never throw: a plugin hook that throws can abort the turn it is observing, and
+// a squad ledger with no opinion is not grounds to break anything.
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import type { OpenClawPluginApi } from "../../api.js";
+import type { SquadManifest } from "../manifest/squad-manifest.js";
+import type { Ledger, LedgerAgentRun } from "./store.js";
+import { UNKNOWN_MODEL, usageModelKey } from "./model-key.js";
+
+export type LedgerHooksDeps = {
+  store: Ledger;
+  /** Standing-member check: a non-null manifest means the agent is a squad member worth ledgering. */
+  memberSquad: (agentId: string) => SquadManifest | null;
+  now: () => number;
+  /** How long an accumulator survives with no new `llm_output` before it is dropped. Default 24h. */
+  staleAfterMs?: number;
+};
+
+type Accumulator = {
+  member: string;
+  sessionKey?: string;
+  model?: string;
+  provider?: string;
+  startedAt: number;
+  input: number;
+  output: number;
+  calls: number;
+  lastAt: number;
+};
+
+/** Each run has one model slot. Multiple endpoints cannot claim one another's tokens. */
+function recordCall(
+  run: Pick<LedgerAgentRun, "calls" | "model" | "provider">,
+  event: { model: string; provider: string; resolvedRef?: string },
+) {
+  // Only strip a prefix if the host explicitly identified the entire value as its resolved key.
+  const provider = event.provider;
+  const model = event.resolvedRef && event.resolvedRef === event.model && event.model.startsWith(`${provider}/`)
+    ? event.model.slice(provider.length + 1)
+    : event.model;
+  if (run.calls && usageModelKey(run.model, run.provider) !== usageModelKey(model, provider)) {
+    run.model = UNKNOWN_MODEL;
+    delete run.provider;
+  } else {
+    run.model = model;
+    run.provider = provider;
+  }
+  run.calls += 1;
+}
+
+/** A run that has not ended: its finished model calls and their tokens, the tool it last started, when it last moved and, while a model call is open, when that call began. */
+export type RunActivity = { member: string; sessionKey: string; startedAt: number; lastAt: number; calls: number; tokens: number; tools: number; tool?: string; toolAt?: number; thinkingSince?: number };
+
+/** A just-flushed run, kept briefly so a trailing `llm_output` that lands after its `agent_end`
+ * patches the row instead of creating a never-flushed accumulator. */
+type ClosedRun = {
+  run: LedgerAgentRun;
+  lastAt: number;
+};
+
+type HookAgentContext = {
+  agentId?: string;
+  sessionKey?: string;
+  runId?: string;
+  modelId?: string;
+  modelProviderId?: string;
+};
+
+const DEFAULT_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+function accumulatorKey(ctx: HookAgentContext): string {
+  return `${ctx.sessionKey ?? ""}|${ctx.runId ?? ""}`;
+}
+
+/** The `closed` map is keyed by sessionKey alone when one is present: `agent_end` and a trailing
+ * `llm_output` for the same run can carry different runIds (same rationale as the sessionKey
+ * fallback search below), and Workboard runs one session per card. */
+function closedKey(ctx: HookAgentContext): string {
+  return ctx.sessionKey ?? accumulatorKey(ctx);
+}
+
+/**
+ * Binds `llm_output` (accumulate usage) and `agent_end` (flush one `agent_runs` row) so the ledger
+ * learns token usage from the host's own hooks.
+ */
+export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDeps): { inFlight(): RunActivity[] } {
+  const acc = new Map<string, Accumulator>();
+  const closed = new Map<string, ClosedRun>();
+  const live = new Map<string, RunActivity>();
+  const staleAfterMs = deps.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+
+  const sweep = (now: number): void => {
+    for (const [key, value] of acc) {
+      if (now - value.lastAt > staleAfterMs) {
+        acc.delete(key);
+      }
+    }
+    for (const [key, value] of closed) {
+      if (now - value.lastAt > staleAfterMs) {
+        closed.delete(key);
+      }
+    }
+    for (const [key, value] of live) {
+      if (now - value.lastAt > staleAfterMs) {
+        live.delete(key);
+      }
+    }
+  };
+
+  const beat = (member: string, sessionKey: string | undefined, now: number): RunActivity | undefined => {
+    if (!sessionKey) return undefined;
+    const run = live.get(sessionKey) ?? { member, sessionKey, startedAt: now, lastAt: now, calls: 0, tokens: 0, tools: 0 };
+    run.lastAt = now;
+    live.set(sessionKey, run);
+    return run;
+  };
+
+  api.on("llm_input", (_event, ctx) => {
+    const member = ctx.agentId;
+    if (!member || !deps.memberSquad(member)) return;
+    const now = deps.now();
+    sweep(now);
+    const run = beat(member, ctx.sessionKey, now);
+    if (run) run.thinkingSince = now;
+  });
+
+  api.on("llm_output", (event, ctx) => {
+    try {
+      const member = ctx.agentId;
+      if (!member || !deps.memberSquad(member)) {
+        return;
+      }
+      const now = deps.now();
+      sweep(now);
+      const cKey = closedKey(ctx);
+      const closedEntry = closed.get(cKey);
+      if (closedEntry) {
+        // agent_end already flushed this run; this llm_output arrived late (observed on a real
+        // Workboard-dispatched run, not just a theoretical race) and still belongs to it.
+        const input = event.usage?.input ?? 0;
+        const output = event.usage?.output ?? 0;
+        const updated: LedgerAgentRun = {
+          ...closedEntry.run,
+          inputTokens: closedEntry.run.inputTokens + input,
+          outputTokens: closedEntry.run.outputTokens + output,
+          tokens: closedEntry.run.tokens + input + output,
+        };
+        recordCall(updated, event);
+        closed.set(cKey, { run: updated, lastAt: now });
+        deps.store.recordAgentRun(updated);
+        return;
+      }
+      const run = beat(member, ctx.sessionKey, now);
+      if (run) {
+        run.calls += 1;
+        run.tokens += (event.usage?.input ?? 0) + (event.usage?.output ?? 0);
+        delete run.thinkingSince;
+      }
+      const key = accumulatorKey(ctx);
+      const current: Accumulator = acc.get(key) ?? {
+        member,
+        ...(ctx.sessionKey !== undefined ? { sessionKey: ctx.sessionKey } : {}),
+        startedAt: now,
+        input: 0,
+        output: 0,
+        calls: 0,
+        lastAt: now,
+      };
+      current.input += event.usage?.input ?? 0;
+      current.output += event.usage?.output ?? 0;
+      recordCall(current, event);
+      current.lastAt = now;
+      acc.set(key, current);
+    } catch (error) {
+      api.logger.warn(
+        `clawsquads ledger: llm_output hook failed: ${formatErrorMessage(error)}`,
+      );
+    }
+  });
+
+  api.on("before_tool_call", (event, ctx) => {
+    const run = ctx?.sessionKey ? live.get(ctx.sessionKey) : undefined;
+    if (run) {
+      run.tools += 1;
+      run.tool = event.toolName;
+      run.toolAt = run.lastAt = deps.now();
+    }
+    return undefined;
+  });
+
+  api.on("agent_end", (event, ctx) => {
+    try {
+      const member = ctx.agentId;
+      if (!member || !deps.memberSquad(member)) {
+        return;
+      }
+      const now = deps.now();
+      if (ctx.sessionKey) live.delete(ctx.sessionKey);
+      const key = accumulatorKey(ctx);
+      let matchedKey = key;
+      let current = acc.get(key);
+      if (!current && ctx.sessionKey) {
+        // The host's llm_output and agent_end events for one run can carry different runIds
+        // (e.g. different attempt objects within the same run); fall back to the one live
+        // accumulator for this session key, since Workboard runs one session per card.
+        for (const [candidateKey, value] of acc) {
+          if (value.sessionKey === ctx.sessionKey) {
+            matchedKey = candidateKey;
+            current = value;
+            break;
+          }
+        }
+      }
+      acc.delete(matchedKey);
+      const model = current?.model ?? ctx.modelId;
+      const provider = current?.model ? current.provider : ctx.modelProviderId;
+      const run: LedgerAgentRun = {
+        runId: event.runId ?? ctx.runId ?? `${key}:${now}`,
+        member,
+        ...(ctx.sessionKey !== undefined ? { sessionKey: ctx.sessionKey } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(provider !== undefined ? { provider } : {}),
+        startedAt: current?.startedAt ?? now,
+        endedAt: now,
+        ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+        success: event.success,
+        ...(event.error !== undefined ? { error: event.error } : {}),
+        inputTokens: current?.input ?? 0,
+        outputTokens: current?.output ?? 0,
+        tokens: (current?.input ?? 0) + (current?.output ?? 0),
+        calls: current?.calls ?? 0,
+      };
+      deps.store.recordAgentRun(run);
+      closed.set(closedKey(ctx), { run, lastAt: now });
+    } catch (error) {
+      api.logger.warn(
+        `clawsquads ledger: agent_end hook failed: ${formatErrorMessage(error)}`,
+      );
+    }
+  });
+
+  return {
+    inFlight: () => [...live.values()].map((run) => ({ ...run })),
+  };
+}

@@ -1,0 +1,307 @@
+import { describe, expect, it } from "vitest";
+
+import { workshopMarkup } from "../../../src/control-ui/data/views/workshop-view.js";
+import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
+import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
+import type { WorkshopItem } from "../../../src/workshop/workshop-items.js";
+import { extractFunction } from "../../helpers/runtime-source.js";
+
+const item = (over: Partial<WorkshopItem> = {}): WorkshopItem => ({
+  id: "sent-back-step:ship:build",
+  source: "suggestion",
+  kind: "sent-back-step",
+  title: "Ship a change: add a review after build",
+  why: ["Step build was sent back 2 times across 2 runs."],
+  evidence: ["c1", "c2"],
+  workflowId: "ship",
+  replaces: true,
+  errors: [],
+  workflow: { id: "ship", steps: [{ id: "build", title: "Build", runner: "brick" }] } as never,
+  diff: ["--- workflow ship in the squad", "+++ workflow ship in this item", "@@ -4,3 +4,4 @@", '       "id": "build",', '-      "runner": "brick"', '+      "runner": "<quill>"'],
+  digest: "0123456789abcdef",
+  ...over,
+});
+
+describe("squad suggestions in the Workshop view", () => {
+  const fit = {
+    id: "squad:host-agent-fit:researcher:scout",
+    kind: "host-agent-fit" as const,
+    title: "Add Scout (scout) as the squad's researcher",
+    why: ["No member of the squad fills the researcher role."],
+    evidence: ["skill deep-research (scout)"],
+    agent: { id: "scout", slot: "researcher" as const, skill: "deep-research" },
+  };
+  const idle = {
+    id: "squad:idle-member:quill",
+    kind: "idle-member" as const,
+    title: "quill has not run in 20 days",
+    why: ["Its last recorded run ended on 2026-12-03; other members have run in the last 14 days."],
+    evidence: ["last run 2026-12-03T12:00:00.000Z"],
+    member: { id: "quill", lastRunAt: 1 },
+  };
+
+  it("shows a host agent with its reason and the button that opens the Existing-agent form on it", () => {
+    const html = workshopMarkup([], [], "propose", [fit]);
+    expect(html).toContain('<p class="ws-count"><b>1</b> item to review</p>');
+    expect(html).toContain('<section class="panel ws-item" data-ws-item="squad:host-agent-fit:researcher:scout">');
+    expect(html).toContain('<span class="ws-kind">Host agent</span><h2>Add Scout (scout) as the squad&#39;s researcher</h2>');
+    expect(html).toContain('<ul class="ws-why"><li>No member of the squad fills the researcher role.</li></ul>');
+    expect(html).toContain('<p class="dim ws-evidence">Rests on: skill deep-research (scout)</p>');
+    expect(html).toContain(
+      '<div class="ws-actions"><button type="button" class="btn" data-goto="/add=host:scout">Add to the squad</button><button type="button" class="btn danger" data-ws-discard="squad:host-agent-fit:researcher:scout">Discard</button></div>',
+    );
+    expect(html).not.toContain("data-ws-apply");
+  });
+
+  it("shows an idle member with the button that opens it, after the workflow items", () => {
+    const html = workshopMarkup([item()], [], "propose", [idle]);
+    expect(html).toContain("<b>2</b> items to review");
+    expect(html).toContain('<span class="ws-kind">Idle member</span><h2>quill has not run in 20 days</h2>');
+    expect(html).toContain('<button type="button" class="btn" data-goto="/node=quill">Open quill</button>');
+    expect(html.indexOf('data-ws-item="sent-back-step:ship:build"')).toBeLessThan(html.indexOf('data-ws-item="squad:idle-member:quill"'));
+  });
+
+  it("escapes what a suggestion carries", () => {
+    const html = workshopMarkup([], [], "propose", [{ ...fit, id: 'squad:x"><script>', title: "<b>bold</b>", agent: { ...fit.agent, id: 'a"b/c' } }]);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<b>bold</b>");
+    expect(html).toContain('data-goto="/add=host:a%22b%2Fc"');
+  });
+});
+
+describe("the Workshop view's markup", () => {
+  it("shows an item with its reason, what it rests on, its diff and both buttons", () => {
+    const html = workshopMarkup([item()], [], "propose");
+    expect(html).toContain('<section class="panel ws-item" data-ws-item="sent-back-step:ship:build">');
+    expect(html).toContain('<span class="ws-kind">Sent back</span><h2>Ship a change: add a review after build</h2>');
+    expect(html).toContain('<p class="dim ws-meta">workflow ship · 1 step · changes a workflow the squad has</p>');
+    expect(html).toContain('<ul class="ws-why"><li>Step build was sent back 2 times across 2 runs.</li></ul>');
+    expect(html).toContain('<p class="dim ws-evidence">Rests on: c1, c2</p>');
+    expect(html).toContain('<pre class="ws-diff" tabindex="0" aria-label="Changes to workflow ship">');
+    expect(html).toContain('<span class="ws-l ws-file">--- workflow ship in the squad</span><span class="ws-l ws-file">+++ workflow ship in this item</span><span class="ws-l ws-hunk">@@ -4,3 +4,4 @@</span>');
+    expect(html).toContain('<span class="ws-l ws-same">       &quot;id&quot;: &quot;build&quot;,</span>');
+    expect(html).toContain('<span class="ws-l ws-del">-      &quot;runner&quot;: &quot;brick&quot;</span>');
+    expect(html).toContain('<span class="ws-l ws-add">+      &quot;runner&quot;: &quot;&lt;quill&gt;&quot;</span>');
+    expect(html).toContain('<button type="button" class="btn" data-ws-apply="sent-back-step:ship:build" data-ws-digest="0123456789abcdef">Apply</button>');
+    expect(html).toContain('<button type="button" class="btn danger" data-ws-discard="sent-back-step:ship:build">Discard</button>');
+    expect(html).toContain('<p class="ws-count"><b>1</b> item to review</p>');
+  });
+
+  it("names who proposed a proposal and when, and says a new workflow is new", () => {
+    const html = workshopMarkup(
+      [item({ id: "proposal:notes-pass", source: "proposal", kind: "proposal", title: "Notes pass", workflowId: "notes-pass", replaces: false, submittedBy: "quill", submittedAt: "2026-12-23T10:05:09.000Z", evidence: [] })],
+      [],
+      "propose",
+    );
+    expect(html).toContain('<span class="ws-kind">Proposal</span><h2>Notes pass</h2>');
+    expect(html).toContain("workflow notes-pass · 1 step · new workflow · proposed by quill on 2026-12-23 10:05 UTC");
+    expect(html).toContain('aria-label="New workflow notes-pass"');
+    expect(html).not.toContain("Rests on:");
+  });
+
+  it("offers only Discard for an item that cannot be applied or changes nothing", () => {
+    const broken = workshopMarkup([item({ errors: ['step draft: runner "ghost" is not a member'] })], [], "propose");
+    expect(broken).toContain('<ul class="errs ws-errors"><li>step draft: runner &quot;ghost&quot; is not a member</li></ul>');
+    expect(broken).not.toContain("data-ws-apply");
+    expect(broken).toContain("data-ws-discard");
+    const same = workshopMarkup([item({ diff: [] })], [], "propose");
+    expect(same).toContain('<p class="dim ws-same">The same as the workflow the squad has now.</p>');
+    expect(same).not.toContain("data-ws-apply");
+    expect(same).not.toContain("ws-diff");
+  });
+
+  it("escapes agent-written text", () => {
+    const html = workshopMarkup([item({ id: 'x"><script>', title: "<b>bold</b>", why: ["<img src=x>"], evidence: ["<i>"] })], ["<u>note</u>"], "propose");
+    expect(html).not.toMatch(/<script>|<b>bold|<img|<i>|<u>/);
+    expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
+    expect(html).toContain('<p class="dim ws-note">&lt;u&gt;note&lt;/u&gt;</p>');
+  });
+
+  it("says the mode, the sources it could not read, and when nothing waits", () => {
+    const empty = workshopMarkup([], ["board crew was not read: closed"], "propose");
+    expect(empty).toContain('<p class="dim ws-mode">Mode: propose. Coordinator workflows save automatically. Other submissions and approval removals wait here.</p>');
+    expect(empty).toContain('<p class="dim ws-note">board crew was not read: closed</p>');
+    expect(empty).toContain('<p class="dim ws-empty">Nothing to review.');
+    expect(empty).not.toContain("ws-count");
+    expect(workshopMarkup([], [], "auto")).toContain("Mode: auto. Workflows save automatically. Approval removals and suggestions wait here.");
+    expect(workshopMarkup([item(), item({ id: "b" })], [], "auto")).toContain("<b>2</b> items to review");
+  });
+});
+
+const body = ["esc", "errorsMarkup", "workshopFor", "renderWorkshop"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + "\nreturn renderWorkshop;";
+const render = (workshop: unknown, extra: Record<string, unknown> = {}, snapshot: unknown = { squad: { id: "crew" } }): string =>
+  (new Function("state", "SNAPSHOT", "JOB_LABELS", "progressMarkup", body)({ workshop, ...extra }, snapshot, {}, () => "") as () => string)();
+const READING = '<p class="dim">Reading the Workshop…</p>';
+
+describe("the Workshop view in the tab", () => {
+  it("is a view of its own between Workflows and Board", () => {
+    const html = renderPanelHtml({ configured: true, team: { name: "T" }, squads: [] } as never);
+    expect(html).toContain('<a href="#workflows">Workflows</a><a href="#workshop">Workshop</a><a href="#cabinet">Board</a>');
+    expect(html).toContain('<section class="view" id="view-workflows" hidden></section><section class="view" id="view-workshop" hidden></section>');
+    expect(PANEL_APP_SOURCE).toContain('"#workflows", "#workshop", "#cabinet"');
+    expect(PANEL_APP_SOURCE).toContain('renderWorkshopInto(document.getElementById("view-workshop"));');
+    expect(PANEL_STYLE).toContain("#view-workshop .ws-diff {");
+  });
+
+  it("says it is reading until the list arrives, also after another squad is picked", () => {
+    expect(render(null)).toBe(READING);
+    expect(render({ squad: "crew", loading: true, html: "" })).toBe(READING);
+    expect(render({ squad: "other", html: "LIST", error: "" })).toBe(READING);
+    expect(render({ squad: "crew", html: "LIST", error: "" }, {}, { configured: false })).toBe(READING);
+  });
+
+  it("shows the host's markup under a Refresh button", () => {
+    const html = render({ squad: "crew", html: '<section class="panel ws-item"></section>', error: "" });
+    expect(html).toContain('<button type="button" class="quiet" data-ws-refresh="1">Refresh</button>');
+    expect(html).toContain('<div class="ws-list"><section class="panel ws-item"></section></div>');
+  });
+
+  it("keeps the list on screen, marked busy, while an action or a re-read runs", () => {
+    for (const waiting of [{ busy: true }, { loading: true }]) {
+      const html = render({ squad: "crew", html: "LIST", error: "", ...waiting });
+      expect(html).toContain('<div class="ws-list" aria-busy="true">LIST</div>');
+      expect(html).toContain('data-ws-refresh="1" disabled>Refresh</button>');
+    }
+  });
+
+  it("shows why the list could not be read and why an action was refused, escaped", () => {
+    const unread = render({ squad: "crew", html: "", error: "<b>ledger closed</b>" });
+    expect(unread).toContain("&lt;b&gt;ledger closed&lt;/b&gt;");
+    expect(unread).not.toContain("<b>ledger closed</b>");
+    const refused = render({ squad: "crew", html: "LIST", error: "" }, { errors: ["<i>changed</i> since it was shown"], errorsAt: "workshop" });
+    expect(refused).toContain('<ul class="errs"><li>&lt;i&gt;changed&lt;/i&gt; since it was shown</li></ul>');
+    expect(render({ squad: "crew", html: "LIST", error: "" }, { errors: ["elsewhere"], errorsAt: "drawer" })).not.toContain("elsewhere");
+  });
+
+  it("rewrites the view only when its markup changed", () => {
+    const make = new Function("viewHead", "workshopViewMarkup", 'var WORKSHOP_DRAWN = "";\n' + extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto") + "\nreturn renderWorkshopInto;");
+    let markup = "<p>one</p>";
+    const into = make(() => "<header></header>", () => markup) as (el: unknown) => void;
+    const el = {
+      writes: 0,
+      html: "",
+      firstChild: null as unknown,
+      set innerHTML(value: string) {
+        this.writes += 1;
+        this.html = value;
+        this.firstChild = {};
+      },
+    };
+    into(el);
+    into(el);
+    expect(el.writes).toBe(1);
+    expect(el.html).toBe("<header></header><p>one</p>");
+    markup = "<p>two</p>";
+    into(el);
+    expect(el.writes).toBe(2);
+    el.firstChild = null;
+    into(el);
+    expect(el.writes).toBe(3);
+  });
+});
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function page() {
+  const state: Record<string, any> = { view: "#workshop", workshop: null };
+  const SNAPSHOT: Record<string, any> = { squad: { id: "crew" }, nonce: "n" };
+  const reads: Array<(body: unknown) => void> = [];
+  const posts: Array<{ sent: unknown[]; answer: (body: unknown) => void }> = [];
+  const noop = () => {};
+  const source =
+    ["esc", "errorsMarkup", "workshopFor", "ensureWorkshop", "renderWorkshop", "workshopViewMarkup", "enterSquad"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") +
+    "\nasync " +
+    extractFunction(PANEL_APP_SOURCE, "workshopAct") +
+    "\nvar CATALOG_GEN = 0;\nvar CATALOG_LOADING = false;\nvar PROG = {};\nvar JOB_LABELS = {};\nreturn { view: workshopViewMarkup, act: workshopAct, enterSquad: enterSquad };";
+  const api = new Function("state", "SNAPSHOT", "fetch", "postJob", "recordsUrl", "render", "newDashboardDesigner", "clearErrors", "applySkin", "refreshTitle", "go", "poll", "progressMarkup", source)(
+    state,
+    SNAPSHOT,
+    () => new Promise((resolve) => reads.push((body) => resolve({ json: async () => body }))),
+    (...sent: unknown[]) => new Promise((resolve) => posts.push({ sent, answer: resolve })),
+    (query: string) => query,
+    noop,
+    () => ({}),
+    noop,
+    noop,
+    noop,
+    (view: string) => {
+      state.view = view;
+    },
+    noop,
+    () => "",
+  ) as { view: () => string; act: (action: string, id: string, digest: string) => Promise<void>; enterSquad: () => void };
+  /** What a squad switch does: the snapshot swap, enterSquad(), then the view the operator opens. */
+  const pick = (squad: string, view = "#fight") => {
+    SNAPSHOT.squad = { id: squad };
+    api.enterSquad();
+    state.view = view;
+  };
+  const answer = async (body: unknown) => {
+    reads.at(-1)!(body);
+    await tick();
+    await tick();
+  };
+  return { reads, posts, api, pick, answer };
+}
+
+describe("the Workshop view across squads and actions", () => {
+  it("reads the list again when the squad was switched while it was loading", async () => {
+    const p = page();
+    expect(p.api.view()).toBe(READING);
+    p.pick("other");
+    await p.answer({ ok: true, html: "CREW" });
+    p.pick("crew", "#workshop");
+    expect(p.api.view()).toBe(READING);
+    expect(p.reads).toHaveLength(2);
+    await p.answer({ ok: true, html: "FRESH" });
+    expect(p.api.view()).toContain('<div class="ws-list">FRESH</div>');
+  });
+
+  it("is usable again when the squad was switched while an action was posting", async () => {
+    const p = page();
+    p.api.view();
+    await p.answer({ ok: true, html: "LIST" });
+    void p.api.act("workshop-item-discard", "skill-slot:x", "");
+    expect(p.api.view()).toContain('data-ws-refresh="1" disabled>Refresh</button>');
+    p.pick("other");
+    p.posts[0]!.answer(null);
+    await tick();
+    p.pick("crew", "#workshop");
+    expect(p.api.view()).toBe(READING);
+    expect(p.reads).toHaveLength(2);
+    await p.answer({ ok: true, html: "LIST" });
+    expect(p.api.view()).toContain('data-ws-refresh="1">Refresh</button>');
+  });
+
+  it("posts an action once while it is in flight, then reads the list again", async () => {
+    const p = page();
+    p.api.view();
+    await p.answer({ ok: true, html: "LIST" });
+    void p.api.act("workshop-item-apply", "skill-slot:x", "0123456789abcdef");
+    void p.api.act("workshop-item-apply", "skill-slot:x", "0123456789abcdef");
+    expect(p.posts.map((post) => post.sent)).toEqual([
+      ["workshop-item-apply", { id: "skill-slot:x", digest: "0123456789abcdef" }, "workshop:skill-slot:x", "workshop"],
+    ]);
+    expect(p.api.view()).toContain('<div class="ws-list" aria-busy="true">LIST</div>');
+    p.posts[0]!.answer({ ok: true });
+    await tick();
+    expect(p.reads).toHaveLength(2);
+    expect(p.api.view()).toContain('<div class="ws-list" aria-busy="true">LIST</div>');
+    await p.answer({ ok: true, html: "NEXT" });
+    expect(p.api.view()).toContain('<div class="ws-list">NEXT</div>');
+  });
+
+  it("frees the buttons and keeps the list when an action is refused", async () => {
+    const p = page();
+    p.api.view();
+    await p.answer({ ok: true, html: "LIST" });
+    void p.api.act("workshop-item-discard", "skill-slot:x", "");
+    expect(p.posts[0]!.sent).toEqual(["workshop-item-discard", { id: "skill-slot:x" }, "workshop:skill-slot:x", "workshop"]);
+    p.posts[0]!.answer(null);
+    await tick();
+    expect(p.reads).toHaveLength(1);
+    expect(p.api.view()).toContain('<div class="ws-list">LIST</div>');
+    expect(p.api.view()).toContain('data-ws-refresh="1">Refresh</button>');
+  });
+});

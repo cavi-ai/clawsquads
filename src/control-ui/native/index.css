@@ -1,0 +1,429 @@
+.cs-native-matrix { max-width: 100%; overflow-x: auto; }
+.cs-native-matrix table { width: 100%; border-spacing: 0; text-align: left; font-size: 13px; }
+.cs-native-matrix :is(td,th) { min-width: 7rem; max-width: 17rem; padding: 9px; border-bottom: 1px solid var(--cs-tile2); overflow-wrap: anywhere; vertical-align: top; }
+.cs-native-matrix thead { color: var(--cs-dim); }
+.cs-native-matrix th:first-child { position: sticky; left: 0; background: var(--cs-bg); }
+.cs-native-root {
+  --cs-bg: var(--bg, #161822);
+  --cs-bg2: var(--bg-accent, #1e2130);
+  --cs-tile: var(--bg-elevated, #24283b);
+  --cs-tile2: var(--bg-hover, #2e334a);
+  --cs-ink: var(--text-strong, #f4f5f9);
+  --cs-dim: var(--muted, #a4abbf);
+  --cs-gold: var(--accent, #ffc857);
+  --cs-cyan: var(--accent-2, #5ad1c8);
+  --cs-lime: var(--ok, #7bd88f);
+  --cs-red: var(--danger, #ff6b6b);
+  --cs-on-accent: var(--primary-foreground, #1f1600);
+  --cs-radius: var(--radius-md, 10px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  color: var(--cs-ink);
+  background: var(--cs-bg);
+  border-radius: var(--cs-radius);
+  font-family: var(--font-body, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.cs-native-root *,
+.cs-native-root *::before,
+.cs-native-root *::after {
+  box-sizing: border-box;
+}
+
+.cs-native-panel {
+  height: 100%;
+  overflow-y: auto;
+  border-radius: 0;
+}
+
+.cs-native-widget {
+  height: 100%;
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 12%, transparent);
+}
+
+.cs-native-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cs-native-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cs-native-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cs-native-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--cs-ink);
+  overflow-wrap: anywhere;
+}
+
+.cs-native-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cs-native-section-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cs-dim);
+}
+
+.cs-native-card {
+  background: var(--cs-tile);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 10%, transparent);
+  border-radius: var(--cs-radius);
+  padding: 10px 12px;
+}
+
+.cs-native-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 8px;
+}
+
+.cs-native-kpi {
+  background: var(--cs-tile);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 8%, transparent);
+  border-radius: var(--cs-radius);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cs-native-kpi__val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--cs-ink);
+}
+
+.cs-native-kpi__lbl {
+  font-size: 12px;
+  color: var(--cs-dim);
+}
+
+.cs-native-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cs-native-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--cs-tile2);
+  border-radius: calc(var(--cs-radius) * 0.8);
+}
+
+.cs-native-member-info,
+.cs-native-wf-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cs-native-member-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.cs-native-approvals {
+  border-color: color-mix(in srgb, var(--cs-gold) 45%, transparent);
+}
+
+.cs-native-rate-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 2px 8px 6px;
+}
+
+.cs-native-rate-score {
+  flex: 0 0 118px;
+}
+
+.cs-native-wf-info {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.cs-native-member-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cs-ink);
+  overflow-wrap: anywhere;
+}
+
+.cs-native-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cs-dim);
+  flex: none;
+}
+
+.cs-native-dot--ok {
+  background: var(--cs-lime);
+}
+
+.cs-native-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cs-tile2);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 12%, transparent);
+  color: var(--cs-dim);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cs-native-chip--accent {
+  color: var(--cs-gold);
+  border-color: color-mix(in srgb, var(--cs-gold) 45%, transparent);
+}
+
+.cs-native-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cs-native-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cs-native-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cs-dim);
+}
+
+.cs-native-muted {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cs-dim);
+}
+
+.cs-native-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: calc(var(--cs-radius) * 0.8);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 16%, transparent);
+  background: var(--cs-tile2);
+  color: var(--cs-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cs-native-btn:hover:not(:disabled) {
+  border-color: var(--cs-gold);
+}
+
+.cs-native-btn:focus-visible,
+.cs-native-input:focus-visible,
+.cs-native-select:focus-visible,
+.cs-native-header-chip:focus-visible {
+  outline: 2px solid var(--cs-cyan);
+  outline-offset: 2px;
+}
+
+.cs-native-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cs-native-btn--sm {
+  padding: 4px 10px;
+}
+
+.cs-native-btn--primary {
+  background: var(--cs-gold);
+  border-color: transparent;
+  color: var(--cs-on-accent);
+}
+
+.cs-native-input,
+.cs-native-select {
+  min-width: 0;
+  flex: 1 1 140px;
+  padding: 7px 10px;
+  border-radius: calc(var(--cs-radius) * 0.8);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 16%, transparent);
+  background: var(--cs-bg2);
+  color: var(--cs-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.cs-native-input::placeholder {
+  color: var(--cs-dim);
+}
+
+.cs-native-assign {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cs-native-assign__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.cs-native-assign > .cs-native-input {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.cs-native-designer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--cs-tile);
+  border: 1px dashed color-mix(in srgb, var(--cs-gold) 45%, transparent);
+  border-radius: var(--cs-radius);
+}
+
+.cs-native-designer__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cs-gold);
+}
+
+.cs-native-designer__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cs-native-designer__row > .cs-native-input {
+  flex: 1 1 290px;
+}
+
+.cs-native-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cs-cyan);
+  min-height: 16px;
+}
+
+.cs-native-status:empty {
+  display: none;
+}
+
+.cs-native-status--error {
+  color: var(--cs-red);
+}
+
+.cs-native-header-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cs-gold, #ffc857) 50%, transparent);
+  background: var(--cs-tile, #24283b);
+  color: var(--cs-ink, #f4f5f9);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  /* The host draws accessories under the session header, flush with the pane edge. The inset is the header's padding plus the title button's own. */
+  margin: 0 0 8px;
+  margin-inline-start: 20px;
+}
+
+.cs-native-header-chip[hidden] {
+  display: none;
+}
+
+@media (max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {
+  .cs-native-header-chip {
+    margin-inline-start: 12px;
+  }
+}
+
+.cs-native-waves {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.cs-native-wave {
+  min-width: 160px;
+  flex: 1 0 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cs-native-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--cs-tile);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 12%, transparent);
+  border-radius: calc(var(--cs-radius) * 0.8);
+}
+
+.cs-native-step .cs-native-chip {
+  align-self: flex-start;
+  margin-top: 2px;
+}

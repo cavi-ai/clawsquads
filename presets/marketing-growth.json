@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "name": "Marketing Growth",
+  "description": "Plan, produce, and measure multi-channel campaigns with a marketing lead, strategist, copywriter, analyst, scoped ephemerals, and a campaign-launch workflow",
+  "coordinator": {
+    "id": "lead",
+    "role": "marketing lead",
+    "identity": { "name": "Lead", "emoji": "📣" }
+  },
+  "specialists": [
+    {
+      "id": "strategist",
+      "role": "campaign strategist",
+      "domain": "strategy",
+      "identity": { "name": "Strategist", "emoji": "🧭" }
+    },
+    {
+      "id": "copywriter",
+      "role": "campaign copywriter",
+      "domain": "copy",
+      "identity": { "name": "Copywriter", "emoji": "✍️" }
+    },
+    {
+      "id": "analyst",
+      "role": "growth analyst",
+      "domain": "analytics",
+      "identity": { "name": "Analyst", "emoji": "📊" }
+    }
+  ],
+  "ephemerals": [
+    {
+      "id": "trend-scout",
+      "purpose": "Survey current audience trends, competitor positioning, and channel hooks for one campaign",
+      "thinking": "low",
+      "identity": { "emoji": "🔎" }
+    },
+    {
+      "id": "seo-auditor",
+      "purpose": "Check landing copy, metadata, search intent alignment, and tracking links before launch",
+      "thinking": "low",
+      "identity": { "emoji": "📈" }
+    },
+    {
+      "id": "ad-variant-writer",
+      "purpose": "Generate concise A/B headline and CTA variants tailored to one channel and audience",
+      "thinking": "low",
+      "identity": { "emoji": "✨" }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "campaign-launch",
+      "name": "Campaign launch preparation",
+      "goal": "Plan positioning, draft copy and variants, specify measurement, review the assets, and deliver an approved launch handoff.",
+      "steps": [
+        {
+          "id": "brief",
+          "title": "Define campaign objective and audience brief",
+          "notes": "The product, segment, KPI, budget and launch date come from the card title or the lines above this note. Write `not set` for each one the operator did not give and list them in your summary. Never invent a budget or a date.",
+          "runner": "lead",
+          "outputs": ["/squad/campaign/brief.md"],
+          "check": "Brief names target segment, primary KPI, budget, and launch date, or marks each missing one `not set`."
+        },
+        {
+          "id": "channel-plan",
+          "title": "Build channel strategy and rollout calendar",
+          "runner": "strategist",
+          "needs": ["brief"],
+          "ephemeral": "trend-scout",
+          "inputs": ["/squad/campaign/brief.md"],
+          "outputs": ["/squad/campaign/channel-plan.md"]
+        },
+        {
+          "id": "copy-kit",
+          "title": "Draft landing copy and ad variants",
+          "runner": "copywriter",
+          "needs": ["brief"],
+          "ephemeral": "ad-variant-writer",
+          "inputs": ["/squad/campaign/brief.md"],
+          "outputs": ["/squad/campaign/copy-kit.md"]
+        },
+        {
+          "id": "tracking-spec",
+          "title": "Prepare UTM schema and conversion tracking spec",
+          "runner": "analyst",
+          "needs": ["brief"],
+          "ephemeral": "seo-auditor",
+          "inputs": ["/squad/campaign/brief.md"],
+          "outputs": ["/squad/campaign/tracking-spec.md"]
+        },
+        {
+          "id": "qa-check",
+          "title": "Review messaging consistency and measurement plan",
+          "runner": "lead",
+          "needs": ["channel-plan", "copy-kit", "tracking-spec"],
+          "inputs": ["/squad/campaign/channel-plan.md", "/squad/campaign/copy-kit.md", "/squad/campaign/tracking-spec.md"],
+          "outputs": ["/squad/campaign/launch-checklist.md"],
+          "check": "Tone, CTAs, UTMs, and launch checklist verified."
+        },
+        {
+          "id": "launch-handoff",
+          "title": "Package the approved launch handoff",
+          "notes": "Record the approved copy, rollout, tracking links, checklist status, and any missing launch details. Give the operator the release packet for publication.",
+          "runner": "lead",
+          "needs": ["channel-plan", "copy-kit", "tracking-spec", "qa-check"],
+          "inputs": ["/squad/campaign/channel-plan.md", "/squad/campaign/copy-kit.md", "/squad/campaign/tracking-spec.md", "/squad/campaign/launch-checklist.md"],
+          "outputs": ["/squad/campaign/launch-handoff.md"],
+          "approval": {
+            "prompt": "Approve the campaign assets and launch plan?"
+          }
+        }
+      ]
+    }
+  ],
+  "sandbox": { "enabled": true },
+  "ui": { "skin": "openclaw", "dashboards": ["overview"] }
+}

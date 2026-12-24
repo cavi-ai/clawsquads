@@ -1,0 +1,68 @@
+{
+  "name": "@clawsquads/openclaw-plugin",
+  "version": "1.0.0",
+  "description": "Provision squads of OpenClaw agents with one shared workspace and private per-member workspaces",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "license": "MIT",
+  "homepage": "https://github.com/cavi-ai/clawsquads#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/cavi-ai/clawsquads.git" },
+  "bugs": { "url": "https://github.com/cavi-ai/clawsquads/issues" },
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "api.ts",
+    "clawclip",
+    "dashboards",
+    "dist",
+    "index.ts",
+    "openclaw.plugin.json",
+    "presets",
+    "skills",
+    "skills-operator",
+    "skins",
+    "src",
+    "templates"
+  ],
+  "scripts": {
+    "build": "node scripts/clean-build.mjs && tsc -p tsconfig.json && node scripts/copy-tab-runtime.mjs && tsc -p tsconfig.control-ui.json --noEmit && node scripts/build-control-ui.mjs && node scripts/write-build-info.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.control-ui.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters && eslint index.ts api.ts src",
+    "install:local": "bin/install-local",
+    "sync:local": "bin/sync-local",
+    "tour": "node tour/run.mjs",
+    "preview": "tsc -p tsconfig.json && node scripts/copy-tab-runtime.mjs && node tour/preview.mjs"
+  },
+  "dependencies": {
+    "@clawdbot/lobster": "2026.10.1",
+    "typebox": "1.1.38",
+    "yaml": "2.9.1",
+    "zod": "4.4.3"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.12.15"
+  },
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "openclaw": "2026.12.15",
+    "playwright-core": "1.62.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "4.1.7"
+  }
+}

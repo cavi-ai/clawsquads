@@ -1,0 +1,147 @@
+// The agent tool behind `clawsquads workflow propose`. It validates exactly as the CLI does
+// (validateWorkflowProposal). A workflow submitted by the squad's own coordinator is written into the
+// squad's manifest at once (workflow-apply.ts) unless it removes an approval from a saved step;
+// that one, and anyone else's, is stored PENDING for the operator's approval in the tab
+// (workflow-proposals.ts). The squad is the caller's own, found via the host-supplied `ctx.agentId`;
+// a caller the host does not name is refused, and the `agentId` parameter is only checked against it.
+// With the Workshop in `auto` mode (plugin config `workshop.mode`) every standing member's workflow
+// is written at once, on that same host-supplied id.
+import { Type } from "typebox";
+import type { OpenClawPluginApi } from "../../api.js";
+import type { WorkshopMode } from "../config.js";
+import type { SquadNotifications } from "../notifications.js";
+import { notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
+import type { WorkflowApplier } from "./workflow-apply.js";
+import { proposalDigest, validateWorkflowProposal, type WorkflowProposalStore } from "./workflow-proposals.js";
+import { SquadToolError } from "../workboard/tools.js";
+import { failureText } from "../values.js";
+
+export type SquadWorkflowToolDeps = {
+  router: SquadRouter;
+  store: WorkflowProposalStore;
+  apply: WorkflowApplier;
+  notifications?: Pick<SquadNotifications, "workflow">;
+  /** `auto` saves any standing member's workflow at once; `propose` (the default) keeps it pending. */
+  mode?: WorkshopMode;
+};
+
+export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWorkflowToolDeps): void {
+  const { router, store, apply, mode = "propose" } = deps;
+
+  api.registerTool(
+    (ctx) => ({
+      name: "squad_workflow_propose",
+      label: "Squad workflow propose",
+      description:
+        "Submit a workflow (steps with runners and dependencies) for your squad. " +
+        (mode === "auto"
+          ? "A standing member's submission is saved to the squad at once. "
+          : "A coordinator's submission is saved to the squad at once. Other members' submissions wait for the operator. ") +
+        "A change that removes an approval from a saved workflow waits for the operator in the Workshop. " +
+        "Every step's runner must be a standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
+      parameters: Type.Object({
+        workflow: Type.Object(
+          {
+            id: Type.String({ description: "Lower-kebab workflow id, at most 48 characters." }),
+            name: Type.Optional(Type.String({ description: "Display name." })),
+            goal: Type.Optional(Type.String({ description: "What the workflow is for." })),
+            project: Type.Optional(Type.String({ description: "A project id from the squad's projects, to scope the workflow." })),
+            steps: Type.Array(
+              Type.Object({
+                id: Type.String({ description: "Lower-kebab step id." }),
+                title: Type.String({ description: "What the step does (the card title), at most 120 characters." }),
+                runner: Type.String({ description: "Standing member id from squad_roster." }),
+                needs: Type.Optional(Type.Array(Type.String(), { description: "Ids of steps in this workflow this step waits for." })),
+                notes: Type.Optional(Type.String({ description: "Card notes / detail." })),
+                priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent." })),
+                approval: Type.Optional(
+                  Type.Object({
+                    prompt: Type.String({ description: "Human approval prompt before this step runs in Lobster." }),
+                  }),
+                ),
+                ephemeral: Type.Optional(
+                  Type.String({ description: "Lane for this step: an ephemeral profile id from squad_roster, bare (\"scout\", not \"eph:scout\"). The runner's card then tells it to start that lane with sessions_spawn." }),
+                ),
+                ephemeralMode: Type.Optional(Type.Literal("context", { description: "Consult the runner's own private notes only. Omit when the profile does the work." })),
+                inputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths consumed by this step." })),
+                outputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths produced by this step." })),
+                check: Type.Optional(Type.String({ description: "Verification condition checked before completing this step (<=1000 chars)." })),
+              }),
+            ),
+          },
+          { description: "The complete workflow." },
+        ),
+        squad: Type.Optional(Type.String({ description: "Your squad id; only needed to be explicit, it must be your own squad." })),
+        agentId: Type.Optional(
+          Type.String({ description: "Your own agent id. Optional: it is only checked against the caller the host names." }),
+        ),
+      }),
+      async execute(_toolCallId, params) {
+        const input = params as { workflow?: unknown; squad?: string; agentId?: string };
+        const caller = resolveNamedCaller(ctx.agentId, input.agentId);
+        if (!caller.ok) {
+          throw new SquadToolError(`No workflow proposed: ${failureText(caller)}`);
+        }
+        const manifest = router.squadFor(caller.agentId);
+        if (!manifest) {
+          throw new SquadToolError(notAMemberMessage(caller.agentId, router.squadIds()));
+        }
+        if (input.squad && input.squad !== manifest.id) {
+          throw new SquadToolError(`You are a member of squad ${manifest.id}, not ${JSON.stringify(input.squad)}; a workflow is proposed for your own squad.`);
+        }
+        const checked = validateWorkflowProposal(manifest, input.workflow);
+        if (!checked.ok) {
+          throw new SquadToolError(`Workflow not submitted:\n- ${checked.errors.join("\n- ")}`);
+        }
+        let applyFailure: string | undefined;
+        let needsApproval: string[] | undefined;
+        const isCoordinator = caller.agentId === manifest.coordinator.id;
+        if (isCoordinator || mode === "auto") {
+          const pending = (await store.list(manifest.id)).find((entry) => entry.workflow.id === checked.workflow.id);
+          const applied = await apply(manifest.id, checked.workflow, { actor: caller.agentId });
+          if (applied.ok) {
+            if (pending) await store.remove(manifest.id, checked.workflow.id, {
+              only: (entry) => proposalDigest(entry) === proposalDigest(pending),
+              superseded: true,
+            });
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab.`,
+                },
+              ],
+              details: { ok: true, squad: manifest.id, workflowId: checked.workflow.id, applied: true },
+            };
+          }
+          if (applied.needsApproval) needsApproval = applied.needsApproval;
+          else applyFailure = applied.errors.join("; ");
+        }
+        // The sender recorded is the caller the host named: the startup sweep saves the coordinator's entries.
+        const stored = await store.put(manifest.id, checked.workflow, caller.agentId);
+        if (!stored.ok) {
+          throw new SquadToolError(`Workflow not submitted:\n- ${stored.errors.join("\n- ")}`);
+        }
+        await deps.notifications?.workflow(ctx, proposalDigest(stored.entry), manifest, checked.workflow.id);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Workflow ${checked.workflow.id} is pending for squad ${manifest.id}. ${
+                needsApproval
+                  ? `It removes the approval on step ${needsApproval.join(", ")}, or routes a step around it, so it waits for the operator's approval in the ClawSquads tab; the saved workflow is unchanged until they approve it.`
+                  : applyFailure
+                    ? isCoordinator
+                      ? `It could not be saved to the squad (${applyFailure}); it is kept and saved the next time the plugin starts.`
+                      : `It could not be saved to the squad (${applyFailure}); it waits for the operator in the Workshop on the ClawSquads tab.`
+                  : "It is waiting for the operator's approval in the ClawSquads tab; nothing is saved until they approve it."
+              }`,
+            },
+          ],
+          details: { ok: true, squad: manifest.id, workflowId: checked.workflow.id, pending: true, ...(needsApproval ? { needsApproval } : {}) },
+        };
+      },
+    }),
+    { name: "squad_workflow_propose" },
+  );
+}

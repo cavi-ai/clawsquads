@@ -1,0 +1,363 @@
+function renderRoiStrip() {
+  var ledger = state.live && state.live.ledger && state.live.ledger.ok ? state.live.ledger.data : null;
+  var routing = ledger && ledger.summary && ledger.summary.routing ? ledger.summary.routing : null;
+  var ephs = (SNAPSHOT.manifest && SNAPSHOT.manifest.ephemerals) || SNAPSHOT.ephemerals || [];
+  var members = SNAPSHOT.members || [];
+  var scopedCount = 0;
+  var scopedTools = 0;
+  var unionTools = new Set();
+  var peakProfileTools = 0;
+  for (var i = 0; i < ephs.length; i++) {
+    var allow = ephs[i].tools && ephs[i].tools.allow ? ephs[i].tools.allow : null;
+    if (allow && allow.length) {
+      var tools = new Set(allow);
+      scopedCount++;
+      scopedTools += tools.size;
+      peakProfileTools = Math.max(peakProfileTools, tools.size);
+      for (var tool of tools) unionTools.add(tool);
+    } else if (ephs[i].applied && ephs[i].applied.agentId) {
+      scopedCount++;
+    }
+  }
+  for (var mi = 0; mi < members.length; mi++) {
+    var ml = members[mi].loadout;
+    if (ml && ml.mode === "narrow" && ml.count > 0) scopedCount++;
+  }
+  var unionCount = unionTools.size;
+  var estReductionPct = unionCount > 0 && peakProfileTools > 0 && peakProfileTools < unionCount
+    ? Math.round((1 - peakProfileTools / unionCount) * 100)
+    : 0;
+  var tokensPerTool = __TAB_TOKENS_PER_TOOL__;
+  var savedPerTurn = unionCount > peakProfileTools ? (unionCount - peakProfileTools) * tokensPerTool : 0;
+  var hasRouting = routing && routing.localRuns > 0;
+  var gradeMap = SNAPSHOT.workflowGrades || {};
+  var latestGrade = null;
+  for (var gk in gradeMap) {
+    var cand = gradeMap[gk] && gradeMap[gk].latest;
+    if (cand && (!latestGrade || (cand.scoredAt || 0) > (latestGrade.scoredAt || 0))) latestGrade = cand;
+  }
+  if (!hasRouting && !scopedCount && !latestGrade) return "";
+  var items = "";
+  if (hasRouting) {
+    items +=
+      '<div class="roi-item"><b class="roi-val">' + esc(String(routing.localSharePct)) + '%</b>' +
+      '<span class="dim">local runs (' + routing.localRuns + " local / " + routing.cloudRuns + " cloud)</span></div>";
+  }
+  if (scopedCount) {
+    items +=
+      '<div class="roi-item"><b class="roi-val">' + scopedCount + '</b>' +
+      '<span class="dim">tool-scoped ' + (scopedCount === 1 ? "profile" : "profiles") + (scopedTools ? " · " + scopedTools + " tools isolated" : " keeping prompts lean") + "</span></div>";
+  }
+  if (estReductionPct > 0) {
+    items +=
+      '<div class="roi-item"><b class="roi-val">-' + esc(String(estReductionPct)) + '%</b>' +
+      '<span class="dim">estimated tool tokens per turn, combined allowlists vs. largest ephemeral allowlist (~' + esc(fmtTokens(savedPerTurn)) + "/turn saved: " +
+      esc(fmtTokens(unionCount * tokensPerTool)) + " → " + esc(fmtTokens(peakProfileTools * tokensPerTool)) + ")</span></div>";
+  }
+  var fanout = SNAPSHOT.fanoutEstimate;
+  if (fanout && fanout.reductionPct > 0) {
+    items +=
+      '<div class="roi-item"><b class="roi-val">-' + esc(fanout.reductionPct) + '%</b>' +
+      '<span class="dim">Estimated tokens for ' + esc(fanout.fanoutAgents) + ' agents over ' + esc(fanout.turnsPerAgent) + ' turns each (' +
+      esc(fmtTokens(fanout.withoutClawSquadsTokens)) + ' with the full tool list · ' + esc(fmtTokens(fanout.withClawSquadsTokens)) + ' with scoped tools)</span></div>';
+  }
+  if (latestGrade) {
+    var gm = latestGrade.metrics || {};
+    var fpPct = gm.completed > 0 ? Math.round(((gm.firstPass || 0) / gm.completed) * 100) : null;
+    items +=
+      '<div class="roi-item"><b class="roi-val">' + esc(String(latestGrade.overallScore)) + '/100</b>' +
+      '<span class="dim">' + esc(latestGrade.workflow) + ' · run ' + esc(latestGrade.runNumber) + ' · ' + esc(latestGrade.auditorModel) +
+      (latestGrade.userScore !== undefined ? " · You " + esc(String(latestGrade.userScore)) + "/100" : "") + "</span></div>";
+    if (fpPct !== null) {
+      items +=
+        '<div class="roi-item"><b class="roi-val">' + esc(String(fpPct)) + '%</b>' +
+        '<span class="dim">first-pass quality (' + esc(String(gm.firstPass || 0)) + "/" + esc(String(gm.completed)) + " completed)</span></div>";
+    }
+  }
+  return '<section class="panel roi-strip"><h2>Local &amp; tool efficiency</h2><div class="roi-row">' + items + "</div></section>";
+}
+function renderResults() {
+  var note = degradedNote([[state.live && state.live.ledger, "Ledger"]]);
+  var membersHtml = "";
+  for (var i = 0; i < SNAPSHOT.members.length; i++) {
+    var m = SNAPSHOT.members[i];
+    var stamps = stampsWithRuns(ledgerStampsFor(m.id));
+    if (stamps.length < 2) continue;
+    membersHtml +=
+      '<section class="panel"><h2>' + esc(displayNameOf(m.id)) + " · stamp timeline</h2>" +
+      renderStampTimeline(stamps) + renderStampCompare(stamps) + "</section>";
+  }
+  return note + resultsHeroMarkup(resultsTotals()) + resultsFinishedMarkup() + renderResultsTable() + renderRoiStrip() + membersHtml;
+}
+// ---------------------------------------------------------------------------------------------
+
+// BOARD's kanban: Workboard's own status order. An empty column collapses to its header; done shows
+// only its newest cards.
+var KANBAN_STATUSES = ["triage", "backlog", "todo", "scheduled", "ready", "running", "review", "blocked", "done"];
+var KANBAN_DONE_SHOWN = 10;
+var KANBAN_ALWAYS_SHOWN = ["todo", "running", "done"];
+var KANBAN_LABELS = { triage: "Triage", backlog: "Backlog", todo: "To do", scheduled: "Scheduled", ready: "Ready", running: "Doing", review: "Review", blocked: "Blocked", done: "Done" };
+var KANBAN_DOTS = { running: "cyan", review: "gold", blocked: "hot", done: "lime" };
+/** The board's live cards (newest first, as ?live=1 sends them) sorted into KANBAN_STATUSES columns;
+ * a status Workboard adds later lands in its own column at the end rather than disappearing. Pure. */
+function kanbanModel(list) {
+  var byStatus = {};
+  var order = KANBAN_STATUSES.slice();
+  for (var i = 0; i < (list || []).length; i++) {
+    var st = list[i].status;
+    if (!byStatus[st]) byStatus[st] = [];
+    byStatus[st].push(list[i]);
+    if (order.indexOf(st) === -1) order.push(st);
+  }
+  var columns = [];
+  for (var j = 0; j < order.length; j++) {
+    var cards = byStatus[order[j]] || [];
+    var shown = order[j] === "done" ? cards.slice(0, KANBAN_DONE_SHOWN) : cards;
+    columns.push({ status: order[j], total: cards.length, cards: shown });
+  }
+  return columns;
+}
+/** One kanban card: a button opening its detail drawer, with its owner's face, the title and "Owner · age". */
+function kanbanCardMarkup(card) {
+  var owner = card.agentId ? findMember(card.agentId) || { id: card.agentId } : null;
+  var age = ageWords(cardAgeSource(card), Date.now());
+  return (
+    '<button type="button" class="kcard' + (card.stranded ? " stranded" : "") + '" data-card="' + esc(card.id) + '">' +
+    '<span class="kface">' + (owner ? faceMarkup(owner) : "") + "</span>" +
+    '<span class="kbody"><span class="ktitle">' + esc(card.title || card.id) + "</span>" +
+    '<span class="kmeta">' + esc(card.agentId ? displayNameOf(card.agentId) : "unassigned") + (age ? " · " + esc(age) : "") + (card.stranded ? " · ⚠ not claimed" : "") + "</span></span>" +
+    "</button>"
+  );
+}
+/** BOARD's Workboard panel: header with the card count, Give work, and the board path to copy (the
+ * sandboxed frame cannot navigate the host to a board), then the columns. */
+function renderKanban() {
+  var cards = state.live && state.live.cards;
+  var head =
+    '<div class="khead"><h2 title="' + esc(SNAPSHOT.workboard.boardId) + '">Board' + (cards && cards.ok ? ' <span class="dim">' + cards.data.list.length + (cards.data.list.length === 1 ? " card" : " cards") + "</span>" : "") + "</h2>" +
+    '<button type="button" class="btn ghost" data-goto="/move=assign">Give work</button>' +
+    '<button type="button" class="quiet" data-copy="' + esc(SNAPSHOT.workboard.path) + '">Copy Workboard link</button>' +
+    "</div>";
+  if (!cards) return '<section class="panel kanban">' + head + progressMarkup("live-board", "Loading the board", true) + '</section>';
+  if (!cards.ok) return '<section class="panel kanban">' + head + '<p class="dim">Cards appear here once the Workboard can be reached.</p></section>';
+  if (!cards.data.list.length) return '<section class="panel kanban">' + head + '<p class="dim">No cards on this board yet. Give work to create one.</p></section>';
+  var cols = kanbanModel(cards.data.list);
+  var html = "";
+  for (var i = 0; i < cols.length; i++) {
+    var col = cols[i];
+    if (!col.total && KANBAN_ALWAYS_SHOWN.indexOf(col.status) === -1) continue;
+    var body = "";
+    for (var k = 0; k < col.cards.length; k++) body += kanbanCardMarkup(col.cards[k]);
+    if (col.total > col.cards.length) body += '<p class="dim">+ ' + (col.total - col.cards.length) + " older</p>";
+    html +=
+      '<div class="kcol' + (col.total ? "" : " empty") + '"><div class="kcolhead"><i class="kdot ' + (KANBAN_DOTS[col.status] || "dim") + '"></i><span class="kname">' + esc(kanbanLabel(col.status)) + '</span><span class="kcount"> · ' + col.total + "</span></div>" + body + "</div>";
+  }
+  return '<section class="panel kanban">' + head + '<div class="kcols">' + html + "</div></section>";
+}
+/** "6 min ago", or "just now" under a minute. */
+function agoSaid(ms, now) {
+  if (!ms) return "a while ago";
+  var words = ageWords(ms, now);
+  return words === "now" ? "just now" : words + " ago";
+}
+/** The one sentence under a card's title: who has it, where it stands and since when. */
+function cardStory(card, nowMs) {
+  var name = card.agentId ? displayNameOf(card.agentId) : "Nobody";
+  var st = card.status;
+  if (st === "running") return name + " is working on it. Started " + agoSaid(card.startedAt || card.updatedAt, nowMs) + ".";
+  if (st === "review") return name + " finished " + agoSaid(card.updatedAt, nowMs) + ". It is waiting for your review.";
+  if (st === "done") return "Done " + agoSaid(card.updatedAt, nowMs) + ".";
+  if (card.awaitingApproval) return "Waiting for approval in the workflow.";
+  if (st === "blocked") return name + "'s run stopped " + agoSaid(card.updatedAt, nowMs) + "." + (card.attempts > 1 ? " Tried " + card.attempts + " times." : "");
+  if (st === "todo" || st === "ready" || st === "backlog") return "Waiting to start. Given " + agoSaid(card.createdAt || card.updatedAt, nowMs) + ".";
+  return "";
+}
+/** A card event in plain words; "" for the kinds the History list leaves out. */
+function cardEventWords(e) {
+  if (e.kind === "created") return "Given";
+  if (e.kind !== "moved" || !e.toStatus) return "";
+  var from = e.fromStatus;
+  var to = e.toStatus;
+  if (from === "running" && to === "blocked") return "Stopped";
+  if (from === "blocked" && to === "todo") return "Put back in To do";
+  if (from === "running" && to === "review") return "Finished";
+  if (from === "review" && to === "done") return "Approved";
+  if (to === "running") return "Started";
+  return "Moved to " + cardStatusWord(to);
+}
+/** The drawer's one row of buttons for the card's status. */
+function cardDrawerButtons(c) {
+  var st = c.status;
+  var session = c.sessionKey ? '<button type="button" class="btn ghost" data-card-session="1">Open run session</button>' : "";
+  if (st === "review") {
+    return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>') + session;
+  }
+  if (st === "blocked") return c.awaitingApproval ? session : cardRetryButton(c.id, false) + session;
+  if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st);
+  if (st === "done") return "";
+  return session;
+}
+/** The Send back form under a review card: what should change, then the send. */
+function cardReturnMarkup(c, name) {
+  var busy = state.returnBusy ? " disabled" : "";
+  return (
+    '<div class="creturn"><label class="lbl" for="creturn-note">What should ' + esc(name) + " change?</label>" +
+    '<textarea id="creturn-note" data-return-note="' + esc(c.id) + '" rows="3" maxlength="__TAB_REVIEW_NOTE_LIMIT__"' + busy + ">" + esc(state.returnNote || "") + "</textarea>" +
+    '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-return-send="' + esc(c.id) + '"' + busy + ">" + (state.returnBusy ? "Sending…" : "Send back") + "</button>" +
+    '<button type="button" class="btn ghost" data-return-cancel="1"' + busy + ">Cancel</button></div>" +
+    '<p class="dim">' + esc(name) + " gets your note on the card and starts it again.</p></div>"
+  );
+}
+/** Evidence textarea prefill for the Teach form: the card's notes, the newest event line (d.card.events is newest-first),
+ * and a usage line when the card detail carries one (guarded so it never renders "undefined"). */
+function teachEvidenceDraft(c) {
+  var parts = [];
+  if (c.notes) parts.push(c.notes);
+  if (c.events && c.events.length) {
+    var e = c.events[0];
+    parts.push((e.kind || "event") + (e.fromStatus || e.toStatus ? " " + (e.fromStatus || "?") + " -> " + (e.toStatus || "?") : "") + " · " + ago(e.at));
+  }
+  if (c.usage) parts.push("usage: " + JSON.stringify(c.usage));
+  return parts.join("\n\n");
+}
+/** The "Teach <assignee>" form: a skill picked from those Workshop generated (source "openclaw-workshop", the only kind it can edit), or "New skill…"
+ * opening name + description fields (toggled client-side by the [data-teach="skill"] change handler with no render(), so typing keeps focus).
+ * The pick and new-skill fields live in state.teach* because poll() rebuilds this <select> on every cycle and would drop a DOM-only choice.
+ * Goal/evidence are read from the DOM at submit, like renderWorkForm's task field. */
+function renderTeachForm(c) {
+  var resultHtml = state.teachResult ? '<p class="dim">' + esc(state.teachResult) + "</p>" : "";
+  var cancelBtn = '<button type="button" class="btn ghost" data-teach-cancel="1"' + (state.teachBusy ? " disabled" : "") + ">Cancel</button>";
+  if (state.teachResult) {
+    return resultHtml + '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap">' + cancelBtn + "</div>";
+  }
+  var skillsSource = state.catalog && state.catalog.skills;
+  var skillOptions = "";
+  if (skillsSource && skillsSource.ok) {
+    var list = skillsSource.data.list;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].source !== "openclaw-workshop") continue;
+      var skillSelected = state.teachSkill === list[i].name ? " selected" : "";
+      skillOptions += '<option value="' + esc(list[i].name) + '"' + skillSelected + ">" + esc(list[i].name) + "</option>";
+    }
+  }
+  skillOptions += '<option value="__new__"' + (state.teachSkill === "__new__" ? " selected" : "") + ">New skill…</option>";
+  var skillsLoading = !skillsSource || !skillsSource.ok ? '<p class="dim">' + esc(skillsSource ? skillsSource.reason : "loading the gateway's skills…") + "</p>" : "";
+  return (
+    '<div class="form">' +
+    '<div class="field"><span class="lbl">Skill</span><select data-teach="skill">' + skillOptions + "</select></div>" +
+    skillsLoading +
+    '<div class="field" data-teach-new' + (state.teachSkill === "__new__" ? "" : " hidden") + '>' +
+    '<span class="lbl">New skill name</span><input data-teach="newSkillName" value="' + esc(state.teachNewSkillName) + '">' +
+    '<span class="lbl">New skill description</span><input data-teach="newSkillDescription" value="' + esc(state.teachNewSkillDescription) + '">' +
+    "</div>" +
+    '<div class="field"><span class="lbl">Goal</span><input data-teach="goal" value="' + esc(c.title || c.id) + '"></div>' +
+    '<div class="field"><span class="lbl">Evidence</span><textarea data-teach="evidence">' + esc(teachEvidenceDraft(c)) + "</textarea></div>" +
+    "</div>" +
+    errorsMarkup("drawer") +
+    resultHtml +
+    '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
+    '<button type="button" class="btn" data-teach-submit="1"' + (state.teachBusy ? " disabled" : "") + ">" + (state.teachBusy ? "Teaching…" : "Teach") + "</button>" +
+    cancelBtn +
+    "</div>" + progressMarkup("teach", "Waiting for the skill change", state.teachBusy) +
+    (state.teachBusy && c.agentId ? sessionKeyLine(coordinatorSessionKey(c.agentId, "teach")) : "")
+  );
+}
+/** Opens the Teach form for a done card (card-scoped so a stale form never targets the wrong card); the catalog loads through
+ * render()→ensureCatalog() (needsCatalog() covers state.teachFor). Resets the pick to "New skill…", the one always-valid choice. */
+function beginTeach(cardId) {
+  state.teachFor = cardId;
+  state.teachResult = null;
+  state.teachSkill = "__new__";
+  state.teachNewSkillName = "";
+  state.teachNewSkillDescription = "";
+  clearErrors();
+  render();
+}
+function cancelTeach() {
+  state.teachFor = null;
+  state.teachResult = null;
+  render();
+}
+/** Posts workshop-teach and, on ok, shows the skill change in place of the form, then polls so the SKILL CHANGES strip picks up the new row.
+ * The skill pick and new-skill fields come from state.teach*, not the DOM, because a poll's render() rebuilds the <select>;
+ * goal/evidence are read from the DOM (giveWork()'s shape). */
+async function submitTeach() {
+  if (state.teachBusy) return;
+  var cardId = state.teachFor;
+  var d = state.cardDetail;
+  if (!cardId || !d || !d.card || d.card.id !== cardId) return;
+  var c = d.card;
+  var goalEl = document.querySelector('[data-teach="goal"]');
+  var evidenceEl = document.querySelector('[data-teach="evidence"]');
+  var skill = state.teachSkill;
+  var goal = goalEl ? goalEl.value.trim() : "";
+  var evidence = evidenceEl ? evidenceEl.value.trim() : "";
+  if (!goal || !evidence) {
+    setErrors(["Teach needs a goal and evidence"], "drawer");
+    render();
+    return;
+  }
+  var args = { cardId: cardId, member: c.agentId || "", goal: goal, evidence: evidence };
+  if (skill === "__new__") {
+    var newSkillName = (state.teachNewSkillName || "").trim();
+    var newSkillDescription = (state.teachNewSkillDescription || "").trim();
+    if (!newSkillName || !newSkillDescription) {
+      setErrors(["New skill needs a name and description"], "drawer");
+      render();
+      return;
+    }
+    args.newSkillName = newSkillName;
+    args.newSkillDescription = newSkillDescription;
+  } else {
+    args.skill = skill;
+  }
+  state.teachBusy = true;
+  clearErrors();
+  render();
+  var body = await postJob("workshop-teach", args, "teach", "drawer");
+  state.teachBusy = false;
+  if (!body || !body.ok) {
+    render();
+    return;
+  }
+  state.teachResult = body.projectSkill
+    ? "Project skill written to " + body.projectSkill.path + " (Workshop not used)"
+    : "Skill " + body.skill + " updated: " + ((body.changes && body.changes[0] && body.changes[0].summary) || "see Skill changes");
+  render();
+  poll();
+}
+
+/** One BOARD stat tile: a large number over its label. */
+function statTileMarkup(value, label) {
+  return '<div class="btile"><b>' + esc(value) + "</b><small>" + esc(label) + "</small></div>";
+}
+/** Counts the same cards as the kanban, including unassigned cards, and the actions in the queue. */
+function boardStats() {
+  var out = { done: 0, running: 0, todo: 0, needsYou: needsYouModel(state.live, {}).length, lastEventAt: 0 };
+  var list = state.live && state.live.cards && state.live.cards.ok ? state.live.cards.data.list || [] : [];
+  for (var i = 0; i < list.length; i++) {
+    var c = list[i];
+    if (c.updatedAt > out.lastEventAt) out.lastEventAt = c.updatedAt;
+    if (c.status === "done") out.done++;
+    else if (c.status === "running") out.running++;
+    else if (c.status === "todo" || c.status === "ready" || c.status === "backlog") out.todo++;
+  }
+  return out;
+}
+function renderCabinet() {
+  var st = boardStats();
+  var tiles =
+    statTileMarkup(st.done, "Done") + statTileMarkup(st.running, "Running") + statTileMarkup(st.needsYou, "Waiting on you") + statTileMarkup(st.todo, "To do") +
+    statTileMarkup(st.lastEventAt ? ageWords(st.lastEventAt, Date.now()) : "—", "Last activity");
+  return (
+    '<div class="cab"><section class="bstats" aria-label="Board numbers">' + tiles + "</section>" +
+    renderKanban() + renderDashboards(renderDashboardDesigner("board-dashboard-prompt")) + "</div>"
+  );
+}
+/** The WORKFLOWS view: the workflow picker, card and patterns, or the way to start the first one. */
+function renderWorkflowsView() {
+  var block = renderWorkflowsBlock();
+  if (block) return '<div class="wfv">' + block + "</div>";
+  return '<section class="panel wf-none"><p>No workflow yet. A workflow gives the squad its steps, its hand-offs and the points where you approve.</p><button type="button" class="btn" data-wf-new="1">New workflow</button></section>';
+}
+

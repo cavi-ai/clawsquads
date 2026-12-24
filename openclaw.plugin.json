@@ -1,0 +1,307 @@
+{
+  "id": "clawsquads",
+  "name": "ClawSquads",
+  "description": "Provision squads of agents with one shared workspace, private per-member workspaces, and scoped squad memory.",
+  "version": "1.0.0",
+  "uiCapabilities": ["page", "panel", "accessory", "widget"],
+  "controlUi": {
+    "entry": "dist/control-ui/index.js",
+    "styles": ["dist/control-ui/index.css"]
+  },
+  "categories": ["agent-orchestration"],
+  "catalog": {
+    "featured": true,
+    "sidebar": true
+  },
+  "cliCommands": [
+    {
+      "name": "clawsquads",
+      "description": "Create, inspect, and manage OpenClaw agent squads",
+      "hasSubcommands": true
+    }
+  ],
+  "recommendedPrompts": [
+    "Help me design and launch a ClawSquad for my project.",
+    "Inspect my squad's workflows and run the next ready pipeline.",
+    "Design a custom themed dashboard for my squad."
+  ],
+  "dashboard": {
+    "dataBindings": [
+      {
+        "id": "squad.status",
+        "method": "clawsquads.squad.status",
+        "description": "Read a squad's roster, theme tokens, sandbox mode, and live status."
+      },
+      {
+        "id": "squad.for-session",
+        "method": "clawsquads.squad.forSession",
+        "description": "Resolve the squad associated with the active session's agent."
+      },
+      {
+        "id": "workflows.list",
+        "method": "clawsquads.workflows.list",
+        "description": "List workflows, waves, steps, and approval gates for a squad."
+      },
+      {
+        "id": "usage.summary",
+        "method": "clawsquads.usage.summary",
+        "description": "Read recent ledger runs, tokens, and spend for a squad."
+      },
+      {
+        "id": "workflow.grades",
+        "method": "clawsquads.workflow.grades",
+        "description": "List impartial workflow grades, trends, and optional operator scores/comments."
+      }
+    ],
+    "actionVerbs": [
+      {
+        "id": "workflow.start",
+        "method": "clawsquads.workflow.start",
+        "description": "Start or advance a squad workflow.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "workflowId": { "type": "string", "minLength": 1 }
+          },
+          "required": ["squadId", "workflowId"]
+        }
+      },
+      {
+        "id": "workflow.approve",
+        "method": "clawsquads.workflow.approve",
+        "description": "Approve a gated workflow step and resume the workflow.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "workflowId": { "type": "string", "minLength": 1 },
+            "stepId": { "type": "string", "minLength": 1 },
+            "cardId": { "type": "string", "minLength": 1 },
+            "run": { "type": "integer", "minimum": 1 },
+            "revision": { "type": "string", "minLength": 1 },
+            "updatedAt": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["squadId", "workflowId", "stepId", "cardId", "run", "revision", "updatedAt"]
+        }
+      },
+      {
+        "id": "workflow.grade",
+        "method": "clawsquads.workflow.grade",
+        "description": "Grade a workflow run with an isolated elite-tier impartial auditor.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "workflowId": { "type": "string", "minLength": 1 },
+            "runNumber": { "type": "integer", "minimum": 1 },
+            "auditorModel": { "type": "string", "minLength": 1 }
+          },
+          "required": ["squadId", "workflowId"]
+        }
+      },
+      {
+        "id": "workflow.rate",
+        "method": "clawsquads.workflow.rate",
+        "description": "Save an optional operator score (0-100) and comment on a workflow grade.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "gradeId": { "type": "string", "minLength": 1 },
+            "score": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "comment": { "type": ["string", "null"] }
+          },
+          "required": ["squadId", "gradeId"]
+        }
+      },
+      {
+        "id": "workflow.grade-suggestion",
+        "method": "clawsquads.workflow.gradeSuggestion",
+        "description": "Apply or dismiss a workflow/skill improvement suggestion from an impartial audit.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "gradeId": { "type": "string", "minLength": 1 },
+            "suggestionId": { "type": "string", "minLength": 1 },
+            "decision": { "type": "string", "enum": ["apply", "dismiss"] }
+          },
+          "required": ["squadId", "gradeId", "suggestionId", "decision"]
+        }
+      },
+      {
+        "id": "card.assign",
+        "method": "clawsquads.card.assign",
+        "description": "Assign a task card to a squad member.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "member": { "type": "string", "minLength": 1 },
+            "task": { "type": "string", "minLength": 1 },
+            "notes": { "type": "string" }
+          },
+          "required": ["squadId", "member", "task"]
+        }
+      },
+      {
+        "id": "dashboard.design",
+        "method": "clawsquads.dashboard.design",
+        "description": "Ask the squad coordinator to design a custom themed session dashboard.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "prompt": { "type": "string", "minLength": 1 },
+            "sessionKey": { "type": "string" }
+          },
+          "required": ["squadId", "prompt"]
+        }
+      },
+      {
+        "id": "dashboard.seed",
+        "method": "clawsquads.dashboard.seed",
+        "description": "Idempotently create a squad's starter themed session dashboard tab and widgets.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "sessionKey": { "type": "string" },
+            "force": { "type": "boolean" }
+          },
+          "required": ["squadId"]
+        }
+      }
+    ]
+  },
+  "tools": [
+    "squad_roster",
+    "squad_ephemeral_profile",
+    "squad_profile_mcp",
+    "squad_memory_store",
+    "squad_memory_recall",
+    "squad_memory_forget",
+    "squad_assign",
+    "squad_card_status",
+    "squad_handoff",
+    "squad_board",
+    "squad_workflow_propose",
+    "squad_swarm_export",
+    "squad_swarm_sync",
+    "squad_plan_context",
+    "squad_propose",
+    "squad_apply"
+  ],
+  "contracts": {
+    "tools": [
+      "squad_roster",
+      "squad_ephemeral_profile",
+      "squad_profile_mcp",
+      "squad_memory_store",
+      "squad_memory_recall",
+      "squad_memory_forget",
+      "squad_assign",
+      "squad_card_status",
+      "squad_handoff",
+      "squad_board",
+      "squad_workflow_propose",
+      "squad_swarm_export",
+      "squad_swarm_sync",
+      "squad_plan_context",
+      "squad_propose",
+      "squad_apply"
+    ],
+    "conversationAccess": ["read"]
+  },
+  "activation": {
+    "onStartup": true,
+    "onCommands": ["clawsquads"]
+  },
+  "skills": ["skills"],
+  "commandAliases": [
+    {
+      "name": "clawsquads"
+    }
+  ],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "manifestPath": {
+        "type": "string",
+        "description": "A squad manifest outside the squads home that this install also serves. Squads under the home need no entry here."
+      },
+      "memoryDir": {
+        "type": "string",
+        "description": "Directory holding the squad's memory tree. Defaults to <privateRoot>/.memory."
+      },
+      "ledgerPath": {
+        "type": "string",
+        "description": "Path to the ledger's SQLite file. Defaults to <state dir>/clawsquads/ledger.sqlite."
+      },
+      "squadsDir": {
+        "type": "string",
+        "description": "The squads home: every <squadsDir>/<id>/squad.json is a squad this install serves. Defaults to <state dir>/squads."
+      },
+      "workshop": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["propose", "auto"],
+            "description": "In propose mode only coordinators save workflows directly. In auto mode all standing members can. Suggestions and approval removals require operator approval."
+          }
+        }
+      },
+      "attachedToolChanges": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "propertyNames": { "enum": ["agent", "sandbox"] },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["before", "after"],
+            "propertyNames": { "enum": ["before", "after"] },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": { "enum": ["allow", "alsoAllow", "deny"] },
+              "additionalProperties": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "uiHints": {
+    "manifestPath": {
+      "label": "Squad Manifest Path",
+      "help": "A squad manifest outside the squads home that this install also serves. Squads under the home need no entry here."
+    },
+    "memoryDir": {
+      "label": "Squad Memory Directory",
+      "help": "Where squad memory files live. Leave empty to use <privateRoot>/.memory, which sits on the host and inside no member's sandbox mount."
+    },
+    "ledgerPath": {
+      "label": "Ledger Path",
+      "help": "Where the squad ledger's SQLite file lives. Leave empty to use <state dir>/clawsquads/ledger.sqlite."
+    },
+    "squadsDir": {
+      "label": "Squads Home",
+      "help": "Directory holding one folder per squad (squad.json, shared/, private/). Leave empty to use <state dir>/squads."
+    },
+    "workshop": {
+      "label": "Workshop",
+      "help": "Propose mode lets coordinators save workflows directly. Auto mode lets all standing members save directly. Approval removals require the operator."
+    }
+  }
+}

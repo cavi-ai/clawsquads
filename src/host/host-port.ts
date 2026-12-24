@@ -1,0 +1,318 @@
+// Workboard uses the gateway SDK when registered, and the CLI for command-line callers.
+import { isDeepStrictEqual } from "node:util";
+import { isGatewayClientRequestError } from "openclaw/plugin-sdk/gateway-runtime";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+
+import { parseJsonArrayOutput, parseJsonOutput } from "../cli/cli-output.js";
+import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } from "../runners/claws-add-runner.js";
+import type { GatewayRpcCaller, GatewayRpcScopes } from "../runners/gateway-rpc.js";
+import type { BoardUpsertSpec } from "../workboard/board-spec.js";
+import type { SquadCardSpec } from "../workboard/card-spec.js";
+import { fail, type Failure } from "../values.js";
+
+/** `refused`: the host turned the call down. `unreadable`: it answered with nothing this port can read. */
+export type HostReply<T> = { ok: true; value: T } | (Failure & { kind: "refused" | "unreadable" });
+
+export type WorkboardCardRecord = Record<string, unknown>;
+/** Workboard's cardSessionKey and cardRunId prefer the card's own association over its execution. */
+export function workboardExecution(card: WorkboardCardRecord) {
+  const execution = card.execution as { sessionKey?: unknown; runId?: unknown } | undefined;
+  return { sessionKey: card.sessionKey ?? execution?.sessionKey, runId: card.runId ?? execution?.runId };
+}
+
+export type WorkboardBoardRecord = Record<string, unknown>;
+export type WorkboardDispatchReply = { started?: unknown[]; startFailures?: unknown[] };
+/** With `expectedUpdatedAt` the host refuses the change when the card has moved on since that revision. */
+export type WorkboardCardMove = { id: string; status: string; expectedUpdatedAt?: number };
+export type WorkboardCardUpdate = { id: string; patch: Record<string, unknown>; expectedUpdatedAt?: number };
+
+export type WorkboardPort = {
+  /** One board's cards. The gateway list always carries archived cards; the CLI is asked for them by name. */
+  listCards(boardId: string, options?: { includeArchived?: boolean; share?: boolean }): Promise<HostReply<WorkboardCardRecord[]>>;
+  showCard(cardId: string): Promise<HostReply<WorkboardCardRecord>>;
+  /** One pass over ready cards under the gateway's restricted workspace authority. */
+  dispatch(boardId: string): Promise<HostReply<WorkboardDispatchReply>>;
+  moveCard(move: WorkboardCardMove): Promise<HostReply<void>>;
+  updateCard(update: WorkboardCardUpdate): Promise<HostReply<void>>;
+  /** Takes a card off the live board; the host keeps it among its archived cards. */
+  archiveCard(card: { id: string; expectedUpdatedAt?: number }): Promise<HostReply<void>>;
+  /** Creates one card. The spec travels as one JSON value, so a title that starts with a dash stays a title. */
+  createCard(spec: SquadCardSpec): Promise<HostReply<{ cardId: string }>>;
+  /** Starts one exact card (todo, backlog or ready). */
+  startCard(cardId: string): Promise<HostReply<void>>;
+  /** Names a board. A board exists from the moment a card names it, so this only sets how it is shown. */
+  upsertBoard(spec: BoardUpsertSpec): Promise<HostReply<Record<string, unknown>>>;
+  /** Every board the host knows. A board with a card and no name is listed without one. */
+  listBoards(): Promise<HostReply<WorkboardBoardRecord[]>>;
+};
+
+const DISPATCH_SCOPES: GatewayRpcScopes = ["operator.write", "operator.read"];
+
+const unreadable = (error: string) => ({ ...fail(error), kind: "unreadable" as const });
+
+// The plugin logger writes to stderr and the CLI to stdout, so an answer can be on either stream.
+function cardsOf(stream: string): WorkboardCardRecord[] | undefined {
+  const reply = parseJsonOutput<{ cards?: unknown }>(stream);
+  if (reply && Array.isArray(reply.cards)) return reply.cards as WorkboardCardRecord[];
+  return parseJsonArrayOutput<WorkboardCardRecord>(stream) ?? (reply ? [] : undefined);
+}
+
+function cardOf(stream: string): WorkboardCardRecord | undefined {
+  const card = parseJsonOutput<{ card?: unknown }>(stream)?.card;
+  return card && typeof card === "object" ? (card as WorkboardCardRecord) : undefined;
+}
+
+const gatewayCallArgv = (method: string, params: unknown): string[] => ["gateway", "call", method, "--params", JSON.stringify(params), "--json"];
+
+/** The create call: the only route that takes `parents`, `idempotencyKey`, `workspace` and `status`. */
+function createCardParams(spec: SquadCardSpec) {
+  return {
+    title: spec.title,
+    agentId: spec.agentId,
+    boardId: spec.boardId,
+    priority: spec.priority,
+    ...(spec.notes ? { notes: spec.notes } : {}),
+    ...(spec.labels?.length ? { labels: spec.labels } : {}),
+    ...(spec.parents?.length ? { parents: spec.parents } : {}),
+    ...(spec.idempotencyKey ? { idempotencyKey: spec.idempotencyKey } : {}),
+    ...(spec.workspace ? { workspace: spec.workspace } : {}),
+    ...(spec.status ? { status: spec.status } : {}),
+  };
+}
+
+export function workboardCreateCardCallArgs(spec: SquadCardSpec): string[] {
+  return gatewayCallArgv("workboard.cards.create", createCardParams(spec));
+}
+
+export function workboardStartCardCallArgs(cardId: string): string[] {
+  return gatewayCallArgv("workboard.cards.start", { id: cardId });
+}
+
+export function workboardUpsertBoardArgs(spec: BoardUpsertSpec): string[] {
+  return gatewayCallArgv("workboard.boards.upsert", spec);
+}
+
+/** The new card's id from the create answer: a top-level id, cardId, or nested card.id. */
+export function parseCardId(output: string): string | undefined {
+  const parsed = parseJsonOutput<{ id?: unknown; cardId?: unknown; card?: { id?: unknown } }>(output);
+  if (!parsed) {
+    return undefined;
+  }
+  for (const candidate of [parsed.id, parsed.cardId, parsed.card?.id]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return undefined;
+}
+
+export function cliWorkboardPort(run: ClawCommandRunner): WorkboardPort {
+  const refused = (result: ClawCommandResult) => ({ ...fail(commandErrorMessage(result)), kind: "refused" as const });
+  const done = async (argv: string[]): Promise<HostReply<void>> => {
+    const result = await run(argv);
+    return result.code === 0 ? { ok: true, value: undefined } : refused(result);
+  };
+  const gatewayCall = (method: string, params: unknown) => done(gatewayCallArgv(method, params));
+  return {
+    async listCards(boardId, options) {
+      const result = await run(["workboard", "list", "--board", boardId, ...(options?.includeArchived ? ["--include-archived"] : []), "--json"]);
+      if (result.code !== 0) return refused(result);
+      const cards = cardsOf(result.stdout) ?? cardsOf(result.stderr);
+      return cards ? { ok: true, value: cards } : unreadable("workboard list returned no JSON");
+    },
+    async showCard(cardId) {
+      const result = await run(["workboard", "show", cardId, "--json"]);
+      if (result.code !== 0) return refused(result);
+      const card = cardOf(result.stdout) ?? cardOf(result.stderr);
+      return card ? { ok: true, value: card } : unreadable("workboard show returned no card");
+    },
+    async dispatch(boardId) {
+      const result = await run(["workboard", "dispatch", "--board", boardId, "--json"]);
+      if (result.code !== 0) return refused(result);
+      return { ok: true, value: parseJsonOutput<WorkboardDispatchReply>(result.stdout) ?? parseJsonOutput<WorkboardDispatchReply>(result.stderr) ?? {} };
+    },
+    moveCard: ({ id, status, expectedUpdatedAt }) =>
+      expectedUpdatedAt === undefined
+        ? done(["workboard", "move", id, "--status", status, "--json"])
+        : gatewayCall("workboard.cards.move", { id, status, expectedUpdatedAt }),
+    updateCard: ({ id, patch, expectedUpdatedAt }) =>
+      gatewayCall("workboard.cards.update", { id, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}), patch }),
+    archiveCard: ({ id, expectedUpdatedAt }) =>
+      gatewayCall("workboard.cards.archive", { id, archived: true, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}) }),
+    async createCard(spec) {
+      const result = await run(workboardCreateCardCallArgs(spec));
+      if (result.code === 124) return unreadable(commandErrorMessage(result));
+      if (result.code !== 0) return refused(result);
+      const cardId = parseCardId(result.stdout) ?? parseCardId(result.stderr);
+      return cardId ? { ok: true, value: { cardId } } : unreadable("workboard.cards.create succeeded but reported no card id");
+    },
+    startCard: (cardId) => done(workboardStartCardCallArgs(cardId)),
+    async upsertBoard(spec) {
+      const result = await run(workboardUpsertBoardArgs(spec));
+      if (result.code !== 0) return refused(result);
+      const board = (parseJsonOutput<{ board?: unknown }>(result.stdout) ?? parseJsonOutput<{ board?: unknown }>(result.stderr))?.board;
+      if (!board || typeof board !== "object" || Array.isArray(board)) return unreadable("workboard.boards.upsert succeeded but reported no board");
+      return { ok: true, value: board as Record<string, unknown> };
+    },
+    async listBoards() {
+      const result = await run(["gateway", "call", "workboard.boards.list", "--json"]);
+      if (result.code !== 0) return refused(result);
+      const reply = parseJsonOutput<{ boards?: WorkboardBoardRecord[] }>(result.stdout) ?? parseJsonOutput<{ boards?: WorkboardBoardRecord[] }>(result.stderr);
+      return reply ? { ok: true, value: reply.boards ?? [] } : unreadable("workboard.boards.list returned no JSON");
+    },
+  };
+}
+
+type BoardRevision = { epoch: string; revision: number; boardId?: string; references?: string };
+type Page = {
+  cards?: WorkboardCardRecord[];
+  nextCursor?: { position: number; createdAt: number; id: string };
+  revision?: BoardRevision;
+  unchanged?: boolean;
+};
+type BoardSnapshot = { revision: BoardRevision; cards: WorkboardCardRecord[] };
+const boardsByGateway = new WeakMap<GatewayRpcCaller, Map<string, BoardSnapshot>>();
+const readsByGateway = new WeakMap<GatewayRpcCaller, Map<string, Promise<WorkboardCardRecord[]>>>();
+
+/** Join simultaneous projections only. A write or an external change separates readers across the change. */
+export function invalidateBoardRead(call: GatewayRpcCaller, boardId?: string): void {
+  const reads = readsByGateway.get(call);
+  if (boardId === undefined) reads?.clear();
+  else reads?.delete(boardId);
+}
+
+function sharedBoardRead(call: GatewayRpcCaller, boardId: string) {
+  let reads = readsByGateway.get(call);
+  if (!reads) readsByGateway.set(call, reads = new Map());
+  const pending = reads.get(boardId);
+  if (pending) return pending;
+  const next = listBoardCards(call, boardId).finally(() => {
+    if (reads.get(boardId) === next) reads.delete(boardId);
+  });
+  reads.set(boardId, next);
+  return next;
+}
+
+/** Only reuse an assembled list after the gateway confirms its entire revision token. */
+export async function listBoardCards(call: GatewayRpcCaller, boardId: string): Promise<WorkboardCardRecord[]> {
+  let boards = boardsByGateway.get(call);
+  if (!boards) boardsByGateway.set(call, boards = new Map());
+  const previous = boards.get(boardId);
+  let revision: BoardRevision | undefined;
+  const cards = new Map<string, WorkboardCardRecord>();
+  const cursors = new Set<string>();
+  let after: Page["nextCursor"];
+  do {
+    const page: Page = await call<Page>("workboard.cards.list", {
+      boardId, ...(after ? { after } : previous ? { sinceRevision: previous.revision } : {}),
+    });
+    if (page.unchanged) {
+      if (after || !previous || !isDeepStrictEqual(previous.revision, page.revision)) throw new Error("Invalid Workboard revision.");
+      return previous.cards;
+    }
+    if (!after) revision = page.revision;
+    else if (!isDeepStrictEqual(revision, page.revision)) throw new Error("Workboard changed while listing cards. Refresh the board.");
+    if (!Array.isArray(page.cards)) throw new Error("Workboard returned no card list.");
+    for (const card of page.cards) if (typeof card.id === "string") cards.set(card.id, card);
+    after = page.nextCursor;
+    if (after && (!after.id || !Number.isFinite(after.position) || !Number.isFinite(after.createdAt) || cursors.has(after.id))) {
+      throw new Error("Invalid Workboard page cursor.");
+    }
+    if (after) cursors.add(after.id);
+  } while (after);
+  const result = [...cards.values()];
+  if (revision && typeof revision.epoch === "string" && Number.isSafeInteger(revision.revision) &&
+      revision.boardId === boardId && boards.get(boardId) === previous) {
+    boards.delete(boardId);
+    boards.set(boardId, { revision, cards: result });
+    if (boards.size > 32) boards.delete(boards.keys().next().value!);
+  }
+  return result;
+}
+
+function boardMatches(board: WorkboardBoardRecord, spec: BoardUpsertSpec): boolean {
+  return Object.entries(spec).every(([key, value]) => key === "orchestration"
+    ? (board.orchestration as BoardUpsertSpec["orchestration"])?.defaultAssignee === spec.orchestration?.defaultAssignee
+    : isDeepStrictEqual(board[key], value));
+}
+
+export function gatewayWorkboardPort(callGateway: GatewayRpcCaller, rest: WorkboardPort): WorkboardPort {
+  const refused = (error: unknown) => ({ ...fail(formatErrorMessage(error)), kind: "refused" as const });
+  const change = async (method: string, params: Record<string, unknown>): Promise<HostReply<void>> => {
+    try {
+      await callGateway(method, params);
+      return { ok: true, value: undefined };
+    } catch (error) {
+      return refused(error);
+    } finally {
+      // Move, archive, update and start take a card id only. References can span boards.
+      invalidateBoardRead(callGateway);
+    }
+  };
+  const listBoards = async (): Promise<HostReply<WorkboardBoardRecord[]>> => {
+    try {
+      const { boards } = await callGateway<{ boards: WorkboardBoardRecord[] }>("workboard.boards.list");
+      return Array.isArray(boards) ? { ok: true, value: boards } : unreadable("Workboard returned no boards.");
+    } catch (error) {
+      return refused(error);
+    }
+  };
+  return {
+    showCard: rest.showCard,
+    listBoards,
+    moveCard: (move) => change("workboard.cards.move", move),
+    updateCard: (update) => change("workboard.cards.update", update),
+    archiveCard: ({ id, expectedUpdatedAt }) => change("workboard.cards.archive", { id, archived: true, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}) }),
+    startCard: (id) => change("workboard.cards.start", { id }),
+    async createCard(spec) {
+      try {
+        const { card } = await callGateway<{ card: { id: string } }>("workboard.cards.create", createCardParams(spec));
+        return typeof card?.id === "string" && card.id.trim()
+          ? { ok: true, value: { cardId: card.id } }
+          : unreadable("workboard.cards.create succeeded but reported no card id");
+      } catch (error) {
+        // A lost connection can hide a successful creation. Only a server rejection is definitive.
+        return isGatewayClientRequestError(error) ? refused(error) : unreadable(formatErrorMessage(error));
+      } finally {
+        invalidateBoardRead(callGateway, spec.boardId);
+      }
+    },
+    async upsertBoard(spec) {
+      try {
+        // Re-registering unchanged metadata invalidates all Workboard page caches.
+        const current = await listBoards();
+        if (!current.ok) return current;
+        const existing = current.value.find((board) => board.id === spec.id);
+        if (existing && boardMatches(existing, spec)) return { ok: true, value: existing };
+        const { board } = await callGateway<{ board: WorkboardBoardRecord }>("workboard.boards.upsert", spec)
+          .finally(() => invalidateBoardRead(callGateway));
+        return board?.id === spec.id ? { ok: true, value: board } : unreadable("workboard.boards.upsert succeeded but reported no board");
+      } catch (error) {
+        return refused(error);
+      }
+    },
+    async listCards(boardId, options) {
+      try {
+        const read = options?.share ? sharedBoardRead : listBoardCards;
+        return { ok: true, value: await read(callGateway, boardId) };
+      } catch (error) {
+        return refused(error);
+      }
+    },
+    async dispatch(boardId) {
+      try {
+        return { ok: true, value: (await callGateway<WorkboardDispatchReply | undefined>("workboard.cards.dispatch", { boardId }, { scopes: [...DISPATCH_SCOPES] })) ?? {} };
+      } catch (error) {
+        return refused(error);
+      } finally {
+        invalidateBoardRead(callGateway, boardId);
+      }
+    },
+  };
+}
+
+/** The port for a caller: in-process where a gateway call is given, else a CLI process per call. */
+export function workboardPort(run: ClawCommandRunner, callGateway?: GatewayRpcCaller): WorkboardPort {
+  const cli = cliWorkboardPort(run);
+  return callGateway ? gatewayWorkboardPort(callGateway, cli) : cli;
+}

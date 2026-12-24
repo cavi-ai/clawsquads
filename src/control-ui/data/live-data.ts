@@ -1,0 +1,474 @@
+// Live data behind the panel: what the gateway knows, what Workboard holds, what the members burned.
+// A plugin cannot call another plugin's gateway methods, so each source is one CLI call through the
+// injected runner, exactly like `assign` does. Sources run in parallel, each with its own timeout,
+// and each degrades on its own: a disabled Workboard must not hide the roster.
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { cliWorkboardPort, workboardExecution, type WorkboardPort } from "../../host/host-port.js";
+import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
+import { byStamp, summarize, type ModelLocality, type StampSummary, type SummarizeResult } from "../../ledger/report.js";
+import type { RunActivity } from "../../ledger/hooks.js";
+import { readBudgetUsage, type MemberBudgetState, type SquadBudgetState } from "../../ledger/member-budget.js";
+import type { FinishedCard, LedgerSampler, SampleCardsResult } from "../../ledger/sampler.js";
+import type { Ledger, LedgerWorkflowApproval } from "../../ledger/store.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/ephemeral/ephemeral-promotions.js";
+import { nativeAgentClaims } from "../../squad/squad-registry.js";
+import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
+import { readHostLibraryConfig } from "../../library/library-run.js";
+import { errorSummary, type SummarySubject } from "./error-summary.js";
+import { createSwrCache } from "./stores/swr-cache.js";
+import { memberMatrix } from "./views/member-matrix.js";
+import { approvalKey, isWorkflowApprovalHeld, latestWorkflowCards, parseWorkflowCardKey, pendingWorkflowApprovals, workflowRevision, workflowStepKey, type PendingWorkflowApproval } from "../../workflow/workflow-run.js";
+import type { GuardData } from "../../host/openshell/openshell-guard.js";
+import { parentIds, stringList } from "../../workboard/card-links.js";
+import type { PanelReviewItem } from "../../workboard/review-queue.js";
+import { readRunReadiness, type ImageProbe, type OpenShellProbe, type RunReadiness } from "../../host/run-readiness.js";
+import { failureText } from "../../values.js";
+
+/** A failed source keeps the raw host message in `reason` and adds `errorSummary`, the plain sentence the tab shows. */
+export type LiveSource<T> = { ok: true; data: T; ms: number } | { ok: false; reason: string; errorSummary: string; ms: number };
+/** What the library setup status reports for the live read; `error` + `errorSummary` when the host config cannot be read. */
+export type KnowledgeLive =
+  | { enabled: boolean; memorySlot: string | null; store: { key: string; label: string; members: string[] } | null; missing: string[] }
+  | { error: string; errorSummary: string };
+export type GatewayMemberIdentity = { name?: string; emoji?: string; avatarUrl?: string };
+export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: boolean; model?: string; workspace?: string; identity?: GatewayMemberIdentity }>;
+export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
+/** One live (not archived) card on the squad's board, for the BOARD kanban. */
+export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
+export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Statuses of each workflow's newest run, keyed by workflow step key, including archived cards. */ workflowStatuses?: Record<string, string>; /** The newest run on the board, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
+export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member"> }>;
+/** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
+ * history — both computed on the server from the same pure functions `clawsquads ledger
+ * report`/`compare` use, so the panel's RESULTS view and the CLI never disagree. */
+export type LedgerLiveData = SampleCardsResult & {
+  summary: SummarizeResult;
+  stamps: Record<string, StampSummary[]>;
+  /** Present on the first poll of a gateway process only: what the once-per-start stamp did. */
+  autoStamp?: string;
+};
+/** What a running card's member has done so far in this run. */
+export type CardActivity = { calls: number; tokens: number; tools: number; lastAt: number; tool?: string; toolAt?: number; thinkingSince?: number };
+export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
+export type LiveDataDeps = {
+  modelLocality?: ModelLocality;
+  run: ClawCommandRunner;
+  /** Where the card list is read; defaults to one `workboard list` process per read through `run`. */
+  workboard?: WorkboardPort;
+  onBoardRead?: (manifest: SquadManifest, cards: Record<string, unknown>[], pending: PendingWorkflowApproval[]) => void;
+  now?: () => number;
+  timeoutMs?: number;
+  /** Enables the ledger source: `sampler` (one per process, so its backoff and once-per-start stamp
+   * hold across polls) samples `cards.finished` into `store` once `cards` resolves. Omitted skips it entirely. */
+  ledger?: { store: Ledger; sampler: LedgerSampler };
+  /** The manifest's file, so ledger stamps record the squad's version and manifest revision. */
+  manifestPath?: string;
+  /** Reads the host agent roster without spawning `agents list`; falls back to CLI when omitted. */
+  readHostAgents?: () => Promise<HostAgent[]> | HostAgent[];
+  /** When false, stamp and sample in the background while serving the current ledger. */
+  autoStamp?: boolean;
+  /** Reads the host's Knowledge config for `knowledge`; defaults to `config get` through `run`. */
+  readLibraryConfig?: () => Promise<HostLibraryConfig>;
+  /** Enable the `runs` source (whether each member's sandbox image exists) when both are given. */
+  hostConfig?: () => unknown;
+  probeImage?: ImageProbe;
+  /** Asks whether the OpenShell gateway answers; read only for members whose sandbox backend is openshell. */
+  probeOpenShell?: OpenShellProbe;
+  /** Reads the actions OpenShell blocked for these members; used only when a member's sandbox backend is openshell. */
+  readGuard?: (memberIds: string[]) => Promise<GuardData>;
+  /** The squad's recorded workflow approvals, oldest first. */
+  readWorkflowApprovals?: (squadId: string) => LedgerWorkflowApproval[];
+  /** The squad's card branches that are not merged yet, ranked for the review queue. */
+  readReviews?: (squadId: string) => PanelReviewItem[];
+};
+
+const GUARD_TTL_MS = 60_000;
+/** Guard reads per reader and squad, so a 30-second poll does not spawn the CLI each time. */
+const guardCache = new WeakMap<object, Map<string, { at: number; roster: string; data: GuardData }>>();
+
+/** Drops a squad's cached guard read, so the next live build reads again. */
+export function expireGuard(readGuard: object, squadId: string): void {
+  guardCache.get(readGuard)?.delete(squadId);
+}
+
+/** Statuses a card is "finished" at — the ones the ledger sampler ever turns into a run row. */
+const FINISHED_CARD_STATUSES = new Set(["done", "review", "blocked"]);
+/** How many of the board's live cards the BOARD kanban receives per poll, newest first. */
+const MAX_BOARD_CARDS = 200;
+/** How many of the most recently updated finished cards the sampler sees per poll. */
+const MAX_FINISHED_CARDS = 200;
+/** The `summary` block's window: last 30 days by completion time. */
+const SUMMARY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+/** How many of a member's most recent stamps `stamps` carries — enough for a timeline, not the
+ * whole history. */
+const MAX_STAMPS_PER_MEMBER = 8;
+
+export const WORKBOARD_DONE_STATUSES = ["done"] as const;
+const DEFAULT_TIMEOUT_MS = 25_000;
+
+async function source<T>(subject: SummarySubject, deps: LiveDataDeps, work: () => Promise<T>): Promise<LiveSource<T>> {
+  const now = deps.now ?? Date.now;
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const started = now();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const data = await Promise.race([
+      work(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs); }),
+    ]);
+    return { ok: true, data, ms: now() - started };
+  } catch (error) {
+    const reason = formatErrorMessage(error);
+    return { ok: false, reason, errorSummary: errorSummary(subject, reason), ms: now() - started };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** The same facts `clawsquads library status` reports, for the tab's library step. */
+async function readKnowledge(manifest: SquadManifest, deps: LiveDataDeps): Promise<KnowledgeLive> {
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const host = await Promise.race([
+      (deps.readLibraryConfig ?? (() => readHostLibraryConfig(deps.run)))(),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs); }),
+    ]);
+    const status = libraryStatus(manifest, host);
+    const key = libraryStoreKey(manifest.id);
+    const store = status.storePresent ? { key, label: host.plugins?.entries?.knowledge?.config?.stores?.[key]?.label ?? key, members: status.storeMembers } : null;
+    return { enabled: status.knowledgeEnabled, memorySlot: status.memorySlot ?? null, store, missing: status.missingMembers };
+  } catch (error) {
+    const message = formatErrorMessage(error);
+    return { error: message, errorSummary: errorSummary("library", message) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function buildLiveData(manifest: SquadManifest, workspaces: Record<string, string>, deps: LiveDataDeps): Promise<LiveData> {
+  const members = listFirstClassMembers(manifest).map((m) => m.id);
+  // OpenShell sees the native execution identity. Guard actions address the manifest role.
+  const roles = new Map(nativeAgentClaims(manifest).map(({ agentId, member }) => [agentId, member.id]));
+  const agents = [...roles.keys()];
+
+  const gateway = source("roster", deps, async () => {
+    const list = await (deps.readHostAgents ? deps.readHostAgents() : listHostAgents(deps.run));
+    const roster: GatewayRoster = {};
+    for (const id of members) {
+      const hit = list.find((a) => a.id === id);
+      if (!hit) {
+        roster[id] = { known: false, workspaceMatches: false };
+        continue;
+      }
+      const identity: GatewayMemberIdentity = {
+        ...(typeof hit.identityName === "string" ? { name: hit.identityName } : {}),
+        ...(typeof hit.identityEmoji === "string" ? { emoji: hit.identityEmoji } : {}),
+        ...(typeof hit.identityAvatarUrl === "string" ? { avatarUrl: hit.identityAvatarUrl } : {}),
+      };
+      roster[id] = {
+        known: true,
+        workspaceMatches: typeof hit.workspace === "string" && hit.workspace === workspaces[id],
+        ...(typeof hit.model === "string" ? { model: hit.model } : {}),
+        ...(typeof hit.workspace === "string" ? { workspace: hit.workspace } : {}),
+        ...(Object.keys(identity).length ? { identity } : {}),
+      };
+    }
+    return roster;
+  });
+
+  const records = new Map<string, Record<string, unknown>>();
+  const cards = source("workboard", deps, async () => {
+    type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
+    const listed = await (deps.workboard ?? cliWorkboardPort(deps.run)).listCards(manifest.id, { share: true });
+    if (!listed.ok) throw new Error(failureText(listed));
+    const parsed = { cards: listed.value as Card[] };
+    const byMember: CardsByMember["byMember"] = {};
+    for (const id of members) byMember[id] = { counts: {}, stranded: 0 };
+    const finishedCandidates: Array<{ updatedAt: number; card: FinishedCard }> = [];
+    const list: BoardCard[] = [];
+    const workflowRunOf = (c: Card): { run?: string; runName?: string } => {
+      const key = c.metadata?.automation?.idempotencyKey;
+      const parsed = typeof key === "string" ? parseWorkflowCardKey(key) : undefined;
+      if (!parsed || parsed.squadId !== manifest.id) return {};
+      const name = manifest.workflows?.find((w) => w.id === parsed.workflowId)?.name ?? parsed.workflowId;
+      return { run: `${parsed.workflowId}:r${parsed.run}`, runName: parsed.run > 1 ? `${name}, run ${parsed.run}` : name };
+    };
+    for (const c of parsed.cards ?? []) {
+      const { sessionKey, runId } = workboardExecution(c);
+      // `workboard list --json` also returns archived cards; the kanban shows the live board only.
+      if (typeof c.id === "string" && typeof c.status === "string" && c.metadata?.archivedAt === undefined) {
+        records.set(c.id, c as Record<string, unknown>);
+        list.push({
+          id: c.id,
+          title: typeof c.title === "string" ? c.title : "",
+          status: c.status,
+          priority: typeof c.priority === "string" ? c.priority : "normal",
+          ...(typeof c.agentId === "string" ? { agentId: c.agentId } : {}),
+          updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : 0,
+          ...(typeof c.createdAt === "number" ? { createdAt: c.createdAt } : {}),
+          ...(runStartedAt(c) !== undefined ? { startedAt: runStartedAt(c) } : {}),
+          ...(typeof c.completedAt === "number" ? { completedAt: c.completedAt } : {}),
+          ...(stringList(c.labels) ? { labels: stringList(c.labels) } : {}),
+          ...(isWorkflowApprovalHeld(c) ? { awaitingApproval: true } : {}),
+          ...workflowRunOf(c),
+          ...(parentIds(c) ? { parents: parentIds(c) } : {}),
+          ...(typeof sessionKey === "string" ? { sessionKey } : {}),
+          stranded: (c.metadata?.diagnostics ?? []).some((d) => d.kind === "stranded_ready"),
+          ...(c.metadata?.automation?.workspace?.kind === "dir" && typeof c.metadata.automation.workspace.path === "string"
+            ? { workspacePath: c.metadata.automation.workspace.path }
+            : {}),
+        });
+      }
+      if (typeof c.id === "string" && typeof c.agentId === "string" && typeof c.status === "string" && FINISHED_CARD_STATUSES.has(c.status) && typeof sessionKey === "string") {
+        finishedCandidates.push({
+          updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : 0,
+          card: {
+            id: c.id,
+            agentId: c.agentId,
+            status: c.status,
+            sessionKey,
+            ...(typeof runId === "string" ? { runId } : {}),
+            ...(typeof c.startedAt === "number" ? { startedAt: c.startedAt } : {}),
+            ...(typeof c.completedAt === "number" ? { completedAt: c.completedAt } : {}),
+            ...(typeof c.execution?.model === "string" ? { model: c.execution.model } : {}),
+          },
+        });
+      }
+      if (typeof c.agentId !== "string" || !byMember[c.agentId] || typeof c.id !== "string" || typeof c.status !== "string") continue;
+      const entry = byMember[c.agentId]!;
+      entry.counts[c.status] = (entry.counts[c.status] ?? 0) + 1;
+      const stranded = (c.metadata?.diagnostics ?? []).some((d) => d.kind === "stranded_ready");
+      if (stranded) entry.stranded += 1;
+      const updatedAt = typeof c.updatedAt === "number" ? c.updatedAt : 0;
+      const lastEvent = Math.max(updatedAt, ...(c.events ?? []).map((e) => (typeof e.at === "number" ? e.at : 0)));
+      if (lastEvent && (!entry.lastEventAt || lastEvent > entry.lastEventAt)) entry.lastEventAt = lastEvent;
+      if (!(WORKBOARD_DONE_STATUSES as readonly string[]).includes(c.status) && (!entry.current || updatedAt > entry.current.updatedAt)) {
+        entry.current = { id: c.id, title: typeof c.title === "string" ? c.title : "", status: c.status, priority: typeof c.priority === "string" ? c.priority : "normal", updatedAt, stranded };
+      }
+    }
+    const finished = finishedCandidates
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_FINISHED_CARDS)
+      .map((f) => f.card);
+    list.sort((a, b) => b.updatedAt - a.updatedAt);
+    const workflowStatuses: Record<string, string> = {};
+    const workflowCardIds: Record<string, string> = {};
+    const workflowRuns: Record<string, number> = {};
+    const latestWorkflows = latestWorkflowCards(manifest.id, parsed.cards ?? []);
+    for (const [workflowId, latest] of latestWorkflows) {
+      workflowRuns[workflowId] = latest.run;
+      for (const [stepId, card] of latest.cards) {
+        const stepKey = workflowStepKey(manifest.id, workflowId, stepId);
+        // A card held for its approval reads as waiting for it, not as a failed (blocked) run.
+        if (typeof card.status === "string") workflowStatuses[stepKey] = card.awaitingApproval ? "awaiting-approval" : card.status;
+        workflowCardIds[stepKey] = card.id;
+      }
+    }
+    const workflowApprovals: NonNullable<CardsByMember["workflowApprovals"]> = {};
+    const pendingApprovals = pendingWorkflowApprovals(manifest, latestWorkflows);
+    deps.onBoardRead?.(manifest, listed.value, pendingApprovals);
+    const pendingKeys = new Map(pendingApprovals.map((target) => [target.cardId, approvalKey(target)]));
+    const revisions = new Map<string, string>();
+    for (const row of deps.readWorkflowApprovals?.(manifest.id) ?? []) {
+      if (row.run !== workflowRuns[row.workflow]) continue;
+      const card = latestWorkflows.get(row.workflow)?.cards.get(row.step);
+      if (card?.awaitingApproval && row.binding !== pendingKeys.get(card.id)) continue;
+      if (!card) {
+        if (!revisions.has(row.workflow)) {
+          const flow = listWorkflows(manifest).find((entry) => entry.id === row.workflow);
+          if (!flow) continue;
+          revisions.set(row.workflow, workflowRevision(flow));
+        }
+        if (row.binding !== approvalKey({ run: row.run, revision: revisions.get(row.workflow)!, cardId: null })) continue;
+      }
+      workflowApprovals[workflowStepKey(manifest.id, row.workflow, row.step)] = {
+        decision: row.decision,
+        via: row.via,
+        ...(row.requested_by ? { requestedBy: row.requested_by } : {}),
+        at: row.at,
+      };
+    }
+    return { boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), workflowStatuses, workflowCardIds, workflowRuns, workflowApprovals, pendingApprovals };
+  });
+
+  // Token usage comes straight from the ledger's `agent_runs` (recorded by the host's
+  // `llm_output`/`agent_end` hooks), not from a `sessions.usage` CLI spawn per member — that spawn
+  // is gone from the live path entirely. Cost is a separate fact the ledger does not have until an
+  // operator runs `clawsquads ledger backfill`, so it always reads null here.
+  let squadBudget: SquadBudgetState | undefined;
+  const usage = source("usage", deps, async () => {
+    if (!deps.ledger) {
+      throw new Error("ledger unavailable");
+    }
+    const now = (deps.now ?? Date.now)();
+    const { usage: byMember, members: states, squad } = readBudgetUsage(manifest, deps.ledger.store, now, { live: true });
+    squadBudget = squad;
+    const budgets = new Map(states.map(({ member, ...budget }) => [member, budget]));
+    const result: UsageByMember = {};
+    for (const id of members) {
+      const entry = byMember[id];
+      const budget = budgets.get(id);
+      result[id] = {
+        tokens30d: entry?.tokens ?? 0,
+        cost30d: null,
+        missingCostEntries: entry?.runs ?? 0,
+        ...(entry?.lastActivityAt !== undefined ? { lastActivityAt: entry.lastActivityAt } : {}),
+        ...(entry?.model !== undefined ? { model: entry.model } : {}),
+        source: "ledger",
+        ...(budget ? { budget } : {}),
+      };
+    }
+    return result;
+  });
+
+  const knowledge = readKnowledge(manifest, deps);
+
+  let runtimeConfig: unknown;
+  const runs =
+    deps.hostConfig && deps.probeImage
+      ? (() => {
+          const hostConfig = deps.hostConfig;
+          const probe = deps.probeImage;
+          return source("runs", deps, () => {
+            runtimeConfig = hostConfig();
+            return readRunReadiness(runtimeConfig, agents, probe, deps.probeOpenShell);
+          });
+        })()
+      : undefined;
+
+  const [g, c, u, k, r] = await Promise.all([gateway, cards, usage, knowledge, runs]);
+
+  const readGuard = deps.readGuard;
+  const guard =
+    readGuard && r?.ok && Object.values(r.data).some((m) => m.backend === "openshell")
+      ? await source("runs", deps, async () => {
+          const now = (deps.now ?? Date.now)();
+          const perSquad = guardCache.get(readGuard) ?? new Map();
+          guardCache.set(readGuard, perSquad);
+          const hit = perSquad.get(manifest.id);
+          const roster = JSON.stringify([...roles]);
+          if (hit && hit.roster === roster && now - hit.at < GUARD_TTL_MS) return hit.data;
+          const raw = await readGuard(agents);
+          const data = { ...raw, events: raw.events.flatMap(event => {
+            const member = roles.get(event.member);
+            return member ? [{ ...event, member }] : [];
+          }) };
+          perSquad.set(manifest.id, { at: now, roster, data });
+          return data;
+        })
+      : undefined;
+
+  // The ledger source runs only once `cards` has resolved, over whatever it found (or nothing, if
+  // `cards` itself failed) — and only when the caller wired a store, so a caller with none (most
+  // tests, and any future non-panel consumer) sees no `ledger` key at all rather than a stub one.
+  let ledger: LiveSource<LedgerLiveData> | undefined;
+  let grades: Parameters<typeof memberMatrix>[3];
+  let promotions: EphemeralPromotion[] = [];
+  if (deps.ledger) {
+    const { store: ledgerStore, sampler } = deps.ledger;
+    const finished = c.ok ? c.data.finished : [];
+    ledger = await source("ledger", deps, async () => {
+      const stamp = sampler.stampOncePerProcess(manifest, deps.manifestPath);
+      const sample = () => sampler.sampleCards(manifest, finished);
+      let autoStamp: string | undefined;
+      let sampled: SampleCardsResult | undefined;
+      if (stamp && deps.autoStamp === false) {
+        // Keep the stamp ahead of the card writes without holding up the live response.
+        void stamp.then(sample).catch(() => undefined);
+      } else {
+        autoStamp = await stamp;
+        sampled = await sample();
+      }
+      const nowMs = (deps.now ?? Date.now)();
+      const since = nowMs - SUMMARY_WINDOW_MS;
+      const allStamps = members.flatMap((member) => ledgerStore.listStamps(member, MAX_STAMPS_PER_MEMBER));
+      // The summary has a time window, but comparisons need the full history of each visible stamp.
+      const allRuns = ledgerStore.listRuns({
+        panel: { members, boardId: manifest.id, since, stampIds: allStamps.map((s) => s.id) },
+      });
+      const summary = summarize(allRuns, allStamps, { since, includeRouting: true, modelLocality: deps.modelLocality });
+      const stamps: Record<string, StampSummary[]> = {};
+      for (const member of members) {
+        stamps[member] = byStamp(allRuns, allStamps, member);
+      }
+      grades = ledgerStore.listWorkflowGrades({ squad: manifest.id, limit: 100 });
+      if (c.ok && !ledgerStore.unavailable) {
+        promotions = ephemeralPromotions(manifest, records, allRuns, allStamps, { since, now: nowMs });
+      }
+      return {
+        ...(sampled ?? { runs: allRuns.length, sampledNow: 0, deferred: 0, errors: [] }),
+        summary, stamps, ...(autoStamp !== undefined ? { autoStamp } : {}),
+      };
+    });
+  }
+
+  const reviews = deps.readReviews?.(manifest.id) ?? [];
+  const live = { at: (deps.now ?? Date.now)(), gateway: g, cards: c, usage: u, knowledge: k, ...(squadBudget ? { squadBudget } : {}), ...(ledger ? { ledger } : {}), ...(reviews.length ? { reviews } : {}), ...(r ? { runs: r } : {}), ...(guard ? { guard } : {}) };
+  const activity = { ...live, ...(ledger?.ok && promotions.length ? { promotions } : {}) };
+  const snapshot = { ...activity, matrix: memberMatrix(manifest, runtimeConfig, activity, grades) };
+  boardRecords.set(snapshot, records);
+  return snapshot;
+}
+
+/** Each live read's full card records, kept beside it and never sent with it. */
+const boardRecords = new WeakMap<LiveData, Map<string, Record<string, unknown>>>();
+
+/** The whole Workboard record of a live card, as the board list of this read returned it. */
+export function liveCardRecord(live: LiveData, cardId: string): Record<string, unknown> | undefined {
+  return boardRecords.get(live)?.get(cardId);
+}
+
+/** Each running card's activity, matched to the unfinished run in its session; a card with no such run is left out. */
+export function cardActivity(live: LiveData, inFlight: RunActivity[]): Record<string, CardActivity> {
+  const out: Record<string, CardActivity> = {};
+  if (!live.cards.ok) return out;
+  for (const card of live.cards.data.list) {
+    if (card.status !== "running" || !card.sessionKey) continue;
+    const run = inFlight.find((a) => a.sessionKey === card.sessionKey);
+    if (run) {
+      out[card.id] = {
+        calls: run.calls,
+        tokens: run.tokens,
+        tools: run.tools,
+        lastAt: run.lastAt,
+        ...(run.tool !== undefined ? { tool: run.tool } : {}),
+        ...(run.toolAt !== undefined ? { toolAt: run.toolAt } : {}),
+        ...(run.thinkingSince !== undefined ? { thinkingSince: run.thinkingSince } : {}),
+      };
+    }
+  }
+  return out;
+}
+
+/** When a card's current run began: the newest attempt's start, since the host keeps the first attempt's time on the card. */
+export function runStartedAt(card: { startedAt?: unknown; execution?: unknown }): number | undefined {
+  const first = typeof card.startedAt === "number" ? card.startedAt : undefined;
+  const latest = (card.execution as { startedAt?: unknown } | null | undefined)?.startedAt;
+  if (typeof latest !== "number") return first;
+  return first === undefined || latest > first ? latest : first;
+}
+
+export function createLiveDataCache(ttlMs: number, build: (m: SquadManifest) => Promise<LiveData>, now: () => number = Date.now) {
+  // The build closes over the manifest of the call that triggered it: a stale rebuild is keyed by
+  // squad id and rebuilt from the manifest the latest caller passed.
+  const latest = new Map<string, SquadManifest>();
+  // A good snapshot is served stale for 4 TTLs; past that a gateway that stays down shows as down.
+  // An older snapshot (a tab back in view) is served once more while its rebuild runs: the tab
+  // shows the board at once and reads again in two seconds.
+  const cache = createSwrCache<LiveData>(ttlMs, (id) => build(latest.get(id)!), now, (data) => data.gateway.ok, 4 * ttlMs, true);
+  const get = (manifest: SquadManifest): Promise<LiveData> => {
+    latest.set(manifest.id, manifest);
+    return cache.get(manifest.id);
+  };
+  /** The squad's last good live data, never triggering a build (a page load must not wait on the CLI). */
+  const peek = (manifest: SquadManifest): LiveData | undefined => cache.peek(manifest.id);
+  /** The squad's next read waits for a build that starts now; call after anything that changes the board. */
+  const expire = (manifest: SquadManifest): void => cache.expire(manifest.id);
+  const getFresh = (manifest: SquadManifest) => {
+    latest.set(manifest.id, manifest);
+    return cache.getFresh(manifest.id);
+  };
+  return Object.assign(get, { peek, expire, getFresh, peekFresh: (manifest: SquadManifest) => cache.peekFresh(manifest.id) });
+}

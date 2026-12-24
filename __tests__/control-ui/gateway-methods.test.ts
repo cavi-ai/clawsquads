@@ -1,0 +1,368 @@
+import { describe, expect, it, vi } from "vitest";
+import type { OpenClawPluginApi } from "../../api.js";
+import {
+  buildDashboardDesignPrompt,
+  CLAWSQUADS_GATEWAY_METHODS,
+  registerSquadGatewayMethods,
+  type SquadGatewayMethodDeps,
+} from "../../src/control-ui/gateway-methods.js";
+import { currentBuildInfo } from "../../src/build-info.js";
+import { resolveSkin } from "../../src/manifest/skins.js";
+import { buildLiveData } from "../../src/control-ui/data/live-data.js";
+import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
+import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
+import type { SquadRegistry } from "../../src/squad/squad-registry.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
+
+function sampleManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
+  return {
+    schemaVersion: 1,
+    id: "studio",
+    name: "Creative Studio",
+    sharedDir: "/tmp/studio/shared",
+    privateRoot: "/tmp/studio/private",
+    sharedMount: "/squad",
+    coordinator: { id: "director", role: "creative director", identity: { name: "Director", emoji: "🎬" } },
+    specialists: [
+      { id: "writer", role: "writer", domain: "copy", identity: { name: "Writer", emoji: "✍️" } },
+    ],
+    ephemerals: [{ id: "mix-check", purpose: "Check audio sync" }],
+    workflows: [
+      {
+        id: "launch-reel",
+        name: "Launch reel",
+        goal: "Ship a launch reel",
+        steps: [
+          { id: "script", title: "Write script", runner: "writer" },
+          { id: "cut", title: "Assemble cut", runner: "director", needs: ["script"], approval: { prompt: "Approve?" } },
+        ],
+      },
+    ],
+    sandbox: { enabled: true },
+    ui: { skin: "campfire" },
+    ...overrides,
+  };
+}
+
+type CapturedHandler = (ctx: {
+  params?: Record<string, unknown>;
+  respond: (ok: boolean, payload?: unknown, error?: { code: string; message: string }) => void;
+}) => unknown;
+
+function harness(manifest: SquadManifest | null = sampleManifest(), overrides: Partial<SquadGatewayMethodDeps> = {}) {
+  const entries = new Map<string, { handler: CapturedHandler; scope?: string }>();
+  const api = {
+    registerGatewayMethod(method: string, handler: CapturedHandler, opts?: { scope?: string }) {
+      entries.set(method, { handler, scope: opts?.scope });
+    },
+  } as unknown as OpenClawPluginApi;
+
+  const registry = {
+    list: () => (manifest ? [{ id: manifest.id, path: "/tmp/squad.json", manifest }] : []),
+    get: (id: string) => (manifest && manifest.id === id ? { id: manifest.id, path: "/tmp/squad.json", manifest } : undefined),
+    byMember: (memberId: string) =>
+      manifest && (manifest.coordinator.id === memberId || manifest.specialists.some((s) => s.id === memberId))
+        ? { id: manifest.id, path: "/tmp/squad.json", manifest }
+        : undefined,
+  } as unknown as SquadRegistry;
+
+  const ledger = {
+    unavailable: undefined,
+    usageByMember: vi.fn(() => ({
+      director: { tokens: 1200, inputTokens: 800, outputTokens: 400, runs: 2 },
+      writer: { tokens: 500, inputTokens: 300, outputTokens: 200, runs: 1 },
+      outsider: { tokens: 9999, inputTokens: 5000, outputTokens: 4999, runs: 9 },
+    })),
+    listWorkflowApprovals: vi.fn(() => []),
+    listWorkflowGrades: vi.fn(() => []),
+    recordWorkflowApproval: vi.fn(),
+    findGuardDenial: vi.fn(),
+    decideGuardDenials: vi.fn(),
+  } as unknown as SquadGatewayMethodDeps["ledger"];
+
+  const expireLive = vi.fn();
+  const createCard = vi.fn(async (spec) => ({ ok: true as const, cardId: `card:${spec.member}` }));
+  const createLinkedCard = vi.fn(async (spec) => ({ ok: true as const, cardId: `linked:${spec.idempotencyKey ?? spec.member}` }));
+  const run = vi.fn(async (args: string[]) => {
+    if (args[0] === "gateway" && args[2] === "board.get") {
+      return { ok: true, stdout: JSON.stringify({ tabs: [], widgets: [] }), stderr: "", code: 0 };
+    }
+    if (args[0] === "gateway" && args[2] === "board.update") {
+      return { ok: true, stdout: JSON.stringify({ revision: 2 }), stderr: "", code: 0 };
+    }
+    if (args[0] === "gateway" && args[2] === "board.widget.put") {
+      return { ok: true, stdout: JSON.stringify({ revision: 3 }), stderr: "", code: 0 };
+    }
+    if (args.includes("list")) return { ok: true, stdout: "[]", stderr: "", code: 0 };
+    return { ok: true, stdout: JSON.stringify({ id: "card-1" }), stderr: "", code: 0 };
+  });
+
+  registerSquadGatewayMethods(api, {
+    registry,
+    ledger,
+    run,
+    expireLive,
+    createCard,
+    createLinkedCard,
+    upsertBoard: vi.fn(async () => ({ ok: true as const, boardId: "studio" })),
+    identitySet: vi.fn(async () => ({ ok: true as const })),
+    ...overrides,
+  });
+
+  async function call(method: string, params?: Record<string, unknown>) {
+    const entry = entries.get(method);
+    if (!entry) throw new Error(`missing method ${method}`);
+    let result: { ok: boolean; payload?: unknown; error?: { code: string; message: string } } | undefined;
+    await entry.handler({
+      params,
+      respond(ok, payload, error) {
+        result = { ok, payload, error };
+      },
+    });
+    return result!;
+  }
+
+  return { entries, call, expireLive, createCard, createLinkedCard, ledger };
+}
+
+describe("every clawsquads gateway method answers the same protocol errors", () => {
+  /** Enough for any method to get past its own required-param check. */
+  const params = {
+    workflowId: "launch-reel", stepId: "cut", cardId: "card-1", run: 1, revision: "r1", updatedAt: 1,
+    gradeId: "g1", suggestionId: "s1", decision: "apply", member: "writer", task: "Draft", prompt: "A board",
+  };
+
+  it.each([...CLAWSQUADS_GATEWAY_METHODS])("%s: an id no squad has is NOT_FOUND", async (method) => {
+    const answer = await harness().call(method, { ...params, squadId: "ghost" });
+    expect(answer).toEqual({ ok: false, payload: undefined, error: { code: "NOT_FOUND", message: "Unknown squad: ghost" } });
+  });
+
+  it.each([...CLAWSQUADS_GATEWAY_METHODS])("%s: a failure inside the method is INTERNAL with one plain sentence", async (method) => {
+    const down = () => {
+      throw new Error("registry down");
+    };
+    const registry = { list: down, get: down, byMember: down } as unknown as SquadRegistry;
+    const answer = await harness(sampleManifest(), { registry }).call(method, { ...params, squadId: "studio", agentId: "director" });
+    expect(answer).toEqual({ ok: false, payload: undefined, error: { code: "INTERNAL", message: `${method} did not finish: an internal error stopped it. The gateway log has the detail.` } });
+  });
+});
+
+describe("gateway-methods", () => {
+  it("registers all 13 clawsquads gateway methods with correct scopes", () => {
+    const h = harness();
+    expect([...h.entries.keys()]).toEqual([...CLAWSQUADS_GATEWAY_METHODS]);
+    expect(h.entries.get("clawsquads.squad.status")?.scope).toBe("operator.read");
+    expect(h.entries.get("clawsquads.squad.forSession")?.scope).toBe("operator.read");
+    expect(h.entries.get("clawsquads.workflows.list")?.scope).toBe("operator.read");
+    expect(h.entries.get("clawsquads.usage.summary")?.scope).toBe("operator.read");
+    expect(h.entries.get("clawsquads.workflow.grades")?.scope).toBe("operator.read");
+    expect(h.entries.get("clawsquads.workflow.start")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.workflow.approve")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.workflow.grade")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.workflow.rate")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.workflow.gradeSuggestion")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.card.assign")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.dashboard.design")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.dashboard.seed")?.scope).toBe("operator.write");
+  });
+
+  it("resolves squad.status and rejects unknown squadId", async () => {
+    const h = harness();
+    const ok = await h.call("clawsquads.squad.status", { squadId: "studio" });
+    expect(ok.ok).toBe(true);
+    const payload = ok.payload as { squad: { id: string; skin: { tokens: Record<string, string> }; workflows: unknown[] }; squads: unknown[] };
+    expect(payload.squad.id).toBe("studio");
+    expect(payload.squad.skin.tokens).toBeDefined();
+    expect(payload.squad.workflows).toHaveLength(1);
+    expect(payload.squads).toHaveLength(1);
+    expect((ok.payload as { build: unknown }).build).toEqual(currentBuildInfo());
+
+    const missing = await h.call("clawsquads.squad.status", { squadId: "ghost" });
+    expect(missing.ok).toBe(false);
+    expect(missing.error?.code).toBe("NOT_FOUND");
+  });
+
+  it("matches squad.forSession by agentId or sessionKey and falls back when unmatched", async () => {
+    const h = harness();
+    const byKey = await h.call("clawsquads.squad.forSession", { sessionKey: "agent:writer:main" });
+    expect(byKey.ok).toBe(true);
+    expect(byKey.payload).toMatchObject({ matched: true, agentId: "writer", squad: { id: "studio" } });
+
+    const unmatched = await h.call("clawsquads.squad.forSession", { sessionKey: "agent:other:main" });
+    expect(unmatched.ok).toBe(true);
+    expect(unmatched.payload).toMatchObject({ matched: false, agentId: "other", squad: { id: "studio" } });
+  });
+
+  it("honors an explicit squad selection even when the session belongs to another squad", async () => {
+    const studio = sampleManifest();
+    const lab = sampleManifest({ id: "lab", coordinator: { id: "lead" }, specialists: [] });
+    const registry = createStaticRegistry([studio, lab].map((manifest) => ({
+      id: manifest.id,
+      path: `/tmp/${manifest.id}/squad.json`,
+      manifest,
+    })));
+    const h = harness(studio, { registry });
+    const params = { sessionKey: "agent:writer:main", squadId: "lab" };
+    expect(await h.call("clawsquads.squad.forSession", params)).toMatchObject({ ok: true, payload: { squad: { id: "lab" } } });
+    expect(await h.call("clawsquads.squad.forSession", { ...params, squadId: "missing" })).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+  });
+
+  it("lists workflows with topological waves and scopes usage.summary to squad members", async () => {
+    const h = harness();
+    const wf = await h.call("clawsquads.workflows.list", { squadId: "studio" });
+    expect(wf.ok).toBe(true);
+    expect((wf.payload as { workflows: Array<{ waves: string[][] }> }).workflows[0].waves).toEqual([["script"], ["cut"]]);
+
+    const usage = await h.call("clawsquads.usage.summary", { squadId: "studio" });
+    expect(usage.ok).toBe(true);
+    expect(usage.payload).toMatchObject({ squadId: "studio", available: true, runs: 3, tokens: 1700 });
+    expect((usage.payload as { byMember: Record<string, unknown> }).byMember).not.toHaveProperty("outsider");
+  });
+
+  it("assigns a card and dispatches a themed dashboard design prompt to the coordinator", async () => {
+    const h = harness();
+    const assign = await h.call("clawsquads.card.assign", { squadId: "studio", member: "writer", task: "Draft intro" });
+    expect(assign.ok).toBe(true);
+    expect(h.createCard).toHaveBeenCalledTimes(1);
+    expect(h.expireLive).toHaveBeenCalledTimes(1);
+
+    const bad = await h.call("clawsquads.dashboard.design", { squadId: "studio", prompt: "   " });
+    expect(bad.ok).toBe(false);
+    expect(bad.error?.code).toBe("INVALID_REQUEST");
+
+    const design = await h.call("clawsquads.dashboard.design", {
+      squadId: "studio",
+      prompt: "Create a neon editing bay board with live audio status",
+    });
+    expect(design.ok).toBe(true);
+    const payload = design.payload as { coordinatorId: string; prompt: string };
+    expect(payload.coordinatorId).toBe("director");
+    expect(payload.prompt).toContain("Create a neon editing bay board with live audio status");
+    expect(payload.prompt).toContain("clawsquads.squad.status");
+    expect(payload.prompt).toContain("clawsquads:workflow-dag");
+    expect(h.createCard).toHaveBeenCalledTimes(2);
+    expect(h.expireLive).toHaveBeenCalledTimes(2);
+  });
+
+  it("buildDashboardDesignPrompt includes skin tokens and official dashboard tool guidance", () => {
+    const manifest = sampleManifest();
+    const skin = resolveSkin([], "openclaw");
+    const prompt = buildDashboardDesignPrompt(manifest, skin, "Build a launch tracker");
+    expect(prompt).toContain("Build a launch tracker");
+    expect(prompt).toContain(skin.tokens.bg);
+    expect(prompt).toContain("dashboard");
+    expect(prompt).toContain("tab_create");
+    expect(prompt).toContain("widget_put");
+  });
+
+  it("seeds a squad dashboard via clawsquads.dashboard.seed and maps errors cleanly", async () => {
+    const h = harness();
+    const missingId = await h.call("clawsquads.dashboard.seed", {});
+    expect(missingId).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+
+    const notFound = await h.call("clawsquads.dashboard.seed", { squadId: "ghost" });
+    expect(notFound).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+
+    const seeded = await h.call("clawsquads.dashboard.seed", { squadId: "studio", sessionKey: "agent:director:main" });
+    expect(seeded.ok).toBe(true);
+    expect(seeded.payload).toMatchObject({
+      ok: true,
+      skipped: false,
+      createdTab: true,
+      placedWidgets: ["squad-overview", "workflow-dag"],
+      sessionKey: "agent:director:main",
+      tabId: "squad",
+    });
+
+    const offline = harness(sampleManifest(), {
+      run: vi.fn(async () => ({ ok: false, code: 1, stdout: "", stderr: "gateway down" })),
+    });
+    const unavailable = await offline.call("clawsquads.dashboard.seed", { squadId: "studio" });
+    expect(unavailable).toMatchObject({ ok: false, error: { code: "UNAVAILABLE" } });
+
+    const writeFailed = harness(sampleManifest(), {
+      run: async (args) => args[2] === "board.get"
+        ? { code: 0, stdout: '{"tabs":[],"widgets":[]}', stderr: "" }
+        : { code: 1, stdout: "", stderr: "EACCES: /test/session.json" },
+    });
+    expect(await writeFailed.call("clawsquads.dashboard.seed", { squadId: "studio" })).toMatchObject({
+      ok: false,
+      error: { code: "INTERNAL", message: "clawsquads.dashboard.seed did not finish: the host refused access to a file. The gateway log has the detail." },
+    });
+  });
+
+  it("serializes pendingApprovals from live workflow state and approves gated steps via clawsquads.workflow.approve", async () => {
+    let scriptStatus = "running";
+    let archivedAt: number | undefined;
+    let boardUnavailable = false;
+    const run = vi.fn(async (args: string[]) => {
+        if (args[0] === "workboard" && args[1] === "list") {
+          if (boardUnavailable) return { code: 1, stderr: "timed out after 10000ms", stdout: "" };
+          return {
+            ok: true,
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify({
+              cards: [
+                {
+                  id: "card-script",
+                  status: scriptStatus,
+                  agentId: "writer",
+                  metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "script") } },
+                },
+                {
+                  id: "card-cut",
+                  status: "blocked",
+                  labels: workflowCardLabels(sampleManifest().workflows![0]!, "cut", true),
+                  updatedAt: 7,
+                  agentId: "director",
+                  metadata: { archivedAt, automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "cut") } },
+                },
+              ],
+            }),
+          };
+        }
+        return { ok: true, code: 0, stderr: "", stdout: JSON.stringify({ id: "card-1" }) };
+    });
+    const h = harness(sampleManifest(), {
+      run,
+      getLive: (manifest) => buildLiveData(manifest, {}, { run }),
+    });
+    const statusForStudio = () => h.call("clawsquads.squad.status", { squadId: "studio" });
+    expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [] } });
+    scriptStatus = "done";
+    archivedAt = 2;
+    expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [] } });
+    archivedAt = undefined;
+    const status = await h.call("clawsquads.squad.status", { squadId: "studio" });
+    expect(status.ok).toBe(true);
+    const binding = { run: 1, revision: workflowRevision(sampleManifest().workflows![0]!), updatedAt: 7 };
+    expect((status.payload as { squad: { pendingApprovals: unknown[] } }).squad.pendingApprovals).toEqual([
+      {
+        ...binding,
+        workflowId: "launch-reel",
+        stepId: "cut",
+        cardId: "card-cut",
+        title: "Assemble cut",
+        prompt: "Approve?",
+        agentId: "director",
+      },
+    ]);
+
+    const params = { squadId: "studio", workflowId: "launch-reel", stepId: "cut", ...binding };
+    const bad = await h.call("clawsquads.workflow.approve", params);
+    expect(bad).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+    const stale = await h.call("clawsquads.workflow.approve", { ...params, cardId: "old-cut" });
+    expect(stale).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST", message: expect.stringContaining("out of date") } });
+    expect(h.ledger.recordWorkflowApproval).not.toHaveBeenCalled();
+
+    const approved = await h.call("clawsquads.workflow.approve", { ...params, cardId: "card-cut" });
+    expect(approved.ok).toBe(true);
+    expect(h.ledger.recordWorkflowApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ squad: "studio", workflow: "launch-reel", step: "cut", decision: "approved", via: "tab" }),
+    );
+    expect(h.expireLive).toHaveBeenCalledTimes(2);
+    boardUnavailable = true;
+    expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [], approvalError: expect.stringMatching(/workboard/i) } });
+  });
+});

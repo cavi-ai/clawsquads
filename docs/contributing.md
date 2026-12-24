@@ -1,0 +1,67 @@
+---
+title: Contributing
+description: Set up a development environment, run the checks and submit changes.
+order: 12
+---
+
+# Contributing
+
+## Setup
+
+Requirements: Node.js 22 or later and pnpm 10.
+
+```sh
+pnpm install --frozen-lockfile
+```
+
+## Scripts
+
+| Script | Does |
+| --- | --- |
+| `pnpm build` | Compiles the plugin, bundles the Control UI and writes build info |
+| `pnpm typecheck` | Type-checks the plugin and the Control UI |
+| `pnpm lint` | Type-checks with unused-code errors on, then runs ESLint |
+| `pnpm test` | Runs the test suite with Vitest |
+| `pnpm sync:local` | Builds and installs the plugin into the local OpenClaw Gateway without restarting it |
+| `pnpm tour` | Runs the scripted UI tour |
+| `pnpm preview` | Builds and serves a local preview of the Control UI |
+
+CI runs on every pull request:
+
+```sh
+pnpm install --frozen-lockfile --prefer-offline
+pnpm build
+pnpm test --maxWorkers=2
+```
+
+Run `pnpm typecheck` and `pnpm lint` before you push.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | Plugin source: CLI, tools, manifest, workflow, ledger, library, OpenShell integration, Control UI |
+| `presets/` | Bundled squad presets |
+| `templates/` | Stock member templates |
+| `skills/` | Skills for agents that build teams, design workflows and curate the library |
+| `clawclip/` | The ClawClip browser extension |
+| `docs/` | This documentation |
+| `__tests__/` | Tests |
+| `openclaw.plugin.json` | Plugin manifest and configuration schema |
+
+## Making a change
+
+1. Branch from `main`.
+2. Keep the change focused and add or update tests that prove the behavior.
+3. Run `pnpm build`, `pnpm typecheck`, `pnpm lint` and `pnpm test`.
+4. Open a pull request describing what changed and why.
+
+Docs live in `docs/` as plain Markdown with `title`, `description` and `order` front matter. Verify every command, flag and field against the code before documenting it.
+
+## Reporting security issues
+
+Do not open a public issue. See [SECURITY.md](../SECURITY.md).
+
+## License
+
+Contributions are licensed under the MIT License.

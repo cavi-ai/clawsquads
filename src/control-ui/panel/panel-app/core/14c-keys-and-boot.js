@@ -1,0 +1,203 @@
+document.addEventListener("click", function (ev) {
+  var t = ev.target && ev.target.closest ? ev.target : null;
+  if (!t) return;
+  var hit;
+  if (t.closest("[data-w-create]")) { createStarter(); return; }
+  if (t.closest("[data-w-custom]")) { state.welcomeMode = "custom"; render(); return; }
+  if (t.closest("[data-w-back]")) { state.welcomeMode = ""; clearErrors(); render(); return; }
+  if (t.closest("[data-up-open]")) { go("#fight"); openStartStep(""); return; }
+  if (t.closest("[data-up-start]")) { startUp(); return; }
+  if (t.closest("[data-up-close]")) { state.up = null; render(); return; }
+  if ((hit = t.closest("[data-prop-approve]"))) { openStartStep(hit.getAttribute("data-prop-approve")); return; }
+  if ((hit = t.closest("[data-prop-edit]"))) {
+    var editId = hit.getAttribute("data-prop-edit");
+    var found = catalogProposals().filter(function (p) { return p.id === editId; })[0];
+    if (found) state.propEdit = { id: editId, squad: JSON.parse(JSON.stringify(found.squad)) };
+    render();
+    return;
+  }
+  if ((hit = t.closest("[data-prop-save]"))) { saveProposalEdit(hit.getAttribute("data-prop-save")); return; }
+  if (t.closest("[data-prop-cancel]")) { state.propEdit = null; render(); return; }
+  if ((hit = t.closest("[data-prop-rm]"))) {
+    if (state.propEdit) state.propEdit.squad.specialists.splice(Number(hit.getAttribute("data-prop-rm")), 1);
+    render();
+    return;
+  }
+  if (t.closest("[data-remove-squad]")) { askDisband(); return; }
+  if ((hit = t.closest("[data-prop-reject]"))) { askRejectProposal(hit.getAttribute("data-prop-reject")); return; }
+  if (t.closest("[data-proposal-chip]")) { state.proposalOpen = true; go("#fight"); return; }
+  if ((hit = t.closest("[data-stock-pick]"))) { pickStockTemplate(hit.getAttribute("data-stock-pick")); return; }
+  if ((hit = t.closest("[data-tok-remove]"))) {
+    var rk = hit.getAttribute("data-tok-remove");
+    var rh = loadoutHidden(rk);
+    if (rh) loadoutSet(rk, csvRemove(rh.value, hit.getAttribute("data-tok")), "");
+    return;
+  }
+  if ((hit = t.closest("[data-tok-add]"))) {
+    var ak = hit.getAttribute("data-tok-add");
+    var ah = loadoutHidden(ak);
+    var typed = document.querySelector('#drawer [data-tok-input="' + ak + '"]');
+    if (ah) loadoutSet(ak, csvAdd(ah.value, hit.getAttribute("data-tok")), typed ? typed.value : "");
+    return;
+  }
+  if (t.closest("[data-loadout-fill]")) { loadoutFill(); return; }
+  if ((hit = t.closest("[data-dashboard-design]"))) { submitDashboardDesign(hit); return; }
+  if (t.closest("[data-dashboard-seed]")) { seedThemedDashboard(); return; }
+});
+document.addEventListener("change", function (ev) {
+  if (ev.target && ev.target.matches && ev.target.matches("[data-up-ack]") && state.up) {
+    state.up.ack = !!ev.target.checked;
+    var startBtn = document.querySelector("[data-up-start]");
+    if (startBtn) startBtn.disabled = !upCanStart(state.up);
+  }
+  if (ev.target && ev.target.matches && ev.target.matches("[data-openshell-preset]")) {
+    var presetId = ev.target.getAttribute("data-openshell-preset");
+    var draft = activeOpenShellPresets().slice();
+    var idx = draft.indexOf(presetId);
+    if (ev.target.checked && idx < 0) draft.push(presetId);
+    if (!ev.target.checked && idx >= 0) draft.splice(idx, 1);
+    state.openshellPresetsDraft = draft;
+    return;
+  }
+  if (ev.target && ev.target.matches && ev.target.matches("[data-pf]")) {
+    updateProposalDraftField(ev.target.getAttribute("data-pf"), ev.target.value);
+  }
+});
+document.addEventListener("input", function (ev) {
+  var el = ev.target;
+  if (el && el.matches && el.matches("[data-return-note]")) state.returnNote = el.value;
+  if (el && el.matches && el.matches("[data-diff-draft]") && state.diffDraft) state.diffDraft.body = el.value;
+  if (el && el.matches && el.matches("[data-w]")) welcomeDraft()[el.getAttribute("data-w")] = el.value;
+  if (el && el.matches && el.matches("[data-pf]") && el.tagName === "INPUT") {
+    updateProposalDraftField(el.getAttribute("data-pf"), el.value);
+  }
+});
+window.addEventListener("message", function (ev) {
+  if (window.parent === window || ev.source !== window.parent) return;
+  var data = ev && ev.data;
+  if (!data || data.type !== "openclaw:widget-theme" || !data.tokens || typeof data.tokens !== "object") return;
+  state.hostTheme = { mode: data.mode === "light" ? "light" : "dark", tokens: data.tokens };
+  if (document.querySelector("#drawer [data-skin-editor]:not([hidden])")) previewSkinDraft();
+  else if (SNAPSHOT && SNAPSHOT.skin) applySkin(SNAPSHOT.skin);
+});
+// Capture: the drawer's Enter-saves rule must not see the Enter that adds a token.
+document.addEventListener("keydown", function (ev) {
+  var el = ev.target;
+  if (!el || !el.matches || !el.matches("[data-tok-input]")) return;
+  var key = el.getAttribute("data-tok-input");
+  var hidden = loadoutHidden(key);
+  if (!hidden) return;
+  if ((ev.key === "Enter" || ev.key === ",") && el.value.trim() !== "") {
+    ev.preventDefault();
+    ev.stopPropagation();
+    loadoutSet(key, csvAdd(hidden.value, el.value), "");
+  } else if (ev.key === "Backspace" && el.value === "" && splitList(hidden.value).length) {
+    ev.preventDefault();
+    loadoutSet(key, csvPop(hidden.value), "");
+  }
+}, true);
+// Enter or Space on a wiring card opens that member, as a click does.
+document.addEventListener("keydown", function (ev) {
+  var el = ev.target;
+  if ((ev.key !== "Enter" && ev.key !== " ") || !el || !el.classList || !el.classList.contains("wnode")) return;
+  ev.preventDefault();
+  go(state.view + "/node=" + encodeURIComponent(el.getAttribute("data-id")));
+});
+document.addEventListener("input", function (ev) {
+  if (ev.target && ev.target.matches && ev.target.matches('[data-work="task"]')) commandSync(ev.target);
+});
+document.addEventListener("keydown", function (ev) {
+  if (ev.key !== "Tab" || ev.shiftKey || !ev.target || !ev.target.matches || !ev.target.matches('[data-work="task"]')) return;
+  var first = document.querySelector("[data-cmd-suggest] [data-cmd-fill]");
+  if (!first) return;
+  ev.preventDefault();
+  commandFill(first.getAttribute("data-cmd-fill"));
+});
+document.addEventListener("input", function (ev) {
+  if (!ev.target || !ev.target.matches || !ev.target.matches("input[data-voice-field]")) return;
+  if (!state.voiceDraft) state.voiceDraft = initVoiceDraft(state.faceFor);
+  state.voiceDraft[ev.target.getAttribute("data-voice-field")] = ev.target.value;
+  var saveBtn = document.querySelector("#drawer [data-voice-save]");
+  if (saveBtn) saveBtn.disabled = state.saveBusy || !String(state.voiceDraft.voiceId || "").trim();
+});
+document.addEventListener("input", function (ev) {
+  var el = ev.target;
+  if (!el || !el.matches) return;
+  if (el.matches("[data-dashboard-prompt]")) {
+    state.dashboardDesigner.prompt = el.value;
+    return;
+  }
+  if (el.matches("[data-mcp-input]")) mcpDraft().rawTools = el.value;
+  else if (el.matches("[data-mcp-max]")) mcpDraft().maxPerProfile = el.value;
+  else if (el.matches("[data-mcp-prefix]")) mcpDraft().prefix = el.value;
+  else return;
+  clearMcpPreview();
+});
+document.addEventListener("change", function (ev) {
+  var el = ev.target;
+  if (!el || !el.matches || !el.matches("[data-mcp-pick]")) return;
+  if (!state.mcpPicked) state.mcpPicked = {};
+  state.mcpPicked[el.getAttribute("data-mcp-pick")] = !!el.checked;
+  var saveBtn = document.querySelector("#drawer [data-mcp-save]");
+  if (saveBtn) {
+    var count = 0;
+    var profiles = (state.mcpPlan && state.mcpPlan.profiles) || [];
+    var existing = mcpUsedProfileIds();
+    for (var i = 0; i < profiles.length; i++) {
+      if (!existing[profiles[i].id] && state.mcpPicked[profiles[i].id]) count++;
+    }
+    saveBtn.disabled = !count || !!state.mcpSaveBusy;
+    saveBtn.textContent = state.mcpSaveBusy ? "Adding…" : "Add selected (" + count + ")";
+  }
+});
+document.addEventListener("change", function (ev) {
+  if (!ev.target || !ev.target.matches || !ev.target.matches('select[data-w="preset"]')) return;
+  welcomeDraft().preset = ev.target.value;
+  delete welcomeDraft().roleModels;
+  delete welcomeDraft().specialistModel;
+  delete welcomeDraft().lead;
+  render();
+  var picker = document.querySelector('select[data-w="preset"]');
+  if (picker) picker.focus();
+});
+document.addEventListener("keydown", function (ev) {
+  if (ev.key !== "Enter" && ev.key !== " ") return;
+  var el = ev.target;
+  if (!el || !el.matches) return;
+  if (ev.key === "Enter" && el.matches("[data-dashboard-prompt]")) {
+    ev.preventDefault();
+    submitDashboardDesign(el);
+    return;
+  }
+  if (el.matches('g.wf-click[data-card][role="button"]')) {
+    ev.preventDefault();
+    openCard(el.getAttribute("data-card"));
+  } else if (el.matches('g.wf-click[data-wf-edit-step][role="button"]')) {
+    ev.preventDefault();
+    var pair = String(el.getAttribute("data-wf-edit-step") || "").split(":");
+    openWorkflowEditor(pair[0], pair.slice(1).join(":"));
+  }
+});
+applySkin(SNAPSHOT.skin);
+parseHash();
+render();
+var POLL_TIMER = 0;
+pollTick();
+document.addEventListener("keydown", onNeedsKeydown);
+document.addEventListener("visibilitychange", function () {
+  if (document.hidden) {
+    clearTimeout(POLL_TIMER);
+    POLL_TIMER = 0;
+    state.hiddenAt = Date.now();
+    return;
+  }
+  awayReturn(state.hiddenAt, Date.now());
+  state.hiddenAt = 0;
+  pollTick();
+});
+resumeJob();
+if (state.openStartOnLoad) {
+  state.openStartOnLoad = false;
+  try { history.replaceState(null, "", "#fight"); } catch (e) { /* an opaque-origin preview keeps the hash */ }
+  openStartStep("");
+}

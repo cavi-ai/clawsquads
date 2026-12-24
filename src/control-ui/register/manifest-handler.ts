@@ -1,0 +1,270 @@
+import { isDeepStrictEqual } from "node:util";
+import { listDashboardsForManifest } from "../panel/dashboards.js";
+import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-write.js";
+import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
+import { ManifestConflictError } from "../../manifest/squad-history.js";
+import { WorkflowEditError } from "../../workflow/workflow-edit.js";
+import { workboardPort } from "../../host/host-port.js";
+import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
+import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
+import { workflowRevision } from "../../workflow/workflow-run.js";
+import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
+import { listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
+import { MAX_EDIT_BODY_BYTES } from "./constants.js";
+import { fail } from "../../values.js";
+import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
+import type { PanelRouteContext, RouteHandler } from "./types.js";
+
+const STALE_SAVE_MESSAGE = "Not saved: this squad changed after this page read it. The page now shows the squad as it is; make the change again.";
+
+function modelSelection(manifest: SquadManifest) {
+  return [
+    manifest.modelRouting,
+    manifest.audit?.auditorModel,
+    listFirstClassMembers(manifest).map(({ id, source, model }) => [id, source, model]),
+    manifest.ephemerals.map(({ id, model }) => [id, model]),
+  ];
+}
+
+export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler {
+  const {
+    registry,
+    scope,
+    workflowProposals,
+    nonces,
+    readTokens,
+    writeManifest,
+    writeSkin,
+    saveDoctor,
+    snapshotFor,
+    squadWriteMutex,
+  } = ctx;
+
+  return async (req, res) => {
+      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
+      if (!post) return true;
+      const { cors, body: parsed } = post;
+      // The nonce is checked first, by peek (not spent yet): a request with no valid nonce learns
+      // nothing about which squad ids this install serves. The squad lookup runs second, and still
+      // does not spend the nonce on an unknown squad — the operator can retry with the same nonce
+      // once the request names a real squad — so it is consumed only on the path that uses it.
+      const bodyNonce = typeof parsed.nonce === "string" ? parsed.nonce : undefined;
+      if (!bodyNonce || !nonces.peek(scope(), bodyNonce)) {
+        return denyNonce(res, cors);
+      }
+      const entry = typeof parsed.squad === "string" ? registry.get(parsed.squad) : undefined;
+      if (!entry?.manifest) {
+        json(res, 409, cors, fail("unknown squad"));
+        return true;
+      }
+      nonces.consume(scope(), bodyNonce);
+      // Saves for one squad run one after another, each starting from the manifest the one before it wrote.
+      return squadWriteMutex.runExclusive(entry.id, async () => {
+      const latestEntry = registry.get(entry.id);
+      if (!latestEntry?.manifest) {
+        json(res, 409, cors, { ...fail("unknown squad"), nonce: nonces.mint(scope()) });
+        return true;
+      }
+      const manifestPath = latestEntry.path;
+      const current = latestEntry.manifest;
+      const readDigest = manifestReadDigest(current);
+      // A save made from a stale read of the manifest is answered with the current squad.
+      const refuseStale = async (): Promise<boolean> => {
+        registry.invalidate();
+        const latest = registry.get(entry.id)?.manifest;
+        const nonce = nonces.mint(scope());
+        const body: Record<string, unknown> = { ok: false, code: "conflict", errors: [STALE_SAVE_MESSAGE], nonce };
+        if (latest) {
+          const snapshot = await snapshotFor({ manifest: latest, manifestPath });
+          if (snapshot.configured) {
+            snapshot.nonce = nonce;
+            snapshot.readToken = readTokens.mint(scope());
+          }
+          body.snapshot = snapshot;
+        }
+        json(res, 409, cors, body);
+        return true;
+      };
+      // A Guard save starts from the manifest on the gateway; every other save carries the page's copy.
+      if (parsed.openshellPresets === undefined && readDigest !== undefined && parsed.baseDigest !== readDigest) {
+        return refuseStale();
+      }
+      // A custom skin draft is validated here but held in memory, not written: everything that can
+      // be checked without touching disk — the draft against the skin schema, then the manifest
+      // edit below (with the draft's id already counted among the known skins, since disk has not
+      // seen it yet) and the doctor — must pass first. Only past every gate does the skin write
+      // happen, so a draft that is valid on its own but whose manifest edit gets refused leaves no
+      // file behind, the same "nothing reaches disk" guarantee a structurally invalid edit already
+      // has below.
+      let skinDraft: Skin | undefined;
+      if (parsed.skinDraft !== undefined) {
+        const skinResult = skinSchema.safeParse(parsed.skinDraft);
+        if (!skinResult.success) {
+          const again = nonces.mint(scope());
+          json(res, 422, cors, {
+            ok: false,
+            errors: skinResult.error.issues.map((issue) =>
+              issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
+            ),
+            nonce: again,
+          });
+          return true;
+        }
+        skinDraft = skinResult.data;
+      }
+      const status = await readSquadStatus(current);
+      const provisioned = status.members
+        .filter((m) => m.source !== "host" && m.workspaceState === "present")
+        .map((m) => m.id);
+      const { skins: knownSkins } = await listSkinsForManifest(current);
+      const { dashboards: knownDashboards } = await listDashboardsForManifest(current);
+      // `knownSkins` is read straight off disk, which does not include `skinDraft` yet (it is not
+      // written until every check below passes) — add its id by hand so `applyManifestEdit` can
+      // still accept a `ui.skin` naming it in this same request.
+      const knownSkinIds = new Set(knownSkins.map((s) => s.id));
+      if (skinDraft) knownSkinIds.add(skinDraft.id);
+      // A Guard save changes only the presets, starting from the current manifest on the gateway.
+      const proposed = parsed.openshellPresets === undefined ? parsed.manifest : {
+        ...current,
+        sandbox: {
+          ...current.sandbox,
+          openshellPolicy: { ...current.sandbox.openshellPolicy, presets: parsed.openshellPresets },
+        },
+      };
+      const edit = applyManifestEdit(current, proposed, provisioned, [...knownSkinIds], knownDashboards.map((d) => d.id));
+      if (!edit.ok) {
+        // A refused edit does not spend the page's capability: mint a fresh nonce so the same page
+        // can retry without a reload.
+        const again = nonces.mint(scope());
+        json(res, 422, cors, { ok: false, errors: edit.errors, nonce: again });
+        return true;
+      }
+      // The team method, with the host in its context: this is the one save the doctor gates on.
+      // An error-severity finding refuses the write outright — nothing reaches disk — the same way
+      // a structurally invalid edit above does.
+      const refreshModels = !isDeepStrictEqual(modelSelection(current), modelSelection(edit.manifest));
+      const doctorFor = await saveDoctor(edit.manifest.id, refreshModels);
+      const findings = await doctorFor(edit.manifest);
+      // Only problems the edit introduces refuse it: an error the current manifest already has
+      // (same code and message, counted as a multiset) does not block a save that leaves it alone.
+      const findingKey = (finding: { code: string; message: string }) => `${finding.code}|${finding.message}`;
+      const inherited = new Map<string, number>();
+      try {
+        for (const finding of findings.some((f) => f.severity === "error") ? await doctorFor(current) : []) {
+          if (finding.severity !== "error") continue;
+          inherited.set(findingKey(finding), (inherited.get(findingKey(finding)) ?? 0) + 1);
+        }
+      } catch {
+        // The doctor could not run on the current manifest, so no error counts as already there.
+        inherited.clear();
+      }
+      const doctorErrors = findings.filter((finding) => {
+        if (finding.severity !== "error") return false;
+        const left = inherited.get(findingKey(finding)) ?? 0;
+        if (left > 0) {
+          inherited.set(findingKey(finding), left - 1);
+          return false;
+        }
+        return true;
+      });
+      if (doctorErrors.length) {
+        const blocking = new Set(doctorErrors);
+        const shown = findings.filter((finding) => finding.severity !== "error" || blocking.has(finding));
+        json(res, 422, cors, { ok: false, errors: formatDoctorFindings(doctorErrors), findings: shown, nonce: nonces.mint(scope()) });
+        return true;
+      }
+      const workflowId = typeof parsed.approvedWorkflow === "string" ? parsed.approvedWorkflow : undefined;
+      const pending = workflowId
+        ? (await workflowProposals.list(current.id)).find((entry) => entry.workflow.id === workflowId)
+        : undefined;
+      const proposal = pending?.audit?.proposal;
+      if (workflowId) {
+        const base = current.workflows?.find((workflow) => workflow.id === workflowId);
+        if (!pending || !edit.manifest.workflows?.some((workflow) => workflow.id === workflowId) ||
+            parsed.approvedProposalId !== proposal?.id ||
+            (proposal && (!base || workflowRevision(base) !== proposal.sourceRevision))) {
+          json(res, 409, cors, { ok: false, errors: ["This proposal or its source workflow changed. Review the current version."], nonce: nonces.mint(scope()) });
+          return true;
+        }
+      }
+      // Every check above passed, so the skin (when drafted) is written first, inside its own try:
+      // a throw here (EACCES on the mkdir, say) returns a 5xx instead of rejecting the route, and
+      // nothing is spent — the nonce was already consumed above, but the caller gets a real error
+      // to retry against rather than a hung request.
+      let rollbackSkin: (() => Promise<void>) | undefined;
+      if (skinDraft) {
+        try {
+          rollbackSkin = await writeSkin(resolveSkinsUserDir(current), skinDraft);
+        } catch (error) {
+          return answerFailure(res, cors, ctx.warn, "The skin was not saved", error, { nonce: nonces.mint(scope()) });
+        }
+      }
+      try {
+        const workboard = ctx.deps.host?.workboard ?? workboardPort(ctx.run, ctx.directGateway);
+        await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard, ...(readDigest ? { baseDigest: readDigest } : {}) });
+      } catch (error) {
+        await rollbackSkin?.().catch(() => {});
+        if (error instanceof ManifestConflictError) return refuseStale();
+        if (error instanceof WorkflowEditError) {
+          json(res, 409, cors, { ok: false, errors: [error.message], nonce: nonces.mint(scope()) });
+          return true;
+        }
+        return answerFailure(res, cors, ctx.warn, "The squad was not saved", error, { nonce: nonces.mint(scope()) });
+      }
+      registry.invalidate();
+      ctx.expireWorkshop(edit.manifest.id);
+      ctx.expireLive(edit.manifest);
+      ctx.expireLibrary(edit.manifest);
+      ctx.expireCatalog();
+      if (workflowId) {
+        const saved = proposal
+          ? (await readSquadManifest(manifestPath).catch(() => undefined))?.workflows?.find((workflow) => workflow.id === workflowId)
+          : undefined;
+        if ((proposal && !saved) ||
+            !await workflowProposals.remove(current.id, workflowId, { proposalId: proposal?.id ?? null, saved })) {
+          json(res, 409, cors, { ok: false, errors: ["Manifest written. The proposal could not be verified. Refresh before retrying."], nonce: nonces.mint(scope()) });
+          return true;
+        }
+      }
+      // Best-effort sync of renamed display name/emoji to provisioned host agents.
+      const prevMembers = new Map(listFirstClassMembers(current).map((m) => [m.id, m] as const));
+      const changes = listFirstClassMembers(edit.manifest).flatMap((member) => {
+        if (member.source === "host") return [];
+        const prev = prevMembers.get(member.id);
+        const name = member.identity?.name !== prev?.identity?.name ? member.identity?.name : undefined;
+        const emoji = member.identity?.emoji !== prev?.identity?.emoji ? member.identity?.emoji : undefined;
+        return name || emoji ? [{ id: member.id, name, emoji }] : [];
+      });
+      if (changes.length) {
+        const configAgents = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+        const listHostAgentIds = configAgents
+          ? async () => configAgents
+          : createHostAgentLister(ctx.run);
+        const fullStatus = await readSquadStatus(edit.manifest, { listHostAgentIds }).catch(() => undefined);
+        for (const { id, name, emoji } of changes) {
+          const st = fullStatus?.members.find((m) => m.id === id);
+          if (!st || !isMemberProvisioned(st)) continue;
+          await ctx.run([
+            "agents", "set-identity", "--agent", id,
+            ...(name ? ["--name", name] : []),
+            ...(emoji ? ["--emoji", emoji] : []),
+            "--json",
+          ]).catch(() => undefined);
+        }
+      }
+      // Built from the edit just applied, not a re-read through the registry: the write above
+      // already put it on disk, but the snapshot the caller sees should not depend on a second
+      // round-trip through the (now-invalidated) manifest cache.
+      const snapshot = await snapshotFor({ manifest: edit.manifest, manifestDigest: savedManifestDigest(edit.manifest), manifestPath, doctor: findings });
+      const nonce = nonces.mint(scope());
+      if (snapshot.configured) {
+        snapshot.nonce = nonce;
+        snapshot.readToken = readTokens.mint(scope());
+      }
+      json(res, 200, cors, { ok: true, nonce, snapshot });
+      return true;
+      });
+  };
+}

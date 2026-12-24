@@ -1,0 +1,322 @@
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
+import { cliGitPort } from "../../../host/git-port.js";
+import { workboardPort } from "../../../host/host-port.js";
+import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
+import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
+import { verifyBoardDispatch, verifyLocalCardRunners, verifyModelRoutes } from "../../../squad/routing/model-routing.js";
+import { acpDispatchIssue } from "../../../squad/member-runtime.js";
+import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, parseWorkflowCardKey, staleWorkflowCard } from "../../../workflow/workflow-run.js";
+import { buildBoardUpsert } from "../../../workboard/board-spec.js";
+import { branchDiffRevision } from "../../../workboard/branch-diff.js";
+import { cardBranchActions, commentLine, discardCardBranch, mergeCardBranch, returnCardWithNotes, reviewWaitingBranches } from "../../../workboard/branch-review.js";
+import { handoffFor, verifyOutputs } from "../../../workboard/handoff.js";
+import { buildSquadCardSpec } from "../../../workboard/card-spec.js";
+import { startSquadCardViaGateway, WORKBOARD_REVIEW_NOTE_LIMIT } from "../../../workboard/workboard-runner.js";
+import { str, strArray } from "../../../actions/helpers.js";
+import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
+import { failureText } from "../../../values.js";
+
+export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const built = buildSquadCardSpec({
+    manifest,
+    member: str(args.member) ?? "",
+    task: str(args.task) ?? "",
+    notes: str(args.notes),
+    priority: str(args.priority),
+    labels: strArray(args.labels),
+    idempotencyKey: deps.clipIngest?.idempotencyKey,
+  });
+  if (!built.ok) {
+    return { ok: false, errors: built.errors };
+  }
+  if (deps.clipIngest?.reconcile) {
+    // A lost create response can hide a committed card, including one already archived.
+    const listed = await workboardPort(deps.run, deps.callGateway).listCards(built.spec.boardId, { includeArchived: true });
+    if (!listed.ok) return { ok: false, errors: listed.errors };
+    const prior = listed.value.find((card: BoardCard) => card.metadata?.automation?.idempotencyKey === built.spec.idempotencyKey);
+    if (prior) {
+      return typeof prior.id === "string" && prior.id.trim()
+        ? { ok: true, cardId: prior.id }
+        : { ok: false, errors: ["Workboard returned a clip card without an id."] };
+    }
+  }
+  const issue = await acpDispatchIssue(manifest, [built.spec.agentId], deps.readHostConfig?.());
+  if (issue) return { ok: false, errors: [issue] };
+  const created = await deps.createCard(built.spec, deps.run, deps.callGateway);
+  if (!created.ok) {
+    return { ok: false, errors: created.errors };
+  }
+  // Best-effort, same as the CLI: Workboard already created the board implicitly, so a failure here
+  // never fails the assign — the board just keeps its bare id as a name.
+  const boardResult = await deps.upsertBoard(deps.run, buildBoardUpsert(manifest, built.spec.boardId), deps.callGateway);
+  const board = boardResult.ok
+    ? { upserted: true as const }
+    : { upserted: false as const, reason: failureText(boardResult) };
+  const started = await (deps.startCard ?? startSquadCardViaGateway)(created.cardId, deps.run, deps.callGateway);
+  return started.ok
+    ? { ok: true, cardId: created.cardId, board, started: true }
+    : { ok: true, cardId: created.cardId, board, started: false, startError: failureText(started) };
+}
+
+type BoardCard = { id?: unknown; status?: unknown; labels?: unknown; updatedAt?: unknown; agentId?: unknown; metadata?: { archivedAt?: unknown; comments?: unknown[]; artifacts?: unknown; automation?: { idempotencyKey?: unknown } } };
+
+/** The named card from this squad's board list, or the refusal to return. */
+async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action: string, args: Record<string, unknown>): Promise<{ cardId: string; card: BoardCard; cards: BoardCard[] } | { errors: string[] }> {
+  const cardId = str(args.cardId)?.trim();
+  if (!cardId) {
+    return { errors: [`${action} needs cardId`] };
+  }
+  const allowArchived = action === "review-discard";
+  const listed = await workboardPort(deps.run, deps.callGateway).listCards(manifest.id, allowArchived ? { includeArchived: true } : undefined);
+  if (!listed.ok && listed.kind === "refused") {
+    return { errors: listed.errors };
+  }
+  const cards = listed.ok ? (listed.value as BoardCard[]) : [];
+  const card = cards.find((c) => c.id === cardId && (allowArchived || !c.metadata?.archivedAt));
+  if (!card) return { errors: ["card is not on this squad's board"] };
+  const key = card.metadata?.automation?.idempotencyKey;
+  const link = typeof key === "string" && parseWorkflowCardKey(key);
+  const dispatching = ["card-start", "card-retry", "card-return"].includes(action);
+  if (link && link.squadId === manifest.id && dispatching) {
+    const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
+    const step = workflow?.steps.find((entry) => entry.id === link.stepId);
+    const stale = staleWorkflowCard(workflow, step, card);
+    if (stale) return { errors: [stale] };
+  }
+  if (!allowArchived && hasWorkflowApprovalLabel(card)) {
+    return { errors: [isWorkflowApprovalHeld(card)
+      ? "Approve this step in the workflow before starting it."
+      : "This card advanced while awaiting approval. Review the run before continuing."] };
+  }
+  if (dispatching) {
+    const issue = await acpDispatchIssue(manifest, [card.agentId], deps.readHostConfig?.());
+    if (issue) return { errors: [issue] };
+  }
+  if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard") {
+    try {
+      verifyLocalCardRunners(manifest, [card]);
+      await verifyModelRoutes(manifest, deps.run, deps.readHostConfig?.(), { agentId: card.agentId as string }, deps.callGateway);
+    } catch (error) {
+      return { errors: [formatErrorMessage(error)] };
+    }
+  }
+  return { cardId, card, cards };
+}
+
+/** `card-start`: starts one card that is on this squad's board. */
+export async function runCardStart(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const found = await boardCard(deps, manifest, "card-start", args);
+  if ("errors" in found) return { ok: false, errors: found.errors };
+  const started = await (deps.startCard ?? startSquadCardViaGateway)(found.cardId, deps.run, deps.callGateway);
+  return started.ok ? { ok: true, cardId: found.cardId } : { ok: false, errors: started.errors };
+}
+
+/** Keeps the operator's review decision on a card in the ledger. */
+function recordReview(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  found: { cardId: string; card: BoardCard },
+  decision: "accepted" | "sent-back",
+  note?: string,
+): { reviewError?: string } {
+  try {
+    deps.ledger?.recordReviewOutcome({
+      cardId: found.cardId,
+      squad: manifest.id,
+      ...(typeof found.card.agentId === "string" ? { member: found.card.agentId } : {}),
+      decision,
+      ...(note ? { note } : {}),
+      at: (deps.now ?? Date.now)(),
+    });
+    const unavailable = deps.ledger?.unavailable;
+    return unavailable ? { reviewError: unavailable } : {};
+  } catch (error) {
+    return { reviewError: formatErrorMessage(error) };
+  }
+}
+
+/** `card-approve`: moves a card that waits for review to done. */
+export async function runCardApprove(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  return withCardBranchAction(args, () => approveCard(deps, manifest, args));
+}
+
+async function approveCard(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const found = await boardCard(deps, manifest, "card-approve", args);
+  if ("errors" in found) return { ok: false, errors: found.errors };
+  if (found.card.status !== "review") return { ok: false, errors: ["this card is not waiting for review"] };
+  const hostConfig = deps.readHostConfig?.();
+  if (listWorkflows(manifest).some((workflow) => usesOpenShellHandoff(manifest, hostConfig, workflow))) {
+    try {
+      const transfer = handoffFor(manifest, found.cards, found.cardId, {}, true, hostConfig);
+      if (transfer) await verifyOutputs(deps.callGateway ?? createGatewayRpcCaller({ run: deps.run }), transfer, found.card.metadata?.artifacts);
+    } catch (error) {
+      return { ok: false, errors: [formatErrorMessage(error)] };
+    }
+  }
+  const expectedUpdatedAt = found.card.updatedAt;
+  if (typeof expectedUpdatedAt !== "number") return { ok: false, errors: ["Workboard did not report the review card's revision."] };
+  // A card with its own branch is accepted by merging that branch first; a merge that fails leaves the card in review.
+  const ledger = deps.ledger;
+  const branch = ledger?.listCardBranches({ squad: manifest.id, cardId: found.cardId })[0];
+  if (branch && ledger) {
+    const merged = await mergeCardBranch({ git: deps.git ?? cliGitPort(), ledger, now: deps.now }, branch);
+    if (!merged.ok) return { ok: false, errors: merged.errors };
+  }
+  const moved = await workboardPort(deps.run, deps.callGateway).moveCard({ id: found.cardId, status: "done", expectedUpdatedAt });
+  if (!moved.ok) return { ok: false, errors: moved.errors };
+  return { ok: true, cardId: found.cardId, ...recordReview(deps, manifest, found, "accepted") };
+}
+
+/** `card-retry`: puts a stopped card back in To do and starts it again. */
+export async function runCardRetry(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const found = await boardCard(deps, manifest, "card-retry", args);
+  if ("errors" in found) return { ok: false, errors: found.errors };
+  if (found.card.status !== "blocked") return { ok: false, errors: ["this card is not stopped"] };
+  const expectedUpdatedAt = found.card.updatedAt;
+  if (typeof expectedUpdatedAt !== "number" || !Number.isSafeInteger(expectedUpdatedAt)) return { ok: false, errors: ["Workboard did not report the stopped card's revision."] };
+  const moved = await workboardPort(deps.run, deps.callGateway).moveCard({ id: found.cardId, status: "todo", expectedUpdatedAt });
+  if (!moved.ok) return { ok: false, errors: moved.errors };
+  const started = await (deps.startCard ?? startSquadCardViaGateway)(found.cardId, deps.run, deps.callGateway);
+  return started.ok ? { ok: true, cardId: found.cardId, started: true } : { ok: true, cardId: found.cardId, started: false, startError: failureText(started) };
+}
+
+/** Saves the review note and returns the same revision to To do before attempting to restart it. */
+export async function runCardReturn(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  return withCardBranchAction(args, () => returnCard(deps, manifest, args));
+}
+
+async function withCardBranchAction(args: Record<string, unknown>, execute: () => Promise<PanelActionResult>): Promise<PanelActionResult> {
+  const id = str(args.cardId)?.trim();
+  if (!id) return execute();
+  if (cardBranchActions.isLocked(id)) return { ok: false, errors: ["This card has a review action in progress."] };
+  return cardBranchActions.runExclusive(id, execute);
+}
+
+const RETURN_COMMENTS_MAX = 50;
+type LineComment = { file: string; line?: number; body: string };
+
+/** The operator's comments on lines of a card's diff, or why they cannot be sent. */
+function lineComments(value: unknown): { list: LineComment[] } | { error: string } {
+  if (value === undefined) return { list: [] };
+  if (!Array.isArray(value) || value.length > RETURN_COMMENTS_MAX) return { error: `comments is a list of at most ${RETURN_COMMENTS_MAX} comments` };
+  const list: LineComment[] = [];
+  for (const entry of value) {
+    const { file, line, body } = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    const text = typeof body === "string" ? body.trim() : "";
+    if (typeof file !== "string" || !file || !text) return { error: "each comment names a file and says what should change" };
+    if (line !== undefined && (typeof line !== "number" || !Number.isSafeInteger(line) || line < 1)) return { error: `the line of a comment on ${file} is not a line number` };
+    const comment = { file, ...(line !== undefined ? { line } : {}), body: text };
+    if (`Review: ${commentLine(comment)}`.length > WORKBOARD_REVIEW_NOTE_LIMIT) return { error: `Keep each comment to ${WORKBOARD_REVIEW_NOTE_LIMIT} characters with its file and line.` };
+    list.push(comment);
+  }
+  return { list };
+}
+
+async function returnCard(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const found = await boardCard(deps, manifest, "card-return", args);
+  if ("errors" in found) return { ok: false, errors: found.errors };
+  if (found.card.status !== "review") return { ok: false, errors: ["this card is not waiting for review"] };
+  const note = str(args.note)?.trim();
+  const comments = lineComments(args.comments);
+  if ("error" in comments) return { ok: false, errors: [comments.error] };
+  if (!note && !comments.list.length) return { ok: false, errors: ["Say what should change before sending it back."] };
+  if (note && note.length > WORKBOARD_REVIEW_NOTE_LIMIT) return { ok: false, errors: [`Keep the review note to ${WORKBOARD_REVIEW_NOTE_LIMIT} characters.`] };
+  const expectedUpdatedAt = found.card.updatedAt;
+  if (typeof expectedUpdatedAt !== "number") return { ok: false, errors: ["Workboard did not report the review card's revision."] };
+  const branch = deps.ledger?.listCardBranches({ squad: manifest.id, cardId: found.cardId })[0];
+  if (branch?.state === "merged") return { ok: false, errors: ["The branch has already merged. Approve the card to finish closing it."] };
+  if (branch?.state === "discarded" || branch?.state === "discarding") return { ok: false, errors: ["Finish discarding this branch first."] };
+  if (comments.list.length) {
+    if (!branch) return { ok: false, errors: ["This card has no branch of its own, so a comment cannot name a file. Send a note instead."] };
+    const git = deps.git ?? cliGitPort();
+    const current = await branchDiffRevision(git, branch);
+    if (!current.ok) return { ok: false, errors: current.errors };
+    if (args.diffRevision !== current.value.revision) return { ok: false, errors: ["The diff changed. Open it again before sending comments."] };
+    const changed = await git.card(branch).changedFiles({ base: current.value.base, head: current.value.branch });
+    if (!changed.ok) return { ok: false, errors: changed.errors };
+    const stray = comments.list.find((comment) => !changed.value.includes(comment.file));
+    if (stray) return { ok: false, errors: [`${stray.file} is not a file this branch changed.`] };
+  }
+  const at = (deps.now ?? Date.now)();
+  const notes = [...(note ? [note] : []), ...comments.list.map((comment) => `Review: ${commentLine(comment)}`)];
+  const moved = await returnCardWithNotes(workboardPort(deps.run, deps.callGateway), { id: found.cardId, updatedAt: expectedUpdatedAt, metadata: found.card.metadata }, notes, at);
+  if (!moved.ok) return { ok: false, errors: moved.errors };
+  // The card's branch waits for a new commit before it is reviewed again.
+  if (branch) deps.ledger?.saveCardBranch({ ...branch, state: "changes", error: undefined, ...(comments.list.length ? { comments: comments.list } : {}), updatedAt: at });
+  const review = recordReview(deps, manifest, found, "sent-back", note || commentLine(comments.list[0]!));
+  const started = await (deps.startCard ?? startSquadCardViaGateway)(found.cardId, deps.run, deps.callGateway);
+  return started.ok
+    ? { ok: true, cardId: found.cardId, started: true, ...review }
+    : { ok: true, cardId: found.cardId, started: false, startError: failureText(started), ...review };
+}
+
+/** `review-discard`: archive the exact card revision before deleting its branch. */
+export async function runReviewDiscard(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  if (args.confirm !== true) return { ok: false, errors: ["review-discard needs confirm: true: it deletes the card's worktree and its unmerged commits."] };
+  return withCardBranchAction(args, async () => {
+    const found = await boardCard(deps, manifest, "review-discard", args);
+    if ("errors" in found) return { ok: false, errors: found.errors };
+    if (found.card.status === "running") return { ok: false, errors: ["The card is still running. Wait for it to stop before discarding its branch."] };
+    const ledger = deps.ledger;
+    const branch = ledger?.listCardBranches({ squad: manifest.id, cardId: found.cardId })[0];
+    if (!branch || !ledger) return { ok: false, errors: ["This card has no branch of its own to discard."] };
+    if (branch.state === "merged") return { ok: false, errors: ["The branch has already merged; there is nothing to discard."] };
+    const revision = found.card.updatedAt;
+    const expectedUpdatedAt = typeof revision === "number" && Number.isSafeInteger(revision) ? revision : undefined;
+    if (!found.card.metadata?.archivedAt && expectedUpdatedAt === undefined) return { ok: false, errors: ["Workboard did not report the card's revision."] };
+    const pending = branch.state === "discarded" ? branch : { ...branch, state: "discarding" as const, updatedAt: (deps.now ?? Date.now)() };
+    if (pending !== branch) ledger.saveCardBranch(pending);
+    if (!found.card.metadata?.archivedAt) {
+      const archived = await workboardPort(deps.run, deps.callGateway).archiveCard({ id: found.cardId, expectedUpdatedAt });
+      if (!archived.ok) return { ok: false, errors: [`The card could not be archived: ${failureText(archived)}`] };
+    }
+    const discarded = await discardCardBranch({ git: deps.git ?? cliGitPort(), ledger, now: deps.now }, pending);
+    if (!discarded.ok) return { ok: false, errors: discarded.errors };
+    return { ok: true, cardId: found.cardId, archived: true };
+  });
+}
+
+/** `review-run`: reviews the branch of one card that waits for review, or every such card of the squad. */
+export async function runBranchReview(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const ledger = deps.ledger;
+  if (!ledger || ledger.unavailable) {
+    return { ok: false, errors: [`The ledger that tracks branches is unavailable${ledger?.unavailable ? `: ${ledger.unavailable}` : "."}`] };
+  }
+  const result = await reviewWaitingBranches(
+    {
+      run: deps.run,
+      git: deps.git ?? cliGitPort(),
+      ledger,
+      callGateway: deps.callGateway,
+      readHostConfig: deps.readHostConfig,
+      startCard: deps.startCard,
+      now: deps.now,
+    },
+    manifest,
+    str(args.cardId)?.trim() || undefined,
+    true,
+  );
+  return result.errors.length && !result.reviewed.length
+    ? { ok: false, errors: result.errors }
+    : { ok: true, reviewed: result.reviewed.map((row) => ({ cardId: row.cardId, state: row.state })), errors: result.errors };
+}
+
+export async function runDispatch(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  if (args.confirm !== true) {
+    return { ok: false, errors: ["dispatch needs confirm:true"] };
+  }
+  const port = workboardPort(deps.run, deps.callGateway);
+  try {
+    await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig?.(), deps.callGateway);
+  } catch (error) {
+    return { ok: false, errors: [formatErrorMessage(error)] };
+  }
+  const dispatched = await port.dispatch(manifest.id);
+  if (!dispatched.ok) {
+    return { ok: false, errors: dispatched.errors };
+  }
+  const started = Array.isArray(dispatched.value.started) ? dispatched.value.started.length : 0;
+  const failures = Array.isArray(dispatched.value.startFailures) ? dispatched.value.startFailures.length : 0;
+  return { ok: true, started, failures };
+}

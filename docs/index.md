@@ -1,0 +1,50 @@
+---
+title: ClawSquads
+description: Turn one goal into a coordinated, sandboxed team of OpenClaw agents.
+order: 1
+---
+
+# ClawSquads
+
+**Tell your agent what you need. Approve the plan. Watch the squad work.**
+
+ClawSquads is an OpenClaw plugin that turns one goal into a team of agents. Each member is built from a versioned template, scoped to the tools and network endpoints its role needs, and shares a Workboard, a team library and an interactive Control UI tab.
+
+OpenClaw runs the agents and dispatches their work through Workboard. ClawSquads supplies the team, the workflow and the controls to inspect each handoff.
+
+![The ClawSquads tab: four members at work, a task box, a review waiting for approval, and the live task list.](../.github/assets/clawsquads-tab.jpg)
+
+## How it works
+
+1. **Ask.** Tell your main agent "Set up a ClawSquad to `<your goal>`". It inspects the available models and agents and files a proposal that explains each member's role, tools and model choice.
+2. **Approve.** Review or edit the plan in the **ClawSquads** tab. Nothing is created until you approve it.
+3. **Run and observe.** Follow progress in **Squad**, **Journey**, **Members**, **Board**, **Results** and **Library**.
+
+![Journey, Board, Workflows and Results views of a four-member squad.](../.github/assets/clawsquads-screens.jpg)
+
+## Documentation
+
+| Page | What it covers |
+| --- | --- |
+| [Getting started](getting-started.md) | Prerequisites, install, and your first squad |
+| [Concepts](concepts.md) | Squads, tiers, templates, presets, the brief, Workboard, ledger and library |
+| [Workflows](workflows.md) | Step graphs, approvals, handoffs, runs and scheduling |
+| [Security](security.md) | Sandboxing, network policy, approval gates and local-only routing |
+| [Presets and templates](presets-and-templates.md) | Every bundled preset and stock template |
+| [MCP profiler](mcp-profiler.md) | Split a large tool catalog into scoped profiles |
+| [Manifest](manifest.md) | The squad manifest and plugin configuration |
+| [CLI](cli.md) | The `openclaw clawsquads` commands |
+| [Tools](tools.md) | Agent tools, gateway methods and HTTP routes |
+| [Troubleshooting](troubleshooting.md) | Doctor checks and common fixes |
+| [Contributing](contributing.md) | Development setup, checks and tests |
+| [Benchmarks](benchmarks.md) | Measured results |
+
+## Requirements
+
+- OpenClaw 2026.12.15 or later
+- Node.js 22 or later
+- The `openshell` and `workboard` plugins enabled on the Gateway
+
+ClawSquads does not replace OpenClaw's agent runner, Workboard dispatcher or Lobster engine. It orchestrates who runs what, with which tools and boundaries, and gives operators one surface to approve, inspect and iterate.
+
+License: MIT.

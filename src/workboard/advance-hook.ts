@@ -1,0 +1,109 @@
+// Keeps a board moving without a click: when a squad member's run ends, one `workboard dispatch`
+// pass starts whatever became ready (a card whose parents just finished). One pass per squad at a
+// time; an `agent_end` that lands during a pass asks for one more pass instead of a second process.
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import type { OpenClawPluginApi } from "../../api.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { workboardPort } from "../host/host-port.js";
+import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { verifyBoardDispatch } from "../squad/routing/model-routing.js";
+import { failureText } from "../values.js";
+
+/** The ids of the squads whose coordinator or specialists include `agentId`. */
+export function squadIdsForMember(manifests: readonly SquadManifest[], agentId: string | undefined): string[] {
+  if (!agentId) return [];
+  return manifests.filter((manifest) => listFirstClassMembers(manifest).some((member) => member.id === agentId)).map((manifest) => manifest.id);
+}
+
+export type FlightState = { running: boolean; again: boolean };
+
+/** A request while idle starts a pass; while a pass runs it only sets the run-again flag. */
+export function flightRequest(state: FlightState | undefined): { state: FlightState; start: boolean } {
+  return state?.running ? { state: { running: true, again: true }, start: false } : { state: { running: true, again: false }, start: true };
+}
+
+/** A finished pass: run again when requested during it, else go idle. */
+export function flightFinish(state: FlightState): { state: FlightState; start: boolean } {
+  return state.again ? { state: { running: true, again: false }, start: true } : { state: { running: false, again: false }, start: false };
+}
+
+/** Single-flight board passes per squad; `pass` never needs to handle its own overlap. */
+export function createBoardAdvancer(pass: (squadId: string) => Promise<void>, onError: (squadId: string, error: unknown) => void) {
+  const flights = new Map<string, FlightState>();
+  const launch = (squadId: string): void => {
+    void (async () => {
+      try {
+        await pass(squadId);
+      } catch (error) {
+        onError(squadId, error);
+      }
+      const next = flightFinish(flights.get(squadId) ?? { running: true, again: false });
+      if (next.start) {
+        flights.set(squadId, next.state);
+        launch(squadId);
+      } else {
+        flights.delete(squadId);
+      }
+    })();
+  };
+  return {
+    request(squadId: string, options?: { ifIdle: boolean }): void {
+      if (options?.ifIdle && flights.has(squadId)) return;
+      const next = flightRequest(flights.get(squadId));
+      flights.set(squadId, next.state);
+      if (next.start) launch(squadId);
+    },
+  };
+}
+
+export type BoardAdvanceDeps = {
+  listManifests: () => SquadManifest[];
+  readHostConfig: () => unknown;
+  run: ClawCommandRunner;
+  /** The in-process gateway call; without it each pass starts a CLI process. */
+  callGateway?: GatewayRpcCaller;
+  /** Requested after each board pass and never awaited by it: reviews the branches of cards that now wait for review.
+   * One run per squad at a time. */
+  afterPass?: (squadId: string) => Promise<void>;
+  checkBoard?: (squadId: string) => void;
+};
+
+export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdvanceDeps): void {
+  // A review waits on a model, so it runs beside the board passes and never holds a dispatch.
+  const reviews = createBoardAdvancer(
+    async (squadId) => {
+      await deps.afterPass?.(squadId);
+    },
+    (squadId, error) => {
+      api.logger.warn(`clawsquads: branch review for ${squadId} failed: ${formatErrorMessage(error)}`);
+    },
+  );
+  const advancer = createBoardAdvancer(
+    async (squadId) => {
+      // A coalesced pass can run after the manifest or the host's model selection changed.
+      const manifest = deps.listManifests().find((entry) => entry.id === squadId);
+      if (!manifest) return;
+      const port = workboardPort(deps.run, deps.callGateway);
+      await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig(), deps.callGateway);
+      const dispatched = await port.dispatch(squadId);
+      if (!dispatched.ok) {
+        api.logger.warn(`clawsquads: board pass for ${squadId} failed: ${failureText(dispatched).trim().slice(0, 200)}`);
+      }
+      deps.checkBoard?.(squadId);
+      if (deps.afterPass) reviews.request(squadId);
+    },
+    (squadId, error) => {
+      api.logger.warn(`clawsquads: board pass for ${squadId} failed: ${formatErrorMessage(error)}`);
+    },
+  );
+  api.on("agent_end", (_event, ctx) => {
+    try {
+      for (const squadId of squadIdsForMember(deps.listManifests(), ctx.agentId)) {
+        advancer.request(squadId);
+      }
+    } catch (error) {
+      api.logger.warn(`clawsquads: board advance hook failed: ${formatErrorMessage(error)}`);
+    }
+  });
+}

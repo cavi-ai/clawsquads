@@ -1,0 +1,30 @@
+{
+  "id": "campfire",
+  "label": "Campfire",
+  "tokens": {
+    "bg": "#120e24",
+    "bg2": "#1a1433",
+    "ink": "#f6efe6",
+    "dim": "#a99fc9",
+    "gold": "#ffc857",
+    "hot": "#ff5d8f",
+    "cyan": "#5ad1c8",
+    "lime": "#7bd88f",
+    "red": "#ff6b6b",
+    "orange": "#ff8a3d",
+    "shadow": "#07051a",
+    "tile": "#221a42",
+    "tile2": "#2d2357"
+  },
+  "font": "\"Pixelify Sans\", \"Nunito\", system-ui, sans-serif",
+  "flags": { "pixelate": false, "scanlines": false },
+  "shape": {
+    "radius": "lg",
+    "borderWidth": "hairline",
+    "density": "cozy",
+    "caseStyle": "sentence",
+    "shadowStyle": "soft",
+    "motion": "arcade",
+    "tileStyle": "card"
+  }
+}

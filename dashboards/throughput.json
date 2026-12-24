@@ -1,0 +1,12 @@
+{
+  "id": "throughput",
+  "label": "Throughput",
+  "tiles": [
+    { "kind": "bars", "title": "In flight by member", "source": "cards.inFlightByMember" },
+    { "kind": "bars", "title": "Done by member", "source": "cards.doneByMember" },
+    { "kind": "bars", "title": "Facts by scope", "source": "memory.factsByScope" },
+    { "kind": "bars", "title": "Runs by member", "source": "ledger.runsByMember" },
+    { "kind": "bars", "title": "Success rate by member", "source": "ledger.successRateByMember", "unit": "%" },
+    { "kind": "table", "title": "Stamp timeline", "source": "ledger.stampTimeline", "limit": 20 }
+  ]
+}

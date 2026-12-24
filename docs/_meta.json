@@ -1,0 +1,18 @@
+{
+  "title": "ClawSquads",
+  "pages": [
+    { "file": "index.md", "title": "ClawSquads" },
+    { "file": "getting-started.md", "title": "Getting started" },
+    { "file": "concepts.md", "title": "Concepts" },
+    { "file": "workflows.md", "title": "Workflows" },
+    { "file": "security.md", "title": "Security" },
+    { "file": "presets-and-templates.md", "title": "Presets and templates" },
+    { "file": "mcp-profiler.md", "title": "MCP profiler" },
+    { "file": "manifest.md", "title": "Manifest" },
+    { "file": "cli.md", "title": "CLI" },
+    { "file": "tools.md", "title": "Tools" },
+    { "file": "troubleshooting.md", "title": "Troubleshooting" },
+    { "file": "contributing.md", "title": "Contributing" },
+    { "file": "benchmarks.md", "title": "Benchmarks" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "arcade",
+  "label": "Arcade",
+  "tokens": {
+    "bg": "#07061a",
+    "bg2": "#0f0c33",
+    "ink": "#f4f1ff",
+    "dim": "#9a94c9",
+    "gold": "#ffd23f",
+    "hot": "#ff2e88",
+    "cyan": "#29e6ff",
+    "lime": "#6cff5c",
+    "red": "#ff3b3b",
+    "orange": "#ff9b2e",
+    "shadow": "#000",
+    "tile": "#171449",
+    "tile2": "#241e6b"
+  },
+  "font": "\"Courier New\", \"Lucida Console\", Menlo, monospace",
+  "flags": { "pixelate": true, "scanlines": false }
+}

@@ -1,0 +1,358 @@
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { askAgentForJson } from "../runners/ask-coordinator.js";
+import { askModelForJson } from "../runners/ask-model.js";
+import { verifyModelRoutes } from "../squad/routing/model-routing.js";
+import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { validateWorkflowProposal, workflowProposalSchema } from "../workflow/workflow-proposals.js";
+import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../workflow/lobster/lobster-runner.js";
+import type { WorkflowEngineAdapter } from "../workflow/engine-adapter.js";
+import {
+  compareWorkflowEngines,
+  defaultWorkflowEngineRegistry,
+  importDeclarativeGraphToSquadWorkflow,
+  langGraphEngineAdapter,
+  lobsterEngineAdapter,
+  resolveWorkflowEngineId,
+  workboardEngineAdapter,
+} from "../workflow/adapters/index.js";
+import { DEFAULT_MEMORY_ADAPTER_ID, defaultMemoryAdapterRegistry, resolveMemoryAdapterId } from "../memory/adapters/index.js";
+import { WORKFLOW_PROJECT_ID_MAX } from "../workflow/workboard-workflow.js";
+import { str } from "./helpers.js";
+import type { PanelActionDeps, PanelActionResult } from "./types.js";
+
+async function designRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, model?: string): Promise<PanelActionResult | undefined> {
+  if (manifest.modelRouting !== "local-only") return;
+  const { id, model: assigned } = manifest.coordinator;
+  if (assigned && model && model !== assigned) {
+    return { ok: false, errors: ["Workflow design requires the coordinator's assigned local model."] };
+  }
+  try {
+    await verifyModelRoutes(manifest, deps.run, deps.readHostConfig?.(), { agentId: id, model }, deps.callGateway);
+  } catch (error) {
+    return { ok: false, errors: [formatErrorMessage(error)] };
+  }
+}
+
+function workflowRosterPrompt(manifest: SquadManifest): string {
+  const roster = listFirstClassMembers(manifest).map(({ id, tier, role, domain, delegates }) =>
+    ({ id, tier, role, domain, delegates }));
+  const profiles = manifest.ephemerals.map(({ id, purpose, owner, memory }) => ({ id, purpose, owner, memory }));
+  return `Choose every step's runner only from this roster.\n` +
+    `Standing members: ${JSON.stringify(roster)}\n` +
+    `Ephemeral profiles: ${JSON.stringify(profiles)}\n` +
+    'Only standing members can run a Workboard card. Use "ephemeral" for an optional profile the runner should spawn. ' +
+    'When a profile has an owner, that owner must run the step. Private profiles keep notes between runs. ' +
+    'Set "ephemeralMode": "context" to consult private notes while the runner does the work. Otherwise the profile performs the step.\n\n';
+}
+
+export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>, model?: string): Promise<PanelActionResult> {
+  const goal = str(args.goal)?.trim();
+  if (!goal) {
+    return { ok: false, errors: ["workflow-propose needs goal"] };
+  }
+  const projectId = str(args.project)?.trim();
+  const project = projectId ? listProjects(manifest).find((entry) => entry.id === projectId) : undefined;
+  if (projectId && (projectId.length > WORKFLOW_PROJECT_ID_MAX || !project)) {
+    return { ok: false, errors: [`workflow-propose: project ${JSON.stringify(projectId.slice(0, WORKFLOW_PROJECT_ID_MAX))} is not in this squad's projects`] };
+  }
+  const prompt =
+    `Design a workflow — a graph of steps with dependencies — for squad ${JSON.stringify(manifest.id)} ` +
+    `to accomplish this goal:\n\n${goal}\n\n` +
+    (project ? `The workflow is scoped to the project ${JSON.stringify(project.name ?? project.id)} at ${JSON.stringify(project.path)}; plan its steps for work in that folder.\n\n` : "") +
+    workflowRosterPrompt(manifest) +
+    `Reply with one JSON object, every key and string double-quoted, in exactly this shape:\n` +
+    `{"id":"review-a-change","name":"Review a change","goal":"...","steps":[` +
+    `{"id":"plan","title":"Plan the change","runner":"<roster id>"},` +
+    `{"id":"build","title":"Build it","runner":"<roster id>","needs":["plan"]}]}\n` +
+    `Rules: every id is lower-kebab (a-z, 0-9, dashes, no leading dash), at most 48 characters. ` +
+    `"needs" is an array of other step ids; leave it out for a step that needs nothing. ` +
+    `"title" is at most 120 characters. Optional "notes" is a string; optional "priority" is one of ` +
+    `"low", "normal", "high", "urgent". Leave a key out rather than setting it to null.`;
+  // A PROPOSAL only — see this file's header. Nothing is written here.
+  const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
+  const failure = await designRouteFailure(deps, manifest, model);
+  if (failure) return failure;
+  const result = model
+    ? await askModelForJson(deps.run, { ...request, model, modelRouting: manifest.modelRouting })
+    : await askAgentForJson({ run: deps.run }, { ...request, squadId: manifest.id, purpose: "design" });
+  const session = "sessionKey" in result && typeof result.sessionKey === "string" ? { sessionKey: result.sessionKey } : {};
+  if (!result.ok) {
+    return { ok: false, errors: result.errors, ...session };
+  }
+  // The project is the operator's pick, applied client-side on approve; a coordinator never assigns one.
+  const { project: _proposedProject, ...proposal } = result.data;
+  return { ok: true, proposal, ...session };
+}
+
+/** Reject: the operator turned a pending (agent-submitted) workflow proposal down; it leaves the
+ * pending store. Never touches the manifest. */
+export async function runWorkflowReject(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const workflowId = str(args.workflowId)?.trim();
+  if (!workflowId) {
+    return { ok: false, errors: ["workflow-reject needs workflowId"] };
+  }
+  if (!deps.workflowProposals) {
+    return { ok: false, errors: ["workflow-reject: pending proposals are not available"] };
+  }
+  const removed = await deps.workflowProposals.remove(manifest.id, workflowId, { proposalId: str(args.proposalId) ?? null });
+  return removed ? { ok: true, workflowId } : { ok: false, errors: [`no pending workflow proposal ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+}
+
+/** Runs a squad workflow through the embedded `@clawdbot/lobster/core` runtime. */
+export async function runWorkflowLobsterRun(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const workflowId = str(args.workflowId)?.trim();
+  if (!workflowId) return { ok: false, errors: ["workflow-lobster-run needs workflowId"] };
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+  const res = await runSquadLobsterWorkflow({
+    manifest,
+    workflow,
+    hostConfig: deps.readHostConfig?.(),
+    approvals: { run: deps.run, callGateway: deps.callGateway, ledger: deps.ledger },
+    runtime: deps.lobsterRuntime,
+  });
+  if (!res.ok) return { ok: false, errors: res.errors };
+  return { ...res, workflowId };
+}
+
+/** Resumes or cancels a paused Lobster workflow approval checkpoint. */
+export async function runWorkflowLobsterResume(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const token = str(args.token)?.trim() || undefined;
+  const approvalId = str(args.approvalId)?.trim() || undefined;
+  if (!token && !approvalId) return { ok: false, errors: ["workflow-lobster-resume needs token or approvalId"] };
+  const cancel = args.cancel === true;
+  const approve = typeof args.approve === "boolean" ? args.approve : true;
+  const res = await resumeSquadLobsterWorkflow({
+    manifest,
+    token,
+    approvalId,
+    approve,
+    cancel,
+    hostConfig: deps.readHostConfig?.(),
+    approvals: { run: deps.run, callGateway: deps.callGateway, ledger: deps.ledger },
+    runtime: deps.lobsterRuntime,
+  });
+  if (!res.ok) return { ok: false, errors: res.errors };
+  return { ...res };
+}
+
+const MAX_REFINE_INSTRUCTION_CHARS = 1500;
+
+/** Asks the squad coordinator to refine one workflow (or one target step/phase) and returns a
+ * validated proposal only — never writes the manifest directly. */
+export async function runWorkflowRefine(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+  model?: string,
+): Promise<PanelActionResult> {
+  const instruction = str(args.instruction)?.trim() ?? "";
+  if (!instruction) {
+    return { ok: false, errors: ["workflow-refine needs instruction"] };
+  }
+  if (instruction.length > MAX_REFINE_INSTRUCTION_CHARS) {
+    return { ok: false, errors: [`instruction must be at most ${MAX_REFINE_INSTRUCTION_CHARS} characters`] };
+  }
+  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow);
+  if (!parsedCurrent.ok) return parsedCurrent;
+  const current = parsedCurrent.workflow;
+  const stepId = str(args.stepId)?.trim() || undefined;
+  if (stepId && !current.steps.some((step) => step.id === stepId)) {
+    return { ok: false, errors: [`workflow-refine: step ${JSON.stringify(stepId)} not found in workflow ${JSON.stringify(current.id)}`] };
+  }
+  const scopeLine = stepId
+    ? `Focus your edit on step ${JSON.stringify(stepId)}. Keep its ID and leave all other steps intact.`
+    : "Update the workflow as requested while keeping existing step IDs intact where possible.";
+  const prompt =
+    `Revise this existing workflow for squad ${JSON.stringify(manifest.id)}.\n\n` +
+    `Instruction: ${instruction}\n\n` +
+    `${scopeLine}\n\n` +
+    `Current workflow JSON:\n${JSON.stringify(current, null, 2)}\n\n` +
+    workflowRosterPrompt(manifest) +
+    `Reply with one JSON object representing the FULL updated workflow, double-quoted, preserving "id": ${JSON.stringify(current.id)}.`;
+  const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
+  const failure = await designRouteFailure(deps, manifest, model);
+  if (failure) return failure;
+  const result = model
+    ? await askModelForJson(deps.run, { ...request, model, modelRouting: manifest.modelRouting })
+    : await askAgentForJson({ run: deps.run }, { ...request, squadId: manifest.id, purpose: "design" });
+  const session = "sessionKey" in result && typeof result.sessionKey === "string" ? { sessionKey: result.sessionKey } : {};
+  if (!result.ok) {
+    return { ok: false, errors: result.errors, ...session };
+  }
+  // Preserve the operator's workflow id and project scope regardless of model drift.
+  const proposal = {
+    ...result.data,
+    id: current.id,
+    ...(current.project ? { project: current.project } : {}),
+  };
+  if (!current.project) delete (proposal as { project?: unknown }).project;
+  if (stepId) {
+    const revised = proposal.steps.find((step) => step.id === stepId);
+    if (!revised) return { ok: false, errors: [`The refinement did not return step ${JSON.stringify(stepId)}`], ...session };
+    const checked = validateWorkflowProposal(manifest, { ...current, steps: current.steps.map((step) => step.id === stepId ? revised : step) });
+    return checked.ok ? { ok: true, proposal: checked.workflow, stepId, ...session } : { ...checked, ...session };
+  }
+  const checked = validateWorkflowProposal(manifest, proposal);
+  return checked.ok ? { ok: true, proposal: checked.workflow, ...session } : { ...checked, ...session };
+}
+
+/** Lists every registered workflow engine adapter and its capabilities. */
+export function runWorkflowEngineList(deps: PanelActionDeps): PanelActionResult {
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  return { ok: true, engines: registry.list() };
+}
+
+/** Exports a workflow specification via a registered adapter (e.g. `langgraph` JSON/Python or `lobster` YAML). */
+export function runWorkflowEngineExport(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): PanelActionResult {
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  const engineId = str(args.engine)?.trim().toLowerCase() || "langgraph";
+  const workflowId = str(args.workflowId)?.trim();
+  if (!workflowId) return { ok: false, errors: ["workflow-engine-export needs workflowId"] };
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+  const adapter = registry.get(engineId);
+  if (!adapter) {
+    const known = registry.list().map((entry) => entry.id).join(", ");
+    return { ok: false, errors: [`unknown workflow engine ${JSON.stringify(engineId)} (known: ${known || "none"})`] };
+  }
+  if (!adapter.exportSpec) {
+    return { ok: false, errors: [`workflow engine ${JSON.stringify(engineId)} does not support export`] };
+  }
+  const format = str(args.format)?.trim() || undefined;
+  const exported = adapter.exportSpec(manifest, workflow, format ? { format } : undefined);
+  if (!exported.ok) return { ok: false, errors: exported.errors };
+  return { ok: true, workflowId, ...exported.spec };
+}
+
+/** Registered adapters can replace an id. Only the built-ins below enforce local routing themselves. */
+function unverifiedEngine(manifest: SquadManifest, adapter: WorkflowEngineAdapter): boolean {
+  return manifest.modelRouting === "local-only" &&
+    adapter !== workboardEngineAdapter && adapter !== lobsterEngineAdapter && adapter !== langGraphEngineAdapter;
+}
+
+/** Runs a workflow through any registered WorkflowEngineAdapter (workboard, lobster, langgraph, custom). */
+export async function runWorkflowEngineRun(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  const workflowId = str(args.workflowId)?.trim();
+  if (!workflowId) return { ok: false, errors: ["workflow-engine-run needs workflowId"] };
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+  const engineId = resolveWorkflowEngineId(manifest, workflow, str(args.engine));
+  const adapter = registry.get(engineId);
+  if (!adapter) {
+    const known = registry.list().map((entry) => entry.id).join(", ");
+    return { ok: false, errors: [`unknown workflow engine ${JSON.stringify(engineId)} (known: ${known || "none"})`] };
+  }
+  if (unverifiedEngine(manifest, adapter)) return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
+  const res = await adapter.run({
+    manifest,
+    workflow,
+    args,
+    panelDeps: deps,
+    hostConfig: deps.readHostConfig?.(),
+    fetch: deps.engineFetch,
+  });
+  if (!res.ok) return { ok: false, errors: res.errors };
+  return { ...res, workflowId };
+}
+
+/** Resumes a paused workflow through a registered WorkflowEngineAdapter. */
+export async function runWorkflowEngineResume(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  const workflowId = str(args.workflowId)?.trim();
+  if (!workflowId) return { ok: false, errors: ["workflow-engine-resume needs workflowId"] };
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+  const engineId = resolveWorkflowEngineId(manifest, workflow, str(args.engine));
+  const adapter = registry.get(engineId);
+  if (!adapter) {
+    const known = registry.list().map((entry) => entry.id).join(", ");
+    return { ok: false, errors: [`unknown workflow engine ${JSON.stringify(engineId)} (known: ${known || "none"})`] };
+  }
+  if (!adapter.resume) {
+    return { ok: false, errors: [`workflow engine ${JSON.stringify(engineId)} does not support resume`] };
+  }
+  const approved = typeof args.approve === "boolean" ? args.approve : args.approved;
+  if (typeof approved !== "boolean" && args.cancel !== true) {
+    return { ok: false, errors: ["workflow-engine-resume needs an explicit approval or cancellation"] };
+  }
+  if (unverifiedEngine(manifest, adapter)) return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
+  const res = await adapter.resume({
+    manifest,
+    workflow,
+    token: str(args.token)?.trim() || undefined,
+    approvalId: str(args.approvalId)?.trim() || undefined,
+    threadId: str(args.threadId)?.trim() || undefined,
+    stepId: str(args.stepId)?.trim() || undefined,
+    approved: args.cancel !== true && approved === true,
+    args,
+    panelDeps: deps,
+    hostConfig: deps.readHostConfig?.(),
+    fetch: deps.engineFetch,
+  });
+  if (!res.ok) return { ok: false, errors: res.errors };
+  return { ...res, workflowId };
+}
+
+/** Validates and compares one workflow across all registered engines (Lobster default, LangGraph, Workboard, custom). */
+export function runWorkflowEngineCompare(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): PanelActionResult {
+  const workflowId = str(args.workflowId)?.trim();
+  if (!workflowId) return { ok: false, errors: ["workflow-engine-compare needs workflowId"] };
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  return { ok: true, ...compareWorkflowEngines(manifest, workflow, registry) };
+}
+
+/** Imports a declarative Graph v1 JSON object into a validated workflow proposal (never writes the manifest). */
+export function runWorkflowGraphImport(
+  _deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): PanelActionResult {
+  const defaultRunner = str(args.defaultRunner)?.trim() || manifest.coordinator.id;
+  const project = str(args.project)?.trim() || undefined;
+  const imported = importDeclarativeGraphToSquadWorkflow(args.graph, {
+    defaultRunner,
+    ...(project ? { project } : {}),
+  });
+  if (!imported.ok) return { ok: false, errors: imported.errors };
+  const checked = validateWorkflowProposal(manifest, imported.workflow);
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  return { ok: true, proposal: checked.workflow, graphId: imported.graph.id };
+}
+
+/** Lists registered pluggable memory adapters and reports the squad's resolved adapter (default: knowledge). */
+export function runMemoryAdapterList(manifest: SquadManifest): PanelActionResult {
+  return {
+    ok: true,
+    defaultAdapter: DEFAULT_MEMORY_ADAPTER_ID,
+    configuredAdapter: resolveMemoryAdapterId(manifest),
+    adapters: defaultMemoryAdapterRegistry.list(),
+  };
+}

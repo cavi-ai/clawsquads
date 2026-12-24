@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "name": "Media Studio",
+  "description": "An ongoing series with separate audio and video leads, a mixer, an editor and private continuity notes for each lead.",
+  "coordinator": {
+    "id": "producer",
+    "role": "series producer",
+    "tools": { "allow": ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"] },
+    "identity": { "name": "Producer", "emoji": "🎬" }
+  },
+  "specialists": [
+    {
+      "id": "audio",
+      "role": "audio director",
+      "domain": "audio",
+      "identity": { "name": "Audio director", "emoji": "🎧" },
+      "delegates": ["mixer"],
+      "tools": { "allow": ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"] },
+      "persona": "Own the sonic direction and final listening notes. Use the squad roster to delegate technical audio review to the mixer. Keep only approved continuity decisions in your private notes profile."
+    },
+    {
+      "id": "mixer",
+      "role": "mix engineer",
+      "domain": "mix",
+      "tools": { "allow": ["read", "write"] },
+      "identity": { "name": "Mixer", "emoji": "🎚️" },
+      "persona": "Assess dialogue clarity, level balance, clipping and sync on the supplied mix. Return timestamped findings and distinguish measurements from listening judgments."
+    },
+    {
+      "id": "video",
+      "role": "video director",
+      "domain": "video",
+      "identity": { "name": "Video director", "emoji": "🎥" },
+      "delegates": ["editor"],
+      "tools": { "allow": ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history", "view_image"] },
+      "persona": "Own pacing and visual continuity. Use the squad roster to delegate the cut review to the editor. Keep only approved continuity decisions in your private notes profile."
+    },
+    {
+      "id": "editor",
+      "role": "video editor",
+      "domain": "edit",
+      "tools": { "allow": ["read", "write", "view_image"] },
+      "identity": { "name": "Editor", "emoji": "✂️" },
+      "persona": "Check cut timing, framing and captions against the approved treatment. Return a timecoded edit list with a reason for each proposed change."
+    }
+  ],
+  "ephemerals": [
+    {
+      "id": "sound-notes",
+      "owner": "audio",
+      "purpose": "Recall approved sound references and record mix decisions for the next episode.",
+      "memory": "private",
+      "tools": { "allow": ["read", "write", "memory_search", "memory_get"] },
+      "persona": "Search your own memory for approved mix decisions. Save only explicitly approved decisions in memory/ as Markdown. Return a short brief without raw takes or transcripts.",
+      "identity": { "emoji": "🎙️" }
+    },
+    {
+      "id": "cut-notes",
+      "owner": "video",
+      "purpose": "Recall approved framing, pacing and caption conventions for the next episode.",
+      "memory": "private",
+      "tools": { "allow": ["read", "write", "memory_search", "memory_get"] },
+      "persona": "Search your own memory for approved edit decisions. Save only explicitly approved conventions in memory/ as Markdown. Return a short brief without source footage.",
+      "identity": { "emoji": "🎞️" }
+    }
+  ],
+  "workflows": [{
+    "id": "episode-review",
+    "name": "Episode review",
+    "goal": "Review an episode against the series brief and collect a human release decision.",
+    "steps": [
+      {
+        "id": "brief", "title": "Confirm the cut, mix and review brief", "runner": "producer",
+        "outputs": ["brief.md"],
+        "check": "Identify the approved references, rights status, duration and accessible source versions."
+      },
+      {
+        "id": "sound", "title": "Review the soundtrack with the mixer", "runner": "audio",
+        "needs": ["brief"], "ephemeral": "sound-notes", "ephemeralMode": "context",
+        "inputs": ["brief.md"], "outputs": ["sound.md"],
+        "notes": "Use sessions_spawn with the mix engineer's exact roster id for a technical review of the approved source references. Compare the findings with the approved sound decisions and write your own report. Record unavailable checks.",
+        "check": "List measured levels, sync issues, listening notes and unresolved checks."
+      },
+      {
+        "id": "picture", "title": "Review the cut with the editor", "runner": "video",
+        "needs": ["brief"], "ephemeral": "cut-notes", "ephemeralMode": "context",
+        "inputs": ["brief.md"], "outputs": ["picture.md"],
+        "notes": "Use sessions_spawn with the video editor's exact roster id to review the approved cut. Compare the findings with the approved edit decisions and write your own report. Record unavailable checks.",
+        "check": "List timecoded edits, framing and caption checks and unresolved issues."
+      },
+      {
+        "id": "approval", "title": "Watch and listen before release", "runner": "producer",
+        "needs": ["sound", "picture"], "inputs": ["sound.md", "picture.md"],
+        "approval": { "prompt": "Have you watched the cut, listened to the mix and cleared the outstanding issues for release?" }
+      }
+    ]
+  }, {
+    "id": "episode-production",
+    "name": "Episode production plan",
+    "goal": "Prepare the next episode's sound and picture briefs, resolve scheduling conflicts and get a human decision before production starts.",
+    "steps": [
+      {
+        "id": "prep", "title": "Set scope and schedule", "runner": "producer",
+        "outputs": ["episode-plan.md"],
+        "notes": "Record the episode identifier, audience, running time, delivery dates and approved references. Separate confirmed decisions from open questions.",
+        "check": "Name each missing source, clearance or deadline and who can confirm it."
+      },
+      {
+        "id": "audio-brief", "title": "Plan the sound handoff", "runner": "audio",
+        "needs": ["prep"], "ephemeral": "sound-notes", "ephemeralMode": "context",
+        "inputs": ["episode-plan.md"], "outputs": ["audio-brief.md"],
+        "notes": "Compare the plan with approved sound decisions. Use sessions_spawn with the mix engineer's exact roster id to check delivery constraints. Write a brief covering dialogue sources, track layout, sync references, target levels and mix review dates.",
+        "check": "Flag conflicts with prior decisions, unavailable sources and any target level awaiting approval."
+      },
+      {
+        "id": "video-brief", "title": "Plan the picture handoff", "runner": "video",
+        "needs": ["prep"], "ephemeral": "cut-notes", "ephemeralMode": "context",
+        "inputs": ["episode-plan.md"], "outputs": ["video-brief.md"],
+        "notes": "Compare the plan with approved edit decisions. Use sessions_spawn with the video editor's exact roster id to check delivery constraints. Write a brief covering source versions, framing, timing, captions and the picture lock date.",
+        "check": "Flag changes to series continuity, unavailable sources and outstanding clearance questions."
+      },
+      {
+        "id": "plan-review", "title": "Reconcile both briefs", "runner": "producer",
+        "needs": ["prep", "audio-brief", "video-brief"],
+        "inputs": ["episode-plan.md", "audio-brief.md", "video-brief.md"], "outputs": ["production-plan.md"],
+        "check": "Match source versions, duration and sync points across both briefs. List each remaining blocker with its owner and proposed resolution."
+      },
+      {
+        "id": "approval", "title": "Approve production", "runner": "producer",
+        "needs": ["plan-review"], "inputs": ["production-plan.md"],
+        "approval": { "prompt": "Have you reviewed production-plan.md and cleared the proposed dates, source rights and handoffs for this episode?" }
+      },
+      {
+        "id": "release-plan", "title": "Share the approved plan", "runner": "producer",
+        "needs": ["plan-review", "approval"], "inputs": ["production-plan.md"], "outputs": ["approved-plan.md"],
+        "notes": "Record only the approved plan and its named owners for the team. Do not produce or publish media.",
+        "check": "Identify the episode, agreed handoff dates and the approved sound and picture decisions."
+      }
+    ]
+  }],
+  "sandbox": { "enabled": true, "backend": "openshell" },
+  "ui": { "dashboards": ["overview"] }
+}

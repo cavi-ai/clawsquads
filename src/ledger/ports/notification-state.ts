@@ -1,0 +1,101 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { OpenClawPluginApi } from "../../../api.js";
+import { withImmediateTx } from "../sqlite-tx.js";
+
+export type NoticeGeneration = NonNullable<Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["captureSessionGeneration"]>>>;
+// The host always resolves the current store. Never pass a persisted file path back to it.
+export type NoticeTarget = Omit<NoticeGeneration, "storePath"> & { localOnly?: boolean };
+export type PendingNotice = { target: NoticeTarget; text: string; local: boolean; squad?: string };
+export type NoticeDelivery = "channel" | "transcript" | "skipped" | "superseded";
+export type NotificationState = ReturnType<typeof openNotificationState>;
+
+const DAY_MS = 86_400_000;
+
+/** Routing and delivery receipts only. Workboard owns the events and OpenClaw owns the decisions. */
+export function openNotificationState(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS notice_targets (
+      ref TEXT PRIMARY KEY, board TEXT, target TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS notice_targets_board ON notice_targets(board);
+    CREATE TABLE IF NOT EXISTS session_notices (
+      id TEXT PRIMARY KEY, pending TEXT, created INTEGER NOT NULL, delivery TEXT
+    );
+    CREATE TABLE IF NOT EXISTS gate_prompts (
+      binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL
+    );
+  `);
+  const hasDelivery = db.prepare("SELECT 1 FROM pragma_table_info('session_notices') WHERE name = 'delivery'");
+  if (!hasDelivery.get()) {
+    withImmediateTx(db, () => {
+      if (!hasDelivery.get()) db.exec("ALTER TABLE session_notices ADD COLUMN delivery TEXT");
+    });
+  }
+  const existing = db.prepare("SELECT target, created FROM notice_targets WHERE ref = ?");
+  const receipt = db.prepare("SELECT approval, expires, attempts FROM gate_prompts WHERE binding = ?");
+  const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
+  const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
+  return {
+    prune(now: number) {
+      withImmediateTx(db, () => {
+        db.prepare("UPDATE session_notices SET pending = NULL WHERE pending IS NOT NULL AND delivery = 'transcript' AND created < ?").run(now - DAY_MS);
+        db.prepare("DELETE FROM session_notices WHERE created < ?").run(now - 30 * DAY_MS);
+        db.prepare("DELETE FROM notice_targets WHERE created < ?").run(now - 30 * DAY_MS);
+        db.prepare("DELETE FROM gate_prompts WHERE expires < ?").run(now - 30 * DAY_MS);
+      });
+    },
+    remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
+      // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
+      db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now);
+    },
+    target(ref: string) {
+      const row = existing.get(ref);
+      return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
+    },
+    watching(board: string) {
+      return !!watch.get(board);
+    },
+    queue(id: string, notice: PendingNotice, now: number) {
+      return db.prepare("INSERT OR IGNORE INTO session_notices (id, pending, created) VALUES (?, ?, ?)").run(id, JSON.stringify(notice), now).changes === 1;
+    },
+    hasNotice(id: string) {
+      return !!posted.get(id);
+    },
+    delivery(id: string) {
+      return posted.get(id)?.delivery as NoticeDelivery | null | undefined;
+    },
+    pending(now = Date.now()) {
+      return db.prepare("SELECT id, pending, created FROM session_notices WHERE pending IS NOT NULL").all().map((row) => {
+        const notice = JSON.parse(String(row.pending)) as PendingNotice;
+        // Recover an interrupted transcript write without replaying an old channel message.
+        if (Number(row.created) < now - DAY_MS) notice.local = true;
+        return { id: String(row.id), notice };
+      });
+    },
+    transcript(id: string) {
+      // Keep the channel retry pending until OpenClaw confirms its delivery.
+      db.prepare("UPDATE session_notices SET delivery = 'transcript' WHERE id = ? AND delivery IS NULL").run(id);
+    },
+    complete(id: string, delivery: NoticeDelivery) {
+      db.prepare(`UPDATE session_notices SET pending = NULL,
+        delivery = CASE WHEN ? IN ('skipped', 'superseded') THEN COALESCE(delivery, ?) ELSE ? END
+        WHERE id = ? AND pending IS NOT NULL`).run(delivery, delivery, delivery, id);
+    },
+    prompt(binding: string) {
+      const row = receipt.get(binding);
+      return row && { id: row.approval as string | null, expires: Number(row.expires), attempts: Number(row.attempts) };
+    },
+    reserve(binding: string, expires: number, now: number) {
+      // An interrupted request may have reached the host. Allow a single retry only after it expires.
+      return db.prepare(`INSERT INTO gate_prompts VALUES (?, NULL, ?, 1)
+        ON CONFLICT(binding) DO UPDATE SET expires = excluded.expires, attempts = 2
+        WHERE approval IS NULL AND attempts = 1 AND expires <= ?`).run(binding, expires, now).changes === 1;
+    },
+    accepted(binding: string, id: string) {
+      db.prepare("UPDATE gate_prompts SET approval = ? WHERE binding = ?").run(id, binding);
+    },
+    settled(binding: string) {
+      db.prepare("UPDATE gate_prompts SET approval = NULL, attempts = 0 WHERE binding = ?").run(binding);
+    },
+  };
+}

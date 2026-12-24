@@ -1,0 +1,460 @@
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import type { OpenClawPluginApi } from "../../api.js";
+import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
+import { currentBuildInfo } from "../build-info.js";
+import type { Ledger } from "../ledger/store.js";
+import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import type { setMemberIdentity } from "../runners/identity-set.js";
+import type { SquadRegistry } from "../squad/squad-registry.js";
+import { computeWaves } from "../squad/squad-workflow.js";
+import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import type { KeyedMutex } from "../util/concurrency.js";
+import type { createSquadCard, upsertBoard } from "../workboard/workboard-runner.js";
+import {
+  buildDashboardDesignPrompt,
+  MAX_DESIGN_PROMPT_CHARS,
+  resolveSquadSkin,
+  seedSquadDashboard,
+} from "../squad/lifecycle/dashboard-seed.js";
+import type { LiveData } from "./data/live-data.js";
+import { WORKBOARD_DONE_STATUSES } from "./data/live-data.js";
+import { panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
+import { runPanelAction, type PanelActionResult } from "./panel/panel-actions.js";
+import { resolveSkinShape } from "../manifest/skins.js";
+import { failureText, handlerError, trimmedString } from "../values.js";
+
+export { buildDashboardDesignPrompt };
+
+export const CLAWSQUADS_GATEWAY_METHODS = [
+  "clawsquads.squad.status",
+  "clawsquads.squad.forSession",
+  "clawsquads.workflows.list",
+  "clawsquads.usage.summary",
+  "clawsquads.workflow.start",
+  "clawsquads.workflow.approve",
+  "clawsquads.workflow.grades",
+  "clawsquads.workflow.grade",
+  "clawsquads.workflow.rate",
+  "clawsquads.workflow.gradeSuggestion",
+  "clawsquads.card.assign",
+  "clawsquads.dashboard.design",
+  "clawsquads.dashboard.seed",
+] as const;
+
+export type ClawsquadsGatewayMethod = (typeof CLAWSQUADS_GATEWAY_METHODS)[number];
+
+export type SquadGatewayMethodDeps = {
+  callGateway?: GatewayRpcCaller;
+  squadWriteMutex?: KeyedMutex;
+  checkBoard?: (squadId: string) => void;
+  readHostConfig?: () => unknown;
+  registry: SquadRegistry;
+  ledger: Ledger;
+  workflowProposals?: WorkflowProposalStore;
+  run: ClawCommandRunner;
+  getLive?: (manifest: SquadManifest) => Promise<LiveData>;
+  getLiveCached?: (manifest: SquadManifest) => LiveData | undefined;
+  expireLive: (manifest: SquadManifest) => void;
+  createCard: typeof createSquadCard;
+  createLinkedCard: typeof createSquadCard;
+  upsertBoard: typeof upsertBoard;
+  identitySet: typeof setMemberIdentity;
+  memoryDir?: string;
+};
+
+const USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+function extractAgentId(params: Record<string, unknown> | undefined): string | undefined {
+  const direct = trimmedString(params?.agentId);
+  if (direct) return direct;
+  const sessionKey = trimmedString(params?.sessionKey);
+  if (!sessionKey) return undefined;
+  const match = /^agent:([^:]+):/.exec(sessionKey);
+  return match?.[1] || undefined;
+}
+
+function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ steps: infer S }> | undefined ? S : never): string[][] {
+  try {
+    return computeWaves(steps);
+  } catch {
+    // Steps that do not order have no waves to show.
+    return [];
+  }
+}
+
+function summarizeLive(live: LiveData | undefined): {
+  cardsInFlight: number;
+  cardsDone: number;
+  guardBlocked: number;
+  memberStates: Record<string, boolean>;
+} | null {
+  if (!live) return null;
+  let cardsInFlight = 0;
+  let cardsDone = 0;
+  const doneSet = new Set<string>(WORKBOARD_DONE_STATUSES);
+  if (live.cards.ok) {
+    for (const card of live.cards.data.list) {
+      if (doneSet.has(card.status)) cardsDone += 1;
+      else cardsInFlight += 1;
+    }
+  }
+  const memberStates: Record<string, boolean> = {};
+  if (live.gateway.ok) {
+    for (const [id, entry] of Object.entries(live.gateway.data)) {
+      memberStates[id] = Boolean(entry.known);
+    }
+  }
+  const guardBlocked = live.guard?.ok ? live.guard.data.events.length : 0;
+  return { cardsInFlight, cardsDone, guardBlocked, memberStates };
+}
+
+function listSquadSummaries(registry: SquadRegistry) {
+  return registry
+    .list()
+    .filter((entry): entry is typeof entry & { manifest: SquadManifest } => Boolean(entry.manifest))
+    .map((entry) => ({
+      id: entry.manifest.id,
+      name: entry.manifest.name ?? entry.manifest.id,
+      memberCount: listFirstClassMembers(entry.manifest).length,
+      workflowCount: listWorkflows(entry.manifest).length,
+    }));
+}
+
+async function serializeSquad(
+  manifest: SquadManifest,
+  deps: SquadGatewayMethodDeps,
+  options?: { preferCachedLive?: boolean },
+) {
+  const skin = await resolveSquadSkin(manifest);
+  const shape = resolveSkinShape(skin);
+  let live: LiveData | undefined;
+  if (options?.preferCachedLive && deps.getLiveCached) {
+    live = deps.getLiveCached(manifest);
+    void deps.getLive?.(manifest).catch(() => undefined);
+  } else if (deps.getLive) {
+    try {
+      live = await deps.getLive(manifest);
+    } catch {
+      // Live data is optional here: the answer is the squad without it.
+      live = undefined;
+    }
+  }
+  const liveSummary = summarizeLive(live);
+  const members = listFirstClassMembers(manifest).map((m) => ({
+    id: m.id,
+    name: m.identity?.name ?? m.id,
+    emoji: m.identity?.emoji ?? null,
+    tier: m.tier,
+    role: m.role ?? (m.tier === "coordinator" ? "coordinator" : "specialist"),
+    domain: m.domain ?? null,
+    known: liveSummary ? Boolean(liveSummary.memberStates[m.id]) : null,
+  }));
+  const latestGrades = deps.ledger.unavailable
+    ? []
+    : deps.ledger.listWorkflowGrades({ squad: manifest.id, limit: 100 });
+  const workflows = listWorkflows(manifest).map((wf) => {
+    const latest = latestWorkflowGrade(latestGrades.filter((g) => g.workflow === wf.id));
+    return {
+      id: wf.id,
+      name: wf.name ?? wf.id,
+      goal: wf.goal ?? null,
+      project: wf.project ?? null,
+      stepCount: wf.steps.length,
+      waves: safeComputeWaves(wf.steps),
+      hasApproval: wf.steps.some((step) => Boolean(step.approval)),
+      ...(latest
+        ? {
+            latestGrade: {
+              id: latest.id,
+              runNumber: latest.runNumber,
+              overallScore: latest.overallScore,
+              auditorModel: latest.auditorModel,
+              impartiality: latest.impartiality,
+              scoredAt: latest.scoredAt,
+              ...(latest.userScore !== undefined ? { userScore: latest.userScore } : {}),
+              ...(latest.userComment !== undefined ? { userComment: latest.userComment } : {}),
+            },
+          }
+        : {}),
+    };
+  });
+  const pendingApprovals = live?.cards.ok ? live.cards.data.pendingApprovals ?? [] : [];
+  const approvalError = live && !live.cards.ok && workflows.some((wf) => wf.hasApproval)
+    ? live.cards.errorSummary
+    : undefined;
+  return {
+    id: manifest.id,
+    name: manifest.name ?? manifest.id,
+    panelUrl: `/plugins/clawsquads/panel?squad=${encodeURIComponent(manifest.id)}`,
+    skin: { id: skin.id, label: skin.label, tokens: skin.tokens, shape },
+    sandbox: manifest.sandbox,
+    matrix: live?.matrix,
+    members,
+    ephemerals: manifest.ephemerals.map((e) => ({ id: e.id, purpose: e.purpose, emoji: e.identity?.emoji ?? null })),
+    workflows,
+    pendingApprovals,
+    ...(approvalError ? { approvalError } : {}),
+    live: liveSummary
+      ? {
+          cardsInFlight: liveSummary.cardsInFlight,
+          cardsDone: liveSummary.cardsDone,
+          guardBlocked: liveSummary.guardBlocked,
+        }
+      : null,
+  };
+}
+
+function resolveTargetManifest(registry: SquadRegistry, squadId: string | undefined): SquadManifest | null {
+  if (squadId) {
+    return registry.get(squadId)?.manifest ?? null;
+  }
+  return registry.list().find((entry) => entry.manifest)?.manifest ?? null;
+}
+
+type MethodParams = Record<string, unknown> | undefined;
+type MethodErrorCode = "INVALID_REQUEST" | "NOT_FOUND" | "UNAVAILABLE" | "INTERNAL";
+
+/** Thrown inside a method to answer with that code. Anything else thrown answers INTERNAL with one plain sentence. */
+class MethodFailure extends Error {
+  readonly code: MethodErrorCode;
+  constructor(code: MethodErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const invalid = (message: string) => new MethodFailure("INVALID_REQUEST", message);
+
+/** A refused action answers INVALID_REQUEST with its reasons. */
+function accepted(result: PanelActionResult): Extract<PanelActionResult, { ok: true }> {
+  if (!result.ok) throw invalid(result.errors.join("; "));
+  return result;
+}
+
+/** The request protocol every method shares: the answer, the error codes and the squad lookup. */
+function methodKit(api: OpenClawPluginApi, registry: SquadRegistry) {
+  return {
+    /** Registers one method: it answers what `run` returns, and what `run` throws picks the error code. */
+    method(name: ClawsquadsGatewayMethod, scope: "operator.read" | "operator.write", run: (params: MethodParams) => Promise<unknown>): void {
+      api.registerGatewayMethod?.(
+        name,
+        async ({ params, respond }) => {
+          try {
+            respond(true, await run(params));
+          } catch (error) {
+            if (error instanceof MethodFailure) return respond(false, undefined, { code: error.code, message: error.message });
+            api.logger?.warn?.(`clawsquads: ${name} did not finish: ${formatErrorMessage(error)}`);
+            respond(false, undefined, { code: "INTERNAL", message: handlerError(`${name} did not finish`, error) });
+          }
+        },
+        { scope },
+      );
+    },
+    /** The squad with this id; NOT_FOUND when no squad has it. */
+    squad(squadId: string): SquadManifest {
+      const manifest = registry.get(squadId)?.manifest;
+      if (!manifest) throw new MethodFailure("NOT_FOUND", `Unknown squad: ${squadId}`);
+      return manifest;
+    },
+    /** The squad `params.squadId` names, or the first squad when it names none; null when there is no squad. */
+    squadOrFirst(params: MethodParams): SquadManifest | null {
+      const squadId = trimmedString(params?.squadId);
+      const manifest = resolveTargetManifest(registry, squadId);
+      if (squadId && !manifest) throw new MethodFailure("NOT_FOUND", `Unknown squad: ${squadId}`);
+      return manifest;
+    },
+  };
+}
+
+function summarizeUsage(manifest: SquadManifest, ledger: Ledger) {
+  if (ledger.unavailable) {
+    return { squadId: manifest.id, available: false, reason: ledger.unavailable, runs: 0, tokens: 0, byMember: {} };
+  }
+  const members = listFirstClassMembers(manifest);
+  const usage = ledger.usageByMember(Date.now() - USAGE_WINDOW_MS, { members: members.map((member) => member.id) });
+  const byMember: Record<string, { tokens: number; inputTokens: number; outputTokens: number; runs: number; lastActivityAt?: number; model?: string }> = {};
+  let runs = 0;
+  let tokens = 0;
+  for (const member of members) {
+    const entry = usage[member.id];
+    if (!entry) continue;
+    byMember[member.id] = entry;
+    runs += entry.runs;
+    tokens += entry.tokens;
+  }
+  return { squadId: manifest.id, available: true, windowDays: 30, runs, tokens, byMember };
+}
+
+/** Registers ClawSquads' official Gateway RPC methods for native Sessions panels and dashboard widgets. */
+export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadGatewayMethodDeps): void {
+  if (typeof api.registerGatewayMethod !== "function") return;
+
+  const build = currentBuildInfo();
+  const boardChanges = new Map<string, { epoch: string; cardsRevision: number }>();
+  const { method, squad, squadOrFirst } = methodKit(api, deps.registry);
+
+  method("clawsquads.squad.status", "operator.read", async (params) => {
+    const manifest = squadOrFirst(params);
+    const change = params?.workboardChange as { epoch?: unknown; cardsRevision?: unknown } | undefined;
+    if (manifest && typeof change?.epoch === "string" && change.epoch.length <= 128 &&
+        typeof change.cardsRevision === "number" && Number.isSafeInteger(change.cardsRevision)) {
+      const previous = boardChanges.get(manifest.id);
+      if (previous?.epoch !== change.epoch || previous.cardsRevision < change.cardsRevision) {
+        boardChanges.set(manifest.id, { epoch: change.epoch, cardsRevision: change.cardsRevision });
+        deps.expireLive(manifest);
+      }
+    }
+    return {
+      squad: manifest ? await serializeSquad(manifest, deps) : null,
+      squads: listSquadSummaries(deps.registry),
+      build,
+    };
+  });
+
+  method("clawsquads.squad.forSession", "operator.read", async (params) => {
+    const agentId = extractAgentId(params);
+    const matched = agentId ? deps.registry.byMember(agentId)?.manifest ?? null : null;
+    const squadId = trimmedString(params?.squadId);
+    const manifest = squadId ? squad(squadId) : matched ?? resolveTargetManifest(deps.registry, undefined);
+    return {
+      matched: Boolean(matched),
+      agentId: agentId ?? null,
+      squad: manifest ? await serializeSquad(manifest, deps, { preferCachedLive: params?.preferCachedLive === true }) : null,
+      squads: listSquadSummaries(deps.registry),
+    };
+  });
+
+  method("clawsquads.workflows.list", "operator.read", async (params) => {
+    const manifest = squadOrFirst(params);
+    if (!manifest) return { squadId: null, workflows: [] };
+    const workflows = listWorkflows(manifest).map((wf) => ({
+      id: wf.id,
+      name: wf.name ?? wf.id,
+      goal: wf.goal ?? null,
+      project: wf.project ?? null,
+      waves: safeComputeWaves(wf.steps),
+      steps: wf.steps,
+    }));
+    return { squadId: manifest.id, workflows };
+  });
+
+  method("clawsquads.usage.summary", "operator.read", async (params) => {
+    const manifest = squadOrFirst(params);
+    return manifest ? summarizeUsage(manifest, deps.ledger) : { squadId: null, available: false, runs: 0, tokens: 0, byMember: {} };
+  });
+
+  method("clawsquads.workflow.start", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const workflowId = trimmedString(params?.workflowId);
+    if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
+    return accepted(await runBoardWrite(deps, squad(squadId), "workflow-start", { workflowId }));
+  });
+
+  method("clawsquads.workflow.approve", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const workflowId = trimmedString(params?.workflowId);
+    const stepId = trimmedString(params?.stepId);
+    const cardId = trimmedString(params?.cardId);
+    const run = params?.run;
+    const revision = trimmedString(params?.revision);
+    const updatedAt = params?.updatedAt;
+    if (!squadId || !workflowId || !stepId || !cardId || !Number.isSafeInteger(run) || !revision || !Number.isSafeInteger(updatedAt)) {
+      throw invalid("squadId, workflowId, stepId, cardId, run, revision and updatedAt are required");
+    }
+    return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", { workflowId, stepId, cardId, run, revision, updatedAt }));
+  });
+
+  method("clawsquads.workflow.grades", "operator.read", async (params) => {
+    const workflowId = trimmedString(params?.workflowId);
+    const limit = typeof params?.limit === "number" && Number.isInteger(params.limit) ? params.limit : 20;
+    const manifest = squadOrFirst(params);
+    if (!manifest) return { squadId: null, grades: [], trend: null };
+    const grades = deps.ledger.unavailable
+      ? []
+      : deps.ledger.listWorkflowGrades({ squad: manifest.id, workflow: workflowId, limit });
+    const trend = workflowId ? compareWorkflowGrades(grades) : null;
+    return { squadId: manifest.id, grades, trend };
+  });
+
+  method("clawsquads.workflow.grade", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const workflowId = trimmedString(params?.workflowId);
+    if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
+    return accepted(await runPanelAction(panelDepsFor(deps, squad(squadId)), "workflow-grade", {
+      workflowId,
+      ...(params?.runNumber !== undefined ? { runNumber: params.runNumber } : {}),
+      ...(trimmedString(params?.auditorModel) ? { auditorModel: trimmedString(params?.auditorModel) } : {}),
+    }));
+  });
+
+  method("clawsquads.workflow.rate", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const gradeId = trimmedString(params?.gradeId);
+    if (!squadId || !gradeId) throw invalid("squadId and gradeId are required");
+    return accepted(await runPanelAction(panelDepsFor(deps, squad(squadId)), "workflow-rate", {
+      gradeId,
+      ...(params?.score !== undefined ? { score: params.score } : {}),
+      ...(params?.comment !== undefined ? { comment: params.comment } : {}),
+    }));
+  });
+
+  method("clawsquads.workflow.gradeSuggestion", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const gradeId = trimmedString(params?.gradeId);
+    const suggestionId = trimmedString(params?.suggestionId);
+    const decision = params?.decision;
+    if (!squadId || !gradeId || !suggestionId || (decision !== "apply" && decision !== "dismiss")) {
+      throw invalid("squadId, gradeId, suggestionId, and decision (apply|dismiss) are required");
+    }
+    return accepted(await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision }));
+  });
+
+  method("clawsquads.card.assign", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const member = trimmedString(params?.member);
+    const task = trimmedString(params?.task);
+    const notes = trimmedString(params?.notes);
+    if (!squadId || !member || !task) throw invalid("squadId, member, and task are required");
+    return accepted(await runBoardWrite(deps, squad(squadId), "assign", { member, task, ...(notes ? { notes } : {}) }));
+  });
+
+  method("clawsquads.dashboard.design", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const userPrompt = trimmedString(params?.prompt);
+    if (!squadId || !userPrompt) throw invalid("squadId and prompt are required");
+    if (userPrompt.length > MAX_DESIGN_PROMPT_CHARS) throw invalid(`prompt must be at most ${MAX_DESIGN_PROMPT_CHARS} characters`);
+    const manifest = squad(squadId);
+    const instructions = buildDashboardDesignPrompt(manifest, await resolveSquadSkin(manifest), userPrompt);
+    const result = accepted(await runBoardWrite(deps, manifest, "assign", {
+      member: manifest.coordinator.id,
+      task: `Design custom dashboard: ${userPrompt.slice(0, 80)}`,
+      notes: instructions,
+      labels: ["dashboard"],
+    }));
+    return {
+      ok: true,
+      squadId: manifest.id,
+      coordinatorId: manifest.coordinator.id,
+      cardId: result.cardId,
+      started: result.started,
+      startError: result.startError,
+      prompt: instructions,
+    };
+  });
+
+  method("clawsquads.dashboard.seed", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    if (!squadId) throw invalid("squadId is required");
+    const manifest = squad(squadId);
+    const sessionKey = trimmedString(params?.sessionKey);
+    const result = await seedSquadDashboard({ manifest, run: deps.run, ...(sessionKey ? { sessionKey } : {}), force: params?.force === true });
+    if (!result.ok) {
+      const message = failureText(result);
+      if (result.unavailable) throw new MethodFailure("UNAVAILABLE", message);
+      throw new Error(message);
+    }
+    return result;
+  });
+}

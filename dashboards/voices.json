@@ -1,0 +1,5 @@
+{
+  "id": "voices",
+  "label": "Voices",
+  "tiles": [{ "kind": "table", "title": "Agent voice assignments", "source": "voices.assignments", "limit": 50 }]
+}

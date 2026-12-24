@@ -1,0 +1,450 @@
+// Ledger sampler: turns finished Workboard cards into recorded runs, and a member's installed
+// claw + skill state into a stamp — the two write paths into the squad ledger (./store.js).
+//
+// `sampleCards` sits on the live-data poll path, so a bad card must never blank out the rest of
+// the batch. Failed writes are retried after a backoff. Each call samples at
+// most MAX_SAMPLES_PER_CALL cards from local hook totals. The rest wait for the next poll. One
+// sampler lives for the whole gateway process (register.ts creates it once), which is what makes
+// the backoff and the once-per-process stamp below hold across polls.
+// `stampMembers` is not polled — it runs on `clawsquads up` success, on `clawsquads ledger stamp`,
+// and once per gateway start through `stampOncePerProcess` — so it is allowed to throw when the CLI
+// cannot run at all; a member whose `skills list` or a single skill's info/hash fails still gets a
+// stamp, just with that skill unhashed.
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { createHash } from "node:crypto";
+import { usageModelKey } from "./model-key.js";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import { commandErrorMessage, type ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { parseJsonOutput } from "../cli/cli-output.js";
+import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { backingAgentId } from "../profiles/ephemeral/ephemeral-backing.js";
+import { readSquadStamp } from "./squad-stamp.js";
+import type { SessionUsage } from "./ledger-types.js";
+import type { Ledger, LedgerRun, SkillStamp } from "./store.js";
+
+/** A card that finished (`done`/`review`/`blocked`) with a session key, kept for the ledger sampler. */
+export type FinishedCard = { id: string; agentId: string; status: string; sessionKey: string; runId?: string; startedAt?: number; completedAt?: number; model?: string };
+/** Card status -> the run outcome it becomes. Anything else (including `running`) is skipped. */
+const CARD_OUTCOME: Record<string, "completed" | "failed"> = {
+  done: "completed",
+  review: "completed",
+  blocked: "failed",
+};
+
+/** `deferred` counts finished cards left for a later poll by the per-call cap. */
+export type SampleCardsResult = { runs: number; sampledNow: number; deferred: number; errors: string[] };
+
+/** Bound writes when catching up on a long board history. */
+const MAX_SAMPLES_PER_CALL = 20;
+/** Delay retries after a failed card write. */
+const RETRY_FAILED_AFTER_MS = 60 * 60 * 1000;
+
+export type LedgerSamplerDeps = {
+  run: ClawCommandRunner;
+  store: Ledger;
+  now: () => number;
+  /** Reads a SKILL.md file's bytes for hashing. */
+  readFile: (path: string) => Promise<Buffer | string>;
+  /** One member's skills with their files; listed through the CLI when absent. */
+  skillFiles?: (agentId: string) => Promise<{ name: string; source?: string; filePath?: string }[]>;
+};
+
+function sha256Hex(data: string | Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+type UsageSession = {
+  model?: unknown;
+  modelProvider?: unknown;
+  usage?: {
+    totalTokens?: unknown;
+    input?: unknown;
+    output?: unknown;
+    totalCost?: unknown;
+    missingCostEntries?: unknown;
+    durationMs?: unknown;
+    toolUsage?: { totalCalls?: unknown };
+  };
+};
+
+function jsonFrom<T>(result: { stdout: string; stderr: string }): T | undefined {
+  return parseJsonOutput<T>(result.stdout) ?? parseJsonOutput<T>(result.stderr);
+}
+
+/** Ledger sampling and stamping over an injected CLI runner and store. */
+export function createLedgerSampler(deps: LedgerSamplerDeps) {
+  const { run, store, now, readFile } = deps;
+  /** Squad and card id -> last failed sample. */
+  const failedAt = new Map<string, number>();
+  const inFlight = new Map<string, { batch: FinishedCard[]; pending: Promise<SampleCardsResult> }>();
+  const squadStamps = new Map<string, Promise<string | undefined> | null>();
+  /** Squad id -> the parsed manifest its members were last stamped under. */
+  const stampedManifests = new Map<string, SquadManifest>();
+
+  /**
+   * Sums the card's agent runs already recorded by the `llm_output`/`agent_end` hooks
+   * (./hooks.js) into one `runs` row — tokens and duration, never cost. No CLI spawn: token usage
+   * comes from the ledger, not from polling `sessions.usage`. Cost is filled in later, on demand,
+   * by `backfillCardCost` below.
+   */
+  function sampleOneCard(boardId: string, card: FinishedCard, usage?: SessionUsage, prior?: LedgerRun): LedgerRun {
+    const inputTokens = usage?.inputTokens ?? prior?.inputTokens ?? 0;
+    const outputTokens = usage?.outputTokens ?? prior?.outputTokens ?? 0;
+    const tokens = usage?.tokens ?? prior?.tokens ?? 0;
+    const calls = usage?.calls ?? prior?.toolCalls ?? 0;
+    const resolvedDurationMs =
+      usage?.durationMs ??
+      prior?.durationMs ??
+      (card.completedAt !== undefined && card.startedAt !== undefined
+        ? card.completedAt - card.startedAt
+        : undefined);
+    const stampId = prior?.stampId ?? store.latestStamp(card.agentId, card.startedAt ?? card.completedAt)?.id;
+    const resolvedModel = usage?.model ?? card.model ?? prior?.model;
+    return {
+      cardId: card.id,
+      member: card.agentId,
+      sessionKey: card.sessionKey,
+      boardId,
+      status: CARD_OUTCOME[card.status]!,
+      ...(card.runId !== undefined ? { runId: card.runId } : {}),
+      ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
+      ...(card.startedAt !== undefined ? { startedAt: card.startedAt } : {}),
+      ...(card.completedAt !== undefined ? { completedAt: card.completedAt } : {}),
+      ...(resolvedDurationMs !== undefined ? { durationMs: resolvedDurationMs } : {}),
+      tokens,
+      ...(inputTokens ? { inputTokens } : {}),
+      ...(outputTokens ? { outputTokens } : {}),
+      // Cost needs the host's `sessions.usage`, which the live path does not poll; it
+      // stays null (and `missingCost` true) until `clawsquads ledger backfill` fills it in.
+      cost: prior?.cost ?? null,
+      missingCost: prior?.missingCost ?? true,
+      ...(calls ? { toolCalls: calls } : {}),
+      ...(stampId !== undefined ? { stampId } : {}),
+      sampledAt: prior?.sampledAt ?? now(),
+    };
+  }
+
+  /**
+   * The old `sampleOneCard` body: one `sessions.usage` CLI spawn, used only on demand by
+   * `clawsquads ledger backfill` to fill in a run's cost. Preserves whatever token counts the
+   * ledger hooks already recorded for the card rather than overwriting them with
+   * `sessions.usage`'s own totals, which is a second, coarser source of the same fact.
+   */
+  async function backfillCardCost(boardId: string, card: FinishedCard): Promise<void> {
+    const result = await run([
+      "gateway",
+      "call",
+      "sessions.usage",
+      "--params",
+      JSON.stringify({ key: card.sessionKey, range: "all" }),
+      "--json",
+    ]);
+    if (result.code !== 0) {
+      throw new Error(commandErrorMessage(result));
+    }
+    const parsed = jsonFrom<{ sessions?: UsageSession[] }>(result);
+    const session = parsed?.sessions?.[0];
+    const usage = session?.usage;
+    if (!usage) {
+      throw new Error(`sessions.usage: no usage for ${card.sessionKey}`);
+    }
+    const missing = typeof usage.missingCostEntries === "number" ? usage.missingCostEntries : 0;
+    const existing = store.getRun(card.id);
+    const durationMs =
+      existing?.durationMs ??
+      (typeof usage.durationMs === "number"
+        ? usage.durationMs
+        : card.completedAt !== undefined && card.startedAt !== undefined
+          ? card.completedAt - card.startedAt
+          : undefined);
+    const stampId = existing?.stampId ?? store.latestStamp(card.agentId, card.startedAt ?? card.completedAt)?.id;
+    const sessionModel = typeof session?.model === "string" ? session.model : undefined;
+    const provider = typeof session?.modelProvider === "string" ? session.modelProvider : undefined;
+    const model = existing?.model && existing.model !== sessionModel
+      ? existing.model
+      : usageModelKey(sessionModel, provider) ?? card.model;
+    const run_: LedgerRun = {
+      cardId: card.id,
+      member: card.agentId,
+      sessionKey: card.sessionKey,
+      boardId,
+      status: CARD_OUTCOME[card.status] ?? existing?.status ?? "completed",
+      ...(card.runId !== undefined ? { runId: card.runId } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(card.startedAt !== undefined ? { startedAt: card.startedAt } : {}),
+      ...(card.completedAt !== undefined ? { completedAt: card.completedAt } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      tokens: existing?.tokens ?? (typeof usage.totalTokens === "number" ? usage.totalTokens : 0),
+      ...(existing?.inputTokens !== undefined
+        ? { inputTokens: existing.inputTokens }
+        : typeof usage.input === "number"
+          ? { inputTokens: usage.input }
+          : {}),
+      ...(existing?.outputTokens !== undefined
+        ? { outputTokens: existing.outputTokens }
+        : typeof usage.output === "number"
+          ? { outputTokens: usage.output }
+          : {}),
+      cost: missing > 0 ? null : typeof usage.totalCost === "number" ? usage.totalCost : null,
+      missingCost: missing > 0,
+      ...(existing?.toolCalls !== undefined
+        ? { toolCalls: existing.toolCalls }
+        : typeof usage.toolUsage?.totalCalls === "number"
+          ? { toolCalls: usage.toolUsage.totalCalls }
+          : {}),
+      ...(stampId !== undefined ? { stampId } : {}),
+      sampledAt: now(),
+    };
+    store.recordRun(run_);
+  }
+
+  function sampleCardsNow(boardId: string, cards: readonly FinishedCard[]): SampleCardsResult {
+    if (store.unavailable) {
+      return { runs: 0, sampledNow: 0, deferred: 0, errors: [store.unavailable] };
+    }
+    const recorded = new Map(store.listRuns({ cardIds: cards.map((card) => card.id) }).map((row) => [row.cardId, row]));
+    const totals = store.usageBySession([...new Set(cards.map((card) => card.sessionKey))]);
+    const errors: string[] = [];
+    const samples: LedgerRun[] = [];
+    let attempted = 0;
+    let deferred = 0;
+    for (const card of cards) {
+      const existing = recorded.get(card.id);
+      const usage = totals.get(card.sessionKey);
+      const sameRun = existing && existing.member === card.agentId &&
+        (existing.boardId === undefined || existing.boardId === boardId) &&
+        (existing.sessionKey === undefined || existing.sessionKey === card.sessionKey) &&
+        existing.status === CARD_OUTCOME[card.status] && existing.runId === card.runId &&
+        existing.completedAt === card.completedAt;
+      // agent_end may be followed by late llm_output updates, even after a nonzero sample.
+      if (sameRun && existing.startedAt === card.startedAt && (!usage || (
+        usage.tokens === existing.tokens && usage.inputTokens === (existing.inputTokens ?? 0) &&
+        usage.outputTokens === (existing.outputTokens ?? 0) && usage.calls === (existing.toolCalls ?? 0) &&
+        (usage.model === undefined || usage.model === existing.model) &&
+        (usage.durationMs === undefined || usage.durationMs === existing.durationMs)
+      ))) continue;
+      const failureKey = `${boardId}\0${card.id}`;
+      const lastFailure = failedAt.get(failureKey);
+      if (lastFailure !== undefined && now() - lastFailure < RETRY_FAILED_AFTER_MS) {
+        continue;
+      }
+      if (attempted >= MAX_SAMPLES_PER_CALL) {
+        deferred += 1;
+        continue;
+      }
+      attempted += 1;
+      try {
+        samples.push(sampleOneCard(boardId, card, usage, sameRun ? existing : undefined));
+        failedAt.delete(failureKey);
+      } catch (error) {
+        failedAt.set(failureKey, now());
+        errors.push(`${card.id}: ${formatErrorMessage(error)}`);
+      }
+    }
+    const failures = store.recordSamples(samples);
+    for (const [id, error] of failures) {
+      failedAt.set(`${boardId}\0${id}`, now());
+      errors.push(`${id}: ${formatErrorMessage(error)}`);
+    }
+    return { runs: store.countRuns(), sampledNow: samples.length - failures.size, deferred, errors };
+  }
+
+  /**
+   * Samples every card of a standing member that finished (`done`/`review`/`blocked`) and has not
+   * already been fully recorded (a card is sampled again when its outcome, run or completion time
+   * changed) — at most MAX_SAMPLES_PER_CALL per call, skipping cards that failed
+   * within the last hour. A per-card failure is collected in `errors`. Only overlapping polls
+   * with the same squad and same eligible card snapshots share work.
+   */
+  function sampleCards(manifest: SquadManifest, cards: readonly FinishedCard[]): Promise<SampleCardsResult> {
+    const memberIds = new Set([
+      ...listFirstClassMembers(manifest).map((m) => m.id),
+      ...manifest.ephemerals.flatMap((e) => [e.id, backingAgentId(manifest.id, e.id)]),
+    ]);
+    const eligible = new Map<string, FinishedCard>();
+    for (const card of cards) {
+      if (CARD_OUTCOME[card.status] && memberIds.has(card.agentId) && card.sessionKey) eligible.set(card.id, { ...card });
+    }
+    const batch = [...eligible.values()];
+    const boardId = manifest.id;
+    const previous = inFlight.get(boardId);
+    if (previous && isDeepStrictEqual(previous.batch, batch)) return previous.pending;
+    const pending = Promise.resolve().then(() => {
+      if (inFlight.get(boardId)?.batch === batch) inFlight.delete(boardId);
+      return sampleCardsNow(boardId, batch);
+    });
+    inFlight.set(boardId, { batch, pending });
+    return pending;
+  }
+
+  type ListedSkill = { name: string; source?: string; filePath?: string };
+
+  /**
+   * One run of `stampMembers` shares what a skill's file hash cannot differ on between members: a
+   * bundled/managed/extra skill is the same file for every agent, so its `skills info` answers once
+   * (keyed `source/name`); the directory a source keeps its skills in is learned from that first answer,
+   * and the rest of that source's skills are read straight from `<dir>/<name>/SKILL.md`. Only a skill
+   * that sits in an agent's own workspace, or whose file is not where its source's directory says, is
+   * asked per member.
+   */
+  function createSkillHasher() {
+    const byKey = new Map<string, Promise<string | null>>();
+    const dirBySource = new Map<string, string>();
+
+    async function viaFile(filePath: string): Promise<string | null> {
+      try {
+        return sha256Hex(await readFile(filePath));
+      } catch {
+        // An unreadable skill file has no hash.
+        return null;
+      }
+    }
+
+    async function viaInfo(memberId: string, skill: ListedSkill): Promise<string | null> {
+      try {
+        const info = await run(["skills", "info", skill.name, "--json", "--agent", memberId]);
+        if (info.code !== 0) {
+          return null;
+        }
+        const parsed = jsonFrom<{ filePath?: unknown }>(info);
+        if (!parsed || typeof parsed.filePath !== "string") {
+          return null;
+        }
+        if (skill.source && path.basename(path.dirname(parsed.filePath)) === skill.name && !dirBySource.has(skill.source)) {
+          dirBySource.set(skill.source, path.dirname(path.dirname(parsed.filePath)));
+        }
+        return sha256Hex(await readFile(parsed.filePath));
+      } catch {
+        // An unreadable skill file has no hash.
+        return null;
+      }
+    }
+
+    async function viaSourceDir(skill: ListedSkill): Promise<string | null> {
+      const dir = skill.source ? dirBySource.get(skill.source) : undefined;
+      if (!dir) {
+        return null;
+      }
+      try {
+        return sha256Hex(await readFile(path.join(dir, skill.name, "SKILL.md")));
+      } catch {
+        // An unreadable skill file has no hash.
+        return null;
+      }
+    }
+
+    return (memberId: string, skill: ListedSkill): Promise<string | null> => {
+      const shared = skill.source !== undefined && !/workspace/i.test(skill.source);
+      const defaultKey = shared ? `source\0${skill.source}\0${skill.name}` : `member\0${memberId}\0${skill.name}`;
+      const key = skill.filePath ? `file\0${skill.filePath}` : defaultKey;
+      const known = byKey.get(key);
+      if (known) {
+        return known;
+      }
+      const pending = skill.filePath
+        ? viaFile(skill.filePath)
+        : (async () => (shared ? await viaSourceDir(skill) : null) ?? (await viaInfo(memberId, skill)))();
+      byKey.set(key, pending);
+      return pending;
+    };
+  }
+
+  async function listSkillsViaCli(memberId: string): Promise<ListedSkill[]> {
+    const listed = await run(["skills", "list", "--json", "--agent", memberId]);
+    if (listed.code !== 0) {
+      return [];
+    }
+    const parsed = jsonFrom<{ skills?: Array<{ name?: unknown; source?: unknown }> }>(listed);
+    return (parsed?.skills ?? []).flatMap((s) =>
+      typeof s.name === "string" ? [{ name: s.name, ...(typeof s.source === "string" ? { source: s.source } : {}) }] : [],
+    );
+  }
+
+  async function collectSkillStamps(memberId: string, hashSkill: ReturnType<typeof createSkillHasher>): Promise<SkillStamp[]> {
+    // A member whose skills cannot be listed is stamped with none.
+    const skills: ListedSkill[] = deps.skillFiles
+      ? await deps.skillFiles(memberId).catch(() => [])
+      : await listSkillsViaCli(memberId);
+    const stamps: SkillStamp[] = [];
+    for (const skill of skills) {
+      stamps.push({ name: skill.name, sha256: await hashSkill(memberId, skill) });
+    }
+    return stamps;
+  }
+
+  /**
+   * Stamps every standing member's installed skill state: one `skills list` per member; a skill's
+   * SKILL.md hash comes from one `skills info` per distinct skill (see createSkillHasher), not one
+   * per member per skill. With `manifestPath`, each stamp also records the squad's version and the
+   * digest and revision of that manifest. Returns the recorded stamp id per member id.
+   */
+  async function stampMembers(manifest: SquadManifest, manifestPath?: string): Promise<Record<string, string>> {
+    const ids: Record<string, string> = {};
+    if (store.unavailable) {
+      return ids;
+    }
+
+    const squad = manifestPath ? (await readSquadStamp(manifestPath))?.squad : undefined;
+    const hashSkill = createSkillHasher();
+    for (const member of listFirstClassMembers(manifest)) {
+      const skills = await collectSkillStamps(member.id, hashSkill);
+      const stamp = store.recordStamp({ member: member.id, at: now(), skills, ...(squad ? { squad } : {}) });
+      ids[member.id] = stamp.id;
+    }
+    return ids;
+  }
+
+  /**
+   * Carries a changed manifest onto the ledger without a CLI call: each member that has a stamp gets
+   * a new one with the same skills under the squad's version and manifest revision now.
+   */
+  async function stampSquadChange(manifest: SquadManifest, manifestPath: string): Promise<string | undefined> {
+    if (store.unavailable) return undefined;
+    const revision = await readSquadStamp(manifestPath);
+    if (!revision) return undefined;
+    const { squad, changedAt } = revision;
+    const observedAt = now();
+    let stamped = 0;
+    for (const member of listFirstClassMembers(manifest)) {
+      const latest = store.latestStamp(member.id);
+      if (!latest || (latest.squad?.digest === squad.digest && latest.squad.rev === squad.rev)) continue;
+      // A hand edit can bring back an old digest and timestamp. Use the observation time then.
+      const at = changedAt > latest.at && changedAt <= observedAt ? changedAt : observedAt;
+      store.recordStamp({ member: member.id, at, skills: latest.skills, squad });
+      stamped += 1;
+    }
+    return stamped ? `stamped ${stamped} member(s) at version ${squad.version}` : undefined;
+  }
+
+  /**
+   * The once-per-gateway-start stamp, kept once per squad id: the first live poll of each squad
+   * after the gateway comes up records every standing member's installed state, so runs sampled
+   * from then on carry a stamp even when nobody ran `up` or `ledger stamp` since a skill or claw
+   * changed while the gateway was down. After that, a manifest the registry read again is stamped
+   * through `stampSquadChange`, so runs sampled from then on count under the squad's new revision.
+   * Returns a one-line note for the live block when it stamped, `undefined` otherwise; never throws.
+   */
+  function stampOncePerProcess(manifest: SquadManifest, manifestPath?: string): Promise<string | undefined> | undefined {
+    const previous = squadStamps.get(manifest.id);
+    if (previous) return previous;
+    const failed = (error: unknown): string => `stamp failed: ${formatErrorMessage(error)}`;
+    let pending: Promise<string | undefined>;
+    if (previous === undefined) {
+      pending = stampMembers(manifest, manifestPath).then((ids) => `stamped ${Object.keys(ids).length} member(s)`, failed);
+    } else if (manifestPath && stampedManifests.get(manifest.id) !== manifest) {
+      pending = stampSquadChange(manifest, manifestPath).catch(failed);
+    } else {
+      return undefined;
+    }
+    stampedManifests.set(manifest.id, manifest);
+    const tracked = pending.finally(() => squadStamps.set(manifest.id, null));
+    squadStamps.set(manifest.id, tracked);
+    return tracked;
+  }
+
+  return { sampleCards, stampMembers, stampOncePerProcess, backfillCardCost };
+}
+
+export type LedgerSampler = ReturnType<typeof createLedgerSampler>;

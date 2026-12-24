@@ -1,0 +1,290 @@
+// Folds a Swarm board transcript into per-step, per-thread and per-worker status plus the screenshot
+// timeline. Pure apart from screenshot path checks, which consult the run directory on disk.
+import { failureText } from "../values.js";
+import { checkArtifactPath } from "./swarm-paths.js";
+import type { SwarmPlan, SwarmWorker } from "./swarm-plan.js";
+
+export type SwarmStatus = "working" | "waiting" | "done" | "blocked";
+export type BoardTag = "done" | "blocked";
+
+export type BoardMessage = {
+  seq: number;
+  agent: string;
+  text: string;
+  time?: string;
+  mentions: string[];
+  tag?: BoardTag;
+  kind?: "initialization";
+};
+
+export type SwarmStepState = {
+  id: string;
+  title: string;
+  worker: string;
+  thread: string;
+  status: SwarmStatus;
+  awaitingVerification: boolean;
+  awaitingApproval: boolean;
+};
+export type SwarmThreadState = { id: string; title: string; goal: string; status: SwarmStatus; done: number; total: number; workers: string[] };
+export type SwarmWorkerState = { name: string; kind: string; status: SwarmStatus; steps: string[]; messages: number; lastSeq?: number };
+export type SwarmScreenshot = { eventIndex: number; seq: number; agent: string; time?: string; caption: string; path: string };
+export type SwarmFeedEntry = BoardMessage;
+
+export type SwarmBoardState = {
+  status: SwarmStatus;
+  progress: { done: number; total: number };
+  threads: SwarmThreadState[];
+  workers: SwarmWorkerState[];
+  steps: SwarmStepState[];
+  feed: SwarmFeedEntry[];
+  eventCount: number;
+  screenshots: SwarmScreenshot[];
+  rejected: { seq: number; line: string; reason: string }[];
+  warnings: string[];
+};
+
+const MENTION_RE = /(^|[^a-z0-9_-])@([a-z0-9][a-z0-9_-]*)/gi;
+const TAG_RE = /\[(done|blocked)\]/i;
+const SCREENSHOT_RE = /^\s*Screenshot:\s*(.+?)\s*(?:\|\s*(.*?))?\s*$/i;
+const FEED_LIMIT = 200;
+const TEXT_LIMIT = 4000;
+
+export function extractMentions(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(MENTION_RE)) found.add(match[2]!.toLowerCase());
+  return [...found];
+}
+
+function normalizeMessage(raw: unknown, fallbackSeq: number): BoardMessage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const agentRaw = record.agent ?? record.from ?? record.author ?? record.sender;
+  const textRaw = record.text ?? record.message ?? record.content;
+  if (typeof agentRaw !== "string" || typeof textRaw !== "string") return undefined;
+  const agent = agentRaw.trim().replace(/^@/, "").toLowerCase();
+  if (!agent) return undefined;
+  const text = textRaw.slice(0, TEXT_LIMIT);
+  const seqRaw = record.seq;
+  const seq = typeof seqRaw === "number" && Number.isFinite(seqRaw) ? seqRaw : typeof seqRaw === "string" && /^\d+$/.test(seqRaw) ? Number(seqRaw) : fallbackSeq;
+  const timeRaw = record.time ?? record.timestamp ?? record.ts;
+  const tag = TAG_RE.exec(text)?.[1]?.toLowerCase() as BoardTag | undefined;
+  return {
+    seq, agent, text,
+    ...(typeof timeRaw === "string" && timeRaw ? { time: timeRaw } : {}),
+    mentions: extractMentions(text),
+    ...(tag ? { tag } : {}),
+    ...(record.kind === "initialization" ? { kind: "initialization" } : {}),
+  };
+}
+
+function flatten(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(flatten);
+  if (value && typeof value === "object" && Array.isArray((value as { messages?: unknown }).messages)) return flatten((value as { messages: unknown[] }).messages);
+  return [value];
+}
+
+/** Reads `events.jsonl` text: one JSON message, array of messages, or `{messages: [...]}` per line. */
+export function parseBoardTranscript(raw: string): { messages: BoardMessage[]; skipped: number } {
+  const messages: BoardMessage[] = [];
+  let skipped = 0;
+  let index = 0;
+  const pushAll = (value: unknown) => {
+    for (const entry of flatten(value)) {
+      index += 1;
+      const message = normalizeMessage(entry, index);
+      if (message) messages.push(message);
+      else skipped += 1;
+    }
+  };
+  const text = raw.trim();
+  if (text.startsWith("[") || (text.startsWith("{") && !text.includes("\n"))) {
+    try {
+      pushAll(JSON.parse(text));
+      return { messages: sortMessages(messages), skipped };
+    } catch {
+      // Not one JSON document; read it line by line instead.
+    }
+  }
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      pushAll(JSON.parse(line));
+    } catch {
+      skipped += 1;
+    }
+  }
+  return { messages: sortMessages(messages), skipped };
+}
+
+function sortMessages(messages: BoardMessage[]): BoardMessage[] {
+  return messages.map((message, order) => ({ message, order })).sort((a, b) => a.message.seq - b.message.seq || a.order - b.order).map((entry) => entry.message);
+}
+
+function mentionsStep(text: string, stepId: string): boolean {
+  const escaped = stepId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9-])${escaped}([^a-z0-9-]|$)`, "i").test(text);
+}
+
+type StepFlags = { explicit: Map<string, SwarmStatus>; workerDone: Set<string>; verified: Set<string> };
+
+function applyMessage(plan: SwarmPlan, message: BoardMessage, flags: StepFlags, posted: Set<string>): void {
+  posted.add(message.agent);
+  const mine = plan.steps.filter((step) => step.worker === message.agent);
+  const named = plan.steps.filter((step) => mentionsStep(message.text, step.id));
+  if (!mine.length) return;
+  const own = named.filter((step) => step.worker === message.agent);
+  const targets = named.length ? own : message.tag && mine.length !== 1 ? [] : mine;
+  for (const step of targets) {
+    if (message.tag === "done") {
+      flags.workerDone.add(step.id);
+      flags.verified.delete(step.id);
+      flags.explicit.set(step.id, "done");
+    } else if (message.tag === "blocked") {
+      flags.workerDone.delete(step.id);
+      flags.verified.delete(step.id);
+      flags.explicit.set(step.id, "blocked");
+    } else if (flags.explicit.get(step.id) === "blocked") {
+      flags.explicit.set(step.id, "working");
+      flags.workerDone.delete(step.id);
+    } else if (!flags.explicit.has(step.id) && (step.needs.every((need) => flags.explicit.get(need) === "done") || own.length)) {
+      flags.explicit.set(step.id, "working");
+    }
+  }
+}
+
+function aggregate(statuses: readonly SwarmStatus[]): SwarmStatus {
+  if (statuses.includes("blocked")) return "blocked";
+  if (statuses.length > 0 && statuses.every((status) => status === "done")) return "done";
+  if (statuses.includes("working") || statuses.includes("done")) return "working";
+  return "waiting";
+}
+
+export function approvalRestrictedSteps(
+  steps: readonly { id: string; needs?: readonly string[]; approval?: unknown }[],
+): Set<string> {
+  const restricted = new Set(steps.filter((step) => Boolean(step.approval)).map((step) => step.id));
+  const dependents = new Map<string, string[]>();
+  for (const step of steps) {
+    for (const need of step.needs ?? []) {
+      const downstream = dependents.get(need) ?? [];
+      downstream.push(step.id);
+      dependents.set(need, downstream);
+    }
+  }
+  for (const id of restricted) {
+    for (const downstream of dependents.get(id) ?? []) restricted.add(downstream);
+  }
+  return restricted;
+}
+
+export type FoldOptions = {
+  runDir: string;
+  artifactRoots: readonly string[];
+  /** Container-visible prefixes a worker may report (`/squad/shot.png`) and the host directory each maps to. */
+  mounts?: readonly { from: string; to: string }[];
+};
+
+function mapMount(raw: string, mounts: FoldOptions["mounts"]): string {
+  const value = raw.trim();
+  for (const mount of mounts ?? []) {
+    const prefix = mount.from.replace(/\/+$/, "");
+    if (value === prefix || value.startsWith(`${prefix}/`)) return `${mount.to.replace(/\/+$/, "")}${value.slice(prefix.length)}`;
+  }
+  return value;
+}
+
+/** The status of every step, thread and worker after replaying the transcript in `seq` order. */
+export function foldSwarmBoard(plan: SwarmPlan, workers: readonly Pick<SwarmWorker, "name" | "kind">[], messages: readonly BoardMessage[], options: FoldOptions): SwarmBoardState {
+  const gated = new Set(plan.steps.filter((step) => step.check).map((step) => step.id));
+  const approvalRestricted = approvalRestrictedSteps(plan.steps);
+  const verifierNames = new Set(workers.filter((worker) => worker.kind === "verifier").map((worker) => worker.name));
+  const flags: StepFlags = { explicit: new Map(), workerDone: new Set(), verified: new Set() };
+  const posted = new Set<string>();
+  const counts = new Map<string, { messages: number; lastSeq?: number; tag?: BoardTag }>();
+  const warnings: string[] = [];
+  const known = new Set([plan.lead, ...workers.map((worker) => worker.name), ...plan.steps.map((step) => step.worker)]);
+  const unknown = new Set<string>();
+  const screenshots: SwarmScreenshot[] = [];
+  const rejected: SwarmBoardState["rejected"] = [];
+
+  for (const [eventIndex, message] of messages.entries()) {
+    if (message.kind === "initialization") continue;
+    if (!known.has(message.agent)) unknown.add(message.agent);
+    const seen = counts.get(message.agent) ?? { messages: 0 };
+    counts.set(message.agent, { messages: seen.messages + 1, lastSeq: message.seq, ...(message.tag ? { tag: message.tag } : seen.tag ? { tag: seen.tag } : {}) });
+    if (verifierNames.has(message.agent)) {
+      posted.add(message.agent);
+      applyVerifier(plan, message, flags);
+    } else {
+      applyMessage(plan, message, flags, posted);
+    }
+    for (const line of message.text.split("\n")) {
+      const match = SCREENSHOT_RE.exec(line);
+      if (!match) continue;
+      const checked = checkArtifactPath(mapMount(match[1]!, options.mounts), options.runDir, options.artifactRoots);
+      if (checked.ok) screenshots.push({ eventIndex, seq: message.seq, agent: message.agent, ...(message.time ? { time: message.time } : {}), caption: match[2]?.trim() || "Screenshot", path: checked.path });
+      else rejected.push({ seq: message.seq, line: line.trim().slice(0, 200), reason: failureText(checked) });
+    }
+  }
+  for (const name of unknown) warnings.push(`board message from unknown worker ${JSON.stringify(name)}`);
+
+  const steps: SwarmStepState[] = plan.steps.map((step) => {
+    const raw = flags.explicit.get(step.id);
+    const beyondApproval = step.needs.some((need) => approvalRestricted.has(need));
+    const awaitingVerification = !beyondApproval && gated.has(step.id) && raw === "done" && !flags.verified.has(step.id);
+    const awaitingApproval = Boolean(step.approval);
+    const ready = step.needs.every((need) => flags.explicit.get(need) === "done" && (!gated.has(need) || flags.verified.has(need)));
+    let status = raw ?? (posted.has(step.worker) && ready ? "working" : "waiting");
+    if (beyondApproval) status = raw === "blocked" ? "blocked" : "waiting";
+    else if (awaitingVerification || (awaitingApproval && raw === "done")) status = "working";
+    return { id: step.id, title: step.title, worker: step.worker, thread: step.thread, status, awaitingVerification, awaitingApproval };
+  });
+  const threads: SwarmThreadState[] = plan.threads.map((thread) => {
+    const members = steps.filter((step) => step.thread === thread.id);
+    return {
+      id: thread.id, title: thread.title, goal: thread.goal, status: aggregate(members.map((step) => step.status)),
+      done: members.filter((step) => step.status === "done").length, total: members.length, workers: [...thread.tasks],
+    };
+  });
+  const workerStates: SwarmWorkerState[] = workers.map((worker) => {
+    const mine = steps.filter((step) => step.worker === worker.name);
+    const seen = counts.get(worker.name);
+    let status: SwarmStatus;
+    if (mine.length) status = aggregate(mine.map((step) => step.status));
+    else if (worker.kind === "verifier") status = verifierStatus(steps, gated, flags, seen?.tag, posted.has(worker.name));
+    else status = seen?.tag ?? (seen ? "working" : "waiting");
+    return { name: worker.name, kind: worker.kind, status, steps: mine.map((step) => step.id), messages: seen?.messages ?? 0, ...(seen?.lastSeq !== undefined ? { lastSeq: seen.lastSeq } : {}) };
+  });
+  const feed = messages.slice(-FEED_LIMIT);
+  return {
+    status: aggregate(threads.map((thread) => thread.status)),
+    progress: { done: steps.filter((step) => step.status === "done").length, total: steps.length },
+    threads, workers: workerStates, steps, feed, eventCount: messages.length, screenshots, rejected, warnings,
+  };
+}
+
+function applyVerifier(plan: SwarmPlan, message: BoardMessage, flags: StepFlags): void {
+  if (!message.tag) return;
+  const gated = plan.steps.filter((step) => step.check);
+  const named = plan.steps.filter((step) => mentionsStep(message.text, step.id));
+  const pending = gated.filter((step) => flags.workerDone.has(step.id) && !flags.verified.has(step.id));
+  const targets = named.length ? named.filter((step) => step.check) : pending.length === 1 ? pending : [];
+  for (const step of targets) {
+    if (message.tag === "done") {
+      if (flags.workerDone.has(step.id)) flags.verified.add(step.id);
+    } else {
+      flags.verified.delete(step.id);
+      flags.workerDone.delete(step.id);
+      flags.explicit.set(step.id, "blocked");
+    }
+  }
+}
+
+function verifierStatus(steps: readonly SwarmStepState[], gated: ReadonlySet<string>, flags: StepFlags, tag: BoardTag | undefined, posted: boolean): SwarmStatus {
+  const mine = steps.filter((step) => gated.has(step.id));
+  if (mine.some((step) => step.status === "blocked")) return "blocked";
+  if (mine.length > 0 && mine.every((step) => flags.verified.has(step.id))) return "done";
+  if (mine.some((step) => step.awaitingVerification) || posted || tag) return "working";
+  return "waiting";
+}

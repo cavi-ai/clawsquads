@@ -1,0 +1,11 @@
+{
+  "id": "overview",
+  "label": "Overview",
+  "tiles": [
+    { "kind": "number", "title": "Standing", "source": "squad.memberCount", "unit": "members" },
+    { "kind": "number", "title": "Spawnable", "source": "squad.ephemeralCount", "unit": "aspects" },
+    { "kind": "number", "title": "Gateway known", "source": "roster.gatewayKnown" },
+    { "kind": "bars", "title": "Cards by status", "source": "cards.byStatus" },
+    { "kind": "table", "title": "Current tasks", "source": "cards.current", "limit": 10 }
+  ]
+}

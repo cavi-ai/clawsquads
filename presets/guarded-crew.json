@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "name": "Guarded Delivery",
+  "description": "Research, build, review, and prepare a release handoff with per-member OpenShell network policies",
+  "coordinator": { "id": "planner", "role": "planner", "identity": { "name": "Planner", "emoji": "🧭" } },
+  "specialists": [
+    { "id": "researcher", "role": "researcher", "domain": "research", "identity": { "name": "Researcher", "emoji": "📚" }, "openshellPolicy": { "presets": ["github"] } },
+    { "id": "builder", "role": "builder", "domain": "delivery", "identity": { "name": "Builder", "emoji": "🔨" }, "openshellPolicy": { "presets": ["npm"] } },
+    { "id": "reviewer", "role": "reviewer", "domain": "review", "identity": { "name": "Reviewer", "emoji": "🔍" } }
+  ],
+  "workflows": [
+    {
+      "id": "ship-change",
+      "name": "Ship change",
+      "goal": "Research, build, review, and prepare the release handoff after approval.",
+      "steps": [
+        {
+          "id": "research",
+          "title": "Stage the upstream source and note the exact change",
+          "notes": "The change and its upstream repository are named in the card title or in the lines above this note. If they are not, call workboard_block and ask the operator which change in which repository.",
+          "runner": "researcher",
+          "outputs": ["/squad/change/source.md", "/squad/change/notes.md"],
+          "check": "Attach a small reproducible source sample with its revision and name the files and calls to change."
+        },
+        {
+          "id": "build",
+          "title": "Implement the change and run its tests",
+          "runner": "builder",
+          "needs": ["research"],
+          "inputs": ["/squad/change/source.md", "/squad/change/notes.md"],
+          "outputs": ["/squad/change/change.patch", "/squad/change/verification.md"],
+          "check": "Attach the patch and the build and test results for the supplied sample."
+        },
+        {
+          "id": "review",
+          "title": "Review the diff for correctness and security",
+          "runner": "reviewer",
+          "needs": ["build"],
+          "inputs": ["/squad/change/change.patch", "/squad/change/verification.md"],
+          "outputs": ["/squad/change/review.md"],
+          "check": "Attach the review findings and release recommendation."
+        },
+        {
+          "id": "release",
+          "title": "Prepare the approved release handoff",
+          "runner": "planner",
+          "needs": ["build", "review"],
+          "inputs": ["/squad/change/change.patch", "/squad/change/verification.md", "/squad/change/review.md"],
+          "outputs": ["/squad/change/release-handoff.md"],
+          "check": "The handoff records the reviewed patch, verification results, and any blocking findings.",
+          "approval": {
+            "prompt": "Approve preparing the release handoff?"
+          }
+        }
+      ]
+    }
+  ],
+  "sandbox": {
+    "enabled": true,
+    "backend": "openshell"
+  },
+  "ui": { "dashboards": ["overview"] }
+}

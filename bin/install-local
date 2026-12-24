@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# Install this checkout into the OpenClaw gateway on this machine, for testing outside the rig.
+#
+#   bin/install-local              build, stage, install (copy), restart the gateway, verify
+#   bin/install-local --no-restart install without restarting; the gateway loads it on its next start
+#   bin/install-local --link       link the staged copy instead of copying it into the extensions dir
+#   bin/install-local --uninstall  remove the plugin and restart the gateway
+#   bin/install-local --verify-only
+#                                  re-run the checks against the running gateway
+#   bin/install-local --stage-only <dir> [--source <checkout>] [--no-build]
+#                                  only assemble the runtime surface into <dir> (what the test drives)
+#
+# Live-gateway guard (always on). With a gateway running, the host routes `plugins install` through it and
+# queues the replacement of the whole plugin generation behind any admitted work (an agent run or a plugin
+# call in flight), holding the global plugin lifecycle lease for up to 60 s while new session admissions pile
+# up behind it. So the install first reads the gateway's active work (`gateway call status`,
+# shutdownBudget.activeWork) and refuses to swap while any is in flight: it prints one line, leaves the
+# runtime surface staged, and exits 3. It never passes --wait, never runs `plugins reload`, never retries.
+# With no gateway listening there is no swap: the files are written and load on the next start.
+# --unguarded skips the check and exists to reproduce the stall; it needs CLAWSQUADS_RIG=1 (the proof rig).
+#
+# A dev checkout carries pnpm's .pnpm store and the whole dev toolchain, which the host's install-time
+# dependency-boundary scan refuses. The plugin's runtime surface is small — dist, manifest,
+# package.json, presets, skins, skills, skills-operator, templates, dashboards, clawclip, LICENSE, README and its production dependencies — so that is
+# staged (npm --omit=dev gives a flat node_modules with no .pnpm store) and installed. Re-running
+# upgrades in place.
+#
+# Env: OPENCLAW_BIN (default: the first `openclaw` on PATH outside any node_modules/.bin — see
+# resolve_openclaw below), CLAWSQUADS_STAGE_DIR (default: <checkout>/.tmp/local-stage).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PLUGIN_ID="clawsquads"
+
+# pnpm prepends node_modules/.bin to PATH, so a bare `openclaw` there resolves to this checkout's
+# own devDependency build (a full local install, not the host's), which refuses the host's state DB
+# on schema mismatch before touching anything — skip it and take the next
+# `openclaw` on PATH; OPENCLAW_BIN overrides this search entirely.
+resolve_openclaw() {
+  local dir IFS=:
+  for dir in $PATH; do
+    case "$dir" in
+      */node_modules/.bin) continue ;;
+    esac
+    [ -x "$dir/openclaw" ] && { printf '%s\n' "$dir/openclaw"; return 0; }
+  done
+  return 1
+}
+
+OC="${OPENCLAW_BIN:-$(resolve_openclaw || echo openclaw)}"
+
+SOURCE="$ROOT"
+STAGE="${CLAWSQUADS_STAGE_DIR:-$ROOT/.tmp/local-stage}"
+BUILD=1
+RESTART=1
+LINK=0
+GUARD=1
+MODE="install"
+
+info() { printf '   %s\n' "$*"; }
+say()  { printf '\n== %s\n' "$*"; }
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-build)   BUILD=0 ;;
+    --no-restart) RESTART=0 ;;
+    --link)       LINK=1 ;;
+    --unguarded)  [ "${CLAWSQUADS_RIG:-}" = 1 ] || fail "--unguarded is for the proof rig only (needs CLAWSQUADS_RIG=1)"; GUARD=0 ;;
+    --uninstall)  MODE="uninstall" ;;
+    --verify-only) MODE="verify" ;;
+    --stage-only) MODE="stage"; STAGE="${2:?--stage-only needs a directory}"; shift ;;
+    --source)     SOURCE="${2:?--source needs a checkout}"; shift ;;
+    -h|--help)    sed -n '2,28p' "$0"; exit 0 ;;
+    *)            fail "unknown option: $1" ;;
+  esac
+  shift
+done
+
+build() {
+  say "build $SOURCE"
+  ( cd "$SOURCE" && pnpm build )
+}
+
+# Assemble the runtime surface into $STAGE. Mirrors the whole surface every run so a rebuild is
+# always picked up; production dependencies are reinstalled only when package.json changed.
+stage() {
+  say "stage runtime surface into $STAGE"
+  [ -f "$SOURCE/dist/index.js" ] || fail "no dist/index.js in $SOURCE — build first (pnpm build) or drop --no-build"
+  [ -f "$SOURCE/openclaw.plugin.json" ] || fail "no openclaw.plugin.json in $SOURCE"
+  [ -f "$SOURCE/package.json" ] || fail "no package.json in $SOURCE"
+  mkdir -p "$STAGE"
+  rm -rf "$STAGE/dist" "$STAGE/presets" "$STAGE/skins" "$STAGE/skills" "$STAGE/skills-operator" "$STAGE/templates" "$STAGE/dashboards" "$STAGE/clawclip"
+  cp -R "$SOURCE/dist" "$STAGE/dist"
+  cp "$SOURCE/openclaw.plugin.json" "$SOURCE/package.json" "$STAGE/"
+  # Runtime surface only: npm resolves devDependencies before pruning them, which drags the whole
+  # openclaw dependency graph (and a stale offline cache) into a stage that never runs them.
+  node -e '
+    const fs = require("node:fs"); const p = process.argv[1];
+    const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+    delete pkg.devDependencies; delete pkg.scripts;
+    fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+  ' "$STAGE/package.json"
+  [ -d "$SOURCE/presets" ] && cp -R "$SOURCE/presets" "$STAGE/presets"
+  [ -d "$SOURCE/skins" ] && cp -R "$SOURCE/skins" "$STAGE/skins"
+  # The plugin's user-invocable skills (openclaw.plugin.json's "skills" root) become slash commands
+  # only if their directory reaches the install; package.json's "files" governs npm, not this stage.
+  [ -d "$SOURCE/skills" ] && cp -R "$SOURCE/skills" "$STAGE/skills"
+  [ -d "$SOURCE/skills-operator" ] && cp -R "$SOURCE/skills-operator" "$STAGE/skills-operator"
+  # Stock Template packages (`stock:<id>` refs) resolve beside package.json at runtime.
+  [ -d "$SOURCE/templates" ] && cp -R "$SOURCE/templates" "$STAGE/templates"
+  [ -d "$SOURCE/dashboards" ] && cp -R "$SOURCE/dashboards" "$STAGE/dashboards"
+  # The ClawClip browser extension is loaded unpacked from the install; the Library names this folder.
+  [ -d "$SOURCE/clawclip" ] && cp -R "$SOURCE/clawclip" "$STAGE/clawclip"
+  for f in LICENSE README.md; do
+    [ -f "$SOURCE/$f" ] && cp "$SOURCE/$f" "$STAGE/$f"
+  done
+  local sig="$STAGE/.dep-signature" cur
+  cur="$(shasum "$STAGE/package.json" | awk '{print $1}')"
+  if [ ! -d "$STAGE/node_modules" ] || [ "$(cat "$sig" 2>/dev/null || true)" != "$cur" ]; then
+    info "npm install --omit=dev --legacy-peer-deps"
+    ( cd "$STAGE" && npm install --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts >"$STAGE/.npm-install.log" 2>&1 ) \
+      || { tail -20 "$STAGE/.npm-install.log" >&2; fail "production dependency install failed"; }
+    # npm creates no node_modules for a dependency-free package; the reuse check above needs the dir.
+    mkdir -p "$STAGE/node_modules"
+    printf '%s\n' "$cur" >"$sig"
+  else
+    info "production dependencies unchanged, reusing"
+  fi
+  [ ! -d "$STAGE/node_modules/.pnpm" ] || fail "stage carries a .pnpm store; the host's boundary scan refuses that"
+  info "staged: $(ls "$STAGE" | tr '\n' ' ')"
+}
+
+require_openclaw() {
+  info "openclaw: $OC"
+  "$OC" --version >/dev/null 2>&1 || fail "$OC is not runnable (set OPENCLAW_BIN, or finish the host build)"
+  info "$("$OC" --version 2>/dev/null | head -1)"
+  info "config: $("$OC" config file 2>/dev/null || echo '?')"
+}
+
+# Reads the running gateway's active work. Prints the non-zero counts (e.g. "rootRequests=1") and returns 3
+# when any work is in flight; returns 0 when idle or when no gateway is listening (nothing to swap); returns 4
+# when a gateway listens but does not answer status (a swap through it would stall the same way).
+live_gateway_work() {
+  local port status counts
+  port="$("$OC" config get gateway.port 2>/dev/null | tail -1)"
+  case "$port" in ''|*[!0-9]*) port=18789 ;; esac
+  if ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
+    return 0
+  fi
+  status="$("$OC" gateway call status --json --timeout 8000 2>/dev/null || true)"
+  counts="$(printf '%s' "$status" | node -e '
+    let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      let r; try { r = JSON.parse(s.slice(s.indexOf("{"))); } catch { process.exit(4); }
+      const w = r && r.shutdownBudget && r.shutdownBudget.activeWork;
+      if (!w) process.exit(4);
+      const busy = Object.entries(w).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${k}=${n}`);
+      process.stdout.write(busy.join(","));
+      process.exit(busy.length ? 3 : 0);
+    });' 2>/dev/null)" && return 0
+  case $? in
+    3) printf '%s\n' "$counts"; return 3 ;;
+    *) return 4 ;;
+  esac
+}
+
+guard_live_gateway() {
+  [ "$GUARD" = 1 ] || { info "guard off (--unguarded): installing without checking the gateway's active work"; return 0; }
+  local busy rc=0
+  busy="$(live_gateway_work)" || rc=$?
+  case "$rc" in
+    0) info "gateway guard: no in-flight work, a swap would apply immediately" ;;
+    3) printf 'REFUSED: gateway has work in flight (%s); a plugin swap would queue behind it and stall new session admissions. Staged at %s, not installed; re-run bin/install-local when idle.\n' "$busy" "$STAGE" >&2
+       exit 3 ;;
+    *) printf 'REFUSED: a gateway is listening but did not report its active work; not swapping a plugin through it. Staged at %s, not installed.\n' "$STAGE" >&2
+       exit 3 ;;
+  esac
+}
+
+install() {
+  say "install $PLUGIN_ID into this gateway"
+  guard_live_gateway
+  local args=(plugins install "$STAGE" --force --accept-capabilities)
+  [ "$LINK" = 1 ] && args+=(--link)
+  # --force confirms a non-ClawHub local source and overwrites a previous install; --accept-capabilities
+  # clears the consent gate. The host appends the id to plugins.allow itself when an allowlist exists.
+  "$OC" "${args[@]}" \
+    || fail "plugins install failed; the previous plugin generation stays active. Not retrying and not running plugins reload --wait (it loops against the lifecycle lease): wait for the gateway to go idle, then re-run."
+}
+
+uninstall() {
+  say "uninstall $PLUGIN_ID"
+  "$OC" plugins uninstall "$PLUGIN_ID" --force
+}
+
+restart_gateway() {
+  say "restart the gateway service"
+  "$OC" gateway restart
+}
+
+panel_url() {
+  local port; port="$("$OC" config get gateway.port 2>/dev/null || echo 18789)"
+  printf 'http://127.0.0.1:%s/plugins/%s/panel' "$port" "$PLUGIN_ID"
+}
+
+# Every check is by exit status. The panel probe reads the gateway token from config and never prints it.
+verify() {
+  say "verify"
+  local diags
+  diags="$("$OC" plugins doctor 2>&1 | grep -i "$PLUGIN_ID" | grep -viE '\[info\]|^\s*$' || true)"
+  [ -z "$diags" ] || { printf '%s\n' "$diags" >&2; fail "plugins doctor reports $PLUGIN_ID diagnostics — tools or CLI are being dropped"; }
+  info "plugins doctor: no $PLUGIN_ID diagnostics"
+  "$OC" plugins list 2>/dev/null | grep -E "^\W*ClawSquads|\b$PLUGIN_ID\b" | grep -q enabled \
+    || fail "$PLUGIN_ID is not listed as enabled (openclaw plugins list)"
+  info "plugins list: enabled"
+  "$OC" $PLUGIN_ID --help >/dev/null 2>&1 || fail "openclaw $PLUGIN_ID --help exits non-zero — the CLI did not register"
+  info "openclaw $PLUGIN_ID --help: exit 0"
+  if [ "$RESTART" = 1 ]; then
+    verify_loaded
+    verify_panel_route
+  else
+    info "gateway not restarted (--no-restart): the tab and tools load on its next start"
+  fi
+}
+
+# The running gateway names every plugin it loaded in its health payload; the CLI authenticates the
+# call itself, whatever form the token takes in config. Polls while the service comes back up.
+verify_loaded() {
+  local i
+  for i in $(seq 1 60); do
+    if "$OC" gateway call health --json 2>/dev/null | node -e '
+      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        let h; try { h = JSON.parse(s.slice(s.indexOf("{"))); } catch { process.exit(1); }
+        process.exit(Array.isArray(h?.plugins?.loaded) && h.plugins.loaded.includes(process.argv[1]) ? 0 : 1);
+      });' "$PLUGIN_ID"; then
+      info "gateway health: $PLUGIN_ID loaded"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "gateway health does not list $PLUGIN_ID as loaded after 60s (openclaw gateway call health --json)"
+}
+
+# The tab's panel route is registered when the gateway answers it differently from an unknown plugin
+# route. An HTML success must contain the panel's own markup because the gateway can serve an SPA
+# fallback for unknown routes. With a token, authenticate that check when the token is readable.
+verify_panel_route() {
+  local url control response code=000 panel_ct="" control_code=000 control_ct="" i token panel_html
+  local -a auth=()
+  url="$(panel_url)"
+  control="${url%/clawsquads/panel}/no-such-plugin/panel"
+  for i in $(seq 1 60); do
+    response="$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$url" 2>/dev/null || true)"
+    code="${response%% *}"
+    panel_ct="${response#* }"
+    case "$code" in 200|401) break ;; esac
+    sleep 1
+  done
+  case "$code" in
+    200|401) ;;
+    *) fail "plugin panel $url answered HTTP $code after 60s (expected 401 behind token auth, or 200)" ;;
+  esac
+  response="$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$control" 2>/dev/null || true)"
+  control_code="${response%% *}"
+  control_ct="${response#* }"
+  if [ "$control_code" = 404 ]; then
+    info "ClawSquads tab route: $url -> $code (unknown plugin route -> 404)"
+  elif [ "$control_code" = 200 ] && printf '%s' "$control_ct" | grep -qi '^text/html'; then
+    if [ "$code" = 401 ] && printf '%s' "$panel_ct" | grep -qi '^text/html'; then
+      fail "plugin panel $url returned an HTML auth challenge indistinguishable from the SPA fallback"
+    fi
+    info "ClawSquads tab route: $url -> $code (unknown plugin route -> SPA fallback 200 text/html)"
+  else
+    fail "control route $control answered HTTP $control_code (${control_ct:-no content-type}), so $code proves nothing about the plugin route"
+  fi
+  if [ "$code" = 401 ]; then
+    token="$("$OC" config get gateway.auth.token 2>/dev/null || true)"
+    case "$token" in
+      ""|\{*|\[*) info "gateway token is a secret reference; open the tab in the dashboard to see it render"; return 0 ;;
+      *) auth=(-H "Authorization: Bearer $token") ;;
+    esac
+  fi
+  panel_html="$(curl -fsS ${auth[@]+"${auth[@]}"} "$url" 2>/dev/null)" || fail "could not load the plugin panel at $url"
+  case "$panel_html" in
+    *'id="snapshot"'*'id="view-workflows"'*) info "ClawSquads tab renders: $url -> 200" ;;
+    *) fail "plugin panel $url did not return the ClawSquads tab" ;;
+  esac
+}
+
+case "$MODE" in
+  stage)
+    [ "$BUILD" = 1 ] && build
+    stage
+    ;;
+  uninstall)
+    require_openclaw
+    uninstall
+    [ "$RESTART" = 1 ] && restart_gateway
+    ;;
+  verify)
+    require_openclaw
+    verify
+    ;;
+  install)
+    require_openclaw
+    [ "$BUILD" = 1 ] && build
+    stage
+    install
+    [ "$RESTART" = 1 ] && restart_gateway
+    verify
+    say "installed $PLUGIN_ID from $SOURCE"
+    ;;
+esac

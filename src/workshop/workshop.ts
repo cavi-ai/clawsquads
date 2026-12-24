@@ -1,0 +1,129 @@
+// The Workshop: one list of workflow suggestions and pending workflow proposals for a squad, and the
+// two things an operator does with an item. The tab and the CLI both go through here.
+import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
+import { manifestReadDigest } from "../manifest/squad-manifest-file-sync.js";
+import type { WorkflowApplier } from "../workflow/workflow-apply.js";
+import { proposalDigest, type WorkflowProposalStore } from "../workflow/workflow-proposals.js";
+import { isSquadSuggestionId, suggestSquadChanges, type SquadSuggestion } from "./squad-suggest.js";
+import { suggestWorkflows } from "./suggest.js";
+import { asWorkflowGradePort, gatherSquadInput, gatherSuggestInput, type SuggestSources } from "./suggest-inputs.js";
+import { PROPOSAL_ITEM_PREFIX, workshopItems, type WorkshopItem } from "./workshop-items.js";
+import type { WorkshopStore } from "./workshop-store.js";
+
+export type WorkshopDeps = {
+  sources: SuggestSources;
+  proposals: WorkflowProposalStore;
+  store: WorkshopStore;
+  apply: WorkflowApplier;
+  /** Who the manifest history names for an apply from this surface. */
+  actor: string;
+  /** Called after an apply or discard commits, so callers can expire cached Workshop views. */
+  onMutated?: (squadId: string) => void;
+  /** The time idle members are measured from. */
+  now?: () => number;
+};
+
+export type WorkshopList = { items: WorkshopItem[]; squad: SquadSuggestion[]; notes: string[] };
+export type SquadSuggestionResult = { ok: true; suggestion: SquadSuggestion } | { ok: false; errors: string[] };
+
+/** Removes the pending proposal this item was read from; a newer submission under the same workflow id stays. */
+const removeProposal = (deps: WorkshopDeps, squadId: string, item: WorkshopItem, saved?: SquadWorkflow): Promise<boolean> =>
+  deps.proposals.remove(squadId, item.workflowId, { only: (entry) => proposalDigest(entry) === item.proposalDigest, saved });
+export type WorkshopResult = { ok: true; item: WorkshopItem } | { ok: false; errors: string[] };
+
+/** Every item that waits, with the sources that could not be read. */
+export async function listWorkshop(deps: WorkshopDeps, manifest: SquadManifest): Promise<WorkshopList> {
+  const [{ notes, ...input }, proposals, discarded] = await Promise.all([
+    gatherSuggestInput(deps.sources, manifest),
+    deps.proposals.list(manifest.id),
+    deps.store.discarded(manifest.id),
+  ]);
+  const skills = input.skills ?? {};
+  const { notes: squadNotes, ...squadInput } = await gatherSquadInput(deps.sources, manifest, skills, (deps.now ?? Date.now)());
+  const dropped = new Set(discarded);
+  return {
+    items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded }),
+    squad: suggestSquadChanges({ manifest, skills, ...squadInput }).filter((suggestion) => !dropped.has(suggestion.id)),
+    notes: [...notes, ...squadNotes].sort(),
+  };
+}
+
+const noItem = (manifest: SquadManifest, itemId: string): string => `no Workshop item ${JSON.stringify(itemId)} in squad ${manifest.id}`;
+
+/** One squad suggestion by id. */
+export async function findSquadSuggestion(deps: WorkshopDeps, manifest: SquadManifest, itemId: string): Promise<SquadSuggestionResult> {
+  const suggestion = (await listWorkshop(deps, manifest)).squad.find((entry) => entry.id === itemId);
+  return suggestion ? { ok: true, suggestion } : { ok: false, errors: [noItem(manifest, itemId)] };
+}
+
+/** Records the discard in the source that owns the suggestion. */
+export async function discardSquadSuggestion(deps: WorkshopDeps, manifest: SquadManifest, itemId: string): Promise<SquadSuggestionResult> {
+  const found = await findSquadSuggestion(deps, manifest, itemId);
+  if (!found.ok) return found;
+  const audit = found.suggestion.audit;
+  const gradePort = deps.sources.grades ?? asWorkflowGradePort(deps.sources.ledger);
+  let discarded = false;
+  try {
+    discarded = audit
+      ? Boolean(gradePort?.setGradeSuggestionStatus(audit.gradeId, audit.suggestionId, "dismissed"))
+      : await deps.store.discard(manifest.id, itemId);
+  } catch {
+    // An unavailable store leaves the recommendation pending.
+  }
+  if (!discarded) return { ok: false, errors: [`${itemId} could not be discarded in squad ${manifest.id}`] };
+  deps.onMutated?.(manifest.id);
+  return found;
+}
+
+/** One item by id. A proposal is read from the pending store alone; a suggestion needs the whole list. */
+export async function findWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string): Promise<WorkshopResult> {
+  const items = itemId.startsWith(PROPOSAL_ITEM_PREFIX)
+    ? workshopItems(manifest, { suggestions: [], proposals: await deps.proposals.list(manifest.id) })
+    : (await listWorkshop(deps, manifest)).items;
+  const item = items.find((entry) => entry.id === itemId);
+  return item ? { ok: true, item } : { ok: false, errors: [noItem(manifest, itemId)] };
+}
+
+/**
+ * Saves the item's workflow into the squad's manifest; a proposal then leaves the pending store and a
+ * suggestion leaves the list because the squad now has its workflow. `digest`, when given, must name
+ * the same proposed and saved workflows shown for the item.
+ */
+export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string, digest?: string): Promise<WorkshopResult> {
+  if (isSquadSuggestionId(itemId)) {
+    return { ok: false, errors: [`${itemId} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`] };
+  }
+  const found = await findWorkshopItem(deps, manifest, itemId);
+  if (!found.ok) return found;
+  const { item } = found;
+  if (digest && digest !== item.digest) {
+    return { ok: false, errors: [`${item.id} changed since it was shown. Refresh the Workshop and read it again.`] };
+  }
+  if (item.errors.length) return { ok: false, errors: item.errors };
+  const baseDigest = manifestReadDigest(manifest);
+  const applied = await deps.apply(manifest.id, item.workflow, {
+    actor: deps.actor, operatorApproved: true,
+    ...(item.sourceRevision ? { sourceRevision: item.sourceRevision } : {}),
+    ...(baseDigest ? { baseDigest } : {}),
+  });
+  if (!applied.ok) return applied;
+  if (item.source === "proposal") {
+    const verified = (!item.sourceRevision || applied.saved) && await removeProposal(deps, manifest.id, item, applied.saved);
+    if (item.sourceRevision && !verified) {
+      deps.onMutated?.(manifest.id);
+      return { ok: false, errors: ["The workflow was written but the graded proposal could not be verified. Refresh the Workshop."] };
+    }
+  }
+  deps.onMutated?.(manifest.id);
+  return { ok: true, item };
+}
+
+/** Drops the item without touching the manifest: a proposal leaves the pending store, a suggestion is remembered as discarded. */
+export async function discardWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string): Promise<WorkshopResult> {
+  const found = await findWorkshopItem(deps, manifest, itemId);
+  if (!found.ok) return found;
+  const { item } = found;
+  const dropped = item.source === "proposal" ? await removeProposal(deps, manifest.id, item) : await deps.store.discard(manifest.id, item.id);
+  if (dropped) deps.onMutated?.(manifest.id);
+  return dropped ? { ok: true, item } : { ok: false, errors: [`${item.id} could not be discarded in squad ${manifest.id}`] };
+}

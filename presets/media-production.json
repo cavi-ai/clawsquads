@@ -1,0 +1,345 @@
+{
+  "schemaVersion": 1,
+  "name": "Media Production",
+  "description": "Advanced short-form and music-video workflows. Configure the required generation and editing tools and verify media handoffs between sessions before running.",
+  "coordinator": {
+    "id": "lead",
+    "role": "media lead",
+    "tools": {
+      "allow": [
+        "read",
+        "write",
+        "edit",
+        "memory_search",
+        "memory_get",
+        "sessions_spawn",
+        "sessions_list",
+        "sessions_history"
+      ]
+    },
+    "identity": {
+      "name": "Lead",
+      "emoji": "🎬"
+    }
+  },
+  "specialists": [],
+  "ephemerals": [
+    {
+      "id": "music",
+      "purpose": "Music: writes the song brief (tempo, key, structure, lyrics) and generates the track with the host's music generation tools. Returns the audio file path and the settings it used.",
+      "thinking": "medium",
+      "identity": {
+        "emoji": "🎵"
+      }
+    },
+    {
+      "id": "voice",
+      "purpose": "Voice and audio: voiceover script and takes, voice design, sound beds and references, made with the host's speech and audio tools. Returns each file path with its take notes.",
+      "thinking": "medium",
+      "identity": {
+        "emoji": "🎙️"
+      }
+    },
+    {
+      "id": "visuals",
+      "purpose": "Visuals and video: storyboard, key frames, cuts and motion, made with the host's image, video and 3D tools. Keeps one look and one aspect ratio across the piece.",
+      "thinking": "medium",
+      "identity": {
+        "emoji": "🎞️"
+      }
+    },
+    {
+      "id": "captions",
+      "purpose": "Hooks and captions: punches up the opening line, the script and the captions. Returns ranked variants and names the one that opens the piece.",
+      "thinking": "low",
+      "identity": {
+        "emoji": "✍️"
+      }
+    },
+    {
+      "id": "release",
+      "purpose": "Release packet: gathers the finished assets, the chosen caption, the metadata and each asset's provenance into one packet for approval.",
+      "thinking": "low",
+      "identity": {
+        "emoji": "📦"
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "short-form-production",
+      "name": "Short-form production",
+      "goal": "Produce one short-form piece: a locked brief, then music, visuals and captions each made by its lane, a release packet, and an approval that closes the release.",
+      "steps": [
+        {
+          "id": "brief",
+          "title": "Lock the creative brief and beat sheet",
+          "runner": "lead",
+          "notes": "Confirm the piece, visual style, and the deployed music, image, and video tools available to the lanes. Confirm how those lanes will hand off generated media across sessions. If a required tool or handoff is unavailable, call workboard_block and name what is missing. Write brief.md with the audience, hook, target length, aspect ratio, look, rights status, and timed beat sheet. Attach brief.md when the card specifies a Workboard handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
+          "outputs": [
+            "brief.md"
+          ],
+          "check": "The brief names the piece, audience, hook, target length, aspect ratio, visual tone and rights status, and ends with a timed beat sheet."
+        },
+        {
+          "id": "music",
+          "title": "Generate the soundtrack",
+          "runner": "lead",
+          "needs": [
+            "brief"
+          ],
+          "ephemeral": "music",
+          "notes": "Give the lane the brief and the verified media handoff destination. It prepares music/score.md with the tempo, key, structure, prompt, and a reference to the audio in music/audio. If the required music tool or media handoff is unavailable, block the card. Verify the audio and attach or reference the outputs using the card's handoff contract.",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "music/score.md",
+            "music/audio"
+          ],
+          "check": "score.md names a generated audio file that exists and whose length fits the brief."
+        },
+        {
+          "id": "visuals",
+          "title": "Build the storyboard and key frames",
+          "runner": "lead",
+          "needs": [
+            "brief"
+          ],
+          "ephemeral": "visuals",
+          "notes": "Give the lane the brief and the verified media handoff destination. It prepares visuals/storyboard.md from the beat sheet and lists the key frames or clips in visuals/assets. If the required visual tool or media handoff is unavailable, block the card. Verify the assets and attach or reference the outputs using the card's handoff contract.",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "visuals/storyboard.md",
+            "visuals/assets"
+          ],
+          "check": "The storyboard follows the beat sheet and the brief's aspect ratio, and lists every generated frame or clip with its path."
+        },
+        {
+          "id": "captions",
+          "title": "Punch up the hook, script and captions",
+          "runner": "lead",
+          "needs": [
+            "brief"
+          ],
+          "ephemeral": "captions",
+          "notes": "Give the lane the brief. Ask for captions.md with the opening line, script and three ranked caption variants. Read the result and deliver it using the card's handoff contract.",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "captions.md"
+          ],
+          "check": "The hook lands in the first three seconds and three caption variants are ranked."
+        },
+        {
+          "id": "release-packet",
+          "title": "Assemble the release packet",
+          "runner": "lead",
+          "needs": [
+            "music",
+            "visuals",
+            "captions"
+          ],
+          "ephemeral": "release",
+          "notes": "Read the score, storyboard, captions and media references from the direct parents. Give them to the lane so it can prepare release-packet.md with each asset's verified reference and provenance, the chosen caption, and release metadata. Block the card if an asset is inaccessible.",
+          "inputs": [
+            "music/score.md",
+            "music/audio",
+            "visuals/storyboard.md",
+            "visuals/assets",
+            "captions.md"
+          ],
+          "outputs": [
+            "release-packet.md"
+          ],
+          "check": "The packet lists every accessible asset reference, the chosen caption, the metadata and each asset's provenance."
+        },
+        {
+          "id": "publish-approval",
+          "title": "Close out the approved release",
+          "runner": "lead",
+          "needs": [
+            "release-packet"
+          ],
+          "notes": "Read release-packet.md from the direct parent. Write the approved copy with a dated Approved section and the line `Approved by the operator.` Deliver the updated packet to the operator.",
+          "inputs": [
+            "release-packet.md"
+          ],
+          "outputs": [
+            "release-packet.md"
+          ],
+          "check": "The packet ends with an Approved section that carries the date.",
+          "approval": {
+            "prompt": "Approve the release packet?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "music-video-production",
+      "name": "Music video production",
+      "goal": "Produce a cohesive music video end to end through one media lead with parallel song, voice, visual-scene, and hook/caption lanes, timeline assembly, release packet, and a final approval gate.",
+      "steps": [
+        {
+          "id": "concept-brief",
+          "title": "Lock music video concept, BPM, lyrics, and shot list",
+          "runner": "lead",
+          "notes": "Confirm the piece and the music, speech, visual, and editing tools the lanes can use. Confirm cross-session access for stems, scenes, and the master. On OpenShell, required media and directory outputs need fetchable HTTPS artifact references. If a required tool or handoff is unavailable, call workboard_block and name what is missing. Write brief.md with the concept, BPM, key, section timestamps, supplied lyrics, aspect ratio, vocal characters, and rights status. Attach brief.md when the card specifies a Workboard handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
+          "outputs": [
+            "brief.md"
+          ],
+          "check": "Brief defines concept, BPM, key, section timestamps, visual style, vocal characters, and rights status."
+        },
+        {
+          "id": "song-production",
+          "title": "Produce instrumental, stems, and arrangement",
+          "notes": "Give the lane the brief and the verified media handoff destination. Ask it for stems under song/stems and song/mix-manifest.json with each stem reference, BPM, key, runtime and prompt. If the required tool or handoff is unavailable, block the card. Verify the stems and attach or reference the outputs using the card's handoff contract.",
+          "runner": "lead",
+          "needs": [
+            "concept-brief"
+          ],
+          "ephemeral": "music",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "song/mix-manifest.json",
+            "song/stems"
+          ],
+          "check": "Track stems and mix manifest match target BPM, key, and runtime. Report honestly if no music tool is connected."
+        },
+        {
+          "id": "vocals-and-voice",
+          "title": "Design voices and record talking or singing stems",
+          "notes": "Give the lane the brief and the verified media handoff destination. Ask it for the takes under vocals/stems and vocals/vocal-manifest.json with each take reference, character, and section. If the required tool or handoff is unavailable, block the card. Verify the takes and attach or reference the outputs using the card's handoff contract.",
+          "runner": "lead",
+          "needs": [
+            "concept-brief"
+          ],
+          "ephemeral": "voice",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "vocals/vocal-manifest.json",
+            "vocals/stems"
+          ],
+          "check": "Vocal stems or voice takes match lyric timing and character tone. Report honestly if no speech/audio tool is connected."
+        },
+        {
+          "id": "visual-scenes",
+          "title": "Build storyboard plates and animated video scenes",
+          "notes": "Give the lane the shot list and verified media handoff destination. Ask it for scenes under visuals/scenes and visuals/scenes-manifest.json with references by section. If the required tool or handoff is unavailable, block the card. Verify the scenes and attach or reference the outputs using the card's handoff contract.",
+          "runner": "lead",
+          "needs": [
+            "concept-brief"
+          ],
+          "ephemeral": "visuals",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "visuals/scenes-manifest.json",
+            "visuals/scenes"
+          ],
+          "check": "Scene renders or keyframes cover every section of the shot list at the brief's aspect ratio."
+        },
+        {
+          "id": "hooks-and-captions",
+          "title": "Craft opening hook, cutaways, and caption variants",
+          "notes": "Give the lane the brief and ask for comedy/hooks.md with the opening three-second hook, cutaways, and three ranked caption variants tied to lyric beats. Read the result and deliver it using the card's handoff contract.",
+          "runner": "lead",
+          "needs": [
+            "concept-brief"
+          ],
+          "ephemeral": "captions",
+          "inputs": [
+            "brief.md"
+          ],
+          "outputs": [
+            "comedy/hooks.md"
+          ],
+          "check": "Opening 3-second hook and three ranked caption variants align with lyric beats."
+        },
+        {
+          "id": "edit-and-master",
+          "title": "Assemble timeline, sync audio/video, and export master cut",
+          "notes": "Read the direct parents' manifests, media references, and caption plan. Confirm the editing lane can retrieve the inputs. Ask it to sync the audio, scenes, and captions, export master/final.mp4, and produce master/render-report.md with the runtime, resolution, loudness and sources. Block the card if the editing lane cannot fetch a required asset, render the master, or hand it off. Verify and deliver both outputs.",
+          "runner": "lead",
+          "needs": [
+            "song-production",
+            "vocals-and-voice",
+            "visual-scenes",
+            "hooks-and-captions"
+          ],
+          "ephemeral": "visuals",
+          "inputs": [
+            "song/mix-manifest.json",
+            "song/stems",
+            "vocals/vocal-manifest.json",
+            "vocals/stems",
+            "visuals/scenes-manifest.json",
+            "visuals/scenes",
+            "comedy/hooks.md"
+          ],
+          "outputs": [
+            "master/render-report.md",
+            "master/final.mp4"
+          ],
+          "check": "Master cut syncs beat drops, vocals, and captions with verified stream stats and zero clipping."
+        },
+        {
+          "id": "release-packet",
+          "title": "Assemble release packet, provenance, and quality notes",
+          "notes": "Give the lane the render report and verified master reference. Ask it for release-packet.md with accessible asset references, hashes, provenance, captions, quality notes and reported costs. Verify the packet against the available evidence before delivering it.",
+          "runner": "lead",
+          "needs": [
+            "edit-and-master"
+          ],
+          "ephemeral": "release",
+          "inputs": [
+            "master/render-report.md",
+            "master/final.mp4"
+          ],
+          "outputs": [
+            "release-packet.md"
+          ],
+          "check": "Release packet documents all asset paths, hashes, model provenance, captions, and cost metrics."
+        },
+        {
+          "id": "director-approval",
+          "title": "Approve final music video master cut",
+          "notes": "Read the packet and master reference from the direct parents. Write the approved copy of release-packet.md with a dated Approved section and the line `Approved by the operator.` Deliver the updated packet to the operator.",
+          "runner": "lead",
+          "needs": [
+            "release-packet",
+            "edit-and-master"
+          ],
+          "inputs": [
+            "release-packet.md",
+            "master/final.mp4"
+          ],
+          "outputs": [
+            "release-packet.md"
+          ],
+          "check": "Release packet ends with a dated Approved section.",
+          "approval": {
+            "prompt": "Approve the final music video master cut and release packet?"
+          }
+        }
+      ]
+    }
+  ],
+  "sandbox": {
+    "enabled": true
+  },
+  "ui": {
+    "skin": "openclaw",
+    "dashboards": [
+      "overview"
+    ]
+  }
+}

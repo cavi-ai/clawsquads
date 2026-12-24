@@ -1,0 +1,392 @@
+/** Current tasks as the Right now rows: face, title, member, status pill and age, no buttons. */
+function dashTaskRows(rows) {
+  var html = '<div class="frows">';
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var owner = findMember(r.member) || { id: r.member };
+    html +=
+      '<div class="frow"><div class="frow-main"><span class="face avatar sm">' + faceMarkup(owner) + "</span>" +
+      '<span class="ftitle">' + esc(r.title) + "</span>" +
+      '<span class="fwho">· ' + esc(displayNameOf(r.member)) + "</span>" +
+      '<span class="fgap"></span>' + dashStatusPill(r.status) +
+      '<span class="age">' + esc(r.age) + "</span></div></div>";
+  }
+  return html + "</div>";
+}
+/** One resolved tile (not a number) from state.live.dashboards, rendered by its kind. Every string that
+ * could carry manifest-, dashboard-, or agent-authored text goes through esc(). */
+function renderTile(tile) {
+  var noteHtml = tile.note ? '<p class="dim tnote">' + esc(tile.note) + "</p>" : "";
+  var body = "";
+  if (tile.kind === "table") {
+    var rows = tile.rows || [];
+    if (!rows.length) {
+      body = '<p class="dim">No data</p>';
+    } else if (rows[0].member !== undefined && rows[0].title !== undefined && rows[0].status !== undefined && rows[0].age !== undefined) {
+      body = dashTaskRows(rows);
+    } else {
+      var cols = [];
+      for (var k in rows[0]) cols.push(k);
+      var head = "";
+      for (var ci = 0; ci < cols.length; ci++) head += "<th>" + esc(cols[ci]) + "</th>";
+      var bodyRows = "";
+      for (var ri = 0; ri < rows.length; ri++) {
+        var cells = "";
+        for (var cj = 0; cj < cols.length; cj++) cells += "<td>" + esc(rows[ri][cols[cj]]) + "</td>";
+        bodyRows += "<tr>" + cells + "</tr>";
+      }
+      body = '<table class="hs"><thead><tr>' + head + "</tr></thead><tbody>" + bodyRows + "</tbody></table>";
+    }
+  } else if (tile.kind === "spark") {
+    var sSeries = tile.series || [];
+    var sw = 120, sh = 28, smax = 1;
+    for (var si = 0; si < sSeries.length; si++) if (sSeries[si].value > smax) smax = sSeries[si].value;
+    var pts = "";
+    for (var pi = 0; pi < sSeries.length; pi++) {
+      var px = sSeries.length > 1 ? (pi / (sSeries.length - 1)) * sw : sw / 2;
+      var py = sh - (sSeries[pi].value / smax) * sh;
+      pts += (pts ? " " : "") + px.toFixed(1) + "," + py.toFixed(1);
+    }
+    body = sSeries.length
+      ? '<svg viewBox="0 0 ' + sw + " " + sh + '" width="100%" height="' + sh + '"><polyline points="' +
+        esc(pts) + '" fill="none" stroke="var(--gold)" stroke-width="2"></polyline></svg>'
+      : '<p class="dim">No data</p>';
+  } else {
+    // bars
+    var bSeries = tile.series || [];
+    if (!bSeries.length) {
+      body = '<p class="dim">No data</p>';
+    } else if (dashIsStatusSeries(bSeries)) {
+      body = dashStatusBar(bSeries);
+    } else {
+      var bmax = 1;
+      for (var bi = 0; bi < bSeries.length; bi++) if (bSeries[bi].value > bmax) bmax = bSeries[bi].value;
+      var barsHtml = "";
+      for (var bj = 0; bj < bSeries.length; bj++) {
+        var pct = Math.round((100 * bSeries[bj].value) / bmax);
+        barsHtml +=
+          '<div class="dbar-row"><span class="dbar-label">' + esc(bSeries[bj].label) + "</span>" +
+          '<div class="dbar-track"><div class="dbar-fill" style="width:' + pct + '%"></div></div>' +
+          '<span class="dbar-value">' + esc(bSeries[bj].value) + "</span></div>";
+      }
+      body = '<div class="dbars">' + barsHtml + "</div>";
+    }
+  }
+  return '<div class="tile-d"><h3>' + esc(tile.title) + "</h3>" + body + noteHtml + "</div>";
+}
+
+/** The resolved dashboard matching id from the latest live poll, else null while still loading. */
+function findResolvedDashboard(id) {
+  var live = state.live && state.live.dashboards;
+  if (!live) return null;
+  for (var i = 0; i < live.length; i++) {
+    if (live[i].id === id) return live[i];
+  }
+  return null;
+}
+
+function renderDashboards(designerHtml) {
+  // Only the manifest's enabled dashboards: those are the ones the live poll resolves tiles for.
+  var defs = SNAPSHOT.dashboardsEnabled || [];
+  var designer = designerHtml || "";
+  if (!defs.length) return designer;
+  var validTab = false;
+  for (var i = 0; i < defs.length; i++) if (defs[i].id === state.dashboardTab) validTab = true;
+  if (!validTab) state.dashboardTab = defs[0].id;
+  var tabsHtml = "";
+  for (var t = 0; t < defs.length; t++) {
+    var d = defs[t];
+    var cls = "tab" + (d.id === state.dashboardTab ? " on" : "");
+    tabsHtml += '<span class="' + cls + '" data-dashtab="' + esc(d.id) + '">' + esc(d.label) + "</span>";
+  }
+  var resolved = findResolvedDashboard(state.dashboardTab);
+  var tilesHtml;
+  if (!resolved) {
+    tilesHtml = progressMarkup("live-dash", "Loading the dashboard", true);
+  } else {
+    var stats = "";
+    var notes = "";
+    var rest = "";
+    for (var ti = 0; ti < resolved.tiles.length; ti++) {
+      var tile = resolved.tiles[ti];
+      if (tile.kind !== "number") {
+        rest += renderTile(tile);
+        continue;
+      }
+      var words = dashTileWords(tile);
+      stats += statTileMarkup(words.value, words.label);
+      if (tile.note) notes += '<p class="dim tnote">' + esc(words.label + ": " + tile.note) + "</p>";
+    }
+    tilesHtml = (stats ? '<div class="bstats dstats">' + stats + "</div>" : "") + notes + (rest ? '<div class="dtiles">' + rest + "</div>" : "");
+  }
+  // One dashboard repeats what the board above already shows, so it waits closed; with a second there is a choice to make.
+  if (defs.length === 1) {
+    return (
+      '<details class="panel dashboards" data-keep="dashboards"><summary><span class="dsum">Dashboards</span><span class="dim">' + esc(defs[0].label) + "</span></summary>" +
+      tilesHtml + designer + "</details>"
+    );
+  }
+  return (
+    '<section class="panel dashboards"><h2>Dashboards</h2>' +
+    '<div class="dtabs">' + tabsHtml + "</div>" + tilesHtml + designer + "</section>"
+  );
+}
+function newDashboardDesigner() {
+  return { prompt: "", busy: false, status: "", error: "" };
+}
+/** Compact prompt bar to seed the starter dashboard or ask the coordinator to design a new one. */
+function renderDashboardDesigner(inputId) {
+  var designer = state.dashboardDesigner;
+  var msg = designer.error
+    ? '<p class="dash-designer-status err" role="status" aria-live="polite">' + esc(designer.error) + "</p>"
+    : designer.status
+      ? '<p class="dash-designer-status ok" role="status" aria-live="polite">' + esc(designer.status) + "</p>"
+      : "";
+  return (
+    '<section class="panel dash-designer">' +
+    '<div class="dash-designer-head">' +
+    '<label class="dash-designer-label" for="' + inputId + '">Want a different dashboard?</label>' +
+    '<button type="button" class="btn ghost sm" data-dashboard-seed="1"' + (designer.busy ? " disabled" : "") + '>Seed dashboard</button>' +
+    "</div>" +
+    '<div class="dash-designer-row">' +
+    '<input id="' + inputId + '" type="text" class="dash-designer-input" data-dashboard-prompt="1" ' +
+    'placeholder="Unleash your creativity and design your ideal dashboard" ' +
+    'value="' + esc(designer.prompt) + '"' + (designer.busy ? " disabled" : "") + ">" +
+    '<button type="button" class="btn primary" data-dashboard-design="1"' + (designer.busy ? " disabled" : "") + ">Design dashboard</button>" +
+    "</div>" + msg + "</section>"
+  );
+}
+async function submitDashboardDesign(control) {
+  var designer = state.dashboardDesigner;
+  if (designer.busy) return;
+  var prompt = designer.prompt.trim();
+  if (!prompt) {
+    var input = control.closest(".dash-designer")?.querySelector("[data-dashboard-prompt]");
+    if (input && input.focus) input.focus();
+    return;
+  }
+  designer.busy = true;
+  designer.error = "";
+  designer.status = "Sending design brief to the coordinator…";
+  render();
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "dashboard-design", args: { prompt: prompt } }, "dashboard");
+  if (designer !== state.dashboardDesigner) return;
+  designer.busy = false;
+  if (!body || !body.ok) {
+    designer.status = "";
+    designer.error = (body && body.errors && body.errors.join("; ")) || "Could not dispatch dashboard design request.";
+    render();
+    return;
+  }
+  designer.prompt = "";
+  designer.error = "";
+  designer.status = body.started === false && body.startError
+    ? "Design card saved. Could not start: " + body.startError
+    : "Design card sent to " + (body.coordinatorId || "the coordinator") + ".";
+  render();
+  poll();
+}
+async function seedThemedDashboard() {
+  var designer = state.dashboardDesigner;
+  if (designer.busy) return;
+  designer.busy = true;
+  designer.error = "";
+  designer.status = "Preparing themed dashboard…";
+  render();
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "dashboard-seed", args: {} }, "dashboard");
+  if (designer !== state.dashboardDesigner) return;
+  designer.busy = false;
+  if (!body || !body.ok) {
+    designer.status = "";
+    designer.error = (body && body.errors && body.errors.join("; ")) || "Could not seed the dashboard.";
+    render();
+    return;
+  }
+  designer.error = "";
+  var tabName = body.tabId || "squad";
+  designer.status = body.skipped
+    ? "Themed dashboard already exists on tab " + tabName + "."
+    : "Themed dashboard ready on tab " + tabName + ".";
+  render();
+}
+
+// ---------------------------------------------------------------------------------------------
+// RESULTS view. compareStamps comes from src/tab-rules/compare-stamps.ts, the same rule
+// 'clawsquads ledger compare' runs, so the panel and the CLI never disagree.
+
+/** The before/after panel for one member's stamps (oldest .. newest): "" below 2 stamps, else the
+ * oldest vs. the newest rendered as deltas with the verdict word. */
+function renderStampCompare(stamps) {
+  if (!stamps || stamps.length < 2) return "";
+  var before = stamps[0];
+  var after = stamps[stamps.length - 1];
+  var cmp = compareStamps(before, after);
+  var costText = cmp.costPerRun == null ? "" : (cmp.costPerRun >= 0 ? "+$" : "-$") + Math.abs(cmp.costPerRun).toFixed(4);
+  var sign = function (n) { return n >= 0 ? "+" : ""; };
+  return (
+    '<div class="compare"><h3>Before / after · <span class="verdict-' + esc(cmp.verdict) + '">' + esc(cmp.verdict.toUpperCase()) + "</span></h3>" +
+    '<div class="dbars">' +
+    '<div class="dbar-row"><span class="dbar-label">Success rate</span><span class="dbar-value">' + sign(cmp.successRate) + cmp.successRate.toFixed(1) + " pts</span></div>" +
+    '<div class="dbar-row"><span class="dbar-label">Tokens a card</span><span class="dbar-value">' + (cmp.tokensPerRun >= 0 ? "+" : "-") + esc(fmtTokens(Math.round(Math.abs(cmp.tokensPerRun)))) + "</span></div>" +
+    (costText ? '<div class="dbar-row"><span class="dbar-label">Cost a card</span><span class="dbar-value">' + esc(costText) + "</span></div>" : "") +
+    '<div class="dbar-row"><span class="dbar-label">Typical time</span><span class="dbar-value">' + (Math.abs(cmp.medianDurationMs) < 1000 ? "no change" : (cmp.medianDurationMs >= 0 ? "+" : "-") + esc(durationWords(Math.abs(cmp.medianDurationMs)))) + "</span></div>" +
+    "</div></div>"
+  );
+}
+
+/** This member's ledger summary row, or null while the ledger block is unavailable or has none
+ * for this member yet. */
+function ledgerMemberSummary(id) {
+  if (!state.live || !state.live.ledger || !state.live.ledger.ok) return null;
+  var members = state.live.ledger.data.summary.members;
+  for (var i = 0; i < members.length; i++) if (members[i].member === id) return members[i];
+  return null;
+}
+/** This member's bounded stamp history (oldest .. newest), or []. */
+function ledgerStampsFor(id) {
+  if (!state.live || !state.live.ledger || !state.live.ledger.ok) return [];
+  return (state.live.ledger.data.stamps && state.live.ledger.data.stamps[id]) || [];
+}
+
+/** A duration in plain words: "under a second", "42 s", "14 min", "1 h 30 min". */
+function durationWords(ms) {
+  var total = Math.floor((Number(ms) || 0) / 1000);
+  if (total < 1) return "under a second";
+  if (total < 60) return total + " s";
+  var min = Math.floor(total / 60);
+  if (min < 60) return min + " min";
+  var rest = min % 60;
+  return Math.floor(min / 60) + " h" + (rest ? " " + rest + " min" : "");
+}
+/** The squad's last-30-days totals over every ledger member: runs, finished runs and tokens. */
+function resultsTotals() {
+  var out = { runs: 0, done: 0, tokens: 0 };
+  var members = state.live && state.live.ledger && state.live.ledger.ok ? state.live.ledger.data.summary.members : [];
+  for (var i = 0; i < members.length; i++) {
+    var s = members[i];
+    out.runs += s.runs || 0;
+    out.done += s.completed || 0;
+    out.tokens += typeof s.tokens === "number" ? s.tokens : (s.tokensPerRun || 0) * (s.runs || 0);
+  }
+  return out;
+}
+/** The RESULTS hero: one sentence, a finished/stopped bar in proportion, and the token and stopped facts. */
+function resultsHeroMarkup(t) {
+  if (!t.runs) return '<section class="res-hero"><p class="res-line dim">No finished runs in the last 30 days. Results appear here when a member finishes a card.</p></section>';
+  var stopped = t.runs - t.done;
+  var blockedN = guardEvents().length;
+  var bar =
+    '<div class="res-bar" role="img" aria-label="' + esc(t.done + " of " + t.runs + " finished") + '">' +
+    (t.done ? '<i class="lime" style="flex-grow:' + t.done + '"></i>' : "") +
+    (stopped ? '<i class="hot" style="flex-grow:' + stopped + '"></i>' : "") + "</div>";
+  var facts =
+    '<div class="res-facts"><span><b>' + esc(fmtTokens(Math.round(t.tokens))) + "</b> tokens</span>" +
+    (stopped ? "<span><b>" + stopped + "</b> stopped</span>" : "") +
+    (blockedN ? "<span><b>" + blockedN + "</b> blocked by OpenShell</span>" : "") + "</div>";
+  return (
+    '<section class="res-hero"><p class="res-line"><b>' + t.done + " of " + t.runs + "</b> runs finished in the last 30 days.</p>" + bar + facts +
+    '<p class="res-cap">A run is one card a member worked. It finishes when the member hands the card in, before your review.</p></section>'
+  );
+}
+/** The cards the squad finished, newest first: who did it, how long it ran and when it landed; each opens its card.
+ * Six until Show all; nothing while no card is done. */
+function resultsFinishedMarkup() {
+  var list = state.live && state.live.cards && state.live.cards.ok ? state.live.cards.data.list || [] : [];
+  var done = [];
+  for (var i = 0; i < list.length; i++) if (list[i].status === "done") done.push(list[i]);
+  if (!done.length) return "";
+  done.sort(function (a, b) { return (b.completedAt || b.updatedAt) - (a.completedAt || a.updatedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+  var shown = state.showAllFinished ? done : done.slice(0, 6);
+  var now = Date.now();
+  var rows = "";
+  for (var k = 0; k < shown.length; k++) {
+    var c = shown[k];
+    var owner = c.agentId ? findMember(c.agentId) || { id: c.agentId } : null;
+    var took = c.startedAt && c.completedAt >= c.startedAt ? "took " + durationWords(c.completedAt - c.startedAt) : "";
+    rows +=
+      '<button type="button" class="fin-row" data-card="' + esc(c.id) + '">' +
+      '<span class="face avatar sm">' + (owner ? faceMarkup(owner) : "") + "</span>" +
+      '<span class="fin-title">' + esc(c.title || c.id) + "</span>" +
+      '<span class="fin-who">' + esc(c.agentId ? displayNameOf(c.agentId) : "Unassigned") + "</span>" +
+      '<span class="fin-took">' + esc(took) + "</span>" +
+      '<span class="fin-when">' + esc(agoSaid(c.completedAt || c.updatedAt, now)) + "</span></button>";
+  }
+  var toggle = done.length > 6
+    ? '<button type="button" class="quiet" data-toggle-finished="1">' + (state.showAllFinished ? "Show fewer" : "Show all " + done.length) + "</button>"
+    : "";
+  return (
+    '<section class="panel fin" aria-label="Done cards"><h2>Done cards <span class="count">' + done.length + "</span></h2>" +
+    '<div class="fin-rows">' + rows + "</div>" + toggle + "</section>"
+  );
+}
+/** One row per member: the runs it finished and stopped, what a run takes it in tokens, time and tool calls, and its
+ * 30-day usage as a bar against the busiest member. A cost column and line appear only when the host reports cost;
+ * nothing while no member has a run or usage. */
+function renderResultsTable() {
+  var ids = firstClassIds();
+  var maxTokens = 1;
+  var showCost = false;
+  for (var t = 0; t < ids.length; t++) {
+    var u0 = memberLive(ids[t]).u;
+    if (u0 && u0.tokens30d > maxTokens) maxTokens = u0.tokens30d;
+    var s0 = ledgerMemberSummary(ids[t]);
+    if (s0 && s0.runs && typeof s0.costPerRun === "number") showCost = true;
+  }
+  var rows = "";
+  var totalCost = 0;
+  var costKnown = ids.length > 0;
+  var any = false;
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
+    var m = findMember(id) || { id: id };
+    var s = ledgerMemberSummary(id);
+    var has = !!(s && s.runs);
+    var u = memberLive(id).u;
+    if (has || u) any = true;
+    var pct = u ? Math.round((100 * u.tokens30d) / maxTokens) : 0;
+    var sub = roleLineOf(id);
+    if (!u || u.cost30d == null) costKnown = false;
+    else totalCost += u.cost30d;
+    rows +=
+      '<tr><th scope="row"><span class="face avatar sm">' + faceMarkup(m) + '</span><span class="rt-who"><span class="rt-name">' + esc(displayNameOf(id)) + "</span>" +
+      (sub ? '<span class="rt-role">' + esc(sub) + "</span>" : "") + "</span></th>" +
+      '<td class="num">' + (has ? s.completed : "—") + "</td>" +
+      '<td class="num' + (has && s.failed > 0 ? " bad" : "") + '">' + (has ? s.failed : "—") + "</td>" +
+      '<td class="num">' + (has ? esc(fmtTokens(Math.round(s.tokensPerRun))) : "—") + "</td>" +
+      '<td class="num">' + (has ? esc(durationWords(s.medianDurationMs)) : "—") + "</td>" +
+      '<td class="num">' + (has ? Math.round(s.toolCallsPerRun) : "—") + "</td>" +
+      (showCost ? '<td class="num">' + (has && typeof s.costPerRun === "number" ? "$" + s.costPerRun.toFixed(2) : "—") + "</td>" : "") +
+      '<td class="use"><span class="tbar"><i class="' + (m.tier === "coordinator" ? "gold" : "cyan") + '" style="width:' + pct + '%"></i></span><b>' + esc(u ? fmtTokens(u.tokens30d) : "—") + "</b></td></tr>";
+  }
+  if (!any) return "";
+  return (
+    '<section class="panel rt" aria-label="Members"><h2>By member</h2><div class="rt-fit"><table class="rt-table"><thead><tr>' +
+    '<th scope="col">Member</th><th scope="col" class="num">Finished</th><th scope="col" class="num">Stopped</th><th scope="col" class="num">Tokens a run</th>' +
+    '<th scope="col" class="num">Typical time</th><th scope="col" class="num">Tool calls a run</th>' + (showCost ? '<th scope="col" class="num">Cost a run</th>' : "") +
+    '<th scope="col">Tokens, 30 days</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+    (costKnown ? '<p class="rt-cap">Cost, 30 days: $' + totalCost.toFixed(2) + "</p>" : "") + "</section>"
+  );
+}
+
+/** One member's stamp timeline, oldest first: runs, success rate, tokens/run. */
+function renderStampTimeline(stamps) {
+  if (!stamps || !stamps.length) return '<p class="dim">No data</p>';
+  var rows = "";
+  for (var i = 0; i < stamps.length; i++) {
+    var st = stamps[i];
+    rows +=
+      "<tr><td>" + esc(ago(st.at)) + "</td><td>" + st.runs + "</td>" +
+      "<td>" + st.successRate.toFixed(0) + "%</td><td>" + esc(fmtTokens(Math.round(st.tokensPerRun))) + "</td></tr>";
+  }
+  return (
+    '<table class="hs"><thead><tr><th>When</th><th>Runs</th><th>Success</th><th>Tokens a card</th></tr></thead>' +
+    "<tbody>" + rows + "</tbody></table>"
+  );
+}
+
+/** The stamps with at least one run; a member shows a timeline and a before/after only with two of them. */
+function stampsWithRuns(stamps) {
+  var out = [];
+  for (var i = 0; i < (stamps || []).length; i++) if (stamps[i].runs >= 1) out.push(stamps[i]);
+  return out;
+}

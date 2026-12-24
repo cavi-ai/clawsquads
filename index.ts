@@ -1,0 +1,363 @@
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import path from "node:path";
+import { listAgentIds, resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/agent-runtime";
+import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
+import { createRuntimeConfigReader, getRuntimeConfigSnapshot } from "openclaw/plugin-sdk/runtime-config-snapshot";
+import {
+  definePluginEntry,
+  type OpenClawPluginApi,
+  type OpenClawPluginDefinition,
+} from "./api.js";
+import { CLAWSQUADS_PLUGIN_ID, resolveClawsquadsPluginConfig, resolveSquadsDir, resolveWorkshopMode } from "./src/config.js";
+import { registerClawsquadsCli } from "./src/cli.js";
+import { SQUAD_MANIFEST_ENV_KEY } from "./src/manifest/squad-manifest-file.js";
+import { createSquadRegistry, findNativeAgentClaim, routerFor } from "./src/squad/squad-registry.js";
+import { registerEphemeralSpawnHook } from "./src/profiles/ephemeral/ephemeral-spawn-hook.js";
+import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "./src/memory/memory-tools.js";
+import { createSquadMemoryCorpusSupplement } from "./src/memory/corpus-supplement.js";
+import { registerSquadTools } from "./src/tools.js";
+import { registerSquadWorkflowTool } from "./src/workflow/workflow-proposal-tool.js";
+import { registerSquadPlanContextTool } from "./src/squad/lifecycle/squad-plan-context.js";
+import { registerMemberNoteHook } from "./src/profiles/member/member-note-hook.js";
+import { registerSquadContextHook } from "./src/squad/squad-context-hook.js";
+import { createSquadProposalCapture, registerSquadProposalCapture } from "./src/squad/proposals/squad-proposal-capture.js";
+import { registerSquadProposalTool } from "./src/squad/proposals/squad-proposal-tool.js";
+import { registerSquadApplyTool } from "./src/squad/lifecycle/squad-apply-tool.js";
+import { patchHasPendingBindAllowlist } from "./src/squad/squad-config-patch.js";
+import { createSquadUpOps } from "./src/squad/lifecycle/squad-up-exec.js";
+import { SYSTEM_AGENT_TURN_TIMEOUT_SECONDS } from "./src/squad/system-agent.js";
+import { createSquadProposalStore, resolveSquadProposalsDir } from "./src/squad/proposals/squad-proposals.js";
+import { createWorkflowProposalStore, resolveWorkflowProposalsDir } from "./src/workflow/workflow-proposals.js";
+import { applyCoordinatorProposals, createWorkflowApplier } from "./src/workflow/workflow-apply.js";
+import { registerControlUiPanel } from "./src/control-ui/register.js";
+import { registerSquadNotifications } from "./src/notifications.js";
+import { expireGuard } from "./src/control-ui/data/live-data.js";
+import { readRunReport } from "./src/control-ui/data/views/records-data.js";
+import { defaultExec, dockerImageProbe, openshellProbe } from "./src/host/run-readiness.js";
+import { registerOpenShellVerification, resolveOpenShellRuntime } from "./src/host/openshell/openshell-runtime.js";
+import { readGuard } from "./src/host/openshell/openshell-guard.js";
+import { createRecordingGuard } from "./src/host/openshell/guard-record.js";
+import { agentSandboxScope, openshellPlugin } from "./src/host/host-sandbox.js";
+import { hostPort } from "./src/host/host.js";
+import { createBindAllowlistProbe } from "./src/host/host-config-schema.js";
+import { registerOpenShellAsk } from "./src/host/openshell/openshell-ask.js";
+import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshell-enforce.js";
+import { registerSquadWorkboardTools } from "./src/workboard/tools.js";
+import { registerWorkflowAssignGate } from "./src/workflow/assign-gate.js";
+import { openLedger, resolveLedgerPath } from "./src/ledger/store.js";
+import { registerLedgerHooks } from "./src/ledger/hooks.js";
+import { registerBoardAdvanceHook } from "./src/workboard/advance-hook.js";
+import { registerHandoff } from "./src/workboard/handoff.js";
+import { reviewWaitingBranches } from "./src/workboard/branch-review.js";
+import { cliGitPort } from "./src/host/git-port.js";
+import { openclawCliRunner } from "./src/runners/claws-add-runner.js";
+import { createGatewayRpcCaller } from "./src/runners/gateway-rpc.js";
+import { registerWorkflowAuditService } from "./src/audit/audit-scheduler.js";
+import { registerSkillWorkshopHooks } from "./src/workshop/hooks.js";
+import { createHostIdentityResolver } from "./src/control-ui/identity/host-identity.js";
+
+export {
+  DEFAULT_WORKFLOW_ENGINE_ID,
+  defaultWorkflowEngineRegistry,
+  listWorkflowEngines,
+  registerWorkflowEngineAdapter,
+  resolveWorkflowEngineId,
+  compareWorkflowEngines,
+  compileLangGraphSpec,
+  renderLangGraphPython,
+  compileDeclarativeGraphV1,
+  importDeclarativeGraphToSquadWorkflow,
+  declarativeGraphV1Schema,
+} from "./src/workflow/adapters/index.js";
+export type {
+  WorkflowEngineAdapter,
+  WorkflowEngineCapabilities,
+  WorkflowEngineComparison,
+  WorkflowEngineComparisonRow,
+  WorkflowEngineDescriptor,
+  WorkflowEngineExport,
+  WorkflowEngineRegistry,
+  WorkflowEngineResumeContext,
+  WorkflowEngineRunContext,
+  WorkflowEngineRunResult,
+  WorkflowEngineValidation,
+} from "./src/workflow/engine-adapter.js";
+export {
+  DEFAULT_MEMORY_ADAPTER_ID,
+  defaultMemoryAdapterRegistry,
+  listMemoryAdapters,
+  registerMemoryAdapter,
+  resolveMemoryAdapter,
+  resolveMemoryAdapterId,
+  knowledgeMemoryAdapter,
+  obsidianVaultMemoryAdapter,
+  scanObsidianVault,
+  searchObsidianVault,
+  readObsidianNote,
+  sqliteMarkdownMemoryAdapter,
+  openclawCanonicalMemoryAdapter,
+  factHitToCanonicalSearchResult,
+  factToCanonicalGetResult,
+} from "./src/memory/adapters/index.js";
+export {
+  DEFAULT_PROFILE_ADAPTER_ID,
+  defaultProfileAdapterRegistry,
+  listProfileAdapters,
+  registerProfileAdapter,
+  importProfileViaAdapter,
+  exportProfileViaAdapter,
+  clawsquadsProfileAdapter,
+  capabilityV1ProfileAdapter,
+  agentSessionsProfileAdapter,
+} from "./src/profiles/adapters/index.js";
+export type {
+  CanonicalProfile,
+  LaunchHost,
+  ProfileAdapter,
+  ProfileAdapterDescriptor,
+  ProfileAdapterRegistry,
+  ProfileImportResult,
+} from "./src/profiles/profile-adapter.js";
+export type {
+  CanonicalMemoryCorpusProvider,
+  CanonicalMemoryGetResult,
+  CanonicalMemorySearchResult,
+  MemoryAdapter,
+  MemoryAdapterCapabilities,
+  MemoryAdapterContext,
+  MemoryAdapterDescriptor,
+  MemoryAdapterRegistry,
+} from "./src/memory/memory-adapter.js";
+
+const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
+  id: CLAWSQUADS_PLUGIN_ID,
+  name: "ClawSquads",
+  description: "Provision squads of agents with one shared workspace and private workspaces.",
+  register(api: OpenClawPluginApi) {
+    const pluginConfig = resolveClawsquadsPluginConfig(api.pluginConfig);
+    const registeredConfig = createRuntimeConfigReader(api.config);
+    const readHostConfig = () => getRuntimeConfigSnapshot() ?? registeredConfig();
+    const run = openclawCliRunner();
+    // One SDK client and Workboard revision cache for tools, hooks and the panel.
+    const callGateway = createGatewayRpcCaller({ run, useDirect: true });
+    const host = hostPort(run, { callGateway, readHostConfig });
+    registerClawsquadsCli(api, pluginConfig, { runReport: readRunReport });
+
+    // Every squad under the squads home, plus the config/env manifest outside it: read on demand and
+    // re-read when the home or a manifest changes, so a squad created by the CLI or the tab is served
+    // on the next call without a gateway restart. Consumers route by caller; nothing is "active".
+    const registry = createSquadRegistry({
+      squadsDir: resolveSquadsDir(pluginConfig),
+      extraManifestPaths: () => [pluginConfig.manifestPath, process.env[SQUAD_MANIFEST_ENV_KEY]],
+      logger: api.logger,
+    });
+    const router = routerFor(registry);
+
+    registerSquadTools(api, { router });
+    // Agents propose workflows; the operator approves them in the tab. One store for the tool and the
+    // tab, so a proposal submitted here is the one the tab lists.
+    // The proposal store records the matching audit decision on the same lazy ledger as the panel.
+    const ledger = openLedger(resolveLedgerPath({ ledgerPath: pluginConfig.ledgerPath }), { logger: api.logger });
+    const workflowProposals = createWorkflowProposalStore(resolveWorkflowProposalsDir(pluginConfig), undefined, ledger);
+    const applyWorkflow = createWorkflowApplier({ registry, workboard: host.workboard });
+    const workshopMode = resolveWorkshopMode(pluginConfig);
+    let panel: ReturnType<typeof registerControlUiPanel>;
+    const notifications = registerSquadNotifications(api, {
+      registry, ledger, run, callGateway,
+      approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
+      expireLive: (manifest) => panel.expireLive(manifest),
+    });
+    registerSquadWorkflowTool(api, { router, store: workflowProposals, apply: applyWorkflow, mode: workshopMode, notifications });
+    // The operator's agent proposes whole squads; the tab approves them. One store for the tool and the tab.
+    const squadProposals = createSquadProposalStore(resolveSquadProposalsDir(registry.squadsDir));
+    registerSquadPlanContextTool(api, { registry, run, readHostConfig });
+    // Proposals a coordinator submitted before it could set up its own workflows are applied once at start.
+    api.on("gateway_start", () => {
+      void applyCoordinatorProposals({ registry, store: workflowProposals, apply: applyWorkflow, logger: api.logger }).catch(
+        (error: unknown) => {
+          api.logger?.warn?.(`clawsquads: pending workflow apply failed: ${formatErrorMessage(error)}`);
+        },
+      );
+    });
+    // Shared with the memory corpus supplement below, so the two never open a second SQLite handle
+    // for the same squad's memory tree.
+    const memoryStoreFor = createSquadMemoryStoreResolver({ memoryDir: pluginConfig.memoryDir, readHostConfig });
+    registerSquadMemoryTools(api, { router, storeFor: memoryStoreFor });
+    // Serves the same squad facts to the host's own memory_search/memory_get, next to its other
+    // memory sources, rather than only through squad_memory_recall.
+    api.registerMemoryCorpusSupplement(
+      createSquadMemoryCorpusSupplement({
+        squadForMember: (id) => registry.byMember(id)?.manifest ?? null,
+        storeFor: memoryStoreFor,
+      }),
+    );
+    // Intercepts sessions_spawn so a profile-labelled spawn actually runs with the profile's
+    // settings, rather than depending on the model to pass them.
+    const listManifests = () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : []));
+    const guardSquad = (agentId: string) => {
+      const claim = findNativeAgentClaim(listManifests(), agentId);
+      return claim && claim !== "ambiguous" ? claim.manifest : undefined;
+    };
+    registerEphemeralSpawnHook(api, {
+      callGateway,
+      router,
+      run,
+      readHostConfig,
+      listManifests,
+      squadsForProfile: (profileId) => registry.byEphemeral(profileId).map((entry) => entry.manifest!),
+    });
+    // Apply the member policy before the first command and record denials after commands finish.
+    const enforcement = registerOpenShellPolicyEnforcement(api, {
+      resolveRuntime: resolveOpenShellRuntime,
+      listManifests,
+      readHostConfig,
+      logger: api.logger,
+      recordDenials: (agentId, events, attempt) => {
+        const recorded = ledger.recordGuardDenials(events);
+        const observed = attempt && retry.observe(events, attempt);
+        if (!recorded && !observed) return;
+        const squad = guardSquad(agentId)?.id;
+        if (squad) expireGuard(recordingGuard, squad);
+      },
+    });
+    const recordingGuard = createRecordingGuard({
+      read: (memberIds) => readGuard({
+        run, exec: defaultExec, plugin: () => openshellPlugin(readHostConfig()), memberIds,
+      }),
+      ledger,
+      retryStatus: (denial) => retry.status(denial),
+    });
+    // One provisioning path for the tab's Approve and the system agent's squad_apply.
+    const acceptsBindAllowlist = createBindAllowlistProbe(run, callGateway, readHostConfig);
+    const squadUp = createSquadUpOps({
+      registry,
+      readHostConfig,
+      runClawCommand: run,
+      mutateConfig: mutateConfigFile,
+      canWriteBindAllowlist: async (patch) => patchHasPendingBindAllowlist(patch) && (await acceptsBindAllowlist()),
+      ledger,
+      logger: { info: (message) => api.logger?.info?.(message) },
+    });
+    // The system agent asks the operator to approve a plan another agent filed; its turn outlasts the prompt.
+    const squadApply = registerSquadApplyTool(api, {
+      notifications,
+      proposals: { proposals: squadProposals, registry, run, squadUp, hostConfig: readHostConfig },
+      readHostConfig,
+      workspaceFor: (agentId) => resolveAgentWorkspaceDir(readHostConfig(), agentId),
+      runTurn: openclawCliRunner(process.argv, process.execPath, { timeoutMs: (SYSTEM_AGENT_TURN_TIMEOUT_SECONDS + 30) * 1000 }),
+      logger: api.logger,
+    });
+    registerSquadProposalTool(api, { registry, store: squadProposals, run, readHostConfig, handOff: squadApply.handOff });
+    const proposalCapture = createSquadProposalCapture({ registry, store: squadProposals, run, readHostConfig, handOff: squadApply.handOff });
+    registerSquadContextHook(api, {
+      squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
+      readHostConfig,
+      notice: (ctx) => proposalCapture.noticeFor(ctx),
+      guide: (ctx) => proposalCapture.guideFor(ctx),
+    });
+    registerMemberNoteHook(api, { squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined, readHostConfig });
+    registerSquadProposalCapture(api, proposalCapture);
+    // Token usage reaches the ledger through the host's `llm_output`/`agent_end` hooks.
+    const ledgerHooks = registerLedgerHooks(api, {
+      store: ledger,
+      memberSquad: (id) => registry.byMember(id)?.manifest ?? null,
+      now: Date.now,
+    });
+    registerHandoff(api, {
+      call: callGateway,
+      squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
+      readHostConfig,
+    });
+    // A finished member run triggers one board pass so dependent cards start without a click.
+    registerBoardAdvanceHook(api, {
+      checkBoard: notifications.checkBoard,
+      listManifests: () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : [])),
+      readHostConfig,
+      run,
+      callGateway,
+      // A card that now waits for review, in a project that isolates work, gets its branch reviewed.
+      afterPass: async (squadId) => {
+        const manifest = registry.list().find((entry) => entry.manifest?.id === squadId)?.manifest;
+        if (!manifest) return;
+        const result = await reviewWaitingBranches({ run, git: cliGitPort(), ledger, callGateway, readHostConfig }, manifest);
+        for (const error of result.errors) api.logger.warn(`clawsquads: branch review for ${squadId}: ${error.slice(0, 300)}`);
+      },
+    });
+    // Adds the "ClawSquads" tab to the control UI, served from a gateway HTTP route.
+    panel = registerControlUiPanel(api, {
+      callGateway,
+      host,
+      proposalOutcome: notifications.outcome,
+      onBoardRead: notifications.onBoardRead,
+      checkBoard: notifications.checkBoard,
+      registry,
+      memoryDir: pluginConfig.memoryDir,
+      ledger,
+      ledgerPath: pluginConfig.ledgerPath,
+      hostIdentity: createHostIdentityResolver(readHostConfig),
+      hostConfig: api.config,
+      readHostConfig,
+      runActivity: ledgerHooks.inFlight,
+      probeImage: dockerImageProbe(),
+      probeOpenShell: openshellProbe(),
+      readGuard: recordingGuard,
+      queueGuardRetry: (denial) => retry.queue(denial),
+      enforcement,
+      workflowProposals,
+      applyWorkflow,
+      workshopMode,
+      squadProposals,
+      squadUp,
+    });
+    registerOpenShellVerification(api, registry, enforcement, readHostConfig);
+    const retry = registerOpenShellAsk(api, {
+      squadForMember: guardSquad,
+      ledger,
+      enforcement,
+      hasSessionSandbox: (member) => agentSandboxScope(readHostConfig(), member) === "session",
+      allow: (manifest, args) => panel.allowBlocked(manifest, args),
+      logger: api.logger,
+    });
+    // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
+    registerSquadWorkboardTools(api, {
+      onAssignment: notifications.onAssignment,
+      readHostConfig,
+      squadForMember: (member) => registry.byMember(member)?.manifest ?? null,
+      squadIds: () => router.squadIds(),
+      ledger,
+      callGateway,
+    });
+    // A workflow step that needs approval is not assigned until the approval is recorded.
+    registerWorkflowAssignGate(api, {
+      hasPendingApproval: notifications.hasPendingApproval,
+      callGateway,
+      squadForMember: (member) => registry.byMember(member)?.manifest ?? undefined,
+      run,
+      ledger,
+    });
+    // Opt-in scheduled impartial workflow audits (disabled by default: `audit.schedule: "manual"`).
+    registerWorkflowAuditService(api, {
+      callGateway,
+      readHostConfig,
+      manifestPathFor: (squadId) => registry.get(squadId)?.path,
+      listManifests: () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : [])),
+      ledger,
+      run,
+    });
+    // Skill Workshop feedback: stamps a skill revision change onto the squad ledger and records it
+    // against the member whose workspace holds the skill.
+    registerSkillWorkshopHooks(api, {
+      listManifests: () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : [])),
+      store: ledger,
+      now: Date.now,
+      onChanged: panel.invalidateSkillViews,
+      agentForWorkspace: (workspaceDir) => {
+        const wanted = path.resolve(workspaceDir);
+        const cfg = readHostConfig();
+        return listAgentIds(cfg).find((id) => path.resolve(resolveAgentWorkspaceDir(cfg, id)) === wanted);
+      },
+    });
+  },
+});
+
+export default clawsquadsPlugin;

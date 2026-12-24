@@ -1,0 +1,434 @@
+// Executes and resumes squad `.lobster` workflows through the embedded `@clawdbot/lobster/core`
+// runtime against OpenClaw's `/tools/invoke` HTTP endpoint.
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { Readable, Writable } from "node:stream";
+
+import { coerceSecretRef, resolveSecretRefValues, resolveStateDir, type OpenClawPluginApi } from "../../../api.js";
+import { atomicWrite } from "../../memory/fact-file.js";
+import type { LedgerStatus, WorkflowApprovalPort } from "../../ledger/ledger-types.js";
+import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
+import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
+import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
+import { validateSquadPipeline } from "./lobster-pipeline.js";
+import { writeSquadPipelineFile } from "../pipeline-file.js";
+import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRunState, workflowStepGate } from "../workflow-run.js";
+import { fail, type Failure } from "../../values.js";
+
+const DEFAULT_GATEWAY_PORT = 18789;
+const DEFAULT_MAX_OUTPUT_BYTES = 512_000;
+
+export type LobsterApprovalRequest = {
+  type: "approval_request";
+  prompt: string;
+  items: unknown[];
+  resumeToken?: string;
+  approvalId?: string;
+};
+
+export type LobsterEnvelope = {
+  ok: boolean;
+  status?: "ok" | "needs_approval" | "needs_input" | "cancelled";
+  output?: unknown[];
+  requiresApproval?: {
+    prompt: string;
+    items: unknown[];
+    resumeToken?: string;
+    approvalId?: string;
+  } | null;
+  requiresInput?: unknown;
+  error?: { message: string };
+};
+
+export type LobsterToolContext = {
+  cwd?: string;
+  env?: Record<string, string | undefined>;
+  mode?: "tool" | "human" | "sdk";
+  stdin?: NodeJS.ReadableStream;
+  stdout?: NodeJS.WritableStream;
+  stderr?: NodeJS.WritableStream;
+  signal?: AbortSignal;
+};
+
+export type LobsterRuntime = {
+  runToolRequest: (params: {
+    pipeline?: string;
+    filePath?: string;
+    args?: Record<string, unknown>;
+    ctx?: LobsterToolContext;
+  }) => Promise<LobsterEnvelope>;
+  resumeToolRequest: (params: {
+    token?: string;
+    approvalId?: string;
+    approved?: boolean;
+    response?: unknown;
+    cancel?: boolean;
+    ctx?: LobsterToolContext;
+  }) => Promise<LobsterEnvelope>;
+  parsePipeline?: (input: string) => unknown;
+};
+
+export type LobsterRunResult =
+  | {
+      ok: true;
+      status: "ok" | "needs_approval" | "needs_input" | "cancelled";
+      pipelinePath: string;
+      output: unknown[];
+      requiresApproval: LobsterApprovalRequest | null;
+      requiresInput?: unknown;
+    }
+  | (Failure & { pipelinePath?: string });
+
+function createSink(maxBytes: number, label: string): Writable {
+  let bytes = 0;
+  return new Writable({
+    write(chunk, _encoding, callback) {
+      bytes += Buffer.byteLength(String(chunk), "utf8");
+      if (bytes > maxBytes) {
+        callback(new Error(`lobster ${label} exceeded ${maxBytes} bytes`));
+        return;
+      }
+      callback();
+    },
+  });
+}
+
+function loopbackOrigin(urlText: string): string | undefined {
+  try {
+    const parsed = new URL(urlText);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]" ? parsed.origin : undefined;
+  } catch {
+    // Not a URL.
+    return undefined;
+  }
+}
+
+/** Loads `@clawdbot/lobster/core` (or `OPENCLAW_LOBSTER_MODULE`), unless an override is injected. */
+export async function loadLobsterRuntime(override?: LobsterRuntime): Promise<LobsterRuntime> {
+  if (override) return override;
+  const specifier = process.env.OPENCLAW_LOBSTER_MODULE?.trim() || ["@clawdbot", "lobster", "core"].join("/");
+  try {
+    const mod = (await import(specifier)) as Partial<LobsterRuntime>;
+    if (typeof mod.runToolRequest !== "function" || typeof mod.resumeToolRequest !== "function") {
+      throw new Error(`module ${specifier} does not export runToolRequest and resumeToolRequest`);
+    }
+    return mod as LobsterRuntime;
+  } catch (error) {
+    const message = formatErrorMessage(error);
+    throw new Error(`Lobster runtime unavailable (${specifier}): ${message}`);
+  }
+}
+
+type GatewayInvokeOptions = {
+  gatewayUrl?: string;
+  gatewayToken?: string;
+  hostConfig?: unknown;
+  env?: NodeJS.ProcessEnv;
+};
+
+function configuredGatewayOrigin(env: NodeJS.ProcessEnv, configuredPort: number | undefined): string {
+  const port = Number(env.OPENCLAW_GATEWAY_PORT || configuredPort || DEFAULT_GATEWAY_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid OpenClaw gateway port");
+  return `http://127.0.0.1:${port}`;
+}
+
+/** The embedded runtime inherits credentials only for the configured local gateway. */
+export function resolveGatewayInvokeConfig(options: GatewayInvokeOptions): { url: string; token?: string } {
+  const env = options.env ?? process.env;
+  const gateway = (options.hostConfig as OpenClawPluginApi["config"] | undefined)?.gateway;
+  const origin = configuredGatewayOrigin(env, gateway?.port);
+  const url = loopbackOrigin(options.gatewayUrl?.trim() || origin);
+  if (!url) throw new Error("Lobster requires a loopback OpenClaw gateway URL");
+  const configuredToken = gateway?.auth?.token;
+  const token = options.gatewayToken?.trim() || (url === origin
+    ? env.OPENCLAW_GATEWAY_TOKEN?.trim() || (typeof configuredToken === "string" ? configuredToken.trim() : undefined)
+    : undefined);
+  return { url, token };
+}
+
+/** Resolves `gateway.auth.token` SecretRef objects for the configured local gateway origin only. */
+export async function resolveGatewayInvokeConfigAsync(
+  options: GatewayInvokeOptions,
+): Promise<{ url: string; token?: string }> {
+  const invoke = resolveGatewayInvokeConfig(options);
+  if (options.gatewayToken?.trim()) return invoke;
+  const env = options.env ?? process.env;
+  const config = options.hostConfig as OpenClawPluginApi["config"] | undefined;
+  const auth = config?.gateway?.auth;
+  if (!config || (auth?.mode && auth.mode !== "token") || invoke.url !== configuredGatewayOrigin(env, config.gateway?.port)) return invoke;
+  const ref = coerceSecretRef(auth?.token, config.secrets?.defaults);
+  if (!ref) return invoke;
+  let value: unknown;
+  try {
+    const resolved = await resolveSecretRefValues([ref], { config, env });
+    value = resolved.values().next().value;
+  } catch {
+    throw new Error("Failed to resolve gateway.auth.token SecretRef. Check the configured secret provider.");
+  }
+  if (typeof value !== "string" || !value.trim()) throw new Error("gateway.auth.token SecretRef must resolve to a non-empty string.");
+  return { url: invoke.url, token: value.trim() };
+}
+
+/** Writes the validated `.lobster` YAML for `workflow` into `<sharedDir>/pipelines/<workflowId>.lobster`. */
+export async function ensureSquadPipelineFile(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+): Promise<{ ok: true; pipelinePath: string; waves: string[][]; approvalSteps: string[]; runnableSteps: string[] } | { ok: false; errors: string[] }> {
+  const validated = validateSquadPipeline(manifest, workflow);
+  if (!validated.ok) return validated;
+  const file = await writeSquadPipelineFile(manifest.sharedDir, workflow.id, validated.yaml);
+  if (!file.ok) return fail(...file.errors);
+  return {
+    ok: true,
+    pipelinePath: file.path,
+    waves: validated.waves,
+    approvalSteps: validated.approvalSteps,
+    runnableSteps: validated.runnableSteps,
+  };
+}
+
+function normalizeEnvelope(envelope: LobsterEnvelope, pipelinePath: string): LobsterRunResult {
+  if (!envelope.ok) {
+    return { ...fail(envelope.error?.message ?? "lobster runtime failed"), pipelinePath };
+  }
+  return {
+    ok: true,
+    status: envelope.status ?? "ok",
+    pipelinePath,
+    output: Array.isArray(envelope.output) ? envelope.output : [],
+    requiresApproval: envelope.requiresApproval
+      ? {
+          type: "approval_request",
+          prompt: envelope.requiresApproval.prompt,
+          items: Array.isArray(envelope.requiresApproval.items) ? envelope.requiresApproval.items : [],
+          ...(envelope.requiresApproval.resumeToken ? { resumeToken: envelope.requiresApproval.resumeToken } : {}),
+          ...(envelope.requiresApproval.approvalId ? { approvalId: envelope.requiresApproval.approvalId } : {}),
+        }
+      : null,
+    ...(envelope.requiresInput !== undefined ? { requiresInput: envelope.requiresInput } : {}),
+  };
+}
+
+function buildContext(options: {
+  cwd: string;
+  url: string;
+  token?: string;
+  stateDir: string;
+  env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  maxOutputBytes?: number;
+}): LobsterToolContext {
+  const maxBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  const baseEnv = options.env ?? process.env;
+  const env: Record<string, string | undefined> = {
+    ...baseEnv,
+    OPENCLAW_URL: options.url,
+    OPENCLAW_TOKEN: options.token ?? "",
+    LOBSTER_STATE_DIR: options.stateDir,
+  };
+  return {
+    cwd: options.cwd,
+    env,
+    mode: "tool",
+    stdin: Readable.from([]),
+    stdout: createSink(maxBytes, "stdout"),
+    stderr: createSink(maxBytes, "stderr"),
+    ...(options.signal ? { signal: options.signal } : {}),
+  };
+}
+
+function squadLobsterStateDir(squadId: string): string {
+  return path.join(resolveStateDir(), "clawsquads", "lobster", squadId);
+}
+
+function checkpointFile(stateDir: string, id: string): string {
+  const key = createHash("sha256").update(id).digest("hex");
+  return path.join(stateDir, "checkpoints", `${key}.json`);
+}
+
+type Checkpoint = {
+  pipelinePath: string;
+  gatewayUrl: string;
+  workflowId: string;
+  pendingSteps: string[];
+  runNumber?: number;
+  resumeToken?: string;
+  approvalId?: string;
+};
+
+type ApprovalContext = {
+  run: ClawCommandRunner;
+  callGateway?: GatewayRpcCaller;
+  ledger?: WorkflowApprovalPort & LedgerStatus;
+};
+
+async function recordCheckpoint(
+  stateDir: string,
+  result: LobsterRunResult,
+  details: Omit<Checkpoint, "resumeToken" | "approvalId">,
+): Promise<void> {
+  if (!result.ok || result.status !== "needs_approval" || !result.requiresApproval) return;
+  const { resumeToken, approvalId } = result.requiresApproval;
+  const checkpoint: Checkpoint = { ...details, resumeToken, approvalId };
+  for (const id of new Set([resumeToken, approvalId])) {
+    if (id) await atomicWrite(checkpointFile(stateDir, id), JSON.stringify(checkpoint));
+  }
+}
+
+export type RunSquadLobsterOptions = GatewayInvokeOptions & {
+  manifest: SquadManifest;
+  workflow: SquadWorkflow;
+  args?: Record<string, unknown>;
+  stateDir?: string;
+  approvals?: ApprovalContext;
+  runtime?: LobsterRuntime;
+  signal?: AbortSignal;
+};
+
+async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSquadLobsterOptions, workflow?: SquadWorkflow) {
+  if (!needsDispatchCheck(options.manifest)) return;
+  if (options.manifest.modelRouting !== "local-only") {
+    if (!workflow) throw new Error("Cannot verify the ACP runners of a removed workflow.");
+    // Lobster can run in a CLI process. squad_assign checks live availability on the target Gateway.
+    const issue = await acpDispatchIssue(options.manifest, workflow.steps.map(step => step.runner), options.hostConfig, "config");
+    if (issue) throw new Error(issue);
+    return;
+  }
+  if (resolveGatewayInvokeConfig(options).url !== resolveGatewayInvokeConfig({ ...options, gatewayUrl: undefined }).url) {
+    throw new Error("Local only requires the configured OpenClaw Gateway.");
+  }
+  if (!workflow || !options.approvals) throw new Error("Local only requires a workflow with native OpenClaw route verification.");
+  await verifyWorkflowRoutes(options.manifest, workflow, options.approvals.run, options.hostConfig, options.approvals.callGateway);
+}
+
+export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
+  const validated = validateSquadPipeline(options.manifest, options.workflow);
+  if (!validated.ok) return fail(...validated.errors);
+  const stateDir = options.stateDir ?? squadLobsterStateDir(options.manifest.id);
+  const digest = createHash("sha256").update(validated.yaml).digest("hex");
+  const pipelinePath = path.join(stateDir, "pipelines", `${digest}.lobster`);
+
+  try {
+    await verifyPipelineRoutes(options, options.workflow);
+    const runtime = await loadLobsterRuntime(options.runtime);
+    const invoke = await resolveGatewayInvokeConfigAsync(options);
+    let runNumber: number | undefined;
+    if (validated.approvalSteps.length && options.approvals) {
+      if (!options.approvals.ledger || options.approvals.ledger.unavailable) {
+        return fail("The Workboard approval ledger is unavailable");
+      }
+      if (invoke.url !== resolveGatewayInvokeConfig({ ...options, gatewayUrl: undefined }).url) {
+        return fail("Workflows with approval steps require the configured OpenClaw gateway");
+      }
+      const board = await readBoardCards(options.approvals.run, options.manifest.id, options.approvals.callGateway);
+      if (!board.ok) return fail(...board.errors);
+      const state = workflowRunState(options.manifest, options.workflow, board.cards);
+      if (state.stale) return fail(state.stale);
+      runNumber = state.run;
+    }
+    await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+    await atomicWrite(pipelinePath, validated.yaml);
+    const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal });
+    const envelope = await runtime.runToolRequest({
+      filePath: pipelinePath,
+      ...(options.args ? { args: options.args } : {}),
+      ctx,
+    });
+    const result = normalizeEnvelope(envelope, pipelinePath);
+    await recordCheckpoint(stateDir, result, {
+      pipelinePath, gatewayUrl: invoke.url, workflowId: options.workflow.id, pendingSteps: validated.approvalSteps, runNumber,
+    });
+    return result;
+  } catch (error) {
+    return { ...fail(formatErrorMessage(error)), pipelinePath };
+  }
+}
+
+export type ResumeSquadLobsterOptions = GatewayInvokeOptions & {
+  manifest: SquadManifest;
+  token?: string;
+  approvalId?: string;
+  approve?: boolean;
+  cancel?: boolean;
+  stateDir?: string;
+  approvals?: ApprovalContext;
+  runtime?: LobsterRuntime;
+  signal?: AbortSignal;
+};
+
+export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOptions): Promise<LobsterRunResult> {
+  const token = options.token?.trim() || undefined;
+  const approvalId = options.approvalId?.trim() || undefined;
+  if (!token && !approvalId) {
+    return fail("resume requires token or approvalId");
+  }
+
+  const stateDir = options.stateDir ?? squadLobsterStateDir(options.manifest.id);
+  let checkpoint: Checkpoint;
+  try {
+    checkpoint = JSON.parse(await fs.readFile(checkpointFile(stateDir, (approvalId ?? token)!), "utf8")) as Checkpoint;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return fail("No matching Lobster checkpoint in this squad");
+    return fail(formatErrorMessage(error));
+  }
+  if ((token && token !== checkpoint.resumeToken) || (approvalId && approvalId !== checkpoint.approvalId)) {
+    return fail("Lobster checkpoint identifiers do not match");
+  }
+
+  try {
+    const workflow = listWorkflows(options.manifest).find((entry) => entry.id === checkpoint.workflowId);
+    if (!options.cancel && options.approve !== false) await verifyPipelineRoutes(options, workflow);
+    const runtime = await loadLobsterRuntime(options.runtime);
+    const invoke = await resolveGatewayInvokeConfigAsync(options);
+    if (invoke.url !== checkpoint.gatewayUrl) return fail("Use the gateway that started this Lobster workflow");
+    if (!options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
+      const approvals = options.approvals;
+      const ledger = approvals?.ledger;
+      if (!approvals || !ledger || ledger.unavailable) return fail("The Workboard approval ledger is unavailable");
+      const step = workflow?.steps.find((entry) => entry.id === checkpoint.pendingSteps[0]);
+      if (!workflow || !step?.approval) return fail("This workflow approval has changed. Cancel the checkpoint and run the updated workflow.");
+      const validated = validateSquadPipeline(options.manifest, workflow);
+      if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
+        return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
+      }
+      const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway);
+      if (!board.ok) return fail(...board.errors);
+      const state = workflowRunState(options.manifest, workflow, board.cards);
+      if (state.run !== checkpoint.runNumber) return fail("This workflow run has ended. Cancel its Lobster checkpoint.");
+      const filter = { squad: options.manifest.id, workflow: workflow.id, run: state.run };
+      const approved = approvedSteps(ledger.listWorkflowApprovals(filter), workflow, state);
+      const gate = workflowStepGate({ manifest: options.manifest, workflow, step, state, approved });
+      if (gate.state === "stale") return fail(gate.error);
+      if (gate.state === "waiting") return fail(`${step.title} waits on: ${gate.waitingOn.join(", ")}`);
+      if (gate.state === "needs-approval") {
+        if (state.cards.has(step.id) && !heldApproval(workflow, state, step)) return fail("The held card no longer matches this workflow approval.");
+        const binding = approvalKey(approvalBinding(workflow, state, step.id));
+        ledger.recordWorkflowApproval({ ...filter, binding, step: step.id, decision: "approved", via: "lobster", requested_by: null, at: Date.now() });
+      }
+    }
+    const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal });
+    const envelope = await runtime.resumeToolRequest({
+      ...(checkpoint.resumeToken ? { token: checkpoint.resumeToken } : {}),
+      ...(checkpoint.approvalId ? { approvalId: checkpoint.approvalId } : {}),
+      ...(options.cancel ? { cancel: true } : { approved: options.approve ?? true }),
+      ctx,
+    });
+    const result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
+    await recordCheckpoint(stateDir, result, { ...checkpoint, pendingSteps: checkpoint.pendingSteps.slice(1) });
+    if (result.ok) {
+      for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) {
+        if (id) await fs.rm(checkpointFile(stateDir, id), { force: true });
+      }
+    }
+    return result;
+  } catch (error) {
+    return { ...fail(formatErrorMessage(error)), pipelinePath: checkpoint.pipelinePath };
+  }
+}

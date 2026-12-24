@@ -1,0 +1,274 @@
+// The three memory tools a squad member gets: remember, recall, forget.
+//
+// Every call answers from the caller's own squad, found via `ctx.agentId`. The manifest turns that
+// id into a scope: a member cannot address a scope the manifest does not give it, so "which memory
+// am I writing to" is answered by squad shape rather than by whatever the model typed.
+
+import { Type } from "typebox";
+
+import type { OpenClawPluginApi } from "../../api.js";
+import { MemoryScopeDeniedError, resolveMemoryAdapter } from "./index.js";
+import type { MemoryAdapter } from "./memory-adapter.js";
+import type { MemoryStore } from "./types.js";
+import { notAMemberMessage, resolveCaller, type SquadRouter } from "../squad/squad-registry.js";
+import type { SquadManifest } from "../manifest/squad-manifest.js";
+import {
+  resolveScopeRequest,
+  resolveSquadMemoryDir,
+  writableScopes,
+} from "../squad/squad-memory.js";
+import { fail, failureText } from "../values.js";
+
+export type SquadMemoryToolDeps = {
+  /** The caller's squad, by the agent id the host reports for the tool call. */
+  router: SquadRouter;
+  /** Operator override for the memory tree location; one subdirectory per squad. */
+  memoryDir?: string;
+  /** Injected store, for tests. Defaults to a SquadMemoryStore over the resolved directory. */
+  createStore?: (baseDir: string) => MemoryStore;
+  /**
+   * Reuse an already-built store resolver instead of one made from `memoryDir`/`createStore` —
+   * e.g. the same resolver passed to the memory corpus supplement, so the two never open a second
+   * SQLite handle for the same squad.
+   */
+  storeFor?: SquadMemoryStoreResolver;
+};
+
+export type SquadMemoryStoreResolver = (manifest: SquadManifest) => MemoryStore;
+
+/**
+ * One store per resolved directory, kept across calls so the SQLite handle and its WAL are not
+ * reopened on every tool invocation (or every corpus-supplement search).
+ */
+export function createSquadMemoryStoreResolver(deps: {
+  memoryDir?: string;
+  createStore?: (baseDir: string) => MemoryStore;
+  readHostConfig?: () => unknown;
+}): SquadMemoryStoreResolver {
+  const stores = new Map<MemoryAdapter | undefined, Map<string, MemoryStore>>();
+  return (manifest: SquadManifest): MemoryStore => {
+    const baseDir = resolveSquadMemoryDir(manifest, deps.memoryDir);
+    const adapter = deps.createStore ? undefined : resolveMemoryAdapter(manifest);
+    let adapterStores = stores.get(adapter);
+    if (!adapterStores) {
+      adapterStores = new Map();
+      stores.set(adapter, adapterStores);
+    }
+    const existing = adapterStores.get(baseDir);
+    if (existing) {
+      return existing;
+    }
+    const created = deps.createStore
+      ? deps.createStore(baseDir)
+      : adapter!.createStore({
+          manifest,
+          baseDir,
+          hostConfig: deps.readHostConfig?.(),
+        });
+    adapterStores.set(baseDir, created);
+    return created;
+  };
+}
+
+const AGENT_FIELD = Type.Optional(
+  Type.String({
+    description:
+      "Your own agent id. It routes the call to your squad when the host does not identify you; such a call reaches squad-wide memory only.",
+  }),
+);
+const SHARED_FIELD = Type.Optional(
+  Type.Boolean({
+    description: "Use the squad-wide scope every member can read, instead of your own.",
+  }),
+);
+const DOMAIN_SHARED_FIELD = Type.Optional(
+  Type.Boolean({
+    description: "Use your domain's shared scope, readable by the specialists in that domain.",
+  }),
+);
+
+function textResult(text: string, details: Record<string, unknown>) {
+  return { content: [{ type: "text" as const, text }], details };
+}
+
+export function registerSquadMemoryTools(
+  api: OpenClawPluginApi,
+  deps: SquadMemoryToolDeps,
+): void {
+  const storeFor =
+    deps.storeFor ?? createSquadMemoryStoreResolver({ memoryDir: deps.memoryDir, createStore: deps.createStore });
+
+  /** `identified`: the host named the caller. A claimed id alone routes to a squad but proves no membership. */
+  type Bound = { manifest: SquadManifest; store: MemoryStore; agent: string | undefined; identified: boolean };
+  const UNIDENTIFIED = "the host did not identify you, so only squad-wide memory is available: set shared:true.";
+
+  const bind = (ctxAgentId: string | undefined, claimed: string | undefined): Bound | { refused: string } => {
+    const caller = resolveCaller(ctxAgentId, claimed);
+    if (!caller.ok) {
+      return { refused: failureText(caller) };
+    }
+    const manifest = deps.router.squadFor(caller.agentId);
+    if (!manifest) {
+      return { refused: notAMemberMessage(caller.agentId, deps.router.squadIds()) };
+    }
+    return { manifest, store: storeFor(manifest), agent: caller.agentId, identified: Boolean(ctxAgentId) };
+  };
+
+  api.registerTool(
+    (ctx) => ({
+      name: "squad_memory_store",
+      label: "Squad memory: remember",
+      description:
+        "Save a durable fact into squad memory. Defaults to your own memory; set shared to put it " +
+        "where every member can read it, or domainShared for your domain. Storing the same text " +
+        "twice updates the one fact rather than duplicating it.",
+      parameters: Type.Object({
+        text: Type.String({ description: "The fact to remember, stated so it reads later." }),
+        agentId: AGENT_FIELD,
+        shared: SHARED_FIELD,
+        domainShared: DOMAIN_SHARED_FIELD,
+        tags: Type.Optional(Type.Array(Type.String(), { description: "Optional labels." })),
+        source: Type.Optional(
+          Type.String({ description: "Where this came from — a run, a teammate, a document." }),
+        ),
+      }),
+      async execute(_toolCallId, params) {
+        const input = params as {
+          text: string;
+          agentId?: string;
+          shared?: boolean;
+          domainShared?: boolean;
+          tags?: string[];
+          source?: string;
+        };
+        const bound = bind(ctx.agentId, input.agentId);
+        if ("refused" in bound) {
+          return textResult(`Nothing was written: ${bound.refused}`, fail(bound.refused));
+        }
+        if (!bound.identified && !input.shared) {
+          return textResult(`Nothing was written: ${UNIDENTIFIED}`, fail(UNIDENTIFIED));
+        }
+        const resolved = resolveScopeRequest(bound.manifest, { shared: input.shared, domainShared: input.domainShared, agent: bound.agent });
+        if (!resolved.ok) {
+          return textResult(`Nothing was written: ${failureText(resolved)}`, resolved);
+        }
+        const fact = await bound.store.remember({
+          text: input.text,
+          scope: resolved.scope,
+          tags: input.tags,
+          source: input.source,
+        });
+        return textResult(`Remembered in ${resolved.label} memory (${fact.id}).`, {
+          ok: true,
+          id: fact.id,
+          scope: fact.scope,
+          scopeLabel: resolved.label,
+          createdAt: fact.createdAt,
+          updatedAt: fact.updatedAt,
+        });
+      },
+    }),
+    { name: "squad_memory_store" },
+  );
+
+  api.registerTool(
+    (ctx) => ({
+      name: "squad_memory_recall",
+      label: "Squad memory: recall",
+      description:
+        "Search squad memory by keyword. You always see squad-wide facts, your domain's facts, " +
+        "and your own — never another member's. Set shared to search squad-wide facts only. Call this before asking a teammate something the " +
+        "squad may already know.",
+      parameters: Type.Object({
+        query: Type.String({ description: "Keywords to search for." }),
+        agentId: AGENT_FIELD,
+        shared: SHARED_FIELD,
+        domainShared: DOMAIN_SHARED_FIELD,
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+      }),
+      async execute(_toolCallId, params) {
+        const input = params as {
+          query: string;
+          agentId?: string;
+          shared?: boolean;
+          domainShared?: boolean;
+          limit?: number;
+        };
+        const bound = bind(ctx.agentId, input.agentId);
+        if ("refused" in bound) {
+          return textResult(`Nothing was searched: ${bound.refused}`, { ...fail(bound.refused), hits: [] });
+        }
+        if (!bound.identified && !input.shared) {
+          return textResult(`Nothing was searched: ${UNIDENTIFIED}`, { ...fail(UNIDENTIFIED), hits: [] });
+        }
+        const resolved = resolveScopeRequest(bound.manifest, { shared: input.shared, domainShared: input.domainShared, agent: bound.agent });
+        if (!resolved.ok) {
+          return textResult(`Nothing was searched: ${failureText(resolved)}`, { ...resolved, hits: [] });
+        }
+        const hits = await bound.store.recall({
+          query: input.query,
+          scope: resolved.scope,
+          ...(input.shared ? { sharedOnly: true } : {}),
+          limit: input.limit,
+        });
+        const text = hits.length
+          ? hits.map((hit) => `- [${hit.fact.id}] ${hit.fact.text}`).join("\n")
+          : `Nothing in ${resolved.label} memory matches that.`;
+        return textResult(text, {
+          ok: true,
+          scopeLabel: resolved.label,
+          hits: hits.map((hit) => ({
+            id: hit.fact.id,
+            text: hit.fact.text,
+            scope: hit.fact.scope,
+            source: hit.fact.source,
+            tags: hit.fact.tags,
+            score: hit.score,
+          })),
+        });
+      },
+    }),
+    { name: "squad_memory_recall" },
+  );
+
+  api.registerTool(
+    (ctx) => ({
+      name: "squad_memory_forget",
+      label: "Squad memory: forget",
+      description:
+        "Remove a fact by id, using an id from squad_memory_recall. You can forget your own facts " +
+        "and facts shared with your domain or the squad, but not another member's.",
+      parameters: Type.Object({
+        id: Type.String({ description: "Fact id: the value in square brackets at the start of a squad_memory_recall line." }),
+        agentId: AGENT_FIELD,
+      }),
+      async execute(_toolCallId, params) {
+        const { id, agentId: claimed } = params as { id: string; agentId?: string };
+        const bound = bind(ctx.agentId, claimed);
+        const kept = (reason: string, code?: "scope-denied") =>
+          textResult(`Nothing was removed: ${reason}`, { ...fail(reason), removed: false, ...(code ? { code } : {}) });
+        if ("refused" in bound) return kept(bound.refused);
+        if (!bound.agent) return kept("the host did not identify you. Pass your own agent id as agentId.");
+        const memberScopes = writableScopes(bound.manifest, bound.agent);
+        if (memberScopes.length === 0) {
+          return kept(`${JSON.stringify(bound.agent)} is not a standing member of squad ${bound.manifest.id}.`);
+        }
+        const allowedScopes = bound.identified ? memberScopes : [{}];
+        try {
+          const removed = await bound.store.forget(id, { allowedScopes });
+          return textResult(
+            removed ? `Forgot ${id}.` : `No fact ${id} in this squad's memory.`,
+            { ok: true, removed },
+          );
+        } catch (error) {
+          if (error instanceof MemoryScopeDeniedError && !bound.identified) {
+            return kept(`the host did not identify you, so you can remove squad-wide facts only, and ${id} is not one. Do not retry.`, "scope-denied");
+          }
+          if (error instanceof MemoryScopeDeniedError) return kept(`${id} belongs to another member's memory.`, "scope-denied");
+          throw error;
+        }
+      },
+    }),
+    { name: "squad_memory_forget" },
+  );
+}

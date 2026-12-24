@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Sync this checkout into the OpenClaw gateway on this machine: build, stamp the version, install.
+#
+#   bin/sync-local            (or: pnpm sync:local)
+#
+# This is `bin/install-local --no-build --no-restart` after a fresh `pnpm build` — the exact install
+# the proof rig's live-reload stage runs against a live gateway with another plugin's call in flight.
+# It never restarts the gateway, never passes --wait, never retries:
+#   - gateway idle      -> the host swaps the plugin in live; the tab and `openclaw clawsquads version`
+#                          report the new build
+#   - gateway busy      -> install-local refuses (exit 3) and installs nothing; run it again when idle
+#   - no gateway        -> files are written; the plugin loads on the gateway's next start
+#
+# Env: OPENCLAW_BIN and CLAWSQUADS_STAGE_DIR pass through to bin/install-local.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+pnpm build >/dev/null || { echo "sync-local: pnpm build failed" >&2; exit 1; }
+want="$(node -e 'const b=require(process.argv[1]);process.stdout.write(b.version+" ("+b.commit+(b.dirty?", dirty":"")+")")' "$ROOT/dist/build-info.json")"
+echo "sync-local: clawsquads $want"
+
+rc=0
+"$ROOT/bin/install-local" --no-build --no-restart "$@" || rc=$?
+case "$rc" in
+  0) echo "sync-local: installed clawsquads $want" ;;
+  3) echo "sync-local: not installed (gateway busy); nothing changed, run again when it is idle" >&2 ;;
+  *) echo "sync-local: install-local exited $rc" >&2 ;;
+esac
+exit "$rc"

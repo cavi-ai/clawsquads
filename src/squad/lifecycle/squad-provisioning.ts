@@ -1,0 +1,167 @@
+// Resolve one immutable plan for preview, apply and up. Only the locked writer mutates host settings.
+import { isDeepStrictEqual } from "node:util";
+import type { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
+
+import { parseJsonOutput } from "../../cli/cli-output.js";
+import { listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { agentEntry, hostDefaultBackend, hostSandboxFacts, OPEN_SHELL_IMAGE, OPEN_SHELL_SETUP, openshellPlugin, usesOpenShell } from "../../host/host-sandbox.js";
+import {
+  baselinePolicyPath, creationPolicyError, formatOpenShellRemediation, lintOpenShellPolicyFile, lintOpenShellPolicyYaml,
+  renderBaselineOpenShellPolicy, requiredLandlock, writeBaselineOpenShellPolicy, writeSquadOpenShellPolicies,
+} from "../../host/openshell/openshell-policy.js";
+import { openshellProbe } from "../../host/run-readiness.js";
+import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { applyBackingConfig, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { enforceLocalRoutes, verifyModelRoutes } from "../routing/model-routing.js";
+import { applyMemberConfigPatch, buildMemberConfigPatch, type HostConfigDraft } from "../squad-config-patch.js";
+import { runSquadDoctor } from "../health/squad-doctor.js";
+import { memberPolicyAction, type SquadConfiguredAction, type SquadPlan } from "./squad-plan.js";
+import { assertUniqueAgentClaims, type SquadRegistry } from "../squad-registry.js";
+
+export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
+  actions: SquadConfiguredAction[] = listFirstClassMembers(manifest).map(member => memberPolicyAction(manifest, member))) {
+  const attachedIds = new Set(actions.filter((a) => a.kind === "attach").map((a) => a.agentId));
+  const backings = listEphemeralBackings(manifest);
+  const defaultBackend = hostDefaultBackend(hostConfig);
+  const patch = buildMemberConfigPatch(actions, {
+    sandboxEnabled: manifest.sandbox.enabled,
+    hostSandboxed: (id) => hostSandboxFacts(hostConfig, id).sandboxed,
+    hostBackend: (id) => attachedIds.has(id) ? hostSandboxFacts(hostConfig, id).backend : defaultBackend,
+    sharedDir: manifest.sharedDir,
+    backings,
+  });
+  return { manifest, hostConfig, attachedIds, backings, defaultBackend, patch };
+}
+
+export function resolveProvisioning(manifest: SquadManifest, plan: SquadPlan, hostConfig: unknown) {
+  const actions = plan.actions.filter((a) => a.kind === "agent" || a.kind === "template" || a.kind === "attach");
+  const policy = resolveSquadPolicy(manifest, hostConfig, actions);
+  const plugin = openshellPlugin(hostConfig);
+  const landlock = requiredLandlock(manifest);
+  const baseline = usesOpenShell(manifest, hostConfig)
+    ? plugin.policy ?? baselinePolicyPath(undefined, landlock)
+    : undefined;
+  const image = baseline ? plugin.from ?? OPEN_SHELL_IMAGE : undefined;
+  return { ...policy, plugin, landlock, baseline, image };
+}
+
+type Provisioning = ReturnType<typeof resolveProvisioning>;
+const probe = openshellProbe();
+
+/** Fail before creating directories or agents, even for manifests written outside the wizard. */
+export async function checkProvisioning(plan: Provisioning, run: ClawCommandRunner, registry: SquadRegistry): Promise<void> {
+  const { manifest, hostConfig, baseline, plugin, landlock } = plan;
+  assertUniqueAgentClaims(manifest, registry);
+  if (!hostConfig || typeof hostConfig !== "object") throw new Error("Unable to read Gateway settings. Check the Gateway and retry.");
+  const hostAgents = listHostAgentsFromConfig(hostConfig) ?? undefined;
+  if (manifest.sandbox.enabled && !manifest.sandbox.backend && !["docker", "openshell"].includes(plan.defaultBackend)
+    && (plan.backings.length || Object.keys(plan.patch.agents.entries).some((id) => !plan.attachedIds.has(id)))) {
+    throw new Error("Select OpenShell or Docker explicitly. This Gateway uses an unsupported sandbox backend.");
+  }
+  const { findings } = runSquadDoctor(manifest, { hostConfig, hostAgents });
+  const errors = findings.filter((f) => f.severity === "error" &&
+    (f.code.startsWith("openshell-") || f.code === "backing-conflict" || f.code === "ephemeral-unenforced" || f.code === "profile-memory"));
+  if (errors.length) throw new Error(errors.map((f) => [f.message, f.fix].filter(Boolean).join(" ")).join("\n"));
+  if (baseline) {
+    if (plugin.policy) {
+      const error = await creationPolicyError(plugin.policy, landlock);
+      if (error) throw new Error(error);
+    }
+    const state = await probe(plugin);
+    if (state !== "ready") throw new Error(formatOpenShellRemediation(state) ?? "OpenShell readiness is unknown. Check the Gateway or explicitly select Docker.");
+    const lint = plugin.policy
+      ? await lintOpenShellPolicyFile(plugin.policy, plugin)
+      : await lintOpenShellPolicyYaml(renderBaselineOpenShellPolicy(landlock), plugin);
+    if (!lint.ok) throw new Error(lint.output);
+    const inspected = await run(["plugins", "inspect", "openshell", "--runtime", "--json"]);
+    const backend = parseJsonOutput<{ plugin?: { id?: string; enabled?: boolean; status?: string } }>(inspected.stdout)?.plugin;
+    if (inspected.code !== 0 || backend?.id !== "openshell" || backend.enabled !== true || backend.status !== "loaded") {
+      throw new Error(`OpenClaw could not load the OpenShell plugin. ${OPEN_SHELL_SETUP}`);
+    }
+  }
+  await verifyModelRoutes(manifest, run, hostConfig);
+}
+
+/** Compare only owned fields, excluding credentials and unrelated host settings. */
+function projection(entry: Record<string, unknown> | undefined) {
+  if (!entry) return undefined;
+  const { model, utilityModel, modelPolicy, sandbox, subagents, tools, memory } = entry;
+  return { model, utilityModel, modelPolicy, sandbox, subagents, tools, memory };
+}
+
+export function mismatchedEntries(expected: HostConfigDraft, actual: unknown, ids: string[]): string[] {
+  return ids.filter((id) => {
+    const wanted = projection(agentEntry(expected, id));
+    return !wanted || !isDeepStrictEqual(wanted, projection(agentEntry(actual, id)));
+  });
+}
+
+/** Config and the Gateway creation policy are published in the same lease, before any new run. */
+export async function commitProvisioning(
+  plan: Provisioning, mutateConfig: typeof mutateConfigFile, writeBindAllowlist: boolean, registry: SquadRegistry,
+) {
+  const { manifest, patch, backings, defaultBackend, attachedIds, baseline, image, plugin, landlock } = plan;
+  const policies: string[] = [];
+  if (baseline) {
+    if (!plugin.policy) policies.push(await writeBaselineOpenShellPolicy(undefined, landlock));
+    policies.push(...(await writeSquadOpenShellPolicies(manifest)).files);
+  }
+  const expected: HostConfigDraft = { agents: { entries: {} } };
+  const ids = Object.keys(patch.agents.entries);
+  const mutation = await mutateConfig({
+    mutate: async (config) => {
+      assertUniqueAgentClaims(manifest, registry);
+      const draft = config as HostConfigDraft;
+      if (hostDefaultBackend(draft) !== defaultBackend && !manifest.sandbox.backend) {
+        throw new Error("The Gateway sandbox default changed. Review the plan again.");
+      }
+      for (const id of attachedIds) {
+        if (!isDeepStrictEqual(hostSandboxFacts(draft, id), hostSandboxFacts(plan.hostConfig, id))) {
+          throw new Error(`The sandbox settings for ${id} changed. Review the plan again.`);
+        }
+      }
+      for (const backing of backings) {
+        if (!draft.agents?.entries?.[backing.agentId]) {
+          throw new Error(`Backing agent ${backing.agentId} is missing. Run clawsquads up to register it.`);
+        }
+      }
+      if (baseline) {
+        const current = openshellPlugin(draft);
+        if (!isDeepStrictEqual(current, plugin)) throw new Error("OpenShell settings changed. Review the plan again.");
+        const error = await creationPolicyError(baseline, landlock);
+        if (error) throw new Error(error);
+        const entry = draft.plugins!.entries!.openshell!;
+        const settings = entry.config ??= {};
+        if (!current.policy) settings.policy = baseline;
+        if (!current.from) settings.from = image;
+      }
+      const backingIds = applyBackingConfig(draft, backings, { sandbox: manifest.sandbox, hostDefaultBackend: defaultBackend });
+      applyMemberConfigPatch(draft, patch, { writeBindAllowlist, attachedIds });
+      enforceLocalRoutes(draft, manifest);
+      for (const id of [...ids, ...backingIds]) expected.agents!.entries![id] = structuredClone(draft.agents?.entries?.[id]);
+    },
+  });
+  return { policies, expected, ids: Object.keys(expected.agents!.entries!), baseline, image, persisted: mutation.persistedSourceConfig };
+}
+
+export async function verifyProvisioning(
+  run: ClawCommandRunner,
+  written: Awaited<ReturnType<typeof commitProvisioning>>,
+): Promise<string[]> {
+  // The native writer can return the persisted source. Otherwise read once for the whole roster.
+  if (written.baseline) {
+    let saved = written.persisted && openshellPlugin(written.persisted);
+    if (!saved) {
+      const result = await run(["config", "get", "plugins.entries.openshell", "--json"]);
+      if (result.code === 0) saved = openshellPlugin({ plugins: { entries: { openshell: parseJsonOutput(result.stdout) } } });
+    }
+    if (!saved?.enabled || saved.policy !== written.baseline || saved.from !== written.image) {
+      throw new Error("Gateway config did not retain the OpenShell backend, image and creation policy.");
+    }
+  }
+  if (written.persisted) return mismatchedEntries(written.expected, written.persisted, written.ids);
+  const got = await run(["config", "get", "agents.entries", "--json"]);
+  const entries = got.code === 0 ? parseJsonOutput(got.stdout) : undefined;
+  return mismatchedEntries(written.expected, { agents: { entries } }, written.ids);
+}

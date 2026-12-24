@@ -1,0 +1,284 @@
+{
+  "schemaVersion": 1,
+  "name": "Engineering Studio",
+  "description": "OpenShell engineering studio for repository audits, isolated builds, artifact-based review, codebase hygiene, and UI craft",
+  "coordinator": {
+    "id": "lead",
+    "role": "tech lead",
+    "tools": {
+      "allow": [
+        "read",
+        "write",
+        "edit",
+        "memory_search",
+        "memory_get",
+        "sessions_spawn",
+        "sessions_list",
+        "sessions_history"
+      ]
+    },
+    "identity": {
+      "name": "Tech Lead",
+      "emoji": "📐"
+    }
+  },
+  "specialists": [
+    {
+      "id": "builder",
+      "role": "builder",
+      "domain": "delivery",
+      "identity": {
+        "name": "Builder",
+        "emoji": "🔨"
+      },
+      "openshellPolicy": {
+        "presets": [
+          "npm"
+        ]
+      }
+    },
+    {
+      "id": "reviewer",
+      "role": "reviewer",
+      "domain": "review",
+      "identity": {
+        "name": "Impartial Reviewer",
+        "emoji": "🔍"
+      }
+    }
+  ],
+  "ephemerals": [
+    {
+      "id": "auditor",
+      "purpose": "Top-down repo auditor: maps architecture, core-journey traces, P0-P4 defects, security risks, and test gaps before edits start.",
+      "thinking": "high",
+      "identity": {
+        "emoji": "🗺️"
+      }
+    },
+    {
+      "id": "hygiene",
+      "purpose": "Codebase organizer: enforces clean folder layout, naming conventions, dead-code removal, and splits oversized source files without changing behavior.",
+      "thinking": "medium",
+      "identity": {
+        "emoji": "🧹"
+      }
+    },
+    {
+      "id": "ui-craft",
+      "purpose": "UI and UX specialist: tightens visual hierarchy, design tokens, accessibility, responsive layout math, and purposeful motion polish.",
+      "thinking": "medium",
+      "identity": {
+        "emoji": "🎨"
+      }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "spec-build-audit-ship",
+      "name": "Spec, build, audit, and ship",
+      "goal": "Move a feature or fix from top-down audit and locked contract spec through parallel build and UI craft, hygiene cleanup, impartial review, and approval.",
+      "steps": [
+        {
+          "id": "audit-and-spec",
+          "title": "Audit codebase and lock the contract spec",
+          "runner": "lead",
+          "ephemeral": "auditor",
+          "notes": "Record the target repository, base revision, and test commands. Check that the builder has approved source access before handing off. Map affected files, contracts, edge cases, and P0-P4 risks, then attach spec.md with acceptance checks and verification commands.",
+          "outputs": [
+            "/squad/engineering/spec.md"
+          ],
+          "check": "spec.md lists exact files, contracts, risks, and executable verification gates."
+        },
+        {
+          "id": "build",
+          "title": "Implement against the locked spec with real tests",
+          "runner": "builder",
+          "needs": [
+            "audit-and-spec"
+          ],
+          "inputs": [
+            "/squad/engineering/spec.md"
+          ],
+          "notes": "Use the source at the base revision from spec.md. Report missing source or test dependencies before claiming verification.",
+          "outputs": [
+            "/squad/engineering/build.patch",
+            "/squad/engineering/verification.md"
+          ],
+          "check": "Patch matches spec.md and verification.md shows real behavior and failure-mode test output."
+        },
+        {
+          "id": "ui-polish",
+          "title": "Check hierarchy, accessibility, and responsive layout",
+          "runner": "lead",
+          "needs": [
+            "audit-and-spec"
+          ],
+          "ephemeral": "ui-craft",
+          "inputs": [
+            "/squad/engineering/spec.md"
+          ],
+          "outputs": [
+            "/squad/engineering/ui-notes.md"
+          ],
+          "check": "ui-notes.md verifies design tokens, focus/ARIA states, and responsive breakpoints (or records no UI surface affected)."
+        },
+        {
+          "id": "hygiene-pass",
+          "title": "Verify structure, naming, and file-size hygiene",
+          "runner": "lead",
+          "needs": [
+            "build",
+            "ui-polish"
+          ],
+          "ephemeral": "hygiene",
+          "inputs": [
+            "/squad/engineering/build.patch",
+            "/squad/engineering/ui-notes.md"
+          ],
+          "outputs": [
+            "/squad/engineering/hygiene.md"
+          ],
+          "check": "hygiene.md confirms no dead code, inconsistent naming, or oversized files were introduced."
+        },
+        {
+          "id": "impartial-review",
+          "title": "Run impartial read-only diff and contract review",
+          "runner": "reviewer",
+          "notes": "Review the supplied attachments and record findings in review.md. Leave edits to the builder.",
+          "needs": [
+            "audit-and-spec",
+            "build",
+            "hygiene-pass"
+          ],
+          "inputs": [
+            "/squad/engineering/spec.md",
+            "/squad/engineering/build.patch",
+            "/squad/engineering/verification.md",
+            "/squad/engineering/hygiene.md"
+          ],
+          "outputs": [
+            "/squad/engineering/review.md"
+          ],
+          "check": "review.md grades correctness, security boundaries, test realism, and contract fidelity with concrete findings."
+        },
+        {
+          "id": "ship-approval",
+          "title": "Approve release handoff",
+          "runner": "lead",
+          "needs": [
+            "build",
+            "impartial-review"
+          ],
+          "inputs": [
+            "/squad/engineering/review.md",
+            "/squad/engineering/verification.md"
+          ],
+          "outputs": [
+            "/squad/engineering/release-handoff.md"
+          ],
+          "check": "release-handoff.md records the approved scope, test results, and review disposition.",
+          "approval": {
+            "prompt": "Approve the reviewed engineering handoff?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "repo-health-audit",
+      "name": "Repo health audit",
+      "goal": "Run a read-only top-down audit covering architecture, file hygiene, and UI quality to produce a prioritized roadmap before making changes.",
+      "steps": [
+        {
+          "id": "repo-audit",
+          "title": "Trace core journeys and classify P0-P4 issues",
+          "runner": "lead",
+          "ephemeral": "auditor",
+          "outputs": [
+            "/squad/audit/architecture.md"
+          ],
+          "check": "architecture.md cites exact files/lines, core journeys, defects by severity, and test gaps."
+        },
+        {
+          "id": "hygiene-audit",
+          "title": "Scan naming, loose files, and oversized modules",
+          "runner": "lead",
+          "needs": [
+            "repo-audit"
+          ],
+          "ephemeral": "hygiene",
+          "inputs": [
+            "/squad/audit/architecture.md"
+          ],
+          "outputs": [
+            "/squad/audit/hygiene-plan.md"
+          ],
+          "check": "hygiene-plan.md lists concrete move/split candidates without altering behavior."
+        },
+        {
+          "id": "ui-audit",
+          "title": "Review usability, visual consistency, and a11y",
+          "runner": "lead",
+          "needs": [
+            "repo-audit"
+          ],
+          "ephemeral": "ui-craft",
+          "inputs": [
+            "/squad/audit/architecture.md"
+          ],
+          "outputs": [
+            "/squad/audit/ui-report.md"
+          ],
+          "check": "ui-report.md documents concrete UX, token, contrast, and responsive findings (or marks non-UI repo)."
+        },
+        {
+          "id": "roadmap-review",
+          "title": "Prioritize findings into an executable roadmap",
+          "runner": "reviewer",
+          "needs": [
+            "repo-audit",
+            "hygiene-audit",
+            "ui-audit"
+          ],
+          "inputs": [
+            "/squad/audit/architecture.md",
+            "/squad/audit/hygiene-plan.md",
+            "/squad/audit/ui-report.md"
+          ],
+          "outputs": [
+            "/squad/audit/roadmap.md"
+          ],
+          "check": "roadmap.md sequences P0-P4 fixes into small, verifiable PR slices."
+        },
+        {
+          "id": "roadmap-approval",
+          "title": "Approve prioritized audit roadmap",
+          "runner": "lead",
+          "needs": [
+            "roadmap-review"
+          ],
+          "inputs": [
+            "/squad/audit/roadmap.md"
+          ],
+          "outputs": [
+            "/squad/audit/roadmap.md"
+          ],
+          "check": "roadmap.md includes the operator's approved phase order.",
+          "approval": {
+            "prompt": "Approve this repo audit roadmap for execution?"
+          }
+        }
+      ]
+    }
+  ],
+  "sandbox": {
+    "enabled": true,
+    "backend": "openshell"
+  },
+  "ui": {
+    "skin": "openclaw",
+    "dashboards": [
+      "overview"
+    ]
+  }
+}

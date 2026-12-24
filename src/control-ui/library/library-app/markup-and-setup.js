@@ -1,0 +1,394 @@
+function librarySelectedItem(items) {
+  if (!state.librarySel) return null;
+  for (var i = 0; i < items.length; i++) if (items[i].key === state.librarySel) return items[i];
+  // The clip can be opened before the refreshed snapshot arrives or after it ages out of the list.
+  var saved = state.libClip && state.libClip.result;
+  if (saved && saved.fileKey === state.librarySel && saved.relPath) {
+    return { key: saved.fileKey, kind: "clip", title: saved.relPath, owner: "shared", ref: saved.relPath };
+  }
+  return null;
+}
+/** The meta bar of a clip note: where it came from (as text, never a link), when it was clipped and
+ * its tags. A note the squad's clip writer did not save also gets the button that sends it to the
+ * squad's clips, with how the last send went. */
+function libraryClipBar(clip, send) {
+  if (!clip) return "";
+  var bar = '<code class="lib-source-url">' + esc(clip.source) + '</code><button type="button" class="btn ghost sm" data-copy="' + esc(clip.source) + '">Copy source URL</button>';
+  if (clip.created) bar += '<span class="chip">Clipped ' + esc(String(clip.created).slice(0, 10)) + "</span>";
+  var tags = clip.tags || [];
+  for (var ti = 0; ti < tags.length; ti++) bar += '<span class="chip lo">' + esc(tags[ti]) + "</span>";
+  if (!clip.saved && send) {
+    bar += '<button type="button" class="btn sm" data-clip-send="1"' + (send.busy ? " disabled" : "") + ">" + (send.sending ? "Sending…" : "Send to " + esc(send.to)) + "</button>";
+    if (send.error) bar += '<span class="warn" role="alert">' + esc(send.error) + "</span>";
+    if (send.result) {
+      bar += '<span class="dim" role="status">' + (send.result.existing ? "Already a squad clip" : "Saved as a squad clip") +
+        (send.result.card ? ", assigned to " + esc(displayNameOf(send.result.card.member)) : "") + "</span>";
+    }
+  }
+  return '<div class="lib-meta-bar">' + bar + "</div>";
+}
+/** The reader pane for the selected row: a page's rendered body (or its loading/error line), a
+ * fact's full text and details, a clip or Markdown file rendered under its clip meta bar, or plain
+ * text for other shared files. Every string goes through esc(). */
+function libraryReaderMarkup(item, snapshot, doc, send) {
+  if (!item) return '<div class="dim lib-empty">Pick a page, fact, or file on the left to read it.</div>';
+  var scopeLabel = item.owner === "squad" || item.owner === "shared" ? "Shared context" : displayNameOf(item.owner);
+  var relPath = typeof item.ref === "string" ? item.ref : "";
+  var crumb = '<div class="lib-breadcrumb dim">' + esc(scopeLabel) + " › " + esc(item.kind) + (relPath ? " › <code>" + esc(relPath) + "</code>" : "") +
+    (relPath ? ' <button type="button" class="btn ghost sm" data-copy="' + esc(relPath) + '">Copy path</button>' : "") + "</div>";
+  var meta = esc(item.kind) + " · " + esc(item.owner) + (item.updatedAt ? " · " + esc(agoIso(item.updatedAt)) : "");
+  var html = '<div class="lib-reader-head">' + crumb + '<h3>' + esc(item.kind === "fact" ? "Fact" : item.title) + '</h3><div class="dim">' + meta + "</div></div>";
+  if (item.kind === "fact") {
+    var scopes = (snapshot && snapshot.memory && snapshot.memory.scopes) || [];
+    var fact = null;
+    for (var s2 = 0; s2 < scopes.length; s2++) if (scopes[s2].label === item.ref.scope) fact = (scopes[s2].facts || [])[item.ref.index];
+    if (!fact) return html + '<div class="dim">This fact is no longer in the squad memory.</div>';
+    html += '<div class="lib-doc"><p>' + esc(fact.text) + "</p>";
+    if (fact.tags && fact.tags.length) {
+      html += '<div class="lib-meta-bar">' + fact.tags.map(function (t) { return '<button type="button" class="lib-tag-pill" data-lib-tag="' + esc(t) + '">#' + esc(t) + "</button>"; }).join("") + "</div>";
+    }
+    if (fact.source) html += '<p class="dim">Source: ' + esc(fact.source) + "</p>";
+    if (fact.createdAt) html += '<p class="dim">Created ' + esc(agoIso(fact.createdAt)) + "</p>";
+    return html + "</div>";
+  }
+  if (!doc || doc.key !== item.key || doc.loading) return html + '<div class="dim">Opening…</div>';
+  if (doc.error) return html + '<div class="warn">Could not open: ' + esc(doc.error) + "</div>";
+  if (item.kind === "file" || item.kind === "clip") {
+    var isMd = typeof item.ref === "string" && item.ref.slice(-3).toLowerCase() === ".md";
+    if (!isMd) return html + '<pre class="lib-code">' + esc(doc.body) + "</pre>";
+    return html + libraryClipBar(doc.clip, send) + '<div class="lib-doc">' + renderMarkdown(doc.body) + "</div>";
+  }
+  var backlinks = (snapshot && snapshot.backlinks && snapshot.backlinks[item.ref]) || [];
+  var backHtml = backlinks.length
+    ? '<section class="lib-backlinks"><h4>Referenced by (' + backlinks.length + ')</h4><div class="lib-tag-row">' +
+      backlinks.map(function (target) {
+        return '<button type="button" class="lib-textbtn" data-lib-open="' + esc(target) + '">' + esc(target) + "</button>";
+      }).join("") +
+      "</div></section>"
+    : "";
+  return html + libraryClipBar(doc.clip, send) + '<div class="lib-doc">' + renderMarkdown(doc.body) + "</div>" + backHtml;
+}
+/** One list row: a real button, so Tab/Enter/Space work and arrows move between rows. */
+function libraryRowMarkup(item, selectedKey) {
+  var sel = item.key === selectedKey;
+  return (
+    '<button type="button" class="lib-row' + (item.raw ? " raw" : "") + (sel ? " sel" : "") + '" data-lib-item="' + esc(item.key) + '"' + (sel ? ' aria-current="true"' : "") + ">" +
+    '<span class="lib-kind">' + esc(item.kind === "page" ? item.sub || "page" : item.kind) + "</span>" +
+    '<span class="lib-title">' + esc(String(item.title).slice(0, 140)) + "</span>" +
+    (item.updatedAt ? '<span class="dim lib-age">' + esc(agoIso(item.updatedAt)) + "</span>" : "") +
+    "</button>"
+  );
+}
+
+/** The LIBRARY setup flow's own state: which choice is open, the plan the host answered, and the run. */
+function libSetupState() {
+  if (!state.libSetup) state.libSetup = { choice: null, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false };
+  return state.libSetup;
+}
+/** True while the squad has no library home: Knowledge is off and no wiki folder exists. */
+function libSetupApplies() {
+  var k = state.live && state.live.knowledge;
+  var lib = state.inference && state.inference.library;
+  return !!(k && !k.error && k.enabled === false && lib && lib.exists === false);
+}
+/** One planned config change in plain words. */
+function libSetupChangeText(change) {
+  var path = String(change.path || "");
+  var after = change.after;
+  if (/knowledge\.enabled$/.test(path)) return "Turn Knowledge on.";
+  if (/slots\.memory$/.test(path)) return "Use Knowledge for the squad's memory.";
+  var storeAt = path.indexOf("stores.");
+  if (storeAt !== -1) {
+    var n = after && after.agents ? after.agents.length : 0;
+    return "Create the library " + (after && after.label ? "“" + after.label + "”" : "") + " for " + n + (n === 1 ? " member." : " members.");
+  }
+  return "Change " + path + ".";
+}
+function libSetupRefusalText(refusal) {
+  var text = typeof refusal === "string" ? refusal : String((refusal && refusal.message) || refusal);
+  var held = /memory slot is ([^;]+);/.exec(text);
+  if (!held) return text;
+  return held[1].trim().toLowerCase() === "none" ? "Nothing handles the squad's memory yet." : "The squad's memory is handled by " + held[1] + " today.";
+}
+function libSetupNeedsMemory(plan) {
+  for (var i = 0; plan && i < plan.refusals.length; i++) {
+    if (/memory slot/.test(typeof plan.refusals[i] === "string" ? plan.refusals[i] : String(plan.refusals[i] && plan.refusals[i].message))) return true;
+  }
+  return false;
+}
+function libSetupPlanMarkup(u) {
+  if (u.planning) return progressMarkup("libplan", "Checking what would change", true);
+  if (!u.plan) return "";
+  var html = "";
+  var needsMemory = libSetupNeedsMemory(u.plan);
+  if (u.plan.changes.length) {
+    html += '<p class="lbl">This will</p><ul class="plan">';
+    for (var i = 0; i < u.plan.changes.length; i++) html += "<li>" + esc(libSetupChangeText(u.plan.changes[i])) + "</li>";
+    html += "</ul>";
+  } else if (!u.plan.refusals.length) {
+    html += '<p class="dim">Nothing needs to change.</p>';
+  }
+  if (u.plan.refusals.length) {
+    html += '<ul class="plan warn">';
+    for (var r = 0; r < u.plan.refusals.length; r++) html += "<li>" + esc(libSetupRefusalText(u.plan.refusals[r])) + "</li>";
+    html += "</ul>";
+  }
+  if (needsMemory || u.switchMemory) {
+    html += '<label class="chk"><input type="checkbox" data-libsetup-switch="1"' + (u.switchMemory ? " checked" : "") + "> Switch the squad's memory to Knowledge</label>";
+  }
+  var blocked = u.busy || (u.plan.refusals.length > 0);
+  html +=
+    '<div class="row"><button type="button" class="btn" data-libsetup-run="1"' + (blocked ? " disabled" : "") + ">" + (u.busy ? "Setting up…" : "Set up") + "</button></div>" +
+    progressMarkup("libsetup", "Setting up the library", u.busy);
+  return html;
+}
+/** The "Give the squad a library" panel: the two ways to give the squad one. */
+function libSetupPanelMarkup() {
+  var u = libSetupState();
+  var html =
+    '<section class="panel libsetup"><h2>Give the squad a library</h2>' +
+    "<p>A library is where every member keeps notes, facts and guides the whole squad can find again.</p>" +
+    '<div class="row"><button type="button" class="btn" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '">Set up on Knowledge</button>' +
+    '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '">Use a wiki folder</button></div>';
+  if (u.choice === "knowledge") {
+    html +=
+      '<fieldset class="libq"><legend>How should the library be shared?</legend>' +
+      '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
+      '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
+      libSetupPlanMarkup(u) + errorsMarkup();
+  } else if (u.choice === "wiki") {
+    html += inferenceMarkupFor("library");
+  }
+  return html + "</section>";
+}
+function libClipState() {
+  if (!state.libClip) {
+    state.libClip = { url: "", title: "", tags: "", markdown: "", ingest: true, busy: false, result: null, error: "" };
+  }
+  return state.libClip;
+}
+function clipTargetMemberName() {
+  var members = (SNAPSHOT && SNAPSHOT.members) || [];
+  var pick = null;
+  for (var i = 0; i < members.length; i++) {
+    if (String(members[i].role || "").toLowerCase() === "librarian") { pick = members[i]; break; }
+  }
+  if (!pick && SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.coordinator) {
+    pick = SNAPSHOT.manifest.coordinator;
+  }
+  if (!pick) return "the coordinator";
+  return typeof displayNameOf === "function" ? displayNameOf(pick.id) : pick.id;
+}
+function libClipPanelMarkup() {
+  var c = libClipState();
+  var origin = typeof location !== "undefined" && location.origin && location.origin !== "null" ? location.origin : "http://127.0.0.1:18789";
+  var squadId = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.id) || "";
+  var targetName = clipTargetMemberName();
+  var extDir = (state.library && state.library.clipExtensionDir) || "";
+  var dis = c.busy ? " disabled" : "";
+  var resultHtml = "";
+  if (c.error) {
+    resultHtml += '<p class="warn libclip-msg" role="alert">' + esc(c.error) + "</p>";
+  }
+  if (c.result) {
+    var r = c.result;
+    var cardNote = r.card
+      ? "Assigned to " + esc(displayNameOf(r.card.member)) + " (" + esc(r.card.id) + ")."
+      : r.cardReason
+        ? "Saved without a card: " + esc(r.cardReason)
+        : r.existing
+          ? "Already clipped — kept existing file."
+          : "Saved without an ingest card.";
+    resultHtml +=
+      '<div class="libclip-result" role="status">' +
+      '<div><strong>' + (r.existing ? "Clip already saved" : "Clip saved") + "</strong> · <code>" + esc(r.relPath || r.path || "") + "</code></div>" +
+      '<div class="dim">' + cardNote + "</div>" +
+      (r.fileKey ? '<div class="row"><button type="button" class="btn ghost sm" data-clip-open="' + esc(r.fileKey) + '">Open in reader</button></div>' : "") +
+      "</div>";
+  }
+  return (
+    '<details class="libdetails libclip" data-keep="libclip"><summary>ClawClip &amp; quick clip</summary>' +
+    '<div class="libclip-grid">' +
+    '<div class="libclip-setup">' +
+    '<h4>Browser extension setup</h4>' +
+    '<p class="dim">Load ' + (extDir ? "the extension folder" : "<code>clawclip/</code>") + ' unpacked in <code>chrome://extensions</code>, then paste these gateway details.</p>' +
+    '<div class="libclip-kv">' +
+    (extDir ? '<span>Extension folder</span><code title="' + esc(extDir) + '">' + esc(extDir) + '</code><button type="button" class="btn ghost sm" data-copy="' + esc(extDir) + '">Copy</button>' : "") +
+    '<span>Gateway URL</span><code>' + esc(origin) + '</code><button type="button" class="btn ghost sm" data-copy="' + esc(origin) + '">Copy</button>' +
+    '<span>Clip endpoint</span><code>/plugins/clawsquads/clip</code><button type="button" class="btn ghost sm" data-copy="/plugins/clawsquads/clip">Copy</button>' +
+    '<span>Squad ID</span><code>' + esc(squadId) + '</code><button type="button" class="btn ghost sm" data-copy="' + esc(squadId) + '">Copy</button>' +
+    '<span>Ingest target</span><span>' + esc(targetName) + "</span><span></span>" +
+    "</div></div>" +
+    '<div class="libclip-form">' +
+    '<h4>Quick clip / test clip</h4>' +
+    '<label>Source URL<input type="url" data-clip-field="url" value="' + esc(c.url) + '" placeholder="https://example.com/article"' + dis + "></label>" +
+    '<label>Title<input type="text" data-clip-field="title" value="' + esc(c.title) + '" placeholder="Article title"' + dis + "></label>" +
+    '<label>Tags (comma-separated)<input type="text" data-clip-field="tags" value="' + esc(c.tags) + '" placeholder="research, audio"' + dis + "></label>" +
+    '<label>Markdown body<textarea data-clip-field="markdown" rows="4" placeholder="# Key takeaway\n\nPaste notes or markdown to clip..."' + dis + ">" + esc(c.markdown) + "</textarea></label>" +
+    '<label class="chk"><input type="checkbox" data-clip-field="ingest"' + (c.ingest ? " checked" : "") + dis + "> Assign ingest card to " + esc(targetName) + "</label>" +
+    '<div class="row">' +
+    '<button type="button" class="btn" data-clip-submit="1"' + dis + ">" + (c.busy ? "Clipping…" : "Clip to library") + "</button>" +
+    '<button type="button" class="btn ghost sm" data-clip-sample="1"' + dis + ">Fill sample clip</button>" +
+    "</div>" +
+    resultHtml +
+    "</div></div></details>"
+  );
+}
+/** The library the squad reads and how many members share it ("Crew library · 4 members"), "" while knowledge is off. */
+function libraryStoreLine() {
+  var k = state.live && state.live.knowledge;
+  if (!k || k.error || !k.enabled || libSetupApplies()) return "";
+  return k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on";
+}
+/** What the LIBRARY view opens with: the setup panel when there is no library, else who is missing from it and a closed Details. */
+function libraryHeaderMarkup(snapshot) {
+  if (snapshot && snapshot.memoryAdapter === "obsidian-vault") {
+    var problem = snapshot.wiki && !snapshot.wiki.ok ? '<p class="warn" role="alert">' + esc(snapshot.wiki.reason) + "</p>" : "";
+    return problem + libClipPanelMarkup();
+  }
+  var u = libSetupState();
+  var k = state.live && state.live.knowledge;
+  var html = "";
+  if (u.done) html += '<p class="ok" role="status">Library ready. Each member got a card with the guide.</p>';
+  if (k && k.error) html += degradedNote([[{ ok: false, reason: k.error, errorSummary: k.errorSummary }, "Library"]]);
+  if (libSetupApplies()) return html + libSetupPanelMarkup();
+  if (k && !k.error && k.enabled) {
+    if (k.missing && k.missing.length) {
+      var names = [];
+      for (var i = 0; i < k.missing.length; i++) names.push(esc(displayNameOf(k.missing[i])));
+      html += '<p class="warn">Not in the library yet: ' + names.join(", ") + "</p>";
+    }
+  }
+  var wikiNote = snapshot && snapshot.wiki && snapshot.wiki.ok === false ? '<p class="dim">Wiki: ' + esc(snapshot.wiki.reason) + "</p>" : "";
+  return html + '<details class="libdetails" data-keep="libdetails"><summary>Where the squad\'s memory lives</summary>' + inferenceMarkupFor("library") + wikiNote + "</details>" + libClipPanelMarkup();
+}
+async function submitQuickClip() {
+  var c = libClipState();
+  if (c.busy) return;
+  var tags = String(c.tags || "").split(",").map(function (t) { return t.trim(); }).filter(Boolean);
+  if (!String(c.url || "").trim() || !String(c.title || "").trim()) {
+    c.error = "Enter a source URL and title first.";
+    render();
+    return;
+  }
+  await sendClip({ url: String(c.url).trim(), title: String(c.title).trim(), tags: tags, markdown: String(c.markdown || ""), ingest: !!c.ingest }, "");
+}
+/** What the reader shows for sending the open note to the squad's clips: who gets it and how the last send of this note went. */
+function libraryClipSendState(key) {
+  var c = state.libClip;
+  var mine = !!c && c.sentKey === key;
+  return { to: clipTargetMemberName(), busy: !!(c && c.busy), sending: mine && !!c.busy, error: mine ? c.error : "", result: mine ? c.result : null };
+}
+/** Sends the open note, one the squad's clip writer did not save, through the quick clip's own action, so it gets the same duplicate check and ingest card. */
+async function sendOpenNoteAsClip() {
+  var doc = state.libraryDoc;
+  var item = librarySelectedItem(libraryItems(state.library));
+  if (!item || !doc || doc.key !== item.key || !doc.clip || doc.clip.saved) return;
+  await sendClip({ url: doc.clip.source, title: doc.clip.title || item.title, tags: doc.clip.tags || [], markdown: String(doc.body || ""), ingest: true }, item.key);
+}
+/** One clip-create call, for the quick clip form (sentKey "") and for a note sent from the reader (its row key). */
+async function sendClip(args, sentKey) {
+  var c = libClipState();
+  if (c.busy) return;
+  c.busy = true;
+  c.error = "";
+  c.result = null;
+  c.sentKey = sentKey;
+  render();
+  var out = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "clip-create", args: args }, "library");
+  if (state.libClip !== c) return;
+  c.busy = false;
+  if (!out || !out.ok) {
+    c.error = (out && out.errors && out.errors.join("; ")) || "Could not save clip.";
+    render();
+    return;
+  }
+  c.result = out;
+  render();
+  poll();
+  libraryReloadNow();
+}
+async function libSetupPlan() {
+  var u = libSetupState();
+  if (!u.mode) return;
+  u.planning = true;
+  u.plan = null;
+  render();
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "library-setup", args: { mode: u.mode, switchMemory: u.switchMemory, confirm: false } });
+  u.planning = false;
+  u.plan = body && body.ok && body.plan ? body.plan : null;
+  render();
+}
+async function libSetupRun() {
+  var u = libSetupState();
+  if (u.busy || !u.mode) return;
+  u.busy = true;
+  render();
+  var out = await postJob("library-setup", { mode: u.mode, switchMemory: u.switchMemory, confirm: true }, "libsetup");
+  u.busy = false;
+  if (out && out.ok) {
+    u.done = true;
+    u.plan = null;
+    u.choice = null;
+    render();
+    poll();
+    libraryReloadNow();
+    return;
+  }
+  render();
+}
+document.addEventListener("click", function (ev) {
+  var choice = ev.target.closest && ev.target.closest("[data-libsetup-choice]");
+  if (choice) {
+    libSetupState().choice = choice.getAttribute("data-libsetup-choice");
+    render();
+    return;
+  }
+  var run = ev.target.closest && ev.target.closest("[data-libsetup-run]");
+  if (run) { libSetupRun(); return; }
+  if (ev.target.closest && ev.target.closest("[data-clip-sample]")) {
+    var sc = libClipState();
+    sc.url = "https://docs.openclaw.ai/guides/team-libraries";
+    sc.title = "Shared Team Libraries with OpenClaw & Obsidian";
+    sc.tags = "research, library, workflow";
+    sc.markdown = "## Key Takeaways\n\n- Keep verified facts with source citations in the shared library.\n- Route incoming clips to the librarian for deduplication and indexing.\n- Link related concepts with [[team-library]] wikilinks.";
+    sc.error = "";
+    render();
+    return;
+  }
+  if (ev.target.closest && ev.target.closest("[data-clip-submit]")) {
+    submitQuickClip();
+    return;
+  }
+  if (ev.target.closest && ev.target.closest("[data-clip-send]")) {
+    sendOpenNoteAsClip();
+    return;
+  }
+  var openClip = ev.target.closest && ev.target.closest("[data-clip-open]");
+  if (openClip) {
+    openLibraryItem(openClip.getAttribute("data-clip-open"));
+    return;
+  }
+});
+document.addEventListener("input", function (ev) {
+  var t = ev.target;
+  if (!t || !t.matches || !t.matches("[data-clip-field]")) return;
+  var field = t.getAttribute("data-clip-field");
+  if (field === "ingest") return;
+  libClipState()[field] = t.value;
+});
+document.addEventListener("change", function (ev) {
+  var t = ev.target;
+  if (!t || !t.matches) return;
+  if (t.matches("[data-libsetup-mode]")) {
+    libSetupState().mode = t.getAttribute("data-libsetup-mode");
+    libSetupPlan();
+  } else if (t.matches("[data-libsetup-switch]")) {
+    libSetupState().switchMemory = !!t.checked;
+    libSetupPlan();
+  } else if (t.matches('[data-clip-field="ingest"]')) {
+    libClipState().ingest = !!t.checked;
+  }
+});
+
+/** Orbit-ring radii (orbit units) for n members: one ring each, evenly spaced from 1.8, the outermost never past 5.4. */

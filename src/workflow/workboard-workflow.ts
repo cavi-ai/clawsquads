@@ -1,0 +1,274 @@
+// Starts a workflow as linked Workboard cards and records the operator's approval of a gated step.
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { str } from "../actions/helpers.js";
+import { failureText } from "../values.js";
+import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
+import { cliGitPort } from "../host/git-port.js";
+import { usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
+import { needsDispatchCheck } from "../squad/member-runtime.js";
+import { computeWaves, workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
+import { createCardInWorktree } from "../workboard/card-worktree.js";
+import { startSquadCardViaGateway } from "../workboard/workboard-runner.js";
+import {
+  approvalBinding,
+  approvalKey,
+  approvedSteps,
+  heldApproval,
+  workflowRevision,
+  type WorkflowBoardCard,
+  buildWorkflowStepCardSpec,
+  holdWorkflowStepCard,
+  isQueuedStatus,
+  readBoardCards,
+  releaseWorkflowStepCard,
+  workflowHoldStatus,
+  workflowRunState,
+  workflowStepGate,
+} from "./workflow-run.js";
+
+export const WORKFLOW_PROJECT_ID_MAX = 48;
+
+async function workflowRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow): Promise<PanelActionResult | undefined> {
+  const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
+  if (errors.length) return { ok: false, errors };
+  if (!needsDispatchCheck(manifest)) return;
+  try {
+    await verifyWorkflowRoutes(manifest, workflow, deps.run, deps.readHostConfig?.(), deps.callGateway);
+  } catch (error) {
+    return { ok: false, errors: [formatErrorMessage(error)] };
+  }
+}
+
+export async function runWorkflowStart(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const workflowId = str(args.workflowId)?.trim();
+  const workflows = listWorkflows(manifest);
+  const workflow = workflowId ? workflows.find((wf) => wf.id === workflowId) : undefined;
+  if (!workflowId) {
+    return { ok: false, errors: ["workflow-start needs workflowId"] };
+  }
+  if (!workflow) {
+    const known = workflows.map((wf) => wf.id);
+    return {
+      ok: false,
+      errors: [
+        `no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}` +
+          (known.length ? ` (known: ${known.join(", ")})` : " (this squad declares none)"),
+      ],
+    };
+  }
+  const failure = await workflowRouteFailure(deps, manifest, workflow);
+  if (failure) return failure;
+  return startVerifiedWorkflow(deps, manifest, workflow);
+}
+
+async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, verifiedCards?: WorkflowBoardCard[]): Promise<PanelActionResult> {
+  const workflowId = workflow.id;
+  // computeWaves throws on a cycle rather than looping; the doctor's workflow-cycle rule (error
+  // severity) already refuses to save a manifest with one, so this only guards a hand-edited file.
+  let waves: string[][];
+  try {
+    waves = computeWaves(workflow.steps);
+  } catch (error) {
+    return { ok: false, errors: [formatErrorMessage(error)] };
+  }
+
+  const board = verifiedCards ? { ok: true as const, cards: verifiedCards } : await readBoardCards(deps.run, manifest.id, deps.callGateway);
+  if (!board.ok) {
+    return { ok: false, errors: board.errors };
+  }
+  const state = workflowRunState(manifest, workflow, board.cards);
+  if (state.stale) return { ok: false, errors: [state.stale] };
+  if (manifest.modelRouting === "local-only") {
+    const pending = new Set([...state.cards.values()].filter((card) => !card.archived && isQueuedStatus(card.status)).map((card) => card.id));
+    try {
+      verifyLocalCardRunners(manifest, board.cards.filter((card) => typeof card.id === "string" && pending.has(card.id)));
+    } catch (error) {
+      return { ok: false, errors: [formatErrorMessage(error)] };
+    }
+  }
+  const { doneCardIds } = state;
+  const approved = approvedSteps(deps.ledger?.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }) ?? [], workflow, state);
+
+  // A hand-edited file can name a missing project; its cards must not run in the member workspace.
+  if (workflow.project && !listProjects(manifest).some((entry) => entry.id === workflow.project)) {
+    return { ok: false, errors: [`workflow ${JSON.stringify(workflowId)} names project ${JSON.stringify(workflow.project)}, which is not in projects`] };
+  }
+
+  const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
+  const handoff = usesOpenShellHandoff(manifest, deps.readHostConfig?.(), workflow);
+  const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
+  const manualSteps = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));
+
+  // Held steps are not started this pass. A held step Workboard can run gets its card now, blocked until
+  // its approval is recorded; its descendants get theirs too and wait on it as parents.
+  const heldSteps = new Set<string>();
+  const awaitingApproval = new Set<string>();
+  const pendingApprovals: Array<{ stepId: string; title: string; prompt: string; runner: string; waitingOn: string[] }> = [];
+  for (const wave of waves) {
+    for (const stepId of wave) {
+      const step = stepById.get(stepId)!;
+      const needs = step.needs ?? [];
+      if (needs.some((need) => heldSteps.has(need))) {
+        heldSteps.add(stepId);
+        if (step.approval && !manualSteps.has(stepId)) awaitingApproval.add(stepId);
+        continue;
+      }
+      if (!step.approval) continue;
+      const gate = workflowStepGate({ manifest, workflow, step, state, approved });
+      if (gate.state === "stale") return { ok: false, errors: [gate.error] };
+      if (manualSteps.has(stepId) || gate.state !== "open") {
+        heldSteps.add(stepId);
+        if (!manualSteps.has(stepId)) awaitingApproval.add(stepId);
+        pendingApprovals.push({
+          stepId,
+          title: step.title,
+          prompt: step.approval.prompt,
+          runner: step.runner,
+          waitingOn: gate.state === "waiting" ? gate.waitingOn : [],
+        });
+      }
+    }
+  }
+
+  const cardIdByStep = new Map<string, string>();
+  const created: { stepId: string; cardId: string; runner: string; parents: string[] }[] = [];
+  const startable: { stepId: string; cardId: string; parents: string[] }[] = [];
+  const reused: string[] = [];
+  const guidance: { stepId: string; runner: string; reason: string }[] = [];
+
+  for (const wave of waves) {
+    for (const stepId of wave) {
+      const step = stepById.get(stepId)!;
+      const held = heldSteps.has(stepId);
+      if (manualSteps.has(stepId)) {
+        // Preflight rules out dependents of a manual step, so its absence cannot drop a parent.
+        guidance.push({
+          stepId,
+          runner: step.runner,
+          reason: `runner ${JSON.stringify(step.runner)} is an ephemeral profile; Workboard dispatches agents only. Spawn it manually when its needs are done.`,
+        });
+        continue;
+      }
+      // Every prerequisite has a card in an earlier wave.
+      const parents = (step.needs ?? []).map((need) => cardIdByStep.get(need)!);
+      const existing = state.cards.get(stepId);
+      if (existing) {
+        cardIdByStep.set(stepId, existing.id);
+        reused.push(stepId);
+        // Restore the approval hold before starting any work on this board.
+        if (held && awaitingApproval.has(stepId) && !existing.archived && (isQueuedStatus(existing.status) || existing.status === "triage")) {
+          const reheld = await holdWorkflowStepCard(deps.run, existing, deps.callGateway);
+          if (!reheld.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(reheld)}`] };
+        }
+        if (held || existing.archived) continue;
+        if (existing.awaitingApproval) {
+          if (!approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
+          const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway);
+          if (!released.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(released)}`] };
+          startable.push({ stepId, cardId: existing.id, parents });
+        } else if (isQueuedStatus(existing.status)) {
+          startable.push({ stepId, cardId: existing.id, parents });
+        }
+        continue;
+      }
+      const holdStatus = awaitingApproval.has(stepId) ? workflowHoldStatus(parents, doneCardIds) : undefined;
+      const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: state.run, parents, holdStatus, handoff });
+      if (!built.ok) {
+        return { ok: false, errors: [`step ${stepId}: ${failureText(built)}`] };
+      }
+      const result = await createCardInWorktree({ run: deps.run, callGateway: deps.callGateway, create: deps.createLinkedCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger, now: deps.now }, manifest, built.spec);
+      if (!result.ok) {
+        return { ok: false, errors: [`step ${stepId}: ${failureText(result)}`] };
+      }
+      cardIdByStep.set(stepId, result.cardId);
+      const entry = { stepId, cardId: result.cardId, runner: step.runner, parents };
+      created.push(entry);
+      if (!held) startable.push(entry);
+    }
+  }
+
+  // Start cards whose parents are done, including queued cards left by a previous attempt.
+  const started: string[] = [];
+  const startFailures: { stepId: string; error: string }[] = [];
+  for (const entry of startable) {
+    if (entry.parents.length && !entry.parents.every((parentId) => doneCardIds.has(parentId))) continue;
+    const result = await (deps.startCard ?? startSquadCardViaGateway)(entry.cardId, deps.run, deps.callGateway);
+    if (result.ok) started.push(entry.stepId);
+    else startFailures.push({ stepId: entry.stepId, error: failureText(result) });
+  }
+
+  return {
+    ok: true,
+    workflowId,
+    run: state.run,
+    created,
+    reused,
+    guidance,
+    started,
+    startFailures,
+    ...(pendingApprovals.length ? { pendingApprovals } : {}),
+  };
+}
+
+/** Records the operator's approval of one gated step for the current run, then starts the workflow. */
+export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const workflowId = str(args.workflowId)?.trim();
+  const stepId = str(args.stepId)?.trim();
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) {
+    return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId ?? "")} in squad ${manifest.id}`] };
+  }
+  const step = workflow.steps.find((entry) => entry.id === stepId);
+  if (!step) {
+    return { ok: false, errors: [`no step ${JSON.stringify(stepId ?? "")} in workflow ${workflow.id}`] };
+  }
+  if (!step.approval) {
+    return { ok: false, errors: [`step ${step.id} of workflow ${workflow.id} has no approval`] };
+  }
+  if (manifest.ephemerals.some((ephemeral) => ephemeral.id === step.runner)) {
+    return { ok: false, errors: [`${step.title} is run by an ephemeral profile; Workboard cannot run it.`] };
+  }
+  const failure = await workflowRouteFailure(deps, manifest, workflow);
+  if (failure) return failure;
+  const ledger = deps.ledger;
+  if (!ledger || ledger.unavailable) {
+    return { ok: false, errors: [`The approval record is unavailable: ${ledger?.unavailable ?? "no ledger"}`] };
+  }
+  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway);
+  if (!board.ok) {
+    return { ok: false, errors: board.errors };
+  }
+  const state = workflowRunState(manifest, workflow, board.cards);
+  const approved = approvedSteps(ledger.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }), workflow, state);
+  const gate = workflowStepGate({ manifest, workflow, step, state, approved });
+  if (gate.state === "stale") return { ok: false, errors: [gate.error] };
+  if (gate.state === "waiting") {
+    return { ok: false, errors: [`${step.title} waits on: ${gate.waitingOn.join(", ")}`] };
+  }
+  const current = deps.getManifest();
+  const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
+  const binding = approvalBinding(workflow, state, step.id);
+  if (!latest || workflowRevision(latest) !== binding.revision ||
+      args.run !== binding.run || args.revision !== binding.revision ||
+      args.cardId !== binding.cardId || args.updatedAt !== binding.updatedAt ||
+      (binding.cardId !== null && !heldApproval(workflow, state, step))) {
+    return { ok: false, errors: ["This approval is out of date. Refresh the workflow to see the current step."] };
+  }
+  if (gate.state === "needs-approval") {
+    ledger.recordWorkflowApproval({
+      squad: manifest.id,
+      workflow: workflow.id,
+      run: state.run,
+      step: step.id,
+      decision: "approved",
+      binding: approvalKey(binding),
+      via: deps.approvalVia ?? "tab",
+      requested_by: null,
+      at: (deps.now ?? Date.now)(),
+    });
+  }
+  const started = await startVerifiedWorkflow(deps, manifest, workflow, board.cards);
+  return started.ok ? { ...started, approved: { stepId: step.id, run: state.run } } : started;
+}

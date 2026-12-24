@@ -1,0 +1,367 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+
+const run = promisify(execFile);
+const INSTALLER = path.resolve(__dirname, "..", "bin", "install-local");
+const roots: string[] = [];
+
+async function tempRoot(): Promise<string> {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-install-")));
+  roots.push(root);
+  return root;
+}
+
+/** A dev checkout in miniature: the runtime surface plus the things that must not ship. */
+async function fakeCheckout(root: string): Promise<string> {
+  const src = path.join(root, "checkout");
+  await fs.mkdir(path.join(src, "dist", "src"), { recursive: true });
+  await fs.writeFile(path.join(src, "dist", "index.js"), "export default {};\n");
+  await fs.mkdir(path.join(src, "dist", "control-ui"), { recursive: true });
+  await fs.writeFile(path.join(src, "dist", "control-ui", "index.js"), "export default { id: 'clawsquads', activate() {} };\n");
+  await fs.writeFile(path.join(src, "dist", "control-ui", "index.css"), ".cs-native-root {}\n");
+  await fs.writeFile(path.join(src, "dist", "src", "cli.js"), "export {};\n");
+  await fs.writeFile(path.join(src, "openclaw.plugin.json"), JSON.stringify({ id: "clawsquads" }));
+  await fs.writeFile(
+    path.join(src, "package.json"),
+    JSON.stringify({
+      name: "@clawsquads/openclaw-plugin",
+      version: "0.0.0",
+      private: true,
+      // The host supplies openclaw at runtime (its plugin-sdk alias); the stage must never vendor it.
+      peerDependencies: { openclaw: ">=2026.9.2" },
+      devDependencies: { openclaw: "2026.9.2", vitest: "4.1.7" },
+      scripts: { build: "tsc" },
+    }),
+  );
+  await fs.mkdir(path.join(src, "presets"), { recursive: true });
+  await fs.writeFile(path.join(src, "presets", "media-production.json"), "{}\n");
+  await fs.mkdir(path.join(src, "skins"), { recursive: true });
+  await fs.writeFile(path.join(src, "skins", "arcade.json"), "{}\n");
+  // A plugin-shipped skill only becomes a slash command if its directory reaches the install.
+  await fs.mkdir(path.join(src, "skills", "build-a-team"), { recursive: true });
+  await fs.writeFile(path.join(src, "skills", "build-a-team", "SKILL.md"), "---\nname: build-a-team\n---\n");
+  await fs.mkdir(path.join(src, "skills-operator", "apply-squad"), { recursive: true });
+  await fs.writeFile(path.join(src, "skills-operator", "apply-squad", "SKILL.md"), "---\nname: apply-squad\n---\n");
+  await fs.mkdir(path.join(src, "templates", "builder"), { recursive: true });
+  await fs.writeFile(path.join(src, "templates", "builder", "CLAW.md"), "---\n{}\n---\n");
+  await fs.mkdir(path.join(src, "dashboards"), { recursive: true });
+  await fs.writeFile(path.join(src, "dashboards", "overview.json"), "{}\n");
+  await fs.writeFile(path.join(src, "LICENSE"), "MIT\n");
+  await fs.writeFile(path.join(src, "README.md"), "# x\n");
+  // Must not be staged: sources, tests, and a pnpm store the host's boundary scan refuses.
+  await fs.mkdir(path.join(src, "src"), { recursive: true });
+  await fs.writeFile(path.join(src, "src", "cli.ts"), "export {};\n");
+  await fs.mkdir(path.join(src, "__tests__"), { recursive: true });
+  await fs.writeFile(path.join(src, "__tests__", "x.test.ts"), "");
+  await fs.mkdir(path.join(src, "node_modules", ".pnpm", "junk"), { recursive: true });
+  return src;
+}
+
+afterEach(async () => {
+  while (roots.length) {
+    const root = roots.pop();
+    if (root) {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("bin/install-local --stage-only", () => {
+  // Runs the real bin/install-local (an npm --omit=dev install into the stage): seconds on a
+  // loaded CI runner, so the default 5 s test timeout is not enough.
+  it("stages exactly the runtime surface, with no sources, tests, or pnpm store", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const src = await fakeCheckout(root);
+    const stage = path.join(root, "stage");
+    await run("bash", [INSTALLER, "--stage-only", stage, "--source", src, "--no-build"]);
+
+    const staged = (await fs.readdir(stage)).filter((name) => !name.startsWith(".")).sort();
+    expect(staged).toEqual(
+      expect.arrayContaining(["LICENSE", "README.md", "dist", "openclaw.plugin.json", "package.json", "presets", "skins", "skills", "skills-operator", "templates", "dashboards"]),
+    );
+    expect(staged).not.toContain("src");
+    expect(staged).not.toContain("__tests__");
+    await expect(fs.stat(path.join(stage, "dist", "src", "cli.js"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "dist", "control-ui", "index.js"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "dist", "control-ui", "index.css"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "presets", "media-production.json"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "skins", "arcade.json"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "dashboards", "overview.json"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "templates", "builder", "CLAW.md"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "node_modules", ".pnpm"))).rejects.toThrow();
+    await expect(fs.stat(path.join(stage, "node_modules", "openclaw"))).rejects.toThrow();
+    const stagedPkg = JSON.parse(await fs.readFile(path.join(stage, "package.json"), "utf8"));
+    expect(stagedPkg.devDependencies).toBeUndefined();
+    expect(stagedPkg.scripts).toBeUndefined();
+    expect(stagedPkg.peerDependencies).toEqual({ openclaw: ">=2026.9.2" });
+  });
+
+  it("re-stages a rebuilt dist without reinstalling unchanged dependencies", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const src = await fakeCheckout(root);
+    const stage = path.join(root, "stage");
+    await run("bash", [INSTALLER, "--stage-only", stage, "--source", src, "--no-build"]);
+    const firstSignature = await fs.readFile(path.join(stage, ".dep-signature"), "utf8");
+
+    await fs.writeFile(path.join(src, "dist", "index.js"), "export default { rebuilt: true };\n");
+    const { stdout } = await run("bash", [INSTALLER, "--stage-only", stage, "--source", src, "--no-build"]);
+
+    expect(await fs.readFile(path.join(stage, "dist", "index.js"), "utf8")).toContain("rebuilt");
+    expect(await fs.readFile(path.join(stage, ".dep-signature"), "utf8")).toBe(firstSignature);
+    expect(stdout).toContain("dependencies unchanged");
+  });
+
+  it("refuses an unbuilt checkout by exit status", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const src = await fakeCheckout(root);
+    await fs.rm(path.join(src, "dist"), { recursive: true });
+    await expect(
+      run("bash", [INSTALLER, "--stage-only", path.join(root, "stage"), "--source", src, "--no-build"]),
+    ).rejects.toMatchObject({ code: 1 });
+  });
+});
+
+describe("bin/install-local: resolve_openclaw skips node_modules/.bin", () => {
+  /** pnpm's devDependency build: answers --version with exit 3, so picking it would fail loudly. */
+  async function shadowOpenclaw(dir: string): Promise<void> {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "openclaw"),
+      "#!/usr/bin/env bash\necho shadow\nexit 3\n",
+    );
+    await fs.chmod(path.join(dir, "openclaw"), 0o755);
+  }
+
+  /** The host build: answers every call `verify()` makes on a `--no-restart` run. */
+  async function hostOpenclaw(dir: string): Promise<void> {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "openclaw"),
+      [
+        "#!/usr/bin/env bash",
+        "set -e",
+        'case "$*" in',
+        '  "--version") echo "OpenClaw fake 0.0.0"; exit 0 ;;',
+        '  "config file") echo "/tmp/fake-openclaw-config.json"; exit 0 ;;',
+        '  "plugins doctor") exit 0 ;;',
+        '  "plugins list") echo "  ClawSquads clawsquads enabled"; exit 0 ;;',
+        '  "clawsquads --help") exit 0 ;;',
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(path.join(dir, "openclaw"), 0o755);
+  }
+
+  it("skips node_modules/.bin on PATH and picks the host build behind it", async () => {
+    const root = await tempRoot();
+    await shadowOpenclaw(path.join(root, "node_modules", ".bin"));
+    await hostOpenclaw(path.join(root, "hostbin"));
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.OPENCLAW_BIN;
+    env.PATH = `${path.join(root, "node_modules", ".bin")}:${path.join(root, "hostbin")}:${process.env.PATH}`;
+    const { stdout } = await run("bash", [INSTALLER, "--verify-only", "--no-restart"], { env });
+    expect(stdout).toContain(path.join(root, "hostbin", "openclaw"));
+  });
+
+  it("honours an explicit OPENCLAW_BIN even when it names the shadow build", async () => {
+    const root = await tempRoot();
+    await shadowOpenclaw(path.join(root, "node_modules", ".bin"));
+    await hostOpenclaw(path.join(root, "hostbin"));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      OPENCLAW_BIN: path.join(root, "node_modules", ".bin", "openclaw"),
+      PATH: `${path.join(root, "node_modules", ".bin")}:${path.join(root, "hostbin")}:${process.env.PATH}`,
+    };
+    await expect(
+      run("bash", [INSTALLER, "--verify-only", "--no-restart"], { env }),
+    ).rejects.toMatchObject({ code: 1 });
+  });
+});
+
+describe("bin/install-local: live-gateway guard", () => {
+  type Reply = { activeWork?: Record<string, number>; junk?: boolean };
+
+  /** A host build that logs every call to <dir>/calls and answers status from <dir>/status.json. */
+  async function fakeHost(dir: string, port: number, reply: Reply): Promise<string> {
+    await fs.mkdir(dir, { recursive: true });
+    const status = reply.junk ? "not json" : JSON.stringify({ shutdownBudget: { activeWork: reply.activeWork ?? {} } });
+    await fs.writeFile(path.join(dir, "status.json"), status);
+    const bin = path.join(dir, "openclaw");
+    await fs.writeFile(
+      bin,
+      [
+        "#!/usr/bin/env bash",
+        `echo "$*" >> "${dir}/calls"`,
+        'case "$*" in',
+        '  "--version") echo "OpenClaw fake 0.0.0" ;;',
+        '  "config file") echo "/tmp/fake-openclaw-config.json" ;;',
+        `  "config get gateway.port") echo ${port} ;;`,
+        `  "gateway call status --json --timeout 8000") cat "${dir}/status.json" ;;`,
+        '  "plugins install"*) echo "Installed plugin: clawsquads" ;;',
+        '  "plugins doctor") ;;',
+        '  "plugins list") echo "  ClawSquads clawsquads enabled" ;;',
+        '  "clawsquads --help") ;;',
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(bin, 0o755);
+    return bin;
+  }
+
+  async function listen(): Promise<{ port: number; close: () => Promise<void> }> {
+    const server = net.createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    return { port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  }
+
+  async function freePort(): Promise<number> {
+    const { port, close } = await listen();
+    await close();
+    return port;
+  }
+
+  async function install(root: string, bin: string, extra: string[] = [], env: NodeJS.ProcessEnv = {}) {
+    const src = await fakeCheckout(root);
+    return run("bash", [INSTALLER, "--no-build", "--no-restart", "--source", src, ...extra], {
+      env: { ...process.env, OPENCLAW_BIN: bin, CLAWSQUADS_STAGE_DIR: path.join(root, "stage"), ...env },
+    }).then(
+      (r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }),
+      (e: { code: number; stdout: string; stderr: string }) => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }),
+    );
+  }
+
+  const calls = async (root: string) => (await fs.readFile(path.join(root, "host", "calls"), "utf8")).trim().split("\n");
+
+  it("refuses to swap while work is in flight: exit 3, one REFUSED line, plugins install never called, files staged", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const gw = await listen();
+    try {
+      const bin = await fakeHost(path.join(root, "host"), gw.port, { activeWork: { rootRequests: 1, cronRuns: 0 } });
+      const r = await install(root, bin);
+      expect(r.code).toBe(3);
+      expect(r.stderr.match(/^REFUSED: /gm)).toHaveLength(1);
+      expect(r.stderr).toContain("rootRequests=1");
+      expect(r.stderr).not.toContain("cronRuns");
+      expect((await calls(root)).some((c) => c.startsWith("plugins install"))).toBe(false);
+      await expect(fs.stat(path.join(root, "stage", "dist", "index.js"))).resolves.toBeTruthy();
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it("installs once the gateway reports no work, with no --wait and no reload", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const gw = await listen();
+    try {
+      const bin = await fakeHost(path.join(root, "host"), gw.port, { activeWork: { rootRequests: 0, cronRuns: 0 } });
+      const r = await install(root, bin);
+      expect(r.code).toBe(0);
+      const seen = await calls(root);
+      expect(seen.filter((c) => c.startsWith("plugins install"))).toHaveLength(1);
+      expect(seen.join("\n")).not.toMatch(/--wait|plugins reload/);
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it("refuses when a gateway listens but does not report its work", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const gw = await listen();
+    try {
+      const bin = await fakeHost(path.join(root, "host"), gw.port, { junk: true });
+      const r = await install(root, bin);
+      expect(r.code).toBe(3);
+      expect(r.stderr).toContain("did not report its active work");
+      expect((await calls(root)).some((c) => c.startsWith("plugins install"))).toBe(false);
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it("with no gateway listening there is nothing to swap: installs without asking for status", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const bin = await fakeHost(path.join(root, "host"), await freePort(), { activeWork: { rootRequests: 9 } });
+    const r = await install(root, bin);
+    expect(r.code).toBe(0);
+    const seen = await calls(root);
+    expect(seen.some((c) => c.startsWith("gateway call status"))).toBe(false);
+    expect(seen.filter((c) => c.startsWith("plugins install"))).toHaveLength(1);
+  });
+
+  it("--unguarded is rig-only", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const bin = await fakeHost(path.join(root, "host"), await freePort(), {});
+    const refused = await install(root, bin, ["--unguarded"]);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("proof rig only");
+    const allowed = await install(root, bin, ["--unguarded"], { CLAWSQUADS_RIG: "1" });
+    expect(allowed.code).toBe(0);
+    expect(allowed.stdout).toContain("guard off");
+  });
+
+  it("verify-only distinguishes the panel from the gateway SPA fallback", { timeout: 120_000 }, async () => {
+    let panelMode: "auth" | "public" | "missing" = "auth";
+    const server = http.createServer((req, res) => {
+      if (req.url === "/plugins/clawsquads/panel" && panelMode !== "missing") {
+        if (panelMode === "auth") {
+          res.writeHead(401, { "content-type": "application/json; charset=utf-8" });
+          res.end('{"error":{"message":"Unauthorized","type":"unauthorized"}}');
+        } else {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+          res.end('<!doctype html><script id="snapshot" type="application/json">{}</script><section id="view-workflows"></section>');
+        }
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end("<!doctype html><html></html>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    const root = await tempRoot();
+    const dir = path.join(root, "host");
+    await fs.mkdir(dir, { recursive: true });
+    const bin = path.join(dir, "openclaw");
+    await fs.writeFile(
+      bin,
+      [
+        "#!/usr/bin/env bash",
+        'case "$*" in',
+        '  "--version") echo "OpenClaw fake 2026.12.17" ;;',
+        '  "config file") echo "/tmp/fake-openclaw-config.json" ;;',
+        `  "config get gateway.port") echo ${port} ;;`,
+        '  "config get gateway.auth.token") echo "[secret]" ;;',
+        '  "gateway call health --json") echo \'{"plugins":{"loaded":["clawsquads"]}}\' ;;',
+        '  "plugins doctor") ;;',
+        '  "plugins list") echo "  ClawSquads clawsquads enabled" ;;',
+        '  "clawsquads --help") ;;',
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(bin, 0o755);
+    try {
+      const verify = () => run("bash", [INSTALLER, "--verify-only"], {
+        env: { ...process.env, OPENCLAW_BIN: bin },
+      });
+      expect((await verify()).stdout).toContain("SPA fallback 200 text/html");
+      panelMode = "public";
+      expect((await verify()).stdout).toContain("ClawSquads tab renders");
+      panelMode = "missing";
+      await expect(verify()).rejects.toMatchObject({ stderr: expect.stringContaining("did not return the ClawSquads tab") });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

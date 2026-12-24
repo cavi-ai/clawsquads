@@ -1,0 +1,247 @@
+import { availableLocalModel, configuredAgentModel, configuredChildModel, strictHostRoute, type ModelFact } from "../../host/catalog/model-catalog.js";
+import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { listFirstClassMembers, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
+import { listHostModelsFull } from "../health/squad-doctor.js";
+import { acpDispatchIssue, needsDispatchCheck } from "../member-runtime.js";
+import type { WorkboardPort } from "../../host/host-port.js";
+import { failureText } from "../../values.js";
+
+export type SetupModelChoices = {
+  coordinatorModel?: string;
+  specialistModel?: string;
+  roleModels?: Record<string, string>;
+};
+
+function setupKey(key: unknown, label: string): string {
+  if (typeof key !== "string" || !key || /[\s*\x00-\x1f\x7f]/.test(key)) {
+    throw new Error(`Choose a model from the OpenClaw catalog for ${label}.`);
+  }
+  return key;
+}
+
+/** Apply explicit role choices before group and local defaults. Never rewrite an adopted agent. */
+export function withSetupRouting(raw: unknown, routing: unknown, localModel: unknown, choices: SetupModelChoices = {}): unknown {
+  const useLocal = routing !== undefined && routing !== "current";
+  const { coordinatorModel, specialistModel, roleModels } = choices;
+  if (!useLocal && coordinatorModel === undefined && specialistModel === undefined && roleModels === undefined) return raw;
+  if (!raw || typeof raw !== "object") return raw;
+  const source = raw as Record<string, unknown>;
+  if (roleModels !== undefined && (!roleModels || typeof roleModels !== "object" || Array.isArray(roleModels))) {
+    throw new Error("roleModels must map preset role IDs to model keys.");
+  }
+  const remaining = new Map(Object.entries(roleModels ?? {}));
+  if (coordinatorModel !== undefined) setupKey(coordinatorModel, "the coordinator");
+  if (specialistModel !== undefined) setupKey(specialistModel, "specialists");
+  const selected = useLocal && localModel !== undefined ? setupKey(localModel, "local routing") : undefined;
+  const route = (entry: unknown, coordinator = false) => {
+    if (!entry || typeof entry !== "object") return entry;
+    const member = entry as Record<string, unknown>;
+    const id = String(member.id);
+    // Attached agent IDs are host names, even when they match a managed preset role.
+    if (member.source === "host") {
+      if (coordinator && coordinatorModel) throw new Error(`Attached agent ${id} keeps its OpenClaw model.`);
+      return member;
+    }
+    const prefix = `${source.id}-`;
+    const role = id.startsWith(prefix) ? id.slice(prefix.length) : id;
+    const explicit = remaining.has(role) ? setupKey(remaining.get(role), role) : undefined;
+    remaining.delete(role);
+    const model = explicit ?? (coordinator ? coordinatorModel : specialistModel) ?? member.model ?? selected;
+    return model === undefined ? member : { ...member, model };
+  };
+  const result = {
+    ...source, ...(useLocal ? { modelRouting: routing } : {}), coordinator: route(source.coordinator, true),
+    ...(Array.isArray(source.specialists) ? { specialists: source.specialists.map((entry) => route(entry)) } : {}),
+    ...(Array.isArray(source.ephemerals) ? { ephemerals: source.ephemerals.map((entry) => route(entry)) } : {}),
+  };
+  if (remaining.size) throw new Error(`Unknown preset role: ${remaining.keys().next().value}.`);
+  return result;
+}
+
+/** A model named in setup must be an installed local key, even when cloud fallback is allowed. */
+export function setupModelIssue(
+  manifest: SquadManifest, localModel: unknown, catalog?: readonly ModelFact[], choices: SetupModelChoices = {},
+): string | undefined {
+  const requested = [choices.coordinatorModel, choices.specialistModel, ...Object.values(choices.roleModels ?? {})];
+  for (const key of new Set(requested)) {
+    if (key === undefined) continue;
+    const row = catalog?.find((entry) => entry.key === key);
+    if (row?.available !== true) return `${key} is not confirmed available in OpenClaw. Refresh the model catalog.`;
+    if (manifest.modelRouting === "local-only" && !availableLocalModel(row)) return `${key} is not a verified local model.`;
+  }
+  if (!manifest.modelRouting || manifest.modelRouting === "current") {
+    return localModel ? "Choose prefer-local or local-only before setting a local model." : undefined;
+  }
+  const managed = [...listFirstClassMembers(manifest).filter((member) => member.source !== "host"), ...manifest.ephemerals];
+  if (!managed.length) {
+    return localModel ? "Attached agents keep their host models. Choose a new member to set a local model." : undefined;
+  }
+  const key = typeof localModel === "string" ? localModel.trim() : "";
+  if (!key && managed.every((entry) => {
+    const row = catalog?.find((row) => row.key === entry.model);
+    return manifest.modelRouting === "local-only" ? availableLocalModel(row) : row?.available === true;
+  })) return;
+  if (!availableLocalModel(catalog?.find((row) => row.key === key))) {
+    return "Select an available local model from OpenClaw first. Use openclaw onboard for llama.cpp setup.";
+  }
+  return undefined;
+}
+
+function routedMembers(manifest: SquadManifest) {
+  return [
+    ...listFirstClassMembers(manifest).map((m) => ({ id: m.id, host: m.source === "host", model: m.model })),
+    ...listEphemeralBackings(manifest).map((m) => ({ id: m.agentId, host: false, model: m.model })),
+  ];
+}
+
+function profileModels(manifest: SquadManifest, agentId: string) {
+  return manifest.ephemerals.flatMap((profile) =>
+    !hasEphemeralBacking(profile) && profile.model && (!profile.owner || profile.owner === agentId) ? [profile.model] : []);
+}
+
+/** The exact primary and profile overrides the local-only writer will permit. */
+export function managedModelKeys(manifest: SquadManifest, agentId: string, primary: string) {
+  return new Set([primary, ...profileModels(manifest, agentId)]);
+}
+
+/** Native child execution may name another agent, an external runtime, or a remote placement. */
+export function localSpawnTarget(
+  manifest: SquadManifest, caller: string | undefined, params: Record<string, unknown>, hostConfig?: unknown,
+) {
+  const placement = params.placement as { kind?: unknown } | undefined;
+  if ((params.runtime !== undefined && params.runtime !== "subagent") ||
+      (params.placement !== undefined && placement?.kind !== "local") || params.deviceId !== undefined) {
+    throw new Error("Local only requires a native subagent on this Gateway.");
+  }
+  const agentId = params.agentId ?? caller;
+  if (typeof agentId !== "string" || !routedMembers(manifest).some((route) => route.id === agentId)) {
+    throw new Error("Local only requires a target in this squad.");
+  }
+  if (params.model !== undefined && (typeof params.model !== "string" || !params.model.trim())) {
+    throw new Error("Supply an exact local model key or inherit the agent's route.");
+  }
+  const child = configuredChildModel(hostConfig, agentId);
+  // Without an explicit child model, a same-agent spawn can inherit the live requester's
+  // session override. Pin the checked primary in that case, leaving native child settings intact.
+  const inherited = !child && caller === agentId ? configuredAgentModel(hostConfig, agentId) : undefined;
+  return { agentId, model: params.model ?? inherited };
+}
+
+/** Recheck with the executing owner where one exists. No command reads or writes provider credentials. */
+export async function verifyModelRoutes(
+  manifest: SquadManifest,
+  run: ClawCommandRunner,
+  hostConfig?: unknown,
+  active: boolean | { agentId: string; model?: string } = false,
+  callGateway?: GatewayRpcCaller,
+): Promise<void> {
+  const strict = manifest.modelRouting === "local-only";
+  const routes = routedMembers(manifest);
+  if (typeof active === "object" && !routes.some((route) => route.id === active.agentId)) {
+    throw new Error("Local only requires a target in this squad.");
+  }
+  if (!strict && !routes.some((m) => m.model) && !manifest.ephemerals.some((m) => m.model)) return;
+  const configured = listHostAgentsFromConfig(hostConfig);
+  if (strict && active && !configured) throw new Error("Local only requires an active OpenClaw agent configuration.");
+  const roster = configured ?? await listHostAgents(run);
+  const owners = new Map(roster.map((m) => [m.id, m]));
+  const catalogs = new Map<string | undefined, ReturnType<typeof listHostModelsFull>>();
+  for (const route of routes) {
+    if (typeof active === "object" && active.agentId !== route.id) continue;
+    const owner = owners.get(route.id);
+    if ((route.host || active) && route.model && route.model !== owner?.model) {
+      throw new Error(`Agent ${route.id} uses ${owner?.model ?? "an unknown model"}. Check its OpenClaw route before using ${route.model}.`);
+    }
+    const primary = route.host ? owner?.model : route.model;
+    if (strict && !primary) throw new Error(`Local only requires a verified local model for ${route.id}.`);
+    const keys = new Set([...(primary ? [primary] : []), ...profileModels(manifest, route.id)]);
+    const child = configuredChildModel(hostConfig, route.id);
+    if (strict && child && (route.host || active)) keys.add(child.model);
+    if (typeof active === "object" && active.model && !keys.has(active.model)) {
+      throw new Error(`${route.id}: choose the assigned local model or a declared profile.`);
+    }
+    if (!keys.size) continue;
+    const agentId = owner?.id;
+    let reading = catalogs.get(agentId);
+    if (!reading) {
+      reading = listHostModelsFull(run, { agentId, fallbackAgentId: roster[0]?.id ?? null, callGateway });
+      catalogs.set(agentId, reading);
+    }
+    const catalog = await reading;
+    for (const key of keys) {
+      const row = catalog.find((entry) => entry.key === key);
+      if (row?.available !== true || (strict && !availableLocalModel(row))) {
+        throw new Error(`${route.id}: ${key} is not confirmed ${strict ? "local and " : ""}available. Refresh the model catalog in OpenClaw.`);
+      }
+    }
+    if (strict && (route.host || active) && !strictHostRoute(hostConfig, route.id,
+      new Set(catalog.filter(availableLocalModel).map((m) => m.key)), [...keys])) {
+      throw new Error(`${route.id}: the host's model, utility, spawn or override settings do not guarantee local-only routing. Use a managed member.`);
+    }
+  }
+}
+
+/** Workboard and Lobster dispatch from the manifest, including hand-edited workflow steps. */
+export async function verifyWorkflowRoutes(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  run: ClawCommandRunner,
+  hostConfig: unknown,
+  callGateway?: GatewayRpcCaller,
+): Promise<void> {
+  const issue = await acpDispatchIssue(manifest, workflow.steps.map(step => step.runner), hostConfig);
+  if (issue) throw new Error(issue);
+  if (manifest.modelRouting !== "local-only") return;
+  const members = new Set([...listFirstClassMembers(manifest), ...manifest.ephemerals].map((member) => member.id));
+  const outside = workflow.steps.find((step) => !members.has(step.runner));
+  if (outside) throw new Error(`Local only requires a squad runner for step ${outside.id}.`);
+  await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
+}
+
+/** Board membership alone does not say which agent will execute a card. */
+export function verifyLocalCardRunners(manifest: SquadManifest, cards: readonly { id?: unknown; agentId?: unknown }[]): void {
+  if (manifest.modelRouting !== "local-only") return;
+  const members = new Set(listFirstClassMembers(manifest).map((member) => member.id));
+  const outside = cards.find((card) => typeof card.agentId !== "string" || !members.has(card.agentId));
+  if (outside) throw new Error(`Local only requires a squad member assigned to Workboard card ${String(outside.id)}.`);
+}
+
+export async function verifyBoardDispatch(
+  manifest: SquadManifest,
+  port: WorkboardPort,
+  run: ClawCommandRunner,
+  hostConfig: unknown,
+  callGateway?: GatewayRpcCaller,
+): Promise<void> {
+  if (!needsDispatchCheck(manifest)) return;
+  const listed = await port.listCards(manifest.id);
+  if (!listed.ok) throw new Error(failureText(listed));
+  const queued = listed.value.filter((card) => {
+    const metadata = card.metadata as { archivedAt?: unknown } | undefined;
+    return card.status === "ready" && metadata?.archivedAt === undefined;
+  });
+  const issue = await acpDispatchIssue(manifest, queued.map(card => card.agentId), hostConfig);
+  if (issue) throw new Error(issue);
+  if (manifest.modelRouting !== "local-only") return;
+  verifyLocalCardRunners(manifest, queued);
+  await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
+}
+
+/** The native per-agent override policy and strict model chains cover ordinary turns and retries. */
+export function enforceLocalRoutes(draft: unknown, manifest: SquadManifest): void {
+  if (manifest.modelRouting !== "local-only") return;
+  const entries = (draft as { agents?: { entries?: Record<string, Record<string, unknown>> } }).agents?.entries;
+  for (const member of routedMembers(manifest)) {
+    if (member.host) continue;
+    const entry = entries?.[member.id];
+    if (!entry || !member.model) throw new Error(`Missing local assignment for ${member.id}.`);
+    const strict = { primary: member.model, fallbacks: [] };
+    entry.model = strict;
+    entry.utilityModel = { ...strict };
+    entry.subagents = { ...(entry.subagents as object), model: member.model };
+    entry.modelPolicy = { ...(entry.modelPolicy as object), allow: [...managedModelKeys(manifest, member.id, member.model)] };
+  }
+}

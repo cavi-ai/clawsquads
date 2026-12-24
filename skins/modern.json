@@ -1,0 +1,30 @@
+{
+  "id": "modern",
+  "label": "Modern",
+  "tokens": {
+    "bg": "#0f1115",
+    "bg2": "#171a21",
+    "ink": "#e6e8ee",
+    "dim": "#8b93a7",
+    "gold": "#f5c242",
+    "hot": "#ff5c8a",
+    "cyan": "#4cc9f0",
+    "lime": "#7bd88f",
+    "red": "#ff6b6b",
+    "orange": "#ffa94d",
+    "shadow": "#000",
+    "tile": "#1b1f29",
+    "tile2": "#242a37"
+  },
+  "font": "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif",
+  "flags": { "pixelate": false, "scanlines": false },
+  "shape": {
+    "radius": "md",
+    "borderWidth": "hairline",
+    "density": "cozy",
+    "caseStyle": "sentence",
+    "shadowStyle": "soft",
+    "motion": "none",
+    "tileStyle": "card"
+  }
+}

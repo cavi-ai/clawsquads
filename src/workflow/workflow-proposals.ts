@@ -1,0 +1,343 @@
+// Workflow proposals: an agent PROPOSES, the operator APPROVES in the tab. Nothing here writes a
+// squad manifest (control-ui/panel-actions.ts's header: never a direct manifest write from an
+// agent). This module owns three things shared by the CLI (`clawsquads workflow ...`), the
+// `squad_workflow_propose` agent tool and the tab:
+//   - the workflow proposal schema and its clipping of over-long free text,
+//   - validateWorkflowProposal: the schema plus the checks only the squad can answer (every runner
+//     is a standing member, every `needs` is a step of the same proposal, no cycle),
+//   - the pending store: one JSON file per squad in the plugin's own state dir, beside the ledger.
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, stat, unlink } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+
+import type { ClawsquadsPluginConfig } from "../config.js";
+import { resolveLedgerPath } from "../ledger/store.js";
+import type { WorkflowGradePort, WorkflowSuggestionProposal } from "../ledger/ports/workflow-grades.js";
+import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
+import {
+  ephemeralSpawnIssue,
+  listFirstClassMembers,
+  listProjects,
+  squadWorkflowSchema,
+  workflowContextError,
+  type SquadManifest,
+  type SquadWorkflow,
+} from "../manifest/squad-manifest.js";
+import { findDanglingNeeds, findWorkflowCycle } from "../squad/squad-workflow.js";
+import { workflowRevision } from "./workflow-run.js";
+import { clipText } from "../values.js";
+
+/** The manifest's own caps on the free-text fields of a workflow (squadWorkflowSchema). */
+const WORKFLOW_NAME_MAX = 120;
+const WORKFLOW_GOAL_MAX = 2000;
+const STEP_TITLE_MAX = 120;
+const STEP_NOTES_MAX = 2000;
+
+/** A model's length overshoot on a free-text field is clipped, never a reason to refuse an
+ * otherwise-good proposal; every other shape problem (wrong type, bad id, unknown key) still
+ * reaches squadWorkflowSchema and is refused. */
+export function clipWorkflowProposal(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return raw;
+  }
+  const workflow = { ...(raw as Record<string, unknown>) };
+  if (typeof workflow.name === "string") workflow.name = clipText(workflow.name, WORKFLOW_NAME_MAX);
+  if (typeof workflow.goal === "string") workflow.goal = clipText(workflow.goal, WORKFLOW_GOAL_MAX);
+  if (Array.isArray(workflow.steps)) {
+    workflow.steps = workflow.steps.map((step) => {
+      if (!step || typeof step !== "object" || Array.isArray(step)) {
+        return step;
+      }
+      const clipped = { ...(step as Record<string, unknown>) };
+      if (typeof clipped.title === "string") clipped.title = clipText(clipped.title, STEP_TITLE_MAX);
+      if (typeof clipped.notes === "string") clipped.notes = clipText(clipped.notes, STEP_NOTES_MAX);
+      return clipped;
+    });
+  }
+  return workflow;
+}
+
+/** The workflow shape the manifest accepts, minus nothing — an agent proposes a complete
+ * workflow, id included, for the operator to approve or edit before it is ever saved. Over-long
+ * free text is clipped first (clipWorkflowProposal). */
+export const workflowProposalSchema = z.preprocess(clipWorkflowProposal, squadWorkflowSchema) as unknown as z.ZodType<
+  z.infer<typeof squadWorkflowSchema>
+>;
+
+function stepIdAt(raw: unknown, index: number): string | undefined {
+  const steps = raw && typeof raw === "object" ? (raw as { steps?: unknown }).steps : undefined;
+  const step = Array.isArray(steps) ? (steps[index] as { id?: unknown } | undefined) : undefined;
+  return typeof step?.id === "string" ? step.id : undefined;
+}
+
+/** A schema issue as one line that names the step id and field when the issue sits inside a step. */
+function schemaIssueLine(raw: unknown, issue: z.ZodIssue): string {
+  const [head, index, field] = issue.path;
+  if (head === "steps" && typeof index === "number") {
+    const id = stepIdAt(raw, index);
+    const where = id ? `step ${JSON.stringify(id)}` : `step #${index + 1}`;
+    return field !== undefined ? `${where} ${String(field)}: ${issue.message}` : `${where}: ${issue.message}`;
+  }
+  return issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
+}
+
+export type WorkflowProposalValidation = { ok: true; workflow: SquadWorkflow } | { ok: false; errors: string[] };
+
+/**
+ * The one validation a workflow proposal passes before it is stored or shown for approval. Every
+ * error names the step id and the field it is about.
+ */
+export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown): WorkflowProposalValidation {
+  const parsed = workflowProposalSchema.safeParse(raw);
+  if (!parsed.success) {
+    return { ok: false, errors: parsed.error.issues.map((issue) => schemaIssueLine(raw, issue)) };
+  }
+  const workflow = parsed.data;
+  const errors: string[] = [];
+  if (workflow.steps.length === 0) {
+    errors.push("steps: a workflow needs at least one step");
+  }
+  const standing = new Map(listFirstClassMembers(manifest).map((member) => [member.id, member]));
+  const ephemerals = new Map(manifest.ephemerals.map((ephemeral) => [ephemeral.id, ephemeral]));
+  for (const step of workflow.steps) {
+    const contextError = workflowContextError(step, manifest.ephemerals);
+    if (contextError) errors.push(`step ${JSON.stringify(step.id)} ephemeralMode: ${contextError}`);
+    if (step.ephemeral && !ephemerals.has(step.ephemeral)) {
+      errors.push(`step ${JSON.stringify(step.id)} ephemeral: ${JSON.stringify(step.ephemeral)} is not declared in squad ${manifest.id}`);
+    }
+    const profile = step.ephemeral ? ephemerals.get(step.ephemeral) : undefined;
+    const issue = profile && ephemeralSpawnIssue(profile, standing.get(step.runner));
+    if (issue) errors.push(`step ${JSON.stringify(step.id)} runner: ${issue}`);
+    if (standing.has(step.runner)) {
+      continue;
+    }
+    errors.push(
+      ephemerals.has(step.runner)
+        ? `step ${JSON.stringify(step.id)} runner: ${JSON.stringify(step.runner)} is an ephemeral profile; ephemerals cannot run a Workboard card`
+        : `step ${JSON.stringify(step.id)} runner: ${JSON.stringify(step.runner)} is not a standing member of squad ${manifest.id} (members: ${[...standing.keys()].join(", ")})`,
+    );
+  }
+  for (const dangling of findDanglingNeeds(workflow.steps)) {
+    errors.push(
+      `step ${JSON.stringify(dangling.stepId)} needs: ${dangling.missing.map((id) => JSON.stringify(id)).join(", ")} ${
+        dangling.missing.length === 1 ? "is" : "are"
+      } not a step of this proposal`,
+    );
+  }
+  const cycle = findWorkflowCycle(workflow.steps);
+  if (cycle) {
+    errors.push(`step ${JSON.stringify(cycle[0])} needs: dependency cycle ${cycle.join(" -> ")}`);
+  }
+  if (workflow.project && !listProjects(manifest).some((project) => project.id === workflow.project)) {
+    errors.push(`project: ${JSON.stringify(workflow.project)} is not in squad ${manifest.id}'s projects`);
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, workflow };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The pending store.
+
+/** At most this many pending proposals per squad. The manifest holds at most 16 workflows, and an
+ * operator reviews proposals one by one in the tab: eight is a backlog a person can clear, and a
+ * ninth distinct id is refused (never an older, unreviewed proposal silently dropped) until one is
+ * approved, rejected or withdrawn. A repeat id replaces its own entry and never counts twice. */
+export const PENDING_PROPOSALS_MAX = 8;
+/** Size limit for one stored workflow proposal, including its artifact paths and notes. */
+export const PENDING_PROPOSAL_MAX_BYTES = 96 * 1024;
+/** A pending file larger than this is treated as unreadable (it cannot be one this store wrote). */
+const PENDING_FILE_MAX_BYTES = PENDING_PROPOSALS_MAX * PENDING_PROPOSAL_MAX_BYTES + 64 * 1024;
+const SQUAD_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+type AuditSource = { gradeId: string; suggestionId: string; sourceRevision: string };
+
+export type PendingWorkflowProposal = {
+  workflow: SquadWorkflow;
+  audit?: { gradeId: string; suggestionId: string; proposal: WorkflowSuggestionProposal };
+  /** The agent that submitted it, when the caller knew. */
+  submittedBy?: string;
+  /** ISO timestamp of the (latest) submission for this workflow id. */
+  submittedAt: string;
+};
+
+/** Pin a pending entry across a manifest write. New submissions may reuse a workflow id. */
+export function proposalDigest(entry: PendingWorkflowProposal): string {
+  return createHash("sha256").update(JSON.stringify(entry)).digest("hex");
+}
+
+export type WorkflowProposalStore = {
+  /** Newest first. A missing, oversized or unparseable file reads as none. */
+  list: (squadId: string) => Promise<PendingWorkflowProposal[]>;
+  /** Stores (or replaces, by workflow id) a proposal the caller already validated. */
+  put: (
+    squadId: string,
+    workflow: SquadWorkflow,
+    submittedBy?: string,
+    source?: AuditSource,
+  ) => Promise<{ ok: true; entry: PendingWorkflowProposal } | { ok: false; errors: string[] }>;
+  /** Test the caller's selection under the same lock that removes the entry. */
+  remove: (squadId: string, workflowId: string, decision?: {
+    only?: (entry: PendingWorkflowProposal) => boolean;
+    proposalId?: string | null;
+    saved?: SquadWorkflow;
+    superseded?: boolean;
+  }) => Promise<boolean>;
+};
+
+/** `<ledger dir>/workflow-proposals`: the plugin's own state dir, beside the ledger. */
+export function resolveWorkflowProposalsDir(config: Pick<ClawsquadsPluginConfig, "ledgerPath">): string {
+  return path.join(path.dirname(resolveLedgerPath({ ledgerPath: config.ledgerPath })), "workflow-proposals");
+}
+
+function isPendingEntry(value: unknown): value is PendingWorkflowProposal {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Partial<PendingWorkflowProposal>;
+  const workflow = entry.workflow as { id?: unknown } | undefined;
+  const audit = entry.audit;
+  return (
+    (audit === undefined || (!!audit && typeof audit.gradeId === "string" && typeof audit.suggestionId === "string" &&
+      typeof audit.proposal?.id === "string" && typeof audit.proposal.revision === "string" &&
+      typeof audit.proposal.sourceRevision === "string")) &&
+    typeof entry.submittedAt === "string" &&
+    (entry.submittedBy === undefined || typeof entry.submittedBy === "string") &&
+    !!workflow &&
+    typeof workflow === "object" &&
+    typeof workflow.id === "string"
+  );
+}
+
+export function createWorkflowProposalStore(
+  dir: string,
+  now: () => Date = () => new Date(),
+  ledger?: WorkflowGradePort,
+): WorkflowProposalStore {
+  const fileFor = (squadId: string): string | undefined =>
+    SQUAD_ID_RE.test(squadId) ? path.join(dir, `${squadId}.json`) : undefined;
+
+  const readEntries = async (file: string, mode: "list" | "write") => {
+    try {
+      if ((await stat(file)).size > PENDING_FILE_MAX_BYTES) return undefined;
+      const raw = await readFile(file, "utf8");
+      const parsed = JSON.parse(raw) as { pending?: unknown };
+      if (!Array.isArray(parsed.pending)) return undefined;
+      const entries = parsed.pending.filter(isPendingEntry);
+      // The panel can show surviving entries, but a rewrite would lose the rest.
+      if (mode === "write" && entries.length !== parsed.pending.length) return undefined;
+      return { entries, raw };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { entries: [], raw: undefined };
+      return undefined;
+    }
+  };
+
+  const writeEntries = async (file: string, entries: PendingWorkflowProposal[], previous: string | undefined, confirm: () => boolean) => {
+    const raw = `${JSON.stringify({ pending: entries })}\n`;
+    if (Buffer.byteLength(raw) > PENDING_FILE_MAX_BYTES) return undefined;
+    await atomicWrite(file, raw);
+    let accepted = false;
+    try {
+      accepted = confirm();
+      return accepted;
+    } finally {
+      if (!accepted) {
+        if (previous === undefined) await unlink(file);
+        else await atomicWrite(file, previous);
+      }
+    }
+  };
+
+  const byNewest = (entries: PendingWorkflowProposal[]) =>
+    [...entries].sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+
+  function mark(squadId: string, entry: PendingWorkflowProposal, state: "proposed" | "superseded" | "applied" | "dismissed"): boolean {
+    if (!entry.audit) return true;
+    const { gradeId, suggestionId, proposal } = entry.audit;
+    const grade = ledger?.getWorkflowGrade(gradeId);
+    if (grade?.squad !== squadId || grade.workflow !== entry.workflow.id) return false;
+    return Boolean(ledger?.setGradeSuggestionStatus(gradeId, suggestionId, state, proposal));
+  }
+
+  return {
+    async list(squadId) {
+      const file = fileFor(squadId);
+      return file ? byNewest((await readEntries(file, "list"))?.entries ?? []) : [];
+    },
+    async put(squadId, workflow, submittedBy, source) {
+      const file = fileFor(squadId);
+      if (!file) return { ok: false, errors: [`squad id ${JSON.stringify(squadId)} is not a valid squad id`] };
+      const entry: PendingWorkflowProposal = {
+        workflow,
+        ...(source ? { audit: {
+          gradeId: source.gradeId,
+          suggestionId: source.suggestionId,
+          proposal: { id: randomUUID(), sourceRevision: source.sourceRevision, revision: workflowRevision(workflow) },
+        } } : {}),
+        ...(submittedBy ? { submittedBy } : {}),
+        submittedAt: now().toISOString(),
+      };
+      if (Buffer.byteLength(JSON.stringify(entry), "utf8") > PENDING_PROPOSAL_MAX_BYTES) {
+        return { ok: false, errors: [`workflow ${JSON.stringify(workflow.id)}: proposal is larger than ${PENDING_PROPOSAL_MAX_BYTES} bytes`] };
+      }
+      await mkdir(dir, { recursive: true });
+      return withWriteLock(file, async () => {
+        const current = await readEntries(file, "write");
+        if (!current) return { ok: false as const, errors: [`Cannot safely read pending workflow proposals for ${squadId}.`] };
+        const { entries } = current;
+        const previous = entries.find((existing) => existing.workflow.id === workflow.id);
+        const others = entries.filter((existing) => existing.workflow.id !== workflow.id);
+        if (others.length >= PENDING_PROPOSALS_MAX) {
+          return {
+            ok: false as const,
+            errors: [
+              `squad ${squadId} already has ${others.length} pending workflow proposals (${others
+                .map((existing) => existing.workflow.id)
+                .join(", ")}); the operator approves or rejects one in the tab, or \`clawsquads workflow withdraw\` removes one`,
+            ],
+          };
+        }
+        const confirmed = await writeEntries(file, [...others, entry], current.raw, () => mark(squadId, entry, "proposed"));
+        if (confirmed === undefined) {
+          return { ok: false as const, errors: [`Pending workflow proposals for ${squadId} exceed the file size limit.`] };
+        }
+        if (!confirmed) {
+          return { ok: false as const, errors: ["The audited suggestion is no longer pending."] };
+        }
+        if (previous?.audit) mark(squadId, previous, "superseded");
+        return { ok: true as const, entry };
+      });
+    },
+    async remove(squadId, workflowId, decision) {
+      const file = fileFor(squadId);
+      if (!file) return false;
+      return withWriteLock(file, async () => {
+        const saved = await readEntries(file, "write");
+        if (!saved) return false;
+        const { entries } = saved;
+        const current = entries.find((entry) => entry.workflow.id === workflowId);
+        if (!current || (decision?.only && !decision.only(current))) return false;
+        if (decision?.proposalId !== undefined && decision.proposalId !== (current.audit?.proposal.id ?? null)) return false;
+        const kept = entries.filter((existing) => existing !== current);
+        const confirmed = await writeEntries(file, kept, saved.raw, () => {
+          if (!current.audit) return true;
+          const status = decision?.saved
+            ? workflowRevision(decision.saved) === current.audit.proposal.revision ? "applied" : "superseded"
+            : decision?.superseded ? "superseded" : "dismissed";
+          return mark(squadId, current, status);
+        });
+        return confirmed ?? false;
+      });
+    },
+  };
+}
+
+/** A pending proposal as the tab shows it: with the validation errors it has against the squad's
+ * current manifest (a runner removed since it was submitted), so the tab shows the errors instead
+ * of an Approve button. */
+export type PendingWorkflowView = PendingWorkflowProposal & { errors: string[] };
+
+export function viewPendingProposals(manifest: SquadManifest, pending: PendingWorkflowProposal[]): PendingWorkflowView[] {
+  return pending.map((entry) => {
+    const checked = validateWorkflowProposal(manifest, entry.workflow);
+    return { ...entry, errors: checked.ok ? [] : checked.errors };
+  });
+}

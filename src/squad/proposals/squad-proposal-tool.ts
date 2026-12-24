@@ -1,0 +1,222 @@
+// The agent tool behind "ask your agent for a squad". It validates the proposal exactly as approval
+// will (manifest parse plus the doctor rule table) and stores it pending; it creates no agent, writes
+// no manifest and changes no config. The operator approves in the ClawSquads tab.
+import { Type } from "typebox";
+import {
+  MODEL_ROUTING,
+  OPENSHELL_BINARY_PATH_RE,
+  OPENSHELL_LANDLOCK_MODES,
+  OPENSHELL_NETWORK_PRESETS,
+  PROFILE_EFFORT_LEVELS,
+  PROFILE_PERSONA_MAX,
+  PROFILE_THINKING_LEVELS,
+  VOICE_AUTO_MODES,
+} from "../../manifest/squad-manifest.js";
+import type { OpenClawPluginApi } from "../../../api.js";
+import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import type { SquadApply } from "../lifecycle/squad-apply-tool.js";
+import { evaluateProposal, parseSquadProposalInput, type SquadProposalStore } from "./squad-proposals.js";
+import type { SquadRegistry } from "../squad-registry.js";
+import { SquadToolError } from "../../workboard/tools.js";
+
+export type SquadProposalToolDeps = {
+  registry: SquadRegistry;
+  store: SquadProposalStore;
+  handOff?: SquadApply["handOff"];
+  /** Optional host CLI runner enabling live host doctor checks (id-collision, model-unknown, model-unavailable). */
+  run?: ClawCommandRunner;
+  /** Optional live host config reader for OpenShell and sandbox checks. */
+  readHostConfig?: () => unknown;
+};
+
+const effortSchema = Type.Union(PROFILE_EFFORT_LEVELS.map((value) => Type.Literal(value)));
+const personaSchema = Type.String({ maxLength: PROFILE_PERSONA_MAX, description: "Operating persona and guardrails in Markdown." });
+const openshellPolicyParam = Type.Optional(
+  Type.Object({
+    presets: Type.Optional(Type.Array(Type.Union(OPENSHELL_NETWORK_PRESETS.map((value) => Type.Literal(value))))),
+    allowEndpoints: Type.Optional(
+      Type.Array(
+        Type.Object({
+          host: Type.String({ maxLength: 253 }),
+          binaries: Type.Array(Type.String({ pattern: OPENSHELL_BINARY_PATH_RE.source, maxLength: 4096 }), {
+            minItems: 1, maxItems: 16, description: "Absolute executable paths inside the sandbox allowed to reach this endpoint.",
+          }),
+          port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+          protocol: Type.Optional(Type.Union([Type.Literal("rest"), Type.Literal("websocket")])),
+          access: Type.Optional(Type.Union([Type.Literal("read-only"), Type.Literal("read-write")])),
+        }),
+      ),
+    ),
+    landlock: Type.Optional(Type.Union(OPENSHELL_LANDLOCK_MODES.map((value) => Type.Literal(value)))),
+  }),
+);
+
+const member = (specialist: boolean) =>
+  Type.Object({
+    id: Type.String({ description: "Lower-kebab agent id; unused on the host unless source is \"host\"." }),
+    name: Type.Optional(Type.String({ description: "Display name (required for new standing members)." })),
+    emoji: Type.Optional(Type.String({ description: "One emoji." })),
+    role: Type.String({ description: 'Short role title (<=120 chars), e.g. "builder". Put detailed guidance in persona or why.' }),
+    ...(specialist ? {
+      domain: Type.Optional(Type.String({ description: "Lower-kebab domain this specialist owns." })),
+      delegates: Type.Optional(Type.Array(Type.String(), { description: "Other specialist ids this managed specialist may spawn. Avoid cycles." })),
+    } : {}),
+    source: Type.Optional(
+      Type.Union([Type.Literal("agent"), Type.Literal("template"), Type.Literal("host")], {
+        description: 'Member origin: "host" attaches an existing host agent (e.g. yourself as coordinator); "template" installs a stock/role template; "agent" creates a new agent.',
+      }),
+    ),
+    model: Type.Optional(Type.String({ description: "Exact host model key copied verbatim from squad_plan_context; omit for host default." })),
+    modelWhy: Type.Optional(Type.String({ description: "Required whenever model is set: why this model fits this role (<=600 chars)." })),
+    effort: Type.Optional(effortSchema),
+    persona: Type.Optional(personaSchema),
+    template: Type.Optional(Type.String({ description: 'A stock Template ref such as "stock:builder", or another Template source.' })),
+    tools: Type.Optional(
+      Type.Object({
+        allow: Type.Optional(Type.Array(Type.String(), { description: "The narrowest tool list that does the job." })),
+        deny: Type.Optional(Type.Array(Type.String())),
+      }),
+    ),
+    skills: Type.Optional(Type.Array(Type.String(), { description: "Optional SKILL.md paths or directories materialized into the member workspace on up." })),
+    voice: Type.Optional(
+      Type.Object({
+        voiceId: Type.String({ maxLength: 160, description: "Provider-specific custom voice ID." }),
+        provider: Type.Optional(Type.String({ maxLength: 64, description: "OpenClaw speech provider id (e.g. openai, elevenlabs, google, edge, tts-local-cli)." })),
+        label: Type.Optional(Type.String({ maxLength: 80, description: "Optional display label shown on member cards." })),
+        modelId: Type.Optional(Type.String({ maxLength: 120, description: "Optional speech model id." })),
+        auto: Type.Optional(Type.Union(VOICE_AUTO_MODES.map((value) => Type.Literal(value)))),
+      }),
+    ),
+    openshellPolicy: openshellPolicyParam,
+    why: Type.String({ description: "One line: why the squad needs this member." }),
+  });
+
+const ephemeral = Type.Object({
+  id: Type.String({ description: "Lower-kebab ephemeral profile id." }),
+  purpose: Type.String({ description: "What this spawn-only profile handles." }),
+  owner: Type.Optional(Type.String({ description: "Only this standing member may spawn the profile." })),
+  memory: Type.Optional(Type.Literal("private", { description: "Private workspace memory across tasks. Requires an owner, sandbox and explicit memory tools." })),
+  model: Type.Optional(Type.String({ description: "Exact host model key copied verbatim from openclaw models list --json." })),
+  modelWhy: Type.Optional(Type.String({ description: "Why this model was selected (<=600 chars)." })),
+  thinking: Type.Optional(Type.Union(PROFILE_THINKING_LEVELS.map((value) => Type.Literal(value)))),
+  effort: Type.Optional(effortSchema),
+  persona: Type.Optional(personaSchema),
+  tools: Type.Optional(
+    Type.Object({
+      allow: Type.Optional(Type.Array(Type.String(), { description: "Focused tool names or MCP globs (<=20 tools recommended)." })),
+      deny: Type.Optional(Type.Array(Type.String())),
+    }),
+  ),
+  skills: Type.Optional(Type.Array(Type.String())),
+  openshellPolicy: openshellPolicyParam,
+  why: Type.Optional(Type.String({ description: "One line explaining why this profile exists (e.g. MCP tool split)." })),
+});
+
+const workflowStep = Type.Object({
+  id: Type.String({ description: "Lower-kebab step id." }),
+  title: Type.String({ description: "Card title (<=120 chars)." }),
+  runner: Type.String({ description: "Standing member id." }),
+  needs: Type.Optional(Type.Array(Type.String())),
+  notes: Type.Optional(Type.String()),
+  priority: Type.Optional(Type.Union([Type.Literal("low"), Type.Literal("normal"), Type.Literal("high"), Type.Literal("urgent")])),
+  approval: Type.Optional(Type.Object({ prompt: Type.String({ description: "Human approval prompt before this step runs in Lobster." }) })),
+  ephemeral: Type.Optional(Type.String({ description: "Lane for this step: the id of one of this proposal's ephemerals, bare (\"scout\", not \"eph:scout\"). The runner's card then tells it to start that lane with sessions_spawn." })),
+  ephemeralMode: Type.Optional(Type.Literal("context", { description: "Consult the runner's own private notes only. Omit when the profile does the work." })),
+  inputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths consumed by this step." })),
+  outputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths produced by this step." })),
+  check: Type.Optional(Type.String({ description: "Verification condition checked before completing this step (<=1000 chars)." })),
+});
+
+const workflow = Type.Object({
+  id: Type.String({ description: "Lower-kebab workflow id." }),
+  name: Type.Optional(Type.String()),
+  goal: Type.Optional(Type.String()),
+  project: Type.Optional(Type.String({ description: "Optional declared project id for this workflow." })),
+  steps: Type.Array(workflowStep),
+});
+
+export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadProposalToolDeps): void {
+  const { registry, store, run, readHostConfig } = deps;
+
+  api.registerTool(
+    (ctx) => ({
+      name: "squad_propose",
+      label: "Squad propose",
+      description:
+        "Propose a whole squad (including optional model rationales, tool-scoped ephemerals, workflows, and sandbox backend) for the operator to approve in the ClawSquads tab. Nothing is created until they approve: no agent, no manifest, no config change. The proposal is checked with the same rules as a created squad; the result lists the errors and warnings. A proposal with errors is stored but cannot be approved until you propose again with the fixes. A newer proposal for the same squad id replaces the older pending one.",
+      parameters: Type.Object({
+        goal: Type.String({ description: "What the squad is for." }),
+        squad: Type.Object({
+          id: Type.String({ description: "Lower-kebab squad id, at most 48 characters." }),
+          name: Type.String({ description: "Display name." }),
+          modelRouting: Type.Optional(Type.Union(MODEL_ROUTING.map((mode) => Type.Literal(mode)), {
+            description: "The operator's routing choice. For local-only, give every managed member and backed profile a verified local model. Never change an attached agent's model.",
+          })),
+          theme: Type.Optional(Type.String({ description: "A short theme word for the squad's look." })),
+          coordinator: member(false),
+          specialists: Type.Array(member(true), { description: "Standing domain owners. Leave empty for a single lead with on-demand profiles." }),
+          ephemerals: Type.Optional(Type.Array(ephemeral, { description: "Optional tool-scoped spawn profiles (e.g. split from large MCP servers)." })),
+          workflows: Type.Optional(Type.Array(workflow, { description: "Optional initial multi-step workflows across standing members." })),
+          projects: Type.Optional(
+            Type.Array(
+              Type.Object({
+                id: Type.String({ description: "Lower-kebab project id." }),
+                name: Type.Optional(Type.String({ description: "Display name." })),
+                path: Type.String({ description: "Absolute host path to the project directory." }),
+              }),
+              { description: "Optional project directories workflows can scope to." },
+            ),
+          ),
+          sandbox: Type.Optional(
+            Type.Object({
+              enabled: Type.Optional(Type.Boolean()),
+              backend: Type.Optional(Type.Union([Type.Literal("docker"), Type.Literal("openshell")])),
+              openshellPolicy: openshellPolicyParam,
+            }),
+          ),
+        }),
+      }),
+      async execute(_toolCallId, params) {
+        const input = parseSquadProposalInput(params);
+        if (!input.ok) {
+          throw new SquadToolError(`Squad not proposed:\n- ${input.errors.join("\n- ")}`);
+        }
+        const { errors, warnings } = await evaluateProposal(input.squad, {
+          registry,
+          ...(run ? { run } : {}),
+          ...(ctx.agentId ? { proposedBy: ctx.agentId, agentId: ctx.agentId } : {}),
+          ...(readHostConfig ? { hostConfig: readHostConfig() } : {}),
+        });
+        const stored = await store.put({ goal: input.goal, squad: input.squad }, ctx.agentId ?? "unknown");
+        const doctor = { errors, warnings };
+        const ok = errors.length === 0;
+        const handedTo = ok && ctx.agentId
+          ? await deps.handOff?.({
+              proposalId: stored.id, squadId: input.squad.id, proposedBy: ctx.agentId,
+              sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,
+            }).catch(() => undefined)
+          : undefined;
+        const next = handedTo
+          ? `The system agent (${handedTo}) is handling the approval request. The proposal is also available in ClawSquads.`
+          : "Open the ClawSquads tab to approve.";
+        const lines = [
+          ok
+            ? `Proposal ${stored.id} for squad ${input.squad.id} is pending. ${next}`
+            : `Proposal ${stored.id} for squad ${input.squad.id} is stored but cannot be approved until these errors are fixed; propose again with the fixes:`,
+          ...errors.map((issue) => `- error ${issue.code}: ${issue.message}`),
+          ...warnings.map((issue) => `- warning ${issue.code}: ${issue.message}`),
+        ];
+        return {
+          content: [{ type: "text", text: lines.join("\n") }],
+          details: {
+            ok,
+            proposalId: stored.id,
+            doctor,
+            next: ok ? next : "Fix the errors and call squad_propose again.",
+          },
+        };
+      },
+    }),
+    { name: "squad_propose" },
+  );
+}

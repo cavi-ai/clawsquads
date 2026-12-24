@@ -1,0 +1,364 @@
+var SNAPSHOT = JSON.parse(document.getElementById("snapshot").textContent);
+var VIEWS = ["#fight", "#journey", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];
+
+/** "&squad=<id>" for every fetch and POST of a configured page; empty otherwise. */
+function squadQuery() {
+  return SNAPSHOT.configured === false ? "" : "&squad=" + encodeURIComponent(SNAPSHOT.squad.id);
+}
+/** Swap the whole snapshot in place — every consumer holds the SNAPSHOT object, not a copy. */
+function replaceSnapshot(next) {
+  for (var k in SNAPSHOT) if (Object.prototype.hasOwnProperty.call(SNAPSHOT, k)) delete SNAPSHOT[k];
+  Object.assign(SNAPSHOT, next);
+}
+function switcherOptions() {
+  var html = "";
+  var squads = SNAPSHOT.squads || [];
+  for (var i = 0; i < squads.length; i++) {
+    var s = squads[i];
+    var current = SNAPSHOT.configured !== false && s.id === SNAPSHOT.squad.id;
+    html += '<option value="' + esc(s.id) + '"' + (current ? " selected" : "") + (s.problem ? " disabled" : "") + ">" + esc(s.name || s.id) + (s.problem ? " (can't open)" : "") + "</option>";
+  }
+  html += '<option value="__new__">New squad…</option>';
+  return html;
+}
+/** Fills the marquee's squad select and every view header's copy of it with the same options. */
+function renderSwitcher() {
+  var html = switcherOptions();
+  var marquee = document.getElementById("squad-switch");
+  if (marquee) marquee.innerHTML = html;
+  var heads = document.querySelectorAll(".hh-switch");
+  for (var i = 0; i < heads.length; i++) heads[i].innerHTML = html;
+}
+/** What a 401 from a token-gated read means to the operator: the read token expired, so only a reload mints a new one. */
+var SESSION_EXPIRED = "session expired, reload the tab";
+// STALE SESSION: a 401 on a token-bearing read reloads the page once, keeping the view hash; a second
+// refusal shows STALE_NOTE and stops polling. window.name carries the one-reload marker (the frame has no storage).
+var STALE_NOTE = "Sign in to the gateway again to keep using this tab.";
+var STALE_MARK = "clawsquads-stale-reload";
+function staleIsRead(input, init) {
+  var method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+  var url = String(input && input.url ? input.url : input);
+  return method === "GET" && url.indexOf("token=") >= 0;
+}
+function staleGuard(env) {
+  var g = { stale: false, reloading: false, wasReload: String(env.getName() || "") === STALE_MARK };
+  g.worked = function () {
+    if (g.wasReload || g.reloading) {
+      g.wasReload = false;
+      env.setName("");
+    }
+  };
+  g.on401 = function () {
+    if (g.stale || g.reloading) return;
+    if (g.wasReload) {
+      g.stale = true;
+      env.setName("");
+      env.onStale();
+      return;
+    }
+    g.reloading = true;
+    env.setName(STALE_MARK);
+    env.reload();
+  };
+  return g;
+}
+/** Wraps win.fetch: a token-bearing GET answering 401 trips the guard and rejects with the note once stale. */
+function staleInstallFetch(win, guard) {
+  var raw = win.fetch.bind(win);
+  win.fetch = function (input, init) {
+    return raw(input, init).then(function (r) {
+      if (!staleIsRead(input, init)) return r;
+      if (r.status === 401) {
+        guard.on401();
+        throw new Error(guard.stale ? STALE_NOTE : SESSION_EXPIRED);
+      }
+      if (r.ok) guard.worked();
+      return r;
+    });
+  };
+}
+function staleShowNote() {
+  state.stale = true;
+  state.liveError = STALE_NOTE;
+  if (typeof POLL_TIMER !== "undefined") clearTimeout(POLL_TIMER);
+  var upd = document.getElementById("upd");
+  if (upd) upd.textContent = STALE_NOTE;
+  if (document.getElementById("stale-note")) return;
+  var note = document.createElement("section");
+  note.id = "stale-note";
+  note.className = "panel stale";
+  note.setAttribute("role", "alert");
+  note.textContent = STALE_NOTE;
+  var wrap = document.querySelector(".wrap");
+  if (wrap) wrap.insertBefore(note, wrap.firstChild);
+}
+var STALE = null;
+if (typeof window !== "undefined" && typeof window.fetch === "function") {
+  STALE = staleGuard({
+    getName: function () { return window.name; },
+    setName: function (v) { try { window.name = v; } catch (e) { /* a frame that forbids it just loses the marker */ } },
+    reload: function () { location.reload(); },
+    onStale: staleShowNote,
+  });
+  staleInstallFetch(window, STALE);
+}
+// END STALE SESSION
+async function switchSquad(id) {
+  var r;
+  try {
+    r = await fetch(location.pathname + "?snapshot=1&squad=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
+    if (r.status === 401) throw new Error(SESSION_EXPIRED);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+  } catch (e) {
+    setErrors(["could not load squad " + id + ": " + String((e && e.message) || e)], "work");
+    render();
+    return;
+  }
+  replaceSnapshot(await r.json());
+  enterSquad();
+}
+/** The squad's display title: the team name the server rendered into the marquee (snapshot.team.name),
+ * else the manifest id — pure so it is testable; refreshTitle() writes it into the marquee. */
+function squadTitle(snapshot) {
+  if (snapshot.team && snapshot.team.name) return snapshot.team.name;
+  return snapshot.manifest && snapshot.manifest.id ? snapshot.manifest.id : "No squad";
+}
+function refreshTitle() {
+  var big = document.querySelector(".marquee .big");
+  if (big) big.textContent = squadTitle(SNAPSHOT);
+}
+/** Resets live data and drawer state after SNAPSHOT is swapped for another squad, renames the marquee, lands on SQUAD and polls.
+ * Shared by switchSquad and submitCreate. */
+function enterSquad() {
+  if (typeof cancelDangerConfirm === "function") cancelDangerConfirm();
+  state.dashboardDesigner = newDashboardDesigner();
+  state.openshellPresetsDraft = null;
+  state.openshellResult = "";
+  state.live = null;
+  state.cardPatches = Object.create(null);
+  state.liveError = null;
+  state.needsSkip = Object.create(null);
+  clearErrors();
+  state.moveResult = null;
+  state.syncBoardResult = null;
+  state.reconcileResult = null;
+  state.up = null;
+  state.workMember = "";
+  state.library = null;
+  state.records = null;
+  state.workshop = null;
+  state.libraryAt = 0;
+  state.libraryError = null;
+  state.libraryLoading = false;
+  state.libraryStale = false;
+  state.libraryRead = null;
+  state.librarySel = null;
+  state.libraryDoc = null;
+  state.libraryScope = "all";
+  state.libraryTag = "";
+  state.libClip = null;
+  state.mcpDraft = null;
+  state.mcpPlan = null;
+  state.mcpPicked = {};
+  state.mcpBusy = false;
+  state.mcpSaveBusy = false;
+  state.workflowProposal = null;
+  state.workflowRefineBusy = false;
+  state.workflowRefineDrafts = null;
+  state.workflowShowAll = false;
+  state.jobRef = "";
+  state.studioBrief = null;
+  state.restyleBusy = false;
+  state.restyleVibe = "";
+  state.restyleStatus = "";
+  state.artStyleBusy = false;
+  state.artStyleId = "";
+  state.artStyleCustom = "";
+  state.artStyleStatus = "";
+  state.workflowLobster = null;
+  state.workflowLangGraph = null;
+  state.workflowEngineCompare = null;
+  state.workflowGradeUi = null;
+  state.workflowPendingId = null;
+  state.workflowSessionKey = "";
+  state.workflowFocusStep = "";
+  state.workflowEditing = false;
+  state.wfDeleteFor = "";
+  // The catalog is per-squad; clear it on a switch so the tab does not offer another coordinator's skills.
+  // CATALOG_GEN drops a fetch still in flight for the squad switched away from.
+  state.catalog = null;
+  CATALOG_GEN = CATALOG_GEN + 1;
+  CATALOG_LOADING = false;
+  applySkin(SNAPSHOT.skin);
+  refreshTitle();
+  state.wf = null;
+  go("#fight");
+  poll();
+}
+var state = {
+  showAllScopes: false,
+  view: "#fight", node: null, add: null, move: null, live: null, liveError: null, liveRequest: 0, errors: null, errorsAt: "",
+  draft: null, dashboardTab: null, moveResult: null,
+  dashboardDesigner: newDashboardDesigner(),
+  openshellPresetsDraft: null,
+  // The ADD wizard's host catalog (?catalog=1), fetched once per page by ensureCatalog();
+  // the id CHANGE FACE is open for (that drawer has no member picker; the node it was opened from decides).
+  catalog: null, faceFor: null,
+  // WORK: workBusy while the assign action runs (the form is disabled); workJustSent empties the task field
+  // on the render after a success.
+  workBusy: false, workJustSent: false,
+  // sentCard: the card GIVE WORK just created ({ id, member, at, started, startError }); sentTimers: its pending follow-up polls;
+  // cardStartBusy, cardApproveBusy, cardRetryBusy: card ids whose Start, Approve or Try again is in flight.
+  sentCard: null, sentTimers: [], cardStartBusy: {}, cardApproveBusy: {}, cardRetryBusy: {}, reviewBusy: {}, discardBusy: {}, diffView: null, diffNotes: {}, diffDraft: null, diffSendBusy: false, cardPatches: Object.create(null), cardHistoryOpen: false,
+  // returnFor: the review card whose Send back note is open; returnNote: what the operator typed; returnBusy: the send is in flight.
+  returnFor: "", returnNote: "", returnBusy: false,
+  // SQUAD: workMember is the member the command bar sends to ("" = the coordinator); showAllFlight lifts the six-row
+  // cap on Right now; showAllFinished the one on Results.
+  workMember: "", showAllFlight: false, showAllFinished: false,
+  // NEXT STEPS: syncBoardBusy while the upsert-board action runs (disables that row's button),
+  // syncBoardResult the one-line message shown under the rows once it resolves.
+  syncBoardBusy: false, syncBoardResult: null,
+  // TEAM CHECK's SYNC block: reconcileBusy while the reconcile action runs (disables its button),
+  // reconcileResult the one-line message — what it created — shown under the button once it resolves.
+  reconcileBusy: false, reconcileResult: null,
+  // SCAN SKILLS (/add=scan): scan holds the checklist state, created lazily by scanDraft() and never rebuilt from the manifest;
+  // scanAskBusy/scanAskResult track the Ask round trip (a proposal only, see renderScanProposal);
+  // scanAddBusy guards the confirm/approve POST against a double click.
+  scan: null, scanAskBusy: false, scanAskResult: null, scanAddBusy: false,
+  // DISCOVER EPHEMERALS: discover holds the fetched EphemeralCandidate[] from ?scan=ephemerals,
+  // discoverBusy while the fetch runs, discoverDismissed names dismissed this session (not persisted),
+  // discoverUnscanned the members the scan could not reach ({ memberId, reason }).
+  discover: null, discoverBusy: false, discoverDismissed: [], discoverUnscanned: [],
+  // ADD Existing-agent "Their ephemerals": hostScan is { agent, gen, busy, candidates, unscanned,
+  // checked } for the host agent the form currently shows (?scan=ephemerals&agent=), null before one.
+  hostScan: null,
+  // DESIGN WORKFLOW (/add=workflow): workflowAskBusy while the coordinator's workflow-propose turn runs (tens of seconds);
+  // workflowProposal is the editable draft of its reply, mutated in place by the step editor's handlers and posted only on
+  // Approve (approveWorkflowProposal). workflowSaveBusy guards that POST. workflowStart is a plain object keyed by
+  // workflow id (read through hasOwnProperty) holding { busy, result } for each BOARD "Start workflow" button.
+  workflowAskBusy: false, workflowProposal: null, workflowSessionKey: "", workflowSaveBusy: false, workflowStart: null, workflowLobster: null, workflowLangGraph: null,
+  // workflowPendingId: the id of the agent-submitted pending proposal (SNAPSHOT.workflowProposals)
+  // that state.workflowProposal is the draft of, or null when the draft is the coordinator's reply to
+  // "Ask". Approve then tells the server which pending entry the manifest write retires.
+  workflowPendingId: null,
+  // WORKFLOWS' dropdown: wf is the picked workflow id, mirrored into the hash as &wf=<id> so it survives re-renders and reloads
+  // (null = the first workflow). projectRows/projectUid: the squad drawer's Projects editor rows (null = the manifest's own);
+  // each row's inputs carry a stable uid in their data-f key, so removing one never shifts another row's draft.
+  wf: null, projectRows: null, projectUid: 0,
+  // VICTORY: the mark from the last poll with an ok cards read, null until the first; poll() seeds it without firing,
+  // so a reload never fires. victoryTimer is the pending #victory removal.
+  victoryMark: null, victoryTimer: null,
+  // JOURNEY: journey is the last build (diffed against the next poll's, per journeySquad); journeyScroll is
+  // each strip's scrollLeft by world id; journeyHeroPos each hero's last drawn spot, so a move walks there;
+  // journeySeenBlocked the blocked nodes already shown (a new one shakes once); journeyReturn the node to
+  // refocus when the card drawer it opened closes.
+  // needsSkip the queue items parked behind the others; away the absence the recap covers; hiddenAt when the tab
+  // last left view; trophySeen the trophies the shelf has shown; replaySince a replay the Journey starts once shown.
+  needsSkip: Object.create(null), away: null, hiddenAt: 0, trophySeen: null, replaySince: 0,
+  journey: null, journeySquad: "", journeyScroll: {}, journeyHeroPos: {}, journeySeenBlocked: {}, journeyReturn: null, journeyPending: [], stale: false,
+  // TEACH (drawer, a done card): teachFor is the card the form is open for; teachBusy guards the workshop-teach POST;
+  // teachResult is the success line. teachSkill/teachNewSkillName/teachNewSkillDescription live in state because every
+  // poll re-render rebuilds the <select> and would drop a DOM-only choice. teachSkill defaults to "__new__":
+  // Workshop only edits a skill it generated.
+  teachFor: null, teachBusy: false, teachResult: null,
+  teachSkill: "__new__", teachNewSkillName: "", teachNewSkillDescription: "",
+  // SKILL CHANGES (SQUAD view): skillOpen is the open row's "member/skill" key and skillDetail what
+  // the host recorded for it; skillUndoBusy guards the undo POST the danger dialog let through.
+  skillOpen: null, skillDetail: null, skillUndoBusy: false,
+  // WELCOME / START / PROPOSALS: welcome is the starter form's draft ({ id, name }), welcomeMode "custom" shows the
+  // CREATE form instead; up is the start step ({ phase, plan, ack, ... }, null when closed); stock and proposals
+  // are kept from the last catalog read (a navigation drops the catalog, not these); proposalOpen shows the
+  // proposal cards on SQUAD.
+  welcome: null, welcomeMode: "", askAgent: "", askGrantBusy: false, up: null, stock: null, proposals: null, proposalsLoaded: false, proposalOpen: false,
+  catalogSquadId: "", cachedModels: null, propEdit: null, hostTheme: null, skinImport: null,
+};
+
+function esc(v) {
+  return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+/** An age in the home view's words ("now", "6 min", "2 h", "3 d"); "—" without a time. */
+function ago(ms) {
+  if (!ms) return "—";
+  return ageWords(ms, Date.now());
+}
+/** The MEMBERS footer's freshness: "Updated now" or "Updated 6 min ago". */
+function updatedFooter(at) {
+  var words = at ? ageWords(at, Date.now()) : "";
+  return !words ? "Updated —" : words === "now" ? "Updated now" : "Updated " + words + " ago";
+}
+/** The top bar's freshness line in sentence case: "Updated 18 s ago". */
+function updatedLine(at) {
+  if (!at) return "Updated —";
+  var s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  var span = s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " d";
+  return "Updated " + span + " ago";
+}
+function fmtTokens(n) {
+  return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n || 0);
+}
+
+/** The host session a coordinator turn runs in; the same key session-key.ts's scopedSquadSessionKey builds. */
+function coordinatorSessionKey(agentId, purpose) {
+  return "agent:" + agentId + ":clawsquads:" + SNAPSHOT.manifest.id + ":" + purpose;
+}
+/** Read-only line naming the host session a coordinator turn is running in or ran in. */
+function sessionKeyLine(key) {
+  return key ? '<p class="dim" style="margin:6px 0 0">Session: <code data-session-key="1">' + esc(key) + "</code></p>" : "";
+}
+
+/** Shared face markup for member cards, tiles, JOURNEY heroes, pickers and the drawer header: an
+ * emoji (text) beats an avatar placeholder beats a generated creature seeded by the member's id
+ * (never a letter). entity carries whichever of these it has — identity.emoji, hasAvatar + id. */
+function faceMarkup(entity) {
+  if (entity.identity && entity.identity.emoji) return esc(entity.identity.emoji);
+  if (entity.hasAvatar) return '<img data-avatar="' + esc(entity.id) + '" alt="">';
+  return creatureFace(entity.id || entity.displayName || entity.initial || "member");
+}
+
+/** The 7x7 mirrored creature for an id as [{ x, y, c }] cells: columns 0-3 come from the bits of a
+ * 32-bit hash of the id (column 3 is the centre), rows 1-5 are the body, two eyes sit at row 2
+ * columns 2 and 4 in a second colour, and the centre columns fill in until at least 12 cells show. */
+function creatureCells(id) {
+  var palette = ["#ffc857", "#ff8a3d", "#ff5d8f", "#7bd88f", "#5ad1c8", "#b69cff", "#7fb4ff"];
+  var text = String(id == null ? "" : id);
+  var h = 2166136261;
+  for (var i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  h = h >>> 0;
+  var bodyIdx = (h >>> 20) % 7;
+  var eyeIdx = (bodyIdx + 1 + ((h >>> 24) % 6)) % 7;
+  var grid = [];
+  for (var y = 0; y < 7; y++) grid.push([0, 0, 0, 0, 0, 0, 0]);
+  for (var r = 1; r <= 5; r++) {
+    for (var c = 0; c <= 3; c++) {
+      if ((h >>> ((r - 1) * 4 + c)) & 1) {
+        grid[r][c] = 1;
+        grid[r][6 - c] = 1;
+      }
+    }
+  }
+  grid[2][2] = 2;
+  grid[2][4] = 2;
+  var order = [3, 2, 1, 0];
+  for (var k = 0; k < order.length; k++) {
+    var filled = 0;
+    for (var fy = 0; fy < 7; fy++) for (var fx = 0; fx < 7; fx++) if (grid[fy][fx]) filled++;
+    if (filled >= 12) break;
+    for (var rr = 1; rr <= 5; rr++) {
+      if (!grid[rr][order[k]]) grid[rr][order[k]] = 1;
+      if (!grid[rr][6 - order[k]]) grid[rr][6 - order[k]] = 1;
+    }
+  }
+  var cells = [];
+  for (var cy = 0; cy < 7; cy++) {
+    for (var cx = 0; cx < 7; cx++) {
+      if (grid[cy][cx]) cells.push({ x: cx, y: cy, c: grid[cy][cx] === 2 ? palette[eyeIdx] : palette[bodyIdx] });
+    }
+  }
+  return cells;
+}
+

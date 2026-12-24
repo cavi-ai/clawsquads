@@ -1,0 +1,11 @@
+{
+  "id": "cost",
+  "label": "Cost",
+  "tiles": [
+    { "kind": "bars", "title": "Cost 30d by member", "source": "usage.costByMember", "unit": "$" },
+    { "kind": "spark", "title": "Tokens 30d by member", "source": "usage.tokensByMember", "unit": "tok" },
+    { "kind": "table", "title": "Last activity", "source": "usage.lastActivityByMember", "limit": 20 },
+    { "kind": "bars", "title": "Cost/run by member", "source": "ledger.costPerRunByMember", "unit": "$" },
+    { "kind": "bars", "title": "Tokens/run by member", "source": "ledger.tokensPerRunByMember", "unit": "tok" }
+  ]
+}

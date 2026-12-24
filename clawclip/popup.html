@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ClawClip</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header class="brand">
+      <img src="icons/icon-48.png" alt="" width="24" height="24" class="brand-icon">
+      <h1>ClawClip</h1>
+    </header>
+
+    <form id="setup" hidden>
+      <label for="gateway">Gateway URL</label>
+      <input id="gateway" type="url" placeholder="https://gateway.example" required autocomplete="off">
+      <label for="token">Gateway token</label>
+      <input id="token" type="password" required autocomplete="off">
+      <div class="actions">
+        <button type="submit">Save and connect</button>
+      </div>
+    </form>
+
+    <form id="clip" hidden>
+      <label for="squad">Squad</label>
+      <select id="squad" required></select>
+      <label for="title">Title</label>
+      <input id="title" type="text" required>
+      <label for="tags">Tags (comma separated)</label>
+      <input id="tags" type="text" autocomplete="off">
+      <div class="checks">
+        <label class="check"><input id="selectionOnly" type="checkbox" disabled> <span>Selection only</span></label>
+        <label class="check"><input id="ingest" type="checkbox" checked> <span>Create ingest card</span></label>
+      </div>
+      <fieldset id="mediaBox" hidden>
+        <legend>Media on this page</legend>
+        <div id="media"></div>
+      </fieldset>
+      <div class="actions">
+        <button id="go" type="submit">Clip</button>
+        <button id="reset" type="button" class="quiet">Change gateway</button>
+      </div>
+    </form>
+
+    <p id="result" role="status" aria-live="polite"></p>
+  </main>
+  <script src="attachments.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

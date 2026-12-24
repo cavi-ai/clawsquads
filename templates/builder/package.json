@@ -1,0 +1,9 @@
+{
+  "name": "clawsquads-builder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "openclaw": {
+    "template": "CLAW.md"
+  }
+}

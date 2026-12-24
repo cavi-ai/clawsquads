@@ -1,0 +1,478 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  extractScreenshotLines,
+  isValidSwarmSegment,
+  isValidSwarmShotFile,
+  parseSwarmShotParam,
+  readSwarmOverview,
+  readSwarmScreenshot,
+  sanitizeSwarmText,
+} from "../../../src/control-ui/data/views/swarm-data.js";
+import { runPanelAction, type PanelActionDeps } from "../../../src/control-ui/panel/panel-actions.js";
+import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
+import { STYLE_SWARM_OVERVIEW } from "../../../src/control-ui/panel/panel-style/swarm-overview.js";
+import { createPanelGetHandler } from "../../../src/control-ui/register/get-handler.js";
+import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { cliHarness } from "../../helpers/cli-harness.js";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix = "clawsquads-swarm-test-"): Promise<string> {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length) {
+    await fs.rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+// Valid 1x1 PNG header bytes.
+const TINY_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex",
+);
+
+function fixtureManifest(sharedDir: string): SquadManifest {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "squad-alpha",
+    name: "Squad Alpha",
+    sharedDir,
+    privateRoot: path.join(sharedDir, "private"),
+    coordinator: { id: "lead", role: "Lead", model: "anthropic/claude-opus-4" },
+    specialists: [{ id: "ui-dev", role: "Frontend", domain: "ui", model: "anthropic/claude-sonnet-4" }],
+    ephemerals: [{ id: "reviewer", purpose: "Verify layout", model: "openai/gpt-5" }],
+    workflows: [
+      {
+        id: "release-prep",
+        name: "Release prep",
+        goal: "Ship native swarm overview cleanly",
+        steps: [
+          { id: "design", title: "Draft layout spec", runner: "ui-dev" },
+          { id: "verify", title: "Audit responsive view", runner: "reviewer", needs: ["design"] },
+        ],
+      },
+    ],
+  });
+  if (!parsed.ok) throw new Error(`fixture manifest invalid: ${parsed.errors.join("; ")}`);
+  return parsed.manifest;
+}
+
+function actionHarness(sharedDir: string, manifest: SquadManifest): PanelActionDeps {
+  return {
+    run: vi.fn(async () => ({ code: 0, stdout: "{}", stderr: "" })),
+    getManifest: () => manifest,
+    manifestPath: path.join(sharedDir, "squad.json"),
+    identitySet: vi.fn(async () => ({ ok: true, manifest, host: "skipped" })),
+    createCard: vi.fn(async () => ({ ok: true as const, cardId: "c1" })),
+    createLinkedCard: vi.fn(async () => ({ ok: true as const, cardId: "c2" })),
+    upsertBoard: vi.fn(async () => ({ ok: true as const, board: { id: manifest.id, name: manifest.id } })),
+    mkdir: async (d) => fs.mkdir(d, { recursive: true }),
+    writeNewFile: async (p, content) => fs.writeFile(p, content, { encoding: "utf8", flag: "wx" }),
+    getLiveCards: async () => [],
+    now: () => Date.parse("2026-12-24T05:30:00.000Z"),
+  };
+}
+
+describe("swarm path safety and screenshot parsing", () => {
+  it("rejects traversal segments, backslashes, hidden files, and non-image extensions", () => {
+    expect(isValidSwarmSegment("run-2026-12-24")).toBe(true);
+    expect(isValidSwarmSegment("../escape")).toBe(false);
+    expect(isValidSwarmSegment("a/b")).toBe(false);
+    expect(isValidSwarmSegment(".hidden")).toBe(false);
+    expect(isValidSwarmSegment("a..b")).toBe(false);
+
+    expect(isValidSwarmShotFile("overview-1280.png")).toBe(true);
+    expect(isValidSwarmShotFile("shot.JPG")).toBe(true);
+    expect(isValidSwarmShotFile("shot.webp")).toBe(true);
+    expect(isValidSwarmShotFile("shot.svg")).toBe(false);
+    expect(isValidSwarmShotFile("secret.json")).toBe(false);
+    expect(isValidSwarmShotFile("../shot.png")).toBe(false);
+
+    for (const guess of ["run-1/overview.png", "../run-1/overview.png", "run-1/sub/overview.png", "run-1\\overview.png", "run-1/notes.txt"]) {
+      expect(parseSwarmShotParam(guess, "/shared")).toBeNull();
+    }
+  });
+
+  it("extracts Screenshot lines and strips raw host paths from prose", () => {
+    const raw = [
+      "[done] Finished responsive pass @verifier",
+      "Screenshot: /tmp/secret/host/desktop-openclaw.png | Desktop OpenClaw layout",
+      "Screenshot: mobile-campfire.webp",
+      "Checked output in /Users/example/private/report.html.",
+    ].join("\n");
+    const parsed = extractScreenshotLines(raw);
+    expect(parsed.shots).toEqual([
+      { file: "mobile-campfire.webp", caption: "Mobile campfire" },
+    ]);
+    expect(parsed.cleanText).not.toContain("/tmp/secret");
+    expect(parsed.cleanText).not.toContain("/Users/example");
+    expect(parsed.cleanText).toContain("report.html");
+    expect(sanitizeSwarmText("Saved C:\\Users\\demo\\out.png ok")).toBe("Saved out.png ok");
+  });
+
+  it("blocks symlinks escaping the run directory when reading screenshots", async () => {
+    const sharedDir = await makeTempDir();
+    const outsideDir = await makeTempDir("clawsquads-outside-");
+    const secretShot = path.join(outsideDir, "outside.png");
+    await fs.writeFile(secretShot, TINY_PNG);
+
+    const runDir = path.join(sharedDir, "swarms", "run-safe");
+    await fs.mkdir(runDir, { recursive: true });
+    await fs.writeFile(path.join(runDir, "ok.png"), TINY_PNG);
+    await fs.symlink(secretShot, path.join(runDir, "escape.png"));
+    await fs.symlink(outsideDir, path.join(sharedDir, "swarms", "run-escape"));
+
+    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({ goal: "Check previews" }));
+    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ text: "Screenshot: ok.png\nScreenshot: escape.png" }));
+    const overview = await readSwarmOverview(fixtureManifest(sharedDir));
+    const ref = overview.active!.screenshots[0]!.url.slice("?swarmShot=".length);
+    expect(overview.active!.screenshots[1]!.available).toBe(false);
+    const ok = await readSwarmScreenshot(sharedDir, ref);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.mime).toBe("image/png");
+      expect(ok.body.equals(TINY_PNG)).toBe(true);
+    }
+
+    await fs.unlink(path.join(runDir, "ok.png"));
+    await fs.symlink(secretShot, path.join(runDir, "ok.png"));
+    const escapedFile = await readSwarmScreenshot(sharedDir, ref);
+    expect(escapedFile.ok).toBe(false);
+
+    const escapedRun = await readSwarmScreenshot(sharedDir, "run-escape/outside.png");
+    expect(escapedRun.ok).toBe(false);
+
+    const traversal = await readSwarmScreenshot(sharedDir, "run-safe/../../outside.png");
+    expect(traversal).toEqual({ ok: false, status: 400, errors: ["invalid screenshot path"] });
+  });
+
+  it("refuses a linked swarms root for reads, screenshots, and exports", async () => {
+    const sharedDir = await makeTempDir();
+    const outside = await makeTempDir();
+    await fs.mkdir(path.join(outside, "run"));
+    await fs.writeFile(path.join(outside, "run", "outside.png"), TINY_PNG);
+    await fs.symlink(outside, path.join(sharedDir, "swarms"));
+    const manifest = fixtureManifest(sharedDir);
+
+    await expect(readSwarmOverview(manifest)).resolves.toEqual({ ok: true, runs: [], active: null });
+    await expect(readSwarmScreenshot(sharedDir, "run/outside.png")).resolves.toMatchObject({ ok: false });
+    await expect(runPanelAction(actionHarness(sharedDir, manifest), "swarm-export", { runId: "new" })).resolves.toMatchObject({ ok: false });
+    await expect(fs.readdir(outside)).resolves.toEqual(["run"]);
+  });
+});
+
+describe("readSwarmOverview status derivation", () => {
+  it("derives thread progress, worker states, mentions, tags, and safe screenshot URLs", async () => {
+    const sharedDir = await makeTempDir();
+    const runDir = path.join(sharedDir, "swarms", "wave-17");
+    await fs.mkdir(path.join(runDir, "screenshots"), { recursive: true });
+    await fs.writeFile(path.join(runDir, "screenshots", "desktop.png"), TINY_PNG);
+
+    await fs.writeFile(
+      path.join(runDir, "plan.json"),
+      JSON.stringify({
+        goal: "Ship Swarm Overview",
+        engine: "acp-swarm",
+        lead: "lead",
+        threads: [
+          { id: "ui", title: "Overview UI", owner: "ui-dev", taskIds: ["t1", "t2"] },
+          { id: "qa", title: "Verification", owner: "qa-bot", taskIds: ["t3"] },
+        ],
+        tasks: [
+          { id: "t1", title: "Render threads", owner: "ui-dev", status: "waiting" },
+          { id: "t2", title: "Timeline modal", owner: "ui-dev", status: "waiting" },
+          { id: "t3", title: "Responsive audit", owner: "qa-bot", status: "waiting" },
+        ],
+      }),
+    );
+
+    await fs.writeFile(
+      path.join(runDir, "workers.json"),
+      JSON.stringify({
+        syncedAt: "2026-12-24T05:25:00.000Z",
+        workers: [
+          { name: "ui-dev", model: "anthropic/claude-sonnet-4", workspace: "share", status: "waiting" },
+          { name: "qa-bot", model: "openai/gpt-5", workspace: "inherit", status: "waiting" },
+        ],
+      }),
+    );
+
+    const events = [
+      { seq: 1, agent: "ui-dev", text: "Started t1 layout grid", time: "2026-12-24T05:20:00.000Z" },
+      { seq: 2, agent: "ui-dev", text: "[done] Completed t1 and t2 @qa-bot\nScreenshot: /private/host/desktop.png | Invalid\nScreenshot: screenshots/desktop.png | Desktop preview", time: "2026-12-24T05:22:00.000Z" },
+      { seq: 3, agent: "qa-bot", text: "[blocked] t3 waiting for narrow breakpoint check @ui-dev", time: "2026-12-24T05:24:00.000Z" },
+    ];
+    await fs.writeFile(path.join(runDir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const overview = await readSwarmOverview(fixtureManifest(sharedDir));
+    expect(overview.runs).toHaveLength(1);
+    const active = overview.active!;
+    expect(active.goal).toBe("Ship Swarm Overview");
+
+    const uiWorker = active.workers.find((w) => w.name === "ui-dev");
+    const qaWorker = active.workers.find((w) => w.name === "qa-bot");
+    expect(uiWorker).toMatchObject({ model: "claude-sonnet-4", workspace: "share", status: "done", lastSeq: 2 });
+    expect(qaWorker).toMatchObject({ model: "gpt-5", workspace: "inherit", status: "blocked", lastSeq: 3 });
+
+    const uiThread = active.threads.find((t) => t.id === "ui")!;
+    const qaThread = active.threads.find((t) => t.id === "qa")!;
+    expect(uiThread).toMatchObject({ status: "done", doneTasks: 2, totalTasks: 2, progress: 100 });
+    expect(qaThread).toMatchObject({ status: "blocked", blockedTasks: 1, totalTasks: 1, progress: 0 });
+
+    expect(active.screenshots).toEqual([
+      {
+        id: "shot-2-1",
+        file: "desktop.png",
+        caption: "Desktop preview",
+        url: expect.stringMatching(/^\?swarmShot=wave-17\//),
+        seq: 2,
+        agent: "ui-dev",
+        time: "2026-12-24T05:22:00.000Z",
+        available: true,
+      },
+    ]);
+    expect(active.events[1]?.mentions).toEqual(["qa-bot"]);
+    expect(active.events[1]?.statusTag).toBe("done");
+    expect(active.events[1]?.text).not.toContain("/private/host");
+    expect(active.events[1]?.text).not.toMatch(/^\[done\]/i);
+  });
+});
+
+describe("swarm-export and swarm-sync panel actions", () => {
+  it("lists plan summaries without requiring readable transcripts of unselected runs", async () => {
+    const sharedDir = await makeTempDir();
+    const manifest = fixtureManifest(sharedDir);
+    const deps = actionHarness(sharedDir, manifest);
+    for (const runId of ["first", "second"]) {
+      expect((await runPanelAction(deps, "swarm-export", { runId })).ok).toBe(true);
+    }
+    const bad = path.join(sharedDir, "swarms", "first", "events.jsonl");
+    await fs.truncate(bad, 6 * 1024 * 1024);
+    const overview = await readSwarmOverview(manifest, "second");
+    expect(overview.runs.map(run => run.runId)).toEqual(["second", "first"]);
+    expect(overview.active?.runId).toBe("second");
+    expect(await readSwarmOverview(manifest, "first")).toMatchObject({ active: null, issue: expect.stringContaining("Could not read") });
+  });
+
+  it("keeps validated captures outside the feed and distinguishes nested, mounted and repeated names", async () => {
+    const sharedDir = await makeTempDir();
+    const manifest = fixtureManifest(sharedDir);
+    const deps = actionHarness(sharedDir, manifest);
+    const runId = "gallery";
+    expect((await runPanelAction(deps, "swarm-export", { runId })).ok).toBe(true);
+    const run = path.join(sharedDir, "swarms", runId);
+    const sharedImage = Buffer.concat([TINY_PNG, Buffer.from("shared")]);
+    await fs.mkdir(path.join(run, "shots", "early"), { recursive: true });
+    await fs.mkdir(path.join(sharedDir, "captures"));
+    await fs.writeFile(path.join(run, "shots", "early", "view.png"), TINY_PNG);
+    await fs.writeFile(path.join(sharedDir, "captures", "view.png"), sharedImage);
+    await fs.writeFile(path.join(run, "view.png"), "wrong file");
+    const events = [
+      { seq: 2, agent: "ui-dev", text: "Screenshot: shots/early/view.png | First" },
+      ...Array.from({ length: 201 }, (_, i) => ({ seq: i + 3, agent: "ui-dev", text: "Update" })),
+      { seq: 205, agent: "ui-dev", text: "Screenshot: ../../view.png | Rejected" },
+      { seq: 205, agent: "ui-dev", text: `Screenshot: ${manifest.sharedMount}/captures/view.png | Second` },
+    ];
+    await fs.appendFile(path.join(run, "events.jsonl"), events.map(event => JSON.stringify(event)).join("\n") + "\n");
+    const result = await runPanelAction(deps, "swarm-sync", { runId });
+    expect(result).toMatchObject({ ok: true, swarm: { active: { summary: { eventCount: 205, shotCount: 2 } } } });
+    const active = (await readSwarmOverview(manifest, runId)).active!;
+    expect(active.events).toHaveLength(200);
+    expect(active.events.at(-2)?.shots).toEqual([]);
+    expect(active.events.at(-1)?.shots[0]?.id).toBe(active.screenshots[1]?.id);
+    expect(active.screenshots.map(shot => shot.caption)).toEqual(["First", "Second"]);
+    expect(JSON.stringify(active)).not.toContain(sharedDir);
+    const [early, late] = active.screenshots.map(shot => shot.url.slice("?swarmShot=".length));
+    expect(early).not.toBe(late);
+    await expect(readSwarmScreenshot(sharedDir, early!)).resolves.toMatchObject({ ok: true, body: TINY_PNG });
+    await expect(readSwarmScreenshot(sharedDir, late!)).resolves.toMatchObject({ ok: true, body: sharedImage });
+    await expect(readSwarmScreenshot(sharedDir, late!.replace("gallery/", "elsewhere/"))).resolves.toMatchObject({ ok: false });
+    await expect(readSwarmScreenshot(sharedDir, "gallery/view.png")).resolves.toMatchObject({ ok: false });
+    manifest.workflows![0]!.steps[0]!.title = "Changed";
+    await expect(readSwarmOverview(manifest)).resolves.toMatchObject({
+      active: { canSync: false, syncIssue: expect.stringContaining("saved revision") },
+    });
+    await expect(runPanelAction(deps, "swarm-sync", { runId })).resolves.toMatchObject({ ok: false });
+  });
+
+  it("shares a canonical Swarm run with the CLI", async () => {
+    const squadsDir = await makeTempDir();
+    const sharedDir = path.join(squadsDir, "squad-alpha", "shared");
+    await fs.mkdir(sharedDir, { recursive: true });
+    const manifest = fixtureManifest(sharedDir);
+    const deps = actionHarness(sharedDir, manifest);
+    await fs.writeFile(path.join(squadsDir, "squad-alpha", "squad.json"), JSON.stringify(manifest));
+    const output: unknown[] = [];
+    const cli = cliHarness({ writeJson: (value) => output.push(value) }, { squadsDir });
+
+    const exported = await runPanelAction(deps, "swarm-export", { workflowId: "release-prep", runId: "release-01" });
+    expect(exported.ok).toBe(true);
+    if (!exported.ok) return;
+    expect(exported.runId).toBe("release-01");
+    expect(exported.files).toEqual(["plan.json", "workers.json", "profiles.json", "brief.md", "events.jsonl"]);
+    expect(exported.swarm).toMatchObject({
+      active: {
+        canSync: true,
+        summary: { workersWorking: 0, eventCount: 1 },
+        events: [{ kind: "initialization" }],
+      },
+    });
+    expect(exported.swarm).not.toHaveProperty("active.syncedAt", expect.any(String));
+
+    const runDir = path.join(sharedDir, "swarms", "release-01");
+    const plan = JSON.parse(await fs.readFile(path.join(runDir, "plan.json"), "utf8"));
+    expect(plan).toMatchObject({ schema: "swarm-plan-v1", goal: { line: "Ship native swarm overview cleanly" } });
+    expect(plan.steps).toHaveLength(2);
+    const brief = await fs.readFile(path.join(runDir, "brief.md"), "utf8");
+    expect(brief).toContain("# Swarm brief: Release prep");
+    const workerFile = path.join(runDir, "workers.json");
+    const before = await fs.readFile(workerFile, "utf8");
+    const eventsFile = path.join(runDir, "events.jsonl");
+    await fs.writeFile(path.join(runDir, "layout.png"), TINY_PNG);
+    await fs.appendFile(eventsFile, JSON.stringify({ seq: 2, agent: "ui-dev", text: "[done] design\nScreenshot: layout.png | Layout preview" }) + "\n");
+    const events = await fs.readFile(eventsFile, "utf8");
+    await expect(runPanelAction(deps, "swarm-export", { runId: "release-01" })).resolves.toMatchObject({ ok: false });
+    await expect(fs.readFile(eventsFile, "utf8")).resolves.toBe(events);
+
+    const laterDeps = actionHarness(sharedDir, manifest);
+    laterDeps.now = () => Date.parse("2026-12-24T06:00:00.000Z");
+    const synced = await runPanelAction(laterDeps, "swarm-sync", { runId: "release-01" });
+    expect(synced.ok).toBe(true);
+    if (!synced.ok) return;
+    expect(synced.syncedAt).toBe("2026-12-24T06:00:00.000Z");
+    expect(synced.swarm).toMatchObject({
+      active: {
+        syncedAt: "2026-12-24T06:00:00.000Z",
+        summary: { threadsDone: 1 },
+        screenshots: [{ url: expect.stringMatching(/^\?swarmShot=release-01\//), caption: "Layout preview", available: true }],
+      },
+    });
+    const overview = await readSwarmOverview(manifest);
+    const ref = overview.active!.screenshots[0]!.url.slice("?swarmShot=".length);
+    await expect(readSwarmScreenshot(sharedDir, ref)).resolves.toMatchObject({ ok: true, body: TINY_PNG });
+    await cli.run("clawsquads swarm status", { squad: manifest.id, json: true });
+    expect(output.pop()).toMatchObject({ ok: true, runs: [{ runId: "release-01", synced: true }] });
+    await cli.run("clawsquads swarm export", { squad: manifest.id, runId: "cli-run", json: true });
+    expect(output.pop()).toMatchObject({ ok: true, runId: "cli-run" });
+    await expect(readSwarmOverview(manifest, "cli-run")).resolves.toMatchObject({
+      active: { runId: "cli-run", schema: "swarm-plan-v1", goal: "Ship native swarm overview cleanly" },
+    });
+    await expect(fs.readFile(workerFile, "utf8")).resolves.toBe(before);
+    await expect(runPanelAction(laterDeps, "swarm-sync", { runId: "unknown" })).resolves.toMatchObject({ ok: false });
+
+    const bad = await runPanelAction(deps, "swarm-export", { runId: "../escape" });
+    expect(bad.ok).toBe(false);
+  });
+
+  it("keeps standalone exports and refuses to sync empty or read-only runs", async () => {
+    const sharedDir = await makeTempDir();
+    const manifest = { ...fixtureManifest(sharedDir), workflows: [] };
+    const deps = actionHarness(sharedDir, manifest);
+    await expect(runPanelAction(deps, "swarm-sync", {})).resolves.toMatchObject({ ok: false });
+    const runDir = path.join(sharedDir, "swarms", "legacy");
+    const oldPlan = JSON.stringify({ schemaVersion: 1, runId: "legacy", goal: "Existing run" });
+    await fs.mkdir(runDir, { recursive: true });
+    await fs.writeFile(path.join(runDir, "plan.json"), oldPlan);
+    await expect(readSwarmOverview(manifest)).resolves.toMatchObject({
+      active: { runId: "legacy", goal: "Existing run", canSync: false, syncIssue: expect.stringContaining("Read-only") },
+    });
+    await expect(runPanelAction(deps, "swarm-sync", { runId: "legacy" })).resolves.toMatchObject({ ok: false });
+    await expect(fs.readdir(runDir)).resolves.toEqual(["plan.json"]);
+    await expect(fs.readFile(path.join(runDir, "plan.json"), "utf8")).resolves.toBe(oldPlan);
+    await expect(runPanelAction(deps, "swarm-export", { runId: "standalone" })).resolves.toMatchObject({
+      ok: true, swarm: { active: { runId: "standalone", threads: [{ status: "waiting" }] } },
+    });
+    await expect(runPanelAction(deps, "swarm-sync", { runId: "standalone" })).resolves.toMatchObject({ ok: true });
+  });
+});
+
+describe("GET ?swarm=1 and ?swarmShot= routes", () => {
+  it("guards reads and serves cache-control: private for JSON and image bytes", async () => {
+    const sharedDir = await makeTempDir();
+    const runDir = path.join(sharedDir, "swarms", "run-http");
+    await fs.mkdir(runDir, { recursive: true });
+    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({ goal: "HTTP test", threads: [], tasks: [] }));
+    await fs.writeFile(path.join(runDir, "view.png"), TINY_PNG);
+    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ text: "Screenshot: view.png" }));
+
+    const manifest = fixtureManifest(sharedDir);
+    const readAllowed = vi.fn(() => true);
+    const ctx = {
+      select: () => ({ entry: { id: manifest.id, path: path.join(sharedDir, "squad.json"), manifest }, unknown: false }),
+      reasonFor: () => undefined,
+      readAllowed,
+      items: () => [],
+      deps: {},
+    } as never;
+
+    const handler = createPanelGetHandler(ctx);
+    const invoke = async (urlPath: string) => {
+      let status = 0;
+      let headers: Record<string, string> = {};
+      const chunks: Buffer[] = [];
+      const req = { url: urlPath, headers: {} } as IncomingMessage;
+      const res = {
+        writeHead(code: number, hdrs: Record<string, string>) {
+          status = code;
+          headers = hdrs;
+          return res;
+        },
+        end(body?: Buffer | string) {
+          if (body) chunks.push(Buffer.isBuffer(body) ? body : Buffer.from(body));
+        },
+      } as unknown as ServerResponse;
+      await handler(req, res);
+      return { status, headers, body: Buffer.concat(chunks) };
+    };
+
+    const jsonRes = await invoke("/plugins/clawsquads/panel?swarm=1&squad=squad-alpha");
+    expect(jsonRes.status).toBe(200);
+    expect(jsonRes.headers["cache-control"]).toContain("private");
+    expect(JSON.parse(jsonRes.body.toString("utf8")).active.goal).toBe("HTTP test");
+
+    const shot = JSON.parse(jsonRes.body.toString("utf8")).active.screenshots[0];
+    const shotRes = await invoke("/plugins/clawsquads/panel" + shot.url + "&squad=squad-alpha");
+    expect(shotRes.status).toBe(200);
+    expect(shotRes.headers["content-type"]).toBe("image/png");
+    expect(shotRes.headers["cache-control"]).toBe("private, max-age=60");
+    expect(shotRes.body.equals(TINY_PNG)).toBe(true);
+
+    const badRes = await invoke("/plugins/clawsquads/panel?swarmShot=run-http/../../etc/passwd&squad=squad-alpha");
+    expect(badRes.status).toBe(400);
+    expect(readAllowed).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Swarm Overview UI runtime and stylesheet contracts", () => {
+  it("assembles with the browser runtime and provides a native modal", () => {
+    expect(() => new Function(PANEL_APP_SOURCE)).not.toThrow();
+    expect(PANEL_APP_SOURCE).toContain("function mountSwarmOverview()");
+    expect(PANEL_APP_SOURCE).toContain("function swarmOpenModal(");
+    expect(PANEL_APP_SOURCE).toContain('aria-modal", "true"');
+    expect(PANEL_APP_SOURCE).toContain('existing.showModal()');
+    expect(PANEL_APP_SOURCE).toContain('ev.key === "Escape"');
+    expect(PANEL_APP_SOURCE).toContain("Export as Swarm");
+    expect(PANEL_APP_SOURCE).toContain("Sync Swarm");
+  });
+
+  it("uses token-compliant responsive CSS with align-items: start and >= 12px font floor", () => {
+    const sizes = [...STYLE_SWARM_OVERVIEW.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(5);
+    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(12);
+    expect(STYLE_SWARM_OVERVIEW).toMatch(/\.sw-threads\s*\{[^}]*align-items:\s*start/);
+    expect(STYLE_SWARM_OVERVIEW).toMatch(/\.sw-timeline\s*\{[^}]*align-items:\s*start/);
+    expect(STYLE_SWARM_OVERVIEW).toMatch(/\.sw-feed\s*\{[^}]*align-items:\s*start/);
+    expect(STYLE_SWARM_OVERVIEW).not.toContain("text-transform: uppercase");
+    expect(STYLE_SWARM_OVERVIEW).not.toContain("--font-display");
+    expect(STYLE_SWARM_OVERVIEW).toContain("#swarm-shot-modal");
+  });
+});

@@ -1,0 +1,329 @@
+// The tab's "New squad": the same path as `clawsquads init` — a preset, an id, the layout's
+// directories, the doctor with the host and the registry in its context — so a squad created from
+// a click is exactly one created from the CLI. Nothing is written when the doctor finds an error.
+import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+
+import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { deriveHostMember } from "../../host/member/host-member-derive.js";
+import { listHostAgents, listHostAgentsFromConfig, type HostAgent } from "../../host/host-roster.js";
+import { SQUAD_VERSION_DEFAULT } from "../../manifest/squad-version.js";
+import { DEFAULT_PRESET, instantiatePreset, loadPreset, listPresetNames, UnknownPresetError } from "../../templates/presets.js";
+import { buildDoctorContext, runSquadDoctor } from "../health/squad-doctor.js";
+import { setupModelIssue, withSetupRouting, type SetupModelChoices } from "../routing/model-routing.js";
+import type { ModelRouting } from "../../manifest/squad-manifest.js";
+import { newSquadSandbox, parseSquadManifest, type SquadManifest } from "../../manifest/squad-manifest.js";
+import type { DoctorFinding } from "../squad-method.js";
+import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
+import { ManifestExistsError } from "../../manifest/squad-history.js";
+import { createManifestAtomic } from "../../manifest/manifest-write.js";
+import { fail, type Failure, trimmedString } from "../../values.js";
+
+export type CreateSquadMemberArg = {
+  id: string;
+  coordinator?: boolean;
+  source?: "agent" | "host";
+  name?: string;
+  role?: string;
+  domain?: string;
+  model?: string;
+};
+
+export type CreateSquadArgs = SetupModelChoices & {
+  modelRouting?: ModelRouting;
+  localModel?: string;
+  backend?: "openshell" | "docker" | "off";
+  preset?: string;
+  id?: string;
+  name?: string;
+  sharedDir?: string;
+  privateRoot?: string;
+  /** A host agent that leads a preset squad in place of the preset's own coordinator. */
+  coordinator?: string;
+  /** Build the manifest straight from the host roster instead of a preset — see `membersManifest`. */
+  members?: CreateSquadMemberArg[];
+};
+
+export type CreateSquadDeps = {
+  hostConfig?: unknown;
+  registry: SquadRegistry;
+  run: ClawCommandRunner;
+  createManifest?: typeof createManifestAtomic;
+  mkdir?: (dir: string) => Promise<unknown>;
+};
+
+export type CreateSquadResult =
+  | { ok: true; id: string; manifestPath: string; manifest: SquadManifest; findings: DoctorFinding[] }
+  | { ok: false; errors: string[]; findings: DoctorFinding[] };
+
+type MemberEntry = {
+  id: string;
+  coordinator: boolean;
+  source?: "agent" | "host";
+  name?: string;
+  role?: string;
+  domain?: string;
+  model?: string;
+};
+
+/** Validates the raw `members` arg into member entries: an id per entry, no duplicate id,
+ * at most one `coordinator: true`, and optional hybrid fields (`source`, `name`, `role`, `domain`, `model`). */
+function parseMemberArgs(raw: unknown): { ok: true; entries: MemberEntry[] } | Failure {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return fail("members: at least one member is required");
+  }
+  const entries: MemberEntry[] = [];
+  const seen = new Set<string>();
+  let leaderCount = 0;
+  for (const raw_ of raw) {
+    const entry = raw_ && typeof raw_ === "object" ? (raw_ as Record<string, unknown>) : {};
+    const id = trimmedString(entry.id);
+    if (!id) return fail("members: every entry needs an id");
+    if (seen.has(id)) return fail(`members: duplicate member id ${JSON.stringify(id)}`);
+    seen.add(id);
+    const coordinator = entry.coordinator === true;
+    if (coordinator) leaderCount += 1;
+    const source = entry.source === "agent" || entry.source === "host" ? entry.source : undefined;
+    entries.push({
+      id,
+      coordinator,
+      ...(source ? { source } : {}),
+      ...(trimmedString(entry.name) ? { name: trimmedString(entry.name)! } : {}),
+      ...(trimmedString(entry.role) ? { role: trimmedString(entry.role)! } : {}),
+      ...(trimmedString(entry.domain) ? { domain: trimmedString(entry.domain)! } : {}),
+      ...(trimmedString(entry.model) ? { model: trimmedString(entry.model)! } : {}),
+    });
+  }
+  if (leaderCount > 1) return fail("members: at most one entry may set coordinator: true");
+  return { ok: true, entries };
+}
+
+/**
+ * Builds a manifest object from the host roster and/or new agent members (hybrid support):
+ * `source: "host"` (or an omitted source matching a known host agent) attaches the host agent;
+ * `source: "agent"` creates a new squad member alongside it.
+ */
+function membersManifest(
+  entries: MemberEntry[],
+  hostById: Map<string, HostAgent>,
+  install: { squadId: string; sharedDir: string; privateRoot: string; name?: string; backend?: CreateSquadArgs["backend"] },
+): unknown {
+  const leaderEntry = entries.find((entry) => entry.coordinator) ?? entries[0]!;
+  const takenDomains = new Set<string>();
+  const agentFor = (id: string): HostAgent => hostById.get(id) ?? { id };
+  const buildEntry = (entry: MemberEntry, isCoordinator: boolean) => {
+    const resolvedSource = entry.source ?? "host";
+    if (resolvedSource === "host") {
+      const derived = deriveHostMember(agentFor(entry.id), { coordinator: isCoordinator, takenDomains });
+      if (!isCoordinator && "domain" in derived && derived.domain) takenDomains.add(derived.domain);
+      return {
+        ...derived,
+        ...(entry.role ? { role: entry.role } : {}),
+        ...(entry.model ? { model: entry.model } : {}),
+        ...(!isCoordinator && entry.domain ? { domain: entry.domain } : {}),
+        ...(entry.name ? { identity: { name: entry.name } } : {}),
+      };
+    }
+    const domain = entry.domain ?? entry.id;
+    if (!isCoordinator) takenDomains.add(domain);
+    return {
+      id: entry.id,
+      source: "agent" as const,
+      role: entry.role ?? (isCoordinator ? "coordinator" : "specialist"),
+      ...(!isCoordinator ? { domain } : {}),
+      ...(entry.model ? { model: entry.model } : {}),
+      ...(entry.name ? { identity: { name: entry.name } } : {}),
+    };
+  };
+  const coordinator = buildEntry(leaderEntry, true);
+  const specialists = entries
+    .filter((entry) => entry !== leaderEntry)
+    .map((entry) => buildEntry(entry, false));
+  return {
+    schemaVersion: 1,
+    version: SQUAD_VERSION_DEFAULT,
+    id: install.squadId,
+    ...(install.name ? { name: install.name } : {}),
+    sharedDir: path.resolve(install.sharedDir),
+    privateRoot: path.resolve(install.privateRoot),
+    sharedMount: "/squad",
+    coordinator,
+    specialists,
+    ephemerals: [],
+    // Attachments keep host isolation. Save the default for managed members and profiles added later.
+    sandbox: newSquadSandbox({}, install.backend),
+  };
+}
+
+/**
+ * The one write behind every way a squad is created: parse, doctor, folders, then an exclusive
+ * create, so two requests for the same id cannot both succeed.
+ */
+async function writeNewSquad(
+  deps: CreateSquadDeps,
+  target: { id: string; home: string; manifestPath: string },
+  manifestObject: unknown,
+  options: { roster?: HostAgent[]; withSharedDir?: boolean; setup?: Record<string, unknown> } = {},
+): Promise<CreateSquadResult> {
+  const setup = options.setup;
+  let routed: unknown;
+  try {
+    routed = withSetupRouting(manifestObject, setup?.modelRouting, setup?.localModel, setup);
+  } catch (error) {
+    return { ok: false, errors: [formatErrorMessage(error)], findings: [] };
+  }
+  const parsed = parseSquadManifest(routed);
+  if (!parsed.ok) {
+    return { ok: false, errors: parsed.errors, findings: [] };
+  }
+  const ctx = await buildDoctorContext(deps.run, { ...doctorContextFrom(deps.registry, target.id), hostConfig: deps.hostConfig }, {
+    manifest: parsed.manifest, roster: options.roster,
+  });
+  const finalManifest = parsed.manifest;
+  const doctor = runSquadDoctor(finalManifest, ctx);
+  const errors = doctor.findings.filter((finding) => finding.severity === "error");
+  if (errors.length) {
+    return { ok: false, errors: errors.map((f) => `${f.code} ${f.path}: ${f.message}`), findings: doctor.findings };
+  }
+  if (options.setup) {
+    const issue = setupModelIssue(finalManifest, options.setup.localModel, ctx.modelsFull, options.setup);
+    if (issue) return { ok: false, errors: [issue], findings: [] };
+  }
+  const mkdir = deps.mkdir ?? ((dir: string) => fs.mkdir(dir, { recursive: true }));
+  await mkdir(target.home);
+  // A host-agent squad has no apply step that would create its shared folder.
+  if (options.withSharedDir) await mkdir(path.resolve(finalManifest.sharedDir));
+  try {
+    await (deps.createManifest ?? createManifestAtomic)(target.manifestPath, finalManifest);
+  } catch (error) {
+    if (!(error instanceof ManifestExistsError)) throw error;
+    return { ok: false, errors: [`a squad ${JSON.stringify(target.id)} already exists at ${target.manifestPath}`], findings: [] };
+  }
+  deps.registry.invalidate();
+  return { ok: true, id: target.id, manifestPath: target.manifestPath, manifest: finalManifest, findings: doctor.findings };
+}
+
+/**
+ * The `members` path: build a manifest straight from the host roster (`membersManifest`), no
+ * preset, then parse/doctor/write exactly like the preset path below. Kept as its own function so
+ * the preset path stays untouched.
+ */
+async function createSquadFromMembers(
+  deps: CreateSquadDeps,
+  args: Record<string, unknown>,
+  id: string,
+  home: string,
+  manifestPath: string,
+): Promise<CreateSquadResult> {
+  const parsedMembers = parseMemberArgs(args.members);
+  if (!parsedMembers.ok) {
+    return { ok: false, errors: parsedMembers.errors, findings: [] };
+  }
+  // Only attached members need host facts to derive the draft. Leave model checks until it passes preflight.
+  let roster: HostAgent[] | undefined;
+  if (parsedMembers.entries.some((entry) => entry.source !== "agent")) {
+    try {
+      roster = listHostAgentsFromConfig(deps.hostConfig) ?? await listHostAgents(deps.run);
+    } catch {
+      return { ok: false, errors: ["Cannot verify the OpenClaw agents to attach."], findings: [] };
+    }
+  }
+  const hostById = new Map((roster ?? []).map((agent) => [agent.id, agent] as const));
+  const manifestObject = membersManifest(parsedMembers.entries, hostById, {
+    backend: args.backend as CreateSquadArgs["backend"],
+    squadId: id,
+    sharedDir: trimmedString(args.sharedDir) ?? path.join(home, "shared"),
+    privateRoot: trimmedString(args.privateRoot) ?? path.join(home, "private"),
+    name: trimmedString(args.name),
+  });
+  return writeNewSquad(deps, { id, home, manifestPath }, manifestObject, { roster, withSharedDir: true, setup: args });
+}
+
+function parseMemberNames(raw: unknown): { ok: true; memberNames?: Record<string, string> } | Failure {
+  if (raw === undefined) return { ok: true };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return fail("memberNames must be an object mapping role ids to names");
+  }
+  const out: Record<string, string> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== "string") {
+      return fail(`memberNames.${id} must be a string`);
+    }
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 80) {
+      return fail(`Display name for "${id}" must be 80 characters or fewer.`);
+    }
+    out[id] = trimmed;
+  }
+  return { ok: true, ...(Object.keys(out).length ? { memberNames: out } : {}) };
+}
+
+export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Promise<CreateSquadResult> {
+  const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
+  if (args.backend !== undefined && args.backend !== "openshell" && args.backend !== "docker" && args.backend !== "off") {
+    return { ok: false, errors: ["Choose openshell, docker or off for the sandbox."], findings: [] };
+  }
+  const id = trimmedString(args.id);
+  if (!id) {
+    return { ok: false, errors: ["id is required"], findings: [] };
+  }
+  const home = path.join(deps.registry.squadsDir, id);
+  const manifestPath = path.join(home, SQUAD_MANIFEST_FILE_NAME);
+  if (existsSync(manifestPath) || deps.registry.get(id)) {
+    return { ok: false, errors: [`a squad ${JSON.stringify(id)} already exists at ${manifestPath}`], findings: [] };
+  }
+  // members is the "build it from the roster" path — an alternative to a preset, not a modifier of
+  // one — so it only takes over when no preset was named; an explicit preset always wins.
+  if (args.members !== undefined && trimmedString(args.preset) === undefined) {
+    if (args.roleModels !== undefined) return { ok: false, errors: ["Choose a preset to set roleModels."], findings: [] };
+    return createSquadFromMembers(deps, args, id, home, manifestPath);
+  }
+  const parsedNames = parseMemberNames(args.memberNames);
+  if (!parsedNames.ok) {
+    return { ...parsedNames, findings: [] };
+  }
+  if (args.skin !== undefined && typeof args.skin !== "string") {
+    return { ok: false, errors: ["Choose a valid skin name."], findings: [] };
+  }
+  const skin = trimmedString(args.skin);
+  const presetName = trimmedString(args.preset) ?? DEFAULT_PRESET;
+  let manifestObject: unknown;
+  try {
+    manifestObject = instantiatePreset(await loadPreset(presetName), {
+      backend: args.backend,
+      squadId: id,
+      sharedDir: trimmedString(args.sharedDir) ?? path.join(home, "shared"),
+      privateRoot: trimmedString(args.privateRoot) ?? path.join(home, "private"),
+      name: trimmedString(args.name),
+      coordinator: trimmedString(args.coordinator),
+      ...(skin ? { skin } : {}),
+      ...(parsedNames.memberNames ? { memberNames: parsedNames.memberNames } : {}),
+    });
+  } catch (error) {
+    if (error instanceof UnknownPresetError) {
+      return { ok: false, errors: [`unknown preset ${JSON.stringify(presetName)}; available: ${(await listPresetNames()).join(", ")}`], findings: [] };
+    }
+    throw error;
+  }
+  return writeNewSquad(deps, { id, home, manifestPath }, manifestObject, { setup: args });
+}
+
+/**
+ * Creates a squad from a manifest object the caller built (an approved proposal): the same parse,
+ * doctor and exclusive create as the preset path, and the same refusal when the squad already exists.
+ */
+export async function createSquadFromManifest(deps: CreateSquadDeps, manifestObject: unknown): Promise<CreateSquadResult> {
+  const id = trimmedString((manifestObject as { id?: unknown } | null)?.id);
+  if (!id) {
+    return { ok: false, errors: ["id is required"], findings: [] };
+  }
+  const home = path.join(deps.registry.squadsDir, id);
+  const manifestPath = path.join(home, SQUAD_MANIFEST_FILE_NAME);
+  if (existsSync(manifestPath) || deps.registry.get(id)) {
+    return { ok: false, errors: [`a squad ${JSON.stringify(id)} already exists at ${manifestPath}`], findings: [] };
+  }
+  return writeNewSquad(deps, { id, home, manifestPath }, manifestObject);
+}

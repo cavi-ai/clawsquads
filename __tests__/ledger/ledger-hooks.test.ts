@@ -1,0 +1,323 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { OpenClawPluginApi } from "../../api.js";
+import { registerLedgerHooks } from "../../src/ledger/hooks.js";
+import { openLedger, type Ledger } from "../../src/ledger/store.js";
+import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+
+const roots: string[] = [];
+async function tempLedger(): Promise<Ledger> {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-ledger-hooks-")));
+  roots.push(dir);
+  return openLedger(path.join(dir, "ledger.sqlite"));
+}
+afterEach(async () => {
+  while (roots.length) {
+    const dir = roots.pop();
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+function manifest(): SquadManifest {
+  const result = parseSquadManifest({
+    schemaVersion: 1,
+    id: "squad-alpha",
+    sharedDir: "/srv/a/shared",
+    privateRoot: "/srv/a/private",
+    coordinator: { id: "member-one" },
+  });
+  if (!result.ok) throw new Error(result.errors.join("; "));
+  return result.manifest;
+}
+
+type Handler = (event: unknown, ctx: unknown) => void;
+
+function fakeApi(): { api: OpenClawPluginApi; emit: (name: string, event: unknown, ctx: unknown) => void } {
+  const handlers: Record<string, Handler> = {};
+  const api = {
+    on: (name: string, fn: Handler) => {
+      handlers[name] = fn;
+    },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+  } as unknown as OpenClawPluginApi;
+  return { api, emit: (name, event, ctx) => handlers[name]?.(event, ctx) };
+}
+
+function ctx(overrides: Record<string, unknown> = {}) {
+  return {
+    agentId: "member-one",
+    sessionKey: "agent:member-one:main",
+    runId: "r1",
+    modelId: "gemma4",
+    modelProviderId: "ollama",
+    ...overrides,
+  };
+}
+
+describe("registerLedgerHooks", () => {
+  it("reports an unfinished run from its first model call: the open call, then calls, tokens and tool, and drops it once the run ends", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    let now = 1000;
+    const hooks = registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => now });
+    const base = { member: "member-one", sessionKey: "agent:member-one:main", startedAt: 1000 };
+    emit("llm_input", { runId: "r1" }, ctx());
+    expect(hooks.inFlight()).toEqual([{ ...base, lastAt: 1000, calls: 0, tokens: 0, tools: 0, thinkingSince: 1000 }]);
+    now = 2000;
+    emit("llm_output", { runId: "r1", usage: { input: 100, output: 20 } }, ctx());
+    now = 3000;
+    emit("before_tool_call", { toolName: "exec" }, ctx());
+    expect(hooks.inFlight()).toEqual([{ ...base, lastAt: 3000, calls: 1, tokens: 120, tools: 1, tool: "exec", toolAt: 3000 }]);
+    emit("agent_end", { runId: "r1", messages: [], success: true }, ctx());
+    expect(hooks.inFlight()).toEqual([]);
+    emit("llm_output", { runId: "r1", usage: { input: 5, output: 5 } }, ctx());
+    expect(hooks.inFlight()).toEqual([]);
+  });
+
+  it("reports nothing for an agent that is in no squad", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    const hooks = registerLedgerHooks(api, { store, memberSquad: () => undefined, now: () => 1000 });
+    emit("llm_input", { runId: "r1" }, ctx());
+    expect(hooks.inFlight()).toEqual([]);
+  });
+
+  it("keeps the total but assigns no provider to calls spanning two endpoints", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit(
+      "llm_output",
+      { runId: "r1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx(),
+    );
+    emit(
+      "llm_output",
+      { runId: "r1", sessionId: "s", provider: "llama-cpp", model: "gemma4", usage: { input: 20, output: 7 } },
+      ctx(),
+    );
+    emit("agent_end", { runId: "r1", messages: [], success: true, durationMs: 4200 }, ctx());
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({
+        runId: "r1",
+        inputTokens: 30,
+        outputTokens: 12,
+        tokens: 42,
+        calls: 2,
+        success: true,
+        durationMs: 4200,
+        model: "unknown",
+      }),
+    ]);
+    expect(store.listAgentRuns({ member: "member-one" })[0]?.provider).toBeUndefined();
+    expect(store.usageBySession([ctx().sessionKey]).get(ctx().sessionKey)).toMatchObject({ model: "unknown", tokens: 42 });
+    store.close();
+  });
+
+  it("agent_end with a different runId than llm_output still finds the usage by sessionKey", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit(
+      "llm_output",
+      { runId: "attempt-1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx({ runId: "attempt-1", sessionKey: "agent:member-one:main" }),
+    );
+    emit(
+      "agent_end",
+      { runId: "run-1", messages: [], success: true, durationMs: 4200 },
+      ctx({ runId: "run-1", sessionKey: "agent:member-one:main" }),
+    );
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({
+        runId: "run-1",
+        inputTokens: 10,
+        outputTokens: 5,
+        tokens: 15,
+        calls: 1,
+        success: true,
+        durationMs: 4200,
+        model: "gemma4",
+      }),
+    ]);
+    store.close();
+  });
+
+  it("ignores agents that are not standing members", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => null, now: () => 1000 });
+
+    emit(
+      "llm_output",
+      { runId: "r1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx(),
+    );
+    emit("agent_end", { runId: "r1", messages: [], success: true }, ctx());
+
+    expect(store.listAgentRuns()).toEqual([]);
+    store.close();
+  });
+
+  it("agent_end without any llm_output still records a run with zero tokens", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit(
+      "agent_end",
+      { runId: "r2", messages: [], success: false, error: "boom" },
+      ctx({ runId: "r2", sessionKey: "agent:member-one:other" }),
+    );
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({
+        runId: "r2",
+        inputTokens: 0,
+        outputTokens: 0,
+        tokens: 0,
+        calls: 0,
+        success: false,
+        error: "boom",
+      }),
+    ]);
+    store.close();
+  });
+
+  it("a trailing llm_output after agent_end patches the already-recorded row (real host ordering, W9 item 1)", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit("agent_end", { runId: "r1", messages: [], success: true, durationMs: 4200 }, ctx());
+    // Zero-usage row recorded first, exactly like "agent_end without any llm_output" above.
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({ runId: "r1", inputTokens: 0, outputTokens: 0, tokens: 0, calls: 0 }),
+    ]);
+
+    emit(
+      "llm_output",
+      { runId: "r1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx(),
+    );
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({
+        runId: "r1",
+        inputTokens: 10,
+        outputTokens: 5,
+        tokens: 15,
+        calls: 1,
+        success: true,
+        durationMs: 4200,
+        model: "gemma4",
+      }),
+    ]);
+    store.close();
+  });
+
+  it("preserves nested native model ids and handles a late endpoint switch", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit("agent_end", { runId: "r1", messages: [], success: true, durationMs: 4200 }, ctx());
+    const event = { runId: "r1", sessionId: "s", provider: "openrouter", model: "openrouter/auto", resolvedRef: "openrouter/openrouter/auto" };
+    emit("llm_output", { ...event, usage: { input: 10, output: 5 } }, ctx());
+    emit("llm_output", { ...event, model: event.resolvedRef, usage: { input: 20, output: 7 } }, ctx());
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({ runId: "r1", inputTokens: 30, outputTokens: 12, tokens: 42, calls: 2 }),
+    ]);
+    expect(store.usageByMember(0)["member-one"]?.model).toBe("openrouter/openrouter/auto");
+    emit("llm_output", { ...event, model: "other", resolvedRef: "openrouter/other", usage: { input: 1 } }, ctx());
+    emit("llm_output", { ...event, usage: { input: 2 } }, ctx());
+    expect(store.usageByMember(0)["member-one"]).toMatchObject({ model: "unknown", tokens: 45 });
+    store.close();
+  });
+
+  it("a trailing llm_output patches by sessionKey even when its runId differs from agent_end's", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit(
+      "agent_end",
+      { runId: "run-1", messages: [], success: true, durationMs: 4200 },
+      ctx({ runId: "run-1", sessionKey: "agent:member-one:main" }),
+    );
+    emit(
+      "llm_output",
+      { runId: "attempt-1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx({ runId: "attempt-1", sessionKey: "agent:member-one:main" }),
+    );
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({ runId: "run-1", inputTokens: 10, outputTokens: 5, tokens: 15, calls: 1 }),
+    ]);
+    store.close();
+  });
+
+  it("drops stale accumulators", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    let now = 0;
+    registerLedgerHooks(api, {
+      store,
+      memberSquad: () => manifest(),
+      now: () => now,
+      staleAfterMs: 24 * 60 * 60 * 1000,
+    });
+
+    now = 0;
+    emit(
+      "llm_output",
+      { runId: "r1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx({ runId: "r1", sessionKey: "agent:member-one:main" }),
+    );
+
+    // A different accumulator's event 25h later sweeps the first one out.
+    now = 25 * 60 * 60 * 1000;
+    emit(
+      "llm_output",
+      { runId: "r3", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 1, output: 1 } },
+      ctx({ runId: "r3", sessionKey: "agent:member-one:other" }),
+    );
+
+    emit("agent_end", { runId: "r1", messages: [], success: true }, ctx({ runId: "r1", sessionKey: "agent:member-one:main" }));
+
+    expect(store.listAgentRuns({ member: "member-one", sessionKey: "agent:member-one:main" })).toEqual([
+      expect.objectContaining({ runId: "r1", inputTokens: 0, outputTokens: 0, tokens: 0, calls: 0 }),
+    ]);
+    store.close();
+  });
+
+  it("never throws when the member lookup itself throws", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, {
+      store,
+      memberSquad: () => {
+        throw new Error("boom");
+      },
+      now: () => 1000,
+    });
+
+    expect(() =>
+      emit(
+        "llm_output",
+        { runId: "r1", sessionId: "s", provider: "p", model: "m", usage: { input: 1, output: 1 } },
+        ctx(),
+      ),
+    ).not.toThrow();
+    expect(() => emit("agent_end", { runId: "r1", messages: [], success: true }, ctx())).not.toThrow();
+    store.close();
+  });
+});

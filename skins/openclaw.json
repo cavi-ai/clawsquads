@@ -1,0 +1,30 @@
+{
+  "id": "openclaw",
+  "label": "OpenClaw Native",
+  "tokens": {
+    "bg": "#0e1015",
+    "bg2": "#13151b",
+    "ink": "#f4f4f5",
+    "dim": "#8b8b94",
+    "gold": "#ff5c5c",
+    "hot": "#ff7070",
+    "cyan": "#14b8a6",
+    "lime": "#22c55e",
+    "red": "#f87171",
+    "orange": "#f59e0b",
+    "shadow": "#000000",
+    "tile": "#191c24",
+    "tile2": "#1f2330"
+  },
+  "font": "\"Instrument Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+  "flags": { "pixelate": false, "scanlines": false },
+  "shape": {
+    "radius": "md",
+    "borderWidth": "hairline",
+    "density": "cozy",
+    "caseStyle": "sentence",
+    "shadowStyle": "soft",
+    "motion": "none",
+    "tileStyle": "card"
+  }
+}

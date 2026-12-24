@@ -1,0 +1,319 @@
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import path from "node:path";
+import { defaultTemplateExportDir, exportSquadTemplates } from "../templates/template-export.js";
+import { factsFilePath } from "../memory/paths.js";
+import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { disbandSquad, managedSquadDir } from "../squad/lifecycle/squad-disband.js";
+import { resolveMemberScope, resolveSquadMemoryDir } from "../squad/squad-memory.js";
+import { liveSwapRefusal } from "../host/gateway-active-work.js";
+import { planLibrary } from "../library/knowledge-setup.js";
+import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.js";
+import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
+import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
+import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
+import { buildBoardUpsert } from "../workboard/board-spec.js";
+import { createKeyedMutex } from "../util/concurrency.js";
+import { str } from "./helpers.js";
+import type { PanelActionDeps, PanelActionResult, SquadProposalActionDeps } from "./types.js";
+
+export async function runSetIdentity(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const memberId = str(args.member)?.trim();
+  if (!memberId) {
+    return { ok: false, errors: ["set-identity needs member"] };
+  }
+  const result = await deps.identitySet(
+    {
+      manifest,
+      manifestPath: deps.manifestPath,
+      memberId,
+      name: str(args.name),
+      emoji: str(args.emoji),
+      avatar: str(args.avatar),
+    },
+    { run: deps.run },
+  );
+  if (!result.ok) {
+    return { ok: false, errors: result.errors };
+  }
+  return { ok: true, manifest: "written", host: result.host };
+}
+
+/**
+ * `squad-up`: without `confirm` the plan (nothing changes); with `confirm: true` the CLI's `up` for this
+ * squad, refused on a busy gateway and, for a template member whose Add raises host trust warnings,
+ * until the operator passes `acknowledgeTemplateRisk: true`.
+ */
+export async function runSquadUp(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const ops = deps.squadUp;
+  if (!ops) {
+    return { ok: false, errors: ["squad-up is not available on this install"] };
+  }
+  if (args.confirm !== true) {
+    return { ok: true, plan: await ops.plan(deps.manifestPath, manifest) };
+  }
+  const busy = await (deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)))();
+  if (busy) {
+    return { ok: false, errors: [busy] };
+  }
+  const acknowledgeTemplateRisk = args.acknowledgeTemplateRisk === true;
+  if (!acknowledgeTemplateRisk) {
+    const warnings = (await ops.plan(deps.manifestPath, manifest)).templateRisk?.warnings ?? [];
+    if (warnings.length) {
+      return {
+        ok: false,
+        errors: [`template members need the operator's review: ${warnings.join("; ")}. Review the Template, then confirm with acknowledgeTemplateRisk: true`],
+      };
+    }
+  }
+  const { result, stamp } = await ops.run(deps.manifestPath, manifest, { acknowledgeTemplateRisk });
+  const failure = upFailureMessage(result);
+  if (failure) {
+    return { ok: false, errors: [failure] };
+  }
+  // The panel only serves squads its registry resolves, so the manifest is served by construction.
+  return { ok: true, ...result, served: true, ...(stamp ? { ledger: stamp } : {}) };
+}
+
+/**
+ * `library-setup`: without `confirm` the config changes the library setup would make (nothing is
+ * written); with `confirm: true` the same run `clawsquads library setup` does, refused on a busy gateway.
+ */
+export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const mutateConfig = deps.mutateConfig;
+  if (!mutateConfig) return { ok: false, errors: ["library-setup is not available on this install"] };
+  if (args.mode !== "team" && args.mode !== "own") return { ok: false, errors: ["mode must be team or own"] };
+  const mode = args.mode;
+  const switchMemory = args.switchMemory === true;
+  if (args.confirm !== true) {
+    const plan = planLibrary({ manifest, hostConfig: await readHostLibraryConfig(deps.run), mode, switchMemory });
+    return { ok: true, plan: { changes: plan.changes, refusals: plan.refusals.map((r) => r.message) } };
+  }
+  const busy = await (deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)))();
+  if (busy) return { ok: false, errors: [busy] };
+  const result = await runLibrarySetup({ manifest, mode, switchMemory, noPing: args.ping === false, run: deps.run, mutateConfig, hostConfig: deps.readHostConfig?.() });
+  if (result.refusals.length) return { ok: false, errors: result.refusals.map((r) => r.message) };
+  return {
+    ok: true,
+    changes: result.applied,
+    guide: result.file?.state ?? "kept",
+    cards: { created: result.cards?.created.length ?? 0, reused: result.cards?.reused.length ?? 0 },
+    refusals: result.cards?.failed.map(card => card.error) ?? [],
+  };
+}
+
+export const SQUAD_PROPOSAL_ACTIONS: ReadonlySet<string> = new Set([
+  "squad-proposal-approve",
+  "squad-proposal-reject",
+  "squad-proposal-update",
+]);
+
+/**
+ * `squad-proposal-approve`: without `confirm` the plan `squad-up` would show for the squad the proposal
+ * creates (nothing is written); with `confirm: true` the squad's manifest through create-squad, then
+ * the same `up` ops as `squad-up`, then the proposal is marked approved (only after `up` succeeds).
+ * `squad-proposal-update` edits a pending proposal in place and re-runs doctor.
+ * `squad-proposal-reject` marks it rejected.
+ */
+const proposalWrites = createKeyedMutex();
+type ApprovedProposal = { refusal: (proposal: SquadProposal) => string | undefined; templateWarnings?: readonly string[] };
+
+export async function runSquadProposalAction(deps: SquadProposalActionDeps, action: string, rawArgs: unknown, approved?: ApprovedProposal): Promise<PanelActionResult> {
+  const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
+  const id = str(args.id);
+  if (!id) {
+    return { ok: false, errors: [`${action} needs id`] };
+  }
+  return proposalWrites.runExclusive(id, () => executeSquadProposalAction(deps, action, args, id, approved));
+}
+
+async function executeSquadProposalAction(
+  deps: SquadProposalActionDeps,
+  action: string,
+  args: Record<string, unknown>,
+  id: string,
+  approved?: ApprovedProposal,
+): Promise<PanelActionResult> {
+  const proposal = await deps.proposals.get(id);
+  if (!proposal) {
+    return { ok: false, errors: [`no pending squad proposal ${JSON.stringify(id.slice(0, 80))}`], missing: true };
+  }
+  const refusal = approved?.refusal(proposal);
+  if (refusal) return { ok: false, errors: [refusal] };
+  if (action === "squad-proposal-reject") {
+    if (!await deps.proposals.resolve(id, "rejected")) return { ok: false, errors: ["Proposal is no longer pending."], missing: true };
+    void deps.proposalOutcome?.(id, `The proposal for squad ${proposal.squad.id} was rejected.`, proposal.squad.modelRouting === "local-only");
+    return { ok: true, rejected: id };
+  }
+  if (action === "squad-proposal-update") {
+    const parsedInput = parseSquadProposalInput({
+      goal: typeof args.goal === "string" && args.goal.trim() ? args.goal : proposal.goal,
+      squad: args.squad,
+    });
+    if (!parsedInput.ok) {
+      return { ok: false, errors: parsedInput.errors };
+    }
+    const evalUpdated = await evaluateProposal(parsedInput.squad, {
+      registry: deps.registry,
+      run: deps.run,
+      proposedBy: proposal.proposedBy,
+      allowResume: true,
+      ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}),
+    });
+    const conflict = evalUpdated.errors.find((issue) => issue.code === "squad-exists");
+    if (conflict) return { ok: false, errors: [conflict.message] };
+    const updated = await deps.proposals.update(id, { goal: parsedInput.goal, squad: parsedInput.squad });
+    if (!updated) {
+      return { ok: false, errors: [`no pending squad proposal ${JSON.stringify(id.slice(0, 80))}`] };
+    }
+    return {
+      ok: true,
+      proposal: {
+        id: updated.id,
+        createdAt: updated.createdAt,
+        proposedBy: updated.proposedBy,
+        goal: updated.goal,
+        squad: updated.squad,
+        doctor: { errors: evalUpdated.errors, warnings: evalUpdated.warnings },
+        status: "pending",
+      },
+    };
+  }
+  const confirm = args.confirm === true;
+  if (confirm) {
+    const busy = await (deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)))();
+    if (busy) {
+      return { ok: false, errors: [busy] };
+    }
+  }
+  const evaluation = await evaluateProposal(proposal.squad, {
+    registry: deps.registry,
+    run: deps.run,
+    proposedBy: proposal.proposedBy,
+    allowResume: true,
+    ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}),
+  });
+  const targetManifest = evaluation.manifest;
+  if (evaluation.errors.length || !targetManifest) {
+    return { ok: false, errors: evaluation.errors.map((issue) => `${issue.code}: ${issue.message}`) };
+  }
+  const manifestPath = squadManifestPathFor(deps.registry, proposal.squad.id);
+  if (!confirm) {
+    return { ok: true, plan: await deps.squadUp.plan(manifestPath, targetManifest) };
+  }
+  let acknowledgeTemplateRisk = args.acknowledgeTemplateRisk === true;
+  if (approved || !acknowledgeTemplateRisk) {
+    const warnings = (await deps.squadUp.plan(manifestPath, targetManifest)).templateRisk?.warnings ?? [];
+    const approvedWarnings = approved?.templateWarnings;
+    acknowledgeTemplateRisk = Boolean(approvedWarnings && JSON.stringify(warnings) === JSON.stringify(approvedWarnings));
+    if (warnings.length && !acknowledgeTemplateRisk) {
+      return {
+        ok: false,
+        errors: [`template members need the operator's review: ${warnings.join("; ")}. Review the Template, then confirm with acknowledgeTemplateRisk: true`],
+      };
+    }
+  }
+  if (approved) {
+    const current = await deps.proposals.get(id);
+    if (!current) return { ok: false, errors: [`proposal ${id} is no longer pending`], missing: true };
+    const refusal = approved.refusal(current);
+    if (refusal) return { ok: false, errors: [refusal] };
+  }
+  let createdId = targetManifest.id;
+  let createdPath = manifestPath;
+  let createdManifest = targetManifest;
+  if (!evaluation.resumeSaved) {
+    const created = await (deps.createSquad ?? ((manifestObject) => createSquadFromManifest({ registry: deps.registry, run: deps.run }, manifestObject)))(
+      evaluation.manifestObject,
+    );
+    if (!created.ok) {
+      return { ok: false, errors: created.errors };
+    }
+    createdId = created.id;
+    createdPath = created.manifestPath;
+    createdManifest = created.manifest;
+  }
+  const { result, stamp } = await deps.squadUp.run(createdPath, createdManifest, { acknowledgeTemplateRisk });
+  const failure = upFailureMessage(result);
+  if (failure) {
+    return { ok: false, errors: [`squad ${createdId} is saved but proposal stays pending for retry; ${failure}`] };
+  }
+  await deps.proposals.resolve(id, "approved");
+  void deps.proposalOutcome?.(id, `Squad ${createdId} was created.`, createdManifest.modelRouting === "local-only");
+  return { ok: true, squad: createdId, ...result, served: true, ...(stamp ? { ledger: stamp } : {}) };
+}
+
+/**
+ * `remove-squad`: disbands a squad under `registry.squadsDir` behind `confirm: true`. Every member stays
+ * an agent with its workspace (squad-disband.ts). Refuses any directory outside `squadsDir`.
+ */
+export async function runRemoveSquad(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  if (args.confirm !== true) {
+    return { ok: false, errors: ["remove-squad needs confirm: true"] };
+  }
+  if (!deps.registry) {
+    return { ok: false, errors: ["remove-squad is not available on this install"] };
+  }
+  const realSquadDir = await managedSquadDir(deps.registry, manifest.id, deps.manifestPath);
+  if (!realSquadDir) {
+    return { ok: false, errors: [`refusing to remove an unmanaged squad directory: ${path.dirname(path.resolve(deps.manifestPath))}`] };
+  }
+  if (deps.mutateConfig) {
+    const busy = await (deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)))();
+    if (busy) return { ok: false, errors: [busy] };
+  }
+  try {
+    const result = await disbandSquad({ run: deps.run, mutateConfig: deps.mutateConfig }, manifest, realSquadDir);
+    return { ok: true, removed: manifest.id, ...result };
+  } catch (error) {
+    return { ok: false, errors: [`squad ${manifest.id} was not disbanded: ${formatErrorMessage(error)}`] };
+  } finally {
+    deps.registry.invalidate();
+  }
+}
+
+/** The CLI's `export [--build]`: Template packages next to the manifest, built to `.tgz` when asked. */
+export async function runExportTemplates(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  try {
+    const result = await exportSquadTemplates(manifest, {
+      manifestDir: path.dirname(deps.manifestPath),
+      outDir: defaultTemplateExportDir(deps.manifestPath),
+      ...(args.build === true ? { build: deps.run } : {}),
+    });
+    return { ok: true, outDir: result.outDir, members: result.members, skipped: result.skipped };
+  } catch (error) {
+    return { ok: false, errors: [formatErrorMessage(error)] };
+  }
+}
+
+export async function runUpsertBoard(deps: PanelActionDeps, manifest: SquadManifest): Promise<PanelActionResult> {
+  const boardResult = await deps.upsertBoard(deps.run, buildBoardUpsert(manifest, manifest.id), deps.callGateway);
+  if (!boardResult.ok) {
+    return { ok: false, errors: boardResult.errors };
+  }
+  return { ok: true, board: boardResult.board };
+}
+
+export async function runReconcile(deps: PanelActionDeps, manifest: SquadManifest): Promise<PanelActionResult> {
+  const boardResult = await runUpsertBoard(deps, manifest);
+  if (!boardResult.ok) {
+    return boardResult;
+  }
+  // Ensures the on-disk directory for every CURRENT member's memory scope exists, so a fact-store
+  // write does not fail on a missing directory. This never deletes an orphan card (board-sync's
+  // concern) or an orphan memory scope (memory-sync's concern) — both stay informational doctor
+  // findings, because they are data the operator did not ask this action to destroy.
+  const memoryDir = resolveSquadMemoryDir(manifest, deps.memoryDir);
+  const memoryDirsEnsured: string[] = [];
+  for (const member of listFirstClassMembers(manifest)) {
+    const scope = resolveMemberScope(manifest, member.id);
+    if (!scope.ok) continue;
+    const dir = path.dirname(factsFilePath(memoryDir, scope.scope));
+    const createdDir = await deps.mkdir(dir);
+    if (createdDir) memoryDirsEnsured.push(dir);
+  }
+  return { ...boardResult, memoryDirsEnsured };
+}

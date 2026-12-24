@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "description": "Curate team clips into a shared knowledge library and turn verified evidence into executive briefs",
+  "coordinator": {
+    "id": "lead",
+    "role": "research director",
+    "identity": { "name": "Lead", "emoji": "🧭" }
+  },
+  "specialists": [
+    {
+      "id": "librarian",
+      "role": "librarian",
+      "domain": "library",
+      "source": "template",
+      "template": "stock:librarian",
+      "identity": { "name": "Librarian", "emoji": "📚" }
+    },
+    {
+      "id": "analyst",
+      "role": "evidence analyst",
+      "domain": "analysis",
+      "identity": { "name": "Analyst", "emoji": "🔬" }
+    },
+    {
+      "id": "synthesizer",
+      "role": "brief synthesizer",
+      "domain": "synthesis",
+      "identity": { "name": "Synthesizer", "emoji": "🧪" }
+    }
+  ],
+  "ephemerals": [
+    {
+      "id": "clip-triage",
+      "purpose": "Classify incoming web clips, assign topic tags, and extract citation metadata",
+      "thinking": "low",
+      "identity": { "emoji": "🗂️" }
+    },
+    {
+      "id": "fact-checker",
+      "purpose": "Verify a specific claim against primary sources and flag unsupported assertions",
+      "thinking": "medium",
+      "identity": { "emoji": "✅" }
+    }
+  ],
+  "workflows": [
+    {
+      "id": "ingest-to-brief",
+      "name": "Ingest to brief",
+      "goal": "Triage incoming clips into the team library, cross-check claims, and publish an executive brief.",
+      "steps": [
+        {
+          "id": "catalog",
+          "title": "Ingest and catalog incoming clips",
+          "notes": "The clips to ingest are named in the card title or in the lines above this note. If none are named, call workboard_block and ask the operator which clips.",
+          "runner": "librarian",
+          "ephemeral": "clip-triage",
+          "outputs": ["/squad/knowledge/catalog.md"]
+        },
+        {
+          "id": "verify",
+          "title": "Cross-check key claims and sources",
+          "runner": "analyst",
+          "needs": ["catalog"],
+          "ephemeral": "fact-checker",
+          "inputs": ["/squad/knowledge/catalog.md"],
+          "outputs": ["/squad/knowledge/verified-sources.md"]
+        },
+        {
+          "id": "draft-brief",
+          "title": "Synthesize executive research brief",
+          "runner": "synthesizer",
+          "needs": ["verify"],
+          "inputs": ["/squad/knowledge/verified-sources.md"],
+          "outputs": ["/squad/knowledge/brief.md"]
+        },
+        {
+          "id": "publish-brief",
+          "title": "Publish verified brief to team library",
+          "runner": "lead",
+          "needs": ["draft-brief"],
+          "inputs": ["/squad/knowledge/brief.md"],
+          "approval": {
+            "prompt": "Publish the verified brief to the shared team library?"
+          }
+        }
+      ]
+    }
+  ],
+  "sandbox": { "enabled": true },
+  "ui": { "dashboards": ["overview"] }
+}

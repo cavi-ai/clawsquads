@@ -1,0 +1,127 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { applyLibraryChanges } from "../../src/library/knowledge-setup.js";
+import { LIBRARY_CARD_TITLE, runLibrarySetup } from "../../src/library/library-run.js";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { hostFixture } from "../helpers/host-fixture.js";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "library-setup-"));
+});
+afterEach(async () => {
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+function manifest() {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "garden",
+    name: "Garden Crew",
+    sharedDir: path.join(dir, "shared"),
+    privateRoot: path.join(dir, "private"),
+    coordinator: { id: "lead" },
+    specialists: [{ id: "builder" }],
+  });
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+  return parsed.manifest;
+}
+
+describe("runLibrarySetup", () => {
+  it("applies the plan, writes LIBRARY.md and creates one card per member", async () => {
+    const host = hostFixture();
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "team", run: host.run, mutateConfig: host.mutateConfig });
+
+    expect(result.refusals).toEqual([]);
+    expect(host.config).toMatchObject({
+      plugins: {
+        slots: { memory: "knowledge" },
+        entries: { knowledge: { enabled: true, config: { stores: { "squad-garden": { agents: ["lead", "builder"] } } } } },
+      },
+    });
+    expect(result.file?.state).toBe("written");
+    const guide = await fs.readFile(path.join(dir, "shared", "LIBRARY.md"), "utf8");
+    expect(guide).toContain("knowledge_grep");
+    expect(host.cards.map((card) => [card.agentId, card.title])).toEqual([
+      ["lead", LIBRARY_CARD_TITLE],
+      ["builder", LIBRARY_CARD_TITLE],
+    ]);
+    const created = host.calls.find((args) => args[2] === "workboard.cards.create")!;
+    expect((JSON.parse(created[4]!) as { notes: string }).notes).toContain("Read /squad/LIBRARY.md: how this squad searches, remembers and promotes facts in its library.");
+  });
+
+  it("keeps an edited LIBRARY.md and creates no second card on a re-run", async () => {
+    const host = hostFixture();
+    const input = { manifest: manifest(), mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig };
+    await runLibrarySetup(input);
+    const target = path.join(dir, "shared", "LIBRARY.md");
+    await fs.writeFile(target, "our own rules\n");
+
+    const second = await runLibrarySetup(input);
+    expect(second.applied).toEqual([]);
+    expect(second.file?.state).toBe("kept");
+    expect(await fs.readFile(target, "utf8")).toBe("our own rules\n");
+    expect(second.cards?.created).toEqual([]);
+    expect(second.cards?.reused.map((card) => card.member)).toEqual(["lead", "builder"]);
+    expect(host.cards).toHaveLength(2);
+  });
+
+  it("asks again once the earlier card is done", async () => {
+    const host = hostFixture();
+    const input = { manifest: manifest(), mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig };
+    await runLibrarySetup(input);
+    for (const card of host.cards) card.status = "done";
+    const second = await runLibrarySetup(input);
+    expect(second.cards?.created.map((card) => card.member)).toEqual(["lead", "builder"]);
+  });
+
+  it("creates no cards with noPing", async () => {
+    const host = hostFixture();
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "own", noPing: true, run: host.run, mutateConfig: host.mutateConfig });
+    expect(result.cards).toBeUndefined();
+    expect(host.cards).toEqual([]);
+    expect(host.calls.some((args) => args[0] === "workboard" || args[2] === "workboard.cards.create")).toBe(false);
+  });
+
+  it("writes nothing when a member is in another store", async () => {
+    const host = hostFixture({ plugins: { entries: { knowledge: { config: { stores: { research: { agents: ["builder"] } } } } } } });
+    const before = structuredClone(host.config);
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "team", run: host.run, mutateConfig: host.mutateConfig });
+    expect(result.refusals[0]?.code).toBe("member-in-other-store");
+    expect(host.config).toEqual(before);
+    await expect(fs.stat(path.join(dir, "shared", "LIBRARY.md"))).rejects.toThrow();
+    expect(host.cards).toEqual([]);
+  });
+
+  it("refuses a plugin swap while the gateway has work in flight and writes nothing", async () => {
+    const host = hostFixture({}, { rootRequests: 0, activeRuns: 2 });
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "team", run: host.run, mutateConfig: host.mutateConfig });
+    expect(result.refusals).toEqual([
+      expect.objectContaining({ code: "gateway-busy", message: expect.stringContaining("activeRuns=2") }),
+    ]);
+    expect(host.config).toEqual({});
+    expect(host.cards).toEqual([]);
+  });
+
+  it("adds the store without a gateway check when Knowledge is already on", async () => {
+    const host = hostFixture(
+      { plugins: { slots: { memory: "knowledge" }, entries: { knowledge: { enabled: true } } } },
+      { activeRuns: 2 },
+    );
+    const result = await runLibrarySetup({ manifest: manifest(), mode: "team", noPing: true, run: host.run, mutateConfig: host.mutateConfig });
+    expect(result.refusals).toEqual([]);
+    expect(result.applied.map((change) => change.path)).toEqual(["plugins.entries.knowledge.config.stores.squad-garden"]);
+    expect(host.calls.some((args) => args[0] === "gateway")).toBe(false);
+  });
+});
+
+describe("applyLibraryChanges", () => {
+  it("creates missing parents and leaves siblings", () => {
+    const draft: Record<string, unknown> = { plugins: { entries: { other: { enabled: true } } } };
+    applyLibraryChanges(draft, [{ path: "plugins.entries.knowledge.enabled", before: undefined, after: true }]);
+    expect(draft).toEqual({ plugins: { entries: { other: { enabled: true }, knowledge: { enabled: true } } } });
+  });
+});

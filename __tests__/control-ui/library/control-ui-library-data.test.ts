@@ -1,0 +1,289 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  buildLibrarySnapshot,
+  createLibraryCache,
+  readSharedFile,
+  type LibraryPage,
+  type LibrarySnapshot,
+  type LibraryWiki,
+  type WikiReader,
+} from "../../../src/control-ui/library/library-data.js";
+import type { LiveSource } from "../../../src/control-ui/data/live-data.js";
+import { factsFilePath } from "../../../src/memory/paths.js";
+import { serializeFacts, type SquadFact } from "../../../src/memory/fact-format.js";
+import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
+
+const roots: string[] = [];
+async function tempRoot(prefix: string): Promise<string> {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
+  roots.push(root);
+  return root;
+}
+afterEach(async () => {
+  while (roots.length) {
+    const root = roots.pop();
+    if (root) await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+function twoDomainManifest(privateRoot: string, sharedDir: string): SquadManifest {
+  const r = parseSquadManifest({
+    schemaVersion: 1, id: "squad-a", sharedDir, privateRoot,
+    coordinator: { id: "atlas" },
+    specialists: [{ id: "vale", domain: "delivery" }, { id: "rue", domain: "review" }],
+    ephemerals: [{ id: "scout", purpose: "survey" }],
+  });
+  if (!r.ok) throw new Error(r.errors.join("; "));
+  return r.manifest;
+}
+
+function fact(text: string): SquadFact {
+  return { id: text, text, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+}
+
+it("opens only the declared output within a nested workflow directory", async () => {
+  const dir = await tempRoot("nested-handoff-");
+  const sharedDir = path.join(dir, "shared");
+  const manifest = twoDomainManifest(path.join(dir, "private"), sharedDir);
+  manifest.sandbox.enabled = true;
+  manifest.workflows = [{ id: "deliver", steps: [{ id: "plan", title: "Plan", runner: "atlas",
+    outputs: ["/squad/feature/spec.md", "/squad/feature/link.md"] }] }];
+  await fs.mkdir(path.join(sharedDir, "feature"), { recursive: true });
+  await fs.writeFile(path.join(sharedDir, "feature/spec.md"), "Public brief");
+  await fs.writeFile(path.join(sharedDir, "feature/draft.md"), "Draft");
+  await fs.symlink("draft.md", path.join(sharedDir, "feature/link.md"));
+  const snapshot = await buildLibrarySnapshot({ manifest, readWiki: async () => okWiki() });
+  expect(snapshot.shared.files.map(file => file.name)).toEqual(["feature", "feature/spec.md"]);
+  expect(await readSharedFile(sharedDir, "feature/spec.md", manifest)).toMatchObject({ ok: true, body: "Public brief" });
+  for (const name of ["feature/link.md", "feature/draft.md", "feature/../draft.md"]) {
+    expect((await readSharedFile(sharedDir, name, manifest)).ok).toBe(false);
+  }
+});
+
+function okWiki(pages: LibraryPage[] = []): LiveSource<LibraryWiki> {
+  return {
+    ok: true,
+    ms: 0,
+    data: { vaultPath: "/vault", scope: "global", mode: "auto", pages, total: pages.length, shown: pages.length, skipped: 0, agents: {} },
+  };
+}
+function failedWiki(reason: string): LiveSource<LibraryWiki> {
+  return { ok: false, reason, ms: 0 };
+}
+function wikiReader(result: LiveSource<LibraryWiki>): { calls: string[][]; read: WikiReader } {
+  const calls: string[][] = [];
+  return { calls, read: async (agentIds) => { calls.push(agentIds); return result; } };
+}
+
+describe("buildLibrarySnapshot: memory scopes", () => {
+  it("lists squad, domain, and member scopes with real facts; a missing file is [], a directory is an error", async () => {
+    const privateRoot = await tempRoot("clawsquads-lib-priv-");
+    const sharedDir = await tempRoot("clawsquads-lib-shared-");
+    const manifest = twoDomainManifest(privateRoot, sharedDir);
+    const memoryDir = path.join(privateRoot, ".memory");
+
+    async function writeScope(scope: Parameters<typeof factsFilePath>[1], text: string) {
+      const file = factsFilePath(memoryDir, scope);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, serializeFacts([fact(text)], scope ?? {}));
+    }
+    await writeScope({}, "squad fact");
+    await writeScope({ domain: "delivery" }, "delivery fact");
+    // review domain scope file is left unwritten -> [].
+    await writeScope({ member: "atlas" }, "atlas fact");
+    await writeScope({ domain: "delivery", member: "vale" }, "vale fact");
+    // review/rue's file is a directory, not a file -> read error.
+    const rueFile = factsFilePath(memoryDir, { domain: "review", member: "rue" });
+    await fs.mkdir(rueFile, { recursive: true });
+
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    const byLabel = Object.fromEntries(snapshot.memory.scopes.map((s) => [s.label, s]));
+
+    expect(snapshot.memory.dir).toBe(memoryDir);
+    expect(byLabel.squad?.facts.map((f) => f.text)).toEqual(["squad fact"]);
+    expect(byLabel.delivery?.facts.map((f) => f.text)).toEqual(["delivery fact"]);
+    expect(byLabel.review?.facts).toEqual([]);
+    expect(byLabel.review?.error).toBeUndefined();
+    expect(byLabel.atlas?.facts.map((f) => f.text)).toEqual(["atlas fact"]);
+    expect(byLabel["delivery/vale"]?.facts.map((f) => f.text)).toEqual(["vale fact"]);
+    expect(byLabel["review/rue"]?.facts).toEqual([]);
+    expect(byLabel["review/rue"]?.error).toBeTruthy();
+    expect(snapshot.memory.scopes.map((s) => s.label)).toEqual(["squad", "delivery", "review", "atlas", "delivery/vale", "review/rue"]);
+  });
+});
+
+describe("buildLibrarySnapshot: shared directory", () => {
+  it("lists metadata only and reads the selected file on demand", async () => {
+    const privateRoot = await tempRoot("clawsquads-lib-priv-");
+    const sharedDir = await tempRoot("clawsquads-lib-shared-");
+    const manifest = twoDomainManifest(privateRoot, sharedDir);
+
+    await fs.writeFile(path.join(sharedDir, ".hidden"), "secret");
+    await fs.mkdir(path.join(sharedDir, "sub"));
+    const longMd = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
+    await fs.writeFile(path.join(sharedDir, "notes.md"), longMd);
+    await fs.writeFile(path.join(sharedDir, "data.txt"), "raw data");
+
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    expect(snapshot.shared.reason).toBeUndefined();
+    expect(snapshot.shared.files.map((f) => f.name)).toEqual(["data.txt", "notes.md", "sub", ".hidden"]);
+
+    const notes = snapshot.shared.files.find((f) => f.name === "notes.md")!;
+    expect(notes.kind).toBe("file");
+    expect(notes).not.toHaveProperty("preview");
+    expect(await readSharedFile(sharedDir, "notes.md")).toMatchObject({ ok: true, body: longMd });
+
+    const txt = snapshot.shared.files.find((f) => f.name === "data.txt")!;
+    expect(txt).not.toHaveProperty("preview");
+
+    const sub = snapshot.shared.files.find((f) => f.name === "sub")!;
+    expect(sub.kind).toBe("dir");
+
+    const hidden = snapshot.shared.files.find((f) => f.name === ".hidden")!;
+    expect(hidden.hidden).toBe(true);
+  });
+
+  it("degrades to files: [] with a reason when sharedDir is missing", async () => {
+    const privateRoot = await tempRoot("clawsquads-lib-priv-");
+    const sharedDir = path.join(await tempRoot("clawsquads-lib-shared-"), "does-not-exist");
+    const manifest = twoDomainManifest(privateRoot, sharedDir);
+
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    expect(snapshot.shared.files).toEqual([]);
+    expect(snapshot.shared.reason).toBeTruthy();
+  });
+});
+
+describe("buildLibrarySnapshot: wiki", () => {
+  it("calls readWiki with standing member ids only, and a failure still leaves a usable space", async () => {
+    const privateRoot = await tempRoot("clawsquads-lib-priv-");
+    const sharedDir = await tempRoot("clawsquads-lib-shared-");
+    const manifest = twoDomainManifest(privateRoot, sharedDir);
+
+    const wiki = wikiReader(failedWiki("vault unreachable"));
+    const snapshot: LibrarySnapshot = await buildLibrarySnapshot({ manifest, readWiki: wiki.read });
+
+    expect(wiki.calls).toEqual([["atlas", "vale", "rue"]]);
+    expect(snapshot.wiki.ok).toBe(false);
+    const kinds = snapshot.space.bodies.map((b) => b.kind).sort();
+    expect(kinds).toEqual(["planet", "planet", "planet", "ring", "ring", "station", "sun"].sort());
+  });
+});
+
+describe("createLibraryCache", () => {
+  function manifest(id: string, sharedDir: string, privateRoot: string): SquadManifest {
+    const r = parseSquadManifest({ schemaVersion: 1, id, sharedDir, privateRoot, coordinator: { id: "atlas" } });
+    if (!r.ok) throw new Error(r.errors.join("; "));
+    return r.manifest;
+  }
+
+  it("serves cached data inside the TTL and rebuilds after it", async () => {
+    let t = 0, builds = 0;
+    const cached = createLibraryCache(
+      15_000,
+      async () => { builds += 1; return { at: t } as unknown as LibrarySnapshot; },
+      () => t,
+    );
+    const m = manifest("squad-1", "/s/shared", "/s/private");
+    await cached(m); await cached(m);
+    expect(builds).toBe(1);
+    t = 16_000;
+    await cached(m);
+    expect(builds).toBe(2);
+  });
+
+  it("caches two manifests separately", async () => {
+    let builds = 0;
+    const cached = createLibraryCache(15_000, async (m) => { builds += 1; return { at: 0, squad: m.id } as unknown as LibrarySnapshot; });
+    await cached(manifest("squad-1", "/s/shared", "/s/private"));
+    await cached(manifest("squad-2", "/s/shared", "/s/private"));
+    await cached(manifest("squad-1", "/s/shared", "/s/private"));
+    expect(builds).toBe(2);
+  });
+});
+
+describe("readSharedFile", () => {
+  const made: string[] = [];
+  afterEach(async () => {
+    while (made.length) await fs.rm(made.pop()!, { recursive: true, force: true });
+  });
+  async function shared(): Promise<string> {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-shared-")));
+    made.push(dir);
+    return dir;
+  }
+
+  it("returns a text file directly inside the shared dir", async () => {
+    const dir = await shared();
+    await fs.writeFile(path.join(dir, "notes.md"), "# Notes\n\nhello");
+    expect(await readSharedFile(dir, "notes.md")).toEqual({ ok: true, name: "notes.md", body: "# Notes\n\nhello" });
+  });
+
+  it("refuses names that leave the shared dir or reach into a subdirectory", async () => {
+    const dir = await shared();
+    for (const name of ["../secret", "sub/file.md", "..", "", "/etc/passwd"]) {
+      const result = await readSharedFile(dir, name);
+      expect(result.ok, name).toBe(false);
+    }
+  });
+
+  it("refuses a directory, a missing file, a binary file, and a file over 256 KB, each with a reason", async () => {
+    const dir = await shared();
+    await fs.mkdir(path.join(dir, "folder"));
+    await fs.writeFile(path.join(dir, "image.bin"), Buffer.from([0x89, 0x50, 0x00, 0x47]));
+    await fs.writeFile(path.join(dir, "big.txt"), "x".repeat(256 * 1024 + 1));
+    expect(await readSharedFile(dir, "folder")).toEqual({ ok: false, name: "folder", errors: ["folder is not a file"] });
+    expect(await readSharedFile(dir, "missing.md")).toEqual({ ok: false, name: "missing.md", errors: ["missing.md does not exist in the shared dir"] });
+    expect(await readSharedFile(dir, "image.bin")).toEqual({ ok: false, name: "image.bin", errors: ["image.bin is not a text file"] });
+    expect(await readSharedFile(dir, "big.txt")).toEqual({ ok: false, name: "big.txt", errors: ["big.txt is larger than 256 KB"] });
+  });
+
+  it("refuses a symlink that points outside the shared dir", async () => {
+    const dir = await shared();
+    const outside = await shared();
+    await fs.writeFile(path.join(outside, "secret.txt"), "nope");
+    await fs.symlink(path.join(outside, "secret.txt"), path.join(dir, "link.txt"));
+    expect(await readSharedFile(dir, "link.txt")).toEqual({ ok: false, name: "link.txt", errors: ["link.txt is not a file"] });
+  });
+
+  it("reads ClawClip markdown files under clips/ and refuses traversal, other subdirs, and symlinks", async () => {
+    const dir = await shared();
+    const outside = await shared();
+    await fs.mkdir(path.join(dir, "clips"));
+    await fs.writeFile(path.join(dir, "clips", "2026-12-20-demo.md"), "---\ntitle: Demo\n---\n\nClip body");
+    await fs.writeFile(path.join(dir, "clips", "private.txt"), "not a clip");
+    await fs.writeFile(path.join(outside, "secret.md"), "nope");
+    await fs.symlink(path.join(outside, "secret.md"), path.join(dir, "clips", "escape.md"));
+
+    expect(await readSharedFile(dir, "clips/2026-12-20-demo.md")).toEqual({
+      ok: true,
+      name: "clips/2026-12-20-demo.md",
+      body: "---\ntitle: Demo\n---\n\nClip body",
+    });
+    for (const bad of ["clips/../secret.md", "clips/a/b.md", "other/file.md", "clips/escape.md", "clips/private.txt"]) {
+      expect((await readSharedFile(dir, bad)).ok, bad).toBe(false);
+    }
+
+    const privateRoot = await tempRoot("clawsquads-lib-clip-priv-");
+    const manifest = twoDomainManifest(privateRoot, dir);
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    expect(snapshot.shared.files.map((f) => f.name)).toContain("clips/2026-12-20-demo.md");
+    expect(snapshot.shared.files.map((f) => f.name)).not.toContain("clips/escape.md");
+  });
+
+  it("omits previews and files reached through shared-directory symlinks", async () => {
+    const dir = await shared();
+    const outside = await shared();
+    await fs.writeFile(path.join(outside, "private.md"), "outside the squad");
+    await fs.symlink(outside, path.join(dir, "clips"));
+    await fs.symlink(path.join(outside, "private.md"), path.join(dir, "alias.md"));
+    const manifest = twoDomainManifest(await shared(), dir);
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    expect(snapshot.shared.files).toEqual([]);
+    expect((await readSharedFile(dir, "clips/private.md")).ok).toBe(false);
+  });
+});

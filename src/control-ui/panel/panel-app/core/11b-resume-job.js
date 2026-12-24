@@ -1,0 +1,423 @@
+/** After a frame reload the hash still names the running job: re-attach, wait, and land its result
+ * where the synchronous reply would have. */
+async function resumeJob() {
+  var ref = state.jobRef || "";
+  var dot = ref.indexOf(".");
+  if (dot < 1 || SNAPSHOT.configured === false) return;
+  var id = ref.slice(0, dot);
+  var action = ref.slice(dot + 1);
+  var workshop = action === "workshop-item-apply" || action === "workshop-item-discard";
+  var squad = workshop ? SNAPSHOT.squad?.id : undefined;
+  var slot = workshop ? "workshop:resume" : action === "workflow-propose" || action === "workflow-refine" ? "workflow-ask" : action === "scan-propose" ? "scan-ask" : action === "scan-ephemerals" ? "discover" : action === "workshop-teach" ? "teach" : "wfstart:resume";
+  if (workshop) state.workshopRecovery = { slot: slot, action: action, squad: squad };
+  if (action === "workshop-teach") state.teachBusy = true;
+  else if (action === "workflow-propose") state.workflowAskBusy = true;
+  else if (action === "scan-propose") state.scanAskBusy = true;
+  else if (action === "scan-ephemerals") state.discoverBusy = true;
+  PROG[slot] = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
+  render();
+  var job = await waitJob(id, slot, undefined, squad);
+  if (workshop) {
+    delete PROG[slot];
+    state.workshopRecovery = null;
+    if (squad !== SNAPSHOT.squad?.id) return;
+  }
+  setJobRef("");
+  var args = job.args && typeof job.args === "object" ? job.args : {};
+  state.workflowAskBusy = false;
+  state.scanAskBusy = false;
+  state.discoverBusy = false;
+  state.teachBusy = false;
+  if (action === "scan-ephemerals") {
+    var found = job.state === "done" && job.result ? job.result : null;
+    if (found && found.candidates) {
+      state.discover = found.candidates;
+      state.discoverUnscanned = found.unscanned || [];
+    }
+    jobNotice(action, { ok: !!found, errors: job.errors || [] });
+    render();
+    return;
+  }
+  var outcome = jobOutcome(job, workshop ? "workshop" : action === "workflow-start" || action === "workflow-approve" ? "work" : "drawer");
+  jobNotice(action, outcome);
+  if (workshop) {
+    if (outcome.ok) ensureWorkshop(false, true);
+    render();
+    return;
+  }
+  if (!outcome.ok) return;
+  if (action === "workflow-propose" && outcome.proposal) {
+    delete outcome.proposal.project;
+    if (args.project) outcome.proposal.project = args.project;
+    state.workflowProposal = outcome.proposal;
+    state.workflowSessionKey = outcome.sessionKey || "";
+    toast("Workflow proposal is ready to review.", "ok", { label: "Review", run: function () { go(state.view + "/add=workflow"); } });
+  } else if (action === "workflow-refine" && outcome.proposal) {
+    state.workflowProposal = outcome.proposal;
+    state.workflowSessionKey = outcome.sessionKey || "";
+    state.workflowFocusStep = outcome.stepId || "";
+    go(state.view + "/add=workflow");
+  } else if (action === "scan-propose" && outcome.proposal) {
+    var names = args.skills || [];
+    var asked = [];
+    var all = scanCandidates();
+    for (var i = 0; i < all.length; i++) if (names.indexOf(all[i].name) !== -1) asked.push(all[i]);
+    if (asked.length) {
+      state.scanAskResult = { candidates: asked, proposal: outcome.proposal, sessionKey: outcome.sessionKey || "" };
+      toast("Skill proposal is ready to review.", "ok", { label: "Review", run: function () { go(state.view + "/add=scan"); } });
+    } else {
+      toast("The proposal finished but its skill list is not loaded; open SCAN SKILLS and ask again.", "err");
+    }
+  } else if (action === "workshop-teach") {
+    poll();
+  } else if (action === "workflow-start" || action === "workflow-approve") {
+    var wf = args.workflowId || "";
+    var entry = workflowStartEntry(wf);
+    entry.busy = false;
+    entry.result = workflowStartResult(wf, outcome);
+    poll();
+  }
+  render();
+}
+
+/** What save() writes for the squad form's skin field: unchanged (fields.skin, null skinDraft) for a named-skin pick; for SKIN_CUSTOMIZE_SENTINEL,
+ * the draft's kebab id (capped at 32 chars by skins.ts) plus the full Skin object as the POST's skinDraft, so the server writes the skin file
+ * and selects it in one request (register.ts). Pure. */
+function resolveSkinSave(fields) {
+  if (fields.skin !== SKIN_CUSTOMIZE_SENTINEL) return { skin: fields.skin, skinDraft: null };
+  var draft = skinDraftFromFields(fields);
+  var id = kebab(draft.label).slice(0, 32) || "custom";
+  var skinDraft = { id: id, label: draft.label || "Custom", tokens: draft.tokens, flags: draft.flags, shape: draft.shape };
+  if (draft.font) skinDraft.font = draft.font;
+  return { skin: id, skinDraft: skinDraft };
+}
+
+/** Save, busy-guarded: the button disables and the progress slot shows until the write answers. */
+async function save(action) {
+  if (state.saveBusy) return;
+  state.saveBusy = true;
+  render();
+  try {
+    await saveNow(action);
+  } finally {
+    state.saveBusy = false;
+  }
+  render();
+}
+async function saveNow(action) {
+  if (state.move === "assign" || state.move === "identity") {
+    var moveForm = currentForm();
+    if (!moveForm) return;
+    var moveBuilt = actionBody(state.move, moveForm);
+    var moveBody = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: moveBuilt.action, args: moveBuilt.args }, "drawer");
+    if (!moveBody || !moveBody.ok) return;
+    go(state.view);
+    poll();
+    return;
+  }
+  var form = currentForm();
+  if (!form) return;
+  var postBody = { nonce: SNAPSHOT.nonce };
+  if (form.kind === "squad") {
+    var skinSave = resolveSkinSave(form.fields);
+    var squadFields = {};
+    for (var fk in form.fields) squadFields[fk] = form.fields[fk];
+    squadFields.skin = skinSave.skin;
+    form = { kind: form.kind, id: form.id, isNew: form.isNew, fields: squadFields };
+    if (skinSave.skinDraft) postBody.skinDraft = skinSave.skinDraft;
+  }
+  var built = buildProposedManifest(SNAPSHOT, form, action);
+  if (!built.errors && form.kind === "member" && form.isNew && form.fields.source === "host" && state.hostScan && state.hostScan.agent === form.id) {
+    // The Existing-agent form's "Their ephemerals": the member and its checked ephemerals are one
+    // manifest edit, one POST, one nonce.
+    var proposals = hostScanProposals(state.hostScan);
+    if (proposals.length) built = appendEphemerals(built.manifest, proposals);
+  }
+  if (built.errors) {
+    setErrors(built.errors, "drawer");
+    render();
+    return;
+  }
+  postBody.manifest = built.manifest;
+  var body = await post("/plugins/clawsquads/panel/manifest", postBody, "drawer");
+  if (!body || !body.ok) return;
+  go(state.view);
+  poll();
+}
+
+/** What the danger dialog asks before a member or an on-call profile leaves the squad. */
+function removeAsk(id) {
+  var name = displayNameOf(id);
+  return { title: "Remove " + name + " from the squad?", message: name + " leaves this squad. Agents on the gateway are not deleted.", confirmLabel: "Remove " + name };
+}
+/** Remove in a member's or an ephemeral's drawer asks in the danger dialog; only its red button sends the removal, and only while that drawer is still the open one. */
+function removeClick(target) {
+  if (!target.closest("[data-remove]")) return false;
+  var node = state.node || "";
+  if (!node) return true;
+  confirmDanger(removeAsk(node)).then(function (ok) {
+    if (ok && state.node === node) save("remove");
+  });
+  return true;
+}
+
+/** Posts the confirmed dispatch — the only MOVES action with its own button instead of the shared
+ * Save flow, since a dispatch confirmation must never fire from Enter or a generic [data-save]. */
+async function runDispatchAction() {
+  var built = actionBody("dispatch", null);
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: built.action, args: built.args }, "drawer");
+  if (!body || !body.ok) return;
+  state.moveResult = "started " + (body.started || 0) + (body.failures ? " · " + body.failures + " failed" : "");
+  render();
+  poll();
+}
+
+/** Posts the NEXT STEPS "Sync the board" action: upsert-board re-upserts the board's name (no confirm needed, unlike dispatch).
+ * Same busy/result shape as runDispatchAction/giveWork so a click cannot double-fire. */
+async function runSyncBoardAction() {
+  if (state.syncBoardBusy) return;
+  state.syncBoardBusy = true;
+  render();
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "upsert-board", args: {} }, "work");
+  state.syncBoardBusy = false;
+  if (!body || !body.ok) { render(); return; }
+  state.syncBoardResult = "board synced";
+  render();
+  poll();
+}
+/** Posts TEAM CHECK SYNC's "Reconcile" action: re-upserts the board and creates a memory folder for every current member; never removes an orphan
+ * card or memory scope (those stay doctor findings). Same busy/result shape as runSyncBoardAction; the result names what the action's reply says it did. */
+async function runReconcileAction() {
+  if (state.reconcileBusy) return;
+  state.reconcileBusy = true;
+  render();
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "reconcile", args: {} }, "work");
+  state.reconcileBusy = false;
+  if (!body || !body.ok) {
+    render();
+    return;
+  }
+  var boardName = body.board && typeof body.board.name === "string" ? body.board.name : SNAPSHOT.manifest.id;
+  var dirCount = (body.memoryDirsEnsured || []).length;
+  state.reconcileResult =
+    "board " + boardName + " synced · " +
+    (dirCount ? dirCount + " memory " + (dirCount === 1 ? "folder" : "folders") + " created" : "memory already provisioned");
+  render();
+  poll();
+}
+
+/** Opens the drawer panel for one strip or CHANGE FACE move: a "/move=<key>" navigation. */
+function runMove(move) {
+  go(state.view + "/move=" + move);
+}
+
+// Per-member-id avatar cache: null while a fetch is in flight (so a re-render never refetches),
+// else the data: or blob: URL currently applied to that id's <img data-avatar>. render() replaces
+// the DOM on every call, so a freshly rendered placeholder always needs its src re-applied from
+// here even once the id is resolved.
+var avatarLoaded = new Map();
+var avatarScope;
+
+function revokeAvatar(src) {
+  if (src && src.indexOf("blob:") === 0) {
+    try {
+      URL.revokeObjectURL(src);
+    } catch (e) {
+      // best effort only
+    }
+  }
+}
+
+function avatarCache() {
+  var scope = squadQuery() + (document.documentElement.classList.contains("pixelate") ? ":pixelated" : ":raw");
+  if (scope !== avatarScope) {
+    avatarLoaded.forEach(revokeAvatar);
+    avatarLoaded = new Map();
+    avatarScope = scope;
+  }
+  return avatarLoaded;
+}
+
+/** Applies one resolved avatar to every current slot for that member. */
+function setAvatarSrc(cache, id, src) {
+  if (cache !== avatarCache()) {
+    revokeAvatar(src);
+    return;
+  }
+  cache.set(id, src);
+  var peers = document.querySelectorAll("[data-avatar]");
+  for (var p = 0; p < peers.length; p++) {
+    if (peers[p].dataset && peers[p].dataset.avatar === id) peers[p].src = src;
+  }
+}
+
+/** The 16-bit filter: quantize onto a 24x24 canvas, or fall back to the raw blob (SVG, a tainted
+ * canvas, any other throw) with CSS image-rendering doing the pixelation instead. */
+function pixelateBlob(blob, cache, id) {
+  if (!document.documentElement.classList.contains("pixelate") || typeof createImageBitmap !== "function") {
+    setAvatarSrc(cache, id, URL.createObjectURL(blob));
+    return;
+  }
+  return createImageBitmap(blob)
+    .then(function (bitmap) {
+      var canvas = document.createElement("canvas");
+      canvas.width = 24;
+      canvas.height = 24;
+      var ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(bitmap, 0, 0, 24, 24);
+      var imageData = quantizePixels(ctx.getImageData(0, 0, 24, 24));
+      ctx.putImageData(imageData, 0, 0);
+      setAvatarSrc(cache, id, canvas.toDataURL());
+    })
+    .catch(function () {
+      setAvatarSrc(cache, id, URL.createObjectURL(blob));
+    });
+}
+
+/** Fills every [data-avatar] placeholder currently in the DOM, skipping ids already resolved or
+ * still in flight. Called after every render(), since render() rebuilds the DOM from scratch. */
+function loadAvatars(root) {
+  var cache = avatarCache();
+  var imgs = (root || document).querySelectorAll("[data-avatar]");
+  for (var i = 0; i < imgs.length; i++) {
+    (function (img) {
+      var id = img.dataset.avatar;
+      if (cache.has(id)) {
+        var cached = cache.get(id);
+        if (cached) img.src = cached;
+        return;
+      }
+      cache.set(id, null);
+      fetch(location.pathname + "?avatar=" + encodeURIComponent(id) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), {
+        credentials: "include",
+      })
+        .then(/** @returns {any} */ function (r) {
+          if (!r.ok) return null;
+          var contentType = r.headers.get("content-type") || "";
+          if (contentType.indexOf("application/json") === 0) {
+            return r.json().then(function (body) {
+              return { kind: "url", url: body.url };
+            });
+          }
+          return r.blob().then(function (blob) {
+            return { kind: "blob", blob: blob };
+          });
+        })
+        .then(function (result) {
+          if (cache !== avatarCache()) return;
+          if (!result) {
+            cache.delete(id);
+            return;
+          }
+          if (result.kind === "url") {
+            setAvatarSrc(cache, id, result.url);
+            return;
+          }
+          return pixelateBlob(result.blob, cache, id);
+        })
+        .catch(function () {
+          cache.delete(id);
+        });
+    })(imgs[i]);
+  }
+}
+
+/** Applies a resolved skin to the document: a CSS custom property per token, the skin's font on the display tier only (--font-display; content stays system sans),
+ * the pixelate/scanlines root classes panel-style.ts gates its avatar filter and CRT overlay on, and one custom property per geometry decision
+ * (radius, border weight, density, display case/tracking, shadow form, tile bevel, whether blink/pulse/victory-shake keyframes run).
+ * Called on boot and after every snapshot update, so a skin switch applies without a reload. */
+function applySkin(skin) {
+  if (!skin) return;
+  var root = document.documentElement;
+  var tokens = skin.tokens || {};
+  for (var name in tokens) {
+    root.style.setProperty("--" + name, tokens[name]);
+  }
+  if (skin.font) root.style.setProperty("--font-display", skin.font);
+  else root.style.removeProperty("--font-display");
+  var flags = skin.flags || {};
+  root.classList.toggle("pixelate", !!flags.pixelate);
+  root.classList.toggle("scanlines", !!flags.scanlines);
+
+  // v2 geometry: every shape token resolved by resolveSkinShape (src/tab-rules/skin-shape.ts), so a
+  // skin with no shape block gets the cabinet look arcade.json and crt.json render with.
+  // The .soft root class marks the hairline, soft-shadow skins panel-style.ts's surface block targets.
+  var shape = resolveSkinShape(skin);
+
+  var RADIUS_PX = { "0": "0px", sm: "4px", md: "8px", lg: "16px" };
+  var BORDER_SCALE = { hairline: "0.5", standard: "1", heavy: "1.75" };
+  var DENSITY_SCALE = { compact: "1", cozy: "1.4" };
+  var CASE_TRANSFORM = { upper: "uppercase", sentence: "none" };
+  var CASE_TRACKING_SCALE = { upper: "1", sentence: "0" };
+  var SHADOW_HARD_SCALE = { hard: "1", soft: "0", none: "0" };
+  // The second layer of every converted box-shadow in panel-style.ts: "none" is only legal as a
+  // whole box-shadow value, never as one item in its comma list, so the inactive form is an
+  // invisible real shadow (0 offset, 0 blur, transparent) instead.
+  var SHADOW_SOFT = { hard: "0 0 0 transparent", soft: "0 6px 18px rgba(0,0,0,.35)", none: "0 0 0 transparent" };
+  var TILE_BEVEL = { cabinet: "inset -6px -6px 0 rgba(0,0,0,0.25)", card: "none" };
+  var MOTION_ON = { arcade: true, none: false };
+
+  root.style.setProperty("--radius", RADIUS_PX[shape.radius]);
+  root.style.setProperty("--border-scale", BORDER_SCALE[shape.borderWidth]);
+  root.style.setProperty("--density-scale", DENSITY_SCALE[shape.density]);
+  root.style.setProperty("--case-transform", CASE_TRANSFORM[shape.caseStyle]);
+  root.style.setProperty("--case-tracking-scale", CASE_TRACKING_SCALE[shape.caseStyle]);
+  root.style.setProperty("--shadow-hard-scale", SHADOW_HARD_SCALE[shape.shadowStyle]);
+  root.style.setProperty("--shadow-soft", SHADOW_SOFT[shape.shadowStyle]);
+  root.style.setProperty("--tile-bevel", TILE_BEVEL[shape.tileStyle]);
+  root.classList.toggle("soft", shape.shadowStyle === "soft" && shape.borderWidth === "hairline");
+  var motionOn = MOTION_ON[shape.motion];
+  root.style.setProperty("--anim-blink", motionOn ? "blink" : "none");
+  root.style.setProperty("--anim-pulse", motionOn ? "pulse" : "none");
+  root.style.setProperty("--anim-victory-shake", motionOn ? "victory-shake" : "none");
+  root.style.setProperty("--anim-bob", motionOn ? "avatar-bob" : "none");
+  root.style.removeProperty("--font-content");
+  root.style.removeProperty("--font-mono");
+  root.style.removeProperty("--on-accent");
+  root.style.removeProperty("--accent-fill");
+  root.style.removeProperty("--border-subtle");
+  root.style.removeProperty("--border-strong");
+  root.style.removeProperty("--ink-body");
+  var isOpenClawNative = skin.id === "openclaw";
+  var isHostLight = isOpenClawNative && typeof state !== "undefined" && !!(state && state.hostTheme && state.hostTheme.mode === "light");
+  root.classList.toggle("openclaw-native", isOpenClawNative);
+  root.classList.toggle("host-light", isHostLight);
+  if (isOpenClawNative) {
+    if (skin.font) root.style.setProperty("--font-content", skin.font);
+    if (typeof state !== "undefined" && state && state.hostTheme && state.hostTheme.tokens) {
+      var ht = state.hostTheme.tokens;
+      if (ht.elevated || ht.card) root.style.setProperty("--tile2", ht.elevated || ht.card);
+      var map = {
+        surface: "--bg",
+        card: "--bg2",
+        elevated: "--tile",
+        border: "--border-subtle",
+        "border-strong": "--border-strong",
+        text: "--ink-body",
+        "text-strong": "--ink",
+        radius: "--radius",
+        muted: "--dim",
+        accent: "--gold",
+        ok: "--lime",
+        warn: "--orange",
+        danger: "--red",
+        info: "--cyan",
+        "accent-fill": "--accent-fill",
+        "accent-fg": "--on-accent",
+        "font-body": "--font-content",
+        "font-mono": "--font-mono",
+      };
+      for (var hk in map) {
+        if (ht[hk]) root.style.setProperty(map[hk], ht[hk]);
+      }
+      if (!ht["text-strong"] && ht.text) root.style.setProperty("--ink", ht.text);
+      // The host sends no hover accent; --hot follows its accent the way OpenClaw's own hover does.
+      if (ht.accent) root.style.setProperty("--hot", "color-mix(in srgb, " + ht.accent + " 85%, " + (isHostLight ? "black" : "white") + ")");
+    }
+  }
+}
+
+// The drawer attributes that identify one focusable control across a re-render (render() rebuilds the innerHTML and destroys the focused element).
+// First match wins; a checkbox or radio group shares one data-f, so its value is part of the key.
+var DRAWER_FOCUS_ATTRS = ["data-return-note", "data-openshell-write", "data-openshell-lint", "data-openshell-apply", "data-openshell-preset", "data-openshell-save-presets", "data-guard-allow", "data-guard-revoke", "data-history-load", "data-history-diff", "data-history-undo", "data-history-restore", "data-history-bump", "data-voice-field", "data-voice-clear", "data-voice-save", "data-native-preview", "data-native-apply", "data-native-restore", "data-f", "data-f-custom", "data-goto", "data-move", "data-face", "data-copy", "data-close", "data-save", "data-remove", "data-f-eph-model", "data-refresh-catalog", "data-victory-test", "data-dispatch", "data-tok-input", "data-tok-remove", "data-tok-add", "data-loadout-fill", "data-stock-pick"];

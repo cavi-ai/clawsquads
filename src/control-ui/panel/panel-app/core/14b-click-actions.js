@@ -1,0 +1,604 @@
+document.addEventListener("click", function (ev) {
+  var wfItem = ev.target.closest(".wf-menu button");
+  var wfMenus = document.querySelectorAll("details.wf-more[open]");
+  for (var wm = 0; wm < wfMenus.length; wm++) if (wfItem || !wfMenus[wm].contains(ev.target)) wfMenus[wm].open = false;
+  var v = ev.target.closest(".views a");
+  if (v) {
+    ev.preventDefault();
+    go(v.getAttribute("href"));
+    return;
+  }
+  var cr = ev.target.closest("[data-create]");
+  if (cr) {
+    submitCreate();
+    return;
+  }
+  var sw2 = ev.target.closest("[data-switch]");
+  if (sw2) {
+    switchSquad(sw2.dataset.switch);
+    return;
+  }
+  var sv = ev.target.closest("[data-save]");
+  if (sv) {
+    save("save");
+    return;
+  }
+  var gw = ev.target.closest("[data-give-work]");
+  if (gw) {
+    giveWork();
+    return;
+  }
+  var cs = ev.target.closest("[data-card-start]");
+  if (cs) {
+    startCard(cs.dataset.cardStart);
+    return;
+  }
+  var skipTop = ev.target.closest("[data-needs-skip]");
+  if (skipTop) {
+    needsSkip(skipTop.getAttribute("data-needs-skip"));
+    return;
+  }
+  if (ev.target.closest("[data-away-close]")) {
+    if (state.away) state.away.closed = true;
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-away-replay]")) {
+    state.replaySince = state.away ? state.away.since : 0;
+    if (state.away) state.away.closed = true;
+    go("#journey");
+    return;
+  }
+  var ca = ev.target.closest("[data-card-approve]");
+  if (ca) {
+    approveCard(ca.dataset.cardApprove);
+    return;
+  }
+  if (reviewDiffClick(ev)) return;
+  var rr = ev.target.closest("[data-review-run]");
+  if (rr) {
+    runReview(rr.dataset.reviewRun);
+    return;
+  }
+  var rd = ev.target.closest("[data-review-discard]");
+  if (rd) {
+    askDiscardReview(rd.dataset.reviewDiscard);
+    return;
+  }
+  var cr = ev.target.closest("[data-card-retry]");
+  if (cr) {
+    retryCard(cr.dataset.cardRetry);
+    return;
+  }
+  var retOpen = ev.target.closest("[data-return-open]");
+  if (retOpen) {
+    state.returnFor = retOpen.getAttribute("data-return-open");
+    state.returnNote = "";
+    clearErrors();
+    render();
+    var retNote = document.querySelector("#drawer [data-return-note]");
+    if (retNote) retNote.focus();
+    return;
+  }
+  if (ev.target.closest("[data-return-cancel]")) {
+    state.returnFor = "";
+    state.returnNote = "";
+    clearErrors();
+    render();
+    return;
+  }
+  var retSend = ev.target.closest("[data-return-send]");
+  if (retSend) {
+    returnCard(retSend.getAttribute("data-return-send"));
+    return;
+  }
+  var ch = ev.target.closest("[data-card-history]");
+  if (ch) {
+    state.cardHistoryOpen = !(ch.parentNode && ch.parentNode.open);
+    return;
+  }
+  var cmdFill = ev.target.closest("[data-cmd-fill]");
+  if (cmdFill) {
+    commandFill(cmdFill.getAttribute("data-cmd-fill"));
+    return;
+  }
+  var wpick = ev.target.closest("[data-work-pick]");
+  if (wpick) {
+    state.workMember = wpick.dataset.workPick;
+    render();
+    var pickAgain = document.querySelector('[data-work-pick="' + state.workMember + '"]');
+    if (pickAgain) pickAgain.focus();
+    return;
+  }
+  if (ev.target.closest("[data-toggle-flight]")) {
+    state.showAllFlight = !state.showAllFlight;
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-toggle-finished]")) {
+    state.showAllFinished = !state.showAllFinished;
+    render();
+    return;
+  }
+  var tgs = ev.target.closest("[data-toggle-scopes]");
+  if (tgs) {
+    state.showAllScopes = !state.showAllScopes;
+    render();
+    return;
+  }
+  if (removeClick(ev.target)) return;
+  var dp = ev.target.closest("[data-dispatch]");
+  if (dp) {
+    runDispatchAction();
+    return;
+  }
+  var nsa = ev.target.closest("[data-next-action]");
+  if (nsa) {
+    if (nsa.dataset.nextAction === "upsert-board") runSyncBoardAction();
+    return;
+  }
+  var rec = ev.target.closest("[data-reconcile]");
+  if (rec) {
+    runReconcileAction();
+    return;
+  }
+  var exp = ev.target.closest("[data-export-templates]");
+  if (exp) {
+    runExportTemplatesAction(exp.dataset.exportTemplates === "1");
+    return;
+  }
+  var sadd = ev.target.closest("[data-scan-add]");
+  if (sadd) {
+    beginScanConfirm();
+    return;
+  }
+  var sconf = ev.target.closest("[data-scan-confirm-add]");
+  if (sconf) {
+    confirmScanAdd();
+    return;
+  }
+  var scancl = ev.target.closest("[data-scan-cancel-add]");
+  if (scancl) {
+    cancelScanConfirm();
+    return;
+  }
+  var sask = ev.target.closest("[data-scan-ask]");
+  if (sask) {
+    runScanAsk();
+    return;
+  }
+  var sappr = ev.target.closest("[data-scan-approve]");
+  if (sappr) {
+    approveScanProposal();
+    return;
+  }
+  var sdisc = ev.target.closest("[data-scan-discard]");
+  if (sdisc) {
+    discardScanProposal();
+    return;
+  }
+  var discScan = ev.target.closest("[data-discover-scan]");
+  if (discScan) {
+    fetchDiscoverEphemerals();
+    return;
+  }
+  var discAdd = ev.target.closest("[data-discover-add]");
+  if (discAdd) {
+    var discName = discAdd.getAttribute("data-discover-add");
+    if (state.discover) {
+      for (var di = 0; di < state.discover.length; di++) {
+        if (state.discover[di].name === discName) {
+          addDiscoverEphemeral(state.discover[di]);
+          break;
+        }
+      }
+    }
+    return;
+  }
+  var discDismiss = ev.target.closest("[data-discover-dismiss]");
+  if (discDismiss) {
+    dismissDiscoverCandidate(discDismiss.getAttribute("data-discover-dismiss"));
+    return;
+  }
+  var wfask = ev.target.closest("[data-workflow-ask]");
+  if (wfask) {
+    askWorkflowPropose();
+    return;
+  }
+  var wfappr = ev.target.closest("[data-workflow-approve]");
+  if (wfappr) {
+    if (wfappr.hasAttribute("data-wf-id") && wfappr.hasAttribute("data-wf-step")) {
+      approveWorkflowGate(wfappr);
+    } else {
+      approveWorkflowProposal();
+    }
+    return;
+  }
+  var wfpReview = ev.target.closest("[data-wfpending-review]");
+  if (wfpReview) {
+    reviewPendingWorkflow(wfpReview.getAttribute("data-wfpending-review"));
+    return;
+  }
+  var wfpReject = ev.target.closest("[data-wfpending-reject]");
+  if (wfpReject) {
+    rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"));
+    return;
+  }
+  var wfdisc = ev.target.closest("[data-workflow-discard]");
+  if (wfdisc) {
+    discardWorkflowProposal();
+    return;
+  }
+  var projAdd = ev.target.closest("[data-project-add]");
+  if (projAdd) {
+    addProjectRow();
+    return;
+  }
+  var projRemove = ev.target.closest("[data-project-remove]");
+  if (projRemove) {
+    removeProjectRow(projRemove.getAttribute("data-project-remove"));
+    return;
+  }
+  var wfadv = ev.target.closest("[data-workflow-start]");
+  if (wfadv) {
+    runWorkflowStart(wfadv.dataset.workflowStart);
+    return;
+  }
+  var wfgrade = ev.target.closest("[data-workflow-grade]");
+  if (wfgrade) {
+    runWorkflowGrade(wfgrade.getAttribute("data-workflow-grade"));
+    return;
+  }
+  var wfrate = ev.target.closest("[data-grade-rate-save]");
+  if (wfrate) {
+    saveWorkflowGradeRating(wfrate);
+    return;
+  }
+  var suggestion = ev.target.closest("[data-grade-decision]");
+  if (suggestion) {
+    decideGradeSuggestion(suggestion);
+    return;
+  }
+  var wflob = ev.target.closest("[data-workflow-lobster-run]");
+  if (wflob) {
+    runWorkflowLobster(wflob.getAttribute("data-workflow-lobster-run"));
+    return;
+  }
+  var wflobr = ev.target.closest("[data-workflow-lobster-resume]");
+  if (wflobr) {
+    resumeWorkflowLobster(wflobr.getAttribute("data-wf-id"), wflobr.getAttribute("data-workflow-lobster-resume"));
+    return;
+  }
+  var wfedit = ev.target.closest("[data-wf-edit]");
+  if (wfedit) {
+    openWorkflowEditor(wfedit.getAttribute("data-wf-edit"), "");
+    return;
+  }
+  if (ev.target.closest("[data-wf-new]")) {
+    state.workflowProposal = null;
+    state.workflowPendingId = null;
+    state.workflowSessionKey = "";
+    state.workflowFocusStep = "";
+    state.workflowEditing = false;
+    state._drawerKey = "";
+    clearErrors();
+    go(state.view + "/add=workflow");
+    return;
+  }
+  var wfDel = ev.target.closest("[data-wf-delete]");
+  if (wfDel) {
+    if (state.errorsAt === "workflow-delete") clearErrors();
+    askDeleteWorkflow(wfDel.getAttribute("data-wf-delete") || "");
+    return;
+  }
+  var wfeditStep = ev.target.closest("[data-wf-edit-step]");
+  if (wfeditStep) {
+    var pair = String(wfeditStep.getAttribute("data-wf-edit-step") || "").split(":");
+    openWorkflowEditor(pair[0], pair.slice(1).join(":"));
+    return;
+  }
+  if (ev.target.closest("[data-wf-blank]")) {
+    buildManualWorkflowDraft();
+    return;
+  }
+  if (ev.target.closest("[data-wf-step-add]")) {
+    addWorkflowDraftStep();
+    return;
+  }
+  var wfPhase = ev.target.closest("[data-wf-phase-select]");
+  if (wfPhase) {
+    state.workflowFocusStep = wfPhase.getAttribute("data-wf-phase-select") || "";
+    state.workflowShowAll = false;
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-wf-toggle-all]")) {
+    state.workflowShowAll = !state.workflowShowAll;
+    render();
+    return;
+  }
+  var wfRefStep = ev.target.closest("[data-wf-refine-step]");
+  if (wfRefStep) {
+    refineWorkflowWithAgent(wfRefStep.getAttribute("data-wf-refine-step") || "");
+    return;
+  }
+  if (ev.target.closest("[data-wf-refine-all]")) {
+    refineWorkflowWithAgent("");
+    return;
+  }
+  var wfCompare = ev.target.closest("[data-wf-engine-compare]");
+  if (wfCompare) {
+    runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || "");
+    return;
+  }
+  var wfLgRun = ev.target.closest("[data-wf-langgraph-run]");
+  if (wfLgRun) {
+    runWorkflowLangGraph(wfLgRun.getAttribute("data-wf-langgraph-run") || "");
+    return;
+  }
+  var wfLgResume = ev.target.closest("[data-wf-langgraph-resume]");
+  if (wfLgResume) {
+    resumeWorkflowLangGraph(wfLgResume.getAttribute("data-wf-id"), wfLgResume.getAttribute("data-wf-lg-approval"), wfLgResume.getAttribute("data-wf-langgraph-resume"));
+    return;
+  }
+  var wfLangExport = ev.target.closest("[data-wf-export-langgraph]");
+  if (wfLangExport) {
+    var wfExportId = wfLangExport.getAttribute("data-wf-export-langgraph");
+    var wfExportFormat = wfLangExport.getAttribute("data-format") || "json";
+    if (wfLangExport.disabled || !wfExportId) return;
+    wfLangExport.disabled = true;
+    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-engine-export", args: { workflowId: wfExportId, engine: "langgraph", format: wfExportFormat } }, "work").then(function (reply) {
+      wfLangExport.disabled = false;
+      if (!reply || !reply.ok) {
+        toast("Could not export the workflow: " + ((reply && reply.errors && reply.errors.join(", ")) || "the gateway did not return a specification"), "err");
+        return;
+      }
+      saveFile(reply.filename, reply.content, wfExportFormat === "python" ? "text/x-python" : "application/json");
+    });
+    return;
+  }
+  if (ev.target.closest("[data-open-studio]")) {
+    state.studioAutoOpen = true;
+    go(state.view + "/node=squad");
+    state.studioAutoOpen = false;
+    return;
+  }
+  var funNameBtn = ev.target.closest("[data-fun-name]");
+  if (funNameBtn) {
+    var pool = __TAB_FUN_NAMES__;
+    var nameInput = document.querySelector('#drawer input[data-f="name"]');
+    if (nameInput) {
+      var idx = pool.indexOf(nameInput.value.trim());
+      nameInput.value = pool[(idx + 1) % pool.length];
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return;
+  }
+  var restyleVibeBtn = ev.target.closest("[data-restyle-vibe]");
+  if (restyleVibeBtn) {
+    state.restyleVibe = restyleVibeBtn.getAttribute("data-restyle-vibe") || "";
+    state.studioBrief = null;
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-restyle-send]")) {
+    var rInput = document.querySelector('#drawer [data-restyle-input]');
+    var vibeText = (rInput ? rInput.value : (state.restyleVibe || "")).trim();
+    if (!vibeText || state.restyleBusy) return;
+    state.restyleVibe = vibeText;
+    state.restyleBusy = true;
+    var restyleSquad = SNAPSHOT.squad.id;
+    state.restyleStatus = "Sending restyle brief to coordinator…";
+    render();
+    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "skin-design", args: { vibe: vibeText } }, "drawer").then(function (res) {
+      if (SNAPSHOT.squad?.id !== restyleSquad) return;
+      state.restyleBusy = false;
+      state.restyleStatus = res && res.ok ? (res.started === false ? "Restyle card queued. " + (res.startError || "") : "Restyle brief sent to " + res.coordinatorId + ".") : ((res && res.errors && res.errors.join(", ")) || "Could not send restyle brief.");
+      render();
+    });
+    return;
+  }
+  var artStyleBtn = ev.target.closest("[data-art-style]");
+  if (artStyleBtn) {
+    state.artStyleId = artStyleBtn.getAttribute("data-art-style") || "";
+    state.studioBrief = null;
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-avatar-pack-send]")) {
+    var cInput = document.querySelector('#drawer [data-art-style-custom]');
+    var customStyle = (cInput ? cInput.value : (state.artStyleCustom || "")).trim();
+    var styleId = state.artStyleId || __TAB_DEFAULT_ART_STYLE__;
+    if (state.artStyleBusy) return;
+    state.artStyleCustom = customStyle;
+    state.artStyleBusy = true;
+    var artSquad = SNAPSHOT.squad.id;
+    state.artStyleStatus = "Sending avatar pack brief to coordinator…";
+    render();
+    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "avatar-pack-design", args: { styleId: styleId, customStyle: customStyle } }, "drawer").then(function (res) {
+      if (SNAPSHOT.squad?.id !== artSquad) return;
+      state.artStyleBusy = false;
+      state.artStyleStatus = res && res.ok ? (res.started === false ? "Avatar pack card queued. " + (res.startError || "") : "Avatar pack brief sent to " + res.coordinatorId + ".") : ((res && res.errors && res.errors.join(", ")) || "Could not send avatar pack brief.");
+      render();
+    });
+    return;
+  }
+  var copyBrief = ev.target.closest("[data-studio-copy]");
+  if (copyBrief) {
+    if (copyBrief.disabled) return;
+    var action = copyBrief.getAttribute("data-studio-copy");
+    var brief = action === "skin-design"
+      ? { vibe: state.restyleVibe || "", preview: true }
+      : { styleId: state.artStyleId || undefined, customStyle: state.artStyleCustom || "", preview: true };
+    copyBrief.disabled = true;
+    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: brief }, "drawer").then(function (res) {
+      copyBrief.disabled = false;
+      if (!res || !res.ok) return;
+      state.studioBrief = { action: action, prompt: res.prompt };
+      render();
+      copyText(res.prompt);
+    });
+    return;
+  }
+  var wfStepRm = ev.target.closest("[data-wf-step-remove]");
+  if (wfStepRm) {
+    removeWorkflowDraftStep(Number(wfStepRm.getAttribute("data-wf-step-remove")));
+    return;
+  }
+  var wfStepMv = ev.target.closest("[data-wf-step-move]");
+  if (wfStepMv) {
+    var mvParts = String(wfStepMv.getAttribute("data-wf-step-move") || "").split(":");
+    moveWorkflowDraftStep(Number(mvParts[0]), Number(mvParts[1]));
+    return;
+  }
+  if (ev.target.closest("[data-mcp-sample]")) {
+    mcpDraft().rawTools = buildSampleMcpCatalog350();
+    clearMcpPreview();
+    clearErrors();
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-mcp-clear]")) {
+    state.mcpDraft = { rawTools: "", maxPerProfile: "20", prefix: "" };
+    clearMcpPreview();
+    clearErrors();
+    render();
+    return;
+  }
+  if (ev.target.closest("[data-mcp-analyze]")) {
+    runMcpProfilePreviewAction();
+    return;
+  }
+  if (ev.target.closest("[data-mcp-save]")) {
+    saveMcpProfiles();
+    return;
+  }
+  var wfpat = ev.target.closest("[data-wf-use-pattern]");
+  if (wfpat) {
+    addWorkflowPattern(wfpat.dataset.wfUsePattern);
+    return;
+  }
+  var mv = ev.target.closest("[data-move]");
+  if (mv) {
+    runMove(mv.dataset.move);
+    return;
+  }
+  var fc = ev.target.closest("[data-face]");
+  var vc = ev.target.closest("[data-voice]");
+  if (vc) { state.faceFor = vc.dataset.voice; state.voiceDraft = initVoiceDraft(vc.dataset.voice); state.voiceDraftFor = vc.dataset.voice; state.nativeVoicePreview = null; runMove("voice"); return; }
+  if (ev.target.closest("[data-voice-save]")) { saveVoice(false); return; }
+  if (ev.target.closest("[data-voice-clear]")) { askVoiceClear(); return; }
+  if (ev.target.closest("[data-native-preview]")) { nativeVoiceAction("voice-tts-preview"); return; }
+  if (ev.target.closest("[data-native-apply]")) { nativeVoiceAction("voice-tts-apply"); return; }
+  if (ev.target.closest("[data-native-restore]")) { nativeVoiceAction("voice-tts-restore"); return; }
+  if (ev.target.closest("[data-openshell-write]")) { runOpenShellAction("openshell-policies-write"); return; }
+  if (ev.target.closest("[data-openshell-lint]")) { runOpenShellAction("openshell-policies-lint"); return; }
+  if (ev.target.closest("[data-openshell-apply]")) { runOpenShellAction("openshell-policies-apply"); return; }
+  if (ev.target.closest("[data-openshell-save-presets]")) { saveOpenShellPresets(); return; }
+  if (fc) {
+    state.faceFor = fc.dataset.face;
+    runMove("identity");
+    return;
+  }
+  var rc = ev.target.closest("[data-refresh-catalog]");
+  if (rc) {
+    refreshCatalog();
+    return;
+  }
+  if (modelSuggestClick(ev)) return;
+  var vt = ev.target.closest("[data-victory-test]");
+  if (vt) {
+    var vsel = document.querySelector('#drawer select[data-f="victory"]');
+    victory((vsel && vsel.value) || "banner", null);
+    return;
+  }
+  var dt = ev.target.closest("[data-dashtab]");
+  if (dt) {
+    state.dashboardTab = dt.dataset.dashtab;
+    render();
+    return;
+  }
+  var gt = ev.target.closest("[data-goto]");
+  if (gt) {
+    go(state.view + gt.dataset.goto);
+    return;
+  }
+  var toView = ev.target.closest("[data-view]");
+  if (toView) {
+    go("#" + toView.getAttribute("data-view"));
+    return;
+  }
+  var cm = ev.target.closest("[data-chat-member]");
+  if (cm) {
+    ev.stopPropagation();
+    openAgentChat(cm.getAttribute("data-chat-member"));
+    return;
+  }
+  var ag = ev.target.closest("[data-ask-grant]");
+  if (ag) {
+    grantAskAccess(ag.getAttribute("data-ask-grant"));
+    return;
+  }
+  if (ev.target.closest("[data-system-setup]")) {
+    setupSystemAgent();
+    return;
+  }
+  var t = ev.target.closest("[data-id]");
+  if (t) {
+    go(state.view + "/node=" + encodeURIComponent(t.dataset.id));
+    return;
+  }
+  var x = ev.target.closest("[data-close]");
+  if (x) {
+    go(state.view);
+    return;
+  }
+  var kc = ev.target.closest("[data-card]");
+  if (kc) {
+    if (kc.classList.contains("jnode")) state.journeyReturn = kc.getAttribute("data-card");
+    openCard(kc.getAttribute("data-card"));
+    return;
+  }
+  var cs = ev.target.closest("[data-card-session]");
+  if (cs) {
+    var cd = state.cardDetail && state.cardDetail.card;
+    // The host's one frame-to-parent bridge: it validates the frame and the key, then opens that
+    // session in chat. No URL or credential crosses it.
+    if (cd && cd.sessionKey && window.parent && window.parent !== window) {
+      var msg = { type: "openclaw-plugin-session-open", sessionKey: cd.sessionKey };
+      if (cd.agentId) msg.agentId = cd.agentId;
+      window.parent.postMessage(msg, "*");
+    }
+    return;
+  }
+  var c = ev.target.closest("[data-copy]");
+  if (c) {
+    copyText(c.dataset.copy);
+  }
+  var guardAllow = ev.target.closest("[data-guard-allow]");
+  if (guardAllow) {
+    runGuardAllow(guardAllow);
+    return;
+  }
+  var guardRevoke = ev.target.closest("[data-guard-revoke]");
+  if (guardRevoke) {
+    askGuardRevoke(guardRevoke);
+    return;
+  }
+  var teachOpen = ev.target.closest("[data-teach-open]");
+  if (teachOpen) {
+    var teachCard = state.cardDetail && state.cardDetail.card;
+    if (teachCard) beginTeach(teachCard.id);
+    return;
+  }
+  var teachCancel = ev.target.closest("[data-teach-cancel]");
+  if (teachCancel) {
+    cancelTeach();
+    return;
+  }
+  var teachSubmit = ev.target.closest("[data-teach-submit]");
+  if (teachSubmit) {
+    submitTeach();
+    return;
+  }
+});

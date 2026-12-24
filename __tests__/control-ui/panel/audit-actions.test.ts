@@ -1,0 +1,153 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { openLedger } from "../../../src/ledger/store.js";
+import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { createWorkflowProposalStore } from "../../../src/workflow/workflow-proposals.js";
+
+const roots: string[] = [];
+afterEach(async () => {
+  while (roots.length) await fs.rm(roots.pop()!, { recursive: true, force: true });
+});
+
+function manifest(): SquadManifest {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "studio",
+    sharedDir: "/tmp/studio/shared",
+    privateRoot: "/tmp/studio/private",
+    coordinator: { id: "lead", role: "director" },
+    specialists: [{ id: "writer", role: "writer", domain: "copy" }],
+    workflows: [
+      {
+        id: "launch-clip",
+        name: "Launch clip",
+        goal: "Ship a launch clip",
+        steps: [{ id: "script", title: "Draft script", runner: "writer" }],
+      },
+    ],
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.manifest;
+}
+
+describe("audit panel actions", () => {
+  it("rates a grade and bridges skill_patch/workflow_patch suggestions with operator comment context", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-audit-act-"));
+    roots.push(dir);
+    const ledger = openLedger(path.join(dir, "ledger.sqlite"));
+    const workflowProposals = createWorkflowProposalStore(path.join(dir, "proposals"), undefined, ledger);
+    const gradeId = "studio:launch-clip:r1:abc";
+    ledger.recordWorkflowGrade!({
+      id: gradeId,
+      squad: "studio",
+      workflow: "launch-clip",
+      runNumber: 1,
+      trigger: "on-demand",
+      auditorModel: "openai/gpt-5.4",
+      auditorProvider: "openai",
+      impartiality: "cross-provider-elite",
+      scoredAt: 1000,
+      overallScore: 80,
+      summary: "Good baseline, tighten hook and add QA step.",
+      rubric: {
+        quality: { score: 80, rationale: "ok" },
+        completeness: { score: 85, rationale: "ok" },
+        efficiency: { score: 78, rationale: "ok" },
+        adherence: { score: 80, rationale: "ok" },
+        reliability: { score: 77, rationale: "ok" },
+      },
+      metrics: {
+        tasks: 1, completed: 1, failed: 0, firstPass: 1, sentBack: 0,
+        tokens: 1000, inputTokens: 600, outputTokens: 400, cost: 0.01,
+        durationMs: 100, toolCalls: 1, denials: 0, successRatePct: 100,
+      },
+      findings: [],
+      suggestions: [
+        { id: "s-skill", kind: "skill_patch", target: "writer", summary: "Tighten opening hook", rationale: "Avoid preamble", skillName: "script-hooks", status: "pending" },
+        { id: "s-wf", kind: "workflow_patch", target: "launch-clip", summary: "Add QA review step", rationale: "Catch typos before publish", status: "pending" },
+        { id: "s-drop", kind: "model_change", target: "writer", summary: "Try another model", rationale: "Optional", status: "pending" },
+      ],
+    });
+
+    const prompts: string[] = [];
+    let changed = false;
+    const deps = {
+      getManifest: () => manifest(),
+      manifestPath: path.join(dir, "squad.json"),
+      identitySet: async () => ({ ok: true as const, host: "skipped" as const }),
+      upsertBoard: async () => ({ ok: true as const }),
+      createCard: async () => ({ ok: true as const, cardId: "c1" }),
+      createLinkedCard: async () => ({ ok: true as const, cardId: "c2" }),
+      mkdir: async () => undefined,
+      writeNewFile: async () => {},
+      getLiveCards: async () => [],
+      ledger,
+      workflowProposals,
+      now: () => 10_000,
+      run: async (args: string[], input?: string) => {
+        if (args[0] === "skills") {
+          return { code: 0, stderr: "", stdout: JSON.stringify({
+            changes: changed ? [{ skillName: "script-hooks", action: "patched", createdAtMs: 10_001 }] : [],
+          }) };
+        }
+        const msg = args[0] === "infer" ? input ?? "" : args[args.indexOf("--message") + 1] ?? "";
+        prompts.push(msg);
+        if (msg.includes("skill_workshop")) {
+          return {
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify({
+              result: { payloads: [{ text: JSON.stringify({ skill: "script-hooks", action: "patched", summary: "Added concise hook rule" }) }] },
+            }),
+          };
+        }
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+              ok: true, provider: "openai", model: "gpt-5.4",
+              outputs: [{
+                text: JSON.stringify({
+                  id: "launch-clip-v2",
+                  name: "Launch clip v2",
+                  goal: "Ship a launch clip with QA",
+                  steps: [
+                    { id: "script", title: "Draft script", runner: "writer" },
+                    { id: "qa", title: "QA review", runner: "lead", needs: ["script"] },
+                  ],
+                }),
+              }],
+          }),
+        };
+      },
+    };
+
+    const rated = await runPanelAction(deps, "workflow-rate", { gradeId, score: 65, comment: "Needs punchier tone" });
+    expect(rated.ok).toBe(true);
+    expect((rated.grade as { userScore: number }).userScore).toBe(65);
+
+    const dismissed = await runPanelAction(deps, "grade-suggestion", { gradeId, suggestionId: "s-drop", decision: "dismiss" });
+    expect(dismissed.ok).toBe(true);
+    expect(ledger.getWorkflowGrade!(gradeId)?.suggestions.find((s) => s.id === "s-drop")?.status).toBe("dismissed");
+
+    const skillAction = { gradeId, suggestionId: "s-skill", decision: "apply" };
+    expect(await runPanelAction(deps, "grade-suggestion", skillAction)).toMatchObject({ ok: false });
+    expect(ledger.getWorkflowGrade!(gradeId)?.suggestions[0]?.status).toBe("pending");
+    changed = true;
+    const skillRes = await runPanelAction(deps, "grade-suggestion", skillAction);
+    expect(skillRes.ok).toBe(true);
+    expect(prompts[0]).toContain("Needs punchier tone");
+    expect(prompts[0]).toContain("Tighten opening hook");
+
+    const wfRes = await runPanelAction(deps, "grade-suggestion", { gradeId, suggestionId: "s-wf", decision: "apply" });
+    expect(wfRes.ok).toBe(true);
+    expect(prompts[2]).toContain("Needs punchier tone");
+    expect(prompts[2]).toContain("Add QA review step");
+    expect(await workflowProposals.list("studio")).toMatchObject([{ workflow: { id: "launch-clip" } }]);
+    expect(ledger.getWorkflowGrade!(gradeId)?.suggestions.every((s) => s.status !== "pending")).toBe(true);
+    ledger.close();
+  });
+});
