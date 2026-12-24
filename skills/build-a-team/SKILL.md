@@ -137,6 +137,12 @@ handoffs, include an initial `workflows` array describing the DAG of steps acros
 master video cut plus derivative meme cutdowns), keep independent deliverables in parallel waves when
 both only consume the same upstream artifacts.
 
+For gated workflows, follow the [acceptance and validation contract](../design-a-workflow/SKILL.md#acceptance-and-validation-contract)
+in section 5. Plan a validator in a separate session (a different standing member or a scoped
+ephemeral, which may share the producer's standing owner), a named report consumed by the gate,
+and a negative test. The static `approval.prompt` names what to review; the operator binds
+approval to the actual candidate at run time.
+
 ## 5. Name the team and call squad_propose
 
 Pick a squad `id` (lower-kebab), a display `name` and a `theme` word. Then call `squad_propose` with
