@@ -30,7 +30,7 @@ import type { z } from "zod";
 
 import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } from "./claws-add-runner.js";
 import { trimmedString } from "../values.js";
-import { parseJsonOutput } from "../cli/cli-output.js";
+import { parseCliJsonValue, parseJsonOutput } from "../cli/cli-output.js";
 import { scopedSquadSessionKey, squadSessionKey, type SquadSessionPurpose } from "../host/session-key.js";
 
 export type AskLeaderDeps = {
@@ -120,7 +120,7 @@ type GatewayAgentEnvelope = AgentReply & {
 /** The gateway nests the reply in result. A local agent turn prints the payloads directly. */
 function agentReply(result: ClawCommandResult, subject: string): { text: string } | { error: string } {
   const envelope = [result.stdout, result.stderr]
-    .map(stream => parseJsonOutput<GatewayAgentEnvelope>(stream))
+    .map(stream => parseCliJsonValue<GatewayAgentEnvelope>(stream))
     .find(reply => reply && (reply.result || reply.payloads || reply.status));
   const { payloads, meta } = envelope?.result ?? envelope ?? {};
   const status = trimmedString(envelope?.status);

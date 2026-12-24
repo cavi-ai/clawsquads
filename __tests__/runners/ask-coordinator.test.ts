@@ -120,6 +120,13 @@ describe("askAgentForJson: the gateway envelope itself", () => {
     expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
   });
 
+  it("reads the final envelope after a startup notice containing braces", async () => {
+    const payload = { status: "ok", result: { payloads: [{ text: valid }] } };
+    const stdout = "[plugins] loaded {workboard}\n" + JSON.stringify(payload, null, 2);
+    const { deps } = harness(ok(stdout));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
+  });
+
   it.each([
     { status: "in_flight" },
     { status: "aborted" },
