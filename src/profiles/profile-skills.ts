@@ -7,6 +7,54 @@ import { memberFolder } from "../host/member/member-folder.js";
 import { MEMBER_SKILL_NAME, skillFrontmatterName } from "./member/member-skill.js";
 import { profilePersonaSchema } from "../manifest/squad-manifest.js";
 
+const SKILL_TOOL_REF_RE = /`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/gu;
+
+function normalizeMcpName(raw: string): string {
+  const lowered = raw.trim().toLowerCase();
+  if (lowered.startsWith("mcp__")) {
+    const rest = lowered.slice(5);
+    if (rest.includes("__")) return rest;
+  }
+  return lowered;
+}
+
+function matchesPattern(toolName: string, pattern: string): boolean {
+  const name = normalizeMcpName(toolName);
+  const pat = normalizeMcpName(pattern);
+  if (!name || !pat) return false;
+  if (pat === "*" || name === pat) return true;
+  if (!pat.includes("*")) return false;
+  const escaped = pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`).test(name);
+}
+
+/**
+ * Checks backticked snake_case tool names in a SKILL.md against a profile's `tools.allow`.
+ * Matches exact names, `mcp__<server>__<tool>`, `<server>__<tool>`, wildcards, and bare suffixes
+ * after `__`. Returns sorted drifted tool names not permitted by `allowedTools`.
+ */
+export function findSkillToolDrift(skillMarkdown: string, allowedTools: readonly string[]): string[] {
+  if (!allowedTools.length) return [];
+  const referenced = new Set<string>();
+  for (const match of skillMarkdown.matchAll(SKILL_TOOL_REF_RE)) {
+    referenced.add(match[1]!);
+  }
+  const suffixes = allowedTools.flatMap((entry) => {
+    const idx = entry.lastIndexOf("__");
+    if (idx < 0 || idx + 2 >= entry.length) return [];
+    const suffix = entry.slice(idx + 2);
+    return suffix.includes("*") ? [] : [suffix];
+  });
+  const drifted: string[] = [];
+  for (const ref of referenced) {
+    const covered =
+      allowedTools.some((pattern) => matchesPattern(ref, pattern)) ||
+      suffixes.some((suffix) => matchesPattern(ref, suffix));
+    if (!covered) drifted.push(ref);
+  }
+  return drifted.sort();
+}
+
 export const PROFILE_PERSONA_FILE = "PERSONA.md";
 export const PROFILE_PERSONA_MARKER = "<!-- clawsquads-managed: persona -->";
 

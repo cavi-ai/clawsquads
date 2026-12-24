@@ -138,6 +138,7 @@ export {
   clawsquadsProfileAdapter,
   capabilityV1ProfileAdapter,
   agentSessionsProfileAdapter,
+  caviProducerProfileAdapter,
 } from "./src/profiles/adapters/index.js";
 export type {
   CanonicalProfile,

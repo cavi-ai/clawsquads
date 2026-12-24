@@ -153,7 +153,7 @@ function register(pluginConfig: unknown = {}, hostConfig: unknown = {}): Registe
 describe("plugin entry", () => {
   const expectedHooks = [
     "gateway_start", "gateway_stop", "gateway_start", "before_tool_call", "subagent_spawned", "subagent_ended", "session_end",
-    "before_tool_call", "session_start", "session_end", "before_tool_call",
+    "before_tool_call", "before_prompt_build", "session_start", "session_end", "before_tool_call",
     "after_tool_call", "before_tool_call", "agent_end", "before_prompt_build", "before_prompt_build", "agent_end", "agent_end",
     "llm_input", "llm_output", "before_tool_call", "agent_end", "before_tool_call",
     "agent_end", "gateway_start", "after_tool_call", "session_start", "session_end", "before_tool_call", "before_tool_call", "skill_changed",

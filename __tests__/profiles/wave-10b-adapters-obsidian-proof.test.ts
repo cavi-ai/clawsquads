@@ -59,9 +59,10 @@ const SAMPLE_PROFILE: PortableProfile = {
 };
 
 describe("canonical profile adapters", () => {
-  it("registers clawsquads (default), capability-v1, and agent-sessions", () => {
+  it("registers clawsquads (default), capability-v1, agent-sessions, and cavi-producer", () => {
     const adapters = listProfileAdapters();
-    expect(adapters.map((a) => a.id)).toEqual(["clawsquads", "capability-v1", "agent-sessions"]);
+    expect(adapters.map((a) => a.id)).toEqual(["clawsquads", "capability-v1", "agent-sessions", "cavi-producer"]);
+    expect(defaultProfileAdapterRegistry.get("cavi-producer")).toBeDefined();
     expect(adapters.find((a) => a.isDefault)?.id).toBe("clawsquads");
     expect(defaultProfileAdapterRegistry.get("agent-sessions")).toBeDefined();
   });
