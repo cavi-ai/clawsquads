@@ -1,5 +1,6 @@
 // Built-in WorkflowEngineAdapter for the embedded `@clawdbot/lobster/core` pipeline runtime.
 import type { SquadManifest, SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { validateSquadPipeline } from "../lobster/lobster-pipeline.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../lobster/lobster-runner.js";
 import type {
@@ -26,8 +27,10 @@ function validateLobster(manifest: SquadManifest, workflow: SquadWorkflow): Work
 function exportLobster(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
+  options?: { hostConfig?: unknown },
 ): { ok: true; spec: WorkflowEngineExport } | { ok: false; errors: string[] } {
-  const checked = validateSquadPipeline(manifest, workflow);
+  const { bypass: direct } = shouldBypassWorkboardForWorkflow(manifest, workflow, options?.hostConfig);
+  const checked = validateSquadPipeline(manifest, workflow, { direct });
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return {
     ok: true,

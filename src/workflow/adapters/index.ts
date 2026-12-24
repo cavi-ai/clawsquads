@@ -144,7 +144,7 @@ export function compareWorkflowEngines(
     const adapter = registry.get(desc.id)!;
     const check = adapter.validate(manifest, workflow);
     const compat = adapter.compatibility?.(manifest, workflow, hostConfig) ?? { compatible: true };
-    const exported = check.ok && adapter.exportSpec ? adapter.exportSpec(manifest, workflow) : undefined;
+    const exported = check.ok ? adapter.exportSpec?.(manifest, workflow, { hostConfig }) : undefined;
     const warnings = [
       ...(check.ok && check.warnings ? check.warnings : []),
       ...(compat.warnings ?? []),
