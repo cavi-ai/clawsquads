@@ -12,7 +12,7 @@
 // `workspaceAccess: "rw"`, plus Docker binds, or on OpenShell `backend: "openshell"` and no docker key
 // (OpenShell refuses binds). A host member's sandbox is the host's: the squad bind is only appended to
 // its own binds, and its mode, backend, image and network are never written.
-import { isDeepStrictEqual } from "node:util";
+import { applyAttachedToolPolicy, mergeStrings, undoAttachedToolPolicy, type AttachedPolicyChange } from "./member-tool-policy.js";
 import { BIND_ALLOWLIST_KEY } from "../host/host-config-schema.js";
 import { effortToThinking, type ThinkingLevel } from "../manifest/squad-manifest.js";
 import { backingIdsForMember } from "../profiles/ephemeral/ephemeral-backing.js";
@@ -293,6 +293,7 @@ type ConfigPluginEntry = {
 };
 
 export type HostConfigDraft = {
+  tools?: ConfigAgentEntry["tools"];
   agents?: {
     entries?: Record<string, ConfigAgentEntry | undefined>;
   };
@@ -308,45 +309,7 @@ const OWNED_DOCKER_KEYS = ["binds", "image", "network"] as const;
 const REMOVED_DOCKER_KEYS = [...OWNED_DOCKER_KEYS, BIND_ALLOWLIST_KEY] as const;
 
 type ConfigTools = NonNullable<ConfigAgentEntry["tools"]>;
-type ConfigToolPolicy = Pick<ConfigTools, "allow" | "alsoAllow" | "deny">;
-type ToolPolicyPatch = Pick<SquadMemberConfigEntry["tools"], "allow" | "alsoAllow" | "deny">;
-type AttachedPolicyChange = { before: ToolPolicyPatch; after: ToolPolicyPatch };
 type AttachedToolChange = { agent?: AttachedPolicyChange; sandbox?: AttachedPolicyChange };
-const TOOL_POLICY_KEYS = ["allow", "alsoAllow", "deny"] as const;
-
-/** The existing strings followed by each addition not already present (exact match). */
-function mergeStrings(existing: unknown, additions: readonly string[]): string[] {
-  const merged = Array.isArray(existing) ? existing.filter((value): value is string => typeof value === "string") : [];
-  for (const value of additions) if (!merged.includes(value)) merged.push(value);
-  return merged;
-}
-
-function snapshotToolPolicy(policy: ConfigToolPolicy): ToolPolicyPatch {
-  const snapshot: ToolPolicyPatch = {};
-  for (const key of TOOL_POLICY_KEYS) {
-    if (Array.isArray(policy[key])) snapshot[key] = mergeStrings(policy[key], []);
-  }
-  return snapshot;
-}
-
-/** An exact match can be reverted. For an edited list, only remove entries the attach added. */
-function undoAttachedToolPolicy(policy: ConfigToolPolicy, change?: AttachedPolicyChange): void {
-  if (!change) return;
-  for (const key of TOOL_POLICY_KEYS) {
-    const before = change.before[key];
-    const after = change.after[key];
-    if (isDeepStrictEqual(before, after)) continue;
-    if (isDeepStrictEqual(policy[key], after)) {
-      if (!before) delete policy[key];
-      else if (key === "alsoAllow" && Array.isArray(policy.allow) && policy.allow.length) policy.allow = mergeStrings(policy.allow, before);
-      else policy[key] = [...before];
-    } else if (Array.isArray(policy[key])) {
-      const added = new Set(after?.filter((tool) => !before?.includes(tool)));
-      policy[key] = policy[key].filter((tool: string) => !added.has(tool));
-    }
-  }
-}
-
 function attachedToolChanges(draft: HostConfigDraft): Record<string, AttachedToolChange> {
   return (draft.plugins?.entries?.clawsquads?.config?.attachedToolChanges ?? {}) as Record<string, AttachedToolChange>;
 }
@@ -367,31 +330,6 @@ function recordAttachedToolChange(draft: HostConfigDraft, id: string, change: At
   if (!change.agent && !change.sandbox) delete changes[id];
   if (Object.keys(changes).length) config.attachedToolChanges = changes;
   else delete config.attachedToolChanges;
-}
-
-/** OpenClaw accepts one allow shape per scope. Preserve an attached agent's profile and deny rules. */
-function applyAttachedToolPolicy(policy: ConfigToolPolicy, patch: ToolPolicyPatch, previous?: AttachedPolicyChange): AttachedPolicyChange | undefined {
-  undoAttachedToolPolicy(policy, previous);
-  const before = snapshotToolPolicy(policy);
-  if (patch.deny?.length) policy.deny = mergeStrings(policy.deny, patch.deny);
-  const additions = patch.allow ?? patch.alsoAllow ?? [];
-  const denied = new Set(mergeStrings(policy.deny, []).map((name) => name.trim().toLowerCase()));
-  const permitted = additions.filter((name) => !denied.has(name.trim().toLowerCase()));
-  if (patch.allow || (permitted.length && Array.isArray(policy.allow) && policy.allow.length > 0)) {
-    const existing = mergeStrings(policy.allow, mergeStrings(policy.alsoAllow, []));
-    policy.allow = mergeStrings(existing, permitted);
-    delete policy.alsoAllow;
-  } else if (permitted.length) {
-    policy.alsoAllow = mergeStrings(policy.alsoAllow, permitted);
-  }
-  const after = snapshotToolPolicy(policy);
-  for (const key of TOOL_POLICY_KEYS) {
-    if (isDeepStrictEqual(before[key], after[key])) {
-      delete before[key];
-      delete after[key];
-    }
-  }
-  return Object.keys(before).length || Object.keys(after).length ? { before, after } : undefined;
 }
 
 /** The narrow shape this plugin writes: `profile: "full"` with an `allow` list. */
@@ -478,7 +416,7 @@ export function applyMemberConfigPatch(
     const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
     const change: AttachedToolChange = {};
     if (attached) {
-      change.agent = applyAttachedToolPolicy(tools, entry.tools, previous?.agent);
+      change.agent = applyAttachedToolPolicy("agent", tools, entry.tools, previous?.agent, { deny: draft.tools?.deny });
     } else {
       clearOwnedToolsShape(tools);
       if (entry.tools.alsoAllow) tools.alsoAllow = [...entry.tools.alsoAllow];
@@ -536,7 +474,7 @@ export function applyMemberConfigPatch(
       const policy = (sandboxTools.tools ??= {});
       const layer = entry.tools.sandbox?.tools ?? {};
       if (attached) {
-        change.sandbox = applyAttachedToolPolicy(policy, layer, previous?.sandbox);
+        change.sandbox = applyAttachedToolPolicy("sandbox", policy, layer, previous?.sandbox, draft.tools?.sandbox?.tools);
         if (!Object.keys(policy).length) delete sandboxTools.tools;
         if (!Object.keys(sandboxTools).length) delete tools.sandbox;
       } else {
@@ -647,10 +585,10 @@ export function removeMemberConfigPatch(
       const changes = attachedToolChanges(draft);
       const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
       if (tools) {
-        undoAttachedToolPolicy(tools, previous?.agent);
+        undoAttachedToolPolicy(tools, previous?.agent, { deny: draft.tools?.deny });
         const sandboxPolicy = tools.sandbox?.tools;
         if (sandboxPolicy) {
-          undoAttachedToolPolicy(sandboxPolicy, previous?.sandbox);
+          undoAttachedToolPolicy(sandboxPolicy, previous?.sandbox, draft.tools?.sandbox?.tools);
           if (!Object.keys(sandboxPolicy).length) delete tools.sandbox?.tools;
         }
         if (tools.sandbox && !Object.keys(tools.sandbox).length) delete tools.sandbox;

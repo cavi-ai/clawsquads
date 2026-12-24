@@ -41,6 +41,7 @@
   "scripts": {
     "build": "node scripts/clean-build.mjs && tsc -p tsconfig.json && node scripts/copy-tab-runtime.mjs && tsc -p tsconfig.control-ui.json --noEmit && node scripts/build-control-ui.mjs && node scripts/write-build-info.mjs",
     "test": "vitest run",
+    "test:setup-runtime": "vitest run setup-runtime",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.control-ui.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters && eslint index.ts api.ts src",
     "install:local": "bin/install-local",

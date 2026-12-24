@@ -168,6 +168,7 @@ async function runDispatchAction() {
   var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: built.action, args: built.args }, "drawer");
   if (!body || !body.ok) return;
   state.moveResult = "started " + (body.started || 0) + (body.failures ? " · " + body.failures + " failed" : "");
+  if (body.diagnostic) state.moveResult += " · " + body.diagnostic;
   render();
   poll();
 }

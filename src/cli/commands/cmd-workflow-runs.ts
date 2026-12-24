@@ -8,6 +8,7 @@ import {
   resumeSquadLobsterWorkflow,
   runSquadLobsterWorkflow,
 } from "../../workflow/lobster/lobster-runner.js";
+import { confinementDiagnostic } from "../../workboard/dispatch-confinement.js";
 import { failureText } from "../../values.js";
 import type { WorkflowCommandScope } from "../helpers.js";
 
@@ -51,10 +52,12 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
           // A timeout can follow a committed start. Never retry it through a second writer.
           const result = await callGatewayFromCli(...workflowStartRequest(squadId, workflowId));
           if (result?.ok !== true) return workflowFail(opts, ["The Gateway did not confirm the workflow start. Check the board."]);
-          if (opts.json) writeJson(result);
-          else if (Array.isArray(result.pendingApprovals) && result.pendingApprovals.length) {
+          if (opts.json) return writeJson(result);
+          const issue = Array.isArray(result.startFailures) ? confinementDiagnostic(result.startFailures) : undefined;
+          if (issue) api.logger.warn(`Workflow ${workflowId}: check the board before retrying. ${issue}`);
+          if (Array.isArray(result.pendingApprovals) && result.pendingApprovals.length) {
             api.logger.info(`Workflow ${workflowId} has ${result.pendingApprovals.length} pending approval(s). Review in ClawSquads.`);
-          } else api.logger.info(`started workflow ${workflowId} via workboard`);
+          } else if (!issue) api.logger.info(`started workflow ${workflowId} via workboard`);
         } catch (error) {
           workflowFail(opts, [formatErrorMessage(error)]);
         }

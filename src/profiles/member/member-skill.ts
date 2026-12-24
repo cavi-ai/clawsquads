@@ -17,10 +17,9 @@ import {
   type SquadManifest,
 } from "../../manifest/squad-manifest.js";
 import { profilesForCaller } from "../ephemeral/ephemeral-profile.js";
+import { MEMBER_SKILL_NAME, MEMBER_SKILL_PATH } from "./member-skill-paths.js";
 
-export const MEMBER_SKILL_NAME = "clawsquads-member";
-/** Workspace-relative path of the skill file. */
-export const MEMBER_SKILL_PATH = `skills/${MEMBER_SKILL_NAME}/SKILL.md`;
+export { MEMBER_SKILL_NAME, MEMBER_SKILL_PATH };
 
 function rosterLine(member: SquadFirstClassMember, selfId: string): string {
   return `- \`${member.id}\`${member.id === selfId ? " (you)" : ""} — ${member.tier}${

@@ -190,9 +190,19 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
       .option("--manifest <path>", "Squad manifest path")
       .option("--squad <id>", "Squad id in the squads home")
       .option("--tier <tier>", "Target tier: ephemeral or specialist", "ephemeral")
+      .option("--reset-model", "Remove the existing profile's model override (omit model from the input)", false)
+      .option("--reset-skills", "Remove the existing profile's skills (omit skills or supply an empty array)", false)
       .option("--write", "Write updated manifest to disk", false)
       .option("--json", "Print JSON", false)
-      .action(async (opts: ManifestOptions & { file: string; profileId?: string; format?: string; tier?: string; write?: boolean }) => {
+      .action(async (opts: ManifestOptions & {
+        file: string;
+        profileId?: string;
+        format?: string;
+        tier?: string;
+        resetModel?: boolean;
+        resetSkills?: boolean;
+        write?: boolean;
+      }) => {
         const tier = opts.tier === "specialist" ? "specialist" : opts.tier === "ephemeral" ? "ephemeral" : undefined;
         if (!tier) throw new Error(`Invalid --tier ${JSON.stringify(opts.tier)}; expected "ephemeral" or "specialist".`);
         const rawText = await fs.readFile(path.resolve(opts.file), "utf8");
@@ -201,14 +211,58 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
         if (rawJson && typeof rawJson === "object" && "profiles" in rawJson && format === "auto") {
           format = "format" in rawJson && typeof rawJson.format === "string" ? rawJson.format : "clawsquads";
         }
-        const parsedProfile = selectPortableProfile(rawJson, opts.profileId, (profile) => importProfileViaAdapter(profile, format));
+        const suppliedResetFields = new WeakMap<object, { model: boolean; skills: boolean }>();
+        const inspectResetFields = (raw: unknown) => {
+          const input = raw && typeof raw === "object" ? raw : {};
+          return {
+            model: Object.hasOwn(input, "model"),
+            skills: "skills" in input && (!Array.isArray(input.skills) || input.skills.length > 0),
+          };
+        };
+        const parsedProfile = selectPortableProfile(rawJson, opts.profileId, (input) => {
+          if (!opts.resetModel && !opts.resetSkills) return importProfileViaAdapter(input, format);
+
+          // Capture field presence before lossy adapters drop it. Keep the parsed ID
+          // available for bundle selection (e.g. a pin's name, not its fingerprint).
+          const outer = inspectResetFields(input);
+          const nested = input && typeof input === "object" && "format" in input &&
+            input.format === "clawsquads-agent-sessions" && "profile" in input
+            ? inspectResetFields(input.profile)
+            : undefined;
+          const result = importProfileViaAdapter(input, format);
+          if (result.ok) {
+            const metadata = result.adapterId === "agent-sessions" ? nested : undefined;
+            suppliedResetFields.set(result.profile, {
+              model: outer.model || metadata?.model === true,
+              skills: outer.skills || metadata?.skills === true,
+            });
+          }
+          return result;
+        });
         if (!parsedProfile.ok) {
           throw new Error(`Invalid portable profile:\n- ${parsedProfile.errors.join("\n- ")}`);
         }
         const profile = parsedProfile.profile;
+        const supplied = suppliedResetFields.get(profile);
+        if (opts.resetModel && (supplied?.model || profile.model !== undefined)) {
+          throw new Error("Omit model from the selected profile when using --reset-model.");
+        }
+        if (opts.resetSkills && (supplied?.skills || profile.skills?.length)) {
+          throw new Error("Invalid portable profile:\n- Omit skills or supply [] when using --reset-skills.");
+        }
         const manifestPath = requireManifestPath(opts, registry);
         const importProfile = async (write?: ManifestTextWriter) => {
           const current = await readSquadManifest(manifestPath);
+          if (opts.resetModel || opts.resetSkills) {
+            const entries = tier === "ephemeral" ? current.ephemerals : current.specialists;
+            const target = entries.find((item) => item.id === profile.id);
+            if (!target) {
+              const flag = opts.resetModel ? "--reset-model" : "--reset-skills";
+              throw new Error(`${flag} requires an existing ${tier} profile: ${profile.id}`);
+            }
+            if (opts.resetModel) delete target.model;
+            if (opts.resetSkills) delete target.skills;
+          }
           const next = { ...current };
           if (tier === "ephemeral") {
             const entry = portableProfileToEphemeral(profile);

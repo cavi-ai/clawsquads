@@ -7,6 +7,7 @@ import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manif
 import { verifyBoardDispatch, verifyLocalCardRunners, verifyModelRoutes } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, parseWorkflowCardKey, staleWorkflowCard } from "../../../workflow/workflow-run.js";
+import { cardConfinementIssue, dispatchDiagnostic } from "../../../workboard/dispatch-confinement.js";
 import { buildBoardUpsert } from "../../../workboard/board-spec.js";
 import { branchDiffRevision } from "../../../workboard/branch-diff.js";
 import { cardBranchActions, commentLine, discardCardBranch, mergeCardBranch, returnCardWithNotes, reviewWaitingBranches } from "../../../workboard/branch-review.js";
@@ -90,7 +91,8 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
       : "This card advanced while awaiting approval. Review the run before continuing."] };
   }
   if (dispatching) {
-    const issue = await acpDispatchIssue(manifest, [card.agentId], deps.readHostConfig?.());
+    const config = deps.readHostConfig?.();
+    const issue = await acpDispatchIssue(manifest, [card.agentId], config) ?? cardConfinementIssue(card, config);
     if (issue) return { errors: [issue] };
   }
   if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard") {
@@ -313,10 +315,11 @@ export async function runDispatch(deps: PanelActionDeps, manifest: SquadManifest
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
   const dispatched = await port.dispatch(manifest.id);
+  const diagnostic = dispatchDiagnostic(dispatched);
   if (!dispatched.ok) {
-    return { ok: false, errors: dispatched.errors };
+    return { ok: false, errors: diagnostic ? [diagnostic] : dispatched.errors };
   }
   const started = Array.isArray(dispatched.value.started) ? dispatched.value.started.length : 0;
   const failures = Array.isArray(dispatched.value.startFailures) ? dispatched.value.startFailures.length : 0;
-  return { ok: true, started, failures };
+  return { ok: true, started, failures, ...(diagnostic ? { diagnostic } : {}) };
 }
