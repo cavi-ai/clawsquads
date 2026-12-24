@@ -1,8 +1,9 @@
 import path from "node:path";
+import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShell, usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { matchesTool } from "../squad/member-tool-policy.js";
-import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
+import { resolveBoardAdapter, resolveBoardAdapterId } from "../workboard/adapters/index.js";
 
 /** True when a squad uses direct/internal execution where Workboard attachment handoffs are unnecessary. */
 export function usesInternalHandoff(manifest: SquadManifest, hostConfig?: unknown): boolean {
@@ -17,7 +18,7 @@ export function handoffGuidance(manifest: SquadManifest, hostConfig?: unknown): 
   if (!manifest.sandbox.enabled) return "Use the shared directory only when the current turn provides one.";
   if (manifest.sandbox.backend === "openshell" || usesOpenShell(manifest, hostConfig ?? {})) {
     if (usesInternalHandoff(manifest, hostConfig)) {
-      return "Reply directly with your output, file paths, and verification results. Keep drafts private.";
+      return "Use squad_handoff for declared workflow files (action=\"write\" for outputs, action=\"read\" for parent inputs). Keep drafts private.";
     }
     return "Use Workboard attachments and squad_handoff for declared workflow files. Keep drafts private.";
   }
@@ -66,24 +67,37 @@ export function transferNames(manifest: SquadManifest, paths: SquadWorkflowStep[
   return [...textArtifacts(manifest, paths), ...referenceArtifacts(manifest, paths)];
 }
 
-export function directArtifactTransferIssue(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig: unknown) {
+export function boardSupportsAttachments(board: WorkboardPort | undefined): boolean {
+  return typeof board?.putAttachment === "function" && typeof board?.getAttachment === "function";
+}
+
+export function directArtifactTransferIssue(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  hostConfig: unknown,
+  options?: { board?: WorkboardPort },
+) {
   if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return;
+  if (boardSupportsAttachments(options?.board)) return;
   const stepIndex = workflow.steps.findIndex((step) => step.inputs?.length || step.outputs?.length);
   if (stepIndex === -1) return;
-  return { stepIndex, message: "This OpenShell workflow needs Workboard artifact handoffs for its declared files. Select a board and engine that support those handoffs." };
+  return { stepIndex, message: "This OpenShell workflow needs a board adapter with artifact handoffs for its declared files. Select a board and engine that support those handoffs." };
 }
 
 /** The doctor and proposal writers must reject the same untransferable OpenShell handoffs. */
 export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig?: unknown) {
+  if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return [];
   const configured = (workflow.engine ?? manifest.workflowEngine)?.trim().toLowerCase();
-  if (configured === "direct" || manifest.board?.adapter === "internal") {
+  const adapter = resolveBoardAdapter(manifest, hostConfig);
+  const canTransfer = Boolean(adapter?.capabilities.attachments) && !(configured === "direct" && adapter?.id === "openclaw");
+  if (!canTransfer) {
     const issue = directArtifactTransferIssue(manifest, workflow, hostConfig);
     return issue ? [issue] : [];
   }
-  if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return [];
   const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
   const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));
   const issues: { stepIndex: number; message: string }[] = [];
+  const isOpenClawBoard = adapter?.id === "openclaw";
   for (const [stepIndex, step] of workflow.steps.entries()) {
     const deny = members.get(step.runner)?.tools?.deny ?? [];
     for (const field of ["inputs", "outputs"] as const) {
@@ -93,8 +107,11 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
         }
       }
     }
-    if (textArtifacts(manifest, step.outputs).length && matchesTool(deny, "workboard_attachment_add")) {
-      issues.push({ stepIndex, message: step.runner + " denies workboard_attachment_add for required outputs." });
+    if (textArtifacts(manifest, step.outputs).length) {
+      const writeTool = isOpenClawBoard ? "workboard_attachment_add" : "squad_handoff";
+      if (matchesTool(deny, writeTool)) {
+        issues.push({ stepIndex, message: `${step.runner} denies ${writeTool} for required outputs.` });
+      }
     }
     for (const name of outputs[stepIndex]!) {
       if (name.length > 240) issues.push({ stepIndex, message: "Workboard handoff names must fit in 240 characters." });
@@ -110,4 +127,4 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
 }
 
 export const HANDOFF_INSTRUCTION = "Workboard handoff: attach text (up to 256 KiB) with workboard_attachment_add (id, token, relative fileName, contentBase64). Read parent inputs with squad_handoff (your full cardId, fileName). For media or directories pass workboard_complete artifacts, each with its relative path and an https URL where it can be fetched. Omit trailing slashes.";
-export const INTERNAL_BOARD_HANDOFF_INSTRUCTION = "Squad board: reply directly with your output, file paths, and verification results. No Workboard attachment calls are needed.";
+export const INTERNAL_BOARD_HANDOFF_INSTRUCTION = "Squad handoff: publish text outputs (up to 256 KiB) with squad_handoff (action=\"write\", cardId, fileName, content) and media/folder outputs with squad_handoff (action=\"write\", cardId, fileName, url). Read parent inputs with squad_handoff (cardId, fileName). Omit trailing slashes.";

@@ -12,6 +12,7 @@ export const openclawBoardAdapter: BoardAdapter = {
     approvalHolds: true,
     openshellCompatible: false,
     localOnly: true,
+    attachments: true,
   },
   createPort: (ctx) => workboardPort(ctx.run, ctx.callGateway),
 };

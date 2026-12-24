@@ -21,7 +21,7 @@ import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, listWorkflows, type SquadFirstClassMember, type SquadManifest, type SquadMemberIdentity, type SquadMemberVoice } from "../../manifest/squad-manifest.js";
 import { defaultBoardAdapterRegistry, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import type { BoardAdapterDescriptor } from "../../workboard/board-adapter.js";
-import { type EffectiveWorkflowExecution } from "../../workboard/dispatch-confinement.js";
+import { shouldBypassWorkboardForWorkflow, type EffectiveWorkflowExecution } from "../../workboard/dispatch-confinement.js";
 import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import type { WorkflowEngineDescriptor } from "../../workflow/engine-adapter.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
@@ -398,7 +398,7 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
     workflowRevisions[wf.id] = workflowRevision(wf);
     try {
       workflowPipelines[wf.id] = {
-        lobster: renderSquadPipeline(manifest, wf, { direct: exec.bypassesWorkboard }),
+        lobster: renderSquadPipeline(manifest, wf, { direct: exec.bypassesWorkboard || shouldBypassWorkboardForWorkflow(manifest, wf, o.hostConfig).bypass }),
         mermaid: renderWorkflowMermaid(wf),
       };
     } catch {

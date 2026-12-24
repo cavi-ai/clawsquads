@@ -7,6 +7,7 @@ import { explainMemberModel } from "../../../squad/routing/member-model.js";
 import { resolveSquadPolicy } from "../../../squad/lifecycle/squad-provisioning.js";
 import { sharedProfileRoutes, squadReadiness } from "../../../squad/health/squad-readiness.js";
 import { hasEphemeralBacking } from "../../../profiles/ephemeral/ephemeral-backing.js";
+import { resolveBoardAdapter, resolveBoardAdapterId } from "../../../workboard/adapters/index.js";
 import type { LiveData } from "../live-data.js";
 
 /** Both dashboard surfaces use this projection. A policy describes intent, a probe only checks readiness. */
@@ -38,9 +39,11 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
         ].filter(Boolean).join(" · ");
     const destinations = runtime?.sandboxed && runtime.backend === "openshell"
       ? reachableHosts(manifest, member).join(", ") || "None" : "—";
+    const boardId = resolveBoardAdapterId(manifest, config);
     const handoff = !runtime ? "Unknown" : !runtime.sandboxed ? "Host"
-      : runtime.backend === "openshell" ? "Workboard"
-      : hasSharedBind(config, id, manifest) ? manifest.sharedMount : "No team bind";
+      : runtime.backend === "openshell"
+        ? (boardId === "openclaw" ? "Workboard" : boardId === "internal" ? "Internal board" : resolveBoardAdapter(manifest, config)?.label ?? boardId)
+        : hasSharedBind(config, id, manifest) ? manifest.sharedMount : "No team bind";
     const model = live.usage.ok ? live.usage.data[id]?.model : undefined;
     const stamp = live.ledger?.ok ? live.ledger.data.stamps[id]?.at(-1) : undefined;
     const cards = live.cards.ok ? live.cards.data.list.filter(c => c.agentId === id).slice(0, 2) : [];

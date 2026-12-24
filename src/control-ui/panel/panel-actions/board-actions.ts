@@ -176,12 +176,12 @@ async function approveCard(deps: PanelActionDeps, manifest: SquadManifest, args:
   const found = await boardCard(deps, manifest, "card-approve", args);
   if ("errors" in found) return { ok: false, errors: found.errors };
   if (found.card.status !== "review") return { ok: false, errors: ["this card is not waiting for review"] };
-  const { port, usePort } = boardOps(deps, manifest);
+  const { port } = boardOps(deps, manifest);
   const hostConfig = deps.readHostConfig?.();
-  if (!usePort && listWorkflows(manifest).some((workflow) => usesOpenShellHandoff(manifest, hostConfig, workflow))) {
+  if (port.getAttachment && listWorkflows(manifest).some((workflow) => usesOpenShellHandoff(manifest, hostConfig, workflow))) {
     try {
       const transfer = handoffFor(manifest, found.cards, found.cardId, {}, true, hostConfig);
-      if (transfer) await verifyOutputs(deps.callGateway ?? createGatewayRpcCaller({ run: deps.run }), transfer, found.card.metadata?.artifacts);
+      if (transfer) await verifyOutputs(deps.callGateway ?? createGatewayRpcCaller({ run: deps.run }), transfer, found.card.metadata?.artifacts, port);
     } catch (error) {
       return { ok: false, errors: [formatErrorMessage(error)] };
     }

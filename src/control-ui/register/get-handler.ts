@@ -194,7 +194,15 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         if (!read) return true;
         if (!manifest) return read.json(200, fail(reasonFor(picked) ?? "no squad"));
         if (ledger.unavailable) return read.json(200, fail(`The ledger is not available: ${ledger.unavailable}`));
-        const sources = { ledger, run, callGateway: directGateway, now: Date.now, nameOf: (member: string) => hostIdentity(member)?.name ?? member };
+        const sources = {
+          ledger,
+          run,
+          callGateway: directGateway,
+          readHostConfig: () => deps.readHostConfig?.() ?? deps.hostConfig,
+          openclawWorkboard: deps.host?.workboard,
+          now: Date.now,
+          nameOf: (member: string) => hostIdentity(member)?.name ?? member,
+        };
         if (reportWorkflow !== null) {
           // One workflow run as a page of its own, which the tab saves as a file.
           const report = await readRunReport(sources, manifest, reportWorkflow, Number(url.searchParams.get("run")));

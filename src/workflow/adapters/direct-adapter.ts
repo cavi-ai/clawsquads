@@ -1,6 +1,6 @@
 // Built-in WorkflowEngineAdapter that executes waves directly via OpenClaw agent sessions
 // with zero Workboard dependency (works natively on OpenShell, Docker, Podman, or host).
-import { createInternalBoardPort, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
+import { boardPortFor, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import { resumeDirectWorkflow, runDirectWorkflow, validateDirectWorkflow } from "../direct/direct-runner.js";
 import type {
   WorkflowEngineAdapter,
@@ -9,6 +9,19 @@ import type {
   WorkflowEngineRunContext,
   WorkflowEngineRunResult,
 } from "../engine-adapter.js";
+
+function directBoardFor(ctx: WorkflowEngineRunContext | WorkflowEngineResumeContext, run: NonNullable<WorkflowEngineRunContext["run"]>, callGateway: WorkflowEngineRunContext["callGateway"], hostConfig: unknown) {
+  if (ctx.board ?? ctx.panelDeps?.workboard) return ctx.board ?? ctx.panelDeps?.workboard;
+  if (resolveBoardAdapterId(ctx.manifest, hostConfig) === "openclaw") return undefined;
+  return boardPortFor(ctx.manifest, {
+    run,
+    callGateway,
+    hostConfig,
+    boardRegistry: ctx.panelDeps?.boardAdapters,
+    stateDir: ctx.panelDeps?.boardStateDir,
+    now: ctx.panelDeps?.now,
+  });
+}
 
 export const directEngineAdapter: WorkflowEngineAdapter = {
   id: "direct",
@@ -30,12 +43,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     }
     const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
     const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
-    const board =
-      ctx.board ??
-      ctx.panelDeps?.workboard ??
-      (resolveBoardAdapterId(ctx.manifest, hostConfig) === "internal"
-        ? createInternalBoardPort({ run, callGateway, hostConfig, stateDir: ctx.panelDeps?.boardStateDir })
-        : undefined);
+    const board = directBoardFor(ctx, run, callGateway, hostConfig);
     const res = await runDirectWorkflow({
       manifest: ctx.manifest,
       workflow: ctx.workflow,
@@ -59,12 +67,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     }
     const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
     const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
-    const board =
-      ctx.board ??
-      ctx.panelDeps?.workboard ??
-      (resolveBoardAdapterId(ctx.manifest, hostConfig) === "internal"
-        ? createInternalBoardPort({ run, callGateway, hostConfig, stateDir: ctx.panelDeps?.boardStateDir })
-        : undefined);
+    const board = directBoardFor(ctx, run, callGateway, hostConfig);
     const res = await resumeDirectWorkflow({
       manifest: ctx.manifest,
       workflow: ctx.workflow,

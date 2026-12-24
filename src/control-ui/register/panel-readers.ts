@@ -12,7 +12,7 @@ import type { ControlUiPanelDeps, PanelRouteContext } from "./types.js";
 
 /** The per-manifest reads every snapshot is built from. */
 export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps) {
-  const { run, host, registry, readHostConfig, ledger, workflowProposals } = wiring;
+  const { run, registry, readHostConfig, ledger, workflowProposals } = wiring;
   // The team method, run over one manifest: without host context for every snapshot a GET or an
   // action rebuilds (pure, no CLI call), with it for the one save that gates on the result — the
   // manifest-edit route. `withSync` additionally fetches the Workboard/memory-tree facts
@@ -27,7 +27,7 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
           await buildSyncContext(run, manifest, {
             memoryDir: deps.memoryDir,
             hostConfig,
-            workboard: deps.host ? host.workboard : boardPortFor(manifest, { run, callGateway: wiring.directGateway, hostConfig }),
+            workboard: boardPortFor(manifest, { run, callGateway: wiring.directGateway, hostConfig, openclawWorkboard: deps.host?.workboard }),
           }),
         )
       : {};

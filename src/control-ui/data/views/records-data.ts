@@ -15,8 +15,10 @@ import { byStamp, isLocalModelKey, type ModelLocality } from "../../../ledger/re
 import type { RunPort, StampPort } from "../../../ledger/ledger-types.js";
 import type { LedgerRun } from "../../../ledger/store.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
+import type { WorkboardPort } from "../../../host/host-port.js";
 import type { ClawCommandRunner } from "../../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../../runners/gateway-rpc.js";
+import { boardPortFor } from "../../../workboard/adapters/index.js";
 import { readBoardCards, workflowCardLinks, type WorkflowBoardCard } from "../../../workflow/workflow-run.js";
 import { clipLabel, countWords, tokenWords, type Tone } from "../../charts/frame.js";
 import { reportPage } from "../../charts/report-page.js";
@@ -35,6 +37,8 @@ export type RecordsSources = {
   ledger: QualityLedger & RunPort & StampPort;
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
+  readHostConfig?: () => unknown;
+  openclawWorkboard?: WorkboardPort;
   now: () => number;
   /** A member's display name; the id when absent. */
   nameOf?: (member: string) => string;
@@ -85,7 +89,17 @@ const timeLabel = (at: number | undefined): string =>
   at === undefined ? "n/a" : new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 async function readBoard(sources: RecordsSources, manifest: SquadManifest, snapshot?: readonly WorkflowBoardCard[]): Promise<Board> {
-  const board = snapshot ? { ok: true as const, cards: snapshot } : await readBoardCards(sources.run, manifest.id, sources.callGateway, { share: true });
+  const board = snapshot
+    ? { ok: true as const, cards: snapshot }
+    : await readBoardCards(sources.run, manifest.id, sources.callGateway, {
+        share: true,
+        board: boardPortFor(manifest, {
+          run: sources.run,
+          callGateway: sources.callGateway,
+          hostConfig: sources.readHostConfig?.(),
+          openclawWorkboard: sources.openclawWorkboard,
+        }),
+      });
   if (!board.ok) {
     return { links: new Map(), cards: new Map(), notes: [`Card titles and workflow steps were not read: ${failureText(board).replace(/\s+/g, " ").trim()}`] };
   }

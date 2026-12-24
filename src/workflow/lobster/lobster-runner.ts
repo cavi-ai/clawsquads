@@ -14,12 +14,17 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
+import type { WorkboardPort } from "../../host/host-port.js";
+import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
+import { boardPortFor, resolveBoardAdapterId, resolveBoardPort } from "../../workboard/adapters/index.js";
+import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
-import { directArtifactTransferIssue } from "../artifacts.js";
+import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../artifacts.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
-import { latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
+import { directStepSessionKey, latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
-import { approvalBinding, approvalKey, approvedSteps, heldApproval, readBoardCards, workflowRevision, workflowRunState, workflowStepGate } from "../workflow-run.js";
+import { DIRECT_WORKFLOW_CARD_LABEL } from "../workflow-card-link.js";
+import { approvalBinding, approvalKey, approvedSteps, buildWorkflowStepCardSpec, heldApproval, readBoardCards, workflowCardLabels, workflowRevision, workflowRunState, workflowStepGate } from "../workflow-run.js";
 import { asRecord, fail, type Failure } from "../../values.js";
 
 const DEFAULT_GATEWAY_PORT = 18789;
@@ -251,7 +256,27 @@ function buildContext(options: {
   };
 }
 
-function directStepRegistry(manifest: SquadManifest, workflow: SquadWorkflow, run: ClawCommandRunner, runKey: string) {
+function directBoardFor(
+  manifest: SquadManifest,
+  hostConfig: unknown,
+  run: ClawCommandRunner | undefined,
+  callGateway?: GatewayRpcCaller,
+  explicitBoard?: WorkboardPort,
+): WorkboardPort | undefined {
+  if (explicitBoard) return explicitBoard;
+  if (!run || resolveBoardAdapterId(manifest, hostConfig) === "openclaw") return undefined;
+  return resolveBoardPort(manifest, { run, callGateway, hostConfig }).port;
+}
+
+function directStepRegistry(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  run: ClawCommandRunner,
+  runKey: string,
+  handoff?: { board: WorkboardPort; hostConfig: unknown },
+) {
+  const stepCards = new Map<string, string>();
+  const useHandoff = Boolean(handoff && boardSupportsAttachments(handoff.board) && usesOpenShellHandoff(manifest, handoff.hostConfig, workflow));
   const command = {
     name: DIRECT_LOBSTER_STEP_COMMAND,
     meta: {
@@ -278,7 +303,35 @@ function directStepRegistry(manifest: SquadManifest, workflow: SquadWorkflow, ru
         typeof prior[id] === "string" ? [[id, prior[id]]] : []));
       ctx.assertInvocationCurrent?.();
       ctx.onNonRetryableSideEffect?.();
-      const result = await runDirectWorkflowStep({ run }, { manifest, workflow, step, runNumber: runKey, priorOutputs });
+      let cardId: string | undefined;
+      const startedAt = Date.now();
+      const board = useHandoff ? handoff!.board : undefined;
+      if (board) {
+        const parents = (step.needs ?? []).map((need) => stepCards.get(need)).filter((id): id is string => Boolean(id));
+        const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: 1, parents, handoff: "internal", engine: "direct" });
+        if (built.ok) {
+          const created = await board.createCard({ ...built.spec, idempotencyKey: `${built.spec.idempotencyKey}:lobster:${runKey}`, status: "running" as typeof built.spec.status });
+          if (created.ok) {
+            cardId = created.value.cardId;
+            stepCards.set(step.id, cardId);
+            const sessionKey = `agent:${step.runner}:${directStepSessionKey(manifest.id, workflow.id, runKey, step.id)}`;
+            await board.updateCard({ id: cardId, patch: { status: "running", startedAt, sessionKey, labels: [...workflowCardLabels(workflow, step.id, false), DIRECT_WORKFLOW_CARD_LABEL] } });
+          }
+        }
+      }
+      const handoffInstruction = board && (step.inputs?.length || step.outputs?.length) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
+      const raw = await runDirectWorkflowStep({ run }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
+      let result = raw;
+      if (raw.ok && board && cardId && step.outputs?.length) {
+        const shown = await board.showCard(cardId).catch(() => undefined);
+        const missing = shown?.ok ? missingRequiredOutputs(shown.value, startedAt) : step.outputs;
+        if (missing.length) {
+          result = { ...raw, ok: false, error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").` };
+        }
+      }
+      if (board && cardId) {
+        await board.updateCard({ id: cardId, patch: { status: result.ok ? "done" : "blocked", metadata: { automation: { summary: result.ok ? result.text : result.error } } } }).catch(() => undefined);
+      }
       if (!result.ok) throw new Error(`Direct step ${step.id} failed: ${result.error}`);
       return { output: Readable.from([{ details: { step: { ...result, status: "done" } } }]) };
     },
@@ -343,6 +396,7 @@ export type RunSquadLobsterOptions = GatewayInvokeOptions & {
   args?: Record<string, unknown>;
   stateDir?: string;
   approvals?: ApprovalContext;
+  board?: WorkboardPort;
   runtime?: LobsterRuntime;
   signal?: AbortSignal;
 };
@@ -365,7 +419,8 @@ async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSqua
 
 export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
   const direct = options.direct ?? shouldBypassWorkboardForWorkflow(options.manifest, options.workflow, options.hostConfig).bypass;
-  const transfer = direct ? directArtifactTransferIssue(options.manifest, options.workflow, options.hostConfig) : undefined;
+  const directBoard = direct ? directBoardFor(options.manifest, options.hostConfig, options.approvals?.run, options.approvals?.callGateway, options.board) : undefined;
+  const transfer = direct ? directArtifactTransferIssue(options.manifest, options.workflow, options.hostConfig, { board: directBoard }) : undefined;
   if (transfer) return fail(transfer.message);
   const validated = validateSquadPipeline(options.manifest, options.workflow, { direct });
   if (!validated.ok) return fail(...validated.errors);
@@ -394,7 +449,8 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
       if (invoke.url !== resolveGatewayInvokeConfig({ ...options, gatewayUrl: undefined }).url) {
         return fail("Workflows with approval steps require the configured OpenClaw gateway");
       }
-      const board = await readBoardCards(options.approvals.run, options.manifest.id, options.approvals.callGateway);
+      const boardPort = boardPortFor(options.manifest, { run: options.approvals.run, callGateway: options.approvals.callGateway, hostConfig: options.hostConfig, workboard: options.board });
+      const board = await readBoardCards(options.approvals.run, options.manifest.id, options.approvals.callGateway, { board: boardPort });
       if (!board.ok) return fail(...board.errors);
       const state = workflowRunState(options.manifest, options.workflow, board.cards, await latestDirectRunNumber(options.manifest.id, options.workflow.id));
       if (state.stale) return fail(state.stale);
@@ -403,7 +459,9 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     }
     await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
     await atomicWrite(pipelinePath, validated.yaml);
-    const registry = directRun && directRunKey ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey) : undefined;
+    const registry = directRun && directRunKey
+      ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined)
+      : undefined;
     const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     const envelope = await runtime.runToolRequest({
       filePath: pipelinePath,
@@ -432,6 +490,7 @@ export type ResumeSquadLobsterOptions = GatewayInvokeOptions & {
   cancel?: boolean;
   stateDir?: string;
   approvals?: ApprovalContext;
+  board?: WorkboardPort;
   runtime?: LobsterRuntime;
   signal?: AbortSignal;
 };
@@ -489,13 +548,14 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
     if (checkpoint.direct && !options.cancel && options.approve !== false) {
       const run = options.approvals?.run;
       if (!workflow || !run || !checkpoint.directRunKey) return fail("Cancel this checkpoint and start a new direct Lobster workflow.");
-      const transfer = directArtifactTransferIssue(options.manifest, workflow, options.hostConfig);
+      const directBoard = directBoardFor(options.manifest, options.hostConfig, run, options.approvals?.callGateway, options.board);
+      const transfer = directArtifactTransferIssue(options.manifest, workflow, options.hostConfig, { board: directBoard });
       if (transfer) return fail(transfer.message);
       const validated = validateSquadPipeline(options.manifest, workflow, { direct: true });
       if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
-      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey);
+      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined);
     }
     if (!checkpoint.direct && !options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
       const approvals = options.approvals;
@@ -507,7 +567,8 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
-      const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway);
+      const boardPort = boardPortFor(options.manifest, { run: approvals.run, callGateway: approvals.callGateway, hostConfig: options.hostConfig, workboard: options.board });
+      const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway, { board: boardPort });
       if (!board.ok) return fail(...board.errors);
       const state = workflowRunState(options.manifest, workflow, board.cards, await latestDirectRunNumber(options.manifest.id, workflow.id));
       if (state.run !== checkpoint.runNumber) return fail("This workflow run has ended. Cancel its Lobster checkpoint.");

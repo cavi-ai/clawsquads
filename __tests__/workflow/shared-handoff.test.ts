@@ -15,6 +15,7 @@ import { buildWorkflowStepCardSpec, workflowCardKey } from "../../src/workflow/w
 const parsed = parseSquadManifest({
   schemaVersion: 1, id: "crew", sharedDir: "/srv/shared", privateRoot: "/srv/private",
   sandbox: { enabled: true, backend: "openshell" },
+  board: { adapter: "openclaw" },
   coordinator: { id: "lead" }, specialists: [{ id: "builder", domain: "build" }],
   workflows: [{ id: "ship", steps: [
     { id: "plan", title: "Write a brief", runner: "lead", outputs: ["/squad/feature/spec.md", "/squad/demo.mp4"] },

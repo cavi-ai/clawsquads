@@ -75,6 +75,8 @@ function unavailableBoard(id: string): WorkboardPort {
 
 export type ResolveBoardPortContext = BoardAdapterContext & {
   workboard?: WorkboardPort;
+  /** Host's native OpenClaw Workboard port, used only when the resolved adapter is `openclaw`. */
+  openclawWorkboard?: WorkboardPort;
   boardRegistry?: BoardAdapterRegistry;
   explicitAdapter?: string;
 };
@@ -85,8 +87,12 @@ export function resolveBoardPort(
   ctx: ResolveBoardPortContext,
 ): { adapterId: string; port: WorkboardPort } {
   const adapterId = resolveBoardAdapterId(manifest, ctx.hostConfig, ctx.explicitAdapter);
+  if (ctx.workboard) return { adapterId, port: ctx.workboard };
   const adapter = (ctx.boardRegistry ?? defaultBoardAdapterRegistry).get(adapterId);
-  return { adapterId, port: ctx.workboard ?? adapter?.createPort(ctx) ?? unavailableBoard(adapterId) };
+  if (adapter?.id === DEFAULT_BOARD_ADAPTER_ID && ctx.openclawWorkboard) {
+    return { adapterId, port: ctx.openclawWorkboard };
+  }
+  return { adapterId, port: adapter?.createPort(ctx) ?? unavailableBoard(adapterId) };
 }
 
 /** Convenience wrapper returning just the resolved `WorkboardPort`. */

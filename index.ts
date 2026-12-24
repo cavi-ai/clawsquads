@@ -293,6 +293,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     });
     registerHandoff(api, {
       call: callGateway,
+      run,
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
       readHostConfig,
     });
@@ -359,6 +360,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     registerWorkflowAssignGate(api, {
       hasPendingApproval: notifications.hasPendingApproval,
       callGateway,
+      readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? undefined,
       run,
       ledger,

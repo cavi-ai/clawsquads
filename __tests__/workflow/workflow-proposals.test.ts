@@ -65,6 +65,7 @@ describe("validateWorkflowProposal", () => {
   it("rejects OpenShell handoffs when tool deny patterns cover required transfers", () => {
     const manifest = squad();
     manifest.sandbox.backend = "openshell";
+    manifest.board = { adapter: "openclaw" };
     manifest.specialists[0]!.tools = { deny: ["WORKBOARD_*"] };
     manifest.coordinator.tools = { deny: ["SQUAD_HANDOFF"] };
     const draft = workflow({ steps: [

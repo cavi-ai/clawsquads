@@ -74,6 +74,7 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
       env: ctx.env,
       signal: ctx.signal,
       stateDir: ctx.stateDir,
+      board: ctx.board ?? ctx.panelDeps?.workboard,
       ...(run ? { approvals: { run, callGateway, ledger } } : {}),
       ...(ctx.panelDeps?.lobsterRuntime ? { runtime: ctx.panelDeps.lobsterRuntime } : {}),
     });
@@ -100,6 +101,7 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
       env: ctx.env,
       signal: ctx.signal,
       stateDir: ctx.stateDir,
+      board: ctx.board ?? ctx.panelDeps?.workboard,
       ...(run ? { approvals: { run, callGateway, ledger } } : {}),
       ...(ctx.panelDeps?.lobsterRuntime ? { runtime: ctx.panelDeps.lobsterRuntime } : {}),
     });
