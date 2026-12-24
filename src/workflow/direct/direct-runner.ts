@@ -22,6 +22,7 @@ import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { directArtifactTransferIssue } from "../artifacts.js";
+import type { WorkflowEngineValidation } from "../engine-adapter.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
   WORKFLOW_APPROVAL_LABEL,
@@ -226,7 +227,11 @@ export async function readDirectApprovals(manifest: SquadManifest, stateDir?: st
   if (!workflows.size) return [];
   const pending: SavedDirectApproval[] = [];
   for (const id of await directRunFiles(manifest.id, stateDir)) {
-    const state = await loadDirectWorkflowRun(manifest.id, id, stateDir);
+    const state = await loadDirectWorkflowRun(manifest.id, id, stateDir).catch(error => {
+      // A damaged checkpoint must not hide approvals belonging to other runs.
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    });
     const revision = state && workflows.get(state.workflowId);
     if (!state || !revision || state.squadId !== manifest.id || state.runId !== id || state.status !== "needs_approval" || !state.pendingApproval) continue;
     pending.push({ ...state.pendingApproval, workflowId: state.workflowId, runId: id, run: state.run, stale: state.revision !== revision });
@@ -360,22 +365,42 @@ export async function runDirectWorkflowStep(
   }
 }
 
-async function preflight(options: DirectWorkflowOptions): Promise<{ waves: string[][] } | { errors: string[] }> {
-  const { manifest, workflow } = options;
+/** Dry run, initial dispatch and approval all check the same graph and roster. */
+export function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadWorkflow): WorkflowEngineValidation {
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
   const errors = workboardDependencyErrors(workflow.steps, ephemeralIds);
-  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig);
-  if (transfer) errors.push(transfer.message);
+  if (workflow.steps.length === 0) errors.push(`workflow ${JSON.stringify(workflow.id)} has no steps`);
+  const standing = new Set(listFirstClassMembers(manifest).map(member => member.id));
+  for (const step of workflow.steps) {
+    if (!standing.has(step.runner) && !ephemeralIds.has(step.runner)) {
+      errors.push(`step ${JSON.stringify(step.id)} names unknown runner ${JSON.stringify(step.runner)} in squad ${manifest.id}`);
+    }
+  }
   if (workflow.project && !listProjects(manifest).some((entry) => entry.id === workflow.project)) {
     errors.push(`workflow ${JSON.stringify(workflow.id)} names unknown project ${JSON.stringify(workflow.project)}`);
   }
-  if (errors.length) return { errors };
+  if (errors.length) return { ok: false, errors };
   let waves: string[][];
   try {
     waves = computeWaves(workflow.steps);
   } catch (error) {
-    return { errors: [formatErrorMessage(error)] };
+    return { ok: false, errors: [formatErrorMessage(error)] };
   }
+  const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
+  const runnableSteps = waves.flat().filter((id) => !ephemeralIds.has(stepById.get(id)!.runner));
+  const approvalSteps = runnableSteps.filter((id) => Boolean(stepById.get(id)?.approval));
+  const warnings = workflow.steps
+    .filter((step) => ephemeralIds.has(step.runner))
+    .map((step) => `step ${JSON.stringify(step.id)} uses ephemeral profile ${JSON.stringify(step.runner)} and runs manually`);
+  return { ok: true, waves, approvalSteps, runnableSteps, ...(warnings.length ? { warnings } : {}) };
+}
+
+async function preflight(options: DirectWorkflowOptions): Promise<{ waves: string[][] } | { errors: string[] }> {
+  const { manifest, workflow } = options;
+  const checked = validateDirectWorkflow(manifest, workflow);
+  if (!checked.ok) return { errors: checked.errors };
+  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig);
+  if (transfer) return { errors: [transfer.message] };
   if (needsDispatchCheck(manifest)) {
     try {
       if (manifest.modelRouting === "local-only") {
@@ -388,7 +413,7 @@ async function preflight(options: DirectWorkflowOptions): Promise<{ waves: strin
       return { errors: [formatErrorMessage(error)] };
     }
   }
-  return { waves };
+  return { waves: checked.waves };
 }
 
 async function executeWaves(
@@ -407,7 +432,7 @@ async function executeWaves(
   await ensureBoardReady(options);
 
   for (const wave of waves) {
-    const remaining = wave.filter((id) => !state.steps[id]);
+    const remaining = wave.filter((id) => !Object.hasOwn(state.steps, id));
     if (!remaining.length) continue;
 
     const gated = remaining.find((id) => {
@@ -425,8 +450,18 @@ async function executeWaves(
       state.status = "needs_approval";
       state.pendingApproval = pendingApproval;
       state.updatedAt = now();
-      await saveRunState(state, options.stateDir);
-      await syncDirectStepCard(options, state, step, { status: "blocked", held: true }, boardCardIds);
+      // A resume can see this checkpoint immediately. Finish mirroring the hold before
+      // letting it claim the step, or a slow board can overwrite the completed card.
+      const file = runStatePath(state.squadId, state.runId, options.stateDir);
+      await withWriteLock(file, async () => {
+        await saveRunState(state, options.stateDir);
+        // Another gate can hold this wave after a peer was already approved.
+        const previous = state.approvedSteps.at(-1);
+        if (previous && remaining.includes(previous)) {
+          await syncDirectStepCard(options, state, stepById.get(previous)!, { status: "blocked" }, boardCardIds);
+        }
+        await syncDirectStepCard(options, state, step, { status: "blocked", held: true }, boardCardIds);
+      });
       return {
         ok: true,
         engine: "direct",
