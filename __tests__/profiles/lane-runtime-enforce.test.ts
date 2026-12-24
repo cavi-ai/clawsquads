@@ -223,17 +223,20 @@ describe("lane-runtime-enforce", () => {
   });
 
   it("keeps inherited lane-only tools out of managed coordinator sessions and other lanes", () => {
-    const manifest = mediaManifest({
+    let manifest = mediaManifest({
       coordinator: { id: "lead", source: "agent", tools: { allow: ["read", "sessions_spawn", "tool_call"] } },
       ephemerals: [
         { id: "render", purpose: "Render", owner: "lead", tools: { allow: ["example-tools__render", "apply-patch", "group:fs"] } },
         { id: "review", purpose: "Review", owner: "lead", tools: { deny: ["edit"] } },
       ],
     });
+    const hostConfig = resolveSquadPolicy(manifest, {}).patch;
     const registry = createLaneSessionRegistry();
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
-    registerLaneRuntimeEnforcement(api, { registry, squadForId: () => manifest, squadForMember: () => manifest });
+    registerLaneRuntimeEnforcement(api, {
+      registry, readHostConfig: () => hostConfig, squadForId: () => manifest, squadForMember: () => manifest,
+    });
 
     const agentId = "lead";
     const requesterSessionKey = "agent:lead:main";
@@ -241,7 +244,7 @@ describe("lane-runtime-enforce", () => {
     const tool = { toolName: "example-tools__render" };
     const proxiedTool = { toolName: "dispatch_action", params: { id: tool.toolName } };
     const parent = { agentId, sessionKey: requesterSessionKey };
-    const grants = resolveSquadPolicy(manifest, {}).patch.agents.entries.lead?.tools.allow;
+    const grants = hostConfig.agents.entries.lead?.tools.allow;
     expect(grants).toContain("apply_patch");
     expect(grants).not.toContain("group:fs");
     expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
@@ -257,6 +260,12 @@ describe("lane-runtime-enforce", () => {
       if (profileId === "render") expect(result).toBeUndefined();
       else expect(result).toMatchObject({ block: true });
     }
+
+    // A profile edit removes the lane before the next provisioning pass updates the host.
+    manifest = { ...manifest, ephemerals: [] };
+    expect(beforeTool(tool, parent)).toMatchObject({ block: true });
+    expect(beforeTool(proxiedTool, parent)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
   });
 
   it("injects persona, skills, and enforced tool bounds into decideSpawn even without backing agents", () => {

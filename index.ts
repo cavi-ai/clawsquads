@@ -253,6 +253,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     });
     registerLaneRuntimeEnforcement(api, {
       registry: laneRegistry,
+      readHostConfig,
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
     });
