@@ -373,6 +373,7 @@ function proposalEditorMarkup(p, draft, busy) {
       idInput +
       '<input data-pf="' + prefix + '.name" value="' + esc(m.name || "") + '" placeholder="Display name">' +
       '<input data-pf="' + prefix + '.role" value="' + esc(m.role || "") + '" placeholder="Role">' +
+      (src !== "host" ? '<label>Identity rationale <input data-pf="' + prefix + '.why" maxlength="400" value="' + esc(m.why || "") + '"></label>' : "") +
       (!isCoord ? '<input data-pf="' + prefix + '.domain" value="' + esc(m.domain || "") + '" placeholder="Domain">' : "") +
       (src === "template" ? '<label>Template <input data-pf="' + prefix + '.template" value="' + esc(m.template || "") + '"></label>' : "") +
       (src === "host" ? '<span>' + esc(proposalHostModel(m.id)) + "</span>" :
