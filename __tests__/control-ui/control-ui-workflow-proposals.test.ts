@@ -97,6 +97,7 @@ describe("pending workflow proposals in the tab", () => {
     const stored = await store.put(m.id, flow as never, "member-one");
     const snapshot = await loadPage(get);
     expect(snapshot.workflowProposals).toHaveLength(1);
+    expect(snapshot.workflowProposals[0].proposalId).toEqual(expect.any(String));
     expect(snapshot.workflowProposals[0]).toMatchObject({ submittedBy: "member-one", submittedAt: stored.ok ? stored.entry.submittedAt : "", errors: [] });
     expect(snapshot.workflowProposals[0].workflow.id).toBe("career-hunt");
   });
@@ -115,7 +116,7 @@ describe("pending workflow proposals in the tab", () => {
     const r = res();
     await get.handler({ url: `${PANEL_PATH}?live=1&token=${encodeURIComponent(page.readToken)}`, method: "GET", headers: {} }, r.io);
     expect(r.out.statusCode).toBe(200);
-    expect(JSON.parse(r.out.body).workflowProposals[0].workflow.id).toBe("career-hunt");
+    expect(JSON.parse(r.out.body).workflowProposals[0]).toMatchObject({ workflow: { id: "career-hunt" }, proposalId: expect.any(String) });
   });
 
   it("Approve removes the pending entry after the manifest write succeeds", async () => {
@@ -123,7 +124,7 @@ describe("pending workflow proposals in the tab", () => {
     await store.put(m.id, flow as never, "member-one");
     const page = await loadPage(get);
     const r = res();
-    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, { nonce: page.nonce, squad: "squad-alpha", manifest: { ...m, workflows: [flow] }, approvedWorkflow: "career-hunt" }), r.io);
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, { nonce: page.nonce, squad: "squad-alpha", manifest: { ...m, workflows: [flow] }, approvedWorkflow: "career-hunt", approvedProposalId: page.workflowProposals[0].proposalId }), r.io);
     expect(r.out.statusCode).toBe(200);
     expect(await store.list(m.id)).toEqual([]);
     expect(JSON.parse(r.out.body).snapshot.workflowProposals).toEqual([]);
@@ -134,9 +135,50 @@ describe("pending workflow proposals in the tab", () => {
     await store.put(m.id, flow as never, "member-one");
     const page = await loadPage(get);
     const r = res();
-    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, { nonce: page.nonce, squad: "squad-alpha", manifest: { ...m, workflows: [flow] }, approvedWorkflow: "career-hunt" }), r.io);
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, { nonce: page.nonce, squad: "squad-alpha", manifest: { ...m, workflows: [flow] }, approvedWorkflow: "career-hunt", approvedProposalId: page.workflowProposals[0].proposalId }), r.io);
     expect(r.out.statusCode).toBe(500);
     expect((await store.list(m.id)).map((e) => e.workflow.id)).toEqual(["career-hunt"]);
+  });
+
+  it.each(["stale", "missing"])("rejects a %s submission ID before writing a manifest or dismissing a replacement", async kind => {
+    const writeManifest = vi.fn(async () => {});
+    const { get, store, manifestRoute, action, m } = setup({ writeManifest });
+    await store.put(m.id, flow, "member-one");
+    const page = await loadPage(get);
+    const proposalId = kind === "stale" ? page.workflowProposals[0].proposalId : undefined;
+    const replacement = { ...flow, name: "Revised workflow" };
+    await store.put(m.id, replacement, "member-one");
+    const approve = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, manifest: { ...m, workflows: [flow] },
+      approvedWorkflow: flow.id, approvedProposalId: proposalId,
+    }), approve.io);
+    expect(approve.out.statusCode).toBe(409);
+    expect(writeManifest).not.toHaveBeenCalled();
+    const reject = res();
+    await action.handler(post(PANEL_ACTION_PATH, {
+      nonce: JSON.parse(approve.out.body).nonce, squad: m.id,
+      action: "workflow-reject", args: { workflowId: flow.id, proposalId },
+    }), reject.io);
+    expect(reject.out.statusCode).toBe(422);
+    expect(await store.list(m.id)).toMatchObject([{ workflow: replacement }]);
+  });
+
+  it("keeps a replacement submitted while the reviewed manifest is being written", async () => {
+    const replacement = { ...flow, name: "Revised workflow" };
+    const { get, store, manifestRoute, m } = setup({
+      writeManifest: async () => { await store.put(m.id, replacement, "member-two"); },
+    });
+    await store.put(m.id, flow, "member-one");
+    const page = await loadPage(get);
+    const r = res();
+    await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+      nonce: page.nonce, squad: m.id, manifest: { ...m, workflows: [flow] },
+      approvedWorkflow: flow.id, approvedProposalId: page.workflowProposals[0].proposalId,
+    }), r.io);
+    expect(r.out.statusCode).toBe(409);
+    expect(JSON.parse(r.out.body).errors[0]).toContain("Manifest written");
+    expect(await store.list(m.id)).toMatchObject([{ workflow: replacement, submittedBy: "member-two" }]);
   });
 
   it("a manifest edit without approvedWorkflow leaves pending proposals alone", async () => {
@@ -155,7 +197,7 @@ describe("pending workflow proposals in the tab", () => {
     await store.put(m.id, flow as never, "member-one");
     const page = await loadPage(get);
     const r = res();
-    await action.handler(post(PANEL_ACTION_PATH, { nonce: page.nonce, squad: "squad-alpha", action: "workflow-reject", args: { workflowId: "career-hunt" } }), r.io);
+    await action.handler(post(PANEL_ACTION_PATH, { nonce: page.nonce, squad: "squad-alpha", action: "workflow-reject", args: { workflowId: "career-hunt", proposalId: page.workflowProposals[0].proposalId } }), r.io);
     expect(r.out.statusCode).toBe(200);
     expect(JSON.parse(r.out.body).snapshot.workflowProposals).toEqual([]);
     expect(await store.list(m.id)).toEqual([]);
@@ -166,7 +208,7 @@ describe("pending workflow proposals in the tab", () => {
     const { get, action } = setup();
     const page = await loadPage(get);
     const r = res();
-    await action.handler(post(PANEL_ACTION_PATH, { nonce: page.nonce, squad: "squad-alpha", action: "workflow-reject", args: { workflowId: "nope" } }), r.io);
+    await action.handler(post(PANEL_ACTION_PATH, { nonce: page.nonce, squad: "squad-alpha", action: "workflow-reject", args: { workflowId: "nope", proposalId: "stale" } }), r.io);
     expect(r.out.statusCode).toBe(422);
     expect(JSON.parse(r.out.body).errors[0]).toMatch(/no pending workflow proposal "nope"/);
   });

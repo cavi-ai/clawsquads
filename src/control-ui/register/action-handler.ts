@@ -210,7 +210,11 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
     // A refused action does not spend the page's capability: mint a fresh nonce so the same
     // page can retry without a reload, same as the manifest-edit route.
     const again = nonces.mint(scope());
-    return { status: 422, body: { ok: false, errors: result.errors, ...(result.sessionKey ? { sessionKey: result.sessionKey } : {}), nonce: again } };
+    return { status: 422, body: {
+      ok: false, errors: result.errors, nonce: again,
+      ...(result.sessionKey ? { sessionKey: result.sessionKey } : {}),
+      ...(result.reviewRequired ? { reviewRequired: true } : {}),
+    } };
   }
   if (typeof result.reviewError === "string") {
     ctx.warn(`clawsquads: could not record the Workboard review: ${result.reviewError}`);

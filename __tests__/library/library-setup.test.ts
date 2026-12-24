@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyLibraryChanges } from "../../src/library/knowledge-setup.js";
-import { LIBRARY_CARD_TITLE, readHostLibraryConfig, runLibrarySetup } from "../../src/library/library-run.js";
+import { hostLibraryConfigFromConfig, LIBRARY_CARD_TITLE, readHostLibraryConfig, runLibrarySetup } from "../../src/library/library-run.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { hostFixture } from "../helpers/host-fixture.js";
 
@@ -31,6 +31,18 @@ function manifest() {
 }
 
 describe("runLibrarySetup", () => {
+  it.each(["lead", ["lead", 5], null, {}])("rejects malformed store membership %j on both host read paths", async agents => {
+    const stores = { "squad-garden": { agents } };
+    const host = hostFixture({ plugins: { entries: { knowledge: { config: { stores } } } } });
+    const before = structuredClone(host.config);
+    await expect(runLibrarySetup({
+      manifest: manifest(), mode: "team", run: host.run, mutateConfig: host.mutateConfig,
+    })).rejects.toThrow(/squad-garden\.agents/);
+    expect(() => hostLibraryConfigFromConfig(host.config)).toThrow(/squad-garden\.agents/);
+    expect(host.config).toEqual(before);
+    expect(host.cards).toEqual([]);
+  });
+
   it("does not mistake a memory provider for an empty slot after CLI notices", async () => {
     const host = hostFixture({ plugins: { slots: { memory: "other-memory" }, entries: { knowledge: { enabled: true } } } });
     const run = async (args: string[]) => {

@@ -165,7 +165,7 @@ function renderWorkflowProposalsStrip() {
       '<span class="dim">submitted by ' + esc(p.submittedBy || "an agent") + " " + ago(Date.parse(p.submittedAt)) + "</span>" +
       '<span style="display:flex;gap:6px">' +
       (broken ? "" : '<button type="button" class="btn" data-wfpending-review="' + esc(wf.id) + '">Review</button>') +
-      '<button type="button" class="btn ghost" data-wfpending-reject="' + esc(wf.id) + '">Reject</button>' +
+      '<button type="button" class="btn ghost" data-wfpending-reject="' + esc(wf.id) + '" data-proposal-id="' + esc(p.proposalId) + '">Reject</button>' +
       "</span></div>" +
       (broken ? '<ul class="dim wfpending-errors" style="margin:4px 0 0 18px">' + p.errors.map(function (e) { return "<li>" + esc(e) + "</li>"; }).join("") + "</ul>" : "") +
       "</div>";
@@ -181,26 +181,32 @@ function pendingWorkflowById(id) {
 function reviewPendingWorkflow(id) {
   var entry = pendingWorkflowById(id);
   if (!entry) return;
+  state.workflowAskRequest = null;
+  state.workflowAskBusy = false;
   state.workflowProposal = JSON.parse(JSON.stringify(entry.workflow));
   state.workflowSessionKey = "";
+  state.workflowEditing = false;
   state.workflowPendingId = id;
-  state.workflowAuditProposalId = entry.audit ? entry.audit.proposal.id : null;
+  state.workflowPendingRevision = entry.proposalId;
   go(state.view + "/add=workflow");
 }
 /** Reject: the pending entry leaves the server's store; the manifest is not touched. */
-async function rejectPendingWorkflow(id) {
+async function rejectPendingWorkflow(id, rowRevision) {
   if (state.workflowSaveBusy) return;
-  state.workflowSaveBusy = true;
+  var reviewing = !rowRevision && state.workflowPendingId === id;
+  var revision = reviewing ? state.workflowPendingRevision : rowRevision || pendingWorkflowById(id)?.proposalId;
+  if (!revision) return;
+  var args = { workflowId: id, proposalId: revision };
+  state.workflowSaveBusy = args;
   render();
-  var entry = pendingWorkflowById(id);
-  var args = { workflowId: id };
-  if (entry && entry.audit) args.proposalId = entry.audit.proposal.id;
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-reject", args: args }, "proposals");
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-reject", args: args }, reviewing ? "drawer" : "proposals");
+  if (state.workflowSaveBusy !== args) return;
   state.workflowSaveBusy = false;
   if (!body || !body.ok) { render(); return; }
-  if (state.workflowPendingId === id) {
+  if (state.workflowPendingId === id && state.workflowPendingRevision === revision) {
     state.workflowProposal = null;
     state.workflowPendingId = null;
+    state.workflowPendingRevision = null;
     go(state.view);
   }
   render();

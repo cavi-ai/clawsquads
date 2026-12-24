@@ -121,18 +121,66 @@ describe("library-setup action", () => {
   function setupRoute(host: ReturnType<typeof hostFixture>, overrides: Parameters<typeof harness>[1] = {}) {
     const registry = createStaticRegistry([{ id: "garden", manifest: manifest(), path: path.join(dir, "squad.json") }], dir);
     const { routes } = harness(registry, { run: host.run, mutateConfig: host.mutateConfig, ...overrides });
+    const reviews = new Map<string, unknown>();
     const openTab = async (): Promise<string> => {
       const page = fakeRes();
       await routes.find(r => r.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), page.io);
-      return JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!).nonce;
+      const nonce = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!).nonce;
+      const preview = await submit(nonce, false);
+      return preview.nonce;
     };
     const submit = async (nonce: string, confirm = true) => {
       const response = fakeRes();
-      const body = { nonce, squad: "garden", action: "library-setup", async: true, args: { mode: "team", switchMemory: true, confirm } };
+      const review = confirm ? reviews.get(nonce) : undefined;
+      const body = { nonce, squad: "garden", action: "library-setup", async: true, args: { mode: "team", switchMemory: true, confirm, review } };
       await routes.find(r => r.path === PANEL_ACTION_PATH)!.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify(body)), response.io);
-      return { status: response.res.statusCode, ...JSON.parse(response.res.body) };
+      const reply = { status: response.res.statusCode, ...JSON.parse(response.res.body) };
+      reviews.set(reply.nonce, reply.plan?.review ?? review);
+      return reply;
     };
     return { openTab, submit };
+  }
+
+  it("does not replace a provider installed after the operator reviewed a different one", async () => {
+    const host = hostFixture({ plugins: { slots: { memory: "first" } } }, { rootRequests: 1 });
+    const { openTab, submit } = setupRoute(host);
+    const nonce = await openTab();
+    host.config.plugins = { slots: { memory: "second" } };
+    const refused = await submit(nonce);
+    expect(refused).toMatchObject({ status: 422, reviewRequired: true, errors: [expect.stringContaining("changed")] });
+    expect(host.config).toEqual({ plugins: { slots: { memory: "second" } } });
+    expect(host.cards).toHaveLength(0);
+    await expect(fs.stat(path.join(dir, "shared", "LIBRARY.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    const fresh = await submit(refused.nonce, false);
+    expect(fresh.plan.changes).toContainEqual(expect.objectContaining({ before: "second", after: "knowledge" }));
+    expect(await submit(fresh.nonce)).toMatchObject({ status: 200, guide: "written" });
+  });
+
+  it("requires a new preview when a squad member changes in isolated mode", async () => {
+    const host = hostFixture();
+    const deps = actionDeps(host);
+    const args = { mode: "own" };
+    const preview = await runPanelAction(deps, "library-setup", args);
+    if (!preview.ok) throw new Error(preview.errors.join());
+    deps.getManifest()!.specialists[0]!.id = "replacement";
+    const result = await runPanelAction(deps, "library-setup", { ...args, confirm: true, review: (preview.plan as { review: unknown }).review });
+    expect(result).toMatchObject({ ok: false, reviewRequired: true });
+    expect(host.config).toEqual({});
+    expect(host.cards).toHaveLength(0);
+  });
+
+  it("refuses a confirmation that does not identify the reviewed plan", async () => {
+    const host = hostFixture();
+    const result = await runPanelAction(actionDeps(host), "library-setup", { mode: "team", confirm: true });
+    expect(result).toMatchObject({ ok: false, reviewRequired: true });
+    expect(host.config).toEqual({});
+  });
+
+  async function confirmSetup(host: ReturnType<typeof hostFixture>, mode: "team" | "own", ping = true) {
+    const deps = actionDeps(host);
+    const preview = await runPanelAction(deps, "library-setup", { mode, ping });
+    if (!preview.ok) throw new Error(preview.errors.join());
+    return runPanelAction(deps, "library-setup", { mode, ping, confirm: true, review: (preview.plan as { review: unknown }).review });
   }
 
   it("keeps the write in the request, discounts that request once and lets an aborted setup retry", async () => {
@@ -278,26 +326,26 @@ describe("library-setup action", () => {
 
   it("with confirm changes the config, writes the guide and creates a card per member", async () => {
     const host = hostFixture();
-    const result = await runPanelAction(actionDeps(host), "library-setup", { mode: "team", confirm: true });
+    const result = await confirmSetup(host, "team");
     expect(result).toMatchObject({ ok: true, guide: "written", cards: { created: 2, reused: 0 }, refusals: [] });
     expect(host.config).toMatchObject({ plugins: { slots: { memory: "knowledge" }, entries: { knowledge: { enabled: true, config: { stores: { "squad-garden": { agents: ["lead", "builder"] } } } } } } });
     expect(await fs.readFile(path.join(dir, "shared", "LIBRARY.md"), "utf8")).toContain("knowledge_grep");
     expect(host.cards.map((c) => c.title)).toEqual([LIBRARY_CARD_TITLE, LIBRARY_CARD_TITLE]);
 
-    const again = await runPanelAction(actionDeps(host), "library-setup", { mode: "team", confirm: true });
+    const again = await confirmSetup(host, "team");
     expect(again).toMatchObject({ ok: true, guide: "kept", cards: { created: 0, reused: 2 } });
   });
 
   it("ping: false creates no cards", async () => {
     const host = hostFixture();
-    const result = await runPanelAction(actionDeps(host), "library-setup", { mode: "own", ping: false, confirm: true });
+    const result = await confirmSetup(host, "own", false);
     expect(result).toMatchObject({ ok: true, cards: { created: 0, reused: 0 } });
     expect(host.cards).toEqual([]);
   });
 
   it("is refused while the gateway has work in flight and changes nothing", async () => {
     const host = hostFixture({}, { rootRequests: 0, runs: 2 });
-    const result = await runPanelAction(actionDeps(host), "library-setup", { mode: "team", confirm: true });
+    const result = await confirmSetup(host, "team");
     expect(result).toEqual({ ok: false, errors: [expect.stringContaining("gateway has work in flight (runs=2)")] });
     expect(host.config).toEqual({});
     expect(host.cards).toEqual([]);

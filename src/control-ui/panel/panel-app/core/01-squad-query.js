@@ -164,6 +164,10 @@ function enterSquad() {
   state.mcpBusy = false;
   state.mcpSaveBusy = false;
   state.workflowProposal = null;
+  state.workflowAskRequest = null;
+  state.workflowAskBusy = false;
+  state.workflowSaveBusy = false;
+  state.workflowPendingRevision = null;
   state.workflowRefineBusy = false;
   state.workflowRefineDrafts = null;
   state.workflowShowAll = false;
@@ -237,11 +241,11 @@ var state = {
   // workflowProposal is the editable draft of its reply, mutated in place by the step editor's handlers and posted only on
   // Approve (approveWorkflowProposal). workflowSaveBusy guards that POST. workflowStart is a plain object keyed by
   // workflow id (read through hasOwnProperty) holding { busy, result } for each BOARD "Start workflow" button.
-  workflowAskBusy: false, workflowProposal: null, workflowSessionKey: "", workflowSaveBusy: false, workflowStart: null, workflowLobster: null, workflowLangGraph: null,
+  workflowAskBusy: false, workflowProposal: null, workflowSessionKey: "", workflowSaveBusy: /** @type {false | object} */ (false), workflowStart: null, workflowLobster: null, workflowLangGraph: null,
   // workflowPendingId: the id of the agent-submitted pending proposal (SNAPSHOT.workflowProposals)
   // that state.workflowProposal is the draft of, or null when the draft is the coordinator's reply to
   // "Ask". Approve then tells the server which pending entry the manifest write retires.
-  workflowPendingId: null,
+  workflowPendingId: null, workflowPendingRevision: null,
   // WORKFLOWS' dropdown: wf is the picked workflow id, mirrored into the hash as &wf=<id> so it survives re-renders and reloads
   // (null = the first workflow). projectRows/projectUid: the squad drawer's Projects editor rows (null = the manifest's own);
   // each row's inputs carry a stable uid in their data-f key, so removing one never shifts another row's draft.

@@ -2,8 +2,8 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { askAgentForJson } from "../runners/ask-coordinator.js";
 import { askModelForJson } from "../runners/ask-model.js";
 import { verifyModelRoutes } from "../squad/routing/model-routing.js";
-import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { validateWorkflowProposal, workflowProposalSchema } from "../workflow/workflow-proposals.js";
+import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../workflow/lobster/lobster-runner.js";
 import type { WorkflowEngineAdapter } from "../workflow/engine-adapter.js";
 import {
@@ -45,6 +45,27 @@ function workflowRosterPrompt(manifest: SquadManifest): string {
     'Set "ephemeralMode": "context" to consult private notes while the runner does the work. Otherwise the profile performs the step.\n\n';
 }
 
+/** A design turn can outlast a change to the roster or the selected project. */
+function validateDesignReply(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  draft: SquadWorkflow,
+  projectId = draft.project,
+): WorkflowProposalValidation {
+  const latest = deps.getManifest();
+  if (!latest || latest.id !== manifest.id || latest.coordinator.id !== manifest.coordinator.id) {
+    return { ok: false, errors: ["The squad or its coordinator changed during workflow design. Ask again."] };
+  }
+  if (projectId) {
+    const before = listProjects(manifest).find(project => project.id === projectId);
+    const after = listProjects(latest).find(project => project.id === projectId);
+    if (!before || !after || before.path !== after.path || before.isolate !== after.isolate) {
+      return { ok: false, errors: [`Project ${projectId} changed during workflow design. Review the project and ask again.`] };
+    }
+  }
+  return validateWorkflowProposal(latest, draft);
+}
+
 export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>, model?: string): Promise<PanelActionResult> {
   const goal = str(args.goal)?.trim();
   if (!goal) {
@@ -79,9 +100,10 @@ export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadM
   if (!result.ok) {
     return { ok: false, errors: result.errors, ...session };
   }
-  // The project is the operator's pick, applied client-side on approve; a coordinator never assigns one.
-  const { project: _proposedProject, ...proposal } = result.data;
-  return { ok: true, proposal, ...session };
+  // The panel applies the operator's project. A new workflow uses the squad's engine.
+  const { project: _project, engine: _engine, ...proposal } = result.data;
+  const checked = validateDesignReply(deps, manifest, proposal, projectId);
+  return checked.ok ? { ok: true, proposal: checked.workflow, ...session } : { ...checked, ...session };
 }
 
 /** Reject: the operator turned a pending (agent-submitted) workflow proposal down; it leaves the
@@ -94,8 +116,10 @@ export async function runWorkflowReject(deps: PanelActionDeps, manifest: SquadMa
   if (!deps.workflowProposals) {
     return { ok: false, errors: ["workflow-reject: pending proposals are not available"] };
   }
-  const removed = await deps.workflowProposals.remove(manifest.id, workflowId, { proposalId: str(args.proposalId) ?? null });
-  return removed ? { ok: true, workflowId } : { ok: false, errors: [`no pending workflow proposal ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
+  const proposalId = str(args.proposalId)?.trim();
+  if (!proposalId) return { ok: false, errors: ["Review the current proposal before rejecting it."] };
+  const removed = await deps.workflowProposals.remove(manifest.id, workflowId, { proposalId });
+  return removed ? { ok: true, workflowId } : { ok: false, errors: [`no pending workflow proposal ${JSON.stringify(workflowId)} matches this submission. Refresh and review the current version.`] };
 }
 
 /** Runs a squad workflow through the embedded `@clawdbot/lobster/core` runtime. */
@@ -188,21 +212,16 @@ export async function runWorkflowRefine(
   if (!result.ok) {
     return { ok: false, errors: result.errors, ...session };
   }
-  // Preserve the operator's workflow id and project scope regardless of model drift.
-  const proposal = {
-    ...result.data,
-    id: current.id,
-    ...(current.project ? { project: current.project } : {}),
-  };
-  if (!current.project) delete (proposal as { project?: unknown }).project;
+  // The coordinator edits the draft without changing where or how it runs.
+  const { project: _project, engine: _engine, ...edits } = result.data;
+  let proposal = { ...current, ...edits, id: current.id };
   if (stepId) {
-    const revised = proposal.steps.find((step) => step.id === stepId);
+    const revised = edits.steps.find((step) => step.id === stepId);
     if (!revised) return { ok: false, errors: [`The refinement did not return step ${JSON.stringify(stepId)}`], ...session };
-    const checked = validateWorkflowProposal(manifest, { ...current, steps: current.steps.map((step) => step.id === stepId ? revised : step) });
-    return checked.ok ? { ok: true, proposal: checked.workflow, stepId, ...session } : { ...checked, ...session };
+    proposal = { ...current, steps: current.steps.map((step) => step.id === stepId ? revised : step) };
   }
-  const checked = validateWorkflowProposal(manifest, proposal);
-  return checked.ok ? { ok: true, proposal: checked.workflow, ...session } : { ...checked, ...session };
+  const checked = validateDesignReply(deps, manifest, proposal);
+  return checked.ok ? { ok: true, proposal: checked.workflow, ...(stepId ? { stepId } : {}), ...session } : { ...checked, ...session };
 }
 
 /** Lists every registered workflow engine adapter and its capabilities. */

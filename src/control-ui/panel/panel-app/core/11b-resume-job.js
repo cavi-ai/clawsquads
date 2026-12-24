@@ -7,11 +7,15 @@ async function resumeJob() {
   var id = ref.slice(0, dot);
   var action = ref.slice(dot + 1);
   var workshop = action === "workshop-item-apply" || action === "workshop-item-discard";
-  var squad = workshop ? SNAPSHOT.squad?.id : undefined;
+  var squad = SNAPSHOT.squad?.id;
+  var design = action === "workflow-propose" || action === "workflow-refine";
   var slot = workshop ? "workshop:resume" : action === "workflow-propose" || action === "workflow-refine" ? "workflow-ask" : action === "scan-propose" ? "scan-ask" : action === "scan-ephemerals" ? "discover" : action === "workshop-teach" ? "teach" : "wfstart:resume";
   if (workshop) state.workshopRecovery = { slot: slot, action: action, squad: squad };
   if (action === "workshop-teach") state.teachBusy = true;
-  else if (action === "workflow-propose") state.workflowAskBusy = true;
+  else if (design) {
+    state.workflowAskRequest = ref;
+    state.workflowAskBusy = true;
+  }
   else if (action === "scan-propose") state.scanAskBusy = true;
   else if (action === "scan-ephemerals") state.discoverBusy = true;
   PROG[slot] = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
@@ -20,14 +24,19 @@ async function resumeJob() {
   if (workshop) {
     delete PROG[slot];
     state.workshopRecovery = null;
-    if (squad !== SNAPSHOT.squad?.id) return;
   }
-  setJobRef("");
+  if (squad !== SNAPSHOT.squad?.id) return;
+  finishJobRef(ref, job);
+  if (design) {
+    if (state.workflowAskRequest !== ref) return;
+    state.workflowAskRequest = null;
+    state.workflowAskBusy = false;
+    if (state.workflowProposal) { render(); return; }
+  }
   var args = job.args && typeof job.args === "object" ? job.args : {};
-  state.workflowAskBusy = false;
-  state.scanAskBusy = false;
-  state.discoverBusy = false;
-  state.teachBusy = false;
+  if (action === "scan-propose") state.scanAskBusy = false;
+  if (action === "scan-ephemerals") state.discoverBusy = false;
+  if (action === "workshop-teach") state.teachBusy = false;
   if (action === "scan-ephemerals") {
     var found = job.state === "done" && job.result ? job.result : null;
     if (found && found.candidates) {
@@ -47,12 +56,16 @@ async function resumeJob() {
   }
   if (!outcome.ok) return;
   if (action === "workflow-propose" && outcome.proposal) {
+    outcome.proposal.id = newWorkflowId(outcome.proposal.id);
     delete outcome.proposal.project;
     if (args.project) outcome.proposal.project = args.project;
     state.workflowProposal = outcome.proposal;
     state.workflowSessionKey = outcome.sessionKey || "";
     toast("Workflow proposal is ready to review.", "ok", { label: "Review", run: function () { go(state.view + "/add=workflow"); } });
   } else if (action === "workflow-refine" && outcome.proposal) {
+    state.workflowEditing = args.editing === true;
+    state.workflowPendingId = args.pendingId || null;
+    state.workflowPendingRevision = args.proposalId || null;
     state.workflowProposal = outcome.proposal;
     state.workflowSessionKey = outcome.sessionKey || "";
     state.workflowFocusStep = outcome.stepId || "";

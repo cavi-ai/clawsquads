@@ -120,6 +120,35 @@ describe("renderWorkflowDesign", () => {
 });
 
 describe("askWorkflowPropose", () => {
+  it("keeps an editor opened while the proposal was in flight", async () => {
+    const state = baseWorkflowState();
+    const post = vi.fn(async () => ({ ok: true, proposal: workflowFixture(), sessionKey: "old" }));
+    const api = loadWorkflowHelpers(workflowSnapshot(), state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Prepare a release" }));
+    const pending = api.askWorkflowPropose();
+    const opened = workflowFixture({ id: "opened" });
+    Object.assign(state, { workflowProposal: opened, workflowEditing: true, workflowSessionKey: "new" });
+    await pending;
+    expect(state.workflowProposal).toBe(opened);
+    expect(state.workflowSessionKey).toBe("new");
+    expect(state.workflowAskBusy).toBe(false);
+  });
+
+  it("allocates a distinct bounded ID for a new design and rechecks on save", async () => {
+    const id = "a".repeat(48);
+    const existing = workflowFixture({ id, name: "Existing" });
+    const snapshot = workflowSnapshot([existing]);
+    const state = baseWorkflowState();
+    const post = vi.fn().mockResolvedValueOnce({ ok: true, proposal: workflowFixture({ id }) }).mockResolvedValueOnce({ ok: true });
+    const api = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument({ goal: "Another workflow" }));
+    await api.askWorkflowPropose();
+    const allocated = "a".repeat(46) + "-2";
+    expect(state.workflowProposal).toMatchObject({ id: allocated });
+    const additional = workflowFixture({ id: allocated, name: "Saved by another tab" });
+    (snapshot.manifest as { workflows: WorkflowFixture[] }).workflows.push(additional);
+    await api.approveWorkflowProposal();
+    expect(post.mock.calls[1]![1].manifest.workflows).toEqual([existing, additional, workflowFixture({ id: "a".repeat(46) + "-3" })]);
+  });
+
   it("posts workflow-propose with the typed goal, is busy until it resolves, then stores the proposal", async () => {
     let resolvePost!: (value: unknown) => void;
     const postPromise = new Promise((resolve) => {
@@ -362,6 +391,20 @@ describe("deleteWorkflow", () => {
 });
 
 describe("approveWorkflowProposal", () => {
+  it("does not discard a different draft when a save finishes", async () => {
+    const state = baseWorkflowState({ workflowProposal: workflowFixture() });
+    const go = vi.fn();
+    const api = loadWorkflowHelpers(workflowSnapshot(), state, async () => ({ ok: true }), vi.fn(), vi.fn(), go, fakeWorkflowDrawerDocument());
+    const pending = api.approveWorkflowProposal();
+    const opened = workflowFixture({ id: "another-draft" });
+    Object.assign(state, { workflowProposal: opened, workflowPendingId: opened.id });
+    await pending;
+    expect(state.workflowProposal).toBe(opened);
+    expect(state.workflowPendingId).toBe(opened.id);
+    expect(go).not.toHaveBeenCalled();
+    expect(state.workflowSaveBusy).toBe(false);
+  });
+
   it("posts the edited workflow appended to manifest.workflows through the manifest route, then clears the proposal", async () => {
     const post = vi.fn(() => Promise.resolve({ ok: true }));
     const render = vi.fn();
@@ -381,16 +424,17 @@ describe("approveWorkflowProposal", () => {
     expect(poll).toHaveBeenCalledTimes(1);
   });
 
-  it("replaces an existing workflow with the same id instead of duplicating it", async () => {
+  it("edits an existing workflow without losing its engine or duplicating it", async () => {
     const post = vi.fn(() => Promise.resolve({ ok: true }));
-    const existing = workflowFixture({ name: "Old plan" });
-    const state = baseWorkflowState({ workflowProposal: workflowFixture({ name: "New plan" }) });
+    const existing = workflowFixture({ name: "Old plan", engine: "workboard" });
+    const state = baseWorkflowState({ workflowEditing: true, workflowProposal: { ...existing, name: "New plan" } });
     const snapshot = workflowSnapshot([existing, workflowFixture({ id: "other-workflow" })]);
     const { approveWorkflowProposal } = loadWorkflowHelpers(snapshot, state, post, vi.fn(), vi.fn(), vi.fn(), fakeWorkflowDrawerDocument());
     await approveWorkflowProposal();
     const call = post.mock.calls[0][1] as { manifest: { workflows: WorkflowFixture[] } };
     expect(call.manifest.workflows).toHaveLength(2);
     expect(call.manifest.workflows.find((w) => w.id === "dev-team")?.name).toBe("New plan");
+    expect(call.manifest.workflows.find((w) => w.id === "dev-team")?.engine).toBe("workboard");
     expect(call.manifest.workflows.find((w) => w.id === "other-workflow")).toBeTruthy();
   });
 

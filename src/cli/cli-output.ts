@@ -1,10 +1,23 @@
 import type { CliContext } from "./helpers.js";
 
-// One place to read a JSON document out of an OpenClaw CLI's output. The CLI prints state-migration
-// notices before its JSON once agents exist, and the plugin logger prefixes lines with "[plugins]",
-// so parse from the first brace rather than trusting the whole stream.
+/** Read the JSON value printed by a CLI command after any line-oriented startup notices. */
+export function parseCliJsonValue<T>(output: string): T | undefined {
+  const trimmed = output.trim();
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    // Pretty-printed containers start on their own line. Scalars are printed on one line.
+    const containerStart = trimmed.search(/^(?:\{|\[)[ \t]*\r?$/m);
+    const start = containerStart >= 0 ? containerStart : trimmed.lastIndexOf("\n") + 1;
+    try {
+      return JSON.parse(trimmed.slice(start)) as T;
+    } catch {
+      return undefined;
+    }
+  }
+}
 
-/** The JSON object in `output`, or undefined when there is none or it does not parse. */
+/** A JSON object after optional prose or a notice, starting at its first brace. */
 export function parseJsonOutput<T = Record<string, unknown>>(output: string): T | undefined {
   const start = output.indexOf("{");
   if (start < 0) {

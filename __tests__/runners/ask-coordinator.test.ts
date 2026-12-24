@@ -88,6 +88,76 @@ describe("askAgentForJson: a well-formed reply", () => {
 });
 
 describe("askAgentForJson: the gateway envelope itself", () => {
+  const request = { agentId: "lead", squadId: "garden", purpose: "design" as const, prompt: "design", schema: proposalSchema };
+  const valid = '{"name":"design","steps":["write"]}';
+
+  it("reports a stopped tool call without echoing the tool program or retrying the turn", async () => {
+    const { deps, run } = harness(reply(
+      "```javascript\nconst privateProgram = await loadTools();\n```",
+      "```text\nTool call interrupted. This run was stopped on request. No result was recorded.\n```",
+    ));
+    const result = await askAgentForJson(deps, request);
+    expect(result).toMatchObject({ ok: false, sessionKey: "agent:lead:clawsquads:garden:design" });
+    expect(!result.ok && result.errors[0]).toMatch(/interrupted/i);
+    expect(JSON.stringify(result)).not.toContain("privateProgram");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the cancellation summary on a nonzero exit, not the closing brace of the CLI document", async () => {
+    const { deps } = harness(fail(JSON.stringify({ status: "cancelled", summary: "Input withdrawn before turn" }, null, 2)));
+    const result = await askAgentForJson(deps, request);
+    expect(!result.ok && result.errors[0]).toContain("Input withdrawn before turn");
+  });
+
+  it("keeps the underlying CLI error when the gateway reports a failure", async () => {
+    const { deps } = harness(fail(JSON.stringify({ status: "failed", error: { message: "Coordinator is offline" } })));
+    const result = await askAgentForJson(deps, request);
+    expect(!result.ok && result.errors[0]).toContain("Coordinator is offline");
+  });
+
+  it("reads a completed agent turn from the CLI's direct payload envelope", async () => {
+    const { deps } = harness(ok(JSON.stringify({ payloads: [{ text: valid }] })));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
+  });
+
+  it("reads the final envelope after a startup notice containing braces", async () => {
+    const payload = { status: "ok", result: { payloads: [{ text: valid }] } };
+    const stdout = "[plugins] loaded {workboard}\n" + JSON.stringify(payload, null, 2);
+    const { deps } = harness(ok(stdout));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
+  });
+
+  it.each([
+    { status: "in_flight" },
+    { status: "aborted" },
+    { status: "completed", meta: { aborted: true } },
+    { status: "ok", meta: { continuationPending: true } },
+    { status: "ok", meta: { error: { kind: "incomplete_turn", message: "No final answer" } } },
+    { status: "ok", isError: true },
+  ])("rejects a partial proposal even when it matches the schema (%j)", async ({ status, meta, isError }) => {
+    const { deps } = harness(ok(JSON.stringify({ status, result: { meta, payloads: [{ text: valid, isError }] } })));
+    const result = await askAgentForJson(deps, request);
+    expect(result.ok).toBe(false);
+    expect(result).not.toHaveProperty("data");
+  });
+
+  it("uses the final payload after commentary, status and reasoning on the other stream", async () => {
+    const payloads = [
+      { isReasoning: true, text: '{"reason":"planning"}' },
+      { isStatusNotice: true, text: '{"status":"loading"}' },
+      { isCommentary: true, text: '{"draft":true}' },
+      { text: valid },
+    ];
+    const { deps } = harness({ code: 0, stdout: "[plugins] ready", stderr: JSON.stringify({ status: "ok", result: { payloads } }) });
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, raw: valid });
+  });
+
+  it("keeps literal markdown fences in a valid JSON value", async () => {
+    const raw = JSON.stringify({ name: "code", steps: ["Review ```json\n{}\n```"] });
+    const { deps } = harness(reply(raw));
+    expect(await askAgentForJson(deps, request)).toMatchObject({ ok: true, data: JSON.parse(raw) });
+  });
+
   it("never validates the envelope against the caller's schema", async () => {
     // The envelope parses as JSON and would satisfy a loose schema; reading the stream directly
     // instead of result.payloads[].text is the bug this test exists to catch.

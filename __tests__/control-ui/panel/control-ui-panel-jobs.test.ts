@@ -127,6 +127,12 @@ describe("job polling", () => {
     expect((await lost.waitJob("j")).errors).toEqual(["lost contact with the gateway"]);
     expect(lost.delays).toHaveLength(5);
   });
+
+  it.each([{ status: 500 }, { state: "unexpected" }])("bounds retries on repeated invalid replies %j", async bad => {
+    const api = load({ fetchJobs: [...Array(6).fill(bad), { state: "done" }] });
+    expect(await api.waitJob("j")).toMatchObject({ state: "failed", resumable: true });
+    expect(api.delays).toHaveLength(5);
+  });
 });
 
 describe("postJob and resume", () => {
@@ -174,6 +180,30 @@ describe("postJob and resume", () => {
     expect(refused.delays).toEqual([]);
   });
 
+  it("retains the reference through an expired token and a lost connection, then clears it on recovery", async () => {
+    const api = load({
+      post: async () => ({ ok: true, jobId: "job-retry" }),
+      fetchJobs: [{ status: 401 }, ...Array(6).fill(new Error("down")), { state: "done", result: { proposal: { id: "ready" } } }],
+    });
+    await api.postJob("workflow-propose", {}, "workflow-ask");
+    expect(api.state.jobRef).toBe("job-retry.workflow-propose");
+    await api.resumeJob();
+    expect(api.state.jobRef).toBe("job-retry.workflow-propose");
+    await api.resumeJob();
+    expect(api.state.jobRef).toBe("");
+    expect(api.state.workflowProposal).toEqual({ id: "ready" });
+  });
+
+  it("does not clear a newer job's reload reference when an older poll completes", async () => {
+    const api = load({ post: async () => ({ ok: true, jobId: "job-old" }), fetchJobs: [{ state: "done" }] });
+    const pending = api.postJob("workflow-start", {}, "wfstart");
+    await Promise.resolve();
+    expect(api.state.jobRef).toBe("job-old.workflow-start");
+    api.state.jobRef = "job-next.workflow-propose";
+    await pending;
+    expect(api.state.jobRef).toBe("job-next.workflow-propose");
+  });
+
   it("after a reload the hash's job id is re-attached and its proposal lands where the synchronous reply would", async () => {
     const api = load({
       fetchJobs: [{ state: "running" }, { state: "done", args: { goal: "g", project: "proj" }, result: { ok: true, proposal: { id: "wf", project: "ignored" }, sessionKey: "agent:a:s", nonce: "n9" } }],
@@ -196,6 +226,30 @@ describe("postJob and resume", () => {
     api.state.jobRef = "job-w.workflow-start";
     await api.resumeJob();
     expect(api.state.wfEntry).toMatchObject({ busy: false, result: { workflowId: "media", pendingApprovals, startFailures } });
+  });
+
+  it.each(["workflow-propose", "workflow-refine"])("drops a resumed %s response after switching squads", async action => {
+    const api = load({ fetchJobs: [{ state: "done", result: { proposal: { id: "old" }, nonce: "old-nonce" } }] });
+    api.SNAPSHOT.squad = { id: "first" };
+    api.state.jobRef = "job-old." + action;
+    const pending = api.resumeJob();
+    api.SNAPSHOT.squad = { id: "second" };
+    Object.assign(api.state, { jobRef: "job-next.workflow-propose", workflowAskBusy: true, workflowProposal: { id: "current" } });
+    await pending;
+    expect(api.state.workflowProposal).toEqual({ id: "current" });
+    expect(api.state.workflowAskBusy).toBe(true);
+    expect(api.state.jobRef).toBe("job-next.workflow-propose");
+    expect(api.SNAPSHOT.nonce).toBe("n0");
+  });
+
+  it("keeps the reviewed proposal identity when reattaching to a refinement", async () => {
+    const api = load({ fetchJobs: [{
+      state: "done", args: { pendingId: "plan", proposalId: "original" }, result: { proposal: { id: "plan" } },
+    }] });
+    api.state.jobRef = "job-f.workflow-refine";
+    await api.resumeJob();
+    expect(api.state.workflowPendingId).toBe("plan");
+    expect(api.state.workflowPendingRevision).toBe("original");
   });
 
   it("Teach posts as a job and a reloaded page re-attaches to it, clears teachBusy and toasts", async () => {

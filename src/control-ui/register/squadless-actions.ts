@@ -128,7 +128,7 @@ async function answerSquadProposal(ctx: PanelRouteContext, parsed: PanelActionBo
     const { status, body } = await executeProposal();
     json(res, status, cors, body);
   } catch (error) {
-    answerFailure(res, cors, ctx.warn, "The proposal was not handled", error);
+    answerFailure(res, cors, ctx.warn, "The proposal was not handled", error, { nonce: nonces.mint(scope()) });
   }
   return true;
 }

@@ -14,6 +14,35 @@ function deferred<T>() {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("job store", () => {
+  it("keeps a running workflow reachable and deduplicated when a newer result fills the store", async () => {
+    const store = createJobStore({ max: 2 });
+    const gate = deferred<JobOutcome>();
+    const first = store.start("s", "design", "workflow-propose", {}, () => gate.promise);
+    const finished = store.start("s", "scan", "scan", {}, async () => ({ ok: true, result: 1 }));
+    await tick();
+    store.start("s", "more", "scan", {}, async () => ({ ok: true, result: 2 }));
+    expect(store.get("s", first.job.id)?.state).toBe("running");
+    expect(store.get("s", finished.job.id)).toBeUndefined();
+    expect(store.start("s", "design", "workflow-propose", {}, () => gate.promise)).toMatchObject({
+      existing: true, job: { id: first.job.id },
+    });
+    gate.resolve({ ok: true, result: "draft" });
+    await tick();
+    expect(store.get("s", first.job.id)?.result).toBe("draft");
+  });
+
+  it("rejects new work at capacity without dropping or restarting an active job", () => {
+    const store = createJobStore({ max: 1 });
+    const gate = deferred<JobOutcome>();
+    let starts = 0;
+    const start = (key: string) => store.start("s", key, "workflow-propose", {}, () => { starts++; return gate.promise; });
+    const first = start("one");
+    expect(() => start("two")).toThrow(/running/i);
+    expect(start("one")).toMatchObject({ existing: true, job: { id: first.job.id } });
+    expect(starts).toBe(1);
+    gate.resolve({ ok: true, result: "finished" });
+  });
+
   it("runs a job: running with its progress, then done with the result", async () => {
     const store = createJobStore();
     const gate = deferred<JobOutcome>();

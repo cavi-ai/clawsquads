@@ -9,6 +9,7 @@ import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
+import { workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
@@ -180,10 +181,11 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         ? (await workflowProposals.list(current.id)).find((entry) => entry.workflow.id === workflowId)
         : undefined;
       const proposal = pending?.audit?.proposal;
+      const proposalId = pending && workflowProposalId(pending);
       if (workflowId) {
         const base = current.workflows?.find((workflow) => workflow.id === workflowId);
-        if (!pending || !edit.manifest.workflows?.some((workflow) => workflow.id === workflowId) ||
-            parsed.approvedProposalId !== proposal?.id ||
+        if (!proposalId || !edit.manifest.workflows?.some((workflow) => workflow.id === workflowId) ||
+            parsed.approvedProposalId !== proposalId ||
             (proposal && (!base || workflowRevision(base) !== proposal.sourceRevision))) {
           json(res, 409, cors, { ok: false, errors: ["This proposal or its source workflow changed. Review the current version."], nonce: nonces.mint(scope()) });
           return true;
@@ -218,12 +220,12 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       ctx.expireLive(edit.manifest);
       ctx.expireLibrary(edit.manifest);
       ctx.expireCatalog();
-      if (workflowId) {
+      if (workflowId && proposalId) {
         const saved = proposal
           ? (await readSquadManifest(manifestPath).catch(() => undefined))?.workflows?.find((workflow) => workflow.id === workflowId)
           : undefined;
         if ((proposal && !saved) ||
-            !await workflowProposals.remove(current.id, workflowId, { proposalId: proposal?.id ?? null, saved })) {
+            !await workflowProposals.remove(current.id, workflowId, { proposalId, saved })) {
           json(res, 409, cors, { ok: false, errors: ["Manifest written. The proposal could not be verified. Refresh before retrying."], nonce: nonces.mint(scope()) });
           return true;
         }
