@@ -62,6 +62,23 @@ describe("validateWorkflowProposal", () => {
     expect(validateWorkflowProposal(manifest, draft(["reports"], ["find"], "reports/")).ok).toBe(true);
   });
 
+  it("rejects OpenShell handoffs when tool deny patterns cover required transfers", () => {
+    const manifest = squad();
+    manifest.sandbox.backend = "openshell";
+    manifest.specialists[0]!.tools = { deny: ["WORKBOARD_*"] };
+    manifest.coordinator.tools = { deny: ["SQUAD_HANDOFF"] };
+    const draft = workflow({ steps: [
+      step("find", "scout", { outputs: ["report.md"] }),
+      step("apply", "mira", { inputs: ["report.md"], needs: ["find"] }),
+    ] });
+    expect(validateWorkflowProposal(manifest, draft)).toEqual({
+      ok: false, errors: [
+        'step "find": scout denies workboard_attachment_add for required outputs.',
+        'step "apply": mira denies squad_handoff for report.md.',
+      ],
+    });
+  });
+
   it("only accepts an owned profile on its owner's step before saving a proposal", () => {
     const manifest = squad();
     manifest.ephemerals[0]!.owner = "scout";

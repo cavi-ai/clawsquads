@@ -1,6 +1,7 @@
 import path from "node:path";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
+import { matchesTool } from "../squad/member-tool-policy.js";
 
 /** Setup files describe intended sharing. Only the per-turn context can confirm a Docker bind. */
 export function handoffGuidance(manifest: SquadManifest): string {
@@ -66,7 +67,7 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
         }
       }
     }
-    if (textArtifacts(manifest, step.outputs).length && deny.includes("workboard_attachment_add")) {
+    if (textArtifacts(manifest, step.outputs).length && matchesTool(deny, "workboard_attachment_add")) {
       issues.push({ stepIndex, message: step.runner + " denies workboard_attachment_add for required outputs." });
     }
     for (const name of outputs[stepIndex]!) {
@@ -76,7 +77,7 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
       const sources = workflow.steps.filter((candidate, k) => step.needs?.includes(candidate.id) &&
         members.has(candidate.runner) && outputs[k]!.has(name));
       if (sources.length !== 1) issues.push({ stepIndex, message: step.id + " needs exactly one direct producer for " + name + "." });
-      if (deny.includes("squad_handoff")) issues.push({ stepIndex, message: step.runner + " denies squad_handoff for " + name + "." });
+      if (matchesTool(deny, "squad_handoff")) issues.push({ stepIndex, message: step.runner + " denies squad_handoff for " + name + "." });
     }
   }
   return issues;
