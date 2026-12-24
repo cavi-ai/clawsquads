@@ -137,7 +137,7 @@ See the [documentation](docs/index.md) for local-only routing, workflow editing,
 pnpm build
 pnpm typecheck
 pnpm test
-pnpm test:e2e
+pnpm test:setup-runtime
 ```
 
-See [Setup and runtime checks](docs/setup-runtime.md) for what `pnpm test:e2e` covers with local fixtures.
+See [Setup and runtime checks](docs/setup-runtime.md) for fixture coverage.

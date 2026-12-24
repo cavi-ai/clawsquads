@@ -416,7 +416,7 @@ export function applyMemberConfigPatch(
     const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
     const change: AttachedToolChange = {};
     if (attached) {
-      change.agent = applyAttachedToolPolicy("agent", tools, entry.tools, previous?.agent, draft.tools?.deny);
+      change.agent = applyAttachedToolPolicy("agent", tools, entry.tools, previous?.agent, { deny: draft.tools?.deny });
     } else {
       clearOwnedToolsShape(tools);
       if (entry.tools.alsoAllow) tools.alsoAllow = [...entry.tools.alsoAllow];
@@ -474,7 +474,7 @@ export function applyMemberConfigPatch(
       const policy = (sandboxTools.tools ??= {});
       const layer = entry.tools.sandbox?.tools ?? {};
       if (attached) {
-        change.sandbox = applyAttachedToolPolicy("sandbox", policy, layer, previous?.sandbox, draft.tools?.sandbox?.tools?.deny);
+        change.sandbox = applyAttachedToolPolicy("sandbox", policy, layer, previous?.sandbox, draft.tools?.sandbox?.tools);
         if (!Object.keys(policy).length) delete sandboxTools.tools;
         if (!Object.keys(sandboxTools).length) delete tools.sandbox;
       } else {
@@ -585,10 +585,10 @@ export function removeMemberConfigPatch(
       const changes = attachedToolChanges(draft);
       const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
       if (tools) {
-        undoAttachedToolPolicy(tools, previous?.agent, draft.tools?.deny);
+        undoAttachedToolPolicy(tools, previous?.agent, { deny: draft.tools?.deny });
         const sandboxPolicy = tools.sandbox?.tools;
         if (sandboxPolicy) {
-          undoAttachedToolPolicy(sandboxPolicy, previous?.sandbox, draft.tools?.sandbox?.tools?.deny);
+          undoAttachedToolPolicy(sandboxPolicy, previous?.sandbox, draft.tools?.sandbox?.tools);
           if (!Object.keys(sandboxPolicy).length) delete tools.sandbox?.tools;
         }
         if (tools.sandbox && !Object.keys(tools.sandbox).length) delete tools.sandbox;

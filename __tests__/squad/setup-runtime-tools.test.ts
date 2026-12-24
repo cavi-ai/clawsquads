@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { isToolAllowed } from "openclaw/plugin-sdk/sandbox";
+import { isToolAllowed, resolveSandboxRuntimeStatusAsync } from "openclaw/plugin-sdk/sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openLedger } from "../../src/ledger/store.js";
@@ -9,7 +9,7 @@ import { listFirstClassMembers, parseSquadManifest } from "../../src/manifest/sq
 import { MEMBER_SKILL_PATH, renderMemberSkill } from "../../src/profiles/member/member-skill.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { execUp } from "../../src/squad/lifecycle/squad-up-exec.js";
-import { applyMemberConfigPatch, buildMemberConfigPatch, removeMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
+import { applyMemberConfigPatch, buildMemberConfigPatch, removeMemberConfigPatch, type ConfigAgentEntry, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { WORKBOARD_WORKER_TOOLS } from "../../src/squad/squad-tools.js";
 
@@ -91,6 +91,36 @@ describe("standing member tool policy", () => {
     expect(runSquadDoctor(squad(), { hostConfig }).findings.some(f => f.code === "sandbox-worker-tools")).toBe(false);
     expect(hostConfig.agents.entries.lead.tools.sandbox.tools.alsoAllow.filter(t => t.startsWith("workboard_")))
       .toEqual([...WORKBOARD_WORKER_TOOLS, "workboard_attachment_add"]);
+  });
+
+  it.each([false, true])("retains inherited sandbox grants when attaching a worker (local edit: %s)", async (edited) => {
+    const hostTool = "example_lookup";
+    const manualTool = "example_notes";
+    const lead: ConfigAgentEntry = {};
+    const hostConfig = {
+      tools: { sandbox: { tools: { alsoAllow: [hostTool] } } },
+      agents: { defaults: { sandbox: { mode: "all" } }, entries: { lead } },
+    };
+    const before = structuredClone(lead);
+    const toolPolicy = async () => (await resolveSandboxRuntimeStatusAsync({
+      cfg: hostConfig, sessionKey: "agent:lead:card", preparedSessionEntry: null,
+    })).toolPolicy;
+
+    expect(isToolAllowed(await toolPolicy(), hostTool)).toBe(true);
+    applyMemberConfigPatch(hostConfig, patch, { attachedIds });
+    const attached = await toolPolicy();
+    expect(isToolAllowed(attached, hostTool)).toBe(true);
+    expect(isToolAllowed(attached, "workboard_complete")).toBe(true);
+    if (edited) {
+      const policy = lead.tools!.sandbox!.tools!;
+      policy.alsoAllow = [...(policy.alsoAllow as string[]), manualTool];
+    }
+    removeMemberConfigPatch(hostConfig, ["lead"], root, attachedIds);
+    const detached = await toolPolicy();
+    expect(isToolAllowed(detached, hostTool)).toBe(true);
+    expect(isToolAllowed(detached, "workboard_complete")).toBe(false);
+    if (edited) expect(lead.tools?.sandbox?.tools?.alsoAllow).toEqual([hostTool, manualTool]);
+    else expect(lead).toEqual(before);
   });
 
   it("preserves inherited denies when provisioning and reports the denied tools", () => {

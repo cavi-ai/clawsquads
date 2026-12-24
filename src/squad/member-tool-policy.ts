@@ -50,6 +50,7 @@ const TOOL_POLICY_KEYS = ["allow", "alsoAllow", "deny"] as const;
 type ToolPolicyKey = (typeof TOOL_POLICY_KEYS)[number];
 type ConfigToolPolicy = Partial<Record<ToolPolicyKey, unknown>>;
 type ToolPolicyPatch = Partial<Record<ToolPolicyKey, string[]>>;
+type InheritedToolPolicy = Pick<ConfigToolPolicy, "alsoAllow" | "deny">;
 export type AttachedPolicyChange = { before: ToolPolicyPatch; after: ToolPolicyPatch };
 
 /** The existing strings followed by each addition not already present (exact match). */
@@ -68,7 +69,11 @@ function snapshotToolPolicy(policy: ConfigToolPolicy): ToolPolicyPatch {
 }
 
 /** An exact match can be reverted. For an edited list, only remove entries the attach added. */
-export function undoAttachedToolPolicy(policy: ConfigToolPolicy, change?: AttachedPolicyChange, inheritedDeny?: unknown): void {
+export function undoAttachedToolPolicy(
+  policy: ConfigToolPolicy,
+  change?: AttachedPolicyChange,
+  inherited?: InheritedToolPolicy,
+): void {
   if (!change) return;
   for (const key of TOOL_POLICY_KEYS) {
     const before = change.before[key];
@@ -79,10 +84,11 @@ export function undoAttachedToolPolicy(policy: ConfigToolPolicy, change?: Attach
       else if (key === "alsoAllow" && Array.isArray(policy.allow) && policy.allow.length) policy.allow = mergeStrings(policy.allow, before);
       else policy[key] = [...before];
     } else if (Array.isArray(policy[key])) {
-      const added = new Set(after?.filter((tool) => !before?.includes(tool)));
+      const inheritedGrants = key === "alsoAllow" && !before ? mergeStrings(inherited?.alsoAllow, []) : [];
+      const added = new Set(after?.filter((tool) => !before?.includes(tool) && !inheritedGrants.includes(tool)));
       const retained = policy[key].filter((tool: string) => !added.has(tool));
       // An edited local list still shadows the fallback that was copied on attach.
-      policy[key] = key === "deny" && !before ? mergeStrings(inheritedDeny, retained) : retained;
+      policy[key] = key === "deny" && !before ? mergeStrings(inherited?.deny, retained) : retained;
     }
   }
 }
@@ -93,17 +99,17 @@ export function applyAttachedToolPolicy(
   policy: ConfigToolPolicy,
   patch: ToolPolicyPatch,
   previous?: AttachedPolicyChange,
-  inheritedDeny?: unknown,
+  inherited?: InheritedToolPolicy,
 ): AttachedPolicyChange | undefined {
-  undoAttachedToolPolicy(policy, previous, inheritedDeny);
+  undoAttachedToolPolicy(policy, previous, inherited);
   const before = snapshotToolPolicy(policy);
   // A new sandbox deny list replaces its global fallback, so retain the inherited restrictions.
-  if (patch.deny?.length) policy.deny = mergeStrings(policy.deny ?? inheritedDeny, patch.deny);
+  if (patch.deny?.length) policy.deny = mergeStrings(policy.deny ?? inherited?.deny, patch.deny);
   // An explicit empty sandbox allow list permits every non-denied tool.
   const openSandbox = scope === "sandbox" && before.allow?.length === 0;
   const additions = patch.allow ?? (openSandbox ? [] : patch.alsoAllow ?? []);
   const permitted = additions.filter((name) =>
-    !matchesTool(policy.deny, name) && !matchesTool(inheritedDeny, name) &&
+    !matchesTool(policy.deny, name) && !matchesTool(inherited?.deny, name) &&
     !matchesTool(policy.allow, name) && !matchesTool(policy.alsoAllow, name),
   );
   if (patch.allow || (Array.isArray(policy.allow) && (permitted.length || Array.isArray(policy.alsoAllow)))) {
@@ -111,7 +117,10 @@ export function applyAttachedToolPolicy(
     policy.allow = mergeStrings(existing, permitted);
     delete policy.alsoAllow;
   } else if (permitted.length) {
-    policy.alsoAllow = mergeStrings(policy.alsoAllow, permitted);
+    // A new local alsoAllow list replaces the global sandbox list.
+    const fallback = scope === "sandbox" ? inherited?.alsoAllow : undefined;
+    const grants = Array.isArray(policy.alsoAllow) ? policy.alsoAllow : fallback;
+    policy.alsoAllow = mergeStrings(grants, permitted);
   }
   const after = snapshotToolPolicy(policy);
   for (const key of TOOL_POLICY_KEYS) {

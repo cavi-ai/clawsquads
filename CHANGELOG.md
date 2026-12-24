@@ -22,6 +22,6 @@
 - [Profile resets](docs/profile-model-reset.md): `profile import` can now clear
   an existing profile's model override with `--reset-model`, its skill list
   with `--reset-skills`, or both. Omitting these fields alone preserves them.
-- [Setup and runtime checks](docs/setup-runtime.md): `pnpm test:e2e` exercises
+- [Setup and runtime checks](docs/setup-runtime.md): `pnpm test:setup-runtime` exercises
   setup, upgrades, profile imports and dispatch with local fixtures. It does
   not verify a live Gateway or sandbox.

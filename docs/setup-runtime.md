@@ -1,6 +1,6 @@
 # Setup and runtime checks
 
-With the project dependencies installed, run `pnpm test:e2e` from the repository root.
+With the project dependencies installed, run `pnpm test:setup-runtime` from the repository root.
 This runs the Vitest suites whose paths contain `setup-runtime`. To reproduce just
 the lifecycle checks, run `pnpm exec vitest run setup-runtime-lifecycle`.
 
