@@ -133,13 +133,16 @@ function kanbanCardMarkup(card) {
  * sandboxed frame cannot navigate the host to a board), then the columns. */
 function renderKanban() {
   var cards = state.live && state.live.cards;
+  var isInternalBoard = SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal";
   var head =
     '<div class="khead"><h2 title="' + esc(SNAPSHOT.workboard.boardId) + '">Board' + (cards && cards.ok ? ' <span class="dim">' + cards.data.list.length + (cards.data.list.length === 1 ? " card" : " cards") + "</span>" : "") + "</h2>" +
     '<button type="button" class="btn ghost" data-goto="/move=assign">Give work</button>' +
-    '<button type="button" class="quiet" data-copy="' + esc(SNAPSHOT.workboard.path) + '">Copy Workboard link</button>' +
+    (isInternalBoard
+      ? '<span class="chip lo">Internal board</span>'
+      : '<button type="button" class="quiet" data-copy="' + esc(SNAPSHOT.workboard.path) + '">Copy Workboard link</button>') +
     "</div>";
   if (!cards) return '<section class="panel kanban">' + head + progressMarkup("live-board", "Loading the board", true) + '</section>';
-  if (!cards.ok) return '<section class="panel kanban">' + head + '<p class="dim">Cards appear here once the Workboard can be reached.</p></section>';
+  if (!cards.ok) return '<section class="panel kanban">' + head + '<p class="dim">' + (isInternalBoard ? "Cards appear here once the board can be reached." : "Cards appear here once the Workboard can be reached.") + '</p></section>';
   if (!cards.data.list.length) return '<section class="panel kanban">' + head + '<p class="dim">No cards on this board yet. Give work to create one.</p></section>';
   var cols = kanbanModel(cards.data.list);
   var html = "";

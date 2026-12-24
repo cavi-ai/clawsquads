@@ -12,6 +12,7 @@ import {
 import { byStamp, compareStamps, summarize, type StampSummary } from "../../ledger/report.js";
 import { createLedgerSampler, type FinishedCard } from "../../ledger/sampler.js";
 import { listWorkflows } from "../../manifest/squad-manifest.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { readBoardCards, workflowCardLinks } from "../../workflow/workflow-run.js";
 import {
   loadManifest,
@@ -194,7 +195,10 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
           const run = ledger.getRun(opts.card);
           if (!run) throw new Error(`ledger record: no run is recorded for card ${opts.card}`);
           const squadId = run.boardId;
-          const board = squadId !== undefined ? await readBoardCards(runClawCommand, squadId) : undefined;
+          const manifest = squadId !== undefined ? registry.get(squadId)?.manifest : undefined;
+          const board = squadId !== undefined
+            ? await readBoardCards(runClawCommand, squadId, undefined, { board: boardPortFor(manifest, { run: runClawCommand, hostConfig: api.config }) })
+            : undefined;
           if (board && !board.ok) api.logger.warn(`ledger record: workflow link not read: ${failureText(board)}`);
           const link = squadId !== undefined && board?.ok ? workflowCardLinks(squadId, board.cards).get(run.cardId) : undefined;
           const record = readTaskRecord(ledger, run, link);
@@ -205,7 +209,9 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
         const { manifest } = await loadManifest(opts, registry);
         const workflow = listWorkflows(manifest).find((entry) => entry.id === opts.workflow);
         if (!workflow) throw new Error(`ledger record: ${manifest.id} has no workflow ${opts.workflow}`);
-        const board = await readBoardCards(runClawCommand, manifest.id);
+        const board = await readBoardCards(runClawCommand, manifest.id, undefined, {
+          board: boardPortFor(manifest, { run: runClawCommand, hostConfig: api.config }),
+        });
         if (!board.ok) throw new Error(`ledger record: ${failureText(board)}`);
         const links = [...workflowCardLinks(manifest.id, board.cards)].filter(([, link]) => link.workflow === workflow.id);
         const runNumber = opts.run !== undefined ? Number(opts.run) : links.reduce((latest, [, link]) => Math.max(latest, link.run), 0);

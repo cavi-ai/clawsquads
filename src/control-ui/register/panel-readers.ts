@@ -5,6 +5,7 @@ import { buildSyncContext, probeOpenShellPolicy, probeProjectDirs, runSquadDocto
 import { doctorContextFrom } from "../../squad/squad-registry.js";
 import { usesOpenShell } from "../../host/host-sandbox.js";
 import { viewPendingProposals } from "../../workflow/workflow-proposals.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import type { PanelWorkflowGradeSummary } from "../panel/panel-data.js";
 import type { PanelWiring } from "./panel-wiring.js";
 import type { ControlUiPanelDeps, PanelRouteContext } from "./types.js";
@@ -22,7 +23,13 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
     const hostConfig = options.hostContext ? options.hostContext.hostConfig : readHostConfig();
     const hostCtx = options.hostContext ?? doctorContextFrom(registry, manifest.id);
     const syncCtx = options.withSync
-      ? syncDoctorFields(await buildSyncContext(run, manifest, { memoryDir: deps.memoryDir, workboard: host.workboard }))
+      ? syncDoctorFields(
+          await buildSyncContext(run, manifest, {
+            memoryDir: deps.memoryDir,
+            hostConfig,
+            workboard: deps.host ? host.workboard : boardPortFor(manifest, { run, callGateway: wiring.directGateway, hostConfig }),
+          }),
+        )
       : {};
     const projectDirs = await probeProjectDirs(manifest);
     const policyCtx =

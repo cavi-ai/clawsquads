@@ -156,6 +156,30 @@ function fieldMarkup(key, value, form) {
     );
   }
   if (key === "runsIn") return runsInFieldMarkup(label, value || "", findingsHtml);
+  if (key === "boardAdapter") {
+    var baCur = value || "";
+    var baList = (SNAPSHOT && SNAPSHOT.boardAdapters) || [{ id: "openclaw", label: "OpenClaw Workboard" }, { id: "internal", label: "ClawSquads Internal Board" }];
+    var baKnown = !baCur;
+    var baOpts = '<option value=""' + (!baCur ? " selected" : "") + ">Auto (recommended)</option>";
+    for (var bi = 0; bi < baList.length; bi++) {
+      if (baList[bi].id === baCur) baKnown = true;
+      baOpts += '<option value="' + esc(baList[bi].id) + '"' + (baCur === baList[bi].id ? " selected" : "") + ">" + esc(baList[bi].label || baList[bi].id) + "</option>";
+    }
+    if (!baKnown && baCur) baOpts += '<option value="' + esc(baCur) + '" selected>' + esc(humanizeId(baCur)) + "</option>";
+    return "<label>" + esc(label) + '<select data-f="boardAdapter">' + baOpts + "</select></label>" + findingsHtml;
+  }
+  if (key === "workflowEngine") {
+    var weCur = value || "";
+    var weList = (SNAPSHOT && SNAPSHOT.workflowEngines) || [];
+    var weKnown = !weCur;
+    var weOpts = '<option value=""' + (!weCur ? " selected" : "") + ">Auto (default)</option>";
+    for (var wi = 0; wi < weList.length; wi++) {
+      if (weList[wi].id === weCur) weKnown = true;
+      weOpts += '<option value="' + esc(weList[wi].id) + '"' + (weCur === weList[wi].id ? " selected" : "") + ">" + esc(weList[wi].label || weList[wi].id) + "</option>";
+    }
+    if (!weKnown && weCur) weOpts += '<option value="' + esc(weCur) + '" selected>' + esc(humanizeId(weCur)) + "</option>";
+    return "<label>" + esc(label) + '<select data-f="workflowEngine">' + weOpts + "</select></label>" + findingsHtml;
+  }
   if (key === "memoryAdapter") {
     var curAdapter = value || "knowledge";
     var adapterKnown = false;
@@ -377,6 +401,8 @@ function drawerSections(form) {
   if (form.kind === "squad") {
     // Name, Look, Where work runs, and Memory adapter stay inline; Docker image/network, dashboards and victory move to Advanced.
     var squadAdvanced = ["sandboxImage", "sandboxNetwork"];
+    if (Object.prototype.hasOwnProperty.call(fields, "boardAdapter")) squadAdvanced.push("boardAdapter");
+    if (Object.prototype.hasOwnProperty.call(fields, "workflowEngine")) squadAdvanced.push("workflowEngine");
     if (Object.prototype.hasOwnProperty.call(fields, "squadBudgetTokens")) squadAdvanced.push("squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt");
     return { simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"], advanced: squadAdvanced.concat(["dashboards", "victory"]) };
   }

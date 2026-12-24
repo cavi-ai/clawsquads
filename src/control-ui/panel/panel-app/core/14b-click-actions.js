@@ -336,6 +336,11 @@ document.addEventListener("click", function (ev) {
     refineWorkflowWithAgent("");
     return;
   }
+  var wfEngineRun = ev.target.closest("[data-wf-engine-run]");
+  if (wfEngineRun) {
+    runWorkflowStart(wfEngineRun.getAttribute("data-wf-engine-run"), { engine: wfEngineRun.getAttribute("data-engine") || "" });
+    return;
+  }
   var wfCompare = ev.target.closest("[data-wf-engine-compare]");
   if (wfCompare) {
     runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || "");

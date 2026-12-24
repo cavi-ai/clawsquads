@@ -9,7 +9,7 @@ import { listWorkflows, type SquadManifest } from "./manifest/squad-manifest.js"
 import type { ClawCommandRunner } from "./runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "./runners/gateway-rpc.js";
 import type { SquadRegistry } from "./squad/squad-registry.js";
-import { boardPortFor } from "./workboard/adapters/index.js";
+import { boardPortFor, resolveBoardAdapterId } from "./workboard/adapters/index.js";
 import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import {
   approvalKey, approvalTitle, latestWorkflowCards, pendingWorkflowApprovals, readBoardCards,
@@ -308,6 +308,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     for (const event of metadata.notifications ?? []) queue(`card:${card.id}:${event.id}`, event);
     const at = metadata.stale?.detectedAt;
     if (!at || at < route.created) return;
+    if (resolveBoardAdapterId(manifest, deps.readHostConfig?.()) !== "openclaw") return;
     const id = `stale:${card.id}:${at}`;
     if (db.hasNotice(id)) return;
     const { events } = await deps.callGateway<{ events: CardEvent[] }>(

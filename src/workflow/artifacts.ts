@@ -2,11 +2,26 @@ import path from "node:path";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { matchesTool } from "../squad/member-tool-policy.js";
+import { workboardPluginDisabled } from "../workboard/dispatch-confinement.js";
+
+/** True when a squad uses direct/internal execution where Workboard attachment handoffs are unnecessary. */
+export function usesInternalHandoff(manifest: SquadManifest, hostConfig?: unknown): boolean {
+  return (
+    manifest.board?.adapter === "internal" ||
+    manifest.workflowEngine === "direct" ||
+    (hostConfig !== undefined && workboardPluginDisabled(hostConfig))
+  );
+}
 
 /** Setup files describe intended sharing. Only the per-turn context can confirm a Docker bind. */
-export function handoffGuidance(manifest: SquadManifest): string {
+export function handoffGuidance(manifest: SquadManifest, hostConfig?: unknown): string {
   if (!manifest.sandbox.enabled) return "Use the shared directory only when the current turn provides one.";
-  if (manifest.sandbox.backend === "openshell") return "Use Workboard attachments and squad_handoff for declared workflow files. Keep drafts private.";
+  if (manifest.sandbox.backend === "openshell") {
+    if (usesInternalHandoff(manifest, hostConfig)) {
+      return "Reply directly with your output, file paths, and verification results. Keep drafts private.";
+    }
+    return "Use Workboard attachments and squad_handoff for declared workflow files. Keep drafts private.";
+  }
   return "Use " + manifest.sharedMount + " only when the current turn confirms that Docker mount. On OpenShell, use Workboard attachments and squad_handoff.";
 }
 
@@ -96,3 +111,4 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
 }
 
 export const HANDOFF_INSTRUCTION = "Workboard handoff: attach text (up to 256 KiB) with workboard_attachment_add (id, token, relative fileName, contentBase64). Read parent inputs with squad_handoff (your full cardId, fileName). For media or directories pass workboard_complete artifacts, each with its relative path and an https URL where it can be fetched. Omit trailing slashes.";
+export const INTERNAL_BOARD_HANDOFF_INSTRUCTION = "Squad board: reply directly with your output, file paths, and verification results. No Workboard attachment calls are needed.";

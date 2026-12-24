@@ -14,6 +14,7 @@ import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.j
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
 import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
 import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
+import { resolveBoardPort } from "../workboard/adapters/index.js";
 import { buildBoardUpsert } from "../workboard/board-spec.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import { str } from "./helpers.js";
@@ -118,6 +119,7 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
   const review = asRecord(args.review);
   const result = await runLibrarySetup({
     manifest, mode, switchMemory, noPing, run: deps.run, mutateConfig,
+    callGateway: deps.callGateway, workboard: deps.workboard, boardStateDir: deps.boardStateDir,
     matchesPreview: plan => {
       const current = reviewFor(plan);
       return review?.target === current.target && (!plan.changes.length || review.changes === current.changes);
@@ -332,7 +334,21 @@ export async function runExportTemplates(
 }
 
 export async function runUpsertBoard(deps: PanelActionDeps, manifest: SquadManifest): Promise<PanelActionResult> {
-  const boardResult = await deps.upsertBoard(deps.run, buildBoardUpsert(manifest, manifest.id), deps.callGateway);
+  const spec = buildBoardUpsert(manifest, manifest.id);
+  const { adapterId, port } = resolveBoardPort(manifest, {
+    run: deps.run,
+    callGateway: deps.callGateway,
+    hostConfig: deps.readHostConfig?.(),
+    workboard: deps.workboard,
+    boardRegistry: deps.boardAdapters,
+    stateDir: deps.boardStateDir,
+    now: deps.now,
+  });
+  if (adapterId !== "openclaw" || deps.workboard !== undefined) {
+    const upserted = await port.upsertBoard(spec);
+    return upserted.ok ? { ok: true, board: upserted.value } : { ok: false, errors: upserted.errors };
+  }
+  const boardResult = await deps.upsertBoard(deps.run, spec, deps.callGateway);
   if (!boardResult.ok) {
     return { ok: false, errors: boardResult.errors };
   }

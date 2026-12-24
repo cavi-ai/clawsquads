@@ -265,6 +265,8 @@ export function formForSquad(snapshot: PanelModelSnapshot): NodeForm {
     sandboxNetwork: manifest.sandbox.network || "",
     memoryAdapter: manifest.memory?.adapter ?? "knowledge",
     memoryVaultPath: manifest.memory?.vaultPath ?? "",
+    boardAdapter: manifest.board?.adapter ?? "",
+    workflowEngine: manifest.workflowEngine ?? "",
     skin: manifest.ui?.skin || "",
     dashboards: (manifest.ui?.dashboards || []).join(", "),
     victory: manifest.ui?.victory || "",
@@ -401,6 +403,18 @@ export function appendEphemerals(
 function applySquadForm(manifest: SquadManifest, fields: Record<string, string>): BuildProposedManifestResult {
   const memoryError = applyMemoryFields(manifest, fields);
   if (memoryError) return { errors: [memoryError] };
+  if (fields.boardAdapter !== undefined) {
+    const ba = fields.boardAdapter.trim();
+    if (!ba) delete manifest.board;
+    else if (!ID_PATTERN.test(ba)) return { errors: ["Choose a supported board adapter."] };
+    else manifest.board = { adapter: ba };
+  }
+  if (fields.workflowEngine !== undefined) {
+    const we = fields.workflowEngine.trim();
+    if (!we) delete manifest.workflowEngine;
+    else if (!ID_PATTERN.test(we)) return { errors: ["Choose a supported workflow engine."] };
+    else manifest.workflowEngine = we;
+  }
   if (fields.name) manifest.name = fields.name;
   else delete manifest.name;
   if (fields.sandboxImage) manifest.sandbox.image = fields.sandboxImage;
