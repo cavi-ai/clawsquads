@@ -26,10 +26,11 @@ import { readObsidianLibrary } from "./obsidian-library.js";
 import type { Failure } from "../../values.js";
 
 export type WikiPageKind = "source" | "entity" | "concept" | "synthesis" | "report";
-/** One wiki page in the squad's slice. `path` is vault-relative, posix separators. */
+/** One wiki page in the squad's slice. `path` is relative to the configured wiki root. */
 export type LibraryPage = {
   id: string;
   path: string;
+  vaultAgentId?: string;
   title: string;
   kind: WikiPageKind;
   agentIds: string[];
@@ -252,15 +253,18 @@ export async function buildLibrarySnapshot(o: BuildLibraryOptions): Promise<Libr
   const backlinks: Record<string, string[]> = {};
   if (wiki.ok) {
     const byTarget = new Map<string, string>();
+    const targetKey = (page: LibraryPage, target: string) => `${page.vaultAgentId ?? ""}\0${target.toLowerCase()}`;
     for (const page of wiki.data.pages) {
       for (const tag of page.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-      byTarget.set(page.title.toLowerCase(), page.path);
-      byTarget.set(page.path.toLowerCase(), page.path);
-      byTarget.set((page.path.replace(/\.md$/i, "").split("/").pop() ?? "").toLowerCase(), page.path);
+      const localPath = page.vaultAgentId ? page.path.slice(page.vaultAgentId.length + 1) : page.path;
+      byTarget.set(targetKey(page, page.title), page.path);
+      byTarget.set(targetKey(page, localPath), page.path);
+      byTarget.set(targetKey(page, localPath.replace(/\.md$/i, "")), page.path);
+      byTarget.set(targetKey(page, localPath.replace(/\.md$/i, "").split("/").pop() ?? ""), page.path);
     }
     for (const page of wiki.data.pages) {
       for (const link of page.links) {
-        const resolved = byTarget.get(link.toLowerCase());
+        const resolved = byTarget.get(targetKey(page, link));
         if (!resolved || resolved === page.path) continue;
         backlinks[resolved] ??= [];
         if (!backlinks[resolved]!.includes(page.path)) backlinks[resolved]!.push(page.path);

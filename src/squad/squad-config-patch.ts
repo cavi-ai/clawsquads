@@ -544,11 +544,16 @@ export function removeMemberConfigPatch(
     const binds = Array.isArray(docker?.binds) ? docker.binds.filter((bind): bind is string => typeof bind === "string") : [];
     if (docker && binds.some(squadBind)) {
       const kept = binds.filter((bind) => !squadBind(bind));
-      if (kept.length > 0) {
-        docker.binds = kept;
-        const sources = Array.isArray(docker[BIND_ALLOWLIST_KEY]) ? (docker[BIND_ALLOWLIST_KEY] as unknown[]).filter((source) => source !== sharedDir) : undefined;
-        if (sources && sources.length > 0) docker[BIND_ALLOWLIST_KEY] = sources;
-        else if (sources) delete docker[BIND_ALLOWLIST_KEY];
+      // Attaching only appends mounts. The host owns its image and network even if no mounts remain.
+      if (attached || kept.length > 0) {
+        if (kept.length) docker.binds = kept;
+        else delete docker.binds;
+        const allowlist = docker[BIND_ALLOWLIST_KEY];
+        if (Array.isArray(allowlist) && allowlist.includes(sharedDir)) {
+          const sources = allowlist.filter((source) => source !== sharedDir);
+          if (sources.length) docker[BIND_ALLOWLIST_KEY] = sources;
+          else delete docker[BIND_ALLOWLIST_KEY];
+        }
       } else {
         for (const key of REMOVED_DOCKER_KEYS) {
           delete docker[key];

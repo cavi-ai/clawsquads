@@ -45,9 +45,10 @@ function domainOrder(manifest: SquadManifest): string[] {
 
 /** A sourceIds/links entry may name a page by its frontmatter id, its full path, or its path
  * without the ".md" extension — resolve all three against the pages that made it into this space. */
-function findPage(pages: LibraryPage[], ref: string): LibraryPage | undefined {
-  const bare = ref.endsWith(".md") ? ref.slice(0, -3) : ref;
-  return pages.find((p) => p.id === ref || p.path === ref || p.path.replace(/\.md$/, "") === bare);
+function findPage(pages: LibraryPage[], from: LibraryPage, ref: string): LibraryPage | undefined {
+  const qualified = from.vaultAgentId ? `${from.vaultAgentId}/${ref}` : ref;
+  const bare = qualified.replace(/\.md$/, "");
+  return pages.find((p) => p.vaultAgentId === from.vaultAgentId && (p.id === ref || p.path.replace(/\.md$/, "") === bare));
 }
 
 function recencyBrightness(page: LibraryPage, newest: number | undefined): number {
@@ -203,14 +204,14 @@ export function layoutLibrarySpace(input: LayoutLibrarySpaceInput): LibrarySpace
   for (const page of pages) {
     const fromId = `page:${page.path}`;
     for (const src of page.sourceIds) {
-      const target = findPage(pages, src);
+      const target = findPage(pages, page, src);
       if (!target) continue;
       const toId = `page:${target.path}`;
       if (!bodyIds.has(toId)) continue;
       addEdge(fromId, toId, "source");
     }
     for (const link of page.links) {
-      const target = findPage(pages, link);
+      const target = findPage(pages, page, link);
       if (!target) continue;
       const toId = `page:${target.path}`;
       if (!bodyIds.has(toId)) continue;

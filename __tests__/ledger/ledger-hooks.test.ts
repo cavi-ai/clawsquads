@@ -58,6 +58,30 @@ function ctx(overrides: Record<string, unknown> = {}) {
 }
 
 describe("registerLedgerHooks", () => {
+  it("keeps turns in a reused session separate even when an older output arrives late", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    let now = 1000;
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => now });
+    const turnOne = ctx();
+    const turnTwo = ctx({ runId: "r2" });
+    emit("llm_input", { runId: "r1" }, turnOne);
+    emit("llm_output", { runId: "r1", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } }, turnOne);
+    emit("agent_end", { runId: "r1", success: true }, turnOne);
+
+    now += 1000;
+    emit("llm_input", { runId: "r2" }, turnTwo);
+    emit("llm_output", { runId: "r2", provider: "ollama", model: "other", usage: { input: 20, output: 10 } }, turnTwo);
+    emit("agent_end", { runId: "r2", success: true }, turnTwo);
+    emit("llm_output", { runId: "r1", provider: "ollama", model: "gemma4", usage: { output: 2 } }, turnOne);
+
+    expect(store.listAgentRuns()).toMatchObject([
+      { runId: "r1", model: "gemma4", tokens: 17, calls: 2, endedAt: 1000 },
+      { runId: "r2", model: "other", tokens: 30, calls: 1, endedAt: 2000 },
+    ]);
+    store.close();
+  });
+
   it("reports an unfinished run from its first model call: the open call, then calls, tokens and tool, and drops it once the run ends", async () => {
     const store = await tempLedger();
     const { api, emit } = fakeApi();

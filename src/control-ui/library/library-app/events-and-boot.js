@@ -159,10 +159,14 @@ document.addEventListener("click", function (ev) {
   if (wikiLink) {
     var target = String(wikiLink.getAttribute("data-lib-open-title")).toLowerCase();
     var pagesNow = state.library && state.library.wiki && state.library.wiki.ok ? state.library.wiki.data.pages : [];
+    var from = pagesNow.find(function (page) { return "page:" + page.path === state.librarySel; });
     for (var p = 0; p < pagesNow.length; p++) {
-      var pth = pagesNow[p].path.toLowerCase();
-      if (String(pagesNow[p].title).toLowerCase() === target || pth === target || pth.replace(/\.md$/, "").split("/").pop() === target) {
-        openLibraryPage(pagesNow[p].path);
+      var page = pagesNow[p];
+      if (from && page.vaultAgentId !== from.vaultAgentId) continue;
+      var pth = (page.vaultAgentId ? page.path.slice(page.vaultAgentId.length + 1) : page.path).toLowerCase();
+      var bare = pth.replace(/\.md$/, "");
+      if (String(page.title).toLowerCase() === target || pth === target || bare === target || bare.split("/").pop() === target) {
+        openLibraryPage(page.path);
         return;
       }
     }

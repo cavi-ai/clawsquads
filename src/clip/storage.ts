@@ -24,15 +24,16 @@ const assigning = new Set<string>();
 
 type SharedRoot = MemberFolder;
 type ClipKey = { url: string; hash: string };
+type ConfirmedClip = ClipKey & { media: string[] };
 type IndexedClip = ClipKey & { stamp: string };
 type ClipFileStat = Awaited<ReturnType<SharedRoot["stat"]>>;
 /** A file under clips/ that is not a clip; it matches no save. */
-const NOT_A_CLIP: ClipKey = { url: "", hash: "" };
+const NOT_A_CLIP: ConfirmedClip = { url: "", hash: "", media: [] };
 
 /** Only a note this writer saved carries a hash; any other note under clips/ matches no save. */
-function clipKeyOf(document: string): ClipKey | null {
+function clipKeyOf(document: string): ConfirmedClip | null {
   const note = readClipNote(document);
-  return note?.hash ? { url: note.source, hash: note.hash } : null;
+  return note?.hash ? { url: note.source, hash: note.hash, media: note.media ?? [] } : null;
 }
 
 function clipStamp(stat: ClipFileStat): string {
@@ -50,7 +51,7 @@ function sameClipStamp(previous: string | undefined, current: string): boolean {
     : part === first[i]);
 }
 
-async function readClipKey(shared: SharedRoot, name: string): Promise<ClipKey | undefined> {
+async function readClipKey(shared: SharedRoot, name: string): Promise<ConfirmedClip | undefined> {
   const document = await shared.readText(`clips/${name}`, { maxBytes: CLIP_READER_MAX_BYTES }).catch(() => undefined);
   return document === undefined ? undefined : clipKeyOf(document) ?? NOT_A_CLIP;
 }
@@ -79,7 +80,7 @@ async function loadClipIndex(shared: SharedRoot, files: Array<ClipFileStat & { n
     const stamp = clipStamp(file);
     if (sameClipStamp(clips.get(file.name)?.stamp, stamp)) continue;
     const key = await readClipKey(shared, file.name);
-    if (key) clips.set(file.name, { ...key, stamp });
+    if (key) clips.set(file.name, { url: key.url, hash: key.hash, stamp });
     else clips.delete(file.name);
     changed = true;
   }
@@ -105,18 +106,32 @@ async function writeClipInRoot(shared: SharedRoot, clip: Clip, now: Date, prepar
   const hashFor = clipHasher(clip);
   const hash = hashFor();
   const url = canonicalizeClipUrl(clip.url);
-  const matches = (key: ClipKey | undefined) => Boolean(key && canonicalizeClipUrl(key.url) === url && (
-    key.hash === hash || key.hash === hashFor(key.url) || (clip.legacyText && key.hash === hashFor(key.url, clip.legacyText))
-  ));
+  const media = clip.media.map((item) => item.url.trim());
+  const hashesByUrl = new Map<string, Set<string>>();
+  const matches = (key: ClipKey) => {
+    if (canonicalizeClipUrl(key.url) !== url) return false;
+    let hashes = hashesByUrl.get(key.url);
+    if (!hashes) {
+      hashes = new Set([key.url === clip.url ? hash : hashFor(key.url)]);
+      if (media.length) hashes.add(hashFor(key.url, undefined, "legacy"));
+      if (clip.legacyText) {
+        hashes.add(hashFor(key.url, clip.legacyText));
+        if (media.length) hashes.add(hashFor(key.url, clip.legacyText, "legacy"));
+      }
+      hashesByUrl.set(key.url, hashes);
+    }
+    return hashes.has(key.hash);
+  };
   const files = entries.filter((entry) => entry.isFile && !entry.isSymbolicLink && entry.name.endsWith(".md"));
   const index = await loadClipIndex(shared, files);
   // The index only makes the next save faster, so a save never fails on it.
   const saveIndex = () => shared.write(CLIP_INDEX_PATH, `${JSON.stringify({ clips: Object.fromEntries(index.clips) })}\n`).catch(() => undefined);
   for (const [name, key] of index.clips) {
     if (!matches(key)) continue;
-    // The index names the candidate and the clip file confirms it, so an edited clip is not taken for this one.
+    // Older hashes omit media. Confirm the saved URL list before deduplicating either format.
     const current = await readClipKey(shared, name);
     if (current && matches(current)) {
+      if (current.media.length !== media.length || current.media.some((link, i) => link !== media[i])) continue;
       await prepareIngest?.(current.hash, true);
       if (index.changed) await saveIndex();
       const relPath = `clips/${name}`;

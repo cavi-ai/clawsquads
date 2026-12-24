@@ -39,6 +39,10 @@ function mergeAgentWikiSlices(slices: WikiSlice[]): WikiSlice {
   };
 }
 
+function agentWikiPage(id: string, page: WikiPage): LibraryPage {
+  return { ...page, path: `${id}/${page.path}`, vaultAgentId: id };
+}
+
 /** How long a wiki read is given before the source degrades to `ok: false` — same discipline (and
  * duration) as live-data's per-source timeout. */
 const WIKI_READ_TIMEOUT_MS = 10_000;
@@ -77,17 +81,18 @@ export function readWikiFor(hostConfig: () => unknown): WikiReader {
         const slice = await readWikiSlice(location.vaultPath, { agentIds });
         return { vaultPath: location.vaultPath, scope: location.scope, mode: location.mode, ...slice };
       }
-      const slices = await Promise.all(
-        agentIds.map((id) => readWikiSlice(vaultPathForAgent(location, id), { agentIds: [id] })),
-      );
+      const reads = await Promise.allSettled(agentIds.map(async (id) => {
+        const slice = await readWikiSlice(vaultPathForAgent(location, id), { agentIds: [id] });
+        return { ...slice, pages: slice.pages.map((page) => agentWikiPage(id, page)) };
+      }));
+      const slices = reads.flatMap((read) => read.status === "fulfilled" ? [read.value] : []);
+      const first = reads[0];
+      if (!slices.length && first?.status === "rejected") throw first.reason;
       return { vaultPath: location.vaultPath, scope: location.scope, mode: location.mode, ...mergeAgentWikiSlices(slices) };
     });
 }
 
-/** The default `readPage`: same vault resolution as `readWikiFor`, but for one page's body. Agent
- * scope has no single vault to check, so it tries each member's own vault in turn and returns the
- * first that finds the page; if every member's vault refuses it, the first refusal is the
- * one reported (they are usually the same reason anyway — vault not found, or page not in slice). */
+/** Resolve the same vault and path the Library used to list the page. */
 export function readPageFor(
   hostConfig: () => unknown,
 ): (manifest: SquadManifest, pagePath: unknown) => Promise<{ ok: true; body: string; page: LibraryPage } | Failure> {
@@ -99,12 +104,11 @@ export function readPageFor(
     if (location.scope === "global") {
       return readWikiPageBody(location.vaultPath, pagePath, { agentIds: memberIds });
     }
-    let firstRefusal: Failure | undefined;
-    for (const id of memberIds) {
-      const result = await readWikiPageBody(vaultPathForAgent(location, id), pagePath, { agentIds: [id] });
-      if (result.ok) return result;
-      firstRefusal ??= result;
-    }
-    return firstRefusal ?? fail("page is not in this squad's slice");
+    if (typeof pagePath !== "string") return fail("page path must be a non-empty string");
+    const separator = pagePath.indexOf("/");
+    const id = separator > 0 ? pagePath.slice(0, separator) : "";
+    if (!memberIds.includes(id)) return fail("page is not in this squad's slice");
+    const result = await readWikiPageBody(vaultPathForAgent(location, id), pagePath.slice(separator + 1), { agentIds: [id] });
+    return result.ok ? { ...result, page: agentWikiPage(id, result.page) } : result;
   };
 }

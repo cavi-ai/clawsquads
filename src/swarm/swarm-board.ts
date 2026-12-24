@@ -178,6 +178,26 @@ export function approvalRestrictedSteps(
   return restricted;
 }
 
+/** An approval is actionable only after every direct and indirect prerequisite is complete. */
+export function swarmPrerequisitesComplete(
+  steps: readonly { id: string; needs?: readonly string[] }[],
+  completed: ReadonlySet<string>,
+): (id: string) => boolean {
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  const readiness = new Map<string, boolean>();
+  function ready(id: string): boolean {
+    const known = readiness.get(id);
+    if (known !== undefined) return known;
+    const step = byId.get(id);
+    if (!step) return false;
+    readiness.set(id, false); // A dependency cycle cannot be ready.
+    const result = (step.needs ?? []).every((need) => completed.has(need) && ready(need));
+    readiness.set(id, result);
+    return result;
+  }
+  return ready;
+}
+
 export type FoldOptions = {
   runDir: string;
   artifactRoots: readonly string[];
@@ -229,15 +249,19 @@ export function foldSwarmBoard(plan: SwarmPlan, workers: readonly Pick<SwarmWork
   }
   for (const name of unknown) warnings.push(`board message from unknown worker ${JSON.stringify(name)}`);
 
+  const completed = new Set(plan.steps.filter(({ id }) => !approvalRestricted.has(id) &&
+    flags.explicit.get(id) === "done" && (!gated.has(id) || flags.verified.has(id))).map(({ id }) => id));
+  const prerequisitesComplete = swarmPrerequisitesComplete(plan.steps, completed);
   const steps: SwarmStepState[] = plan.steps.map((step) => {
     const raw = flags.explicit.get(step.id);
     const beyondApproval = step.needs.some((need) => approvalRestricted.has(need));
     const awaitingVerification = !beyondApproval && gated.has(step.id) && raw === "done" && !flags.verified.has(step.id);
-    const awaitingApproval = Boolean(step.approval);
+    const approvalReady = Boolean(step.approval) && prerequisitesComplete(step.id);
+    const awaitingApproval = approvalReady && raw !== "blocked";
     const ready = step.needs.every((need) => flags.explicit.get(need) === "done" && (!gated.has(need) || flags.verified.has(need)));
     let status = raw ?? (posted.has(step.worker) && ready ? "working" : "waiting");
     if (beyondApproval) status = raw === "blocked" ? "blocked" : "waiting";
-    else if (awaitingVerification || (awaitingApproval && raw === "done")) status = "working";
+    else if (awaitingVerification || (step.approval && raw === "done")) status = "working";
     return { id: step.id, title: step.title, worker: step.worker, thread: step.thread, status, awaitingVerification, awaitingApproval };
   });
   const threads: SwarmThreadState[] = plan.threads.map((thread) => {

@@ -1,8 +1,11 @@
 import fs from "node:fs/promises";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { OpenClawPluginApi } from "../../../api.js";
 import {
   buildLibrarySnapshot,
   createLibraryCache,
@@ -13,9 +16,12 @@ import {
   type WikiReader,
 } from "../../../src/control-ui/library/library-data.js";
 import type { LiveSource } from "../../../src/control-ui/data/live-data.js";
+import { PANEL_PATH, registerControlUiPanel } from "../../../src/control-ui/register.js";
+import { readPageFor, readWikiFor } from "../../../src/control-ui/register/wiki-reader.js";
 import { factsFilePath } from "../../../src/memory/paths.js";
 import { serializeFacts, type SquadFact } from "../../../src/memory/fact-format.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { createStaticRegistry } from "../../helpers/static-registry.js";
 
 const roots: string[] = [];
 async function tempRoot(prefix: string): Promise<string> {
@@ -78,6 +84,78 @@ function wikiReader(result: LiveSource<LibraryWiki>): { calls: string[][]; read:
   const calls: string[][] = [];
   return { calls, read: async (agentIds) => { calls.push(agentIds); return result; } };
 }
+
+async function agentWikiFixture() {
+  const dir = await tempRoot("agent-wiki-");
+  const vault = path.join(dir, "wiki");
+  const manifest = twoDomainManifest(path.join(dir, "private"), path.join(dir, "shared"));
+  const config = () => ({ plugins: { entries: { "memory-wiki": { config: { vault: { scope: "agent", path: vault } } } } } });
+  for (const id of ["atlas", "vale"]) {
+    const folder = path.join(vault, id, "concepts");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, "roadmap.md"), `---\nbridgeAgentIds:\n  - ${id}\n---\n${id} roadmap`);
+    await fs.writeFile(path.join(folder, "plan.md"), `---\nbridgeAgentIds:\n  - ${id}\n---\n[[concepts/roadmap]]`);
+  }
+  return { dir, config, manifest };
+}
+
+it("opens each agent's own wiki page even when a third vault is missing", async () => {
+  const { config, manifest } = await agentWikiFixture();
+  const snapshot = await buildLibrarySnapshot({ manifest, readWiki: readWikiFor(config) });
+  expect(snapshot.wiki).toMatchObject({ ok: true, data: { total: 4, shown: 4 } });
+  expect(snapshot.backlinks).toEqual({
+    "atlas/concepts/roadmap.md": ["atlas/concepts/plan.md"],
+    "vale/concepts/roadmap.md": ["vale/concepts/plan.md"],
+  });
+  const readPage = readPageFor(config);
+  for (const id of ["atlas", "vale"]) {
+    const key = `${id}/concepts/roadmap.md`;
+    expect(await readPage(manifest, key)).toMatchObject({ ok: true, body: `${id} roadmap`, page: { path: key, vaultAgentId: id } });
+  }
+  expect(await readPage(manifest, "concepts/roadmap.md")).toMatchObject({ ok: false });
+  expect(await readWikiFor(config)(["rue"])).toMatchObject({ ok: false, reason: expect.stringContaining("vault not found") });
+});
+
+it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("opens same-named wiki pages and follows a link in the selected vault in Chrome", async ({ onTestFinished }) => {
+  const { chromium } = await import("playwright-core");
+  const { dir, config, manifest } = await agentWikiFixture();
+  type Route = Parameters<OpenClawPluginApi["registerHttpRoute"]>[0];
+  const routes = new Map<string, Route["handler"]>();
+  const api = {
+    registerHttpRoute: (route: Route) => routes.set(route.path, route.handler),
+    session: { controls: { registerControlUiDescriptor: () => {} } },
+  } as unknown as OpenClawPluginApi;
+  registerControlUiPanel(api, {
+    registry: createStaticRegistry([{ id: manifest.id, path: path.join(dir, "squad.json"), manifest }]),
+    ledgerPath: path.join(dir, "ledger.sqlite"),
+    readHostConfig: config,
+    run: async () => ({ code: 1, stdout: "", stderr: "No Gateway in this fixture" }),
+    prewarm: false,
+  });
+  const server = createServer((req, res) => {
+    const route = routes.get(new URL(req.url ?? "/", "http://localhost").pathname);
+    if (route) void route(req, res);
+    else res.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Panel listener is unavailable");
+
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
+  onTestFinished(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=${manifest.id}#library`);
+  const reader = page.locator("#lib-rail");
+  await page.locator('[data-lib-item="page:atlas/concepts/roadmap.md"]').click();
+  await reader.getByText("atlas roadmap", { exact: true }).waitFor();
+  await page.locator('[data-lib-item="page:vale/concepts/plan.md"]').click();
+  await reader.getByRole("button", { name: "concepts/roadmap", exact: true }).click();
+  await reader.getByText("vale roadmap", { exact: true }).waitFor();
+  expect(await page.locator('[data-lib-item="page:vale/concepts/roadmap.md"]').getAttribute("aria-current")).toBe("true");
+}, 30_000);
 
 describe("buildLibrarySnapshot: memory scopes", () => {
   it("lists squad, domain, and member scopes with real facts; a missing file is [], a directory is an error", async () => {
