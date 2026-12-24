@@ -6,17 +6,14 @@ import path from "node:path";
 import type { OpenClawPluginApi } from "../../api.js";
 import { hasSharedBind, hostSandboxFacts, openshellPlugin } from "../host/host-sandbox.js";
 import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-policy.js";
-import { isDirectorRole } from "../profiles/director-profiles.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
-import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
 import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
 
 /** Longest block added to a specialist's prompt: it is paid on every turn. */
 export const SQUAD_CONTEXT_MAX_CHARS = 900;
-/** Longest block added to a specialist domain director's prompt with its lane routing matrix. */
-export const SQUAD_DIRECTOR_CONTEXT_MAX_CHARS = 1800;
 /** Longest block added to the coordinator's prompt, which also carries the routing block. */
 export const SQUAD_COORDINATOR_CONTEXT_MAX_CHARS = 2400;
 const MAX_HOSTS_SHOWN = 8;
@@ -25,10 +22,6 @@ const BLOCKED_HOST_HINT = "When OpenShell blocks a host, run the command that na
 export type SquadContextDeps = {
   squadForMember: (agentId: string) => SquadManifest | undefined;
   readHostConfig: () => unknown;
-  /** Optional lookup for resolving an active spawned lane's squad manifest. */
-  squadForId?: (squadId: string) => SquadManifest | undefined;
-  /** Optional lookup mapping a spawned sessionKey to its active ephemeral lane. */
-  activeLaneForSession?: (sessionKey: string | undefined) => { squadId: string; profileId: string } | undefined;
   /** Text for the start of this agent's turn, such as what became of a proposal it wrote in chat. */
   notice?: (ctx: { agentId?: string; sessionKey?: string }) => string | undefined;
   /** Standing text for an agent outside every squad, such as how it files a squad plan from chat. */
@@ -81,62 +74,11 @@ function coordinatorRouting(manifest: SquadManifest, agentId: string, budget: nu
   }
 }
 
-/** Focused context injected into a spawned ephemeral lane run. */
-function activeLaneContext(manifest: SquadManifest, profile: SquadEphemeral, budget: number): string {
-  const lines = [
-    `## Squad lane context`,
-    `You are the \`${profile.id}\` lane of squad \`${manifest.id}\`.`,
-    `Purpose: ${profile.purpose.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim()}`,
-    ...(profile.skills?.length ? [`Skills (read each SKILL.md before executing): ${profile.skills.join(", ")}.`] : []),
-    ...(profile.tools?.allow?.length ? [`Enforced tools.allow: ${profile.tools.allow.join(", ")}.`] : []),
-    ...(profile.tools?.deny?.length ? [`Enforced tools.deny: ${profile.tools.deny.join(", ")}.`] : []),
-  ];
-  const base = lines.join("\n");
-  if (!profile.persona?.trim()) return base.slice(0, budget);
-  const prefix = `${base}\nPersona:\n`;
-  const remaining = budget - prefix.length;
-  if (remaining <= 20) return base.slice(0, budget);
-  const persona = profile.persona.trim();
-  return prefix + (persona.length <= remaining ? persona : `${persona.slice(0, remaining - 1).trimEnd()}…`);
-}
-
-/** Concise director routing matrix: directors plan and spawn isolated lanes, never execute MCPs directly. */
-function directorRouting(lanes: readonly SquadEphemeral[], budget: number): string {
-  const head = 'Director rule: plan, use your lane matrix, and spawn isolated lanes via sessions_spawn(label="eph:<id>") — you do not have access to MCPs or lane execution tools.';
-  if (!lanes.length || head.length > budget) return "";
-  const lines = [head];
-  let used = head.length;
-  for (let i = 0; i < lanes.length; i += 1) {
-    const lane = lanes[i]!;
-    const purpose = lane.purpose.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
-    const shortPurpose = purpose.length > 90 ? `${purpose.slice(0, 89).trimEnd()}…` : purpose;
-    const tag = lane.model ? ` [${lane.model}]` : "";
-    const row = `- \`${lane.id}\`${tag}: ${shortPurpose}`;
-    const rest = lanes.length - i - 1;
-    const more = rest > 0 ? `\n- (+${rest} more in squad_roster)` : "";
-    if (used + 1 + row.length + more.length > budget) {
-      if (rest >= 0) lines.push(`- (+${lanes.length - i} more in squad_roster)`);
-      break;
-    }
-    lines.push(row);
-    used += 1 + row.length;
-  }
-  return lines.join("\n");
-}
-
 /** A run a member started with sessions_spawn. A Workboard card's own session is keyed `subagent:workboard-<board>-<card>`. */
 export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
 /** The context block for a standing squad member, or nothing for any other agent. */
 export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSandboxed?: boolean, sessionKey?: string): string | undefined {
-  if (isSpawnedRun(sessionKey)) {
-    const activeLane = deps.activeLaneForSession?.(sessionKey);
-    if (activeLane) {
-      const laneManifest = deps.squadForId?.(activeLane.squadId) ?? deps.squadForMember(agentId);
-      const profile = laneManifest?.ephemerals.find((entry) => entry.id === activeLane.profileId);
-      if (laneManifest && profile) return activeLaneContext(laneManifest, profile, SQUAD_DIRECTOR_CONTEXT_MAX_CHARS);
-    }
-  }
   const manifest = deps.squadForMember(agentId);
   if (!manifest) return undefined;
   const member = listFirstClassMembers(manifest).find((entry) => entry.id === agentId);
@@ -210,15 +152,9 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   );
   if (wfLine) out += wfLine;
 
-  const callableLanes = profilesForCaller(manifest, member.id);
-  if (isDirectorRole(member.role) && callableLanes.length > 0) {
-    const routing = directorRouting(callableLanes, SQUAD_DIRECTOR_CONTEXT_MAX_CHARS - out.length - 1);
-    return routing ? out + "\n" + routing : out;
-  }
-
   const ephLine = compactIdLine(
     'Lanes (start one with sessions_spawn, label "eph:<id>")',
-    callableLanes.map((eph) => eph.id),
+    profilesForCaller(manifest, member.id).map((eph) => eph.id),
     SQUAD_CONTEXT_MAX_CHARS - out.length,
   );
   if (ephLine) out += ephLine;

@@ -23,7 +23,7 @@ function squad(mode?: "backed" | "private") {
     ephemerals: [{
       id: "sources", purpose: "Check sources",
       ...(mode === "private" ? { owner: "lead", memory: "private", tools: { allow: PRIVATE_MEMORY_TOOLS } }
-        : mode === "backed" ? { isolation: "backing", tools: { allow: ["read"] } } : {}),
+        : mode === "backed" ? { tools: { allow: ["read"] } } : {}),
     }],
     workflows: ["brief", "article"].map((id, index) => ({
       id, steps: [{ id: "check", title: "Check sources", runner: index && mode !== "private" ? "editor" : "lead", ephemeral: "sources" }],

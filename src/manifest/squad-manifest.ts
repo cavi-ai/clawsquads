@@ -254,20 +254,12 @@ export const squadEphemeralSchema = z
     openshellPolicy: openShellPolicyConfigSchema.optional(),
     /** Optional spawn runtime ("subagent" default, or "acp" when ACP execution is explicitly permitted). */
     runtime: ephemeralRuntimeSchema.optional(),
-    /** Isolation mode: "runtime" (default, zero persistent backing agent) or "backing" (persistent *-eph-* agent). */
-    isolation: z.enum(["runtime", "backing"]).optional(),
   })
   .strict();
 
 
 // Keep the underlying object available to the scan proposal's safe field projection.
 const checkedEphemeralSchema = squadEphemeralSchema.superRefine((profile, ctx) => {
-  if (profile.isolation === "backing" && !profile.tools?.allow?.length) {
-    ctx.addIssue({ code: "custom", path: ["tools", "allow"], message: "Backing isolation requires a non-empty tools.allow." });
-  }
-  if (profile.isolation === "runtime" && (profile.memory === "private" || profile.openshellPolicy !== undefined)) {
-    ctx.addIssue({ code: "custom", path: ["isolation"], message: "Private memory and OpenShell policies require backing isolation." });
-  }
   if (profile.memory !== "private") return;
   if (!profile.owner) {
     ctx.addIssue({ code: "custom", path: ["owner"], message: "Private memory needs one standing member as owner." });

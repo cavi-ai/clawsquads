@@ -18,7 +18,7 @@ const team = {
   coordinator: { id: "editor", role: "lead" },
   specialists: [{ id: "reviewer", source: "host", role: "reviewer", domain: "style" }],
   ephemerals: [
-    { id: "read", purpose: "Review prose", isolation: "backing", tools: { allow: ["read"] } },
+    { id: "read", purpose: "Review prose", tools: { allow: ["read"] } },
     { id: "report", purpose: "Summarize" },
   ],
 };

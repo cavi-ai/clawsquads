@@ -314,7 +314,6 @@ describe("buildLiveData", () => {
 
   it("shows backing denials under the profile role and drops them when its backing is removed", async () => {
     const squad = manifest();
-    squad.ephemerals[0]!.isolation = "backing";
     squad.ephemerals[0]!.tools = { allow: ["exec"] };
     const agent = "delivery-team-eph-scout";
     const hostConfig = { agents: { entries: { [agent]: { sandbox: { mode: "all", backend: "openshell" } } } } };

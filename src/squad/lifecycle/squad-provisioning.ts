@@ -12,7 +12,6 @@ import {
 import { openshellProbe } from "../../host/run-readiness.js";
 import { listFirstClassMembers, squadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { applyBackingConfig, backingApprovalMessage, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
-import { profilesForCaller } from "../../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { enforceLocalRoutes, verifyModelRoutes } from "../routing/model-routing.js";
 import { applyMemberConfigPatch, buildMemberConfigPatch, type HostConfigDraft } from "../squad-config-patch.js";
@@ -32,7 +31,6 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
     hostBackend: (id) => attachedIds.has(id) ? hostSandboxFacts(hostConfig, id).backend : defaultBackend,
     sharedDir: manifest.sharedDir,
     backings,
-    hasCallableLanes: (id) => profilesForCaller(manifest, id).length > 0,
   });
   return { manifest, hostConfig, hostBoundary: squadHostBoundary(manifest), attachedIds, backings, missingBackings, defaultBackend, patch };
 }

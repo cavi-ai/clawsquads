@@ -39,7 +39,7 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
   it("holds managed members and backed profiles to an inherited OpenShell default", async () => {
     const manifest = squad();
     manifest.sandbox = { enabled: true };
-    manifest.ephemerals = [{ id: "notes", purpose: "Review notes", isolation: "backing", tools: { allow: ["read"] } }];
+    manifest.ephemerals = [{ id: "notes", purpose: "Review notes", tools: { allow: ["read"] } }];
     for (const id of ["scout", "studio-squad-eph-notes"]) {
       for (const sandbox of [{ backend: "docker" }, { mode: "off" }, { mode: "non-main" }, { scope: "agent" }]) {
         const host = config();

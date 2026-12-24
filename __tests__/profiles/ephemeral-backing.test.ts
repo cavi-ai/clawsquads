@@ -18,7 +18,7 @@ function manifest(): SquadManifest {
     coordinator: { id: "lead" },
     specialists: [{ id: "builder", domain: "build" }],
     ephemerals: [
-      { id: "ableton", purpose: "drive Live", model: "mlx/qwen", isolation: "backing", tools: { allow: ["ableton__get_track_info", "ableton__set_tempo"], deny: ["exec"] } },
+      { id: "ableton", purpose: "drive Live", model: "mlx/qwen", tools: { allow: ["ableton__get_track_info", "ableton__set_tempo"], deny: ["exec"] } },
       { id: "scout", purpose: "survey" },
     ],
   });
@@ -234,7 +234,6 @@ describe("owner-scoped private profile memory", () => {
     expect(writableScopes(m, profile.id)).toEqual([]);
 
     delete m.ephemerals[0]!.memory;
-    m.ephemerals[0]!.isolation = "backing";
     applyBackingConfig(draft, listEphemeralBackings(m), { sandbox });
     expect(resolveMemorySearchConfig(draft, backing.agentId)).toBeNull();
     expect(target.workspace).toBe(backing.workspace);
@@ -271,18 +270,8 @@ describe("backing agents in the member patch and the spawn hook", () => {
     const plan = buildSquadPlan(manifest());
     const actions = plan.actions.filter((a) => a.kind === "agent");
     const patch = buildMemberConfigPatch(actions, { backings: [{ agentId: "squad-alpha-eph-ableton" }] });
-    expect(patch.agents.entries.lead?.subagents).toEqual({
-      allowAgents: ["builder", "squad-alpha-eph-ableton"],
-      delegationMode: "prefer",
-      delegateToolsTo: ["squad-alpha-eph-ableton"],
-      delegateToolsWithoutOwnAllowlist: true,
-    });
-    expect(patch.agents.entries.builder?.subagents).toEqual({
-      allowAgents: ["squad-alpha-eph-ableton"],
-      delegationMode: "prefer",
-      delegateToolsTo: ["squad-alpha-eph-ableton"],
-      delegateToolsWithoutOwnAllowlist: true,
-    });
+    expect(patch.agents.entries.lead?.subagents).toEqual({ allowAgents: ["builder", "squad-alpha-eph-ableton"], delegationMode: "prefer" });
+    expect(patch.agents.entries.builder?.subagents).toEqual({ allowAgents: ["squad-alpha-eph-ableton"] });
   });
 
   it("routes a tools.allow spawn to its backing agent and leaves an unscoped profile on the caller", () => {

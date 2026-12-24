@@ -54,28 +54,7 @@ export function backingAgentId(squadId: string, ephemeralId: string): string {
 }
 
 export function hasEphemeralBacking(profile: SquadManifest["ephemerals"][number]): boolean {
-  if (!profile.tools?.allow?.length) return false;
-  if (profile.isolation === "runtime") return false;
-  return (
-    profile.isolation === "backing" ||
-    profile.memory === "private" ||
-    profile.openshellPolicy !== undefined
-  );
-}
-
-export function hasRuntimeToolPolicy(profile: SquadManifest["ephemerals"][number]): boolean {
-  return !hasEphemeralBacking(profile) && Boolean(profile.tools?.allow?.length || profile.tools?.deny?.length);
-}
-
-export function isRuntimeScopedProfile(profile: SquadManifest["ephemerals"][number]): boolean {
-  return (
-    Boolean(
-      profile.tools?.allow?.length ||
-        profile.tools?.deny?.length ||
-        profile.skills?.length ||
-        profile.persona,
-    ) && !hasEphemeralBacking(profile)
-  );
+  return Boolean(profile.tools?.allow?.length);
 }
 
 export function isOwnedBackingWorkspace(agentId: string, workspace: unknown): boolean {

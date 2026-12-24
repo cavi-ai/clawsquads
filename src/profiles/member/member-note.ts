@@ -4,7 +4,6 @@ import path from "node:path";
 import { FsSafeError } from "openclaw/plugin-sdk/security-runtime";
 import { memberFolder } from "../../host/member/member-folder.js";
 import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { isDirectorRole } from "../director-profiles.js";
 import { profilesForCaller } from "../ephemeral/ephemeral-profile.js";
 import { MEMBER_SKILL_NAME, MEMBER_SKILL_PATH, memberSkillSquadId, skillFrontmatterName } from "./member-skill.js";
 
@@ -13,7 +12,7 @@ export type MemberNoteFile = (typeof MEMBER_NOTE_FILES)[number];
 
 /** IDENTITY.md may carry an avatar as a data URL: the host's own cap, plus room for the section. */
 const NOTE_MAX_BYTES = 5 * 1024 * 1024;
-const MAX_IDS_SHOWN = 24;
+const MAX_IDS_SHOWN = 8;
 const MAX_LABEL_CHARS = 80;
 
 const beginMark = (squadId: string) => `<!-- clawsquads:squad:${squadId}:begin -->`;
@@ -38,12 +37,6 @@ export function renderMemberNote(manifest: SquadManifest, member: SquadFirstClas
   const isCoordinator = member.tier === "coordinator";
   const others = listFirstClassMembers(manifest).filter((entry) => entry.id !== member.id).map((entry) => entry.id);
   const lanes = profilesForCaller(manifest, member.id).map((ephemeral) => ephemeral.id);
-  const isDomainDirector = !isCoordinator && (isDirectorRole(member.role) || Boolean(member.domain)) && lanes.length > 0;
-  const laneLine = lanes.length
-    ? isDomainDirector
-      ? `- **Director delegation rule:** Plan, consult your routing matrix, and spawn isolated lanes via \`sessions_spawn(label="eph:<id>")\` — you do NOT have access to MCPs or lane execution tools. Lanes: ${idList(lanes)}.`
-      : `- Delegate task-scoped work to lanes via \`sessions_spawn(label="eph:<id>")\`: ${idList(lanes)}.`
-    : undefined;
   const agents = [
     `## Squad: ${squadName}`,
     "",
@@ -52,7 +45,7 @@ export function renderMemberNote(manifest: SquadManifest, member: SquadFirstClas
     "",
     ...(isCoordinator ? [] : [`- Coordinator: \`${manifest.coordinator.id}\`. Bring blockers and results to it.`]),
     ...(others.length ? [`- ${isCoordinator ? "Members you coordinate" : "Other members"}: ${idList(others)}.`] : []),
-    ...(laneLine ? [laneLine] : []),
+    ...(lanes.length ? [`- Lanes a card can name for you to start: ${idList(lanes)}.`] : []),
     `- Squad work reaches you as Workboard cards. Read the \`${MEMBER_SKILL_NAME}\` skill (\`${MEMBER_SKILL_PATH}\`) before you act on one.`,
     "- ClawSquads keeps this section and removes it when the squad is disbanded. Leave it as it is.",
   ];

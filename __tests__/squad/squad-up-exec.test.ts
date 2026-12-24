@@ -215,7 +215,7 @@ describe("execUp writeback for a provisioned-only squad on an OpenShell-default 
       coordinator: { id: "atlas", role: "planner" },
       specialists: [],
       ephemerals: [
-        { id: "ableton", purpose: "drive Live", isolation: "backing", tools: { allow: ["ableton__get_tempo"] } },
+        { id: "ableton", purpose: "drive Live", tools: { allow: ["ableton__get_tempo"] } },
       ],
       sandbox: { enabled: true },
     });
@@ -267,7 +267,7 @@ describe("execUp writeback for a provisioned-only squad on an OpenShell-default 
       coordinator: { id: "lead", role: "director", skills: ["src-skills/lead-qa"] },
       specialists: [],
       ephemerals: [
-        { id: "daw", purpose: "audio slice", isolation: "backing", tools: { allow: ["daw__ping"] }, skills: ["src-skills/daw-pass"] },
+        { id: "daw", purpose: "audio slice", tools: { allow: ["daw__ping"] }, skills: ["src-skills/daw-pass"] },
       ],
       sandbox: { enabled: true },
     });
@@ -322,7 +322,6 @@ describe("execUp writeback for a provisioned-only squad on an OpenShell-default 
         {
           id: "mixer",
           purpose: "mix stems",
-          isolation: "backing",
           tools: { allow: ["daw__mix"] },
           persona: "# Mixer\nPreserve headroom at -1 dBTP.\n",
         },

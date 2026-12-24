@@ -20,10 +20,10 @@ function buildManifest() {
       { id: "generalist", role: "helper" },
     ],
     ephemerals: [
-      { id: "mixer", purpose: "Mix stems", domain: "audio", isolation: "backing", tools: { allow: ["read"] } },
-      { id: "colorist", purpose: "Grade frames", domain: "visuals", isolation: "backing", tools: { allow: ["read"] } },
-      { id: "helper", purpose: "Shared utility", isolation: "backing", tools: { allow: ["read"] } },
-      { id: "owned-audio", purpose: "Private audio lane", domain: "audio", owner: "audio-dir", isolation: "backing", tools: { allow: ["read"] } },
+      { id: "mixer", purpose: "Mix stems", domain: "audio", tools: { allow: ["read"] } },
+      { id: "colorist", purpose: "Grade frames", domain: "visuals", tools: { allow: ["read"] } },
+      { id: "helper", purpose: "Shared utility", tools: { allow: ["read"] } },
+      { id: "owned-audio", purpose: "Private audio lane", domain: "audio", owner: "audio-dir", tools: { allow: ["read"] } },
     ],
     sandbox: { enabled: true, backend: "openshell" },
   });

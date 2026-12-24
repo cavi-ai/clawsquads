@@ -20,7 +20,7 @@ export function good(overrides: Record<string, unknown> = {}): SquadManifest {
       { id: "vale", role: "builder", domain: "delivery", identity: { emoji: "🔨" } },
       { id: "rue", role: "reviewer", domain: "review", identity: { emoji: "🔍" } },
     ],
-    ephemerals: [{ id: "scout", purpose: "read-only survey", model: "anthropic/claude-sonnet-4-6", identity: { emoji: "🛰️" } }],
+    ephemerals: [{ id: "scout", purpose: "read-only survey", identity: { emoji: "🛰️" } }],
     sandbox: { enabled: true },
     ...overrides,
   });

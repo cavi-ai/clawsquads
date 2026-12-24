@@ -27,7 +27,6 @@ const scout = {
   purpose: "read-only survey",
   model: "anthropic/sonnet-4.6",
   runTimeoutSeconds: 300,
-  isolation: "backing" as const,
   tools: { allow: ["read"] },
 };
 

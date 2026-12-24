@@ -17,7 +17,7 @@ import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 const model = "acme/worker";
 const backingId = "crew-eph-review";
 const leader = { id: "lead", role: "coordinator", source: "host" as const, why: "Reuse the project owner" };
-const profile = { id: "review", purpose: "Review deliverables", model, isolation: "backing" as const, tools: { allow: ["read"] } };
+const profile = { id: "review", purpose: "Review deliverables", model, tools: { allow: ["read"] } };
 const proposal = { id: "crew", name: "Crew", coordinator: leader, specialists: [], ephemerals: [profile], sandbox: { enabled: false } };
 
 function manifest(root: string) {

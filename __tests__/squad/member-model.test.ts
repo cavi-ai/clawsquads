@@ -9,8 +9,8 @@ const parsed = parseSquadManifest({
   ephemerals: [
     { id: "draft", purpose: "Write" },
     { id: "owned", purpose: "Review", owner: "reader" },
-    { id: "lookup", purpose: "Research", isolation: "backing", tools: { allow: ["read"] } },
-    { id: "describe", purpose: "Images", model: "local/vision", isolation: "backing", tools: { allow: ["read"] } },
+    { id: "lookup", purpose: "Research", tools: { allow: ["read"] } },
+    { id: "describe", purpose: "Images", model: "local/vision", tools: { allow: ["read"] } },
   ],
 });
 if (!parsed.ok) throw new Error(parsed.errors.join(", "));

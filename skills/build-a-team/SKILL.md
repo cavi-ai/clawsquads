@@ -67,14 +67,19 @@ null model as an open capability check. Input support alone does not establish g
   standing member, state in its own `why` why neither reuse nor a one-run profile meets the need.
 - The operator installs bundled presets. `squad_propose` takes a full squad definition. When a
   preset fits, direct the operator to the New squad view or `clawsquads init --preset`.
-- Default to **runtime-scoped ephemerals** for task-scoped lanes. The lane's tool policy narrows
-  the native child session's existing tools. Skills and persona are included in the spawn task.
-  Set `isolation: "backing"` (or `memory: "private"` / `openshellPolicy`) ONLY when a lane needs a
-  separate tool grant, persistent workspace, private cross-session memory, or its own OpenShell policy. For
-  backing lanes, explain in `backingWhy` why reuse and a runtime-enforced lane do not suffice, and
-  obtain explicit operator approval for the exact backing IDs before creation.
-  Give every lane an explicit `provider/model` key and explain `modelWhy`. Domain directors (any
-  specialist with a director role and domain) must own at least one domain-matched ephemeral lane.
+- Default to prompt-only ephemerals for one-off work; they inherit the caller's tool permissions,
+  not its model. If a lane needs separate tool isolation, do not drop or weaken isolation to avoid
+  provisioning. A nonempty `tools.allow` creates a persistent backing identity and workspace.
+  Explain for that profile in `backingWhy` why reuse and a prompt-only lane do not suffice. For
+  explicitly requested private continuity, also show where notes persist and identify their owner.
+  It needs owner, sandbox and the required memory tools. Obtain explicit operator approval for
+  the exact backing IDs in the tab before creation; otherwise leave the lane unprovisioned.
+  Attaching any host member never implies authority to create a backing or change its existing
+  route just to enable direct sessions. For a new model-declared, tool-scoped lane, supply `backingWhy`
+  in the draft itself. A fully managed squad may pin a missing model on its own backing for direct
+  sessions without replacing an existing route or dropping fallbacks; this preserves managed
+  provisioning compatibility, not a shortcut around public ID review. Legacy drafts that omit both
+  lane model fields can be saved with warnings, but cannot be applied until both are filled in.
 - Choose a specialist for direct chat, delivery ownership or delegation. On a managed specialist,
   set `delegates` to the exact ids of other specialists it may spawn. Keep the graph acyclic.
   Include `sessions_spawn` in each directing member's allowlist. Attached members keep host policy.
@@ -130,8 +135,9 @@ engine MCP), do **not** attach every tool to one agent. Call `squad_profile_mcp`
 list to automatically partition the tools by server/domain into focused `ephemerals` profiles
 (`<=20` tools each using exact names in `tools.allow`, compacted to `maxProfiles: 32` to match
 `squad_propose`'s ephemeral cap) with a `purpose`, `model`, `modelWhy`, and `why` for each split.
-Use the generated profiles as runtime scopes when the native child already has the required tools.
-Set `isolation: "backing"` and supply `backingWhy` when a lane needs an independent tool grant or workspace.
+Each `tools.allow` ephemeral creates one backing agent on `up`, so profile only the servers and tools
+the squad actually needs. A partition from the profiler is a draft, not a provisioning approval.
+Review each generated ID and supply its own `backingWhy`.
 
 ## 4. Pick the sandbox backend and propose an initial workflow
 
