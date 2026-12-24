@@ -52,7 +52,7 @@
     "@clawdbot/lobster": "2026.10.1",
     "typebox": "1.1.38",
     "yaml": "2.9.1",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "peerDependencies": {
     "openclaw": ">=2026.12.15"
@@ -63,6 +63,6 @@
     "playwright-core": "1.62.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",
-    "vitest": "4.1.7"
+    "vitest": "4.1.11"
   }
 }
