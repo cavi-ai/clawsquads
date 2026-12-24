@@ -4,7 +4,8 @@
 // and each degrades on its own: a disabled Workboard must not hide the roster.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
-import { cliWorkboardPort, workboardExecution, type WorkboardPort } from "../../host/host-port.js";
+import { workboardExecution, type WorkboardPort } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { byStamp, summarize, type ModelLocality, type StampSummary, type SummarizeResult } from "../../ledger/report.js";
 import type { RunActivity } from "../../ledger/hooks.js";
@@ -181,7 +182,8 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   const records = new Map<string, Record<string, unknown>>();
   const cards = source("workboard", deps, async () => {
     type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
-    const listed = await (deps.workboard ?? cliWorkboardPort(deps.run)).listCards(manifest.id, { share: true });
+    const port = boardPortFor(manifest, { run: deps.run, hostConfig: deps.hostConfig?.(), workboard: deps.workboard });
+    const listed = await port.listCards(manifest.id, { share: true });
     if (!listed.ok) throw new Error(failureText(listed));
     const parsed = { cards: listed.value as Card[] };
     const byMember: CardsByMember["byMember"] = {};

@@ -12,7 +12,8 @@ import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../../cli/cli-output.js";
 import { pathState } from "../../fs-probe.js";
-import { cliWorkboardPort, type WorkboardPort } from "../../host/host-port.js";
+import type { WorkboardPort } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { listHostAgents, listHostAgentsFromConfig, type HostAgent } from "../../host/host-roster.js";
 import { parseHostCatalog, type HostModelFull, type ModelFact } from "../../host/catalog/model-catalog.js";
 import { agentEntry, openshellPlugin } from "../../host/host-sandbox.js";
@@ -320,8 +321,10 @@ export async function probeProjectDirs(manifest: SquadManifest): Promise<NonNull
 export type BuildSyncContextOptions = {
   /** Operator override for the memory tree's base directory. Forwarded to `resolveSquadMemoryDir`. */
   memoryDir?: string;
-  /** The Workboard port the board facts are read through; the CLI adapter when absent. */
+  /** The Workboard port the board facts are read through; resolved from board adapter when absent. */
   workboard?: WorkboardPort;
+  /** Host config for resolving the squad's board adapter. */
+  hostConfig?: unknown;
 };
 
 type SyncContextFields = Pick<DoctorContext, "board" | "memoryTree" | "hostErrors">;
@@ -342,7 +345,7 @@ export async function buildSyncContext(
   const hostErrors: string[] = [];
   const ctx: SyncContextFields = {};
   try {
-    ctx.board = await fetchBoardFacts(options.workboard ?? cliWorkboardPort(run), manifest);
+    ctx.board = await fetchBoardFacts(boardPortFor(manifest, { run, hostConfig: options.hostConfig, workboard: options.workboard }), manifest);
   } catch (error) {
     hostErrors.push(`workboard: ${formatErrorMessage(error)}`);
   }

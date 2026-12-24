@@ -56,10 +56,12 @@ import { registerSkillWorkshopHooks } from "./src/workshop/hooks.js";
 import { createHostIdentityResolver } from "./src/control-ui/identity/host-identity.js";
 
 export {
+  BUILTIN_VERIFIED_ENGINES,
   DEFAULT_WORKFLOW_ENGINE_ID,
   defaultWorkflowEngineRegistry,
   listWorkflowEngines,
   registerWorkflowEngineAdapter,
+  resolveWorkflowEngine,
   resolveWorkflowEngineId,
   compareWorkflowEngines,
   compileLangGraphSpec,
@@ -68,11 +70,34 @@ export {
   importDeclarativeGraphToSquadWorkflow,
   declarativeGraphV1Schema,
 } from "./src/workflow/adapters/index.js";
+export type { ResolvedWorkflowEngine } from "./src/workflow/adapters/index.js";
+export {
+  DEFAULT_BOARD_ADAPTER_ID,
+  defaultBoardAdapterRegistry,
+  listBoardAdapters,
+  registerBoardAdapter,
+  resolveBoardAdapter,
+  resolveBoardAdapterId,
+  resolveBoardPort,
+  boardPortFor,
+  openclawBoardAdapter,
+  internalBoardAdapter,
+  createInternalBoardPort,
+  drainInternalBoardRuns,
+} from "./src/workboard/adapters/index.js";
+export type {
+  BoardAdapter,
+  BoardAdapterCapabilities,
+  BoardAdapterContext,
+  BoardAdapterDescriptor,
+  BoardAdapterRegistry,
+} from "./src/workboard/board-adapter.js";
 export type {
   WorkflowEngineAdapter,
   WorkflowEngineCapabilities,
   WorkflowEngineComparison,
   WorkflowEngineComparisonRow,
+  WorkflowEngineCompatibility,
   WorkflowEngineDescriptor,
   WorkflowEngineExport,
   WorkflowEngineRegistry,
@@ -162,7 +187,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const workshopMode = resolveWorkshopMode(pluginConfig);
     let panel: ReturnType<typeof registerControlUiPanel>;
     const notifications = registerSquadNotifications(api, {
-      registry, ledger, run, callGateway,
+      registry, ledger, run, callGateway, readHostConfig,
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
       expireLive: (manifest) => panel.expireLive(manifest),
     });

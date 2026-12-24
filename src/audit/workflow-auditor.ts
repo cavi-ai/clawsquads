@@ -18,6 +18,7 @@ import type {
 import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
 import { askModelForJson } from "../runners/ask-model.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { boardPortFor } from "../workboard/adapters/index.js";
 import { readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
 import { selectImpartialAuditorModel, type AuditorSelection } from "./auditor-select.js";
 import { compareWorkflowGrades, type WorkflowGradeTrend } from "./workflow-trends.js";
@@ -315,7 +316,8 @@ export async function runWorkflowAudit(
   if (!runRecord) {
     let cards = params.boardCards;
     if (!cards) {
-      const board = await readBoardCards(deps.run, params.manifest.id, deps.callGateway, { share: true });
+      const boardPort = boardPortFor(params.manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.hostConfig });
+      const board = await readBoardCards(deps.run, params.manifest.id, deps.callGateway, { share: true, board: boardPort });
       if (!board.ok) return { ok: false, errors: board.errors };
       cards = board.cards;
     }

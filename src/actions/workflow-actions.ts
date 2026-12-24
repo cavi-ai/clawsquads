@@ -4,17 +4,20 @@ import { askModelForJson } from "../runners/ask-model.js";
 import { verifyModelRoutes } from "../squad/routing/model-routing.js";
 import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
-import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../workflow/lobster/lobster-runner.js";
 import type { WorkflowEngineAdapter } from "../workflow/engine-adapter.js";
 import {
+  BUILTIN_VERIFIED_ENGINES,
   compareWorkflowEngines,
   defaultWorkflowEngineRegistry,
   importDeclarativeGraphToSquadWorkflow,
-  langGraphEngineAdapter,
-  lobsterEngineAdapter,
+  resolveWorkflowEngine,
   resolveWorkflowEngineId,
-  workboardEngineAdapter,
 } from "../workflow/adapters/index.js";
+import {
+  DEFAULT_BOARD_ADAPTER_ID,
+  defaultBoardAdapterRegistry,
+  resolveBoardAdapterId,
+} from "../workboard/adapters/index.js";
 import { DEFAULT_MEMORY_ADAPTER_ID, defaultMemoryAdapterRegistry, resolveMemoryAdapterId } from "../memory/adapters/index.js";
 import { WORKFLOW_PROJECT_ID_MAX } from "../workflow/workboard-workflow.js";
 import { str } from "./helpers.js";
@@ -122,28 +125,17 @@ export async function runWorkflowReject(deps: PanelActionDeps, manifest: SquadMa
   return removed ? { ok: true, workflowId } : { ok: false, errors: [`no pending workflow proposal ${JSON.stringify(workflowId)} matches this submission. Refresh and review the current version.`] };
 }
 
-/** Runs a squad workflow through the embedded `@clawdbot/lobster/core` runtime. */
+/** Runs a squad workflow through the registered `lobster` engine adapter. */
 export async function runWorkflowLobsterRun(
   deps: PanelActionDeps,
   manifest: SquadManifest,
   args: Record<string, unknown>,
 ): Promise<PanelActionResult> {
-  const workflowId = str(args.workflowId)?.trim();
-  if (!workflowId) return { ok: false, errors: ["workflow-lobster-run needs workflowId"] };
-  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
-  if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
-  const res = await runSquadLobsterWorkflow({
-    manifest,
-    workflow,
-    hostConfig: deps.readHostConfig?.(),
-    approvals: { run: deps.run, callGateway: deps.callGateway, ledger: deps.ledger },
-    runtime: deps.lobsterRuntime,
-  });
-  if (!res.ok) return { ok: false, errors: res.errors };
-  return { ...res, workflowId };
+  if (!str(args.workflowId)?.trim()) return { ok: false, errors: ["workflow-lobster-run needs workflowId"] };
+  return runWorkflowEngineRun(deps, manifest, { ...args, engine: "lobster" });
 }
 
-/** Resumes or cancels a paused Lobster workflow approval checkpoint. */
+/** Resumes or cancels a paused Lobster workflow approval checkpoint via the registered `lobster` adapter. */
 export async function runWorkflowLobsterResume(
   deps: PanelActionDeps,
   manifest: SquadManifest,
@@ -152,17 +144,26 @@ export async function runWorkflowLobsterResume(
   const token = str(args.token)?.trim() || undefined;
   const approvalId = str(args.approvalId)?.trim() || undefined;
   if (!token && !approvalId) return { ok: false, errors: ["workflow-lobster-resume needs token or approvalId"] };
-  const cancel = args.cancel === true;
-  const approve = typeof args.approve === "boolean" ? args.approve : true;
-  const res = await resumeSquadLobsterWorkflow({
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  const adapter = registry.get("lobster");
+  if (!adapter?.resume) return { ok: false, errors: ["lobster workflow engine adapter is unavailable"] };
+  const workflowId = str(args.workflowId)?.trim();
+  const workflow = (workflowId ? listWorkflows(manifest).find((wf) => wf.id === workflowId) : undefined)
+    ?? listWorkflows(manifest)[0]
+    ?? { id: workflowId ?? "lobster", steps: [] };
+  const res = await adapter.resume({
     manifest,
+    workflow,
     token,
     approvalId,
-    approve,
-    cancel,
+    approved: args.cancel !== true && (typeof args.approve === "boolean" ? args.approve : true),
+    args,
+    panelDeps: deps,
+    run: deps.run,
+    callGateway: deps.callGateway,
+    board: deps.workboard,
     hostConfig: deps.readHostConfig?.(),
-    approvals: { run: deps.run, callGateway: deps.callGateway, ledger: deps.ledger },
-    runtime: deps.lobsterRuntime,
+    fetch: deps.engineFetch,
   });
   if (!res.ok) return { ok: false, errors: res.errors };
   return { ...res };
@@ -256,13 +257,106 @@ export function runWorkflowEngineExport(
   return { ok: true, workflowId, ...exported.spec };
 }
 
-/** Registered adapters can replace an id. Only the built-ins below enforce local routing themselves. */
+/** Registered adapters can replace an id. Only the built-ins enforce local routing themselves. */
 function unverifiedEngine(manifest: SquadManifest, adapter: WorkflowEngineAdapter): boolean {
-  return manifest.modelRouting === "local-only" &&
-    adapter !== workboardEngineAdapter && adapter !== lobsterEngineAdapter && adapter !== langGraphEngineAdapter;
+  return manifest.modelRouting === "local-only" && !BUILTIN_VERIFIED_ENGINES.has(adapter);
 }
 
-/** Runs a workflow through any registered WorkflowEngineAdapter (workboard, lobster, langgraph, custom). */
+/** Starts a workflow through the resolved `WorkflowEngineAdapter` (defaulting to `workboard` with automatic compatibility fallback). */
+export async function runWorkflowStartAction(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const workflowId = str(args.workflowId)?.trim();
+  const workflows = listWorkflows(manifest);
+  if (!workflowId) return { ok: false, errors: ["workflow-start needs workflowId"] };
+  const workflow = workflows.find((wf) => wf.id === workflowId);
+  if (!workflow) {
+    const known = workflows.map((wf) => wf.id);
+    return {
+      ok: false,
+      errors: [
+        `no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}` +
+          (known.length ? ` (known: ${known.join(", ")})` : " (this squad declares none)"),
+      ],
+    };
+  }
+  const explicitEngine = str(args.engine)?.trim()
+    || (args.forceDirect === true ? "direct" : args.forceWorkboard === true ? "workboard" : undefined);
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  const hostConfig = deps.readHostConfig?.();
+  const resolved = resolveWorkflowEngine(manifest, workflow, hostConfig, {
+    registry,
+    explicitEngine,
+    defaultEngine: "workboard",
+  });
+  if (!resolved.ok) return { ok: false, errors: resolved.errors };
+  if (unverifiedEngine(manifest, resolved.adapter)) {
+    return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
+  }
+  const res = await resolved.adapter.run({
+    manifest,
+    workflow,
+    args,
+    panelDeps: deps,
+    run: deps.run,
+    callGateway: deps.callGateway,
+    board: deps.workboard,
+    hostConfig,
+    fetch: deps.engineFetch,
+  });
+  if (!res.ok) return { ok: false, errors: res.errors };
+  return { ...res, workflowId };
+}
+
+/** Approves or cancels a paused workflow step through the resolved `WorkflowEngineAdapter`. */
+export async function runWorkflowApproveAction(
+  deps: PanelActionDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const workflowId = str(args.workflowId)?.trim();
+  const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
+  if (!workflow) {
+    return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId ?? "")} in squad ${manifest.id}`] };
+  }
+  const explicitEngine = str(args.engine)?.trim() || (str(args.runId)?.trim() ? "direct" : undefined);
+  const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
+  const hostConfig = deps.readHostConfig?.();
+  const resolved = resolveWorkflowEngine(manifest, workflow, hostConfig, {
+    registry,
+    explicitEngine,
+    defaultEngine: "workboard",
+  });
+  if (!resolved.ok) return { ok: false, errors: resolved.errors };
+  if (!resolved.adapter.resume) {
+    return { ok: false, errors: [`workflow engine ${JSON.stringify(resolved.effectiveEngine)} does not support resume`] };
+  }
+  if (unverifiedEngine(manifest, resolved.adapter)) {
+    return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
+  }
+  const res = await resolved.adapter.resume({
+    manifest,
+    workflow,
+    token: str(args.token)?.trim() || undefined,
+    approvalId: str(args.approvalId)?.trim() || undefined,
+    threadId: str(args.threadId)?.trim() || undefined,
+    stepId: str(args.stepId)?.trim() || undefined,
+    approved: args.cancel !== true && args.approve !== false && args.approved !== false,
+    args,
+    panelDeps: deps,
+    run: deps.run,
+    callGateway: deps.callGateway,
+    board: deps.workboard,
+    hostConfig,
+    fetch: deps.engineFetch,
+  });
+  if (!res.ok) return { ok: false, errors: res.errors };
+  return { ...res, workflowId };
+}
+
+/** Runs a workflow through any registered WorkflowEngineAdapter (workboard, lobster, direct, langgraph, custom). */
 export async function runWorkflowEngineRun(
   deps: PanelActionDeps,
   manifest: SquadManifest,
@@ -285,6 +379,9 @@ export async function runWorkflowEngineRun(
     workflow,
     args,
     panelDeps: deps,
+    run: deps.run,
+    callGateway: deps.callGateway,
+    board: deps.workboard,
     hostConfig: deps.readHostConfig?.(),
     fetch: deps.engineFetch,
   });
@@ -327,6 +424,9 @@ export async function runWorkflowEngineResume(
     approved: args.cancel !== true && approved === true,
     args,
     panelDeps: deps,
+    run: deps.run,
+    callGateway: deps.callGateway,
+    board: deps.workboard,
     hostConfig: deps.readHostConfig?.(),
     fetch: deps.engineFetch,
   });
@@ -345,7 +445,7 @@ export function runWorkflowEngineCompare(
   const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
   if (!workflow) return { ok: false, errors: [`no workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}`] };
   const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
-  return { ok: true, ...compareWorkflowEngines(manifest, workflow, registry) };
+  return { ok: true, ...compareWorkflowEngines(manifest, workflow, registry, deps.readHostConfig?.()) };
 }
 
 /** Imports a declarative Graph v1 JSON object into a validated workflow proposal (never writes the manifest). */
@@ -373,5 +473,16 @@ export function runMemoryAdapterList(manifest: SquadManifest): PanelActionResult
     defaultAdapter: DEFAULT_MEMORY_ADAPTER_ID,
     configuredAdapter: resolveMemoryAdapterId(manifest),
     adapters: defaultMemoryAdapterRegistry.list(),
+  };
+}
+
+/** Lists registered pluggable board adapters and reports the squad's resolved adapter. */
+export function runBoardAdapterList(manifest: SquadManifest, deps: PanelActionDeps): PanelActionResult {
+  const registry = deps.boardAdapters ?? defaultBoardAdapterRegistry;
+  return {
+    ok: true,
+    defaultAdapter: DEFAULT_BOARD_ADAPTER_ID,
+    configuredAdapter: resolveBoardAdapterId(manifest, deps.readHostConfig?.()),
+    adapters: registry.list(),
   };
 }

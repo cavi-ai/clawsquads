@@ -2,7 +2,7 @@
 // squad_assign, the tool-call gate and the Lobster export.
 import { createHash } from "node:crypto";
 
-import { workboardPort } from "../host/host-port.js";
+import { workboardPort, type WorkboardPort } from "../host/host-port.js";
 import type { TaskLink } from "../ledger/quality.js";
 import type { LedgerWorkflowApproval } from "../ledger/store.js";
 import { listProjects, listWorkflows, squadWorkflowSchema, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
@@ -107,9 +107,9 @@ export async function readBoardCards(
   run: ClawCommandRunner,
   squadId: string,
   callGateway?: GatewayRpcCaller,
-  options?: { share?: boolean },
+  options?: { share?: boolean; board?: WorkboardPort },
 ): Promise<{ ok: true; cards: WorkflowBoardCard[] } | Failure> {
-  const listed = await workboardPort(run, callGateway).listCards(squadId, options);
+  const listed = await (options?.board ?? workboardPort(run, callGateway)).listCards(squadId, options);
   return listed.ok ? { ok: true, cards: listed.value } : fail(...listed.errors);
 }
 
@@ -330,15 +330,25 @@ export function buildWorkflowStepCardSpec(input: {
 }
 
 /** Releases a held step's card once its approval is recorded: back to todo, without the approval label. */
-export async function releaseWorkflowStepCard(run: ClawCommandRunner, card: WorkflowStepCard, callGateway?: GatewayRpcCaller): Promise<{ ok: true } | Failure> {
+export async function releaseWorkflowStepCard(
+  run: ClawCommandRunner,
+  card: WorkflowStepCard,
+  callGateway?: GatewayRpcCaller,
+  board?: WorkboardPort,
+): Promise<{ ok: true } | Failure> {
   if (card.updatedAt === undefined) return fail("Workboard did not report the held card's revision.");
   const patch = { status: "todo", labels: card.labels.filter((label) => label !== WORKFLOW_APPROVAL_LABEL) };
-  const updated = await workboardPort(run, callGateway).updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch });
+  const updated = await (board ?? workboardPort(run, callGateway)).updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch });
   return updated.ok ? { ok: true } : fail(...updated.errors);
 }
 /** Restores a hold when a card carrying the approval label was moved back into the queue. */
-export async function holdWorkflowStepCard(run: ClawCommandRunner, card: WorkflowStepCard, callGateway?: GatewayRpcCaller): Promise<{ ok: true } | Failure> {
+export async function holdWorkflowStepCard(
+  run: ClawCommandRunner,
+  card: WorkflowStepCard,
+  callGateway?: GatewayRpcCaller,
+  board?: WorkboardPort,
+): Promise<{ ok: true } | Failure> {
   if (card.updatedAt === undefined) return fail("Workboard did not report the held card's revision.");
-  const updated = await workboardPort(run, callGateway).updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch: { status: "blocked" } });
+  const updated = await (board ?? workboardPort(run, callGateway)).updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch: { status: "blocked" } });
   return updated.ok ? { ok: true } : fail(...updated.errors);
 }

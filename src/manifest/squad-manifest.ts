@@ -424,6 +424,13 @@ export const squadManifestSchema = z
     audit: squadAuditSettingsSchema.optional(),
     /** Optional default workflow engine adapter id for this squad (runtime default: `"lobster"`). */
     workflowEngine: squadIdSchema.optional(),
+    /** Optional pluggable board adapter settings (auto-resolves to `"internal"` on OpenShell or when Workboard is disabled, else `"openclaw"`). */
+    board: z
+      .object({
+        adapter: squadIdSchema.optional(),
+      })
+      .strict()
+      .optional(),
     /** Optional pluggable memory adapter settings (runtime default: `"knowledge"`). */
     memory: z
       .object({

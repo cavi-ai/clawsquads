@@ -19,6 +19,9 @@ import type { MemoryScope } from "../../memory/types.js";
 import { resolveMemberScope, resolveSquadMemoryDir } from "../../squad/squad-memory.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, listWorkflows, type SquadFirstClassMember, type SquadManifest, type SquadMemberIdentity, type SquadMemberVoice } from "../../manifest/squad-manifest.js";
+import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
+import { type EffectiveWorkflowExecution } from "../../workboard/dispatch-confinement.js";
+import { resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { computeFanoutCostProof, type FanoutCostProof } from "../../profiles/mcp-profiler.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
@@ -142,11 +145,12 @@ export type PanelSnapshot =
       /** The manifest's enabled dashboards in order: what the CABINET tray and the MOVES picker show. */
       dashboardsEnabled: Array<{ id: string; label: string }>;
       dashboardsSkipped: DashboardSkip[];
-      workboard: { boardId: string; path: string };
+      workboard: { boardId: string; path: string; adapter?: string };
       installed: boolean;
       openshellPolicies?: Array<Pick<MemberOpenShellPolicy, "memberId" | "agentId" | "tier" | "networkMode" | "presets" | "landlock" | "yaml"> & { policyPath: string }>;
       workflowPatterns?: RecommendedWorkflow[];
       workflowPipelines?: Record<string, { lobster: string; mermaid: string }>;
+      workflowExecution?: Record<string, EffectiveWorkflowExecution>;
       /** Source revisions for workflow edits, recovered refinements and approval gates. */
       workflowRevisions?: Record<string, string>;
       nonce?: string;
@@ -191,6 +195,8 @@ export type BuildPanelSnapshotOptions = {
   workflowGrades?: Record<string, PanelWorkflowGradeSummary>;
   /** Pending agent-submitted workflow proposals for this squad, computed by the caller; defaults to none. */
   workflowProposals?: PendingWorkflowView[];
+  /** Current host config snapshot so workflow execution modes (direct vs Workboard) can be shown upfront. */
+  hostConfig?: unknown;
 };
 
 function squadProblemSummary(entry: SquadEntry): string {
@@ -368,12 +374,27 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
   }));
   const workflowPatterns = recommendWorkflowPatterns(manifest);
   const workflowPipelines: Record<string, { lobster: string; mermaid: string }> = {};
+  const workflowExecution: Record<string, EffectiveWorkflowExecution> = {};
   const workflowRevisions: Record<string, string> = {};
+  const boardAdapter = resolveBoardAdapterId(manifest, o.hostConfig);
   for (const wf of listWorkflows(manifest)) {
+    const resolved = resolveWorkflowEngine(manifest, wf, o.hostConfig, { defaultEngine: "workboard" });
+    const exec: EffectiveWorkflowExecution = resolved.ok
+      ? {
+          configuredEngine: resolved.configuredEngine,
+          effectiveEngine: resolved.effectiveEngine,
+          bypassesWorkboard: resolved.bypassesWorkboard,
+          ...(resolved.compatibility.reason === "workboard-disabled" || resolved.compatibility.reason === "openshell-confinement"
+            ? { reason: resolved.compatibility.reason }
+            : {}),
+          runners: [],
+        }
+      : { configuredEngine: "workboard", effectiveEngine: "workboard", bypassesWorkboard: false, runners: [] };
+    workflowExecution[wf.id] = exec;
     workflowRevisions[wf.id] = workflowRevision(wf);
     try {
       workflowPipelines[wf.id] = {
-        lobster: renderSquadPipeline(manifest, wf),
+        lobster: renderSquadPipeline(manifest, wf, { direct: exec.bypassesWorkboard }),
         mermaid: renderWorkflowMermaid(wf),
       };
     } catch {
@@ -425,11 +446,12 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
     dashboards: dashboards.map((d) => ({ id: d.id, label: d.label })),
     dashboardsEnabled: selectEnabledDashboards(manifest, dashboards).map((d) => ({ id: d.id, label: d.label })),
     dashboardsSkipped,
-    workboard: { boardId: manifest.id, path: `/workboard/${encodeURIComponent(manifest.id)}` },
+    workboard: { boardId: manifest.id, path: `/workboard/${encodeURIComponent(manifest.id)}`, adapter: boardAdapter },
     installed: status.installed,
     openshellPolicies,
     workflowPatterns,
     workflowPipelines,
+    workflowExecution,
     workflowRevisions,
   };
 }

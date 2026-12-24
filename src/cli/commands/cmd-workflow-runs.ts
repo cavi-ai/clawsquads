@@ -3,19 +3,16 @@ import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
 import { runWorkflowAudit } from "../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../audit/workflow-trends.js";
 import { listWorkflows } from "../../manifest/squad-manifest.js";
-import {
-  ensureSquadPipelineFile,
-  resumeSquadLobsterWorkflow,
-  runSquadLobsterWorkflow,
-} from "../../workflow/lobster/lobster-runner.js";
-import { confinementDiagnostic } from "../../workboard/dispatch-confinement.js";
+import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
+import { ensureSquadPipelineFile } from "../../workflow/lobster/lobster-runner.js";
+import { confinementDiagnostic, shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { failureText } from "../../values.js";
 import type { WorkflowCommandScope } from "../helpers.js";
 
 /** Manual and scheduled starts share the Gateway's write lock, approval prompts and board refresh. */
-export function workflowStartRequest(squadId: string, workflowId: string): Parameters<typeof callGatewayFromCli> {
+export function workflowStartRequest(squadId: string, workflowId: string, engine?: string): Parameters<typeof callGatewayFromCli> {
   return [
-    "clawsquads.workflow.start", { json: true, timeout: "120000" }, { squadId, workflowId },
+    "clawsquads.workflow.start", { json: true, timeout: "120000" }, { squadId, workflowId, ...(engine ? { engine } : {}) },
     { progress: false, scopes: ["operator.write"] },
   ];
 }
@@ -24,13 +21,13 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
   const { api, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("run")
-    .description("Run a squad workflow via the embedded Lobster runtime (default) or Workboard")
+    .description("Run a squad workflow through any registered engine adapter (default: lobster)")
     .requiredOption("--squad <id>", "Squad id in the squads home")
     .requiredOption("--workflow <id>", "Workflow id to run")
-    .option("--engine <engine>", "Execution engine: lobster or workboard", "lobster")
+    .option("--engine <engine>", "Execution engine adapter id (e.g. lobster, direct, workboard, langgraph, swarm)")
     .option("--gateway-url <url>", "Loopback OpenClaw gateway base URL for /tools/invoke")
     .option("--gateway-token <token>", "Bearer token for /tools/invoke")
-    .option("--dry-run", "Validate and write .lobster pipeline without invoking gateway", false)
+    .option("--dry-run", "Validate and render workflow spec without executing", false)
     .option("--json", "Print JSON", false)
     .action(async (opts: {
       squad?: string;
@@ -43,63 +40,94 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
     }) => {
       const squadId = (opts.squad as string).trim();
       const workflowId = (opts.workflow as string).trim();
-      const engine = (opts.engine ?? "lobster").trim().toLowerCase();
-      if (engine !== "lobster" && engine !== "workboard") {
-        return workflowFail(opts, [`unknown engine ${JSON.stringify(engine)} (expected "lobster" or "workboard")`]);
-      }
-      if (engine === "workboard" && !opts.dryRun) {
+      const requestedEngine = opts.engine?.trim().toLowerCase();
+      const runWorkboard = async () => {
         try {
           // A timeout can follow a committed start. Never retry it through a second writer.
-          const result = await callGatewayFromCli(...workflowStartRequest(squadId, workflowId));
+          const result = await callGatewayFromCli(...workflowStartRequest(squadId, workflowId, "workboard"));
           if (result?.ok !== true) return workflowFail(opts, ["The Gateway did not confirm the workflow start. Check the board."]);
           if (opts.json) return writeJson(result);
           const issue = Array.isArray(result.startFailures) ? confinementDiagnostic(result.startFailures) : undefined;
-          if (issue) api.logger.warn(`Workflow ${workflowId}: check the board before retrying. ${issue}`);
+          if (issue) {
+            api.logger.warn(`Workflow ${workflowId}: check the board before retrying. ${issue} Run without Workboard using: openclaw clawsquads workflow run --squad ${squadId} --workflow ${workflowId} --engine direct`);
+          }
           if (Array.isArray(result.pendingApprovals) && result.pendingApprovals.length) {
             api.logger.info(`Workflow ${workflowId} has ${result.pendingApprovals.length} pending approval(s). Review in ClawSquads.`);
           } else if (!issue) api.logger.info(`started workflow ${workflowId} via workboard`);
         } catch (error) {
           workflowFail(opts, [formatErrorMessage(error)]);
         }
-        return;
-      }
+      };
+      if (requestedEngine === "workboard" && !opts.dryRun) return runWorkboard();
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
       const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
-      if (!workflow) {
-        return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
-      }
+      if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
+      const resolved = resolveWorkflowEngine(manifest, workflow, api.config, {
+        registry: defaultWorkflowEngineRegistry,
+        explicitEngine: requestedEngine,
+      });
+      if (!resolved.ok) return workflowFail(opts, resolved.errors);
+      const { effectiveEngine: engine, adapter } = resolved;
+      if (engine === "workboard" && !opts.dryRun) return runWorkboard();
       if (opts.dryRun) {
-        const ensured = await ensureSquadPipelineFile(manifest, workflow);
-        if (!ensured.ok) return workflowFail(opts, ensured.errors);
+        if (engine === "lobster" || engine === "direct") {
+          const direct = engine === "direct" || shouldBypassWorkboardForWorkflow(manifest, workflow, api.config).bypass;
+          const ensured = await ensureSquadPipelineFile(manifest, workflow, { direct });
+          if (!ensured.ok) return workflowFail(opts, ensured.errors);
+          const payload = {
+            ok: true,
+            dryRun: true,
+            engine,
+            squad: squadId,
+            workflowId,
+            pipelinePath: ensured.pipelinePath,
+            waves: ensured.waves,
+            approvalSteps: ensured.approvalSteps,
+          };
+          if (opts.json) writeJson(payload);
+          else api.logger.info(`validated ${workflowId} -> ${ensured.pipelinePath} (${ensured.waves.length} wave(s), ${ensured.approvalSteps.length} approval gate(s))`);
+          return;
+        }
+        const checked = adapter.validate(manifest, workflow);
+        if (!checked.ok) return workflowFail(opts, checked.errors);
+        const exported = adapter.exportSpec ? adapter.exportSpec(manifest, workflow) : undefined;
         const payload = {
           ok: true,
           dryRun: true,
           engine,
           squad: squadId,
           workflowId,
-          pipelinePath: ensured.pipelinePath,
-          waves: ensured.waves,
-          approvalSteps: ensured.approvalSteps,
+          waves: checked.waves,
+          approvalSteps: checked.approvalSteps,
+          ...(exported?.ok ? { format: exported.spec.format, filename: exported.spec.filename } : {}),
         };
         if (opts.json) writeJson(payload);
-        else api.logger.info(`validated ${workflowId} -> ${ensured.pipelinePath} (${ensured.waves.length} wave(s), ${ensured.approvalSteps.length} approval gate(s))`);
+        else api.logger.info(`validated ${workflowId} via ${engine} (${checked.waves.length} wave(s), ${checked.approvalSteps.length} approval gate(s))`);
         return;
       }
-      const res = await runSquadLobsterWorkflow({
+      const res = await adapter.run({
         manifest,
         workflow,
-        gatewayUrl: opts.gatewayUrl,
-        gatewayToken: opts.gatewayToken,
+        args: {
+          gatewayUrl: opts.gatewayUrl,
+          gatewayToken: opts.gatewayToken,
+          ledger,
+        },
+        run: runClawCommand,
         hostConfig: api.config,
-        approvals: { run: runClawCommand, ledger },
       });
       if (opts.json) writeJson(res);
-      else if (!res.ok) api.logger.error(`lobster run failed: ${failureText(res)}`);
+      else if (!res.ok) api.logger.error(`${engine} run failed: ${failureText(res)}`);
       else if (res.status === "needs_approval") {
-        api.logger.info(`workflow ${workflowId} paused for approval: ${res.requiresApproval?.prompt ?? "Approve?"}`);
-        if (res.requiresApproval?.approvalId) api.logger.info(`approvalId: ${res.requiresApproval.approvalId}`);
-        if (res.requiresApproval?.resumeToken) api.logger.info(`resumeToken: ${res.requiresApproval.resumeToken}`);
+        const req = res.requiresApproval as { prompt?: string; approvalId?: string; resumeToken?: string } | undefined;
+        const pending = Array.isArray(res.pendingApprovals) ? (res.pendingApprovals as Array<{ stepId?: string; prompt?: string }>)[0] : undefined;
+        api.logger.info(`workflow ${workflowId} paused for approval: ${req?.prompt ?? pending?.prompt ?? "Approve?"}`);
+        if (typeof res.runId === "string" && pending?.stepId) {
+          api.logger.info(`resume: openclaw clawsquads workflow resume --squad ${squadId} --engine ${engine} --run-id ${res.runId} --step ${pending.stepId} --approve`);
+        }
+        if (req?.approvalId) api.logger.info(`approvalId: ${req.approvalId}`);
+        if (req?.resumeToken) api.logger.info(`resumeToken: ${req.resumeToken}`);
       } else {
         api.logger.info(`workflow ${workflowId} finished with status: ${res.status}`);
       }
@@ -111,10 +139,15 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
   const { api, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("resume")
-    .description("Resume or cancel a paused Lobster workflow checkpoint")
+    .description("Resume or cancel a paused workflow checkpoint through its engine adapter")
     .requiredOption("--squad <id>", "Squad that owns the checkpoint")
+    .option("--engine <engine>", "Execution engine adapter id (e.g. lobster, direct, langgraph)")
+    .option("--run-id <id>", "Direct workflow run id")
+    .option("--thread-id <id>", "Remote engine thread id (e.g. langgraph)")
+    .option("--workflow <id>", "Workflow id")
+    .option("--step <id>", "Step id awaiting approval")
     .option("--token <token>", "Lobster resume token")
-    .option("--approval-id <id>", "Short Lobster approval id")
+    .option("--approval-id <id>", "Short approval id")
     .option("--approve", "Approve the checkpoint (default)", false)
     .option("--reject", "Reject the checkpoint", false)
     .option("--cancel", "Cancel the checkpoint", false)
@@ -123,6 +156,11 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
     .option("--json", "Print JSON", false)
     .action(async (opts: {
       squad?: string;
+      engine?: string;
+      runId?: string;
+      threadId?: string;
+      workflow?: string;
+      step?: string;
       token?: string;
       approvalId?: string;
       approve?: boolean;
@@ -132,33 +170,60 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
       gatewayToken?: string;
       json?: boolean;
     }) => {
-      if (!opts.token?.trim() && !opts.approvalId?.trim()) {
+      const engine = (opts.engine ?? (opts.runId ? "direct" : opts.threadId ? "langgraph" : "lobster")).trim().toLowerCase();
+      if (engine === "direct" && !opts.runId?.trim()) return workflowFail(opts, ["direct workflow resume requires --run-id"]);
+      if (engine === "lobster" && !opts.token?.trim() && !opts.approvalId?.trim()) {
         return workflowFail(opts, ["workflow resume requires --token or --approval-id"]);
       }
       const squadId = opts.squad?.trim() ?? "";
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
-      const approve = opts.reject ? false : true;
-      const res = await resumeSquadLobsterWorkflow({
+      const adapter = defaultWorkflowEngineRegistry.get(engine);
+      if (!adapter) {
+        const known = defaultWorkflowEngineRegistry.list().map((entry) => entry.id).join(", ");
+        return workflowFail(opts, [`unknown workflow engine ${JSON.stringify(engine)} (known: ${known || "none"})`]);
+      }
+      if (!adapter.resume) {
+        return workflowFail(opts, [`workflow engine ${JSON.stringify(engine)} does not support resume`]);
+      }
+      const wfId = opts.workflow?.trim() ?? (opts.runId?.trim() ? opts.runId.trim().replace(/-r\d+$/, "") : undefined);
+      const workflow = wfId
+        ? listWorkflows(manifest).find((wf) => wf.id === wfId)
+        : listWorkflows(manifest)[0] ?? { id: "resume", steps: [] };
+      if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(wfId ?? "")} in squad ${squadId}`]);
+      const approved = opts.cancel !== true && !opts.reject;
+      const res = await adapter.resume({
         manifest,
-        token: opts.token,
-        approvalId: opts.approvalId,
-        approve,
-        cancel: opts.cancel === true,
-        gatewayUrl: opts.gatewayUrl,
-        gatewayToken: opts.gatewayToken,
+        workflow,
+        token: opts.token?.trim() || undefined,
+        approvalId: opts.approvalId?.trim() || undefined,
+        threadId: opts.threadId?.trim() || undefined,
+        stepId: opts.step?.trim() || undefined,
+        approved,
+        args: {
+          runId: opts.runId?.trim() || undefined,
+          cancel: opts.cancel === true,
+          gatewayUrl: opts.gatewayUrl,
+          gatewayToken: opts.gatewayToken,
+          ledger,
+        },
+        run: runClawCommand,
         hostConfig: api.config,
-        approvals: { run: runClawCommand, ledger },
       });
+      if (!res.ok) {
+        if (opts.json) return workflowFail(opts, res.errors);
+        api.logger.error(`${engine} resume failed: ${failureText(res)}`);
+        process.exitCode = 1;
+        return;
+      }
       if (opts.json) writeJson(res);
-      else if (!res.ok) api.logger.error(`lobster resume failed: ${failureText(res)}`);
       else if (res.status === "needs_approval") {
-        api.logger.info(`workflow paused for next approval: ${res.requiresApproval?.prompt ?? "Approve?"}`);
-        if (res.requiresApproval?.approvalId) api.logger.info(`approvalId: ${res.requiresApproval.approvalId}`);
+        const req = res.requiresApproval as { prompt?: string; approvalId?: string } | undefined;
+        api.logger.info(`workflow paused for next approval: ${req?.prompt ?? "Approve?"}`);
+        if (req?.approvalId) api.logger.info(`approvalId: ${req.approvalId}`);
       } else {
         api.logger.info(`workflow resumed with status: ${res.status}`);
       }
-      if (!res.ok) process.exitCode = 1;
     });
 }
 

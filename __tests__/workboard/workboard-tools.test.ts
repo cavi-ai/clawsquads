@@ -206,6 +206,7 @@ describe("squad_assign", () => {
   it("keeps one copy of a step's notes when a pipeline passes its own rendering of them", async () => {
     const parsed = parseSquadManifest({
       ...manifest(),
+      board: { adapter: "openclaw" },
       sandbox: { enabled: true, backend: "openshell" },
       workflows: [{ id: "ship", steps: [{ id: "build", title: "Build it", runner: "member-two", notes: "Use the spec.", inputs: ["spec.md"] }] }],
     });

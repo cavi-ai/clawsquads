@@ -2,8 +2,18 @@
 // to a single execution runtime (OpenClaw Workboard, Lobster, LangGraph, or third-party engines).
 import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { PanelActionDeps } from "../actions/types.js";
+import type { WorkboardPort } from "../host/host-port.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 
 export const DEFAULT_WORKFLOW_ENGINE_ID = "lobster";
+
+export type WorkflowEngineCompatibility = {
+  compatible: boolean;
+  reason?: string;
+  warnings?: string[];
+  fallbackEngine?: string;
+};
 
 export type WorkflowEngineCapabilities = {
   parallel: boolean;
@@ -40,6 +50,10 @@ export type WorkflowEngineRunContext = {
   workflow: SquadWorkflow;
   args?: Record<string, unknown>;
   panelDeps?: PanelActionDeps;
+  run?: ClawCommandRunner;
+  callGateway?: GatewayRpcCaller;
+  board?: WorkboardPort;
+  stateDir?: string;
   hostConfig?: unknown;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof globalThis.fetch;
@@ -56,6 +70,10 @@ export type WorkflowEngineResumeContext = {
   approved: boolean;
   args?: Record<string, unknown>;
   panelDeps?: PanelActionDeps;
+  run?: ClawCommandRunner;
+  callGateway?: GatewayRpcCaller;
+  board?: WorkboardPort;
+  stateDir?: string;
   hostConfig?: unknown;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof globalThis.fetch;
@@ -86,12 +104,14 @@ export type WorkflowEngineComparisonRow = {
   id: string;
   label: string;
   isDefault: boolean;
+  compatible?: boolean;
   valid: boolean;
   errors: string[];
   waves: string[][];
   approvalSteps: string[];
   runnableSteps: string[];
   capabilities: WorkflowEngineCapabilities;
+  warnings?: string[];
   exportFormat?: string;
   artifactBytes?: number;
 };
@@ -109,6 +129,7 @@ export interface WorkflowEngineAdapter {
   readonly description: string;
   readonly capabilities: WorkflowEngineCapabilities;
   validate(manifest: SquadManifest, workflow: SquadWorkflow): WorkflowEngineValidation;
+  compatibility?(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig: unknown): WorkflowEngineCompatibility;
   exportSpec?(
     manifest: SquadManifest,
     workflow: SquadWorkflow,

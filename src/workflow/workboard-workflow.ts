@@ -1,7 +1,7 @@
 // Starts a workflow as linked Workboard cards and records the operator's approval of a gated step.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { str } from "../actions/helpers.js";
-import { failureText } from "../values.js";
+import { fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
@@ -9,9 +9,12 @@ import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } f
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
 import { needsDispatchCheck } from "../squad/member-runtime.js";
 import { computeWaves, workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
+import { resolveBoardPort } from "../workboard/adapters/index.js";
+import type { SquadCardSpec } from "../workboard/card-spec.js";
 import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
-import { startSquadCardViaGateway } from "../workboard/workboard-runner.js";
+import { startSquadCardViaGateway, type CreateSquadCardResult } from "../workboard/workboard-runner.js";
+import { directArtifactTransferIssue } from "./artifacts.js";
 import {
   approvalBinding,
   approvalKey,
@@ -75,7 +78,35 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
 
-  const board = verifiedCards ? { ok: true as const, cards: verifiedCards } : await readBoardCards(deps.run, manifest.id, deps.callGateway);
+  const hostConfig = deps.readHostConfig?.();
+  const { adapterId, port } = resolveBoardPort(manifest, {
+    run: deps.run,
+    callGateway: deps.callGateway,
+    hostConfig,
+    workboard: deps.workboard,
+    boardRegistry: deps.boardAdapters,
+    stateDir: deps.boardStateDir,
+    now: deps.now,
+  });
+  const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
+  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig) : undefined;
+  if (transfer) return fail(transfer.message);
+  const createCard = usePort
+    ? async (spec: SquadCardSpec): Promise<CreateSquadCardResult> => {
+        const created = await port.createCard(spec);
+        return created.ok
+          ? { ok: true, cardId: created.value.cardId }
+          : { ...fail(...created.errors), ...(created.kind === "unreadable" ? { uncertain: true as const } : {}) };
+      }
+    : deps.createLinkedCard;
+  const startCard = usePort
+    ? async (cardId: string) => {
+        const started = await port.startCard(cardId);
+        return started.ok ? { ok: true as const } : fail(...started.errors);
+      }
+    : (deps.startCard ?? startSquadCardViaGateway);
+
+  const board = verifiedCards ? { ok: true as const, cards: verifiedCards } : await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port });
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
@@ -98,8 +129,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   }
 
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
-  const hostConfig = deps.readHostConfig?.();
-  const handoff = usesOpenShellHandoff(manifest, hostConfig, workflow);
+  const handoff = !usePort && usesOpenShellHandoff(manifest, hostConfig, workflow);
   const byCardId = new Map(board.cards.map((card) => [card.id, card]));
   const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
   const manualSteps = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));
@@ -163,12 +193,12 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
         reused.push(stepId);
         // Restore the approval hold before starting any work on this board.
         if (held && awaitingApproval.has(stepId) && !existing.archived && (isQueuedStatus(existing.status) || existing.status === "triage")) {
-          const reheld = await holdWorkflowStepCard(deps.run, existing, deps.callGateway);
+          const reheld = await holdWorkflowStepCard(deps.run, existing, deps.callGateway, port);
           if (!reheld.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(reheld)}`] };
         }
         if (held || existing.archived) continue;
         if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
-        if (existing.awaitingApproval || (isQueuedStatus(existing.status) && parents.every((id) => doneCardIds.has(id)))) {
+        if (!usePort && (existing.awaitingApproval || (isQueuedStatus(existing.status) && parents.every((id) => doneCardIds.has(id))))) {
           const issue = cardConfinementIssue(byCardId.get(existing.id), hostConfig);
           if (issue) {
             startFailures.push({ stepId, error: issue });
@@ -176,7 +206,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
           }
         }
         if (existing.awaitingApproval) {
-          const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway);
+          const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway, port);
           if (!released.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(released)}`] };
           startable.push({ stepId, cardId: existing.id, parents });
         } else if (isQueuedStatus(existing.status)) {
@@ -189,7 +219,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
       if (!built.ok) {
         return { ok: false, errors: [`step ${stepId}: ${failureText(built)}`] };
       }
-      const result = await createCardInWorktree({ run: deps.run, callGateway: deps.callGateway, create: deps.createLinkedCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger, now: deps.now }, manifest, built.spec);
+      const result = await createCardInWorktree({ run: deps.run, callGateway: deps.callGateway, board: port, create: createCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger, now: deps.now }, manifest, built.spec);
       if (!result.ok) {
         return { ok: false, errors: [`step ${stepId}: ${failureText(result)}`] };
       }
@@ -204,7 +234,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   const started: string[] = [];
   for (const entry of startable) {
     if (entry.parents.length && !entry.parents.every((parentId) => doneCardIds.has(parentId))) continue;
-    const result = await (deps.startCard ?? startSquadCardViaGateway)(entry.cardId, deps.run, deps.callGateway);
+    const result = await startCard(entry.cardId, deps.run, deps.callGateway);
     if (result.ok) started.push(entry.stepId);
     else startFailures.push({ stepId: entry.stepId, error: failureText(result) });
   }
@@ -246,7 +276,16 @@ export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadM
   if (!ledger || ledger.unavailable) {
     return { ok: false, errors: [`The approval record is unavailable: ${ledger?.unavailable ?? "no ledger"}`] };
   }
-  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway);
+  const { port } = resolveBoardPort(manifest, {
+    run: deps.run,
+    callGateway: deps.callGateway,
+    hostConfig: deps.readHostConfig?.(),
+    workboard: deps.workboard,
+    boardRegistry: deps.boardAdapters,
+    stateDir: deps.boardStateDir,
+    now: deps.now,
+  });
+  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port });
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }

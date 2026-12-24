@@ -52,8 +52,20 @@ export function transferNames(manifest: SquadManifest, paths: SquadWorkflowStep[
   return [...textArtifacts(manifest, paths), ...referenceArtifacts(manifest, paths)];
 }
 
+export function directArtifactTransferIssue(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig: unknown) {
+  if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return;
+  const stepIndex = workflow.steps.findIndex((step) => step.inputs?.length || step.outputs?.length);
+  if (stepIndex === -1) return;
+  return { stepIndex, message: "This OpenShell workflow needs Workboard artifact handoffs for its declared files. Select a board and engine that support those handoffs." };
+}
+
 /** The doctor and proposal writers must reject the same untransferable OpenShell handoffs. */
 export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig?: unknown) {
+  const configured = (workflow.engine ?? manifest.workflowEngine)?.trim().toLowerCase();
+  if (configured === "direct" || manifest.board?.adapter === "internal") {
+    const issue = directArtifactTransferIssue(manifest, workflow, hostConfig);
+    return issue ? [issue] : [];
+  }
   if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return [];
   const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
   const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));

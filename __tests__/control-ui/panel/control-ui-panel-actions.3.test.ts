@@ -189,6 +189,8 @@ describe("workflow approval gates", () => {
     const paused = await runPanelAction(deps, "workflow-start", { workflowId: "wf-1", approvedSteps: ["plan"] });
     expect(paused).toEqual({
       ok: true,
+      engine: "workboard",
+      status: "needs_approval",
       workflowId: "wf-1",
       run: 1,
       created: [{ stepId: "plan", cardId: "c-plan", runner: "lead", parents: [] }],

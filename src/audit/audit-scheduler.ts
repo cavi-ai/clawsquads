@@ -6,6 +6,7 @@ import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { storedRevisions } from "../manifest/squad-history.js";
 import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { boardPortFor } from "../workboard/adapters/index.js";
 import {
   isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
 } from "../workflow/workflow-run.js";
@@ -114,7 +115,8 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
       const minGap = audit.schedule === "weekly" ? WEEK_MS : audit.schedule === "daily" ? DAY_MS : 0;
       if (history.lastScheduled !== undefined && minGap && currentMs - history.lastScheduled < minGap) continue;
 
-      const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { share: true }).catch((error: unknown) => {
+      const boardPort = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+      const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { share: true, board: boardPort }).catch((error: unknown) => {
         api.logger?.warn?.(`clawsquads audit (${manifest.id}): ${String(error)}`);
         return { ok: false as const };
       });

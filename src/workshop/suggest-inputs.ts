@@ -15,6 +15,7 @@ import { isOwnedBackingWorkspace, listEphemeralBackings } from "../profiles/ephe
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parentIds } from "../workboard/card-links.js";
 import { openRoleSlots, type SkillsByMember } from "../workflow/workflow-patterns.js";
+import { boardPortFor } from "../workboard/adapters/index.js";
 import { readBoardCards, workflowCardLinks, type WorkflowBoardCard } from "../workflow/workflow-run.js";
 import { readProjectsFacts } from "./project-facts.js";
 import type { HostAgentSkills, SquadSuggestInput } from "./squad-suggest.js";
@@ -24,6 +25,7 @@ import { failureText } from "../values.js";
 export type SuggestSources = {
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
+  readHostConfig?: () => unknown;
   readAgentSkills?: (agentId: string) => Promise<CatalogSkills>;
   /** The host's agents; read through the CLI when absent. */
   listAgents?: () => Promise<HostAgent[]>;
@@ -95,7 +97,10 @@ export async function gatherSuggestInput(sources: SuggestSources, manifest: Squa
     }),
   });
   const [board, projectFacts, skillsResult] = await Promise.allSettled([
-    readBoardCards(sources.run, manifest.id, sources.callGateway, { share: true }).then((result) => {
+    readBoardCards(sources.run, manifest.id, sources.callGateway, {
+      share: true,
+      board: boardPortFor(manifest, { run: sources.run, callGateway: sources.callGateway, hostConfig: sources.readHostConfig?.() }),
+    }).then((result) => {
       if (!result.ok) throw new Error(failureText(result));
       return suggestCardsFromBoard(manifest.id, result.cards);
     }),

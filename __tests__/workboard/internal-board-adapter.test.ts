@@ -1,0 +1,276 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { buildLiveData } from "../../src/control-ui/data/live-data.js";
+import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
+import { cardDetail } from "../../src/control-ui/register/card-detail.js";
+import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { createBoardAdapterRegistry } from "../../src/workboard/board-adapter.js";
+import {
+  boardPortFor,
+  createInternalBoardPort,
+  drainInternalBoardRuns,
+  openclawBoardAdapter,
+  resolveBoardAdapterId,
+  resolveBoardPort,
+} from "../../src/workboard/adapters/index.js";
+import { WORKFLOW_APPROVAL_LABEL, workflowCardKey } from "../../src/workflow/workflow-run.js";
+import { harness } from "../helpers/panel-actions-harness.js";
+
+const dirs: string[] = [];
+afterEach(async () => {
+  await drainInternalBoardRuns();
+  while (dirs.length) await fs.rm(dirs.pop()!, { recursive: true, force: true });
+});
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+function makeManifest(dir: string, overrides: Record<string, unknown> = {}): SquadManifest {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "os-board",
+    name: "OpenShell Crew",
+    sharedDir: path.join(dir, "shared"),
+    privateRoot: path.join(dir, "private"),
+    coordinator: { id: "lead", role: "coordinator" },
+    specialists: [{ id: "dev", role: "engineer", domain: "code" }],
+    sandbox: { enabled: true, backend: "openshell" },
+    workflows: [{
+      id: "ship",
+      steps: [
+        { id: "plan", title: "Plan work", runner: "lead" },
+        { id: "build", title: "Build work", runner: "dev", needs: ["plan"] },
+      ],
+    }],
+    ...overrides,
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.manifest;
+}
+
+const agentOk = (text: string): ClawCommandResult => ({
+  code: 0,
+  stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text }] } }),
+  stderr: "",
+});
+
+describe("squad-internal board store & WorkboardPort contract", () => {
+  it("persists boards and cards with owner-only permissions, idempotency, and optimistic concurrency", async () => {
+    const dir = await makeTempDir("cs-ib-crud-");
+    let clock = 1_000;
+    const port = createInternalBoardPort({ stateDir: dir, run: async () => agentOk("unused"), now: () => ++clock });
+
+    const up = await port.upsertBoard({ id: "os-board", name: "OpenShell Crew" });
+    expect(up.ok).toBe(true);
+    const boards = await port.listBoards();
+    expect(boards).toMatchObject({ ok: true, value: [{ id: "os-board", name: "OpenShell Crew" }] });
+
+    const c1 = await port.createCard({
+      boardId: "os-board",
+      agentId: "lead",
+      title: "Draft plan",
+      priority: "normal",
+      labels: ["alpha"],
+      idempotencyKey: "k-1",
+    });
+    expect(c1.ok).toBe(true);
+    if (!c1.ok) return;
+    const dedup = await port.createCard({
+      boardId: "os-board",
+      agentId: "lead",
+      title: "Draft plan",
+      priority: "normal",
+      idempotencyKey: "k-1",
+    });
+    expect(dedup).toEqual(c1);
+
+    const cardFileStat = await fs.stat(path.join(dir, "os-board.json"));
+    expect(cardFileStat.mode & 0o777).toBe(0o600);
+
+    const shown = await port.showCard(c1.value.cardId);
+    expect(shown.ok).toBe(true);
+    if (!shown.ok) return;
+    const rev = shown.value.updatedAt as number;
+
+    const badMove = await port.moveCard({ id: c1.value.cardId, status: "running", expectedUpdatedAt: rev - 1 });
+    expect(badMove.ok).toBe(false);
+
+    const okMove = await port.moveCard({ id: c1.value.cardId, status: "review", expectedUpdatedAt: rev });
+    expect(okMove.ok).toBe(true);
+
+    const updated = await port.updateCard({ id: c1.value.cardId, patch: { notes: "updated notes" } });
+    expect(updated.ok).toBe(true);
+
+    const archived = await port.archiveCard({ id: c1.value.cardId });
+    expect(archived.ok).toBe(true);
+    const liveOnly = await port.listCards("os-board", { includeArchived: false });
+    expect(liveOnly).toMatchObject({ ok: true, value: [] });
+    const withArchived = await port.listCards("os-board", { includeArchived: true });
+    expect(withArchived.ok && withArchived.value).toHaveLength(1);
+  });
+
+  it("executes ready cards via openclaw agent on non-main keys and auto-dispatches dependent cards", async () => {
+    const dir = await makeTempDir("cs-ib-run-");
+    const calls: string[][] = [];
+    const port = createInternalBoardPort({
+      stateDir: dir,
+      run: async (argv) => {
+        calls.push(argv);
+        const agent = argv[argv.indexOf("--agent") + 1]!;
+        return agentOk(`finished-by-${agent}`);
+      },
+    });
+    const root = await port.createCard({ boardId: "os-board", agentId: "lead", title: "Plan", priority: "normal" });
+    if (!root.ok) throw new Error(root.errors.join("; "));
+    const child = await port.createCard({ boardId: "os-board", agentId: "dev", title: "Build", priority: "normal", parents: [root.value.cardId] });
+    if (!child.ok) throw new Error(child.errors.join("; "));
+
+    // Child cannot start before parent finishes.
+    const premature = await port.startCard(child.value.cardId);
+    expect(premature.ok).toBe(false);
+
+    const dispatched = await port.dispatch("os-board");
+    expect(dispatched).toMatchObject({ ok: true, value: { started: [root.value.cardId], startFailures: [] } });
+    await drainInternalBoardRuns("os-board");
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]![0]).toBe("agent");
+    expect(calls[0]![calls[0]!.indexOf("--session-key") + 1]).toContain(":card:");
+
+    const r = await port.showCard(root.value.cardId);
+    const c = await port.showCard(child.value.cardId);
+    expect(r.ok && r.value.status).toBe("done");
+    expect(r.ok && (r.value.metadata as { automation?: { summary?: string } }).automation?.summary).toBe("finished-by-lead");
+    expect(c.ok && c.value.status).toBe("done");
+    expect(c.ok && (c.value.metadata as { automation?: { summary?: string } }).automation?.summary).toBe("finished-by-dev");
+  });
+
+  it("blocks cards on failed agent runs and refuses to start approval-held cards", async () => {
+    const dir = await makeTempDir("cs-ib-hold-");
+    const port = createInternalBoardPort({
+      stateDir: dir,
+      run: async () => ({ code: 1, stdout: "", stderr: "boom" }),
+    });
+    const held = await port.createCard({
+      boardId: "os-board",
+      agentId: "lead",
+      title: "Gated step",
+      priority: "normal",
+      status: "todo",
+      labels: [WORKFLOW_APPROVAL_LABEL],
+    });
+    if (!held.ok) throw new Error(held.errors.join("; "));
+    expect((await port.startCard(held.value.cardId)).ok).toBe(false);
+
+    await port.updateCard({ id: held.value.cardId, patch: { labels: [] } });
+    expect((await port.startCard(held.value.cardId)).ok).toBe(true);
+    await drainInternalBoardRuns("os-board");
+    const after = await port.showCard(held.value.cardId);
+    expect(after.ok && after.value.status).toBe("blocked");
+  });
+});
+
+describe("board adapter resolution & Control UI integration", () => {
+  it("auto-selects internal on OpenShell or disabled Workboard, openclaw on Docker, and honors overrides and custom adapters", async () => {
+    const dir = await makeTempDir("cs-ib-res-");
+    const osManifest = makeManifest(dir);
+    const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
+    const dockerManifest = makeManifest(dir, { sandbox: { enabled: true, backend: "docker" } });
+    const dockerCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "docker" } } } };
+    const disabledWbCfg = { plugins: { entries: { workboard: { enabled: false } } } };
+
+    expect(resolveBoardAdapterId(osManifest, osCfg)).toBe("internal");
+    expect(resolveBoardAdapterId(dockerManifest, disabledWbCfg)).toBe("internal");
+    expect(resolveBoardAdapterId(dockerManifest, dockerCfg)).toBe("openclaw");
+    expect(resolveBoardAdapterId(makeManifest(dir, { board: { adapter: "openclaw" } }), osCfg)).toBe("openclaw");
+    expect(resolveBoardAdapterId(dockerManifest, dockerCfg, "internal")).toBe("internal");
+
+    const customPort = createInternalBoardPort({ stateDir: dir, run: async () => agentOk("custom") });
+    const customRegistry = createBoardAdapterRegistry([
+      openclawBoardAdapter,
+      {
+        id: "custom-board",
+        label: "Custom Board",
+        description: "Test custom board adapter",
+        capabilities: { cards: true, dispatch: false, approvalHolds: false, openshellCompatible: true, localOnly: true },
+        createPort: () => customPort,
+      },
+    ]);
+    const resolved = resolveBoardPort(makeManifest(dir, { board: { adapter: "custom-board" } }), {
+      run: async () => agentOk("unused"),
+      hostConfig: osCfg,
+      boardRegistry: customRegistry,
+    });
+    expect(resolved.adapterId).toBe("custom-board");
+    expect(resolved.port).toBe(customPort);
+    expect(boardPortFor(makeManifest(dir, { board: { adapter: "custom-board" } }), {
+      run: async () => agentOk("unused"),
+      hostConfig: osCfg,
+      boardRegistry: customRegistry,
+    })).toBe(customPort);
+  });
+
+  it("wires assign + card-start + buildLiveData + cardDetail end-to-end on OpenShell with zero OpenClaw Workboard calls", async () => {
+    const dir = await makeTempDir("cs-ib-e2e-");
+    const manifest = makeManifest(dir);
+    const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
+    const run = vi.fn(async (argv: string[]): Promise<ClawCommandResult> => {
+      if (argv[0] === "agent") return agentOk("done-via-internal-board");
+      if (argv[0] === "agents" && argv[1] === "list") return { code: 0, stdout: JSON.stringify({ agents: [] }), stderr: "" };
+      throw new Error(`unexpected host command: ${argv.join(" ")}`);
+    });
+    const { deps } = harness({
+      run,
+      readHostConfig: () => osCfg,
+      boardStateDir: dir,
+      manifestPath: path.join(dir, "squad.json"),
+    }, manifest);
+
+    const assigned = await runPanelAction(deps, "assign", { member: "lead", task: "Ship release" });
+    expect(assigned).toMatchObject({ ok: true, started: true });
+    await drainInternalBoardRuns("os-board");
+
+    const live = await buildLiveData(manifest, { lead: path.join(dir, "private", "lead"), dev: path.join(dir, "private", "dev") }, {
+      run,
+      hostConfig: () => osCfg,
+      workboard: createInternalBoardPort({ stateDir: dir, run }),
+    });
+    expect(live.cards.ok).toBe(true);
+    if (!live.cards.ok) return;
+    expect(live.cards.data.list).toHaveLength(1);
+    expect(live.cards.data.list[0]).toMatchObject({ title: "Ship release", status: "done", agentId: "lead" });
+
+    const port = createInternalBoardPort({ stateDir: dir, run });
+    const raw = await port.showCard(String(assigned.ok ? assigned.cardId : ""));
+    expect(raw.ok).toBe(true);
+    if (!raw.ok) return;
+    expect(cardDetail(raw.value)).toMatchObject({
+      title: "Ship release",
+      status: "done",
+      summary: "done-via-internal-board",
+    });
+
+    // Also verify workflow card key recognition in buildLiveData.
+    await port.createCard({
+      boardId: "os-board",
+      agentId: "lead",
+      title: "Plan work",
+      priority: "normal",
+      idempotencyKey: workflowCardKey("os-board", "ship", 1, "plan"),
+    });
+    const live2 = await buildLiveData(manifest, { lead: path.join(dir, "private", "lead"), dev: path.join(dir, "private", "dev") }, {
+      run,
+      hostConfig: () => osCfg,
+      workboard: port,
+    });
+    expect(live2.cards.ok && live2.cards.data.workflowStatuses?.["clawsquads:os-board:ship:plan"]).toBe("todo");
+    expect(run.mock.calls.some(([argv]) => argv.some((part) => part.includes("workboard")))).toBe(false);
+  });
+});

@@ -128,7 +128,7 @@ type GatewayAgentEnvelope = AgentReply & {
 };
 
 /** The gateway nests the reply in result. A local agent turn prints the payloads directly. */
-function agentReply(result: ClawCommandResult, subject: string): { text: string } | { error: string } {
+export function extractAgentReply(result: ClawCommandResult, subject: string): { text: string } | { error: string } {
   const envelope = [result.stdout, result.stderr]
     .map(stream => parseCliJsonValue<GatewayAgentEnvelope>(stream))
     .find(reply => reply && (reply.result || reply.payloads || reply.status));
@@ -187,7 +187,7 @@ export async function askAgentForJson<T>(
     "--timeout", String(timeoutSeconds),
   ]);
   const subject = `agent "${request.agentId}"`;
-  const reply = agentReply(result, subject);
+  const reply = extractAgentReply(result, subject);
   if ("error" in reply) return { ok: false, errors: [reply.error], sessionKey };
   const raw = reply.text;
   const validated = validateJsonReply(raw, request.schema, subject);

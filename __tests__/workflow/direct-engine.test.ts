@@ -1,0 +1,208 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../../src/manifest/squad-manifest.js";
+import {
+  directStepSessionKey,
+  loadDirectWorkflowRun,
+  resumeDirectWorkflow,
+  runDirectWorkflow,
+} from "../../src/workflow/direct/direct-runner.js";
+import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
+import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
+import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+
+const dirs: string[] = [];
+
+afterEach(async () => {
+  while (dirs.length) {
+    const dir = dirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+function squad(overrides: Record<string, unknown> = {}): SquadManifest {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "os-squad",
+    sharedDir: "/tmp/os-squad/shared",
+    privateRoot: "/tmp/os-squad/private",
+    coordinator: { id: "lead", role: "coordinator" },
+    specialists: [{ id: "builder", role: "engineer", domain: "code" }],
+    sandbox: { enabled: true, backend: "openshell" },
+    ...overrides,
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.manifest;
+}
+
+function agentOk(text: string): ClawCommandResult {
+  return {
+    code: 0,
+    stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text }] } }),
+    stderr: "",
+  };
+}
+
+describe("direct workflow engine (zero Workboard dependency)", () => {
+  it("runs parallel waves via openclaw agent with non-main keys and propagates prior outputs", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = {
+      id: "ship",
+      steps: [
+        { id: "spec", title: "Write spec", runner: "lead" },
+        { id: "assets", title: "Prep assets", runner: "builder" },
+        { id: "build", title: "Implement", runner: "builder", needs: ["spec", "assets"] },
+      ],
+    };
+    const calls: string[][] = [];
+    const res = await runDirectWorkflow({
+      manifest: squad(),
+      workflow,
+      stateDir,
+      hostConfig: { plugins: { entries: { workboard: { enabled: false } } } },
+      run: async (argv) => {
+        calls.push(argv);
+        const key = argv[argv.indexOf("--session-key") + 1]!;
+        return agentOk(`done:${key}`);
+      },
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.status).toBe("ok");
+    expect(res.completedSteps.sort()).toEqual(["assets", "build", "spec"]);
+    expect(calls).toHaveLength(3);
+    expect(calls.every((argv) => argv[0] === "agent")).toBe(true);
+    const buildCall = calls.find((argv) => argv[argv.indexOf("--session-key") + 1] === directStepSessionKey("os-squad", "ship", 1, "build"))!;
+    const buildMsg = buildCall[buildCall.indexOf("--message") + 1]!;
+    expect(buildMsg).toContain(`done:${directStepSessionKey("os-squad", "ship", 1, "spec")}`);
+    expect(buildMsg).toContain(`done:${directStepSessionKey("os-squad", "ship", 1, "assets")}`);
+    expect(buildMsg).not.toContain("workboard_complete");
+    expect(calls.some((argv) => argv.some((part) => part.includes("workboard")))).toBe(false);
+  });
+
+  it("pauses at approval gates, persists state, resumes on approve, and cancels on reject", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-gate-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = {
+      id: "release",
+      steps: [
+        { id: "draft", title: "Draft notes", runner: "lead" },
+        { id: "publish", title: "Publish", runner: "builder", needs: ["draft"], approval: { prompt: "Ship it?" } },
+      ],
+    };
+    const run = async (argv: string[]) => agentOk(`ok:${argv[argv.indexOf("--session-key") + 1]}`);
+    const paused = await runDirectWorkflow({ manifest: squad(), workflow, stateDir, run });
+    expect(paused).toMatchObject({
+      ok: true,
+      engine: "direct",
+      status: "needs_approval",
+      runId: "release-r1",
+      pendingApprovals: [{ stepId: "publish", prompt: "Ship it?" }],
+    });
+    const saved = await loadDirectWorkflowRun("os-squad", "release-r1", stateDir);
+    expect(saved?.status).toBe("needs_approval");
+    const changed = { ...workflow, steps: workflow.steps.map((step) =>
+      step.id === "publish" ? { ...step, title: "Publish a different release" } : step) };
+    expect(await resumeDirectWorkflow({ manifest: squad(), workflow: changed, run, stateDir,
+      runId: "release-r1", stepId: "publish", approved: true }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("workflow changed")] });
+
+    const resumed = await resumeDirectWorkflow({
+      manifest: squad(),
+      workflow,
+      runId: "release-r1",
+      stepId: "publish",
+      approved: true,
+      stateDir,
+      run,
+    });
+    expect(resumed).toMatchObject({ ok: true, status: "ok", completedSteps: ["draft", "publish"] });
+
+    const paused2 = await runDirectWorkflow({ manifest: squad(), workflow, stateDir, run });
+    expect(paused2).toMatchObject({ ok: true, status: "needs_approval", runId: "release-r2" });
+    const cancelled = await resumeDirectWorkflow({
+      manifest: squad(),
+      workflow,
+      runId: "release-r2",
+      stepId: "publish",
+      approved: false,
+      stateDir,
+      run,
+    });
+    expect(cancelled).toMatchObject({ ok: true, status: "cancelled", runId: "release-r2" });
+  });
+
+  it("reports step failures without marking downstream waves complete", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-fail-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = {
+      id: "broken",
+      steps: [
+        { id: "one", title: "Step one", runner: "lead" },
+        { id: "two", title: "Step two", runner: "builder", needs: ["one"] },
+      ],
+    };
+    const res = await runDirectWorkflow({
+      manifest: squad(),
+      workflow,
+      stateDir,
+      run: async () => ({ code: 1, stdout: "", stderr: "agent crashed" }),
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.errors[0]).toContain("one:");
+    expect(res.steps?.two).toBeUndefined();
+  });
+});
+
+describe("Lobster direct mode (OpenShell decoupled from Workboard)", () => {
+  it("renders in-process step commands for direct Lobster pipelines", () => {
+    const workflow: SquadWorkflow = {
+      id: "direct-lob",
+      steps: [
+        { id: "plan", title: "Plan", runner: "lead" },
+        { id: "build", title: "Build", runner: "builder", needs: ["plan"] },
+      ],
+    };
+    const yaml = renderSquadPipeline(squad(), workflow, { direct: true });
+    expect(yaml).toContain("clawsquads.step --step plan");
+    expect(yaml).not.toContain("openclaw.invoke");
+    expect(yaml).not.toContain("squad_assign");
+    expect(yaml).not.toContain("squad_card_status");
+    expect(yaml).toContain("$plan.json.details.step.text");
+    expect(validateSquadPipeline(squad(), workflow, { direct: true }).ok).toBe(true);
+  });
+
+  it("runs declared steps only after Lobster approval and carries parent output", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-lob-direct-"));
+    dirs.push(stateDir);
+    const calls: string[][] = [];
+    const run = async (argv: string[]) => {
+      calls.push(argv);
+      return agentOk(calls.length === 1 ? "parent output" : "child output");
+    };
+    const workflow: SquadWorkflow = {
+      id: "os-lob",
+      steps: [
+        { id: "plan", title: "Plan", runner: "lead" },
+        { id: "build", title: "Build", runner: "builder", needs: ["plan"], approval: { prompt: "Build?" } },
+      ],
+    };
+    const options = {
+      manifest: squad({ workflows: [workflow] }), stateDir, approvals: { run },
+      hostConfig: { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } },
+    };
+    const paused = await runSquadLobsterWorkflow({ ...options, workflow });
+    expect(paused, JSON.stringify(paused)).toMatchObject({ ok: true, status: "needs_approval" });
+    expect(calls).toHaveLength(1);
+    if (!paused.ok) return;
+    const resumed = await resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval?.resumeToken });
+    expect(resumed, JSON.stringify(resumed)).toMatchObject({ ok: true, status: "ok" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![calls[1]!.indexOf("--message") + 1]).toContain("plan: parent output");
+  });
+});

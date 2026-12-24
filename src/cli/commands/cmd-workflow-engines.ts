@@ -88,7 +88,7 @@ function registerCompareCommand(scope: WorkflowCommandScope): void {
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
       const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
       if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
-      const report = compareWorkflowEngines(manifest, workflow, defaultWorkflowEngineRegistry);
+      const report = compareWorkflowEngines(manifest, workflow, defaultWorkflowEngineRegistry, api.config);
       if (opts.json) {
         writeJson({ ok: true, ...report });
         return;
@@ -98,7 +98,8 @@ function registerCompareCommand(scope: WorkflowCommandScope): void {
         const mark = row.isDefault ? " [default]" : "";
         const status = row.valid ? `ok (${row.waves.length} wave(s), ${row.approvalSteps.length} gate(s))` : `invalid: ${row.errors.join("; ")}`;
         const artifact = row.exportFormat ? `, ${row.exportFormat} ${row.artifactBytes ?? 0}B` : "";
-        api.logger.info(`  ${row.id}${mark}: ${status}${artifact}`);
+        const warn = row.warnings?.length ? ` — ${row.warnings.join("; ")}` : "";
+        api.logger.info(`  ${row.id}${mark}: ${status}${artifact}${warn}`);
       }
     });
 }

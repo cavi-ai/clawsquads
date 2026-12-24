@@ -201,6 +201,7 @@ describe("plugin entry", () => {
     expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_apply");
     expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_propose");
     expect(MEMBER_GRANTED_TOOLS as readonly string[]).not.toContain("squad_plan_context");
+    expect(pluginManifest().contracts.tools).not.toContain("squad_step_run");
   });
 
   it("grants members the Workboard worker tools too, so a member can run a card", () => {

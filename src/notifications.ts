@@ -9,6 +9,7 @@ import { listWorkflows, type SquadManifest } from "./manifest/squad-manifest.js"
 import type { ClawCommandRunner } from "./runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "./runners/gateway-rpc.js";
 import type { SquadRegistry } from "./squad/squad-registry.js";
+import { boardPortFor } from "./workboard/adapters/index.js";
 import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import {
   approvalKey, approvalTitle, latestWorkflowCards, pendingWorkflowApprovals, readBoardCards,
@@ -21,6 +22,7 @@ type NotificationDeps = {
   ledger: Ledger;
   run: ClawCommandRunner;
   callGateway: GatewayRpcCaller;
+  readHostConfig?: () => unknown;
   approveGate: (manifest: SquadManifest, gate: PendingWorkflowApproval) => Promise<PanelActionResult>;
   expireLive: (manifest: SquadManifest) => void;
 };
@@ -357,7 +359,8 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     const watching = db.watching(squad);
     const gates = (watching || manifest.modelRouting !== "local-only") && gated(manifest);
     if (!gates && !watching) return;
-    const result = await readBoardCards(deps.run, squad, deps.callGateway, { share: true });
+    const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+    const result = await readBoardCards(deps.run, squad, deps.callGateway, { share: true, board });
     if (stopped || !result.ok) return;
     await observeBoard(manifest, result.cards, undefined, force);
   }, (squad) => warn(`could not check notifications for ${squad}`));

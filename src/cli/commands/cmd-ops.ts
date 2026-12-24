@@ -29,6 +29,7 @@ import { assertUniqueAgentClaims, doctorContextFrom } from "../../squad/squad-re
 import { createHostAgentLister, formatSquadStatus, HostRosterTimeoutError, readSquadStatus } from "../../squad/health/squad-status.js";
 import { execReviewedUp } from "../../squad/lifecycle/squad-up-exec.js";
 import { acpDispatchIssue } from "../../squad/member-runtime.js";
+import { resolveBoardPort } from "../../workboard/adapters/index.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { buildSquadCardSpec } from "../../workboard/card-spec.js";
 import { createSquadCard, upsertBoard } from "../../workboard/workboard-runner.js";
@@ -62,7 +63,7 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
       Object.assign(context, await probeOpenShellPolicy(api.config), { openshellBaselinePath: baselinePolicyPath() });
     }
     if (sync) {
-      const synced = await buildSyncContext(runClawCommand, manifest, { memoryDir: pluginConfig.memoryDir });
+      const synced = await buildSyncContext(runClawCommand, manifest, { memoryDir: pluginConfig.memoryDir, hostConfig: api.config });
       // `syncDoctorFields` is the one place that decides which sync facts are worth surfacing
       // (a board or memory tree that has simply never come into being yet reads as "nothing to
       // sync", not a warning) — the control-UI tab reads the same helper, so the CLI and the tab
@@ -241,22 +242,31 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         }
         const issue = await acpDispatchIssue(manifest, [built.spec.agentId], api.config, "config");
         if (issue) throw new Error(issue);
-        const created = await createSquadCard(built.spec, runClawCommand);
+        const { adapterId, port } = resolveBoardPort(manifest, { run: runClawCommand, hostConfig: api.config });
+        const created = adapterId !== "openclaw"
+          ? await port.createCard(built.spec)
+          : await createSquadCard(built.spec, runClawCommand);
         if (!created.ok) {
           throw new Error(`workboard create failed: ${failureText(created)}`);
         }
+        const cardId = adapterId !== "openclaw"
+          ? (created as { ok: true; value: { cardId: string } }).value.cardId
+          : (created as { ok: true; cardId: string }).cardId;
         // Best-effort: Workboard already created the board implicitly (the card just named it), so
         // a failure here never fails the assign — the board just keeps its bare id as a name.
-        const boardResult = await upsertBoard(runClawCommand, buildBoardUpsert(manifest, built.spec.boardId));
+        const boardSpec = buildBoardUpsert(manifest, built.spec.boardId);
+        const boardResult = adapterId !== "openclaw"
+          ? await port.upsertBoard(boardSpec)
+          : await upsertBoard(runClawCommand, boardSpec);
         const board = boardResult.ok
           ? { upserted: true as const }
           : { upserted: false as const, reason: failureText(boardResult) };
         if (opts.json) {
-          writeJson({ cardId: created.cardId, ...built.spec, board });
+          writeJson({ cardId, ...built.spec, board, boardAdapter: adapterId });
           return;
         }
         api.logger.info(
-          `created card ${created.cardId} for ${built.spec.agentId} on board ${built.spec.boardId}: ${built.spec.title}`,
+          `created card ${cardId} for ${built.spec.agentId} on board ${built.spec.boardId}: ${built.spec.title}`,
         );
         if (!board.upserted) {
           api.logger.info(`board name not updated: ${board.reason}`);
