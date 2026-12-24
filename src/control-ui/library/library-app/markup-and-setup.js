@@ -259,6 +259,10 @@ function libraryHeaderMarkup(snapshot) {
   var html = "";
   if (u.done) html += '<p class="ok" role="status">Library ready. Each member got a card with the guide.</p>';
   if (k && k.error) html += degradedNote([[{ ok: false, reason: k.error, errorSummary: k.errorSummary }, "Library"]]);
+  // Once the switch has taken effect, only the unfinished guide and cards need a retry.
+  if (k && !k.error && k.enabled && u.choice === "knowledge" && u.plan && (u.busy || u.errors)) {
+    return html + '<section class="panel libsetup">' + errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u) + "</section>";
+  }
   if (libSetupApplies()) return html + libSetupPanelMarkup();
   if (k && !k.error && k.enabled) {
     if (k.store && k.missing && k.missing.length) {

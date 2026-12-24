@@ -417,12 +417,13 @@ describe("LIBRARY setup", () => {
     const state = structuredClone(noLibrary);
     let failed = true;
     const { api } = load(state, async () => failed ? { ok: false, errors: ["Guide card for <builder> failed"] } : { ok: true });
-    Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team", plan: { changes: [], refusals: [] } });
+    Object.assign(api.libSetupState(), { choice: "knowledge", mode: "team", switchMemory: true, plan: { changes: [], refusals: [] } });
     await api.libSetupRun();
     state.live.knowledge.enabled = true;
     const retry = api.libraryHeaderMarkup(null);
     expect(retry).toContain("Guide card for &lt;builder> failed");
     expect(retry).toContain("Retry setup");
+    expect(retry).not.toContain("data-libsetup-switch");
     expect(retry).not.toContain("Library ready");
     expect(reloads.count).toBe(0);
     failed = false;
