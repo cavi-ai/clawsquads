@@ -46,14 +46,21 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
           // A timeout can follow a committed start. Never retry it through a second writer.
           const result = await callGatewayFromCli(...workflowStartRequest(squadId, workflowId, "workboard"));
           if (result?.ok !== true) return workflowFail(opts, ["The Gateway did not confirm the workflow start. Check the board."]);
-          if (opts.json) return writeJson(result);
-          const issue = Array.isArray(result.startFailures) ? confinementDiagnostic(result.startFailures) : undefined;
+          const failures = Array.isArray(result.startFailures) ? result.startFailures : [];
+          const issue = confinementDiagnostic(failures);
           if (issue) {
             api.logger.warn(`Workflow ${workflowId}: check the board before retrying. ${issue} Run without Workboard using: openclaw clawsquads workflow run --squad ${squadId} --workflow ${workflowId} --engine direct`);
           }
+          if (failures.length) {
+            const errors = failures.map((failure: { stepId: string; error: string }) => `${failure.stepId}: ${failure.error}`);
+            process.exitCode = 1;
+            if (opts.json) return writeJson({ ...result, ok: false, errors });
+            return workflowFail(opts, errors);
+          }
+          if (opts.json) return writeJson(result);
           if (Array.isArray(result.pendingApprovals) && result.pendingApprovals.length) {
             api.logger.info(`Workflow ${workflowId} has ${result.pendingApprovals.length} pending approval(s). Review in ClawSquads.`);
-          } else if (!issue) api.logger.info(`started workflow ${workflowId} via workboard`);
+          } else api.logger.info(`started workflow ${workflowId} via workboard`);
         } catch (error) {
           workflowFail(opts, [formatErrorMessage(error)]);
         }

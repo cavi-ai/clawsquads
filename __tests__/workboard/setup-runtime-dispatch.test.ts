@@ -18,7 +18,11 @@ const guidance = /restricted Workboard card.*local workspace confinement.*OpenSh
 let root: string;
 
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), "dispatch-")); });
-afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  process.exitCode = undefined;
+  vi.mocked(callGatewayFromCli).mockClear();
+  await rm(root, { recursive: true, force: true });
+});
 
 function fixture(backend = "openshell") {
   const squad = manifest();
@@ -100,6 +104,21 @@ describe("restricted Workboard dispatch", () => {
     vi.mocked(callGatewayFromCli).mockResolvedValueOnce({ ok: true, startFailures: [{ stepId: "plan", error: refusal }] });
     await cli.run("clawsquads workflow run", { squad: "squad-alpha", workflow: "wf1", engine: "workboard" });
     expect(cli.logs.join(" ")).toMatch(guidance);
+    expect(callGatewayFromCli).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("fails the Workboard CLI command when a card fails to start (json=%s)", async (json) => {
+    const output: unknown[] = [];
+    const cli = cliHarness({ writeJson: (value) => output.push(value) }, { squadsDir: root });
+    const startFailures = [{ stepId: "plan", error: "Agent is unavailable." }];
+    vi.mocked(callGatewayFromCli).mockResolvedValueOnce({ ok: true, started: [], startFailures });
+    await cli.run("clawsquads workflow run", { squad: "squad-alpha", workflow: "wf1", engine: "workboard", json });
+    expect(process.exitCode).toBe(1);
+    if (json) expect(output).toEqual([{ ok: false, started: [], startFailures, errors: ["plan: Agent is unavailable."] }]);
+    else {
+      expect(cli.logs).toContain("plan: Agent is unavailable.");
+      expect(cli.logs).not.toContain("started workflow wf1 via workboard");
+    }
     expect(callGatewayFromCli).toHaveBeenCalledTimes(1);
   });
 

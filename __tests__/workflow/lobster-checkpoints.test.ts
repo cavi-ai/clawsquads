@@ -105,6 +105,23 @@ describe("Lobster checkpoints", () => {
       .toMatchObject({ ok: false, errors: [expect.stringMatching(/resume token or approval ID/)] });
   });
 
+  it("allows cancellation but refuses approval after the workflow is removed", async () => {
+    const fixture = await setup();
+    const runtime = {
+      runToolRequest: async () => pause("first"),
+      resumeToolRequest: vi.fn(async () => ({ ok: true, status: "cancelled" as const })),
+    };
+    const options = { ...fixture, direct: false, runtime };
+    expect(await runSquadLobsterWorkflow(options)).toMatchObject({ ok: true, status: "needs_approval" });
+    fixture.manifest.workflows = [];
+    const resume = { ...options, token: "first" };
+    expect(await resumeSquadLobsterWorkflow(resume)).toMatchObject({
+      ok: false, errors: [expect.stringMatching(/workflow has changed/i)],
+    });
+    expect(runtime.resumeToolRequest).not.toHaveBeenCalled();
+    expect(await resumeSquadLobsterWorkflow({ ...resume, cancel: true })).toMatchObject({ ok: true, status: "cancelled" });
+  });
+
   it("keeps a reused short approval ID attached to the next checkpoint", async () => {
     const fixture = await setup();
     fixture.workflow.steps.push({ ...fixture.workflow.steps[0]!, id: "archive", needs: ["release"] });

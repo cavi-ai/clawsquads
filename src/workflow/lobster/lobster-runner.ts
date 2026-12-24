@@ -471,8 +471,8 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
   try {
     const workflow = listWorkflows(options.manifest).find((entry) => entry.id === checkpoint.workflowId);
     if (!options.cancel && options.approve !== false) {
-      if (workflow && (workflowRevision(workflow) !== checkpoint.revision ||
-          listProjects(options.manifest).find(project => project.id === workflow.project)?.path !== checkpoint.projectPath)) {
+      if (!workflow || workflowRevision(workflow) !== checkpoint.revision ||
+          listProjects(options.manifest).find(project => project.id === workflow.project)?.path !== checkpoint.projectPath) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
       await verifyPipelineRoutes(options, workflow);

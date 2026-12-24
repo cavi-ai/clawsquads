@@ -367,7 +367,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     const threadId = trimmedString(params?.threadId);
     const isAdapterResume = Boolean(engine || runId || token || approvalId || threadId);
     if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
-    if (isAdapterResume) {
+    if (isAdapterResume && engine?.toLowerCase() !== "workboard") {
       return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
         workflowId,
         ...(stepId ? { stepId } : {}),
@@ -387,7 +387,11 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     if (!stepId || !cardId || !Number.isSafeInteger(run) || !revision || !Number.isSafeInteger(updatedAt)) {
       throw invalid("squadId, workflowId, stepId, cardId, run, revision and updatedAt are required");
     }
-    return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", { workflowId, stepId, cardId, run, revision, updatedAt }));
+    return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
+      workflowId, stepId, cardId, run, revision, updatedAt,
+      ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
+      ...(params?.cancel === true ? { cancel: true } : {}),
+    }));
   });
 
   method("clawsquads.workflow.grades", "operator.read", async (params) => {

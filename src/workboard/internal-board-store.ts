@@ -17,6 +17,7 @@ import type {
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
+import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
 import { asRecord, fail } from "../values.js";
 import { isDirectWorkflowCard } from "../workflow/workflow-card-link.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
@@ -28,7 +29,6 @@ const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const BOARDS_INDEX_FILE = "_boards.json";
 const DEFAULT_CARD_TIMEOUT_SECONDS = 600;
 const LEGACY_RUN_RECOVERY_MS = cliCommandTimeoutMs(["agent", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS)]);
-const PROCESS_STARTED_AT = performance.timeOrigin;
 const APPROVAL_HOLD_LABEL = "clawsquads:awaiting-approval";
 const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
@@ -151,19 +151,8 @@ function interruptedInternalRun(card: WorkboardCardRecord, now: number): boolean
   const execution = asRecord(card.execution);
   if (!execution || typeof execution.runId !== "string" || !/^run_[a-f0-9]{12}$/.test(execution.runId)) return false;
   if (isDirectWorkflowCard(card)) return false;
-  const pid = execution.ownerPid;
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
-    return typeof execution.startedAt === "number" && now - execution.startedAt > LEGACY_RUN_RECOVERY_MS;
-  }
-  if (pid === process.pid && typeof execution.ownerStartedAt === "number") {
-    return execution.ownerStartedAt !== PROCESS_STARTED_AT;
-  }
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
-  }
+  return executionOwnerExited(execution) ??
+    (typeof execution.startedAt === "number" && now - execution.startedAt > LEGACY_RUN_RECOVERY_MS);
 }
 
 function blockInterruptedRun(card: WorkboardCardRecord, at: number): WorkboardCardRecord {
@@ -296,7 +285,7 @@ async function startInternalCard(
     const meta = asRecord(card.metadata) ?? {};
     const updated: WorkboardCardRecord = {
       ...card, status: "running", startedAt: at, updatedAt: nextRevision(card.updatedAt, at),
-      sessionKey, execution: { sessionKey, runId, startedAt: at, ownerPid: process.pid, ownerStartedAt: PROCESS_STARTED_AT },
+      sessionKey, execution: { sessionKey, runId, startedAt: at, ...executionOwner },
       metadata: { ...meta, attempts: Array.isArray(meta.attempts) ? [...meta.attempts, { startedAt: at, runId }] : [{ startedAt: at, runId }] },
       events: appendEvent(card, { kind: "moved", fromStatus: typeof card.status === "string" ? card.status : "todo", toStatus: "running", at }),
     };

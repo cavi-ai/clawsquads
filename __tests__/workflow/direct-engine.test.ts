@@ -5,14 +5,16 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../../src/manifest/squad-manifest.js";
 import {
+  directRunsDir,
   directStepSessionKey,
+  latestDirectRunNumber,
   loadDirectWorkflowRun,
-  readDirectApprovals,
   resumeDirectWorkflow,
   runDirectWorkflow,
 } from "../../src/workflow/direct/direct-runner.js";
 import { isWorkflowApprovalHeld } from "../../src/workflow/workflow-run.js";
 import { directEngineAdapter } from "../../src/workflow/adapters/direct-adapter.js";
+import { readDirectRunCheckpoints } from "../../src/workflow/direct/direct-state.js";
 import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
@@ -118,17 +120,6 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("keeps a valid approval visible when another run file is truncated", async () => {
-    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-restore-"));
-    dirs.push(stateDir);
-    const workflow: SquadWorkflow = { id: "ship", steps: [{ id: "plan", title: "Plan", runner: "lead", approval: { prompt: "Plan?" } }] };
-    const manifest = squad({ workflows: [workflow] });
-    const run = async () => agentOk("done");
-    await runDirectWorkflow({ manifest, workflow, run, stateDir });
-    await fs.writeFile(path.join(stateDir, manifest.id, "old-r1.json"), "{");
-    expect(await readDirectApprovals(manifest, stateDir)).toMatchObject([{ runId: "ship-r1", stepId: "plan" }]);
-  });
-
   it("does not let a late hold update reopen an already approved step", async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-race-"));
     dirs.push(stateDir);
@@ -163,9 +154,9 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     const workflow: SquadWorkflow = {
       id: "ship",
       steps: [
-        { id: "spec", title: "Write spec", runner: "lead" },
+        { id: "constructor", title: "Write spec", runner: "lead" },
         { id: "assets", title: "Prep assets", runner: "builder" },
-        { id: "build", title: "Implement", runner: "builder", needs: ["spec", "assets"] },
+        { id: "build", title: "Implement", runner: "builder", needs: ["constructor", "assets"] },
       ],
     };
     const calls: string[][] = [];
@@ -183,12 +174,12 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.status).toBe("ok");
-    expect(res.completedSteps.sort()).toEqual(["assets", "build", "spec"]);
+    expect(res.completedSteps.sort()).toEqual(["assets", "build", "constructor"]);
     expect(calls).toHaveLength(3);
     expect(calls.every((argv) => argv[0] === "agent")).toBe(true);
     const buildCall = calls.find((argv) => argv[argv.indexOf("--session-key") + 1] === directStepSessionKey("os-squad", "ship", 1, "build"))!;
     const buildMsg = buildCall[buildCall.indexOf("--message") + 1]!;
-    expect(buildMsg).toContain(`done:${directStepSessionKey("os-squad", "ship", 1, "spec")}`);
+    expect(buildMsg).toContain(`done:${directStepSessionKey("os-squad", "ship", 1, "constructor")}`);
     expect(buildMsg).toContain(`done:${directStepSessionKey("os-squad", "ship", 1, "assets")}`);
     expect(buildMsg).not.toContain("workboard_complete");
     expect(calls.some((argv) => argv.some((part) => part.includes("workboard")))).toBe(false);
@@ -263,6 +254,28 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(start).toMatchObject({ ok: true, status: "needs_approval", runId: "offline-r1" });
     expect(await resumeDirectWorkflow({ ...options, runId: "offline-r1", approved: true })).toMatchObject({ ok: true, status: "ok" });
     expect(await board.listCards(manifest.id)).toMatchObject({ ok: true, value: [] });
+  });
+
+  it("moves terminal checkpoints out of live reads and keeps approvals visible beside damaged files", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-history-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = { id: "queue", steps: [{ id: "plan", title: "Plan", runner: "lead", approval: { prompt: "Start?" } }] };
+    const manifest = squad({ workflows: [workflow] });
+    const options = { manifest, workflow, stateDir, run: async () => agentOk("done") };
+    expect(await runDirectWorkflow(options)).toMatchObject({ runId: "queue-r1", status: "needs_approval" });
+    expect(await resumeDirectWorkflow({ ...options, runId: "queue-r1", approved: true })).toMatchObject({ status: "ok" });
+    const dir = directRunsDir(manifest.id, stateDir);
+    expect(await fs.readdir(dir)).toEqual(["history"]);
+    const completed = await loadDirectWorkflowRun(manifest.id, "queue-r1", stateDir);
+    expect(completed).toMatchObject({ status: "ok" });
+    // Simulate a completed checkpoint from the previous flat layout.
+    await fs.rename(path.join(dir, "history", "queue-r1.json"), path.join(dir, "queue-r1.json"));
+    expect(await runDirectWorkflow(options)).toMatchObject({ runId: "queue-r2", status: "needs_approval" });
+    await fs.writeFile(path.join(dir, "damaged-r1.json"), "{");
+    expect(await readDirectRunCheckpoints(manifest, stateDir)).toMatchObject({ approvals: [{ runId: "queue-r2" }] });
+    expect(await fs.readdir(path.join(dir, "history"))).toEqual(["queue-r1.json"]);
+    expect(await readDirectRunCheckpoints(manifest, stateDir)).toMatchObject({ approvals: [{ runId: "queue-r2" }] });
+    expect(await latestDirectRunNumber(manifest.id, workflow.id, stateDir)).toBe(2);
   });
 
   it("reports step failures without marking downstream waves complete", async () => {

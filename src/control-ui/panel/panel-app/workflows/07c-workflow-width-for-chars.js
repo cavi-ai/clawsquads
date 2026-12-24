@@ -258,6 +258,17 @@ function renderSavedDirectApprovals(workflowId, entry) {
     return gate.workflowId === workflowId && gate.runId !== shownRunId;
   }).map(function (gate) { return renderDirectApproval(workflowId, gate.runId, gate, entry.busy, true); }).join("");
 }
+function renderInterruptedDirectRuns(workflowId, entry) {
+  var runs = (state.live && state.live.interruptedDirectRuns) || [];
+  return runs.filter(function (run) {
+    return run.workflowId === workflowId &&
+      !(entry.result && entry.result.runId === run.runId && entry.result.status === "cancelled");
+  }).map(function (run) {
+    return '<div class="wf-gate-card"><div class="wf-gate-head"><strong>Interrupted run</strong> <span class="chip">' + esc("Run " + run.run) + '</span></div>' +
+      '<p>Review the agent sessions before starting again.</p><div class="wf-gate-actions"><button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' +
+      esc(workflowId) + '" data-wf-run-id="' + esc(run.runId) + '"' + (entry.busy ? " disabled" : "") + '>Cancel run</button></div></div>';
+  }).join("");
+}
 function renderWorkflowStartResult(entry, inCard) {
   var r = entry.result;
   if (!r) return "";
