@@ -314,10 +314,13 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   var approvals = (squadId && liveData && liveData.workflowApprovals) || {};
   var runs = (liveData && liveData.workflowRuns) || {};
   var liveRun = Object.prototype.hasOwnProperty.call(runs, workflow.id) ? runs[workflow.id] : 0;
+  var pending = ((liveData && liveData.pendingApprovals) || []).filter(function (gate) {
+    return gate.workflowId === workflow.id && gate.run === liveRun;
+  });
   var statuses = stepStatuses || {};
   var shownRun = liveRun;
   // A start that opened a newer run has no card on the board yet, so the live cards are an older run's.
-  if (entry.result && entry.result.run > liveRun) {
+  if (entry.result && entry.result.run > liveRun && (entry.result.engine !== "direct" || !pending.length)) {
     statuses = {};
     approvals = {};
     shownRun = entry.result.run;
@@ -351,7 +354,7 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   for (var g = 0; g < gates.length; g++) {
     var gate = gates[g];
     if (savedDirect.some(function (saved) { return saved.workflowId === workflow.id && saved.stepId === gate.id && (!shownRun || saved.run === shownRun); }) ||
-        (entry.result && entry.result.engine === "direct" && entry.result.run >= shownRun && entry.result.status === "needs_approval")) continue;
+        (entry.result && entry.result.engine === "direct" && entry.result.run >= shownRun && entry.result.status === "needs_approval" && !pending.length)) continue;
     var gNeeds = gate.needs || [];
     var ready = true;
     var anyStarted = gNeeds.length === 0;

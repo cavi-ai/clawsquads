@@ -63,7 +63,7 @@ export function createNotificationReconciler() {
       // New routes and expired requests must be checked even at the same board revision.
       if (force) observed.delete(cards);
       else if (observed.get(cards) === manifest) return undefined;
-      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards)) : []);
+      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard")) : []);
     },
     complete(manifest: SquadManifest, cards: WorkflowBoardCard[]) {
       observed.set(cards, manifest);

@@ -141,14 +141,16 @@ export type WorkflowStepCard = { id: string; updatedAt?: number; status: unknown
 type WorkflowCards = { run: number; cards: Map<string, WorkflowStepCard> };
 export type WorkflowRunState = { run: number; cards: Map<string, WorkflowStepCard>; doneCardIds: Set<string>; stale?: string };
 
-/** Selects the same cards for execution and display: each workflow's newest run. */
-export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoardCard[]): Map<string, WorkflowCards> {
+/** Selects each workflow's newest run, optionally limiting the result to Workboard cards. */
+export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoardCard[], engine?: "workboard"): Map<string, WorkflowCards> {
   const workflows = new Map<string, WorkflowCards>();
   for (const card of cards) {
     const metadata = card.metadata as { archivedAt?: unknown } | undefined;
     if (typeof card.id !== "string") continue;
     const parsed = workflowLinkOfCard(card);
     if (!parsed || parsed.squadId !== squadId) continue;
+    const direct = isDirectWorkflowCard(card, parsed);
+    if (engine === "workboard" && direct) continue;
     let latest = workflows.get(parsed.workflowId);
     if (latest && parsed.run < latest.run) continue;
     if (!latest || parsed.run > latest.run) {
@@ -163,7 +165,7 @@ export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoa
       archived: metadata?.archivedAt !== undefined,
       labels,
       awaitingApproval: isWorkflowApprovalHeld(card),
-      ...(isDirectWorkflowCard(card, parsed) ? { direct: true as const } : {}),
+      ...(direct ? { direct: true as const } : {}),
     });
   }
   return workflows;
@@ -199,15 +201,19 @@ function currentRun(latest: WorkflowCards, workflow: SquadWorkflow): WorkflowRun
   return state;
 }
 
-/** The run a start acts on: the newest one while it has work left, otherwise the next one. */
+/** Continue open Workboard work, or allocate a number beyond both engines' runs. */
 export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflow, cards: readonly WorkflowBoardCard[], reservedRun = 0): WorkflowRunState {
-  const latest = latestWorkflowCards(manifest.id, cards).get(workflow.id);
-  const next = (): WorkflowRunState => ({ run: Math.max(latest?.run ?? 0, reservedRun) + 1, cards: new Map(), doneCardIds: new Set() });
+  const newest = latestWorkflowCards(manifest.id, cards).get(workflow.id);
+  const latest = newest && [...newest.cards.values()].some((card) => card.direct)
+    ? latestWorkflowCards(manifest.id, cards, "workboard").get(workflow.id)
+    : newest;
+  const lastRun = Math.max(newest?.run ?? 0, reservedRun);
+  const next = (): WorkflowRunState => ({ run: lastRun + 1, cards: new Map(), doneCardIds: new Set() });
   if (!latest) return next();
-  const { run: newest, cards: found } = latest;
+  const found = latest.cards;
   const states = [...found.values()];
-  if (reservedRun >= newest || states.some((card) => card.direct)) return next();
   if (states.some((card) => !isDone(card) && !card.archived)) return currentRun(latest, workflow);
+  if (reservedRun >= latest.run || lastRun > latest.run) return next();
   if (states.some((card) => card.archived && !isDone(card))) return next();
   // A newly approved step belongs to a fresh run. Never append it to the finished baseline.
   const revision = recordedWorkflowRevision(states);
