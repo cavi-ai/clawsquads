@@ -8,7 +8,7 @@
 // nothing back.
 //
 import { resolveMemberScope, writableScopes } from "../squad/squad-memory.js";
-import { isAuthorizedSharedRef, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { isAuthorizedSharedRef, resolveSessionSquadId, sessionSquadId } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import { factHitToCanonicalSearchResult, factToCanonicalGetResult } from "./adapters/canonical-format.js";
 import { configuredObsidianVault, readObsidianNote, searchObsidianVault } from "./adapters/obsidian-vault-adapter.js";
@@ -61,26 +61,23 @@ export function createSquadMemoryCorpusSupplement(
     if (!home) return null;
     if (sessionKey && deps.squadForId) {
       const sid = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
+      if (!sid && sessionSquadId(sessionKey)) return null;
       if (sid && sid !== home.id) {
         const consumer = deps.squadForId(sid);
-        if (consumer) {
-          const allowed =
-            isAuthorizedSharedRef(home, consumer, agentId) &&
-            (deps.isAuthorizedConsumer ? deps.isAuthorizedConsumer(agentId, consumer.id) : true);
-          return allowed ? { manifest: consumer, isGuest: true } : null;
-        }
+        if (!consumer || !isAuthorizedSharedRef(home, consumer, agentId) ||
+            (deps.isAuthorizedConsumer && !deps.isAuthorizedConsumer(agentId, consumer.id))) return null;
+        return { manifest: consumer, isGuest: true };
       }
     }
     return { manifest: home, isGuest: false };
   };
   return {
     async search(params) {
-      const { query, maxResults = 8, agentId } = params;
-      const sessionKey = (params as { sessionKey?: string }).sessionKey;
+      const { query, maxResults = 8, agentId, agentSessionKey } = params;
       if (!agentId) {
         return [];
       }
-      const active = resolveActive(agentId, sessionKey);
+      const active = resolveActive(agentId, agentSessionKey);
       if (!active) {
         return [];
       }
@@ -111,12 +108,11 @@ export function createSquadMemoryCorpusSupplement(
         .slice(0, maxResults);
     },
     async get(params) {
-      const { lookup, agentId } = params;
-      const sessionKey = (params as { sessionKey?: string }).sessionKey;
+      const { lookup, agentId, agentSessionKey } = params;
       if (!agentId) {
         return null;
       }
-      const active = resolveActive(agentId, sessionKey);
+      const active = resolveActive(agentId, agentSessionKey);
       if (!active) {
         return null;
       }

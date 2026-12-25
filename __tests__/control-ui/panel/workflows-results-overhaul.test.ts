@@ -256,7 +256,7 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
   });
 
   it("jobOutcome does not overwrite SNAPSHOT.nonce when a newer nonce has already replaced expectedNonce", () => {
-    const SNAPSHOT = { nonce: "newer-nonce" };
+    const SNAPSHOT = { nonce: "newer-nonce", readToken: "newer-read-token" };
     const jobOutcome = new Function(
       "SNAPSHOT", "applySkin", "clearErrors", "setErrors", "render",
       extractFunction(PANEL_APP_SOURCE, "jobOutcome") + "\nreturn jobOutcome;",
@@ -264,6 +264,11 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
 
     jobOutcome({ state: "done", result: { nonce: "older-job-nonce" } }, "work", false, "stale-expected");
     expect(SNAPSHOT.nonce).toBe("newer-nonce");
+
+    const delayed = { state: "done", result: { nonce: "delayed", snapshot: { nonce: "delayed", readToken: "old-token", marker: true } } };
+    jobOutcome(delayed, "work", false, "stale-expected");
+    jobOutcome(delayed, "work", false);
+    expect(SNAPSHOT).toMatchObject({ nonce: "newer-nonce", readToken: "newer-read-token", marker: true });
 
     jobOutcome({ state: "done", result: { nonce: "next-nonce" } }, "work", false, "newer-nonce");
     expect(SNAPSHOT.nonce).toBe("next-nonce");
@@ -481,6 +486,28 @@ describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts",
     expect(fallbackCharts).toContain('data-viz="routing"');
     expect(fallbackCharts).toContain("<svg class=\"viz-svg\"");
     expect(fallbackCharts).toContain("75% of tokens ran on local models");
+  });
+
+  it("refreshes Results records as their revision changes and keeps the current charts until the refresh lands", () => {
+    const state = { records: null };
+    const waiting: Array<(body: { html: string }) => void> = [];
+    const { ensureRecords, recordsFor } = new Function(
+      "state", "SNAPSHOT", "recordsFetch",
+      extractFunctions(PANEL_APP_SOURCE, ["recordsFor", "ensureRecords"]) + "\nreturn { recordsFor, ensureRecords };",
+    )(state, { configured: true, squad: { id: "crew" } }, (_query: string, _records: unknown, done: (body: { html: string }) => void) => waiting.push(done)) as {
+      ensureRecords(force: boolean, revision: string): void;
+      recordsFor(): { html?: string; loading: boolean };
+    };
+    ensureRecords(false, "first");
+    waiting.shift()!({ html: "old chart" });
+    ensureRecords(false, "first");
+    expect(waiting).toHaveLength(0);
+    ensureRecords(false, "card finished");
+    ensureRecords(false, "card finished");
+    expect(waiting).toHaveLength(1);
+    expect(recordsFor()).toMatchObject({ html: "old chart", loading: false });
+    waiting.shift()!({ html: "new chart" });
+    expect(recordsFor().html).toBe("new chart");
   });
 
   it("embeds server-rendered tokens-by-day, tokens-by-member, and routing SVG charts from Records when available", () => {

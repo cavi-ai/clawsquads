@@ -98,7 +98,7 @@ function currentForm() {
   } else if (state.move === "identity") {
     base = state.faceFor ? formForIdentity(state.faceFor) : null;
   } else if (state.add === "host" || pick || (state.add === "*" && hasUsableHostAgent(state.catalog))) {
-    base = formForHostAgent(catalogOrLoading(), existingLeadDomains(SNAPSHOT.manifest), pick);
+    base = formForHostAgent(catalogOrLoading(), existingLeadDomains(SNAPSHOT.manifest), pick, hostAddPick("role"));
   } else if (state.add === "template") {
     base = formForTemplate();
   } else if (state.add) {
@@ -427,20 +427,21 @@ function setJobRef(ref) {
 function finishJobRef(ref, job) {
   if (!job.resumable && state.jobRef === ref) setJobRef("");
 }
-/** A finished job as the synchronous reply it replaces: applies its fresh nonce and snapshot, or
- * sets state.errors and renders. Guards against overwriting SNAPSHOT.nonce when a newer nonce has
- * already landed while this job was running. Returns { ok, result with ok set. */
+/** Apply the finished job, keeping current credentials when the originating nonce has changed
+ * or the job was resumed after a reload. */
 function jobOutcome(job, at, keepSnapshot, expectedNonce) {
   var result = job.result && typeof job.result === "object" ? job.result : {};
-  if (!keepSnapshot && typeof result.nonce === "string" && result.nonce &&
-      (expectedNonce === undefined || !SNAPSHOT.nonce || SNAPSHOT.nonce === expectedNonce)) {
-    SNAPSHOT.nonce = result.nonce;
+  var acceptCredentials = !keepSnapshot && expectedNonce !== undefined && SNAPSHOT.nonce === expectedNonce;
+  var snapshot = job.state === "done" && result.snapshot;
+  if (!keepSnapshot && snapshot) {
+    var { nonce, readToken, ...data } = snapshot;
+    Object.assign(SNAPSHOT, data);
+    if (acceptCredentials && typeof readToken === "string" && readToken) SNAPSHOT.readToken = readToken;
+    if (acceptCredentials && typeof nonce === "string" && nonce) SNAPSHOT.nonce = nonce;
+    applySkin(SNAPSHOT.skin);
   }
+  if (acceptCredentials && typeof result.nonce === "string" && result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state === "done") {
-    if (!keepSnapshot && result.snapshot) {
-      Object.assign(SNAPSHOT, result.snapshot);
-      applySkin(SNAPSHOT.skin);
-    }
     clearErrors();
     return Object.assign({}, result, { ok: true });
   }
@@ -478,10 +479,11 @@ async function postJob(action, args, slot, at) {
       (action === "workflow-propose" && request !== state.workflowAskRequest) ||
       (action === "workflow-refine" && request !== state.workflowRefineBusy);
   }
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args, async: true }, at, stale);
+  var requestNonce = SNAPSHOT.nonce;
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: requestNonce, action: action, args: args, async: true }, at, stale);
   if (stale()) return null;
   if (!body || !body.ok || !body.jobId) return body;
-  var expectedNonce = SNAPSHOT.nonce;
+  var expectedNonce = SNAPSHOT.nonce === requestNonce ? requestNonce : body.nonce;
   var ref = body.jobId + "." + action;
   if (start) start.jobRef = ref;
   setJobRef(ref);

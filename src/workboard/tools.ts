@@ -25,7 +25,7 @@ import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
-import { verifyModelRoutes } from "../squad/routing/model-routing.js";
+import { verifyLocalCardRoute } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
@@ -141,6 +141,7 @@ export function registerSquadWorkboardTools(
       callGateway: deps.callGateway,
       hostConfig: deps.readHostConfig(),
       readHostConfig: deps.readHostConfig,
+      squadForMember: deps.squadForMember,
       workboard: deps.workboard,
       stateDir: deps.boardStateDir,
     });
@@ -328,7 +329,7 @@ export function registerSquadWorkboardTools(
         if (runtimeIssue) throw new SquadToolError(runtimeIssue);
         if (manifest.modelRouting === "local-only") {
           try {
-            await verifyModelRoutes(manifest, run, deps.readHostConfig(), { agentId: targetMember, model: undefined }, deps.callGateway);
+            await verifyLocalCardRoute(manifest, { agentId: targetMember }, run, deps.readHostConfig(), deps.callGateway, deps.squadForMember);
           } catch (error) {
             throw new SquadToolError(formatErrorMessage(error));
           }

@@ -10,7 +10,7 @@ const runtime = new Function(
   "state",
   [extractFunction(PANEL_APP_SOURCE, "deriveDomain"), extractFunction(PANEL_APP_SOURCE, "formForHostAgent"), extractFunction(PANEL_APP_SOURCE, "hostAddPick")].join("\n") +
     "\nreturn { formForHostAgent: formForHostAgent, hostAddPick: hostAddPick };",
-) as (state: { add: string | null }) => { formForHostAgent: (catalog: unknown, taken?: Set<string>, pick?: string) => Form; hostAddPick: () => string };
+) as (state: { add: string | null }) => { formForHostAgent: (catalog: unknown, taken?: Set<string>, pick?: string, role?: string) => Form; hostAddPick: (field?: "role") => string };
 
 const catalog = {
   agents: {
@@ -29,6 +29,8 @@ describe("the Existing-agent form opened on a named agent", () => {
     expect(runtime({ add: "host" }).hostAddPick()).toBe("");
     expect(runtime({ add: "hostile" }).hostAddPick()).toBe("");
     expect(runtime({ add: null }).hostAddPick()).toBe("");
+    const { hostAddPick, formForHostAgent } = runtime({ add: "host:scout?role=reviewer" });
+    expect(formForHostAgent(catalog, new Set(), hostAddPick(), hostAddPick("role"))).toMatchObject({ id: "scout", fields: { role: "reviewer" } });
   });
 
   it("picks the suggested agent without substituting another when it is unavailable", () => {

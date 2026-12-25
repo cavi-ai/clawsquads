@@ -399,6 +399,7 @@ export function recommendWorkflowPatterns(manifest: SquadManifest, skills?: Skil
         id: step.id,
         title: step.title,
         runner: target.member,
+        ...(target.ephemeral ? { ephemeral: target.ephemeral } : {}),
         ...(step.needs?.length ? { needs: [...step.needs] } : {}),
         ...(step.notes ? { notes: step.notes } : {}),
         ...(step.priority ? { priority: step.priority } : {}),

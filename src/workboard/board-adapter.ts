@@ -30,6 +30,7 @@ export type BoardAdapterContext = {
   callGateway?: GatewayRpcCaller;
   hostConfig?: unknown;
   readHostConfig?: () => unknown;
+  squadForMember?: (agentId: string) => SquadManifest | null | undefined;
   stateDir?: string;
   now?: () => number;
 };

@@ -96,8 +96,13 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
       // A coalesced pass can run after the manifest or the host's model selection changed.
       const manifest = deps.listManifests().find((entry) => entry.id === squadId);
       if (!manifest) return;
-      const port = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig(), readHostConfig: deps.readHostConfig });
-      await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig(), deps.callGateway);
+      const squadForMember = (id: string) => {
+        const claim = findNativeAgentClaim(deps.listManifests(), id);
+        return claim && claim !== "ambiguous" && "tier" in claim.member ? claim.manifest : undefined;
+      };
+      const hostConfig = deps.readHostConfig();
+      const port = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig, readHostConfig: deps.readHostConfig, squadForMember });
+      await verifyBoardDispatch(manifest, port, deps.run, hostConfig, deps.callGateway, squadForMember);
       const dispatched = await port.dispatch(squadId);
       const diagnostic = dispatchDiagnostic(dispatched);
       if (diagnostic) {

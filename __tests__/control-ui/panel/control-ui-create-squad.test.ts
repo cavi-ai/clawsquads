@@ -217,6 +217,21 @@ const twoHostAgents: ClawCommandRunner = async (args) => {
 };
 
 describe("createSquad: members path (host roster, no preset)", () => {
+  it.each(["prefer-local", "local-only"] as const)("keeps compatible attached agents' models in %s mode", async (modelRouting) => {
+    const registry = createSquadRegistry({ squadsDir: path.join(await tempRoot(), "squads") });
+    const key = "llama-cpp/tool";
+    const model = { primary: key, fallbacks: [] };
+    const hostConfig = { agents: { entries: { atlas: {
+      workspace: "/srv/atlas", model, utilityModel: model, subagents: { model }, modelPolicy: { allow: [key] },
+    } } } };
+    const run: ClawCommandRunner = (args) => args[0] === "models"
+      ? Promise.resolve({ code: 0, stdout: JSON.stringify({ models: [{ key, local: true, available: true }] }), stderr: "" })
+      : twoHostAgents(args);
+    const result = await createSquad({ registry, run, hostConfig }, { id: "attached", modelRouting, members: [{ id: "atlas" }] });
+    expect(result).toMatchObject({ ok: true, manifest: { modelRouting, coordinator: { id: "atlas", source: "host" } } });
+    if (result.ok) expect(result.manifest.coordinator.model).toBeUndefined();
+  });
+
   it("preserves host roles and records OpenShell for future managed members", async () => {
     const squadsDir = path.join(await tempRoot(), "squads");
     const registry = createSquadRegistry({ squadsDir });

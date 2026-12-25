@@ -76,10 +76,12 @@ const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
  * A specialist whose last recorded run is more than IDLE_DAYS old, or that has none since it was
  * first recorded more than IDLE_DAYS ago, while another member has run inside that time.
  */
-function idleMembers(input: SquadSuggestInput): SquadSuggestion[] {
+export const SQUAD_IDLE_MS = IDLE_DAYS * DAY_MS;
+
+export function suggestIdleMembers(input: SquadSuggestInput): SquadSuggestion[] {
   const { manifest, now } = input;
   const last = input.lastRunAt ?? {};
-  const since = now - IDLE_DAYS * DAY_MS;
+  const since = now - SQUAD_IDLE_MS;
   const members = listFirstClassMembers(manifest);
   return members.slice(1).flatMap((member): SquadSuggestion[] => {
     const lastRunAt = last[member.id];
@@ -251,7 +253,7 @@ function auditSuggestions(input: SquadSuggestInput): SquadSuggestion[] {
  */
 export function suggestSquadHealthChecks(input: SquadSuggestInput): SquadSuggestion[] {
   return [
-    ...idleMembers(input),
+    ...suggestIdleMembers(input),
     ...broadLeadTools(input),
     ...homogeneousModels(input),
   ];

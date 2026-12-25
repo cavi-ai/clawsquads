@@ -161,6 +161,11 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
     const windows = [...new Set(options?.tokenWindows)].filter((start) => start > since);
     const extraTokens = windows.map((_, i) => `SUM(tokens) FILTER (WHERE ended_at >= ?) AS window_${i},`).join(" ");
     const roster = options ? "AND member IN (SELECT value FROM json_each(?))" : "";
+    const scope = options?.squad;
+    const scopeClause = (table: "agent_runs" | "r2") => scope
+      ? `AND (${table}.squad_id = ? OR (${table}.squad_id IS NULL AND ${table}.member IN (SELECT value FROM json_each(?))))`
+      : "";
+    const scopeArgs = scope ? [scope.id, JSON.stringify(scope.includeLegacyFor)] : [];
     const rows = handle
       .prepare(
         `SELECT
@@ -174,14 +179,15 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
            (
              SELECT json_array(r2.model, r2.provider) FROM agent_runs r2
              WHERE r2.member = agent_runs.member AND r2.ended_at >= ? AND r2.model IS NOT NULL
+             ${scopeClause("r2")}
              ORDER BY r2.ended_at DESC, r2.rowid DESC
              LIMIT 1
            ) AS latest_model
          FROM agent_runs
-         WHERE ended_at >= ? ${roster}
+         WHERE ended_at >= ? ${roster} ${scopeClause("agent_runs")}
          GROUP BY member`,
       )
-      .all(...windows, since, since, ...(options ? [JSON.stringify(options.members)] : [])) as Array<{
+      .all(...windows, since, ...scopeArgs, since, ...(options ? [JSON.stringify(options.members)] : []), ...scopeArgs) as Array<{
       [key: `window_${number}`]: number | null;
       member: string;
       tokens: number;

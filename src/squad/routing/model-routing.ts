@@ -6,6 +6,7 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { listHostModelsFull } from "../health/squad-doctor.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../member-runtime.js";
+import { isAuthorizedSharedRef } from "../squad-registry.js";
 import type { WorkboardPort } from "../../host/host-port.js";
 import { failureText } from "../../values.js";
 
@@ -201,12 +202,34 @@ export async function verifyWorkflowRoutes(
   await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
 }
 
+type CardRunner = { id?: unknown; agentId?: unknown };
+type HomeSquadFor = (agentId: string) => SquadManifest | null | undefined;
+
+function localCardManifest(manifest: SquadManifest, card: CardRunner, homeFor?: HomeSquadFor): SquadManifest {
+  const id = card.agentId;
+  if (typeof id === "string") {
+    if (listFirstClassMembers(manifest).some((member) => member.id === id)) return manifest;
+    if (isAuthorizedSharedRef(homeFor?.(id), manifest, id)) {
+      // Verify the actual host route without treating the borrowed agent as owned by the consumer.
+      return { ...manifest, specialists: [...manifest.specialists, { id, source: "host" }] };
+    }
+  }
+  throw new Error(`Local only requires a squad member assigned to Workboard card ${String(card.id)}.`);
+}
+
 /** Board membership alone does not say which agent will execute a card. */
-export function verifyLocalCardRunners(manifest: SquadManifest, cards: readonly { id?: unknown; agentId?: unknown }[]): void {
+export function verifyLocalCardRunners(manifest: SquadManifest, cards: readonly CardRunner[]): void {
   if (manifest.modelRouting !== "local-only") return;
-  const members = new Set(listFirstClassMembers(manifest).map((member) => member.id));
-  const outside = cards.find((card) => typeof card.agentId !== "string" || !members.has(card.agentId));
-  if (outside) throw new Error(`Local only requires a squad member assigned to Workboard card ${String(outside.id)}.`);
+  for (const card of cards) localCardManifest(manifest, card);
+}
+
+export async function verifyLocalCardRoute(
+  manifest: SquadManifest, card: CardRunner, run: ClawCommandRunner,
+  hostConfig: unknown, callGateway?: GatewayRpcCaller, homeFor?: HomeSquadFor,
+): Promise<void> {
+  if (manifest.modelRouting !== "local-only") return;
+  const routed = localCardManifest(manifest, card, homeFor);
+  await verifyModelRoutes(routed, run, hostConfig, { agentId: card.agentId as string }, callGateway);
 }
 
 export async function verifyBoardDispatch(
@@ -215,6 +238,7 @@ export async function verifyBoardDispatch(
   run: ClawCommandRunner,
   hostConfig: unknown,
   callGateway?: GatewayRpcCaller,
+  homeFor?: HomeSquadFor,
 ): Promise<void> {
   if (!needsDispatchCheck(manifest)) return;
   const listed = await port.listCards(manifest.id);
@@ -226,8 +250,15 @@ export async function verifyBoardDispatch(
   const issue = await acpDispatchIssue(manifest, queued.map(card => card.agentId), hostConfig);
   if (issue) throw new Error(issue);
   if (manifest.modelRouting !== "local-only") return;
-  verifyLocalCardRunners(manifest, queued);
+  const shared = new Map<string, SquadManifest>();
+  for (const card of queued) {
+    const routed = localCardManifest(manifest, card, homeFor);
+    if (routed !== manifest) shared.set(card.agentId as string, routed);
+  }
   await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
+  for (const [agentId, routed] of shared) {
+    await verifyModelRoutes(routed, run, hostConfig, { agentId }, callGateway);
+  }
 }
 
 /** The native per-agent override policy and strict model chains cover ordinary turns and retries. */

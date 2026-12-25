@@ -3,7 +3,7 @@ import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
 import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
-import { verifyBoardDispatch, verifyLocalCardRunners, verifyModelRoutes } from "../../../squad/routing/model-routing.js";
+import { verifyBoardDispatch, verifyLocalCardRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
 import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
@@ -22,11 +22,13 @@ import { asRecord, fail, failureText } from "../../../values.js";
 
 function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
   const hostConfig = deps.readHostConfig?.();
+  const squadForMember = (id: string) => deps.registry?.byMember(id)?.manifest;
   const { adapterId, port } = resolveBoardPort(manifest, {
     run: deps.run,
     callGateway: deps.callGateway,
     hostConfig,
     readHostConfig: deps.readHostConfig,
+    squadForMember,
     workboard: deps.workboard,
     boardRegistry: deps.boardAdapters,
     stateDir: deps.boardStateDir,
@@ -41,7 +43,7 @@ function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
     : (cardId: string, agentId?: string) => deps.startCard
         ? deps.startCard(cardId, deps.run, deps.callGateway)
         : startSquadCardViaGateway(cardId, deps.run, deps.callGateway, port, agentId);
-  return { adapterId, hostConfig, port, usePort, startCard };
+  return { adapterId, hostConfig, port, usePort, startCard, squadForMember };
 }
 
 function cardWorkspaceReconciliation(
@@ -142,7 +144,7 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   if (!cardId) {
     return { errors: [`${action} needs cardId`] };
   }
-  const { port, usePort } = boardOps(deps, manifest);
+  const { port, usePort, squadForMember } = boardOps(deps, manifest);
   const allowArchived = action === "review-discard";
   const listed = await port.listCards(manifest.id, allowArchived ? { includeArchived: true } : undefined);
   if (!listed.ok && listed.kind === "refused") {
@@ -172,8 +174,7 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   }
   if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard") {
     try {
-      verifyLocalCardRunners(manifest, [card]);
-      await verifyModelRoutes(manifest, deps.run, deps.readHostConfig?.(), { agentId: card.agentId as string }, deps.callGateway);
+      await verifyLocalCardRoute(manifest, card, deps.run, deps.readHostConfig?.(), deps.callGateway, squadForMember);
     } catch (error) {
       return { errors: [formatErrorMessage(error)] };
     }
@@ -404,9 +405,9 @@ export async function runDispatch(deps: PanelActionDeps, manifest: SquadManifest
   if (args.confirm !== true) {
     return { ok: false, errors: ["dispatch needs confirm:true"] };
   }
-  const { port } = boardOps(deps, manifest);
+  const { port, squadForMember } = boardOps(deps, manifest);
   try {
-    await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig?.(), deps.callGateway);
+    await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig?.(), deps.callGateway, squadForMember);
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }

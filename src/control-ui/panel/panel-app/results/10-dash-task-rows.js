@@ -359,7 +359,12 @@ function resultsRoutingFallbackChart() {
 /** Embeds server-rendered SVG charts (`tokensByDayChart`, `tokensByMemberChart`, `routingChart` from `?records=1`) directly inside Results,
  * falling back to session-scoped `--viz-*` SVG charts when no board card runs exist yet. */
 function resultsChartsMarkup() {
-  if (typeof ensureRecords === "function" && typeof state !== "undefined" && state.view === "#results") ensureRecords(false);
+  if (typeof ensureRecords === "function" && typeof state !== "undefined" && state.view === "#results") {
+    var live = state.live;
+    var ledger = live?.ledger?.ok ? live.ledger.data.summary : null;
+    var finished = live?.cards?.ok ? live.cards.data.finished : null;
+    ensureRecords(false, JSON.stringify([ledger, finished]));
+  }
   var rec = typeof recordsFor === "function" ? recordsFor() : null;
   var recHtml = rec && !rec.loading && !rec.error && rec.html ? rec.html : "";
   var byDay = extractRecordsVizFigure(recHtml, "tokens-by-day");

@@ -71,7 +71,7 @@ function renderSyncBlock() {
 }
 /** Squad staffing & health checks relocated from Workshop into Team Check (broad-lead-tools,
  * model-assignment, idle-member). Pure over the snapshot so it runs cleanly in tests too. */
-function staffingChecksModel(snapshot) {
+function staffingChecksModel(snapshot, idleMembers) {
   var manifest = snapshot && snapshot.manifest;
   if (!manifest) return [];
   var out = [];
@@ -120,30 +120,11 @@ function staffingChecksModel(snapshot) {
       });
     }
   }
-  var snapMembers = (snapshot && snapshot.members) || [];
-  var idleCutoff = Date.now() - 14 * 86400000;
-  var hasRecent = false;
-  for (var si = 0; si < snapMembers.length; si++) {
-    if ((snapMembers[si].lastRunAt || 0) >= idleCutoff) { hasRecent = true; break; }
-  }
-  if (hasRecent) {
-    for (var mi = 1; mi < snapMembers.length; mi++) {
-      var sm = snapMembers[mi];
-      if (typeof sm.lastRunAt === "number" && sm.lastRunAt < idleCutoff) {
-        var idleDays = Math.floor((Date.now() - sm.lastRunAt) / 86400000);
-        out.push({
-          kind: "idle-member",
-          memberId: sm.id,
-          title: sm.id + " has not run in " + idleDays + " days",
-          detail: "Assign a workflow step or review whether it should stay in the squad.",
-        });
-      }
-    }
-  }
+  for (var check of idleMembers || []) out.push({ kind: "idle-member", ...check });
   return out;
 }
 function renderStaffingChecks() {
-  var checks = staffingChecksModel(typeof SNAPSHOT !== "undefined" ? SNAPSHOT : null);
+  var checks = staffingChecksModel(SNAPSHOT, state.live?.idleMembers);
   if (!checks.length) return "";
   var rows = "";
   for (var i = 0; i < checks.length; i++) {

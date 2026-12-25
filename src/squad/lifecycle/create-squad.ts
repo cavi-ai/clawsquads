@@ -15,7 +15,7 @@ import { DEFAULT_PRESET, instantiatePreset, loadPreset, listPresetNames, Unknown
 import { buildDoctorContext, listHostModelsFull, runSquadDoctor } from "../health/squad-doctor.js";
 import { setupModelIssue, withSetupRouting, type SetupModelChoices } from "../routing/model-routing.js";
 import type { ModelRouting } from "../../manifest/squad-manifest.js";
-import { newSquadSandbox, parseSquadManifest, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, newSquadSandbox, parseSquadManifest, type SquadManifest } from "../../manifest/squad-manifest.js";
 import type { DoctorFinding } from "../squad-method.js";
 import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
 import { ManifestExistsError } from "../../manifest/squad-history.js";
@@ -176,7 +176,10 @@ async function writeNewSquad(
     (routing === "prefer-local" || routing === "local-only") &&
     !trimmedString(setup?.localModel) &&
     !setup?.roleModels;
-  if (needsAutoLocal && setup) {
+  const original = needsAutoLocal ? parseSquadManifest(manifestObject) : undefined;
+  const hasManaged = original?.ok && (original.manifest.ephemerals.length > 0 ||
+    listFirstClassMembers(original.manifest).some((member) => member.source !== "host"));
+  if (hasManaged && setup) {
     try {
       const models = await listHostModelsFull(deps.run, { fallbackAgentId: options.roster?.[0]?.id ?? null });
       const recommended = models.find((model) => availableLocalModel(model));

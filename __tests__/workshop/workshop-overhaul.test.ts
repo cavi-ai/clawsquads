@@ -82,6 +82,10 @@ describe("Workshop & Workflow regression guards", () => {
     const slots = bindRoleSlots(manifest);
     expect(slots.get("librarian")?.member).toBe("sage");
     expect(slots.get("researcher")).toMatchObject({ member: "sage", ephemeral: "trend-scout" });
+
+    const lane = squad({ ephemerals: [{ id: "archivist", owner: "atlas", role: "librarian", domain: "library", purpose: "Ingest one clip" }] });
+    const recommendation = recommendWorkflowPatterns(lane).find((item) => item.patternId === "clip-ingest-synthesize");
+    expect(recommendation?.workflow.steps).toEqual(expect.arrayContaining([expect.objectContaining({ runner: "atlas", ephemeral: "archivist" })]));
   });
 
   it("never suggests engineering dev workflows to marketing squads and removes hardcoded (Sage)", async () => {

@@ -1,4 +1,4 @@
-import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { AgentRunPort, AgentUsageByMember, LedgerStatus } from "./ledger-types.js";
 
 type MemberBudgetPeriod = "day" | "week";
@@ -25,8 +25,9 @@ export function readBudgetUsage(
   if (live) windows.push(now - PERIOD_MS.month);
   if (!windows.length) return { usage: {}, members: [] };
   const since = Math.min(...windows);
-  const ids = (live || manifest.budget ? roster : budgeted).map((member) => member.id);
-  const usage = ledger.usageByMember(since, { members: ids, tokenWindows: windows });
+  const owned = (live || manifest.budget ? roster : budgeted).map((member) => member.id);
+  const ids = live || manifest.budget ? [...new Set([...owned, ...listSharedMembers(manifest).map((ref) => ref.id)])] : owned;
+  const usage = ledger.usageByMember(since, { members: ids, tokenWindows: windows, squad: { id: manifest.id, includeLegacyFor: owned } });
   const usedBy = (id: string, period: SquadBudgetPeriod) => {
     const start = now - PERIOD_MS[period];
     return (start === since ? usage[id]?.tokens : usage[id]?.tokensBySince?.[start]) ?? 0;

@@ -29,6 +29,7 @@ import { parentIds, stringList } from "../../workboard/card-links.js";
 import type { PanelReviewItem } from "../../workboard/review-queue.js";
 import { readRunReadiness, type ImageProbe, type OpenShellProbe, type RunReadiness } from "../../host/run-readiness.js";
 import { failureText } from "../../values.js";
+import { SQUAD_IDLE_MS, suggestIdleMembers } from "../../workshop/squad-suggest.js";
 
 /** A failed source keeps the raw host message in `reason` and adds `errorSummary`, the plain sentence the tab shows. */
 export type LiveSource<T> = { ok: true; data: T; ms: number } | { ok: false; reason: string; errorSummary: string; ms: number };
@@ -54,7 +55,7 @@ export type LedgerLiveData = SampleCardsResult & {
 };
 /** What a running card's member has done so far in this run. */
 export type CardActivity = { calls: number; tokens: number; tools: number; lastAt: number; tool?: string; toolAt?: number; thinkingSince?: number };
-export type LiveData = { squadBudget?: SquadBudgetState; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; interruptedDirectRuns?: DirectRunIdentity[]; langGraphApprovals?: Awaited<ReturnType<typeof readLangGraphApprovals>>; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
+export type LiveData = { squadBudget?: SquadBudgetState; idleMembers?: Array<{ memberId: string; title: string; detail: string }>; promotions?: EphemeralPromotion[]; matrix?: ReturnType<typeof memberMatrix>; activity?: Record<string, CardActivity>; directApprovals?: SavedDirectApproval[]; interruptedDirectRuns?: DirectRunIdentity[]; langGraphApprovals?: Awaited<ReturnType<typeof readLangGraphApprovals>>; at: number; gateway: LiveSource<GatewayRoster>; cards: LiveSource<CardsByMember>; usage: LiveSource<UsageByMember>; knowledge: KnowledgeLive; ledger?: LiveSource<LedgerLiveData>; /** Card branches that are not merged yet, the most important first. */ reviews?: PanelReviewItem[]; runs?: LiveSource<Record<string, RunReadiness>>; guard?: LiveSource<GuardData> };
 export type LiveDataDeps = {
   modelLocality?: ModelLocality;
   run: ClawCommandRunner;
@@ -201,7 +202,6 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   const sharedRefs = listSharedMembers(manifest);
   const sharedById = new Map(sharedRefs.map((ref) => [ref.id, ref]));
   const sharedIds = sharedRefs.map((ref) => ref.id);
-  const sharedOutIds = new Set(owned.filter((m) => m.sharedWith?.length).map((m) => m.id));
   const members = [...ownedMembers, ...sharedIds];
   // OpenShell sees the native execution identity. Guard actions address the manifest role.
   const roles = new Map(nativeAgentClaims(manifest).map(({ agentId, member }) => [agentId, member.id]));
@@ -378,35 +378,36 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   // is gone from the live path entirely. Cost is a separate fact the ledger does not have until an
   // operator runs `clawsquads ledger backfill`, so it always reads null here.
   let squadBudget: SquadBudgetState | undefined;
+  let idleMembers: LiveData["idleMembers"];
   const usage = source("usage", deps, async () => {
     if (!deps.ledger) {
       throw new Error("ledger unavailable");
     }
     const now = (deps.now ?? Date.now)();
-    const since30d = now - SUMMARY_WINDOW_MS;
-    const { usage: byMember, members: states, squad } = readBudgetUsage(manifest, deps.ledger.store, now, { live: true });
+    const store = deps.ledger.store;
+    const { usage: byMember, members: states, squad } = readBudgetUsage(manifest, store, now, { live: true });
     squadBudget = squad;
-    const budgets = new Map(states.map(({ member, ...budget }) => [member, budget]));
-    const result: UsageByMember = {};
-    const scopedUsage = (id: string, includeUnscoped: boolean) => {
-      const runs = deps.ledger!.store
-        .listAgentRuns({ member: id, since: since30d })
-        .filter((run) => run.squadId === manifest.id || (includeUnscoped && run.squadId === undefined));
-      let tokens = 0;
-      let lastActivityAt: number | undefined;
-      let model: string | undefined;
-      for (const run of runs) {
-        tokens += run.tokens;
-        if (lastActivityAt === undefined || run.endedAt > lastActivityAt) {
-          lastActivityAt = run.endedAt;
-          if (run.model) model = run.model;
+    const idleCutoff = now - SQUAD_IDLE_MS;
+    if (ownedMembers.some((id) => (byMember[id]?.lastActivityAt ?? 0) >= idleCutoff)) {
+      const missing = ownedMembers.slice(1).filter((id) => byMember[id]?.lastActivityAt === undefined);
+      const older = missing.length ? store.usageByMember(0, { members: missing, squad: { id: manifest.id, includeLegacyFor: missing } }) : {};
+      const lastRunAt: Record<string, number> = Object.create(null);
+      const knownSince: Record<string, number> = Object.create(null);
+      for (const id of ownedMembers) {
+        const last = byMember[id]?.lastActivityAt ?? older[id]?.lastActivityAt;
+        if (last !== undefined) lastRunAt[id] = last;
+        else if (id !== manifest.coordinator.id) {
+          const stamp = store.listStamps(id)[0];
+          if (stamp) knownSince[id] = stamp.at;
         }
       }
-      return { tokens, runs: runs.length, lastActivityAt, model };
-    };
+      idleMembers = suggestIdleMembers({ manifest, now, lastRunAt, knownSince }).flatMap((entry) =>
+        entry.member ? [{ memberId: entry.member.id, title: entry.title, detail: entry.why[0]! }] : []);
+    }
+    const budgets = new Map(states.map(({ member, ...budget }) => [member, budget]));
+    const result: UsageByMember = {};
     for (const id of ownedMembers) {
-      const scoped = sharedOutIds.has(id) ? scopedUsage(id, true) : undefined;
-      const entry = scoped ?? byMember[id];
+      const entry = byMember[id];
       const budget = budgets.get(id);
       result[id] = {
         tokens30d: entry?.tokens ?? 0,
@@ -419,13 +420,13 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       };
     }
     for (const ref of sharedRefs) {
-      const scoped = scopedUsage(ref.id, false);
+      const scoped = byMember[ref.id];
       result[ref.id] = {
-        tokens30d: scoped.tokens,
+        tokens30d: scoped?.tokens ?? 0,
         cost30d: null,
-        missingCostEntries: scoped.runs,
-        ...(scoped.lastActivityAt !== undefined ? { lastActivityAt: scoped.lastActivityAt } : {}),
-        ...(scoped.model !== undefined ? { model: scoped.model } : {}),
+        missingCostEntries: scoped?.runs ?? 0,
+        ...(scoped?.lastActivityAt !== undefined ? { lastActivityAt: scoped.lastActivityAt } : {}),
+        ...(scoped?.model !== undefined ? { model: scoped.model } : {}),
         source: "ledger",
         shared: true,
         homeSquad: ref.homeSquad,
@@ -526,6 +527,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   const live = { at: (deps.now ?? Date.now)(), gateway: g, cards: c, usage: u, knowledge: k, ...(squadBudget ? { squadBudget } : {}), ...(ledger ? { ledger } : {}), ...(reviews.length ? { reviews } : {}), ...(r ? { runs: r } : {}), ...(guard ? { guard } : {}) };
   const activity = {
     ...live,
+    ...(idleMembers?.length ? { idleMembers } : {}),
     ...(d.ok && d.data.approvals.length ? { directApprovals: d.data.approvals } : {}),
     ...(d.ok && d.data.interrupted.length ? { interruptedDirectRuns: d.data.interrupted } : {}),
     ...(l.length ? { langGraphApprovals: l } : {}),

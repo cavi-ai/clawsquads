@@ -183,7 +183,7 @@ function toggleMember(draft, id, checked) {
   if (!checked && idx !== -1) members.splice(idx, 1);
   var coordinator = draft.coordinator || "";
   var leaderGone = (!checked && coordinator === id) || !coordinator;
-  if (leaderGone) coordinator = members[0] || "";
+  if (leaderGone) coordinator = draft.preset ? "" : members[0] || "";
   return Object.assign({}, draft, { members: members, coordinator: coordinator });
 }
 /** New draft with id as coordinator; id is added to members first when it was not already checked — the
@@ -241,14 +241,11 @@ function createArgs(draft) {
   if (!id) {
     return { errors: ["id is required"] };
   }
-  var autoLocal = !draft.localModel && typeof state !== "undefined" && state && state.catalog && state.catalog.models && state.catalog.models.ok
-    ? (state.catalog.models.data.find(function (m) { return m && m.local === true && m.available === true; }) || {}).key || ""
-    : "";
-  var chosenLocal = draft.localModel || autoLocal;
   var memberRoles = draft.memberRoles && typeof draft.memberRoles === "object" ? draft.memberRoles : {};
   var memberDomains = draft.memberDomains && typeof draft.memberDomains === "object" ? draft.memberDomains : {};
   if (preset) {
     var args = { preset: preset, id: id, name: draft.name || "" };
+    var chosenLocal = draft.localModel || (typeof state !== "undefined" && state ? recommendedLocalModel(state.catalog) : "");
     if (draft.roleModels && Object.keys(draft.roleModels).length) args.roleModels = { ...draft.roleModels };
     if (draft.modelRouting && draft.modelRouting !== "current") {
       if (!chosenLocal && !args.roleModels) return { errors: ["Choose a local model or set a model for each role."] };
@@ -261,7 +258,8 @@ function createArgs(draft) {
     if (draft.backend) args.backend = draft.backend;
     if (draft.skin && String(draft.skin).trim()) args.skin = String(draft.skin).trim();
     if (draft.namingTheme && String(draft.namingTheme).trim()) args.namingTheme = String(draft.namingTheme).trim();
-    if (draft.lead && String(draft.lead).trim() && preset !== "starter-squad") args.coordinator = String(draft.lead).trim();
+    var hostLead = draft.coordinator || (preset !== "starter-squad" ? draft.lead : "");
+    if (hostLead) args.coordinator = hostLead;
     if (draft.hostOverrides && typeof draft.hostOverrides === "object" && Object.keys(draft.hostOverrides).length) {
       args.hostOverrides = { ...draft.hostOverrides };
     }
@@ -269,12 +267,13 @@ function createArgs(draft) {
       var hybridMembers = [];
       for (var hm = 0; hm < members.length; hm++) {
         var hId = members[hm];
+        if (hId === hostLead) continue;
         var hEntry = { id: hId, source: "host" };
         if (memberRoles[hId]) hEntry.role = memberRoles[hId];
         if (memberDomains[hId]) hEntry.domain = memberDomains[hId];
         hybridMembers.push(hEntry);
       }
-      args.members = hybridMembers;
+      if (hybridMembers.length) args.members = hybridMembers;
     }
     if (draft.memberNames && typeof draft.memberNames === "object") {
       var customNames = {};
@@ -303,7 +302,6 @@ function createArgs(draft) {
   if (draft.backend) out.backend = draft.backend;
   if (draft.modelRouting && draft.modelRouting !== "current") {
     out.modelRouting = draft.modelRouting;
-    if (chosenLocal) out.localModel = chosenLocal;
   }
   if (draft.sharedDir) out.sharedDir = draft.sharedDir;
   if (draft.privateRoot) out.privateRoot = draft.privateRoot;
@@ -377,7 +375,8 @@ function explicitSetupModelFields(draft, preset, attr) {
     if (role.owner) tier += " · " + role.owner;
     if (role.delegates) tier += " → " + role.delegates.join(", ");
     var heading = "<span><strong>" + esc(title) + "</strong><small>" + esc(tier) + "</small></span>";
-    if (!i && draft.lead) return '<div class="role-pick">' + heading + '<span>' + esc(draft.lead) + ' · Host model</span></div>';
+    var hostLead = draft.coordinator || draft.lead;
+    if (!i && hostLead) return '<div class="role-pick">' + heading + '<span>' + esc(hostLead) + ' · Host model</span></div>';
     var hint = advice[role.id];
     var best = hint && hint[mode];
     var selected = draft.roleModels && draft.roleModels[role.id];
@@ -596,9 +595,10 @@ async function submitCreate() {
   }
   state.create = null;
   if (SNAPSHOT.configured === false) {
-    reopenOnSquad(parsed.snapshot.squad.id, "#fight");
+    reopenOnSquad(parsed.snapshot.squad.id, "#fight&up=1");
     return;
   }
   replaceSnapshot(parsed.snapshot);
   enterSquad();
+  openStartStep("");
 }

@@ -20,6 +20,10 @@ import { createSquadMemoryCorpusSupplement } from "../../src/memory/corpus-suppl
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
 import { disbandSquad, sharedConsumersOf } from "../../src/squad/lifecycle/squad-disband.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
+import { checkProvisioning, resolveProvisioning } from "../../src/squad/lifecycle/squad-provisioning.js";
+import { readBudgetUsage } from "../../src/ledger/member-budget.js";
+import { registerEphemeralSpawnHook } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
+import { verifyBoardDispatch } from "../../src/squad/routing/model-routing.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildMemberConfigPatch, removeMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { squadContextFor } from "../../src/squad/squad-context-hook.js";
@@ -346,21 +350,20 @@ describe("Option B multi-team shared specialists", () => {
       isAuthorizedConsumer: (target, consumer) => isAuthorizedConsumer(registry, target, consumer),
       storeFor,
     });
-    const suppHits = await (supplement.search as (args: Record<string, unknown>) => Promise<Array<{ snippet: string }>>)({
+    const agentSessionKey = "agent:scout:clawsquads:alpha-team:card:c99";
+    const suppHits = await supplement.search({
       query: "token42",
       agentId: "scout",
-      sessionKey: "agent:scout:clawsquads:alpha-team:card:c99",
+      agentSessionKey,
     });
     expect(suppHits.map((h) => h.snippet).join(" ")).toContain("good shared note");
     expect(suppHits.map((h) => h.snippet).join(" ")).not.toContain(homeSecret.text);
     expect(suppHits.map((h) => h.snippet).join(" ")).not.toContain("alpha-private-lead");
     expect(
-      await (supplement.get as (args: Record<string, unknown>) => Promise<unknown>)({
-        lookup: alphaPrivate.id,
-        agentId: "scout",
-        sessionKey: "agent:scout:clawsquads:alpha-team:card:c99",
-      }),
+      await supplement.get({ lookup: alphaPrivate.id, agentId: "scout", agentSessionKey }),
     ).toBeNull();
+    expect(await supplement.get({ lookup: homeSecret.id, agentId: "scout", agentSessionKey })).toBeNull();
+    expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: "agent:scout:subagent:workboard-removed-c1" })).toEqual([]);
 
     homeStore.close();
     alphaStore.close();
@@ -402,6 +405,59 @@ describe("Option B multi-team shared specialists", () => {
       squadDir,
     );
     expect(overridden.warnings?.length).toBe(1);
+  });
+
+  it("checks current shared authorization before provisioning and on each explicit native launch", async () => {
+    const { home, alpha, beta } = baseSquads();
+    const registry = await writeRegistry([home, alpha, beta]);
+    const config = { agents: { defaults: { sandbox: { backend: "docker" } } } };
+    const check = (squad: SquadManifest) => checkProvisioning(resolveProvisioning(squad, buildSquadPlan(squad), config),
+      async () => ({ code: 0, stdout: "", stderr: "" }), registry);
+    await expect(check(alpha)).resolves.toBeUndefined();
+    await expect(check(beta)).rejects.toThrow(/scout.*sharedWith/);
+
+    const { api, emit } = fakeToolApi(() => ({}));
+    registerEphemeralSpawnHook(api, { router: routerFor(registry), squadsForProfile: () => [],
+      listManifests: () => registry.list().flatMap((entry) => entry.manifest ? [entry.manifest] : []) });
+    const launch = (toolName: string, agentId = "alpha-lead") =>
+      emit("before_tool_call", { toolName, params: { agentId: "scout" } }, { agentId });
+    expect(launch("sessions_spawn")).toBeUndefined();
+    expect(launch("sessions_create", "beta-lead")).toMatchObject({ block: true });
+    const revoked = { ...home, specialists: home.specialists.map((member) => member.id === "scout" ? { ...member, sharedWith: [] } : member) };
+    await fs.writeFile(registry.get(home.id)!.path, JSON.stringify(revoked));
+    expect(launch("sessions_spawn")).toMatchObject({ block: true });
+    expect(launch("sessions_create")).toMatchObject({ block: true });
+    await expect(check(alpha)).rejects.toThrow(/scout.*sharedWith/);
+  });
+
+  it("verifies an authorized shared assignee's local route for assignment and board dispatch", async () => {
+    const { home, alpha } = baseSquads();
+    const key = "llama-cpp/local";
+    const strict = mustParse({
+      ...alpha, modelRouting: "local-only", board: { adapter: "internal" },
+      coordinator: { ...alpha.coordinator, model: key },
+      specialists: alpha.specialists.map((member) => ({ ...member, model: key })),
+    });
+    const registry = await writeRegistry([home, strict]);
+    const model = { primary: key, fallbacks: [] };
+    const policy = { model, utilityModel: model, subagents: { model }, modelPolicy: { allow: [key] } };
+    const config = { agents: { entries: { scout: { ...policy }, "alpha-lead": policy, "alpha-dev": policy } } };
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ models: [{ key, available: true, local: true }] }), stderr: "" });
+    const squadForMember = (id: string) => registry.byMember(id)?.manifest ?? null;
+    const port = createInternalBoardPort({ stateDir: await makeTempDir("clawsquads-local-shared-") });
+    const { api, tools } = fakeToolApi(() => ({ agentId: "alpha-lead" }));
+    registerSquadWorkboardTools(api, {
+      squadForMember, squadForId: (id) => registry.get(id)?.manifest ?? null,
+      squadIds: () => routerFor(registry).squadIds(), readHostConfig: () => config,
+      run, workboard: port,
+    });
+    const assigned = await tools.get("squad_assign")!.execute("local", { member: "scout", task: "Compare two items" });
+    const card = assigned.details.card as { cardId: string };
+    await port.updateCard({ id: card.cardId, patch: { status: "ready" } });
+    await expect(verifyBoardDispatch(strict, port, run, config, undefined, squadForMember)).resolves.toBeUndefined();
+    await expect(verifyBoardDispatch(strict, port, run, config, undefined, () => null)).rejects.toThrow(/requires a squad member/);
+    config.agents.entries.scout.modelPolicy = { allow: [key, "cloud/remote"] };
+    await expect(verifyBoardDispatch(strict, port, run, config, undefined, squadForMember)).rejects.toThrow(/scout.*do not guarantee local-only/);
   });
 
   it("allows shared specialist squad_handoff read/write on an authorized consumer workflow card", async () => {
@@ -593,6 +649,10 @@ describe("Option B multi-team shared specialists", () => {
     expect(ledger.listAgentRuns({ squadId: "alpha-team" })).toMatchObject([{ member: "scout", tokens: 400 }]);
     expect(ledger.listAgentRuns({ squadId: "shared-services" })).toMatchObject([{ member: "scout", tokens: 70 }]);
 
+    const budget = { tokens: 100, period: "day" } as const;
+    expect(readBudgetUsage({ ...alpha, budget }, ledger, now, { member: "scout" }).squad).toMatchObject({ used: 400, paused: true });
+    expect(readBudgetUsage({ ...home, budget }, ledger, now, { member: "scout" }).squad).toMatchObject({ used: 70, paused: false });
+
     const homeStamp = ledger.recordStamp({ member: "scout", at: now - 5000, skills: [{ name: "web", sha256: "abc" }] });
     const sampler = createLedgerSampler({ store: ledger, run: async () => ({ code: 0, stdout: "", stderr: "" }) });
     const alphaLive = await buildLiveData(alpha, {}, {
@@ -607,6 +667,11 @@ describe("Option B multi-team shared specialists", () => {
     expect(alphaLive.usage.ok && alphaLive.usage.data.scout).toMatchObject({ tokens30d: 400, shared: true, homeSquad: "shared-services" });
     expect(alphaLive.ledger?.ok && alphaLive.ledger.data.stamps.scout?.find((s) => s.id === homeStamp.id)).toBeUndefined();
 
+    const old = now - 40 * 86_400_000;
+    ledger.recordStamp({ member: "sage", at: old, skills: [] });
+    ledger.recordAgentRun({ runId: "legacy", member: "private-ops", startedAt: old - 1000, endedAt: old,
+      success: true, inputTokens: 2, outputTokens: 1, tokens: 3, calls: 1 });
+
     const homeLive = await buildLiveData(home, {}, {
       run: async () => ({ code: 0, stdout: "{}", stderr: "" }),
       readHostAgents: async () => [{ id: "scout", workspace: "/ws/scout" }],
@@ -616,6 +681,10 @@ describe("Option B multi-team shared specialists", () => {
       now: () => now,
     });
     expect(homeLive.usage.ok && homeLive.usage.data.scout?.tokens30d).toBe(70);
+    expect(homeLive.idleMembers).toEqual([
+      expect.objectContaining({ memberId: "sage", title: "sage has no recorded run" }),
+      expect.objectContaining({ memberId: "private-ops", title: "private-ops has not run in 40 days" }),
+    ]);
 
     const roster = buildSquadRoster(alpha, "alpha-lead");
     expect(roster.members.find((m) => m.id === "scout")).toMatchObject({ shared: true, homeSquad: "shared-services" });

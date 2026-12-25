@@ -256,6 +256,14 @@ describe("memberRows (D3)", () => {
 });
 
 describe("createArgs (D3)", () => {
+  it("keeps the preset lead when checking hosts and honors an explicit coordinator choice", () => {
+    const { createArgs, toggleMember, setCoordinator } = loadCreateMemberHelpers();
+    const draft = toggleMember({ id: "alpha", preset: "starter-squad", members: [], coordinator: "" }, "atlas", true);
+    expect(createArgs(draft)).toMatchObject({ members: [{ id: "atlas", source: "host" }] });
+    expect(createArgs(draft)).not.toHaveProperty("coordinator");
+    expect(createArgs(setCoordinator(draft, "vale"))).toMatchObject({ coordinator: "vale", members: [{ id: "atlas", source: "host" }] });
+  });
+
   it("builds the members path when no preset is picked", () => {
     const { createArgs } = loadCreateMemberHelpers();
     const args = createArgs({ id: "alpha", name: "Alpha Squad", members: ["atlas", "vale"], coordinator: "vale" });

@@ -44,9 +44,12 @@ describe("squad suggestions in the list", () => {
       ledger.recordAgentRun({ runId: `${member}-${endedAt}`, member, startedAt: endedAt - 60_000, endedAt, success: true, inputTokens: 10, outputTokens: 5, tokens: 15, calls: 1 });
     ran("quill", now - 20 * day);
     ran("brick", now - day);
-    const { squad, notes } = await listWorkshop({ ...deps, sources: { run: workshopHostRun, activity: ledger }, now: () => now }, manifest());
+    const calls: string[][] = [];
+    const run: typeof workshopRun = async (args) => (calls.push(args), workshopHostRun(args));
+    const { squad, notes } = await listWorkshop({ ...deps, sources: { run, activity: ledger }, now: () => now }, manifest());
     expect(notes).toEqual([]);
     expect(squad).toEqual([]);
+    expect(calls.some((args) => args[0] === "skills" && args.includes("scout"))).toBe(false);
     expect(await applyWorkshopItem({ ...deps, sources: { run: workshopHostRun } }, manifest(), SCOUT_ITEM)).toEqual({
       ok: false,
       errors: [`${SCOUT_ITEM} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`],
