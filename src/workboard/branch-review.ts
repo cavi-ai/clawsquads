@@ -103,13 +103,15 @@ export async function returnCardWithNotes(
   card: { id: string; updatedAt: number; metadata?: { comments?: unknown[] } },
   notes: readonly string[],
   at: number,
+  reconcile?: { workspace: Record<string, unknown>; agentId: string },
 ): Promise<{ ok: true } | Failure> {
   const comments = notes.map((body) => ({ id: randomUUID(), body, createdAt: at }));
-  const moved = await port.updateCard({
+  const update = {
     id: card.id,
     expectedUpdatedAt: card.updatedAt,
-    patch: { status: "todo", metadata: { comments: [...(card.metadata?.comments ?? []), ...comments] } },
-  });
+    patch: { status: "todo", ...(reconcile ? { workspace: reconcile.workspace } : {}), metadata: { comments: [...(card.metadata?.comments ?? []), ...comments] } },
+  };
+  const moved = await (reconcile ? port.updateCard(update, reconcile.agentId) : port.updateCard(update));
   return moved.ok ? { ok: true } : fail(...moved.errors);
 }
 

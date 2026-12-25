@@ -71,6 +71,14 @@ export function agentSandboxMode(hostConfig: unknown, agentId: string): string {
   return asString(asRecord(agentEntry(hostConfig, agentId)?.sandbox)?.mode) ?? asString(asRecord(defaults?.sandbox)?.mode) ?? "off";
 }
 
+/** True only when the agent's own config or `agents.defaults.sandbox.mode` explicitly sets `"off"`. */
+export function explicitAgentSandboxOff(hostConfig: unknown, agentId: string): boolean {
+  const ownMode = asString(asRecord(agentEntry(hostConfig, agentId)?.sandbox)?.mode);
+  if (ownMode !== undefined) return ownMode === "off";
+  const defaults = asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults);
+  return asString(asRecord(defaults?.sandbox)?.mode) === "off";
+}
+
 export function agentSandboxScope(hostConfig: unknown, agentId: string): string {
   const defaults = asRecord(asRecord(asRecord(hostConfig)?.agents)?.defaults);
   return asString(asRecord(agentEntry(hostConfig, agentId)?.sandbox)?.scope) ?? asString(asRecord(defaults?.sandbox)?.scope) ?? "agent";
