@@ -20,7 +20,7 @@ import { agentEntry, openshellPlugin } from "../../host/host-sandbox.js";
 import { baselinePolicyPath, creationPolicyError, lintOpenShellPolicyFile, requiredLandlock } from "../../host/openshell/openshell-policy.js";
 import type { ProbeExec } from "../../host/run-readiness.js";
 import { listFirstClassMembers, listProjects, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
+import { collectHostSkillSearchDirs, resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
 import { resolveSquadMemoryDir } from "../squad-memory.js";
 import { SQUAD_METHOD, type DoctorContext, type DoctorFinding } from "../squad-method.js";
 import { failureText } from "../../values.js";
@@ -288,6 +288,7 @@ export async function buildDoctorContext(
     ctx.ephemeralSkills = await probeEphemeralSkills(setup.manifest, {
       manifestDir: setup.manifestDir,
       hostAgents: ctx.hostAgents,
+      hostConfig: ctx.hostConfig,
     });
   }
   return ctx;
@@ -296,25 +297,25 @@ export async function buildDoctorContext(
 /** Resolves declared `ephemerals[i].skills` into `DoctorContext["ephemeralSkills"]`. Never throws. */
 export async function probeEphemeralSkills(
   manifest: SquadManifest,
-  options: { manifestDir?: string; hostAgents?: readonly HostAgent[] } = {},
+  options: { manifestDir?: string; hostAgents?: readonly HostAgent[]; hostConfig?: unknown; includeHostDefaults?: boolean } = {},
 ): Promise<NonNullable<DoctorContext["ephemeralSkills"]>> {
   const out: NonNullable<DoctorContext["ephemeralSkills"]> = {};
   const byId = new Map((options.hostAgents ?? []).map((a) => [a.id, a.workspace] as const));
+  const includeHostDefaults = options.includeHostDefaults ?? Boolean(options.hostConfig);
   for (const profile of manifest.ephemerals) {
     if (!profile.skills?.length) continue;
     const ownerWs = profile.owner ? byId.get(profile.owner) : undefined;
     const coordWs = byId.get(manifest.coordinator.id);
-    const searchDirs = [
-      ...(ownerWs ? [ownerWs] : []),
-      ...(coordWs ? [coordWs] : []),
-      ...(options.manifestDir
-        ? [path.join(options.manifestDir, "skills"), path.join(options.manifestDir, "specialists"), options.manifestDir]
-        : []),
-      manifest.sharedDir,
-    ];
+    const searchDirs = collectHostSkillSearchDirs(options.hostConfig, {
+      manifest,
+      manifestDir: options.manifestDir,
+      ownerWs,
+      coordWs,
+      includeHostDefaults,
+    });
     const result = await resolveRuntimeProfileSkills(profile.skills, {
       baseDir: options.manifestDir ?? ownerWs ?? coordWs,
-      searchDirs: [...new Set(searchDirs)],
+      searchDirs,
       ...(profile.tools?.allow?.length ? { allowedTools: profile.tools.allow } : {}),
     });
     const driftedTools = result.resolved

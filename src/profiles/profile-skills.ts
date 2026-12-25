@@ -2,12 +2,41 @@
 // `skills/<slug>/SKILL.md`, refusing path traversal and collisions with `clawsquads-member`.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { memberFolder } from "../host/member/member-folder.js";
 import { MEMBER_SKILL_NAME, skillFrontmatterName } from "./member/member-skill.js";
 import { profilePersonaSchema } from "../manifest/squad-manifest.js";
 
-const SKILL_TOOL_REF_RE = /`((?:(?:mcp__)?[a-z0-9][a-z0-9_-]*?__[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+))`/gu;
+const SKILL_TOOL_REF_RE = /`((?:(?:mcp__)?[a-z0-9][a-z0-9_-]*?__[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+))(?:\s*\([^`]*\))?`/gu;
+const DATA_FENCE_RE = /```(?:json|json5|yaml|yml|toml|env|ini|csv|sql|css|html|xml)\b[^\n]*\n[\s\S]*?```/gi;
+const CALL_SYNTAX_RE = /`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*\([^`]*\)`/gu;
+
+const FIELD_SUFFIX_RE = /_(?:key|id|ids|path|dir|url|uri|name|title|label|value|count|total|tokens|rate|size|limit|ms|sec|seconds|pct|percent|ratio|flag|slug|hash|sha|ref|tag|tags|text|body|note|notes|reason|error|errors|timestamp|date|time|at)$/i;
+
+const KNOWN_TOOL_PREFIXES = new Set([
+  "squad", "workboard", "sessions", "memory", "github", "git", "web", "x",
+  "file", "dir", "codex", "wiki", "lcm", "browser", "bobby", "video", "image", "audio",
+  "music", "sandbox", "exec", "shell", "bash", "run", "apply", "deep", "talk", "node",
+  "view", "agents", "get", "list", "set", "create", "update", "delete", "remove",
+  "read", "write", "edit", "search", "fetch", "send", "post", "check", "verify", "validate",
+  "inspect", "analyze", "render", "export", "import", "publish", "dispatch", "tool", "code",
+  "decision", "firecrawl", "tavily", "ats", "mcp", "cron", "gateway", "openclaw", "lobster",
+  "canvas", "screen", "mobile", "computer", "pdf", "tts", "stt", "transcribe", "generate",
+  "compose", "mix", "master", "workflow", "card", "board", "profile", "skill", "channel",
+  "message", "notify", "alert", "http", "curl", "ssh", "docker", "openshell", "k8s",
+  "kubectl", "db", "sql", "query", "graph", "trace", "audit", "lint", "test", "build",
+  "deploy", "release", "pr", "issue", "branch", "commit", "diff", "patch",
+]);
+
+function isExplicitToolReference(name: string, callSyntaxRefs: ReadonlySet<string>): boolean {
+  if (name.includes("__")) return true;
+  if (callSyntaxRefs.has(name)) return true;
+  if (FIELD_SUFFIX_RE.test(name)) return false;
+  const idx = name.indexOf("_");
+  if (idx <= 0) return false;
+  return KNOWN_TOOL_PREFIXES.has(name.slice(0, idx).toLowerCase());
+}
 
 function normalizeMcpName(raw: string): string {
   const lowered = raw.trim().toLowerCase();
@@ -29,15 +58,24 @@ function matchesPattern(toolName: string, pattern: string): boolean {
 }
 
 /**
- * Checks backticked snake_case tool names in a SKILL.md against a profile's `tools.allow`.
- * Matches exact names, `mcp__<server>__<tool>`, `<server>__<tool>`, wildcards, and bare suffixes
- * after `__`. Returns sorted drifted tool names not permitted by `allowedTools`.
+ * Checks backticked tool names in a SKILL.md against a profile's `tools.allow`.
+ * Strips data/config fenced blocks, matches MCP `__` namespaced refs, explicit call syntax
+ * (`snake_case(...)`), and bare `snake_case` names under known tool/action/plugin prefixes.
+ * Returns sorted drifted tool names not permitted by `allowedTools`.
  */
 export function findSkillToolDrift(skillMarkdown: string, allowedTools: readonly string[]): string[] {
   if (!allowedTools.length) return [];
+  const scanned = skillMarkdown.replace(DATA_FENCE_RE, "");
+  const callSyntaxRefs = new Set<string>();
+  for (const match of scanned.matchAll(CALL_SYNTAX_RE)) {
+    callSyntaxRefs.add(match[1]!);
+  }
   const referenced = new Set<string>();
-  for (const match of skillMarkdown.matchAll(SKILL_TOOL_REF_RE)) {
-    referenced.add(match[1]!);
+  for (const match of scanned.matchAll(SKILL_TOOL_REF_RE)) {
+    const ref = match[1]!;
+    if (isExplicitToolReference(ref, callSyntaxRefs)) {
+      referenced.add(ref);
+    }
   }
   const suffixes = allowedTools.flatMap((entry) => {
     const idx = entry.lastIndexOf("__");
@@ -211,6 +249,78 @@ export type ResolveRuntimeSkillsOptions = {
   maxTotalChars?: number;
 };
 
+export type HostSkillSearchDirOptions = {
+  manifest?: { sharedDir?: string };
+  manifestDir?: string;
+  ownerWs?: string;
+  callerWs?: string;
+  coordWs?: string;
+  env?: NodeJS.ProcessEnv;
+  includeHostDefaults?: boolean;
+};
+
+function expandSkillPath(raw: string, env: NodeJS.ProcessEnv, home: string, stateDir: string): string {
+  const expandedHome = raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw === "~" ? home : raw;
+  return expandedHome.replace(/\$\{([A-Z0-9_]+)\}/g, (whole, key: string) => {
+    if (key === "HOME") return env.HOME || home;
+    if (key === "OPENCLAW_STATE_DIR") return env.OPENCLAW_STATE_DIR || stateDir;
+    const val = env[key];
+    return typeof val === "string" && val.trim() ? val : whole;
+  });
+}
+
+function readExtraSkillDirs(hostConfig: unknown): string[] {
+  if (!hostConfig || typeof hostConfig !== "object" || Array.isArray(hostConfig)) return [];
+  const skills = (hostConfig as { skills?: unknown }).skills;
+  if (!skills || typeof skills !== "object" || Array.isArray(skills)) return [];
+  const load = (skills as { load?: unknown }).load;
+  if (!load || typeof load !== "object" || Array.isArray(load)) return [];
+  const extraDirs = (load as { extraDirs?: unknown }).extraDirs;
+  if (!Array.isArray(extraDirs)) return [];
+  return extraDirs
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Collects ordered, deduplicated skill search roots across squad workspaces, manifest dirs,
+ * configured OpenClaw `skills.load.extraDirs`, and standard OpenClaw host skill directories.
+ */
+export function collectHostSkillSearchDirs(
+  hostConfig: unknown,
+  options: HostSkillSearchDirOptions = {},
+): string[] {
+  const env = options.env ?? process.env;
+  const home = env.HOME?.trim() || os.homedir();
+  const stateDir = env.OPENCLAW_STATE_DIR?.trim() || path.join(home, ".openclaw");
+  const out: string[] = [];
+  const push = (value: string | undefined) => {
+    if (!value) return;
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    out.push(expandSkillPath(trimmed, env, home, stateDir));
+  };
+
+  push(options.ownerWs);
+  push(options.callerWs);
+  push(options.coordWs);
+  if (options.manifestDir) {
+    push(path.join(options.manifestDir, "skills"));
+    push(path.join(options.manifestDir, "specialists"));
+    push(options.manifestDir);
+  }
+  push(options.manifest?.sharedDir);
+  for (const extra of readExtraSkillDirs(hostConfig)) push(extra);
+  if (options.includeHostDefaults !== false) {
+    push(path.join(stateDir, "skills"));
+    push(path.join(stateDir, "workspace", "skills"));
+    push(path.join(stateDir, ".agents", "skills"));
+    push(path.join(home, ".agents", "skills"));
+  }
+  return [...new Set(out)];
+}
+
 /** True when a skill ref names an explicit path rather than a bare slug. */
 export function isExplicitSkillPath(ref: string): boolean {
   const trimmed = ref.trim();
@@ -223,6 +333,38 @@ async function readSafeSkillFile(
 ): Promise<string> {
   const folder = await memberFolder(rootDir, { maxBytes: SKILL_MAX_BYTES });
   return folder.readText(relPath);
+}
+
+async function findSlugSkillByScan(
+  dir: string,
+  targetSlug: string,
+): Promise<{ filePath: string; content: string } | undefined> {
+  const lowerTarget = targetSlug.toLowerCase();
+  const roots = [dir, path.join(dir, "skills")];
+  for (const root of roots) {
+    let entries;
+    try {
+      entries = await fs.readdir(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      // Symlinks are rejected explicitly via memberFolder below too; skip early for clarity.
+      const rel = path.join(entry.name, "SKILL.md");
+      let content: string;
+      try {
+        content = await readSafeSkillFile(root, rel);
+      } catch {
+        continue;
+      }
+      const frontmatter = skillFrontmatterName(content)?.trim().toLowerCase();
+      if (entry.name.toLowerCase() === lowerTarget || frontmatter === lowerTarget) {
+        return { filePath: path.join(root, rel), content };
+      }
+    }
+  }
+  return undefined;
 }
 
 function truncateSkillContent(content: string, budget: number): string {
@@ -309,6 +451,17 @@ export async function resolveRuntimeProfileSkills(
           }
         }
         if (contents !== undefined) break;
+      }
+      if (contents === undefined) {
+        for (const dir of dirs) {
+          if (!dir) continue;
+          const found = await findSlugSkillByScan(dir, ref);
+          if (found) {
+            contents = found.content;
+            skillFile = found.filePath;
+            break;
+          }
+        }
       }
       if (contents === undefined) {
         failure = `no SKILL.md found for slug "${ref}" in configured skill directories`;
