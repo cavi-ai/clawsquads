@@ -44,13 +44,24 @@ function workshopViewMarkup() {
   if (state.view === "#workshop") ensureWorkshop(false);
   return renderWorkshop();
 }
-var WORKSHOP_DRAWN = "";
-/** Writes the view only when its markup changed, so a poll's render leaves a diff's scroll position alone. */
+/** Each section updates independently so skill activity leaves an open proposal diff in place. */
 function renderWorkshopInto(el) {
-  var html = viewHead("Workshop", "Workflow suggestions and proposals, each with its reason and step changes.") + workshopViewMarkup();
-  if (html === WORKSHOP_DRAWN && el.firstChild) return;
-  WORKSHOP_DRAWN = html;
-  el.innerHTML = html;
+  var tier2 = typeof renderTier2Bar === "function" ? renderTier2Bar("workflows") : "";
+  var skills = typeof renderSkillChangesStrip === "function" ? renderSkillChangesStrip() : "";
+  if (!el.firstChild) el.innerHTML = '<div class="ws-header"></div><div class="ws-content"></div><div class="ws-skill-changes" hidden></div>';
+  function update(part, html) {
+    if (part.workshopMarkup === html) return;
+    part.workshopMarkup = html;
+    part.innerHTML = html;
+  }
+  update(el.querySelector(".ws-header"), viewHead("Workshop", "Workflow suggestions, proposals, and skill changes.") + tier2);
+  update(el.querySelector(".ws-content"), workshopViewMarkup());
+  var skillBlock = el.querySelector(".ws-skill-changes");
+  if (skillBlock.workshopMarkup === skills) return;
+  var kept = skillBlockKept(skillBlock);
+  skillBlock.hidden = !skills;
+  update(skillBlock, skills);
+  restoreSkillBlock(kept, skillBlock);
 }
 /** What the danger dialog asks before a workshop item is discarded. */
 function workshopDiscardAsk(title) {

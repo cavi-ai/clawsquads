@@ -9,6 +9,7 @@
 import path from "node:path";
 
 import { listFirstClassMembers, listProjects, type SquadManifest } from "../manifest/squad-manifest.js";
+import { isAuthorizedSharedRef } from "../squad/squad-registry.js";
 import { fail, type Failure } from "../values.js";
 
 /** Mirrors Workboard's own priority set (packages/workboard-contract WORKBOARD_PRIORITIES). */
@@ -46,6 +47,8 @@ export type SquadCardSpec = {
 
 export type BuildSquadCardSpecInput = {
   manifest: SquadManifest;
+  /** Home manifest for a cross-squad assignment. The consumer's reference alone grants no access. */
+  sharedHome?: SquadManifest;
   member: string;
   task: string;
   notes?: string;
@@ -93,7 +96,7 @@ export function buildSquadCardSpec(input: BuildSquadCardSpecInput): BuildSquadCa
   if (!title) {
     return fail("a card needs a task");
   }
-  if (!members.some((entry) => entry.id === member)) {
+  if (!members.some((entry) => entry.id === member) && !isAuthorizedSharedRef(input.sharedHome, manifest, member)) {
     if (manifest.ephemerals.some((ephemeral) => ephemeral.id === member)) {
       return fail(
         `${JSON.stringify(member)} is an ephemeral profile, not a standing member. A Workboard card ` +

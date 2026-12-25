@@ -1,12 +1,12 @@
 import { availableLocalModel, configuredAgentModel, configuredChildModel, strictHostRoute, type ModelFact } from "../../host/catalog/model-catalog.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
-import { listFirstClassMembers, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { listHostModelsFull } from "../health/squad-doctor.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../member-runtime.js";
-import { isAuthorizedSharedRef } from "../squad-registry.js";
+import { isAuthorizedSharedRef, sharedWorkflowProfileError, type SquadRegistry } from "../squad-registry.js";
 import type { WorkboardPort } from "../../host/host-port.js";
 import { failureText } from "../../values.js";
 
@@ -192,14 +192,52 @@ export async function verifyWorkflowRoutes(
   run: ClawCommandRunner,
   hostConfig: unknown,
   callGateway?: GatewayRpcCaller,
+  registry?: Pick<SquadRegistry, "byMember">,
+  check: "gateway" | "config" = "gateway",
 ): Promise<void> {
-  const issue = await acpDispatchIssue(manifest, workflow.steps.map(step => step.runner), hostConfig);
+  const runners = workflow.steps.map(step => step.runner);
+  await verifySharedRunnerRoutes(manifest, workflow, { registry, run, hostConfig, callGateway, check });
+  const issue = await acpDispatchIssue(manifest, runners, hostConfig, check);
   if (issue) throw new Error(issue);
   if (manifest.modelRouting !== "local-only") return;
-  const members = new Set([...listFirstClassMembers(manifest), ...manifest.ephemerals].map((member) => member.id));
+  const members = new Set([...listFirstClassMembers(manifest), ...manifest.ephemerals, ...listSharedMembers(manifest)].map((member) => member.id));
   const outside = workflow.steps.find((step) => !members.has(step.runner));
   if (outside) throw new Error(`Local only requires a squad runner for step ${outside.id}.`);
   await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
+}
+
+type RunnerRouteOptions = {
+  run?: ClawCommandRunner;
+  hostConfig?: unknown;
+  callGateway?: GatewayRpcCaller;
+  check?: "gateway" | "config";
+};
+
+export async function verifySharedRunnerRoute(manifest: SquadManifest, id: string, home: SquadManifest | null | undefined, options: RunnerRouteOptions): Promise<void> {
+  if (!home || !isAuthorizedSharedRef(home, manifest, id)) throw new Error(`${JSON.stringify(id)} is not authorized to run for squad ${manifest.id}`);
+  const issue = await acpDispatchIssue(home, [id], options.hostConfig, options.check);
+  if (issue) throw new Error(issue);
+  if (manifest.modelRouting === "local-only" || home.modelRouting === "local-only") {
+    if (!options.run) throw new Error(`Local only requires native OpenClaw route verification for ${id}.`);
+    await verifyLocalCardRoute({ ...manifest, modelRouting: "local-only" }, { agentId: id }, options.run,
+      options.hostConfig, options.callGateway, () => home);
+  }
+}
+
+/** Check each borrowed runner against its home policy before starting a workflow. */
+export async function verifySharedRunnerRoutes(manifest: SquadManifest, workflow: SquadWorkflow, options: RunnerRouteOptions & {
+  registry?: Pick<SquadRegistry, "byMember">;
+}): Promise<void> {
+  const targets = new Set<string>();
+  for (const step of workflow.steps) {
+    const issue = sharedWorkflowProfileError(manifest, step);
+    if (issue) throw new Error(issue);
+    targets.add(step.runner);
+  }
+  for (const { id } of listSharedMembers(manifest)) {
+    if (!targets.has(id)) continue;
+    await verifySharedRunnerRoute(manifest, id, options.registry?.byMember(id)?.manifest, options);
+  }
 }
 
 type CardRunner = { id?: unknown; agentId?: unknown };
@@ -218,9 +256,9 @@ function localCardManifest(manifest: SquadManifest, card: CardRunner, homeFor?: 
 }
 
 /** Board membership alone does not say which agent will execute a card. */
-export function verifyLocalCardRunners(manifest: SquadManifest, cards: readonly CardRunner[]): void {
+export function verifyLocalCardRunners(manifest: SquadManifest, cards: readonly CardRunner[], homeFor?: HomeSquadFor): void {
   if (manifest.modelRouting !== "local-only") return;
-  for (const card of cards) localCardManifest(manifest, card);
+  for (const card of cards) localCardManifest(manifest, card, homeFor);
 }
 
 export async function verifyLocalCardRoute(
@@ -240,7 +278,8 @@ export async function verifyBoardDispatch(
   callGateway?: GatewayRpcCaller,
   homeFor?: HomeSquadFor,
 ): Promise<void> {
-  if (!needsDispatchCheck(manifest)) return;
+  const shared = new Set(listSharedMembers(manifest).map((ref) => ref.id));
+  if (!needsDispatchCheck(manifest) && !shared.size) return;
   const listed = await port.listCards(manifest.id);
   if (!listed.ok) throw new Error(failureText(listed));
   const queued = listed.value.filter((card) => {
@@ -249,16 +288,14 @@ export async function verifyBoardDispatch(
   });
   const issue = await acpDispatchIssue(manifest, queued.map(card => card.agentId), hostConfig);
   if (issue) throw new Error(issue);
+  verifyLocalCardRunners(manifest, queued, homeFor);
+  for (const id of new Set(queued.map(card => card.agentId))) {
+    if (typeof id === "string" && shared.has(id)) {
+      await verifySharedRunnerRoute(manifest, id, homeFor?.(id), { run, hostConfig, callGateway });
+    }
+  }
   if (manifest.modelRouting !== "local-only") return;
-  const shared = new Map<string, SquadManifest>();
-  for (const card of queued) {
-    const routed = localCardManifest(manifest, card, homeFor);
-    if (routed !== manifest) shared.set(card.agentId as string, routed);
-  }
   await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
-  for (const [agentId, routed] of shared) {
-    await verifyModelRoutes(routed, run, hostConfig, { agentId }, callGateway);
-  }
 }
 
 /** The native per-agent override policy and strict model chains cover ordinary turns and retries. */

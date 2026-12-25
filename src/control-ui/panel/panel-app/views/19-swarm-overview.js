@@ -268,6 +268,24 @@ function renderSwarmOverviewMarkup() {
   }
   return swarmRenderHeader(active, runs, s) + errorHtml + body;
 }
+function swarmUpdateBadge() {
+  if (typeof document === "undefined" || state.view !== "#workflows") return;
+  var pill = document.querySelector('#view-workflows .sub-pill[data-subtab="workflows:swarm"]');
+  if (!pill) return;
+  var s = swarmStateFor();
+  var count = s && s.data && Array.isArray(s.data.runs) ? s.data.runs.length : 0;
+  var badge = pill.querySelector(".sub-count");
+  if (count > 0) {
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "sub-count accent";
+      pill.appendChild(badge);
+    }
+    badge.textContent = String(count);
+  } else if (badge && badge.parentNode) {
+    badge.parentNode.removeChild(badge);
+  }
+}
 function mountSwarmOverview() {
   if (SNAPSHOT.configured === false || state.view !== "#workflows") {
     swarmCloseModal();
@@ -276,7 +294,17 @@ function mountSwarmOverview() {
   var view = document.getElementById("view-workflows");
   if (!view) return;
   var current = swarmStateFor();
-  if (!current || current.digest !== SNAPSHOT.manifestDigest) {
+  if ((state.workflowsSubtab || "dag") !== "swarm") {
+    swarmCloseModal();
+    var staleRoot = document.getElementById("swarm-overview-root");
+    if (staleRoot && staleRoot.parentNode) staleRoot.parentNode.removeChild(staleRoot);
+    if (!current || (current.digest !== SNAPSHOT.manifestDigest && !current.loading)) {
+      ensureSwarm(true, current && current.data && current.data.active && current.data.active.runId);
+    }
+    swarmUpdateBadge();
+    return;
+  }
+  if (!current || (current.digest !== SNAPSHOT.manifestDigest && !current.loading)) {
     ensureSwarm(true, current && current.data && current.data.active && current.data.active.runId);
     return;
   }
@@ -289,6 +317,7 @@ function mountSwarmOverview() {
     view.appendChild(root);
   }
   root.innerHTML = renderSwarmOverviewMarkup();
+  swarmUpdateBadge();
   swarmSyncModal();
 }
 function ensureSwarm(force, runId) {
@@ -301,7 +330,7 @@ function ensureSwarm(force, runId) {
   var pending = prev && prev.data ? { runs: prev.data.runs, active: null } : null;
   var next = { squad: squad, digest: SNAPSHOT.manifestDigest, loading: true, busy: "", error: "", data: pending, modalShotId: "" };
   state.swarm = next;
-  mountSwarmOverview();
+  if ((state.workflowsSubtab || "dag") === "swarm") mountSwarmOverview();
   fetch(swarmUrl(query), { credentials: "include" })
     .then(function (r) { return r.json(); })
     .then(function (body) {
@@ -311,13 +340,15 @@ function ensureSwarm(force, runId) {
         next.data = body;
         next.error = body.issue || "";
       } else next.error = (body && body.errors && body.errors[0]) || "Could not read swarm state.";
-      mountSwarmOverview();
+      if ((state.workflowsSubtab || "dag") === "swarm") mountSwarmOverview();
+      else swarmUpdateBadge();
     })
     .catch(function (e) {
       if (state.swarm !== next) return;
       next.loading = false;
       next.error = "Could not read swarm state: " + String((e && e.message) || e);
-      mountSwarmOverview();
+      if ((state.workflowsSubtab || "dag") === "swarm") mountSwarmOverview();
+      else swarmUpdateBadge();
     });
 }
 function runSwarmAction(kind) {
@@ -385,7 +416,7 @@ function swarmCloseModal() {
   var triggerId = back && back.getAttribute("data-swarm-shot-open");
   s.modalShotId = "";
   s.modalReturn = null;
-  if (state.view !== "#workflows" || !triggerId) return;
+  if (state.view !== "#workflows" || state.workflowsSubtab !== "swarm" || !triggerId) return;
   if (!document.body.contains(back)) back = document.querySelector('[data-swarm-shot-open="' + CSS.escape(triggerId) + '"]');
   if (back) back.focus();
 }

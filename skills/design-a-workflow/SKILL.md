@@ -29,8 +29,8 @@ Confirm the target squad id with the operator before reading its roster.
 openclaw clawsquads status --squad <squad-id> --json
 ```
 
-Use the coordinator and standing specialists from this roster as runner ids. An ephemeral is a
-spawn profile that a standing member can use for scoped work.
+Use the coordinator, standing specialists, and authorized `sharedMembers` from this roster as runner ids. Set `ephemeral: <id>`
+on a step assigned to one of the squad's own standing members to run a profile for scoped work.
 
 ## 4. Recommend a proven pattern or design custom steps
 
@@ -45,7 +45,7 @@ fits the goal:
 
 For the stated goal, propose steps toward it. Each step:
 
-- Names exactly one runner — an existing standing member or specialist id you read from the roster
+- Names exactly one runner — an existing standing member, specialist, or authorized `sharedMembers` id you read from the roster
   in step 3. Never invent generic agents or runner ids that were not in that output.
 - Lists the ids of the steps it depends on (which may be none), so the operator can see the run
   order and where steps could run in parallel. Keep independent downstream deliverables (such as a
@@ -93,7 +93,7 @@ Present the steps and get the operator's read on them, then submit the workflow.
   `{"ok":true,"workflowId":...,"pending":true}`, or `{"ok":false,"errors":[...]}` naming the step and
   field to fix. `workflow pending --squad <id>` lists what is waiting; `workflow withdraw --squad <id>
   --workflow <id>` removes one.
-- Runners must be standing members (ephemerals cannot run a Workboard card), every `needs` id must be
+- Runners must be standing members or authorized `sharedMembers` (ephemerals cannot run a Workboard card directly; attach them with `ephemeral: <profile-id>`), every `needs` id must be
   a step of the same proposal, and the steps must not form a cycle.
 
 With the default `workshop.mode` of `propose`, a coordinator's workflow is saved to the squad at once.
@@ -135,7 +135,21 @@ review. These checks are run procedures, not automatic guarantees.
   resulting state and compare it with the approved outcome before marking the step complete.
   If either input changes, check it again (including the negative test) and obtain fresh approval.
 
-For team setup, see [step 4 of Build a team](../build-a-team/SKILL.md#4-pick-the-sandbox-backend-and-propose-an-initial-workflow).
+### Engineering & Production Workflow Hygiene
+
+Apply these controls to every engineering, build, release, or multi-specialist workflow:
+
+- **Checkout reuse:** Anchor steps to registered `projects[]` roots instead of cloning fresh repositories per step or per specialist. Work on scoped branches/worktrees under the registered root so disk usage and cache warmness stay bounded.
+- **Disk budgeting:** State explicit artifact/cache size caps in step `notes` and attach capped text handoffs (`<= 256 KiB` via `workboard_attachment_add`) rather than duplicating large build outputs or media trees across cards.
+- **Independent verification:** Route verification to a separate role/session that did not author the candidate. Never allow self-review on critical, publishing, or destructive steps. Include at least one known-bad/negative case the verifier must reject.
+- **Cleanup accounting:** Include an explicit cleanup/teardown responsibility (temporary files, scratch branches, staging artifacts, or stale sandboxes) and record what was removed vs. intentionally retained in the step output before closing the run.
+- **Zero orphaned specialists:** Every declared ephemeral in `squad.ephemerals` must be referenced by at least one workflow step (`step.ephemeral` or `step.runner`). Unused profiles should be consolidated or removed so the roster reflects real coverage.
+- **Team capability & isolation verification workflow:** Before declaring a new or changed squad production-ready, include (and run once) a lightweight verification workflow that proves for each role:
+  1. **Permitted path:** the role executes its intended tool/skill/handoff within `runTimeoutSeconds` and returns verified output.
+  2. **Denied path (negative test):** an out-of-scope tool, unauthorized path/root, or unapproved external destination is denied as expected.
+  Record pass/fail evidence with exact candidate/revision IDs before claiming the capability exists.
+
+For team setup, see [step 4 of Build a team](../build-a-team/SKILL.md#4-sandbox-projects-and-initial-workflow).
 
 ## 6. Hand off the run
 

@@ -31,6 +31,7 @@ const LIVE_EXTRAS_TTL_MS = 30_000;
 function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
   const { run, host, ledger, directGateway, readAgentSkills, workflowProposals, writeManifest } = wiring;
   const workshop: WorkshopDeps = {
+    registry: deps.registry,
     sources: {
       run, ledger, activity: ledger, callGateway: directGateway, readHostConfig: wiring.readHostConfig, readAgentSkills, listAgents: host.listAgents,
       squadAgents: () => deps.registry.list().flatMap((entry) => (entry.manifest ? nativeAgentIds(entry.manifest) : [])),

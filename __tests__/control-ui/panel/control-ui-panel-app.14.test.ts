@@ -142,20 +142,27 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(tileOf(html, "Running")).toBe("1");
     expect(tileOf(html, "Waiting on you")).toBe("2");
     expect(tileOf(html, "Last activity")).toBe("6 min");
-    expect(html).toContain("Want a different dashboard?");
-    expect(html).toContain('for="board-dashboard-prompt"');
-    expect(html).toContain('id="board-dashboard-prompt"');
-    expect(html).toContain("Unleash your creativity and design your ideal dashboard");
-    expect(html).toContain("Design dashboard");
-    expect(html).not.toContain("Seed dashboard");
+    expect(html).not.toContain("<dashboards>");
     expect(html).not.toContain('class="scopes"');
     expect(html).not.toMatch(/<small>(Members|Specialists|On the gateway|Cards done)<\/small>|DELIVERY|Shared \/squad|PRESENT/);
+  });
+
+  it("BOARD renders Dashboards on its dedicated first-class sub-tab with the designer", () => {
+    const dashHtml = loadCabinet(baseSnapshot(), { live: { at: Date.now(), gateway: gateway(true) }, boardSubtab: "dashboards" })();
+    expect(dashHtml).not.toContain("<kanban>");
+    expect(dashHtml).toContain("<dashboards>");
+    expect(dashHtml).toContain("Want a different dashboard?");
+    expect(dashHtml).toContain('for="board-dashboard-prompt"');
+    expect(dashHtml).toContain('id="board-dashboard-prompt"');
+    expect(dashHtml).toContain("Unleash your creativity and design your ideal dashboard");
+    expect(dashHtml).toContain("Design dashboard");
+    expect(dashHtml).not.toContain("Seed dashboard");
   });
 
   it("BOARD no longer draws the squad graph or the versus block", () => {
     const html = loadCabinet(baseSnapshot(), { live: { at: Date.now(), gateway: gateway(true) } })();
     expect(html).not.toMatch(/graphwrap|squadgraph|graph-caption|class="hud"|fighter|Squad graph|Squad memory|Live usage/);
-    expect(html).toMatch(/<kanban><\/kanban><dashboards>[\s\S]*<\/dashboards><\/div>$/);
+    expect(html).toMatch(/<kanban><\/kanban><\/div>$/);
     expect(html).not.toContain("Tokens, last 30 days");
     expect(PANEL_APP_SOURCE).not.toMatch(/function renderHud|function hudLedgerLine|function hpSegments|class="hud"/);
   });

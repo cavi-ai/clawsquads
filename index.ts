@@ -183,7 +183,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     });
     const router = routerFor(registry);
 
-    registerSquadTools(api, { router });
+    registerSquadTools(api, { router, registry });
     // Agents propose workflows; the operator approves them in the tab. One store for the tool and the
     // tab, so a proposal submitted here is the one the tab lists.
     // The proposal store records the matching audit decision on the same lazy ledger as the panel.
@@ -201,7 +201,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
       expireLive: (manifest) => panel.expireLive(manifest),
     });
-    registerSquadWorkflowTool(api, { router, store: workflowProposals, apply: applyWorkflow, mode: workshopMode, notifications, readHostConfig });
+    registerSquadWorkflowTool(api, { router, registry, store: workflowProposals, apply: applyWorkflow, mode: workshopMode, notifications, readHostConfig });
     // The operator's agent proposes whole squads; the tab approves them. One store for the tool and the tab.
     const squadProposals = createSquadProposalStore(resolveSquadProposalsDir(registry.squadsDir));
     registerSquadPlanContextTool(api, { registry, run, readHostConfig });

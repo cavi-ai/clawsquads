@@ -69,6 +69,7 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
     const gatewayToken = typeof ctx.args?.gatewayToken === "string" ? ctx.args.gatewayToken : undefined;
     const res = await runSquadLobsterWorkflow({
       manifest: ctx.manifest,
+      registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
       workflow: ctx.workflow,
       args: ctx.args,
       gatewayUrl,
@@ -93,6 +94,7 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
     const gatewayToken = typeof ctx.args?.gatewayToken === "string" ? ctx.args.gatewayToken : undefined;
     const res = await resumeSquadLobsterWorkflow({
       manifest: ctx.manifest,
+      registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
       workflowId: typeof ctx.args?.workflowId === "string" ? ctx.args.workflowId.trim() : undefined,
       token: ctx.token,
       approvalId: ctx.approvalId,

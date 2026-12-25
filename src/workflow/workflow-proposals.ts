@@ -19,12 +19,14 @@ import {
   ephemeralSpawnIssue,
   listFirstClassMembers,
   listProjects,
+  listSharedMembers,
   squadWorkflowSchema,
   workflowContextError,
   type SquadManifest,
   type SquadWorkflow,
 } from "../manifest/squad-manifest.js";
 import { findDanglingNeeds, findWorkflowCycle } from "../squad/squad-workflow.js";
+import { authorizedSharedHome, sharedWorkflowProfileError, type SquadRegistry } from "../squad/squad-registry.js";
 import { workflowRevision } from "./workflow-run.js";
 import { openShellHandoffIssues } from "./artifacts.js";
 import { clipText } from "../values.js";
@@ -89,7 +91,7 @@ export type WorkflowProposalValidation = { ok: true; workflow: SquadWorkflow } |
  * The one validation a workflow proposal passes before it is stored or shown for approval. Every
  * error names the step id and the field it is about.
  */
-export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, hostConfig?: unknown): WorkflowProposalValidation {
+export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, hostConfig?: unknown, registry?: Pick<SquadRegistry, "byMember">): WorkflowProposalValidation {
   const parsed = workflowProposalSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, errors: parsed.error.issues.map((issue) => schemaIssueLine(raw, issue)) };
@@ -100,6 +102,7 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
     errors.push("steps: a workflow needs at least one step");
   }
   const standing = new Map(listFirstClassMembers(manifest).map((member) => [member.id, member]));
+  const shared = new Set(listSharedMembers(manifest).map((ref) => ref.id));
   const ephemerals = new Map(manifest.ephemerals.map((ephemeral) => [ephemeral.id, ephemeral]));
   for (const step of workflow.steps) {
     const contextError = workflowContextError(step, manifest.ephemerals);
@@ -111,6 +114,14 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
     const issue = profile && ephemeralSpawnIssue(profile, standing.get(step.runner));
     if (issue) errors.push(`step ${JSON.stringify(step.id)} runner: ${issue}`);
     if (standing.has(step.runner)) {
+      continue;
+    }
+    if (shared.has(step.runner)) {
+      const profileError = sharedWorkflowProfileError(manifest, step);
+      if (profileError) errors.push(profileError);
+      if (!authorizedSharedHome(registry, manifest, step.runner)) {
+        errors.push(`step ${JSON.stringify(step.id)} runner: ${JSON.stringify(step.runner)} is not authorized to run for squad ${manifest.id}`);
+      }
       continue;
     }
     errors.push(
@@ -363,9 +374,9 @@ export function createWorkflowProposalStore(
  * of an Approve button. */
 export type PendingWorkflowView = PendingWorkflowProposal & { proposalId: string; errors: string[] };
 
-export function viewPendingProposals(manifest: SquadManifest, pending: PendingWorkflowProposal[], hostConfig?: unknown): PendingWorkflowView[] {
+export function viewPendingProposals(manifest: SquadManifest, pending: PendingWorkflowProposal[], hostConfig?: unknown, registry?: Pick<SquadRegistry, "byMember">): PendingWorkflowView[] {
   return pending.map((entry) => {
-    const checked = validateWorkflowProposal(manifest, entry.workflow, hostConfig);
+    const checked = validateWorkflowProposal(manifest, entry.workflow, hostConfig, registry);
     return { ...entry, proposalId: workflowProposalId(entry), errors: checked.ok ? [] : checked.errors };
   });
 }

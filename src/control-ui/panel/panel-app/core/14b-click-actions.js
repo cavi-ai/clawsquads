@@ -5,7 +5,15 @@ document.addEventListener("click", function (ev) {
   var v = ev.target.closest(".views a");
   if (v) {
     ev.preventDefault();
-    go(v.getAttribute("href"));
+    var navHref = v.getAttribute("href");
+    if (navHref === "#workflows" && state.view === "#workshop") state.workflowsSubtab = "dag";
+    if (navHref === "#cabinet" && state.view === "#journey") state.boardSubtab = "kanban";
+    go(navHref);
+    return;
+  }
+  var sub = ev.target.closest("[data-subtab]");
+  if (sub) {
+    activateSubtab(sub.getAttribute("data-subtab"));
     return;
   }
   var cr = ev.target.closest("[data-create]");

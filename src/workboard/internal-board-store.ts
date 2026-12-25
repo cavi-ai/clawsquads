@@ -25,6 +25,7 @@ import {
   validateTextAttachmentBase64,
 } from "./internal-board-attachments.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
+import { listFirstClassMembers } from "../manifest/squad-manifest.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
 import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
@@ -350,14 +351,22 @@ async function startInternalCard(
 ): Promise<HostReply<void>> {
   const found = await locateCard(cardId);
   if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
-  const strict = ctx.manifest?.modelRouting === "local-only" ? ctx.manifest : undefined;
+  const manifest = ctx.manifest;
+  const strict = manifest?.modelRouting === "local-only";
   const checkedAgent = found.card.agentId;
+  const sharedWorkflow = manifest && workflowLinkOfCard(found.card)?.squadId === manifest.id &&
+    !listFirstClassMembers(manifest).some((member) => member.id === checkedAgent);
   let verifiedAgent: string | undefined;
-  if (strict && typeof checkedAgent === "string" && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
+  if (manifest && (strict || sharedWorkflow) && typeof checkedAgent === "string" && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
     try {
       // Resolve the live route at dispatch, including when a parent releases this card later.
-      const { verifyLocalCardRoute } = await import("../squad/routing/model-routing.js");
-      await verifyLocalCardRoute(strict, found.card, ctx.run, ctx.readHostConfig?.() ?? ctx.hostConfig, ctx.callGateway, ctx.squadForMember);
+      const { verifyLocalCardRoute, verifySharedRunnerRoute } = await import("../squad/routing/model-routing.js");
+      const hostConfig = ctx.readHostConfig?.() ?? ctx.hostConfig;
+      if (sharedWorkflow) {
+        await verifySharedRunnerRoute(manifest, checkedAgent, ctx.squadForMember?.(checkedAgent), { run: ctx.run, hostConfig, callGateway: ctx.callGateway });
+      } else {
+        await verifyLocalCardRoute(manifest, found.card, ctx.run, hostConfig, ctx.callGateway, ctx.squadForMember);
+      }
       verifiedAgent = checkedAgent;
     } catch (error) {
       return refused(formatErrorMessage(error));
@@ -377,8 +386,8 @@ async function startInternalCard(
     if (waiting.length > 0) return { result: refused(`Card ${cardId} waits on parent card(s): ${waiting.join(", ")}.`) };
     const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
     if (!agentId) return { result: refused(`Card ${cardId} has no assigned agentId.`) };
-    if (strict && verifiedAgent !== agentId) {
-      return { result: refused(`Card ${cardId} changed before its local route was verified. Refresh and retry.`) };
+    if ((strict || sharedWorkflow) && verifiedAgent !== agentId) {
+      return { result: refused(`Card ${cardId} changed before its runner was verified. Refresh and retry.`) };
     }
     const at = now();
     const runId = `run_${randomUUID().replace(/-/g, "").slice(0, 12)}`;

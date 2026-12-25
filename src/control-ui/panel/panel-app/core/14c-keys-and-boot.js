@@ -84,6 +84,19 @@ window.addEventListener("message", function (ev) {
   if (document.querySelector("#drawer [data-skin-editor]:not([hidden])")) previewSkinDraft();
   else if (SNAPSHOT && SNAPSHOT.skin) applySkin(SNAPSHOT.skin);
 });
+document.addEventListener("keydown", function (ev) {
+  var tab = ev.target;
+  if (!tab || !tab.matches || !tab.matches(".sub-pill") || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+  var tabs = Array.from(tab.parentElement.querySelectorAll(".sub-pill"));
+  var index = tabs.indexOf(tab);
+  if (ev.key === "ArrowRight") index = (index + 1) % tabs.length;
+  else if (ev.key === "ArrowLeft") index = (index - 1 + tabs.length) % tabs.length;
+  else if (ev.key === "Home") index = 0;
+  else if (ev.key === "End") index = tabs.length - 1;
+  else return;
+  ev.preventDefault();
+  tabs[index].click();
+});
 // Capture: the drawer's Enter-saves rule must not see the Enter that adds a token.
 document.addEventListener("keydown", function (ev) {
   var el = ev.target;

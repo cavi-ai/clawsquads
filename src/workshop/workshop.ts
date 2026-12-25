@@ -9,9 +9,11 @@ import { suggestWorkflows } from "./suggest.js";
 import { asWorkflowGradePort, gatherWorkshopAuditInput, gatherSuggestInput, type SuggestSources } from "./suggest-inputs.js";
 import { PROPOSAL_ITEM_PREFIX, workshopItems, type WorkshopItem } from "./workshop-items.js";
 import type { WorkshopStore } from "./workshop-store.js";
+import type { SquadRegistry } from "../squad/squad-registry.js";
 
 export type WorkshopDeps = {
   readHostConfig?: () => unknown;
+  registry?: Pick<SquadRegistry, "byMember">;
   sources: SuggestSources;
   proposals: WorkflowProposalStore;
   store: WorkshopStore;
@@ -42,7 +44,7 @@ export async function listWorkshop(deps: WorkshopDeps, manifest: SquadManifest):
   const { notes: squadNotes, grades } = await gatherWorkshopAuditInput(deps.sources, manifest, input.skills ?? {});
   const dropped = new Set(discarded);
   return {
-    items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded, hostConfig: deps.readHostConfig?.() }),
+    items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded, hostConfig: deps.readHostConfig?.(), registry: deps.registry }),
     squad: suggestSquadChanges({ manifest, grades, now: (deps.now ?? Date.now)() }).filter((suggestion) => !dropped.has(suggestion.id)),
     notes: [...notes, ...squadNotes].sort(),
   };
@@ -78,7 +80,7 @@ export async function discardSquadSuggestion(deps: WorkshopDeps, manifest: Squad
 /** One item by id. A proposal is read from the pending store alone; a suggestion needs the whole list. */
 export async function findWorkshopItem(deps: WorkshopDeps, manifest: SquadManifest, itemId: string, digest?: string): Promise<WorkshopResult> {
   const items = itemId.startsWith(PROPOSAL_ITEM_PREFIX)
-    ? workshopItems(manifest, { suggestions: [], proposals: await deps.proposals.list(manifest.id), hostConfig: deps.readHostConfig?.() })
+    ? workshopItems(manifest, { suggestions: [], proposals: await deps.proposals.list(manifest.id), hostConfig: deps.readHostConfig?.(), registry: deps.registry })
     : (await listWorkshop(deps, manifest)).items;
   const item = items.find((entry) => entry.id === itemId);
   if (item && digest !== undefined && digest !== item.digest) {

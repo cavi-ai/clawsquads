@@ -36,7 +36,16 @@ describe("runSquadDoctor", () => {
     expect(codes(m, host(["SQUAD-ALPHA-EPH-NOTES"]))).not.toContain("profile-memory");
   });
   it("approves the fixture with no findings", () => {
-    const result = runSquadDoctor(good());
+    const result = runSquadDoctor(good({
+      ephemerals: [{
+        id: "scout",
+        purpose: "read-only survey",
+        model: "anthropic/claude-sonnet-4-6",
+        tools: { allow: ["read"] },
+        runTimeoutSeconds: 120,
+        identity: { emoji: "🛰️" },
+      }],
+    }));
     expect(result).toEqual({ ok: true, findings: [] });
   });
 

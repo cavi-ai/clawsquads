@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { workshopMarkup } from "../../../src/control-ui/data/views/workshop-view.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
@@ -140,11 +140,13 @@ const render = (workshop: unknown, extra: Record<string, unknown> = {}, snapshot
 const READING = '<p class="dim">Reading the Workshop…</p>';
 
 describe("the Workshop view in the tab", () => {
-  it("is a view of its own between Workflows and Board", () => {
+  it("is a view of its own under Workflows' Tier-2 sub-tabs", () => {
     const html = renderPanelHtml({ configured: true, team: { name: "T" }, squads: [] } as never);
-    expect(html).toContain('<a href="#workflows">Workflows</a><a href="#workshop">Workshop</a><a href="#cabinet">Board</a>');
+    expect(html).toContain('<a href="#workflows">Workflows</a>');
+    expect(html).toContain('<a href="#cabinet">Board</a>');
     expect(html).toContain('<section class="view" id="view-workflows" hidden></section><section class="view" id="view-workshop" hidden></section>');
     expect(PANEL_APP_SOURCE).toContain('"#workflows", "#workshop", "#cabinet"');
+    expect(PANEL_APP_SOURCE).toContain('{ id: "workshop", label: "Workshop"');
     expect(PANEL_APP_SOURCE).toContain('renderWorkshopInto(document.getElementById("view-workshop"));');
     expect(PANEL_STYLE).toContain("#view-workshop .ws-diff {");
   });
@@ -179,30 +181,41 @@ describe("the Workshop view in the tab", () => {
     expect(render({ squad: "crew", html: "LIST", error: "" }, { errors: ["elsewhere"], errorsAt: "drawer" })).not.toContain("elsewhere");
   });
 
-  it("rewrites the view only when its markup changed", () => {
-    const make = new Function("viewHead", "workshopViewMarkup", 'var WORKSHOP_DRAWN = "";\n' + extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto") + "\nreturn renderWorkshopInto;");
+  it("updates skill changes without rebuilding an unchanged proposal diff", () => {
+    const make = new Function("viewHead", "workshopViewMarkup", "renderSkillChangesStrip", "skillBlockKept", "restoreSkillBlock",
+      extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto") + "\nreturn renderWorkshopInto;");
     let markup = "<p>one</p>";
-    const into = make(() => "<header></header>", () => markup) as (el: unknown) => void;
+    let skills = "<p>Skill changes</p>";
+    const into = make(() => "<header></header>", () => markup, () => skills, vi.fn(), vi.fn()) as (el: unknown) => void;
+    const part = () => ({ writes: 0, html: "", set innerHTML(value: string) { this.writes++; this.html = value; } });
+    const parts = { ".ws-header": part(), ".ws-content": part(), ".ws-skill-changes": part() };
     const el = {
       writes: 0,
-      html: "",
       firstChild: null as unknown,
-      set innerHTML(value: string) {
+      querySelector: (selector: keyof typeof parts) => parts[selector],
+      set innerHTML(_value: string) {
         this.writes += 1;
-        this.html = value;
         this.firstChild = {};
+        for (const selector of Object.keys(parts) as Array<keyof typeof parts>) parts[selector] = part();
       },
     };
     into(el);
     into(el);
     expect(el.writes).toBe(1);
-    expect(el.html).toBe("<header></header><p>one</p>");
+    expect(parts[".ws-header"].html).toBe("<header></header>");
+    expect(parts[".ws-content"].html).toBe("<p>one</p>");
+    expect(parts[".ws-skill-changes"].html).toBe(skills);
+    skills = "<p>New skill change</p>";
+    into(el);
+    expect(parts[".ws-skill-changes"].html).toBe(skills);
+    expect(parts[".ws-content"].writes).toBe(1);
     markup = "<p>two</p>";
     into(el);
-    expect(el.writes).toBe(2);
+    expect(parts[".ws-content"].writes).toBe(2);
     el.firstChild = null;
     into(el);
-    expect(el.writes).toBe(3);
+    expect(el.writes).toBe(2);
+    expect(parts[".ws-content"].html).toBe(markup);
   });
 });
 

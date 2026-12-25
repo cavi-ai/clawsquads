@@ -133,6 +133,9 @@ function refreshTitle() {
 function enterSquad() {
   if (typeof cancelDangerConfirm === "function") cancelDangerConfirm();
   state.dashboardDesigner = newDashboardDesigner();
+  state.boardSubtab = "kanban";
+  state.workflowsSubtab = "dag";
+  state.membersSubtab = "roster";
   state.openshellPresetsDraft = null;
   state.openshellResult = "";
   state.live = null;
@@ -193,7 +196,7 @@ function enterSquad() {
 }
 var state = {
   showAllScopes: false,
-  view: "#fight", node: null, add: null, move: null, live: null, liveError: null, liveRequest: 0, errors: null, errorsAt: "",
+  view: "#fight", boardSubtab: "kanban", workflowsSubtab: "dag", membersSubtab: "roster", node: null, add: null, move: null, live: null, liveError: null, liveRequest: 0, errors: null, errorsAt: "",
   draft: null, dashboardTab: null, moveResult: null,
   dashboardDesigner: newDashboardDesigner(),
   openshellPresetsDraft: null,
@@ -268,6 +271,141 @@ var state = {
   welcome: null, welcomeMode: "", askAgent: "", askGrantBusy: false, up: null, stock: null, proposals: null, proposalsLoaded: false, proposalOpen: false,
   catalogSquadId: "", cachedModels: null, propEdit: null, hostTheme: null, skinImport: null,
 };
+
+/** Maps secondary routes onto their parent primary nav href for active-tab highlighting. */
+function primaryNavView(view) {
+  if (view === "#workshop") return "#workflows";
+  if (view === "#records") return "#results";
+  if (view === "#journey") return "#cabinet";
+  if (view === "#create") return "#create";
+  return view;
+}
+/** Counts shared services (inbound sharedMembers + outbound sharedWith home members). */
+function sharedServicesCount() {
+  var manifest = SNAPSHOT && SNAPSHOT.manifest;
+  if (!manifest) return 0;
+  var inbound = Array.isArray(manifest.sharedMembers) ? manifest.sharedMembers.length : 0;
+  var outbound = 0;
+  var home = [manifest.coordinator].concat(manifest.specialists || []);
+  for (var i = 0; i < home.length; i++) {
+    if (home[i] && Array.isArray(home[i].sharedWith) && home[i].sharedWith.length > 0) outbound++;
+  }
+  return inbound + outbound;
+}
+/** Badge counts for Tier-2 sub-tab pills. */
+function tier2BadgeCount(group, id) {
+  if (!SNAPSHOT || SNAPSHOT.configured === false) return { count: 0, tone: "" };
+  if (group === "workflows" && id === "swarm") {
+    var swarmRuns = state.swarm && state.swarm.squad === SNAPSHOT.squad.id && state.swarm.data && Array.isArray(state.swarm.data.runs)
+      ? state.swarm.data.runs.length
+      : 0;
+    return { count: swarmRuns, tone: swarmRuns > 0 ? "accent" : "" };
+  }
+  if (group === "workflows" && id === "workshop") {
+    var proposals = Array.isArray(SNAPSHOT.workflowProposals) ? SNAPSHOT.workflowProposals.length : 0;
+    var skillCount = 0;
+    if (typeof skillChangeGroups === "function") skillCount = skillChangeGroups().length;
+    else if (Array.isArray(SNAPSHOT.skillChanges)) {
+      var seen = Object.create(null);
+      for (var si = 0; si < SNAPSHOT.skillChanges.length; si++) {
+        var sc = SNAPSHOT.skillChanges[si];
+        var sk = sc.member + "/" + sc.skillName;
+        if (!seen[sk]) { seen[sk] = 1; skillCount++; }
+      }
+    }
+    var pending = proposals + skillCount;
+    return { count: pending, tone: pending > 0 ? "warn" : "" };
+  }
+  if (group === "members" && id === "shared") {
+    var sharedN = sharedServicesCount();
+    return { count: sharedN, tone: sharedN > 0 ? "shared" : "" };
+  }
+  if (group === "members" && id === "staffing") {
+    var doc = typeof teamCheckModel === "function" ? teamCheckModel(SNAPSHOT.doctor) : { errors: [], warns: [] };
+    var warns = 0;
+    for (var wi = 0; wi < doc.warns.length; wi++) {
+      var code = doc.warns[wi].code;
+      if (code !== "board-sync" && code !== "memory-sync") warns++;
+    }
+    var staffingN = typeof staffingChecksModel === "function" ? staffingChecksModel(SNAPSHOT, state.live && state.live.idleMembers).length : 0;
+    var total = doc.errors.length + warns + staffingN;
+    return { count: total, tone: doc.errors.length > 0 ? "accent" : total > 0 ? "warn" : "" };
+  }
+  return { count: 0, tone: "" };
+}
+function focusActiveSubtab() {
+  var tab = document.querySelector('.view:not([hidden]) .sub-pill[aria-selected="true"]');
+  if (tab) tab.focus({ preventScroll: true });
+}
+function activateSubtab(key) {
+  var parts = key.split(":");
+  var group = parts[0];
+  var tab = parts[1];
+  var view;
+  if (group === "workflows") {
+    view = tab === "workshop" ? "#workshop" : "#workflows";
+    if (view === "#workflows") state.workflowsSubtab = tab;
+  } else if (group === "results") {
+    view = tab === "records" ? "#records" : "#results";
+  } else if (group === "board") {
+    view = tab === "journey" ? "#journey" : "#cabinet";
+    if (view === "#cabinet") state.boardSubtab = tab;
+  } else if (group === "members") {
+    view = "#select";
+    state.membersSubtab = tab;
+  }
+  if (!view) return;
+  if (view === state.view) render();
+  else go(view);
+  focusActiveSubtab();
+}
+/** Builds the Tier-2 sub-tab bar HTML for workflows, results, board, or members. */
+function renderTier2Bar(group) {
+  var labelMap = { workflows: "Workflows", results: "Results", board: "Board", members: "Members" };
+  var defs = {
+    workflows: [
+      { id: "dag", label: "Workflow DAG", active: state.view === "#workflows" && (state.workflowsSubtab || "dag") !== "swarm" },
+      { id: "swarm", label: "Swarm Runs", active: state.view === "#workflows" && state.workflowsSubtab === "swarm" },
+      { id: "workshop", label: "Workshop", active: state.view === "#workshop" },
+    ],
+    results: [
+      { id: "overview", label: "Overview", active: state.view === "#results" },
+      { id: "records", label: "Run Records", active: state.view === "#records" },
+    ],
+    board: [
+      { id: "kanban", label: "Kanban", active: state.view === "#cabinet" && (state.boardSubtab || "kanban") !== "dashboards" },
+      { id: "dashboards", label: "Dashboards", active: state.view === "#cabinet" && state.boardSubtab === "dashboards" },
+      { id: "journey", label: "Journey", active: state.view === "#journey" },
+    ],
+    members: [
+      { id: "roster", label: "Roster", active: (state.membersSubtab || "roster") === "roster" },
+      { id: "shared", label: "Shared Services", active: state.membersSubtab === "shared" },
+      { id: "staffing", label: "Staffing & Health", active: state.membersSubtab === "staffing" },
+    ],
+  }[group];
+  if (!defs) return "";
+  var pills = "";
+  for (var i = 0; i < defs.length; i++) {
+    var d = defs[i];
+    var badge = tier2BadgeCount(group, d.id);
+    var badgeHtml = badge.count > 0
+      ? '<span class="sub-count' + (badge.tone ? " " + badge.tone : "") + '">' + badge.count + "</span>"
+      : "";
+    pills +=
+      '<button type="button" role="tab" aria-selected="' + (d.active ? "true" : "false") + '" class="sub-pill' + (d.active ? " on" : "") + '" data-subtab="' + esc(group + ":" + d.id) + '" tabindex="' + (d.active ? "0" : "-1") + '">' +
+      esc(d.label) + badgeHtml + "</button>";
+  }
+  var ownedCount = SNAPSHOT && Array.isArray(SNAPSHOT.members) ? SNAPSHOT.members.length : 0;
+  var inboundCount = SNAPSHOT && SNAPSHOT.manifest && Array.isArray(SNAPSHOT.manifest.sharedMembers) ? SNAPSHOT.manifest.sharedMembers.length : 0;
+  var metaParts = [];
+  if (SNAPSHOT && SNAPSHOT.configured !== false) {
+    metaParts.push(squadTitle(SNAPSHOT));
+    metaParts.push(ownedCount + " owned");
+    if (inboundCount > 0) metaParts.push(inboundCount + " shared");
+  }
+  var metaHtml = metaParts.length ? '<span class="tier2-meta">' + esc(metaParts.join(" · ")) + "</span>" : "";
+  return '<div class="tier2-bar"><div class="pill-subtabs" role="tablist" aria-label="' + esc(labelMap[group] || group) + ' sections">' + pills + "</div>" + metaHtml + "</div>";
+}
 
 function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {

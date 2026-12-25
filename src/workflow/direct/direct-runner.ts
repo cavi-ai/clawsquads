@@ -6,6 +6,7 @@ import { withWriteLock } from "../../memory/fact-file.js";
 import {
   listFirstClassMembers,
   listProjects,
+  listSharedMembers,
   type SquadManifest,
   type SquadWorkflow,
   type SquadWorkflowStep,
@@ -14,8 +15,8 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { extractAgentReply } from "../../runners/ask-coordinator.js";
 import { executionOwner } from "../../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
-import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
+import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
 import { computeWaves, workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
@@ -80,6 +81,7 @@ export type DirectWorkflowResult =
 
 export type DirectWorkflowOptions = {
   manifest: SquadManifest;
+  registry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
@@ -122,6 +124,7 @@ async function syncDirectStepCard(
     if (handoff && step.inputs?.length && parentIds.length !== needs.length) return false;
     const built = buildWorkflowStepCardSpec({
       manifest: options.manifest,
+      sharedHome: authorizedSharedHome(options.registry, options.manifest, step.runner),
       workflow: options.workflow,
       step,
       run: state.run,
@@ -272,7 +275,7 @@ export function formatDirectStepPrompt(params: {
 
 /** Runs one standing member's workflow step directly via `openclaw agent --json`. */
 export async function runDirectWorkflowStep(
-  deps: { run: ClawCommandRunner; timeoutSeconds?: number; now?: () => number },
+  deps: Pick<DirectWorkflowOptions, "run" | "timeoutSeconds" | "now" | "registry">,
   params: {
     manifest: SquadManifest;
     workflow: SquadWorkflow;
@@ -289,7 +292,8 @@ export async function runDirectWorkflowStep(
   const sessionKey = `agent:${step.runner}:${bareKey}`;
   const isolationError = directProjectIsolationError(manifest, workflow);
   if (isolationError) return { ok: false, stepId: step.id, runner: step.runner, sessionKey, error: isolationError, durationMs: 0 };
-  if (!listFirstClassMembers(manifest).some((member) => member.id === step.runner)) {
+  if (!listFirstClassMembers(manifest).some((member) => member.id === step.runner) &&
+      !authorizedSharedHome(deps.registry, manifest, step.runner)) {
     return {
       ok: false,
       stepId: step.id,
@@ -340,7 +344,7 @@ export function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadW
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
   const errors = workboardDependencyErrors(workflow.steps, ephemeralIds);
   if (workflow.steps.length === 0) errors.push(`workflow ${JSON.stringify(workflow.id)} has no steps`);
-  const standing = new Set(listFirstClassMembers(manifest).map(member => member.id));
+  const standing = new Set([...listFirstClassMembers(manifest), ...listSharedMembers(manifest)].map(member => member.id));
   for (const step of workflow.steps) {
     if (!standing.has(step.runner) && !ephemeralIds.has(step.runner)) {
       errors.push(`step ${JSON.stringify(step.id)} names unknown runner ${JSON.stringify(step.runner)} in squad ${manifest.id}`);
@@ -380,17 +384,11 @@ async function preflight(options: DirectWorkflowOptions): Promise<{ waves: strin
   if (!checked.ok) return { errors: checked.errors };
   const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board });
   if (transfer) return { errors: [transfer.message] };
-  if (needsDispatchCheck(manifest)) {
-    try {
-      if (manifest.modelRouting === "local-only") {
-        await verifyWorkflowRoutes(manifest, workflow, options.run, options.hostConfig, options.callGateway);
-      } else {
-        const issue = await acpDispatchIssue(manifest, workflow.steps.map((step) => step.runner), options.hostConfig, "config");
-        if (issue) return { errors: [issue] };
-      }
-    } catch (error) {
-      return { errors: [formatErrorMessage(error)] };
-    }
+  try {
+    await verifyWorkflowRoutes(manifest, workflow, options.run, options.hostConfig, options.callGateway, options.registry,
+      manifest.modelRouting === "local-only" ? "gateway" : "config");
+  } catch (error) {
+    return { errors: [formatErrorMessage(error)] };
   }
   return { waves: checked.waves };
 }
@@ -500,7 +498,7 @@ async function executeWaves(
         const cardId = boardCardIds.get(step.id);
         const handoffInstruction = handoff ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
         return runDirectWorkflowStep(
-          { run: options.run, timeoutSeconds: options.timeoutSeconds, now },
+          { run: options.run, timeoutSeconds: options.timeoutSeconds, now, registry: options.registry },
           { manifest, workflow, step, runNumber: state.run, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) },
         );
       }),

@@ -90,7 +90,7 @@ function registerRemoveCommand(scope: WorkflowCommandScope): void {
 }
 
 function registerProposeCommand(scope: WorkflowCommandScope): void {
-  const { api, deps, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
+  const { api, deps, registry, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("propose")
     .description("Submit a workflow (JSON) for the operator to approve in the tab; reads --file or stdin, writes no manifest")
@@ -114,7 +114,7 @@ function registerProposeCommand(scope: WorkflowCommandScope): void {
       } catch (error) {
         return workflowFail(opts, [`the proposal is not valid JSON: ${formatErrorMessage(error)}`]);
       }
-      const checked = validateWorkflowProposal(manifest, raw, api.config);
+      const checked = validateWorkflowProposal(manifest, raw, api.config, registry);
       if (!checked.ok) return workflowFail(opts, checked.errors);
       const stored = await workflowProposals.put(squadId, checked.workflow, opts.by?.trim() || undefined);
       if (!stored.ok) return workflowFail(opts, stored.errors);
@@ -127,7 +127,7 @@ function registerProposeCommand(scope: WorkflowCommandScope): void {
 }
 
 function registerPendingCommand(scope: WorkflowCommandScope): void {
-  const { api, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
+  const { api, registry, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("pending")
     .description("List the workflow proposals waiting for the operator's approval")
@@ -137,7 +137,7 @@ function registerPendingCommand(scope: WorkflowCommandScope): void {
       const squadId = (opts.squad as string).trim();
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
-      const pending = viewPendingProposals(manifest, await workflowProposals.list(squadId), api.config).map((entry) => ({
+      const pending = viewPendingProposals(manifest, await workflowProposals.list(squadId), api.config, registry).map((entry) => ({
         workflowId: entry.workflow.id,
         ...(entry.workflow.name ? { name: entry.workflow.name } : {}),
         steps: entry.workflow.steps.length,

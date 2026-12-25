@@ -136,6 +136,32 @@ function renderStaffingChecks() {
   }
   return '<div class="staffing-checks"><span class="lbl">Staffing &amp; health</span>' + rows + "</div>";
 }
+/** Dedicated Members → Staffing & Health view: expanded Team Check, staffing checks, and sync controls. */
+function renderStaffingHealthView() {
+  var model = teamCheckModel(SNAPSHOT.doctor);
+  var otherWarns = [];
+  for (var k = 0; k < model.warns.length; k++) {
+    var code = model.warns[k].code;
+    if (code !== "board-sync" && code !== "memory-sync") otherWarns.push(model.warns[k]);
+  }
+  var staffing = staffingChecksModel(SNAPSHOT, state.live && state.live.idleMembers);
+  var summary =
+    '<div class="staffing-view-summary" aria-label="Health summary">' +
+    '<div class="staffing-stat ' + (model.errors.length ? "err" : "ok") + '"><b>' + model.errors.length + "</b><small>" + (model.errors.length === 1 ? "Problem" : "Problems") + "</small></div>" +
+    '<div class="staffing-stat ' + (otherWarns.length ? "warn" : "ok") + '"><b>' + otherWarns.length + "</b><small>" + (otherWarns.length === 1 ? "Doctor note" : "Doctor notes") + "</small></div>" +
+    '<div class="staffing-stat ' + (staffing.length ? "warn" : "ok") + '"><b>' + staffing.length + "</b><small>" + (staffing.length === 1 ? "Staffing check" : "Staffing checks") + "</small></div>" +
+    "</div>";
+  var lines = "";
+  for (var i = 0; i < model.errors.length; i++) lines += teamCheckLine("err", model.errors[i]);
+  for (var j = 0; j < otherWarns.length; j++) lines += teamCheckLine("warn", otherWarns[j]);
+  var healthy = !model.errors.length && !otherWarns.length && !staffing.length
+    ? '<p class="dim">No problems or staffing warnings right now.</p>'
+    : "";
+  return (
+    '<section class="panel staffing-view-panel"><h2>Staffing &amp; Health</h2>' +
+    summary + healthy + lines + renderStaffingChecks() + renderSyncBlock() + "</section>"
+  );
+}
 /** TEAM CHECK: errors render open; warnings collapse into "N notes", excluding board-sync/memory-sync (SYNC shows those).
  * The strip always renders for a configured squad: SYNC's lines and the Reconcile button are a standing status. */
 function renderTeamCheck() {

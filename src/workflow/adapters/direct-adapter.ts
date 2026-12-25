@@ -46,6 +46,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     const board = directBoardFor(ctx, run, callGateway, hostConfig);
     const res = await runDirectWorkflow({
       manifest: ctx.manifest,
+      registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
       workflow: ctx.workflow,
       run,
       callGateway,
@@ -70,6 +71,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     const board = directBoardFor(ctx, run, callGateway, hostConfig);
     const res = await resumeDirectWorkflow({
       manifest: ctx.manifest,
+      registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
       workflow: ctx.workflow,
       runId,
       stepId: ctx.stepId,

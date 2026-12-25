@@ -14,6 +14,8 @@ import { createSquadRegistry, routerFor } from "../../src/squad/squad-registry.j
 import { applyCoordinatorProposals, createWorkflowApplier } from "../../src/workflow/workflow-apply.js";
 import { registerSquadWorkflowTool } from "../../src/workflow/workflow-proposal-tool.js";
 import { createWorkflowProposalStore, proposalDigest } from "../../src/workflow/workflow-proposals.js";
+import { runWorkflowStart } from "../../src/workflow/workboard-workflow.js";
+import { boardList, harness } from "../helpers/panel-actions-harness.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -49,7 +51,7 @@ async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"
   type Tool = { description: string; execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }>; details: unknown }> };
   let factory: ((ctx: { agentId?: string }) => Tool) | undefined;
   const api = { registerTool: (f: typeof factory) => { factory = f; } } as unknown as OpenClawPluginApi;
-  registerSquadWorkflowTool(api, { router: routerFor(registry), store, apply, readHostConfig, ...(mode ? { mode } : {}) });
+  registerSquadWorkflowTool(api, { router: routerFor(registry), registry, store, apply, readHostConfig, ...(mode ? { mode } : {}) });
   const call = (agentId: string | undefined, params: unknown) => factory!({ agentId }).execute("t", params);
   const manifestWorkflows = async () =>
     ((JSON.parse(await fs.readFile(manifestPath, "utf8")) as { workflows?: Array<{ id: string }> }).workflows ?? []).map((wf) => wf.id);
@@ -58,6 +60,37 @@ async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"
 }
 
 describe("squad_workflow_propose: coordinator direct apply", () => {
+  it("saves and dispatches an authorized shared workflow on the consumer board, then blocks it after revocation", async () => {
+    const { call, registry, manifestPath } = await setup();
+    const consumer = { ...registry.get("career")!.manifest!, sharedMembers: [{ id: "researcher", homeSquad: "services" }],
+      ephemerals: [{ id: "reader", purpose: "Read a report" }] };
+    await fs.writeFile(manifestPath, JSON.stringify(consumer));
+    const homePath = path.join(registry.squadsDir, "services", "squad.json");
+    const home = {
+      schemaVersion: 1, id: "services", sharedDir: "/srv/squads/services/shared", privateRoot: "/srv/squads/services/private",
+      coordinator: { id: "researcher", sharedWith: ["career"] },
+    };
+    await fs.mkdir(path.dirname(homePath));
+    await fs.writeFile(homePath, JSON.stringify(home));
+    registry.invalidate();
+    const draft = { id: "research", steps: [step("find", "researcher")] };
+    await expect(call("mira", { workflow: { ...draft, steps: [step("find", "researcher", { ephemeral: "reader" })] } }))
+      .rejects.toThrow(/use a member of squad career to run profile "reader"/);
+    expect((await call("mira", { workflow: draft })).details).toMatchObject({ applied: true });
+    const saved = registry.get("career")!.manifest!;
+    const board = harness({ registry, run: async () => boardList(), startCard: async () => ({ ok: true }) }, saved);
+    expect(await runWorkflowStart(board.deps, saved, { workflowId: "research" })).toMatchObject({ ok: true, started: ["find"] });
+    expect(board.createLinkedCard).toHaveBeenCalledWith(expect.objectContaining({ boardId: "career", agentId: "researcher" }), expect.any(Function), undefined);
+
+    await fs.writeFile(homePath, JSON.stringify({ ...home, coordinator: { id: "researcher", sharedWith: ["other"] } }));
+    registry.invalidate();
+    await expect(call("mira", { workflow: draft })).rejects.toThrow(/researcher.*not authorized/);
+    expect(await runWorkflowStart(board.deps, saved, { workflowId: "research" })).toMatchObject({
+      ok: false, errors: [expect.stringMatching(/researcher.*not authorized/)],
+    });
+    expect(board.createLinkedCard).toHaveBeenCalledTimes(1);
+  });
+
   it("checks inherited OpenShell handoffs before direct writes and pending submission", async () => {
     const { call, store, apply, manifestWorkflows } = await setup(undefined, undefined, () => ({
       agents: { defaults: { sandbox: { backend: "openshell" } } },

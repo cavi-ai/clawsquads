@@ -7,7 +7,7 @@ import { cliGitPort } from "../host/git-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
-import { needsDispatchCheck } from "../squad/member-runtime.js";
+import { authorizedSharedHome } from "../squad/squad-registry.js";
 import { computeWaves, workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { resolveBoardPort } from "../workboard/adapters/index.js";
 import type { SquadCardSpec } from "../workboard/card-spec.js";
@@ -39,9 +39,8 @@ export const WORKFLOW_PROJECT_ID_MAX = 48;
 async function workflowRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow): Promise<PanelActionResult | undefined> {
   const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
   if (errors.length) return { ok: false, errors };
-  if (!needsDispatchCheck(manifest)) return;
   try {
-    await verifyWorkflowRoutes(manifest, workflow, deps.run, deps.readHostConfig?.(), deps.callGateway);
+    await verifyWorkflowRoutes(manifest, workflow, deps.run, deps.readHostConfig?.(), deps.callGateway, deps.registry);
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
@@ -86,6 +85,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
     callGateway: deps.callGateway,
     hostConfig,
     readHostConfig: deps.readHostConfig,
+    squadForMember: (id) => deps.registry?.byMember(id)?.manifest,
     workboard: deps.workboard,
     boardRegistry: deps.boardAdapters,
     stateDir: deps.boardStateDir,
@@ -107,7 +107,8 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   if (manifest.modelRouting === "local-only") {
     const pending = new Set([...state.cards.values()].filter((card) => !card.archived && isQueuedStatus(card.status)).map((card) => card.id));
     try {
-      verifyLocalCardRunners(manifest, board.cards.filter((card) => typeof card.id === "string" && pending.has(card.id)));
+      verifyLocalCardRunners(manifest, board.cards.filter((card) => typeof card.id === "string" && pending.has(card.id)),
+        (id) => deps.registry?.byMember(id)?.manifest);
     } catch (error) {
       return { ok: false, errors: [formatErrorMessage(error)] };
     }
@@ -219,7 +220,8 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
         continue;
       }
       const holdStatus = awaitingApproval.has(stepId) ? workflowHoldStatus(parents, doneCardIds) : undefined;
-      const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: state.run, parents, holdStatus, handoff });
+      const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: state.run, parents, holdStatus, handoff,
+        sharedHome: authorizedSharedHome(deps.registry, manifest, step.runner) });
       if (!built.ok) {
         return { ok: false, errors: [`step ${stepId}: ${failureText(built)}`] };
       }
@@ -293,6 +295,7 @@ async function decideWorkflowGate(
     callGateway: deps.callGateway,
     hostConfig: deps.readHostConfig?.(),
     readHostConfig: deps.readHostConfig,
+    squadForMember: (id) => deps.registry?.byMember(id)?.manifest,
     workboard: deps.workboard,
     boardRegistry: deps.boardAdapters,
     stateDir: deps.boardStateDir,

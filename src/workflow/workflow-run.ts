@@ -283,6 +283,7 @@ export function approvedSteps(rows: readonly Pick<LedgerWorkflowApproval, "step"
 /** The card a workflow step gets in one run; a project workflow's card runs in the project folder. */
 export function buildWorkflowStepCardSpec(input: {
   manifest: SquadManifest;
+  sharedHome?: SquadManifest;
   workflow: SquadWorkflow;
   step: SquadWorkflowStep;
   run: number;
@@ -295,6 +296,7 @@ export function buildWorkflowStepCardSpec(input: {
   const project = workflow.project ? listProjects(manifest).find((entry) => entry.id === workflow.project) : undefined;
   const built = buildSquadCardSpec({
     manifest,
+    sharedHome: input.sharedHome,
     member: step.runner,
     task: step.title,
     notes: formatStepCardNotes(step, manifest, input.handoff),

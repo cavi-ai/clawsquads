@@ -121,6 +121,7 @@ export type PanelSnapshot =
         namingTheme?: string;
       };
       members: PanelMember[];
+      authorizedSharedMembers?: string[];
       voices?: VoiceData;
       ephemerals: PanelEphemeral[];
       fanoutEstimate?: FanoutCostProof;
@@ -167,6 +168,7 @@ export type PanelSnapshot =
 
 export type BuildPanelSnapshotOptions = {
   getVoices?: (manifest: SquadManifest) => Promise<VoiceData>;
+  authorizedSharedMembers?: string[];
   manifest: SquadManifest | null;
   /** `doctor` was built without the Workboard sync facts; the tab fetches `?doctor=1` for them. */
   syncPending?: boolean;
@@ -463,6 +465,7 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
     ...(o.getVoices ? { voices: await o.getVoices(manifest) } : {}),
     manifestPath,
     manifest,
+    authorizedSharedMembers: o.authorizedSharedMembers,
     ...(digest ? { manifestDigest: digest } : {}),
     squads: o.squads,
     squadsDir: o.squadsDir,

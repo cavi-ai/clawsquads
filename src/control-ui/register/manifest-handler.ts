@@ -246,7 +246,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           json(res, 409, cors, { ok: false, errors: ["This proposal or its source workflow changed. Review the current version."], nonce: nonces.mint(scope()) });
           return true;
         }
-        const checked = validateWorkflowProposal(edit.manifest, edited, ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+        const checked = validateWorkflowProposal(edit.manifest, edited, ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig, ctx.registry);
         if (!checked.ok) {
           json(res, 422, cors, { ok: false, errors: checked.errors, nonce: nonces.mint(scope()) });
           return true;

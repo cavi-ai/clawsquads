@@ -295,7 +295,10 @@ describe("renderPanelHtml", () => {
         panel.state.swarm = { squad: manifest.id, digest, data };
         panel.render();
       }, { manifest: team, digest: savedManifestDigest(team), data });
-      if (phase === "empty") await page.locator('.views a[href="#workflows"]').click();
+      if (phase === "empty") {
+        await page.locator('.views a[href="#workflows"]').click();
+        await page.locator('#view-workflows .sub-pill[data-subtab="workflows:swarm"]').click();
+      }
       await sync.waitFor();
       expect(await sync.isEnabled()).toBe(phase === "eligible");
       expect(await overview.getByRole("button", { name: "Export as Swarm" }).isEnabled()).toBe(true);
@@ -341,10 +344,15 @@ describe("renderPanelHtml", () => {
     expect(html).toContain('id="view-fight"'); expect(html).toContain('id="view-select"'); expect(html).toContain('id="view-cabinet"'); expect(html).toContain('id="view-results"');
   });
 
-  it("gives WORKFLOWS its own tab between MEMBERS and WORKSHOP, its own section, and the graph's styles", () => {
+  it("uses the 6-tab Two-Tier primary nav while keeping all 10 view sections and graph styles", () => {
     const html = renderPanelHtml({ configured: true, team: { name: "T" }, squads: [] } as never);
-    expect(html).toContain('<a href="#select">Members</a><a href="#workflows">Workflows</a><a href="#workshop">Workshop</a><a href="#cabinet">Board</a>');
+    expect(html).toContain(
+      '<nav class="views"><a href="#fight">Squad</a><a href="#cabinet">Board</a><a href="#workflows">Workflows</a><a href="#results">Results</a><a href="#select">Members</a><a href="#library">Library</a><a class="nav-create" href="#create">+ New squad</a>',
+    );
     expect(html).toContain('<section class="view" id="view-workflows" hidden></section>');
+    expect(html).toContain('<section class="view" id="view-workshop" hidden></section>');
+    expect(html).toContain('<section class="view" id="view-records" hidden></section>');
+    expect(html).toContain('<section class="view" id="view-journey" hidden></section>');
     expect(PANEL_APP_SOURCE).toContain('"#select", "#workflows", "#workshop", "#cabinet"');
     expect(PANEL_STYLE).toMatch(/#view-workflows \.node rect \{[^}]*fill: var\(--tile2\)/);
     expect(PANEL_STYLE).toMatch(/#view-workflows \.edge \{[^}]*stroke: color-mix\(in srgb, var\(--dim\) 70%, var\(--ink\)\)/);

@@ -141,10 +141,10 @@ function skillChangeUrl(key, change) {
   );
 }
 /** Puts the keyboard back on one of the block's controls after the block was rebuilt, when nothing else holds it. */
-function focusSkillControl(attr, value) {
+function focusSkillControl(attr, value, root) {
   var active = document.activeElement;
   if (active && active !== document.body) return;
-  var controls = document.querySelectorAll(".skill-changes [" + attr + "]");
+  var controls = (root || document).querySelectorAll(".skill-changes [" + attr + "]");
   for (var i = 0; i < controls.length; i++) {
     if (controls[i].getAttribute(attr) === value && !controls[i].disabled) {
       controls[i].focus({ preventScroll: true });
@@ -153,7 +153,7 @@ function focusSkillControl(attr, value) {
   }
 }
 /** What a rebuild of the Squad view must not lose in the block: the control that has the keyboard, and how far the shown lines are scrolled. */
-function skillBlockKept() {
+function skillBlockKept(root) {
   var kept = { attr: "", value: "", lines: null, scroll: 0 };
   var active = document.activeElement;
   var attrs = ["data-skill-open", "data-skill-reload", "data-skill-diff", "data-skill-undo"];
@@ -166,7 +166,7 @@ function skillBlockKept() {
       }
     }
   }
-  var lines = document.querySelector(".skill-changes .sc-diff");
+  var lines = (root || document).querySelector(".skill-changes .sc-diff");
   if (lines && state.skillDetail) {
     kept.lines = state.skillDetail.diffChange || null;
     kept.scroll = lines.scrollTop;
@@ -174,10 +174,10 @@ function skillBlockKept() {
   return kept;
 }
 /** Gives the rebuilt block back what skillBlockKept read from the one before it. */
-function restoreSkillBlock(kept) {
-  var lines = document.querySelector(".skill-changes .sc-diff");
+function restoreSkillBlock(kept, root) {
+  var lines = (root || document).querySelector(".skill-changes .sc-diff");
   if (lines && kept.scroll && state.skillDetail && state.skillDetail.diffChange === kept.lines) lines.scrollTop = kept.scroll;
-  if (kept.attr) focusSkillControl(kept.attr, kept.value);
+  if (kept.attr) focusSkillControl(kept.attr, kept.value, root);
 }
 /** Reads the changes the host recorded for the open skill into state.skillDetail. */
 function loadSkillChanges(key) {

@@ -3,6 +3,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { SquadManifest } from "../../manifest/squad-manifest.js";
+import { authorizedSharedIds } from "../../squad/squad-registry.js";
 import { buildPanelSnapshot, type PanelSnapshot } from "../panel/panel-data.js";
 import { denyRead, readCorsFor } from "./http-helpers.js";
 import type { PanelRouteContext } from "./types.js";
@@ -73,7 +74,7 @@ export function createSnapshotFor(parts: SnapshotParts): SnapshotFor {
     buildPanelSnapshot({
       manifest,
       ...(manifestDigest !== undefined ? { manifestDigest } : {}),
-      ...(manifest ? { hostAgents: parts.hostAgentsFor(manifest) } : {}),
+      ...(manifest ? { hostAgents: parts.hostAgentsFor(manifest), authorizedSharedMembers: authorizedSharedIds(parts.registry, manifest) } : {}),
       manifestPath,
       memoryDir: parts.deps.memoryDir,
       archetypes: parts.archetypes,
