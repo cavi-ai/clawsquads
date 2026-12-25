@@ -58,7 +58,7 @@ function mediaManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
         domain: "music",
         owner: "arranger",
         model: "anthropic/claude-sonnet-5-5",
-        tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*", "exec", "process"], deny: ["video_generate"] },
+          tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*", "exec", "process"], deny: ["video_generate"] },
         skills: ["arrangement"],
         persona: "Stay in the requested genre and tempo.",
       },
@@ -185,6 +185,7 @@ describe("lane-runtime-enforce", () => {
 
   it("binds spawned sessions through hooks and releases them on subagent_ended", () => {
     const manifest = mediaManifest();
+    manifest.ephemerals[0]!.tools!.deny!.push("example-tools__publish");
     const registry = createLaneSessionRegistry();
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const api = {
@@ -218,6 +219,11 @@ describe("lane-runtime-enforce", () => {
     onSpawned(event, { requesterSessionKey });
     expect(beforeTool(tool, context)).toBeUndefined();
     expect(beforeTool({ toolName: "tool_call", params: { id: "video_generate" } }, context)).toMatchObject({ block: true });
+    const denied = { toolName: "example-tools__publish" };
+    expect(beforeTool(denied, context)).toMatchObject({ block: true });
+    for (const toolName of ["dispatch_action", "tool_call"]) {
+      expect(beforeTool({ toolName, params: { id: denied.toolName } }, context)).toMatchObject({ block: true });
+    }
 
     onEnded({ targetSessionKey: childSessionKey });
     expect(registry.getActiveLane(childSessionKey)).toBeUndefined();

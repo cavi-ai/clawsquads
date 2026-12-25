@@ -67,6 +67,21 @@ export function matchesToolPattern(toolName: string, pattern: string): boolean {
   return new RegExp(`^${escaped}$`).test(name);
 }
 
+export function toolPatternsOverlap(left: string, right: string): boolean {
+  const a = normalizeMcpToolName(left);
+  const b = normalizeMcpToolName(right);
+  if (!a.includes("*")) return matchesToolPattern(left, right);
+  if (!b.includes("*")) return matchesToolPattern(right, left);
+
+  const aPrefix = a.slice(0, a.indexOf("*"));
+  const bPrefix = b.slice(0, b.indexOf("*"));
+  const aSuffix = a.slice(a.lastIndexOf("*") + 1);
+  const bSuffix = b.slice(b.lastIndexOf("*") + 1);
+  // With compatible ends, each glob's stars can absorb the other's interior literals.
+  return (aPrefix.startsWith(bPrefix) || bPrefix.startsWith(aPrefix)) &&
+    (aSuffix.endsWith(bSuffix) || bSuffix.endsWith(aSuffix));
+}
+
 const matchesAny = (toolName: string, patterns: readonly string[] | undefined): boolean =>
   Boolean(patterns?.some((pattern) => matchesToolPattern(toolName, pattern)));
 
