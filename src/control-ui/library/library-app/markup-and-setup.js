@@ -316,9 +316,8 @@ async function sendClip(args, sentKey) {
     return;
   }
   c.result = out;
-  render();
-  poll();
   libraryReloadNow();
+  poll();
 }
 // Keep the request open through the config write. Replying early closes the host's work scope.
 function postLibrarySetup(u, confirm) {
@@ -363,9 +362,8 @@ async function libSetupRun() {
     u.done = true;
     u.plan = null;
     u.choice = null;
-    render();
-    poll();
     libraryReloadNow();
+    poll();
     return;
   }
   if (out && out.reviewRequired) {

@@ -364,6 +364,7 @@ describe("tab layout", () => {
     const html = api.renderLibrary();
     expect(html.indexOf('class="lib-strip"')).toBeLessThan(html.indexOf('class="lib-space-wrap"'));
     expect(html.indexOf('id="lib-space"')).toBeLessThan(html.indexOf('class="lib-grid"'));
+    expect(html).toMatch(/id="lib-space"[\s\S]*data-lib-cam="out"[\s\S]*data-lib-cam="reset"[\s\S]*data-lib-cam="in"[\s\S]*data-lib-node="sun"/);
     expect(html).toContain('data-lib-map aria-pressed="true"');
     expect(html).toContain('aria-label="Library map: 2 members');
     expect(html).not.toContain("Nothing saved yet");

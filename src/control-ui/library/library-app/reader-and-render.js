@@ -41,7 +41,7 @@ function libraryHudMarkup(scene) {
     '<div class="lib-hud-card lib-hud-stats">' + stat(c.members, "member", "members") + stat(c.pages, "page", "pages") + stat(c.facts, "fact", "facts") + stat(c.clips + c.files, "clip or file", "clips &amp; files") + "</div></div>" +
     '<div class="lib-hud lib-hud-cam" role="group" aria-label="Map camera">' + cam("out", "Zoom out", "M3.5 8h9") + cam("reset", "Reset view", "M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2M8 5.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5") + cam("in", "Zoom in", "M3.5 8h9M8 3.5v9") + "</div>" +
     '<div class="lib-hud lib-hud-legend" aria-hidden="true"><span><i class="lk lk-page"></i>Pages</span><span><i class="lk lk-fact"></i>Facts</span><span><i class="lk lk-file"></i>Clips &amp; files</span></div>' +
-    '<div class="lib-hud lib-hud-hint" aria-hidden="true"><kbd>Drag</kbd> orbit <kbd>Scroll</kbd> zoom <kbd>M</kbd> Matrix</div>'
+    '<div class="lib-hud lib-hud-hint" aria-hidden="true"><kbd>Drag</kbd> orbit <kbd>Alt + scroll</kbd> zoom <kbd>M</kbd> Matrix</div>'
   );
 }
 /** The reader for a planet or the sun: its name, what it holds, and a row per item that opens it. */
@@ -106,7 +106,7 @@ function renderLibrary() {
     space =
       '<div class="lib-space-wrap">' + (state.libraryMatrix ? '<canvas id="lib-rain" aria-hidden="true"></canvas>' : "") +
       '<canvas id="lib-space" tabindex="0" aria-label="' + esc(scene ? libraryCanvasLabel(scene) : "Library map") + '"></canvas>' +
-      (scene ? libraryNodeListMarkup(scene) + libraryHudMarkup(scene) : "") + "</div>";
+      (scene ? libraryHudMarkup(scene) + libraryNodeListMarkup(scene) : "") + "</div>";
   }
   var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
   var adapterLabel = adapterId === "obsidian-vault" ? "Obsidian Vault" : adapterId === "sqlite-markdown" ? "SQLite + Markdown" : adapterId === "openclaw-canonical" ? "OpenClaw Canonical" : "OpenClaw Knowledge";
@@ -186,14 +186,14 @@ function renderLibrary() {
   return viewHead("Library", "Notes, facts and files the squad can find again." + (store ? " " + store + "." : "")) + libraryHeaderMarkup(snapshot) + statusBar + strip + scopeBar + space + '<div class="lib-grid"><div class="lib-list" role="list">' + left + "</div>" + reader + "</div>";
 }
 
-/** render()'s hook for the LIBRARY section: swaps its markup and puts focus back where it was
- * (the search caret, a node button, or the list row by its key) — the 30 s poll re-renders this view too. */
+/** Replaces the LIBRARY markup and restores focus to the equivalent control. */
 function renderLibraryInto(section) {
   var active = document.activeElement;
   var searchFocused = !!(active && active.matches && active.matches("[data-lib-search]"));
   var caret = searchFocused && typeof active.selectionStart === "number" ? active.selectionStart : 0;
   var rowKey = active && active.getAttribute ? active.getAttribute("data-lib-item") : null;
   var nodeKey = active && active.getAttribute ? active.getAttribute("data-lib-node") : null;
+  var cameraKey = active && active.getAttribute ? active.getAttribute("data-lib-cam") : null;
   var chipKey = active && active.getAttribute ? active.getAttribute("data-lib-type") : null;
   var fieldAttr = active && active.hasAttribute("data-clip-field") ? "data-clip-field" : "data-f";
   var fieldKey = active && section.contains(active) ? active.getAttribute(fieldAttr) : null;
@@ -226,6 +226,9 @@ function renderLibraryInto(section) {
   } else if (nodeKey) {
     var nodeEl = section.querySelector('[data-lib-node="' + CSS.escape(nodeKey) + '"]');
     if (nodeEl) nodeEl.focus();
+  } else if (cameraKey) {
+    var cameraButton = section.querySelector('[data-lib-cam="' + CSS.escape(cameraKey) + '"]');
+    if (cameraButton) cameraButton.focus({ preventScroll: true });
   } else if (rowKey) {
     var row = section.querySelector('[data-lib-item="' + CSS.escape(rowKey) + '"]');
     if (row) row.focus();
@@ -238,17 +241,18 @@ function renderLibraryInto(section) {
   }
 }
 
-/** Called at the end of every render(). Loads the snapshot when stale; draws the map while it is shown. */
+/** Loads the snapshot on demand and draws the map while it is shown. */
 function libraryAfterRender() {
   var mapOn = state.view === "#library" && libraryMapOn();
   if (!mapOn && state.libraryRaf) {
     cancelAnimationFrame(state.libraryRaf);
     state.libraryRaf = null;
   }
-  if (state.view !== "#library") return;
-  // A failed read also renders. Let a later refresh retry instead of immediately fetching again.
-  var refreshMs = state.libraryError ? 5000 : 60000;
-  if (!state.libraryLoading && (!state.libraryAt || Date.now() - state.libraryAt > refreshMs)) {
+  if (state.view !== "#library") {
+    state.libraryError = null;
+    return;
+  }
+  if (!state.libraryRead && !state.libraryError && (!state.library || state.libraryStale)) {
     loadLibrary();
   }
   if (mapOn) libraryKick();
@@ -271,28 +275,26 @@ function libraryKick() {
 async function loadLibrary() {
   var request = {};
   state.libraryRead = request;
-  state.libraryLoading = true;
   state.libraryStale = false;
   try {
     var r = await fetch(location.pathname + "?library=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     var library = await r.json();
     if (state.libraryRead !== request) return;
-    state.library = library;
-    state.libraryError = null;
+    if (!state.libraryStale) state.library = library;
   } catch (e) {
     if (state.libraryRead !== request) return;
-    state.libraryError = String((e && e.message) || e);
+    if (!state.libraryStale) state.libraryError = String((e && e.message) || e);
+    state.libraryStale = true;
   }
-  state.libraryAt = Date.now();
-  state.libraryLoading = false;
-  render();
-  if (state.libraryStale) loadLibrary();
+  state.libraryRead = null;
+  if (state.view === "#library") render();
 }
-/** Refetches the snapshot now (after a setup wrote LIBRARY.md): a load already in flight is repeated once it ends. */
+/** Invalidates the cached snapshot after a write. The visible view reloads once any pending read ends. */
 function libraryReloadNow() {
-  if (state.libraryLoading) state.libraryStale = true;
-  else loadLibrary();
+  state.libraryStale = true;
+  state.libraryError = null;
+  render();
 }
 
 /** Opens a row in the reader: a fact renders from the snapshot at once; a page or file fetches its

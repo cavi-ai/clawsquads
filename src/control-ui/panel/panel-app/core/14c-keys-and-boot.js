@@ -185,7 +185,6 @@ document.addEventListener("keydown", function (ev) {
 applySkin(SNAPSHOT.skin);
 parseHash();
 render();
-var POLL_TIMER = 0;
 pollTick();
 document.addEventListener("keydown", onNeedsKeydown);
 document.addEventListener("visibilitychange", function () {

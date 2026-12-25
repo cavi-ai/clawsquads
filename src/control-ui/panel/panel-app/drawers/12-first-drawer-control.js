@@ -304,6 +304,7 @@ function render(discardDrawerDraft) {
   renderSwitcher();
   renderProposalChip();
   loadAvatars();
+  syncLibraryLivePoll();
   libraryAfterRender();
   inferenceAfterRender();
 }

@@ -183,9 +183,12 @@ async function inferenceRunConfirm() {
     (reply.deferred ? " The gateway applies it once its current plugin work finishes." : "");
   if (confirm.kind !== "squads") {
     state.library = null;
-    state.libraryAt = 0;
+    state.librarySel = null;
+    state.libraryDoc = null;
+    libraryReloadNow();
+  } else {
+    render();
   }
-  render();
 }
 
 function onInferenceClick(ev) {

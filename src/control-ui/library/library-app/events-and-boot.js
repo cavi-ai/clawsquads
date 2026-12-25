@@ -276,6 +276,7 @@ document.addEventListener("pointerout", function (ev) {
   }
 });
 document.addEventListener("wheel", function (ev) {
+  if (!ev.altKey || ev.ctrlKey || ev.metaKey || !ev.deltaY) return;
   if (state.view !== "#library" || !(ev.target.closest && ev.target.closest("#lib-space"))) return;
   ev.preventDefault();
   var cam = libraryCamera();
