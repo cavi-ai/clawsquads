@@ -19,7 +19,7 @@ const applyMemberRuntime = writeMemberRuntime;
 type HostRead<T> = { ok: true; data: T } | { ok: false };
 /** What the forms read of the host catalog: its agents and the workspace skills it scanned. */
 type HostCatalog = {
-  agents: HostRead<{ id: string; workspace?: string; inSquad?: string }[]>;
+  agents: HostRead<{ id: string; workspace?: string; inSquad?: string; identityName?: string; name?: string; role?: string; description?: string }[]>;
   scanWorkspaceSkills?: HostRead<unknown[]>;
 };
 /** What a form reads of an archetype. */
@@ -342,27 +342,58 @@ export function formForArchetype(archetype: ArchetypeSeed): NodeForm {
 }
 
 /**
+ * Infers a meaningful squad role for a host agent from explicit `?role=`, its own metadata,
+ * identity name, workspace basename, or agent id before falling back to `"member"`.
+ */
+export function inferHostRole(
+  agent: { id: string; workspace?: string; identityName?: string; name?: string; role?: string; description?: string },
+  explicitRole?: string,
+): string {
+  const explicit = typeof explicitRole === "string" ? explicitRole.trim() : "";
+  if (explicit) return explicit;
+  const ownRole = typeof agent.role === "string" ? agent.role.trim() : "";
+  if (ownRole && ownRole.toLowerCase() !== "member") return ownRole;
+  const hints = [agent.identityName, agent.name, agent.description, agent.workspace, agent.id]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .join(" ");
+  const patterns: [string, RegExp][] = [
+    ["librarian", /\b(librarian|library|archivist|archive|curator|wiki|knowledge|sage)\b/i],
+    ["researcher", /\b(researcher|research|scout|investigator|analyst)\b/i],
+    ["reviewer", /\b(reviewer|review|qa|critic|auditor|audit|verify|security)\b/i],
+    ["copywriter", /\b(copywriter|copy|writer|editor|content|journalist)\b/i],
+    ["strategist", /\b(strategist|strategy|marketing|growth|campaign)\b/i],
+    ["designer", /\b(designer|design|visual|creative|ux|ui)\b/i],
+    ["builder", /\b(builder|build|developer|dev|engineer|engineering|coder|frontend|backend|fullstack|architect|ops|devops)\b/i],
+  ];
+  for (const [role, re] of patterns) {
+    if (re.test(hints)) return role;
+  }
+  return "member";
+}
+
+/**
  * The Existing-agent form: a specialist attached from the host roster instead of created by up.
  * hostAgent defaults to the first squad-eligible agent the catalog reports. There is no model field:
- * a host specialist never overrides the host's own model choice. role and domain are pre-derived
- * (never blank) so a save never trips the doctor's coordinator-role or specialist-domain errors:
- * role is always "member", domain is deriveDomain(agent) unless takenDomains (the manifest's existing
- * specialist domains) already claims it, in which case the agent's own id breaks the tie. `pick` names
- * the agent to start on instead of the first.
+ * a host specialist never overrides the host's own model choice. `role` honors `explicitRole`
+ * (`?role=<slot>`) or infers from host metadata before falling back to `"member"`. `domain` is
+ * `deriveDomain(agent)` unless `takenDomains` already claims it, in which case the agent's own id
+ * breaks the tie. `pick` names the agent to start on instead of the first.
  */
-export function formForHostAgent(catalog: HostCatalog, takenDomains?: ReadonlySet<string>, pick?: string): NodeForm {
+export function formForHostAgent(catalog: HostCatalog, takenDomains?: ReadonlySet<string>, pick?: string, explicitRole?: string): NodeForm {
   const available = catalog.agents.ok ? catalog.agents.data.filter((agent) => !agent.inSquad) : [];
   const first = pick ? available.find((agent) => agent.id === pick) : available[0];
   let domain = "";
+  let role = typeof explicitRole === "string" && explicitRole.trim() ? explicitRole.trim() : "member";
   if (first) {
     const derived = deriveDomain(first);
     domain = takenDomains && takenDomains.has(derived) ? first.id : derived;
+    role = inferHostRole(first, explicitRole);
   }
   return {
     kind: "member",
     id: first ? first.id : "",
     isNew: true,
-    fields: { source: "host", hostAgent: first ? first.id : "", role: "member", domain },
+    fields: { source: "host", hostAgent: first ? first.id : "", role, domain },
   };
 }
 
@@ -693,7 +724,7 @@ export const EDIT_MODEL_RULES = {
     MEMORY_ADAPTER_OPTIONS, MEMORY_ADAPTER_HELP, MEMORY_VAULT_MAX_LEN, ABSOLUTE_PATH_RE,
   },
   functions: [
-    capitalize, splitList, deriveDomain, resolveSkinShape, manifestSpecialist, manifestEphemeral,
+    capitalize, splitList, deriveDomain, inferHostRole, resolveSkinShape, manifestSpecialist, manifestEphemeral,
     formForMember, formForEphemeral, runsInOf, applyRunsIn, formForSquad, projectRowsFromFields,
     nextStepsModel, formForArchetype, formForHostAgent, appendEphemerals, applyMemoryFields, applySquadForm, buildProposedManifest,
   ],

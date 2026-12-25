@@ -36,6 +36,10 @@ export type PresetShape = {
   /** Display name for squads created from this preset, unless the install names one. */
   name?: string;
   description?: string;
+  /** High-level preset category (e.g. `engineering`, `marketing`, `media`, `research`). */
+  category?: string;
+  /** Domain tags used to match compatible workflow patterns. */
+  domains?: string[];
   coordinator: PresetMemberSource & { id: string; role?: string; extraSharedRoots?: string[]; identity?: PresetIdentity };
   specialists?: PresetSpecialist[];
   ephemerals?: SquadEphemeral[];
@@ -193,6 +197,8 @@ export type PresetSummary = {
   /** The preset's display name, when it has one. */
   displayName?: string;
   description?: string;
+  category?: string;
+  domains?: string[];
   coordinator: { id: string; role?: string; emoji?: string };
   specialists: { id: string; role?: string; domain?: string; emoji?: string; delegates?: string[] }[];
   ephemerals: { id: string; purpose: string; emoji?: string; owner?: string; memory?: "private" }[];
@@ -214,6 +220,8 @@ export async function listPresetSummaries(): Promise<PresetSummary[]> {
       name,
       ...(preset.name ? { displayName: preset.name } : {}),
       ...(preset.description ? { description: preset.description } : {}),
+      ...(preset.category ? { category: preset.category } : {}),
+      ...(preset.domains?.length ? { domains: preset.domains } : {}),
       coordinator: { id: preset.coordinator.id, ...(preset.coordinator.role ? { role: preset.coordinator.role } : {}), ...(preset.coordinator.identity?.emoji ? { emoji: preset.coordinator.identity.emoji } : {}) },
       specialists: (preset.specialists ?? []).map((s) => ({
         id: s.id, ...(s.role ? { role: s.role } : {}), ...(s.domain ? { domain: s.domain } : {}),

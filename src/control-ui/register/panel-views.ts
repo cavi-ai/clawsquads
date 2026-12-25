@@ -7,6 +7,7 @@ import { invalidateBoardRead } from "../../host/host-port.js";
 import { boardPortFor } from "../../workboard/adapters/index.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { nativeAgentIds } from "../../squad/squad-registry.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file.js";
 import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
 import { reviewQueue } from "../../workboard/review-queue.js";
@@ -32,7 +33,7 @@ function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
   const workshop: WorkshopDeps = {
     sources: {
       run, ledger, activity: ledger, callGateway: directGateway, readHostConfig: wiring.readHostConfig, readAgentSkills, listAgents: host.listAgents,
-      squadAgents: () => deps.registry.list().flatMap((entry) => (entry.manifest ? listFirstClassMembers(entry.manifest).map((member) => member.id) : [])),
+      squadAgents: () => deps.registry.list().flatMap((entry) => (entry.manifest ? nativeAgentIds(entry.manifest) : [])),
     },
     proposals: workflowProposals,
     store: createWorkshopStore(deps.workshopDir ?? resolveWorkshopDir({ ledgerPath: deps.ledgerPath })),

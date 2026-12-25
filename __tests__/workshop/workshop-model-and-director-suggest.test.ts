@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { openLedger } from "../../src/ledger/store.js";
 import type { LedgerWorkflowGrade } from "../../src/ledger/ports/workflow-grades.js";
-import { suggestSquadChanges } from "../../src/workshop/squad-suggest.js";
+import { suggestSquadChanges, suggestSquadHealthChecks } from "../../src/workshop/squad-suggest.js";
+import { gatherSquadInput } from "../../src/workshop/suggest-inputs.js";
 import { discardSquadSuggestion, listWorkshop } from "../../src/workshop/workshop.js";
 import { workshopFixture, workshopRun } from "../helpers/workshop-fixture.js";
 import { squad } from "../helpers/workshop-squad.js";
@@ -64,7 +65,7 @@ describe("broad-lead-tools and model-assignment suggestions", () => {
         { id: "helper-b", owner: "brick", purpose: "Runs checks." },
       ],
     });
-    const found = suggestSquadChanges({ manifest, now: NOW });
+    const found = suggestSquadHealthChecks({ manifest, now: NOW });
     expect(found.filter((s) => s.kind === "broad-lead-tools").map((s) => s.id)).toEqual([
       "squad:broad-lead-tools:atlas",
       "squad:broad-lead-tools:brick",
@@ -73,17 +74,18 @@ describe("broad-lead-tools and model-assignment suggestions", () => {
       kind: "model-assignment",
       targets: ["helper-a", "helper-b"],
     });
+    expect(suggestSquadChanges({ manifest, now: NOW })).toEqual([]);
   });
 
   it("stays quiet on broad-lead-tools when no ephemerals exist or when leads set tools.allow", () => {
     const noEph = squad({ coordinator: { id: "atlas", role: "director" } });
-    expect(suggestSquadChanges({ manifest: noEph, now: NOW }).some((s) => s.kind === "broad-lead-tools")).toBe(false);
+    expect(suggestSquadHealthChecks({ manifest: noEph, now: NOW }).some((s) => s.kind === "broad-lead-tools")).toBe(false);
 
     const narrowed = squad({
       coordinator: { id: "atlas", role: "director", tools: { allow: ["read", "sessions_spawn"] } },
       ephemerals: [{ id: "helper", owner: "atlas", purpose: "Single helper.", model: "fast-model" }],
     });
-    expect(suggestSquadChanges({ manifest: narrowed, now: NOW })).toEqual([]);
+    expect(suggestSquadHealthChecks({ manifest: narrowed, now: NOW })).toEqual([]);
   });
 
   it("flags homogeneous explicit ephemeral models only when alternative models exist", () => {
@@ -94,11 +96,11 @@ describe("broad-lead-tools and model-assignment suggestions", () => {
         { id: "helper-b", owner: "atlas", purpose: "Analysis.", model: "provider/model-a" },
       ],
     });
-    expect(suggestSquadChanges({ manifest, now: NOW }).some((s) => s.kind === "model-assignment")).toBe(false);
+    expect(suggestSquadHealthChecks({ manifest, now: NOW }).some((s) => s.kind === "model-assignment")).toBe(false);
     expect(
-      suggestSquadChanges({ manifest, availableModels: ["provider/model-a"], now: NOW }).some((s) => s.kind === "model-assignment"),
+      suggestSquadHealthChecks({ manifest, availableModels: ["provider/model-a"], now: NOW }).some((s) => s.kind === "model-assignment"),
     ).toBe(false);
-    const flagged = suggestSquadChanges({
+    const flagged = suggestSquadHealthChecks({
       manifest,
       availableModels: ["provider/model-a", "provider/model-b"],
       now: NOW,
@@ -110,7 +112,7 @@ describe("broad-lead-tools and model-assignment suggestions", () => {
     expect(flagged?.evidence).toContain("shared model provider/model-a");
   });
 
-  it("reads the Workshop catalog and counts only available models on the squad's route", async () => {
+  it("reads the catalog and counts only available models on the squad's route", async () => {
     const fixture = await workshopFixture(roots, {
       modelRouting: "local-only",
       ephemerals: [
@@ -118,20 +120,19 @@ describe("broad-lead-tools and model-assignment suggestions", () => {
         { id: "helper-b", purpose: "Analysis.", model: "provider/model-a" },
       ],
     });
-    const listed = await listWorkshop({
-      ...fixture.deps,
-      sources: {
-        run: async (args) => args[0] === "models"
-          ? { code: 0, stderr: "", stdout: JSON.stringify({ models: [
-            { key: "provider/model-a", available: true, local: true },
-            { key: "provider/model-b", available: true, local: false },
-            { key: "provider/model-c", available: false, local: true },
-            { key: "provider/model-d", available: true, local: true },
-          ] }) }
-          : workshopRun(args),
-      },
-    }, fixture.manifest());
-    expect(listed.squad.find((entry) => entry.kind === "model-assignment")?.evidence).toContain("1 alternative(s) available");
+    const manifest = fixture.manifest();
+    const gathered = await gatherSquadInput({
+      run: async (args) => args[0] === "models"
+        ? { code: 0, stderr: "", stdout: JSON.stringify({ models: [
+          { key: "provider/model-a", available: true, local: true },
+          { key: "provider/model-b", available: true, local: false },
+          { key: "provider/model-c", available: false, local: true },
+          { key: "provider/model-d", available: true, local: true },
+        ] }) }
+        : workshopRun(args),
+    }, manifest, {}, NOW);
+    const checks = suggestSquadHealthChecks({ manifest, ...gathered });
+    expect(checks.find((entry) => entry.kind === "model-assignment")?.evidence).toContain("1 alternative(s) available");
   });
 });
 

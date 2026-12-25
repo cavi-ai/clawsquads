@@ -88,7 +88,7 @@ export async function gatherSuggestInput(sources: SuggestSources, manifest: Squa
       let installed: string[] = [];
       try {
         installed = (await (sources.readAgentSkills ?? ((id) => listAgentSkills(sources.run, id, sources.callGateway)))(member.id)).list
-          .filter((skill) => skill.eligible && skill.bundled !== true)
+          .filter((skill) => skill.eligible && skill.source === "openclaw-workspace")
           .map((skill) => skill.name);
       } catch (error) {
         notes.push(oneLine(`skills of ${member.id} were not read: ${message(error)}`));
@@ -133,9 +133,6 @@ export async function gatherSuggestInput(sources: SuggestSources, manifest: Squa
 
 export type GatheredSquadInput = Omit<SquadSuggestInput, "manifest" | "skills"> & { notes: string[] };
 
-/** How many host agents outside the squad are read for skills, first by id. */
-export const HOST_AGENTS_MAX = 12;
-
 export function asWorkflowGradePort(value: unknown): WorkflowGradePort | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const candidate = value as Partial<Record<keyof WorkflowGradePort, unknown>>;
@@ -166,17 +163,14 @@ export async function gatherSquadInput(sources: SuggestSources, manifest: SquadM
       const others = (await (sources.listAgents ?? (() => listHostAgents(sources.run)))())
         .filter((agent) => !taken.has(agent.id) && !isOwnedBackingWorkspace(agent.id, agent.workspace))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      if (others.length > HOST_AGENTS_MAX) {
-        notes.push(`${others.length - HOST_AGENTS_MAX} host agents were not read for skills; the first ${HOST_AGENTS_MAX} by id were`);
-      }
       hostAgents = (await runTasksWithConcurrency({
         limit: SKILL_READ_CONCURRENCY,
         throwOnError: true,
-        tasks: others.slice(0, HOST_AGENTS_MAX).map((agent) => async (): Promise<HostAgentSkills> => {
+        tasks: others.map((agent) => async (): Promise<HostAgentSkills> => {
           const named = agent.identityName ? { name: agent.identityName } : {};
           try {
             const read = await (sources.readAgentSkills ?? ((id) => listAgentSkills(sources.run, id, sources.callGateway)))(agent.id);
-            return { id: agent.id, ...named, skills: read.list.filter((skill) => skill.eligible && skill.bundled !== true).map((skill) => skill.name) };
+            return { id: agent.id, ...named, skills: read.list.filter((skill) => skill.eligible && skill.source === "openclaw-workspace").map((skill) => skill.name) };
           } catch (error) {
             notes.push(oneLine(`skills of host agent ${agent.id} were not read: ${message(error)}`));
             return { id: agent.id, ...named, skills: [] };

@@ -30,35 +30,17 @@ async function setup(config: ClawsquadsPluginConfig = {}, run: typeof workshopRu
 }
 
 describe("clawsquads workshop on a squad suggestion", () => {
-  it("lists it, shows its reason, refuses to apply it and discards it", async () => {
+  it("excludes host-agent-fit recruitment cards from list and refuses to apply them", async () => {
     const { cli, json, text } = await setup({}, workshopHostRun);
     const before = await text();
     await cli.run("clawsquads workshop list", { squad: "crew", json: true });
-    const items = json[0]!.items as unknown[];
-    expect(json[0]!.squadSuggestions).toEqual([expect.objectContaining({ id: SCOUT_ITEM, kind: "host-agent-fit", agent: { id: "scout", slot: "researcher", skill: "deep-research" } })]);
-
-    await cli.run("clawsquads workshop list", { squad: "crew" });
-    expect(cli.logs[0]).toBe(`squad crew: ${items.length + 1} Workshop items (mode propose)`);
-    expect(cli.logs.at(-1)).toBe(`${SCOUT_ITEM}  host-agent-fit  Add Scout (scout) as the squad's researcher`);
-
-    cli.logs.length = 0;
-    await cli.run("clawsquads workshop show", { squad: "crew", id: SCOUT_ITEM });
-    expect(cli.logs[0]).toBe(`${SCOUT_ITEM}  host-agent-fit  Add Scout (scout) as the squad's researcher`);
-    expect(cli.logs).toContain("why: No member of the squad fills the researcher role.");
-    expect(cli.logs).toContain("rests on: skill deep-research (scout)");
+    expect(json[0]!.squadSuggestions).toEqual([]);
 
     json.length = 0;
     await cli.run("clawsquads workshop apply", { squad: "crew", id: SCOUT_ITEM, json: true });
     expect(json[0]).toEqual({ ok: false, errors: [`${SCOUT_ITEM} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`] });
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
-
-    json.length = 0;
-    await cli.run("clawsquads workshop discard", { squad: "crew", id: SCOUT_ITEM, json: true });
-    expect(json[0]).toEqual({ ok: true, squad: "crew", id: SCOUT_ITEM, discarded: true });
-    json.length = 0;
-    await cli.run("clawsquads workshop list", { squad: "crew", json: true });
-    expect(json[0]!.squadSuggestions).toEqual([]);
     expect(await text()).toBe(before);
   });
 });
