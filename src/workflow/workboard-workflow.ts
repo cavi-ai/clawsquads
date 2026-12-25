@@ -24,6 +24,7 @@ import {
   heldApproval,
   workflowRevision,
   type WorkflowBoardCard,
+  type WorkflowRunState,
   buildWorkflowStepCardSpec,
   holdWorkflowStepCard,
   isQueuedStatus,
@@ -67,6 +68,49 @@ export async function runWorkflowStart(deps: PanelActionDeps, manifest: SquadMan
   const failure = await workflowRouteFailure(deps, manifest, workflow);
   if (failure) return failure;
   return withWorkflowRunLock(manifest.id, workflow.id, () => startVerifiedWorkflow(deps, manifest, workflow));
+}
+
+function planWorkflowHolds(input: {
+  manifest: SquadManifest;
+  workflow: SquadWorkflow;
+  orderedSteps: SquadWorkflow["steps"];
+  state: WorkflowRunState;
+  approved: ReadonlySet<string>;
+  manualSteps: ReadonlySet<string>;
+  pauseNewCards: boolean;
+}) {
+  const { manifest, workflow, orderedSteps, state, approved, manualSteps, pauseNewCards } = input;
+  const heldSteps = new Set<string>();
+  const awaitingApproval = new Set<string>();
+  const pendingApprovals: Array<{ stepId: string; title: string; prompt: string; runner: string; waitingOn: string[] }> = [];
+  for (const step of orderedSteps) {
+    const { id: stepId, needs = [] } = step;
+    const card = state.cards.get(stepId);
+    if ((pauseNewCards && !card && !manualSteps.has(stepId)) || (card?.archived && !state.doneCardIds.has(card.id))) {
+      heldSteps.add(stepId);
+      continue;
+    }
+    if (needs.some((need) => heldSteps.has(need))) {
+      heldSteps.add(stepId);
+      if (step.approval && !manualSteps.has(stepId)) awaitingApproval.add(stepId);
+      continue;
+    }
+    if (!step.approval) continue;
+    const gate = workflowStepGate({ manifest, workflow, step, state, approved });
+    if (gate.state === "stale") return fail(gate.error);
+    if (manualSteps.has(stepId) || gate.state !== "open") {
+      heldSteps.add(stepId);
+      if (!manualSteps.has(stepId)) awaitingApproval.add(stepId);
+      pendingApprovals.push({
+        stepId,
+        title: step.title,
+        prompt: step.approval.prompt,
+        runner: step.runner,
+        waitingOn: gate.state === "waiting" ? gate.waitingOn : [],
+      });
+    }
+  }
+  return { ok: true as const, heldSteps, awaitingApproval, pendingApprovals };
 }
 
 async function startVerifiedWorkflow(
@@ -128,6 +172,7 @@ async function startVerifiedWorkflow(
   }
 
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
+  const orderedSteps = waves.flat().map((id) => stepById.get(id)!);
   const handoff = !usesOpenShellHandoff(manifest, hostConfig, workflow)
     ? false
     : adapterId === "openclaw"
@@ -148,39 +193,9 @@ async function startVerifiedWorkflow(
 
   // Held steps are not started this pass. A held step Workboard can run gets its card now, blocked until
   // its approval is recorded; its descendants get theirs too and wait on it as parents.
-  const heldSteps = new Set<string>();
-  const awaitingApproval = new Set<string>();
-  const pendingApprovals: Array<{ stepId: string; title: string; prompt: string; runner: string; waitingOn: string[] }> = [];
-  for (const wave of waves) {
-    for (const stepId of wave) {
-      const step = stepById.get(stepId)!;
-      const needs = step.needs ?? [];
-      const card = state.cards.get(stepId);
-      if ((refusal && !card && !manualSteps.has(stepId)) || (card?.archived && !doneCardIds.has(card.id))) {
-        heldSteps.add(stepId);
-        continue;
-      }
-      if (needs.some((need) => heldSteps.has(need))) {
-        heldSteps.add(stepId);
-        if (step.approval && !manualSteps.has(stepId)) awaitingApproval.add(stepId);
-        continue;
-      }
-      if (!step.approval) continue;
-      const gate = workflowStepGate({ manifest, workflow, step, state, approved });
-      if (gate.state === "stale") return { ok: false, errors: [gate.error] };
-      if (manualSteps.has(stepId) || gate.state !== "open") {
-        heldSteps.add(stepId);
-        if (!manualSteps.has(stepId)) awaitingApproval.add(stepId);
-        pendingApprovals.push({
-          stepId,
-          title: step.title,
-          prompt: step.approval.prompt,
-          runner: step.runner,
-          waitingOn: gate.state === "waiting" ? gate.waitingOn : [],
-        });
-      }
-    }
-  }
+  const holds = planWorkflowHolds({ manifest, workflow, orderedSteps, state, approved, manualSteps, pauseNewCards: Boolean(refusal) });
+  if (!holds.ok) return holds;
+  const { heldSteps, awaitingApproval, pendingApprovals } = holds;
 
   const cardIdByStep = new Map<string, string>();
   const created: { stepId: string; cardId: string; runner: string; parents: string[] }[] = [];

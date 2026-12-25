@@ -1,10 +1,9 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
+import type { OpenClawPluginToolContext } from "../../api.js";
 import { workboardSessionBoardLookup } from "../../src/host/host-port.js";
 import type { GatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
@@ -30,7 +29,6 @@ import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildMemberConfigPatch, removeMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { registerSquadContextHook, squadContextFor } from "../../src/squad/squad-context-hook.js";
 import {
-  createSquadRegistry,
   doctorContextFrom,
   isAuthorizedConsumer,
   resolveSessionSquadId,
@@ -45,55 +43,9 @@ import { registerWorkflowAssignGate } from "../../src/workflow/assign-gate.js";
 import { directStepSessionKey } from "../../src/workflow/direct/direct-runner.js";
 import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
 import { baseSquads, mustParse } from "../helpers/multi-team-squads.js";
+import { createMultiTeamHarness, fakeToolApi } from "../helpers/multi-team-harness.js";
 
-const tempDirs: string[] = [];
-afterEach(async () => {
-  while (tempDirs.length) {
-    const dir = tempDirs.pop()!;
-    await fs.rm(dir, { recursive: true, force: true });
-  }
-});
-
-async function makeTempDir(prefix: string): Promise<string> {
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
-  tempDirs.push(dir);
-  return dir;
-}
-
-async function writeRegistry(manifests: SquadManifest[]) {
-  const squadsDir = await makeTempDir("clawsquads-multi-reg-");
-  for (const manifest of manifests) {
-    const dir = path.join(squadsDir, manifest.id);
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, "squad.json"), JSON.stringify(manifest, null, 2));
-  }
-  return createSquadRegistry({ squadsDir });
-}
-
-type RegisteredTool = {
-  name: string;
-  execute: (callId: string, params: Record<string, unknown>) => Promise<{ content: Array<{ type: string; text: string }>; details: Record<string, unknown> }>;
-};
-
-function fakeToolApi(ctxFor: () => Partial<OpenClawPluginToolContext>) {
-  const tools = new Map<string, RegisteredTool>();
-  const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
-  const api = {
-    config: {},
-    logger: { info() {}, warn() {}, error() {}, debug() {} },
-    registerTool: (factory: (ctx: OpenClawPluginToolContext) => RegisteredTool) => {
-      const probe = factory(ctxFor() as OpenClawPluginToolContext);
-      tools.set(probe.name, {
-        name: probe.name,
-        execute: (id, params) => factory(ctxFor() as OpenClawPluginToolContext).execute(id, params),
-      });
-    },
-    on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => {
-      handlers[name] = fn;
-    },
-  } as unknown as OpenClawPluginApi;
-  return { api, tools, emit: (name: string, event: unknown, ctx: unknown) => handlers[name]?.(event, ctx) };
-}
+const { makeTempDir, writeRegistry } = createMultiTeamHarness();
 
 describe("Option B multi-team shared specialists", () => {
   it("parses sharedWith and sharedMembers without defaulting absent sharedMembers, and separates owned vs roster lists", () => {
