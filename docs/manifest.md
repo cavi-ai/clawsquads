@@ -129,7 +129,7 @@ The coordinator and each specialist share these fields. Members are standing age
 | `source` | `agent` \| `template` \| `host` | `agent` | `agent`: `up` creates the agent and seeds its workspace. `template`: `up` installs `template`. `host`: attach an agent the gateway already has; the squad never creates or removes it |
 | `template` | string | none | Required with `source: "template"`, rejected otherwise. A package directory (absolute or relative to the manifest), a ClawHub ref like `@publisher/slug`, a stock template `stock:coordinator\|builder\|reviewer\|researcher\|librarian`, or a host role `role:coordinator\|researcher\|writer\|reviewer` |
 | `model` | string | none | Model key. Blank follows the group or native setting |
-| `tools` | object | none | `allow` (non-empty array of tool names) narrows what the host offers; `deny` removes tools; [`rules`](#tool-argument-rules) constrain tool arguments |
+| `tools` | object | none | `allow` (non-empty array of tool names) narrows what the host offers. `deny` removes tools |
 | `skills` | array of string (1–300 each) | none | Max 32. `SKILL.md` files or directories copied into the member's workspace on `up` |
 | `persona` | string, 1–16384 | none | Markdown persona and guardrails, written as `PERSONA.md`. Must contain text and no control characters |
 | `effort` | `none` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` | none | Portable reasoning effort |
@@ -164,9 +164,11 @@ Use **Members → Shared Services** to inspect incoming and outgoing shares. Ste
 
 On-demand spawn profiles, not standing members.
 
-Give each profile an explicit `provider/model` key, a tool policy, and a positive
-`runTimeoutSeconds`. Bind skills named in its purpose or persona in `skills[]`.
-Doctor flags omissions. A spawn without an explicit model key is refused.
+The spawn hook requires an explicit `provider/model` key. For native subagents, set
+a tool policy and a positive `runTimeoutSeconds`. Omit `tools` and `runTimeoutSeconds`
+for `runtime: "acp"` profiles, since either field makes the ACP spawn fail. Doctor
+can warn about both omissions on ACP profiles. Bind skills named in the profile's
+purpose or persona in `skills[]`.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -180,9 +182,9 @@ Doctor flags omissions. A spawn without an explicit model key is refused.
 | `thinking` | `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` | none | |
 | `effort` | as member `effort` | none | Maps to `thinking` when `thinking` is omitted (`none` becomes `off`) |
 | `persona` | string, 1–16384 | none | Materialized on backed ephemerals |
-| `tools` | object | none | `allow`, `deny`, and [`rules`](#tool-argument-rules). Runtime-scoped profiles apply this policy to the spawned session |
-| `skills` | array of string | none | Skill names or paths. Runtime lanes include verified `SKILL.md` contents in the child task when the host resolves the bindings |
-| `runTimeoutSeconds` | integer ≥ 0 | none | Use a positive timeout matched to the workload |
+| `tools` | object | none | `allow` and `deny`. Runtime-scoped native profiles apply this policy to the spawned session |
+| `skills` | array of string | none | Skill names or paths. The task lists the bindings and asks the child to read each `SKILL.md` from a location it can access |
+| `runTimeoutSeconds` | integer ≥ 0 | none | For native subagents, use a positive timeout matched to the workload |
 | `identity` | object | none | Display `name`, `emoji`, or a bundled portrait as `avatar` |
 | `isolation` | `runtime` \| `backing` | automatic | Runtime scope uses a child session. Backing needs a tool allowlist and is used for a persistent workspace, private memory, or a custom OpenShell policy |
 | `openshellPolicy` | [policy](#openshell-policy) | none | |
@@ -190,26 +192,6 @@ Doctor flags omissions. A spawn without an explicit model key is refused.
 
 Pass scoped artifacts for extra inputs. Doctor rejects ephemeral `sharedRoots` because
 the runtime cannot mount them.
-
-### Tool argument rules
-
-Use `tools.rules` to constrain arguments on an allowed tool or tool glob.
-All matching rules apply. A rule can require parameters, restrict values with
-`in` or `notIn`, constrain string prefixes, reject substrings, or forbid
-parameters entirely with `denyParams`.
-
-```json
-{
-  "allow": ["mcp__catalog__lookup"],
-  "rules": [
-    {
-      "tool": "mcp__catalog__lookup",
-      "params": { "collection": { "required": true, "in": ["public-docs"] } },
-      "denyParams": ["includeDrafts"]
-    }
-  ]
-}
-```
 
 ## Workflows
 

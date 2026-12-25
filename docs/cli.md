@@ -303,15 +303,19 @@ openclaw clawsquads workflow run --squad research-desk --workflow weekly-digest 
 
 Resumes or cancels a paused workflow checkpoint. An interrupted Direct run can be cancelled by run ID. Review its agent sessions before starting a new run. Exits `1` on failure.
 
+For LangGraph, pass the checkpoint's `--thread-id` and gated `--step`. If the run
+returned an interrupt ID, pass it as `--approval-id`. Set `--workflow` when resuming
+any workflow other than the first one listed in the squad manifest.
+
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--squad <id>` | required | Squad that owns the checkpoint. |
 | `--engine <engine>` | inferred | Select the engine that started the run. |
 | `--token <token>` | — | Lobster resume token. |
-| `--approval-id <id>` | — | Short Lobster approval id. |
+| `--approval-id <id>` | — | Short Lobster approval ID or the interrupt ID returned by LangGraph. |
 | `--run-id <id>` | — | Direct run ID. |
 | `--thread-id <id>` | — | Remote engine thread, such as LangGraph. |
-| `--workflow <id>` | — | Workflow associated with the checkpoint. |
+| `--workflow <id>` | Inferred from the Direct run ID when supplied, otherwise the squad's first workflow | Workflow associated with the checkpoint. |
 | `--step <id>` | — | Step awaiting approval. |
 | `--approve` | off (approve is the default action) | Approve the checkpoint. |
 | `--reject` | off | Reject the checkpoint. |

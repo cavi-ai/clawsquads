@@ -5,13 +5,13 @@
 ### Added
 
 - Home squads can authorize standing members to take assignments and run workflow
-  steps for another squad. Manage these references under **Members → Shared Services**.
+  steps for another squad. Set `sharedWith` on the home member and `sharedMembers`
+  in the consumer squad, in their respective `squad.json` files. View shares under
+  **Members → Shared Services**.
 - Workflows support Lobster, Direct, Workboard, LangGraph and Swarm adapters.
   Use `workflow engines` and `workflow compare` to inspect their capabilities.
 - Doctor flags ephemerals with missing model keys, tool policies, timeouts or
   skill bindings, and surfaces staffing findings under **Members → Staffing & Health**.
-- Runtime lanes inline verified skill content and support `tools.rules` for tool
-  argument restrictions.
 - Library readers can remove squad memory facts with **Forget fact**.
 - [Profile resets](docs/profile-model-reset.md): `profile import` can now clear
   an existing profile's model override with `--reset-model`, its skill list
