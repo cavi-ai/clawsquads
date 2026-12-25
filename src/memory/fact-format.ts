@@ -38,9 +38,9 @@ function metaJson(fact: SquadFact): string {
   return JSON.stringify(meta);
 }
 
-/** Collapse embedded newlines and whitespace runs so every fact stays one valid markdown bullet. */
+/** Join lines into one Markdown bullet while preserving whitespace inside each line. */
 export function normalizeFactText(raw: string): string {
-  return raw.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+  return raw.split(/[\r\n\u2028\u2029]+/).map((line) => line.trim()).filter(Boolean).join(" ");
 }
 
 export function serializeFacts(facts: readonly SquadFact[], scope: MemoryScope): string {

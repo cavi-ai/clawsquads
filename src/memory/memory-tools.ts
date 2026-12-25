@@ -100,14 +100,16 @@ const TRANSIENT_NOISE_REFUSAL =
 
 /** Refuse raw escalation/incident dumps while still allowing durable rules about blockers. */
 export function transientMemoryNoiseReason(text: string, tags?: readonly string[]): string | undefined {
-  if (/\bBLOCKER_V1\b/i.test(text) || /\bstatus\s*:\s*BLOCKED\b/i.test(text)) {
+  if (/^[ \t]*(?:#{1,6}[ \t]+)?BLOCKER_V1[ \t]*:?[ \t]*$/im.test(text) ||
+      /^[ \t]*(?:[-*][ \t]+)?status[ \t]*:[ \t]*BLOCKED[ \t]*$/im.test(text)) {
     return TRANSIENT_NOISE_REFUSAL;
   }
-  if (/\bcardId\s*:/i.test(text) && /\bsession\s*:/i.test(text)) {
+  const hasIncidentField = /^[ \t]*(?:[-*][ \t]+)?(?:cardId|session|Tried)[ \t]*:/im.test(text);
+  if (hasIncidentField && /\bcardId[ \t]*:/i.test(text) && /\bsession[ \t]*:/i.test(text)) {
     return TRANSIENT_NOISE_REFUSAL;
   }
   const hasBlockerTag = tags?.some((tag) => tag.trim().toLowerCase() === "blocker") ?? false;
-  if (hasBlockerTag && /\b(?:cardId|session|Tried)\s*:/i.test(text)) {
+  if (hasBlockerTag && hasIncidentField) {
     return TRANSIENT_NOISE_REFUSAL;
   }
   return undefined;
@@ -208,8 +210,8 @@ export function registerSquadMemoryTools(
       label: "Squad memory: recall",
       description:
         "Search squad memory by keyword. You always see squad-wide facts, your domain's facts, " +
-        "and your own — never another member's. Set shared to search squad-wide facts only. Call this before asking a teammate something the " +
-        "squad may already know.",
+        "and your own — never another member's. Set shared to search squad-wide facts only. External memory results are read-only. " +
+        "Call this before asking a teammate something the squad may already know.",
       parameters: Type.Object({
         query: Type.String({ description: "Keywords to search for." }),
         agentId: AGENT_FIELD,
@@ -251,7 +253,9 @@ export function registerSquadMemoryTools(
         }), canonicalRecall?.search(ctx, api.config, input.query, limit).catch(() => undefined)]);
         const hits = canonical ? mergeCanonicalRecall(local, canonical, limit, resolved.scope) : local;
         const text = hits.length
-          ? hits.map((hit) => `- [${hit.fact.id}] ${hit.fact.text}`).join("\n")
+          ? hits.map(({ fact, readOnly }) => readOnly
+              ? `- External memory (read-only): ${fact.text}`
+              : `- [${fact.id}] ${fact.text}`).join("\n")
           : `Nothing in ${resolved.label} memory matches that.`;
         const warning = canonicalRecall && !canonical && bound.manifest.memory?.adapter === "openclaw-canonical"
           ? "Canonical memory is unavailable."
@@ -260,13 +264,12 @@ export function registerSquadMemoryTools(
           ok: true,
           scopeLabel: resolved.label,
           ...(warning ? { warning } : {}),
-          hits: hits.map((hit) => ({
-            id: hit.fact.id,
-            text: hit.fact.text,
-            scope: hit.fact.scope,
-            source: hit.fact.source,
-            tags: hit.fact.tags,
-            score: hit.score,
+          hits: hits.map(({ fact, readOnly, score }) => ({
+            ...(readOnly ? { readOnly, sourceId: fact.id } : { id: fact.id, scope: fact.scope }),
+            text: fact.text,
+            source: fact.source,
+            tags: fact.tags,
+            score,
           })),
         });
       },
@@ -279,10 +282,10 @@ export function registerSquadMemoryTools(
       name: "squad_memory_forget",
       label: "Squad memory: forget",
       description:
-        "Remove a fact by id, using an id from squad_memory_recall. You can forget your own facts " +
+        "Remove a squad fact by its bracketed id from squad_memory_recall. External memory results are read-only. You can forget your own facts " +
         "and facts shared with your domain or the squad, but not another member's.",
       parameters: Type.Object({
-        id: Type.String({ description: "Fact id: the value in square brackets at the start of a squad_memory_recall line." }),
+        id: Type.String({ description: "Squad fact id: the value in square brackets at the start of a writable squad_memory_recall result." }),
         agentId: AGENT_FIELD,
       }),
       async execute(_toolCallId, params) {

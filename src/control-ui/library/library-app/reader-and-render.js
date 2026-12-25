@@ -44,12 +44,13 @@ function libraryOwnerReaderMarkup(node, scene) {
 }
 /** The reader's content: the open row, else the chosen planet or sun, else the prompt. */
 function libraryReaderHtml(all) {
+  var errors = errorsMarkup("library");
   var item = librarySelectedItem(all);
-  if (item) return libraryReaderMarkup(item, state.library, state.libraryDoc, libraryClipSendState(item.key));
+  if (item) return errors + libraryReaderMarkup(item, state.library, state.libraryDoc, libraryClipSendState(item.key));
   var scene = libraryScene();
   var node = scene && state.node ? scene.byId[state.node] : null;
-  if (node && node.kind !== "moon") return libraryOwnerReaderMarkup(node, scene);
-  return libraryReaderMarkup(null, state.library, null);
+  if (node && node.kind !== "moon") return errors + libraryOwnerReaderMarkup(node, scene);
+  return errors + libraryReaderMarkup(null, state.library, null);
 }
 
 /** The view's HTML: search and type chips, the space canvas across the full width, then the grouped
@@ -139,13 +140,7 @@ function renderLibrary() {
             var cand = groups[gf].items[ki];
             var hit = false;
             if (cand.kind === "fact") {
-              var scs = (snapshot.memory && snapshot.memory.scopes) || [];
-              for (var si = 0; si < scs.length; si++) {
-                if (scs[si].label === cand.ref.scope) {
-                  var ff = (scs[si].facts || [])[cand.ref.index];
-                  if (ff && ff.tags && ff.tags.indexOf(activeTag) !== -1) hit = true;
-                }
-              }
+              hit = (cand.ref.tags || []).indexOf(activeTag) !== -1;
             } else if (cand.kind === "page" && snapshot.wiki && snapshot.wiki.ok) {
               var pgs = snapshot.wiki.data.pages || [];
               for (var pi = 0; pi < pgs.length; pi++) {

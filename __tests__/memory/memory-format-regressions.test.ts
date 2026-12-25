@@ -60,6 +60,27 @@ describe("fact text that looks like metadata", () => {
     expect(parsed[1]?.text).toBe(second.text);
     expect(await store.forget(first.id)).toBe(true);
   });
+
+  it("preserves distinct existing facts and their ids when remembering or forgetting another fact", async () => {
+    const { store, baseDir } = await newStore();
+    const file = path.join(baseDir, "shared.md");
+    await fs.mkdir(baseDir, { recursive: true });
+    await fs.writeFile(file, [
+      "# Memory: squad", "",
+      '- Release  checklist <!-- clawsquads:{"id":"spaced"} -->',
+      '- Release checklist <!-- clawsquads:{"id":"single"} -->',
+      '- Release\tchecklist <!-- clawsquads:{"id":"tabbed"} -->', "",
+    ].join("\n"));
+
+    const added = await store.remember({ text: "Unrelated fact" });
+    expect(await store.get("spaced")).toMatchObject({ text: "Release  checklist" });
+    expect(await store.forget(added.id)).toBe(true);
+    expect(parseFacts(await fs.readFile(file, "utf8")).map(({ id, text }) => ({ id, text }))).toEqual([
+      { id: "spaced", text: "Release  checklist" },
+      { id: "single", text: "Release checklist" },
+      { id: "tabbed", text: "Release\tchecklist" },
+    ]);
+  });
 });
 
 describe("bullet parsing", () => {

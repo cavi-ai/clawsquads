@@ -40,7 +40,7 @@ function libraryItems(snapshot) {
     var facts = scopes[s2].facts || [];
     for (var f = 0; f < facts.length; f++) {
       var fact = facts[f];
-      items.push({ kind: "fact", key: "fact:" + scopes[s2].label + ":" + (fact.id || f), title: fact.text, sub: (fact.tags || []).join(", "), owner: scopes[s2].label, updatedAt: fact.updatedAt, ref: { scope: scopes[s2].label, index: f }, raw: false });
+      items.push({ kind: "fact", key: "fact:" + scopes[s2].label + ":" + (fact.id || s2 + ":" + f), title: fact.text, sub: (fact.tags || []).join(", "), owner: scopes[s2].label, updatedAt: fact.updatedAt, ref: fact, raw: false });
     }
   }
   var files = (snapshot.shared && snapshot.shared.files) || [];
