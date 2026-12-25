@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
+import { formForArchetype } from "../../../src/tab-rules/edit-model.js";
 import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
 import { loadTeamCheckHelpers } from "../../helpers/panel-app-runtime.js";
 import type { DoctorFindingLike } from "../../helpers/workflow-runtime.js";
@@ -49,8 +50,29 @@ describe("drawerSections (T4)", () => {
     };
     expect(drawerSections(form)).toEqual({
       simple: ["id", "purpose", "model"],
-      advanced: ["thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"],
+      advanced: ["domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"],
     });
+  });
+
+  it("shows name, emoji, and role when creating an ephemeral", () => {
+    const { drawerSections } = loadDrawerSectionsHelpers();
+    const form = formForArchetype({ tier: "ephemeral", role: "Reviewer", purpose: "Check changes" });
+    expect(form.fields).toMatchObject({ name: "", emoji: "", role: "Reviewer", domain: "", purpose: "Check changes" });
+    expect(drawerSections(form).simple).toEqual(["id", "name", "emoji", "role", "purpose", "model"]);
+  });
+
+  it("omits avatar from the ephemeral Change face form", () => {
+    const source = ["findEphemeral", "formForIdentity", "drawerSections"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
+    const snapshot = { ephemerals: [{ id: "scout" }] };
+    const fields = makeFn("SNAPSHOT", source + '\nreturn drawerSections(formForIdentity("scout")).simple;')(snapshot);
+    expect(fields).toEqual(["name", "emoji"]);
+  });
+
+  it("shows the role lead of an ephemeral purpose in the wiring card", () => {
+    const source = ["findEphemeral", "wireCardLines"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
+    const snapshot = { ephemerals: [{ id: "scout", purpose: "Reviewer: Check changes. Skill reference: skills/review" }] };
+    const role = makeFn("SNAPSHOT", "state", source + '\nreturn wireCardLines({ kind: "ephemeral", id: "scout" }).role;')(snapshot, {});
+    expect(role).toBe("Reviewer");
   });
 
   it("squad settings: the budget fields sit in Advanced when the form carries them", () => {

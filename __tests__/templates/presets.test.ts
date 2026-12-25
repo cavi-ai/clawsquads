@@ -294,8 +294,9 @@ describe("listPresetSummaries", () => {
   });
 
   it("librarian ships Sage with three scoped helpers, OpenShell, and three Lobster workflows", async () => {
+    const preset = await loadPreset("librarian");
     const parsed = parseSquadManifest(
-      instantiatePreset(await loadPreset("librarian"), {
+      instantiatePreset(preset, {
         ...INSTALL,
         memberNames: { librarian: "Holly", "intake-elf": "Dash" },
         skin: "campfire",
@@ -316,7 +317,10 @@ describe("listPresetSummaries", () => {
       "squad-alpha-routing-elf",
       "squad-alpha-tidy-elf",
     ]);
-    expect(manifest.ephemerals.find((e) => e.id === "squad-alpha-intake-elf")?.purpose).toContain("Dash — ");
+    expect(manifest.ephemerals.find((e) => e.id === "squad-alpha-intake-elf")).toMatchObject({
+      identity: { name: "Dash", emoji: "📎" },
+      purpose: preset.ephemerals?.find((e) => e.id === "intake-elf")?.purpose,
+    });
     expect(manifest.ui?.skin).toBe("campfire");
     expect(manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
     expect(runSquadDoctor(manifest).findings.filter((f) => f.severity === "error")).toEqual([]);
@@ -336,8 +340,9 @@ describe("listPresetSummaries", () => {
   });
 
   it("engineering-studio passes parser, doctor, OpenShell policy generation, and Lobster compilation", async () => {
+    const preset = await loadPreset("engineering-studio");
     const parsed = parseSquadManifest(
-      instantiatePreset(await loadPreset("engineering-studio"), {
+      instantiatePreset(preset, {
         ...INSTALL,
         memberNames: { lead: "Director", builder: "Maker", auditor: "Scout" },
         skin: "campfire",
@@ -347,7 +352,10 @@ describe("listPresetSummaries", () => {
     const { manifest } = parsed;
     expect(manifest.coordinator.identity?.name).toBe("Director");
     expect(manifest.specialists.find((s) => s.id === "squad-alpha-builder")?.identity?.name).toBe("Maker");
-    expect(manifest.ephemerals.find((e) => e.id === "squad-alpha-auditor")?.purpose).toContain("Scout — ");
+    expect(manifest.ephemerals.find((e) => e.id === "squad-alpha-auditor")).toMatchObject({
+      identity: { name: "Scout" },
+      purpose: preset.ephemerals?.find((e) => e.id === "auditor")?.purpose,
+    });
     expect(manifest.ui?.skin).toBe("campfire");
     expect(manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
     expect(runSquadDoctor(manifest).findings.filter((f) => f.severity === "error")).toEqual([]);

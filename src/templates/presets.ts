@@ -142,11 +142,6 @@ export function instantiatePreset(preset: PresetShape, install: PresetInstall): 
     if (!renamed) return member;
     return { ...member, identity: { ...(member.identity ?? {}), name: renamed } };
   };
-  const withEphemeralName = <T extends { purpose: string }>(ephemeral: T, presetId: string): T => {
-    const renamed = customName(presetId);
-    if (!renamed) return ephemeral;
-    return { ...ephemeral, purpose: `${renamed} — ${ephemeral.purpose}` };
-  };
   // A host lead keeps its own id, identity and tools: the preset gives it the role, the lanes and the workflows.
   const coordinator = lead
     ? { id: lead, source: "host", ...(preset.coordinator.role ? { role: preset.coordinator.role } : {}) }
@@ -168,7 +163,7 @@ export function instantiatePreset(preset: PresetShape, install: PresetInstall): 
     specialists: (preset.specialists ?? []).map((s) => withMemberName({
       ...s, id: scoped(s.id), ...(s.delegates ? { delegates: s.delegates.map(scoped) } : {}),
     }, s.id)),
-    ephemerals: (preset.ephemerals ?? []).map((e) => withEphemeralName({
+    ephemerals: (preset.ephemerals ?? []).map((e) => withMemberName({
       ...e, id: scoped(e.id), ...(e.owner ? { owner: runner(e.owner) } : {}),
     }, e.id)),
     sandbox,

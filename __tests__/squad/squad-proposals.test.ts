@@ -125,6 +125,24 @@ function toolFor(w: Awaited<ReturnType<typeof world>>, opts: { withRun?: boolean
 }
 
 describe("squad_propose", () => {
+  it("advertises optional ephemeral identity and role fields", async () => {
+    const { registry, store } = await world();
+    const registerTool = vi.fn();
+    registerSquadProposalTool({ registerTool } as unknown as OpenClawPluginApi, { registry, store });
+
+    const tool = registerTool.mock.calls[0]![0]({ agentId: "main" });
+    const ephemeral = tool.parameters.properties.squad.properties.ephemerals.items;
+    expect(ephemeral.properties).toMatchObject({
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      emoji: { type: "string", minLength: 1, maxLength: 16 },
+      role: { type: "string", minLength: 1, maxLength: 120 },
+    });
+    expect(ephemeral.required).toEqual(expect.arrayContaining(["id", "purpose"]));
+    expect(ephemeral.required).not.toContain("name");
+    expect(ephemeral.required).not.toContain("emoji");
+    expect(ephemeral.required).not.toContain("role");
+  });
+
   it("stores a valid proposal as pending and creates nothing", async () => {
     const w = await world();
     const result = await toolFor(w)("main", proposal());

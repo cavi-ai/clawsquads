@@ -246,8 +246,10 @@ function wireCardLines(node) {
     var route = state.live && state.live.matrix && state.live.matrix.routes && state.live.matrix.routes[node.id];
     var model = (eph && eph.applied && eph.applied.model) || (route && (route.model || route.source)) || "unknown";
     var modelName = model.split("/").pop();
+    var purpose = (eph && eph.purpose || "").replace(/\s*Skill reference:.*$/i, "").trim();
+    var title = /^([^:.!?]{2,42}):\s/.exec(purpose);
     return {
-      role: eph && eph.purpose ? eph.purpose : "Spawns on demand",
+      role: (eph && eph.role) || (title ? title[1].trim() : purpose) || "On-demand specialist",
       shortRole: eph && eph.memory === "private" ? "Private memory" : "",
       status: "Model " + modelName,
       shortStatus: modelName,

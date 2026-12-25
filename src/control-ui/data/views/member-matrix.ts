@@ -83,7 +83,7 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
     const label = profile.memory ? "Hybrid" : backed ? "Scoped profile" : "On demand";
     const state = readiness.rows[rows.length]!.state;
     rows.push([
-      [id, label, profile.owner].filter(Boolean).join(" · "),
+      [profile.identity?.name ?? id, profile.role ?? label, profile.owner].filter(Boolean).join(" · "),
       backed ? "Dedicated agent · " + state : "Caller sandbox", "—", "Parent session",
       [route.model, route.source].filter(Boolean).join(" · "), "—",
       profile.skills?.join(", ") || "—", assigned.map(({ workflow }) => workflow.name ?? workflow.id).join(", ") || "—",

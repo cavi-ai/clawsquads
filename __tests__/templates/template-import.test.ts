@@ -29,7 +29,13 @@ async function exported() {
       { id: "member-two", role: "builder", model: "acme/compact", domain: "delivery", persona: "Builds what the plan says.", tools: { deny: ["exec"] }, identity: { name: "Bea" } },
       { id: "member-three", source: "host", role: "reviewer", domain: "review" },
     ],
-    ephemerals: [{ id: "scout", purpose: "read-only survey", thinking: "low" }],
+    ephemerals: [{
+      id: "scout",
+      purpose: "read-only survey",
+      thinking: "low",
+      role: "Reviewer",
+      identity: { name: "Scout", emoji: "🛰️" },
+    }],
     workflows: [
       {
         id: "ship",

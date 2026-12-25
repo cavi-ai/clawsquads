@@ -6,6 +6,7 @@ import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { type ClawsquadsCliDeps } from "../../src/cli.js";
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { manifestDigest } from "../../src/manifest/squad-history.js";
+import { readSquadManifest } from "../../src/manifest/squad-manifest-file.js";
 import { buildCli, roots, tempRoot, writeManifest, ok, tempLedger, mkLedgerRun, mkLedgerStamp } from "../helpers/cli-fixtures.js";
 
 afterEach(async () => {
@@ -330,15 +331,27 @@ describe("clawsquads identity set", () => {
     ).rejects.toThrow(/not a member of squad/);
   });
 
-  it("refuses a non-emoji field on an ephemeral profile", async () => {
+  it("allows name and emoji on an ephemeral profile while refusing avatar and theme", async () => {
     const root = await tempRoot();
     const manifestPath = await writeManifest(root, {
-      ephemerals: [{ id: "scout", purpose: "read-only survey" }],
+      ephemerals: [{ id: "method-man", purpose: "Frontend UI" }],
     });
     const cli = buildCli();
+    await cli.run("clawsquads identity set", {
+      manifest: manifestPath,
+      member: "method-man",
+      name: "Method Man",
+      emoji: "🧐",
+      json: true,
+    });
+    const updated = await readSquadManifest(manifestPath);
+    expect(updated.ephemerals[0]?.identity).toEqual({ name: "Method Man", emoji: "🧐" });
     await expect(
-      cli.run("clawsquads identity set", { manifest: manifestPath, member: "scout", name: "Scout" }),
-    ).rejects.toThrow(/ephemeral profiles accept only --emoji/);
+      cli.run("clawsquads identity set", { manifest: manifestPath, member: "method-man", avatar: "https://example.com/a.png" }),
+    ).rejects.toThrow(/ephemeral profiles accept only --name and --emoji/);
+    await expect(
+      cli.run("clawsquads identity set", { manifest: manifestPath, member: "method-man", theme: "dark" }),
+    ).rejects.toThrow(/ephemeral profiles accept only --name and --emoji/);
   });
 
   it("writes the manifest only for an unprovisioned member, without shelling the host", async () => {

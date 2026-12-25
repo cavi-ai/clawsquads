@@ -30,9 +30,11 @@ function formForAssign() {
 
 /** CHANGE FACE's form: memberId names the member the drawer was opened from, so id alone carries it through actionBody(). */
 function formForIdentity(memberId) {
+  var fields = { name: "", emoji: "" };
+  if (!findEphemeral(memberId)) fields.avatar = "";
   return {
     kind: "identity", id: memberId || "", isNew: false,
-    fields: { name: "", emoji: "", avatar: "" },
+    fields: fields,
   };
 }
 
@@ -119,13 +121,20 @@ function memberCard(snapshot, live, catalogAgents, id) {
     if (!eph) return null;
     var promotion = live && live.promotions && live.promotions.find(function (p) { return p.id === id; });
     var profile = snapshot.manifest && (snapshot.manifest.ephemerals || []).find(function (p) { return p.id === id; });
+    var ephName = (eph.identity && eph.identity.name) || (profile && profile.identity && profile.identity.name) || "";
+    var ephRole = eph.role || (profile && profile.role) || "";
+    var ephPurpose = eph.purpose || (profile && profile.purpose) || "";
+    var ephDomain = eph.domain || (profile && profile.domain) || "";
     return {
       id: id,
-      name: humanizeId(id),
+      name: ephName || humanizeId(id),
       face: faceMarkup(eph),
       kind: "ephemeral",
+      role: ephRole,
+      purpose: ephPurpose,
+      domain: ephDomain,
       ...(comparison ? { readiness: comparison.state } : {}),
-      line1: "",
+      line1: ephRole || ephPurpose,
       model: (eph.applied && eph.applied.model) || (route && (route.model || route.source)) || "Checking model",
       ...(route ? { modelSource: route.source } : {}),
       ...(profile && profile.memory ? { hybrid: true } : {}),

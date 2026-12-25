@@ -44,6 +44,8 @@ export type EphemeralUnenforcedFields = {
 
 export type ResolvedEphemeralProfile = {
   id: string;
+  identity?: { name?: string };
+  role?: string;
   purpose: string;
   owner?: string;
   domain?: string;
@@ -89,6 +91,8 @@ export function resolveEphemeralProfile(
     : undefined;
   return {
     id: ephemeral.id,
+    ...(ephemeral.identity?.name ? { identity: { name: ephemeral.identity.name } } : {}),
+    ...(ephemeral.role ? { role: ephemeral.role } : {}),
     purpose: ephemeral.purpose,
     ...(ephemeral.owner ? { owner: ephemeral.owner } : {}),
     ...(ephemeral.domain ? { domain: ephemeral.domain } : {}),

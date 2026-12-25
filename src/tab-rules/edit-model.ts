@@ -164,22 +164,15 @@ export function formForMember(snapshot: PanelModelSnapshot, id: string): NodeFor
 }
 
 export function formForEphemeral(snapshot: PanelModelSnapshot, id: string): NodeForm {
-  const ephemeral = manifestEphemeral(snapshot.manifest, id);
+  const eph = manifestEphemeral(snapshot.manifest, id);
   return {
-    kind: "ephemeral",
-    id,
-    isNew: false,
+    kind: "ephemeral", id, isNew: false,
     fields: {
-      purpose: ephemeral?.purpose || "",
-      owner: ephemeral?.owner || "",
-      memory: ephemeral?.memory || "",
-      model: ephemeral?.model || "",
-      thinking: ephemeral?.thinking || "",
-      toolsAllow: (ephemeral?.tools?.allow || []).join(", "),
-      toolsDeny: (ephemeral?.tools?.deny || []).join(", "),
-      skills: (ephemeral?.skills || []).join(", "),
-      sharedRoots: (ephemeral?.sharedRoots || []).join(", "),
-      runTimeoutSeconds: ephemeral?.runTimeoutSeconds != null ? String(ephemeral.runTimeoutSeconds) : "",
+      name: eph?.identity?.name || "", emoji: eph?.identity?.emoji || "", role: eph?.role || "", domain: eph?.domain || "",
+      purpose: eph?.purpose || "", owner: eph?.owner || "", memory: eph?.memory || "", model: eph?.model || "",
+      thinking: eph?.thinking || "", toolsAllow: (eph?.tools?.allow || []).join(", "), toolsDeny: (eph?.tools?.deny || []).join(", "),
+      skills: (eph?.skills || []).join(", "), sharedRoots: (eph?.sharedRoots || []).join(", "),
+      runTimeoutSeconds: eph?.runTimeoutSeconds != null ? String(eph.runTimeoutSeconds) : "",
     },
   };
 }
@@ -332,7 +325,11 @@ export function formForArchetype(archetype: ArchetypeSeed): NodeForm {
       kind: "ephemeral",
       id: "",
       isNew: true,
-      fields: { purpose: archetype.purpose || "", owner: "", memory: "", model: "", thinking: "", toolsAllow: "", toolsDeny: "", skills: "", sharedRoots: "", runTimeoutSeconds: "" },
+      fields: {
+        name: "", emoji: "", role: archetype.role || "", domain: archetype.domain || "",
+        purpose: archetype.purpose || "", owner: "", memory: "", model: "", thinking: "",
+        toolsAllow: "", toolsDeny: "", skills: "", sharedRoots: "", runTimeoutSeconds: "",
+      },
     };
   }
   return {
@@ -495,6 +492,20 @@ export function buildProposedManifest(
   form: NodeForm,
   action?: "save" | "remove",
 ): BuildProposedManifestResult {
+  const applyIdentityFields = (
+    target: { identity?: { name?: string; emoji?: string; [key: string]: unknown } },
+    fields: Record<string, string>,
+  ): void => {
+    if (fields.name === undefined && fields.emoji === undefined) return;
+    const next = target.identity ? { ...target.identity } : {};
+    for (const key of ["name", "emoji"] as const) {
+      if (fields[key] === undefined) continue;
+      if (fields[key]) next[key] = fields[key];
+      else delete next[key];
+    }
+    if (Object.keys(next).length) target.identity = next;
+    else delete target.identity;
+  };
   const manifest: SquadManifest = JSON.parse(JSON.stringify(snapshot.manifest));
 
   if (action === "remove") {
@@ -593,21 +604,7 @@ export function buildProposedManifest(
     const extraSharedRoots = splitList(fields.extraSharedRoots);
     if (extraSharedRoots.length) target.extraSharedRoots = extraSharedRoots;
     else delete target.extraSharedRoots;
-    // The name and emoji fields own those two identity keys when the form carries them; the rest of
-    // the identity (an avatar, say) is kept.
-    if (fields.name !== undefined || fields.emoji !== undefined) {
-      const nextIdentity: NonNullable<SquadSpecialist["identity"]> = target.identity ? JSON.parse(JSON.stringify(target.identity)) : {};
-      if (fields.name !== undefined) {
-        if (fields.name) nextIdentity.name = fields.name;
-        else delete nextIdentity.name;
-      }
-      if (fields.emoji !== undefined) {
-        if (fields.emoji) nextIdentity.emoji = fields.emoji;
-        else delete nextIdentity.emoji;
-      }
-      if (Object.keys(nextIdentity).length) target.identity = nextIdentity;
-      else delete target.identity;
-    }
+    applyIdentityFields(target, fields);
     // The budget fields own the budget when the form carries them; an empty amount removes it.
     if (fields.budgetTokens !== undefined) {
       if (budgetTokens === undefined) delete target.budget;
@@ -643,11 +640,12 @@ export function buildProposedManifest(
     const target: SquadEphemeral | null = form.isNew ? { id, purpose: "" } : manifestEphemeral(manifest, id);
     if (!target) return { errors: ['id "' + id + '" not found'] };
     if (fields.purpose !== undefined) target.purpose = fields.purpose;
-    for (const key of ["owner", "model"] as const) {
+    for (const key of ["role", "domain", "owner", "model"] as const) {
       if (fields[key] === undefined) continue;
       if (fields[key]) target[key] = fields[key];
       else delete target[key];
     }
+    applyIdentityFields(target, fields);
     if (fields.memory === "private") target.memory = "private";
     else if (fields.memory === "") delete target.memory;
     if (thinking) target.thinking = thinking as SquadEphemeral["thinking"];

@@ -93,6 +93,9 @@ const member = (specialist: boolean) =>
 
 const ephemeral = Type.Object({
   id: Type.String({ description: "Lower-kebab ephemeral profile id." }),
+  name: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: "Personal display name or handle." })),
+  emoji: Type.Optional(Type.String({ minLength: 1, maxLength: 16, description: "One emoji or short glyph." })),
+  role: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "Short job title." })),
   purpose: Type.String({ description: "What this spawn-only profile handles." }),
   owner: Type.Optional(Type.String({ description: "Only this standing member may spawn the profile." })),
   memory: Type.Optional(Type.Literal("private", { description: "Private workspace memory across tasks. Requires an owner, sandbox and explicit memory tools." })),

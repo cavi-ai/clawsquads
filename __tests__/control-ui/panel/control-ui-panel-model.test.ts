@@ -49,6 +49,10 @@ describe("formForEphemeral", () => {
     const form = formForEphemeral(snapshot(), "scribe");
     expect(form.kind).toBe("ephemeral");
     expect(form.fields).toEqual({
+      name: "",
+      emoji: "🛰️",
+      role: "",
+      domain: "",
       purpose: "note taking",
       owner: "",
       memory: "",
@@ -65,6 +69,10 @@ describe("formForEphemeral", () => {
   it("defaults absent optional fields to empty strings", () => {
     const form = formForEphemeral(snapshot(), "runner");
     expect(form.fields).toEqual({
+      name: "",
+      emoji: "",
+      role: "",
+      domain: "",
       purpose: "run tests",
       owner: "",
       memory: "",

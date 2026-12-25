@@ -177,7 +177,7 @@ describe("memberCard", () => {
   it("returns an ephemeral card (unknown gateway, zero cards) for an ephemeral id", () => {
     const { memberCard } = loadMemberCardHelpers();
     const card = memberCard(snapshot, { gateway: { ok: true, data: {} }, cards: { ok: true, data: { byMember: {} } } }, [], "scout");
-    expect(card).toEqual({ id: "scout", name: "Scout", face: expect.stringContaining("<svg"), kind: "ephemeral", line1: "", model: "scout-model", workspace: null, gateway: "unknown", cards: { total: 0, done: 0 } });
+    expect(card).toEqual({ id: "scout", name: "Scout", face: expect.stringContaining("<svg"), kind: "ephemeral", role: "", purpose: "", domain: "", line1: "", model: "scout-model", workspace: null, gateway: "unknown", cards: { total: 0, done: 0 } });
   });
 
   // A standing specialist's card kind is "specialist"; it must never read as a spawn-only ephemeral.
@@ -217,9 +217,15 @@ describe("memberCard", () => {
     expect(inner({ ...base, kind: "ephemeral", readiness: "Pending" })).toContain("Setup pending");
     expect(inner({ ...base, gateway: "ko", installed: false })).toContain("Not started");
     expect(inner({ ...base, gateway: "ko", installed: true })).toContain("Missing");
-    const ephemeral = inner({ ...base, kind: "ephemeral", gateway: "unknown" });
+    const ephemeral = inner({ ...base, kind: "ephemeral", gateway: "unknown", role: "Frontend" });
     expect(ephemeral).toContain("On demand");
+    expect(ephemeral).toContain("Frontend");
+    expect(ephemeral).not.toContain("Spawns on demand");
     expect(ephemeral).not.toContain("chip lo");
+
+    const derived = inner({ ...base, kind: "ephemeral", gateway: "unknown", purpose: "DevOps: AKS, Kustomize. Skill reference: /tmp/x" });
+    expect(derived).toContain("DevOps");
+    expect(derived).not.toContain("Spawns on demand");
   });
 
   it("requires a healthy runtime and matching configuration before showing Ready", () => {
