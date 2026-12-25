@@ -15,7 +15,7 @@ Ask only what you cannot infer, in one message:
 
 1. What is the team's goal?
 2. Should this squad use local models? Keep current routing, prefer local (cloud allowed), or local only?
-3. Is anything off-limits (folders, tools, actions)?
+3. Is anything off-limits (folders, tools, actions)? (Optional: pick a naming theme such as `studio`, `hip-hop`, `cyberpunk`, `mythology`, `noir`, `reef`, `rpg`, or `scifi`.)
 
 Skip a question the request already answers. Infer headcount from the goal unless the operator specifies a size.
 Set `modelRouting` to `current` (the default), `prefer-local`, or `local-only`. Keep existing routing until the operator chooses.
@@ -90,12 +90,17 @@ null model as an open capability check. Input support alone does not establish g
 - **Never attach dead or unrelated host agents:** never pick agents marked `missing-workspace`, and
   never pull in unrelated first-class agents from other project workspaces unless the operator
   explicitly asks for them. An `in-squad` agent cannot be attached: name its squad to the operator, as above.
-- **Name every new member:** every standing member with `source !== "host"` must include a clear
-  display `name` (plus `emoji` when helpful).
+- **Name every new member with a thematic personal name separate from its role:** every new
+  coordinator, specialist, and ephemeral must have a distinct personal `name` drawn from the squad's
+  naming `theme` (never a job title like `"Music Compose"`, `"Visual QA"`, or `"Backend Dev"`). Put
+  what the agent does in `role` (e.g. `Machine` / `Orchestrator`, `Alchemist` / `Music composer`).
+  Include `emoji` when helpful. Keep `id` stable — display names can be renamed later without
+  changing IDs, sessions, or history.
 - **Personal names and roles.** In `squad_propose`, pass `name` and `emoji` alongside `id` on the
   member or ephemeral entry. The manifest stores them as `identity.name` and `identity.emoji`.
-  Use personal names or handles for `id` and `name`, such as `method-man` and `"Method Man"`.
-  Use `role` for a short job title such as `"Frontend"` and `purpose` for an ephemeral's full scope.
+  Use personal names or handles for `id` and `name` (such as `method-man` / `"Method Man"`, `gza` /
+  `"GZA"` — never `method-man-frontend`). Put short job titles in `role` (`"Frontend"`, `"DevOps"`,
+  `"Security Review"`) and full scope in `purpose`. Never concatenate role titles onto personal names.
 
 When the squad produces audio, video, or visual deliverables, prefer a **multimodal model with
 native audio, video, and image understanding** for the coordinator. Explain verified model
@@ -158,10 +163,12 @@ approval to the actual candidate at run time.
 
 ## 5. Name the team and call squad_propose
 
-Pick a squad `id` (lower-kebab), a display `name` and a `theme` word. Then call `squad_propose` with
-`goal` and `squad` (`id`, `name`, `theme`, `modelRouting`, `coordinator`, `specialists`, and optional `ephemerals`,
-`workflows`, `projects`, and `sandbox`). For MCP partitioning, `openclaw clawsquads profile-mcp` is also
-available.
+Pick a squad `id` (lower-kebab), a display `name`, and a naming `theme` (e.g. `studio`, `hip-hop`,
+`cyberpunk`, `mythology`, `noir`, `reef`, `rpg`, or `scifi`). The theme is stored on `ui.namingTheme`
+so future members and the setup wizard suggest matching personal names separate from roles. Then
+call `squad_propose` with `goal` and `squad` (`id`, `name`, `theme`, `modelRouting`, `coordinator`,
+`specialists`, and optional `ephemerals`, `workflows`, `projects`, and `sandbox`). For MCP
+partitioning, `openclaw clawsquads profile-mcp` is also available.
 
 If `squad_propose` is not available in your session, keep going in chat. Agree the members, roles and
 workflow with the user. Then send a reply with one fenced block labelled `clawsquads-proposal` that

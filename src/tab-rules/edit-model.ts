@@ -261,6 +261,7 @@ export function formForSquad(snapshot: PanelModelSnapshot): NodeForm {
     boardAdapter: manifest.board?.adapter ?? "",
     workflowEngine: manifest.workflowEngine ?? "",
     skin: manifest.ui?.skin || "",
+    namingTheme: manifest.ui?.namingTheme || "",
     dashboards: (manifest.ui?.dashboards || []).join(", "),
     victory: manifest.ui?.victory || "",
     squadBudgetTokens: manifest.budget ? String(manifest.budget.tokens) : "",
@@ -437,6 +438,12 @@ function applySquadForm(manifest: SquadManifest, fields: Record<string, string>)
     manifest.ui.victory = fields.victory as NonNullable<SquadManifest["ui"]>["victory"];
   } else if (manifest.ui?.victory !== undefined) {
     delete manifest.ui.victory;
+  }
+  if (fields.namingTheme) {
+    manifest.ui = manifest.ui || {};
+    manifest.ui.namingTheme = fields.namingTheme;
+  } else if (fields.namingTheme !== undefined && manifest.ui?.namingTheme !== undefined) {
+    delete manifest.ui.namingTheme;
   }
   if (manifest.ui && Object.keys(manifest.ui).length === 0) delete manifest.ui;
   // The budget fields own the squad budget when the form carries them; an empty amount removes it.

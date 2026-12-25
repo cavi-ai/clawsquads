@@ -244,6 +244,7 @@ function createArgs(draft) {
     }
     if (draft.backend) args.backend = draft.backend;
     if (draft.skin && String(draft.skin).trim()) args.skin = String(draft.skin).trim();
+    if (draft.namingTheme && String(draft.namingTheme).trim()) args.namingTheme = String(draft.namingTheme).trim();
     if (draft.memberNames && typeof draft.memberNames === "object") {
       var customNames = {};
       var nameKeys = Object.keys(draft.memberNames);
@@ -362,6 +363,11 @@ function presetPersonalizationFields(draft, preset) {
   for (var si = 0; si < skins.length; si++) {
     skinOpts += '<option value="' + esc(skins[si].id) + '"' + (draft.skin === skins[si].id ? " selected" : "") + ">" + esc(skins[si].label) + "</option>";
   }
+  var themes = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+  var themeOpts = '<option value=""' + (!draft.namingTheme ? " selected" : "") + ">Choose theme…</option>";
+  for (var ti = 0; ti < themes.length; ti++) {
+    themeOpts += '<option value="' + esc(themes[ti].id) + '"' + (draft.namingTheme === themes[ti].id ? " selected" : "") + ">" + esc(themes[ti].label) + "</option>";
+  }
   var roles = [preset.coordinator].concat(preset.specialists || [], preset.ephemerals || []);
   var namesMap = draft.memberNames || {};
   var roleInputs = "";
@@ -374,7 +380,7 @@ function presetPersonalizationFields(draft, preset) {
     roleInputs +=
       '<label class="preset-name-field">' +
       '<span class="preset-name-head"><strong>' + prefix + esc(label) + '</strong><small>' + esc(tier) + "</small></span>" +
-      '<input type="text" maxlength="80" data-member-name="' + esc(role.id) + '" value="' + esc(namesMap[role.id] || "") + '" placeholder="Use default">' +
+      '<input type="text" maxlength="80" data-member-name="' + esc(role.id) + '" value="' + esc(namesMap[role.id] || "") + '" placeholder="Personal name (e.g. Atlas)">' +
       "</label>";
   }
   return (
@@ -382,6 +388,11 @@ function presetPersonalizationFields(draft, preset) {
     "<summary>Personalize look &amp; names (optional)</summary>" +
     '<div class="preset-personalize-body">' +
     '<label>Look<select data-f="skin">' + skinOpts + "</select></label>" +
+    '<div class="preset-theme-row" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">' +
+    '<label style="flex:1;min-width:160px">Naming theme<select data-f="namingTheme">' + themeOpts + "</select></label>" +
+    '<button type="button" class="btn ghost sm" data-generate-theme-names="1">🎲 Generate themed names</button>' +
+    "</div>" +
+    '<p class="dim">Personal names stay separate from roles — you can rename any member later without changing its ID.</p>' +
     '<div class="preset-names">' + roleInputs + "</div>" +
     "</div></details>"
   );

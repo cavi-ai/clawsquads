@@ -95,6 +95,8 @@ const squadUiSettingsSchema = z
     /** How the tab marks a card reaching done: a silent banner, a banner plus an 8-bit fanfare, or
      * nothing at all. Absent means "banner". */
     victory: z.enum(["banner", "chiptune", "silent"]).optional(),
+    /** Optional naming theme id (e.g. "hip-hop", "cyberpunk", "studio") used when suggesting personal names. */
+    namingTheme: z.string().min(1).max(64).optional(),
   })
   .strict();
 

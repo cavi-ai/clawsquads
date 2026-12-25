@@ -69,6 +69,10 @@ document.addEventListener("change", function (ev) {
     state.askAgent = ev.target.value;
     render();
   }
+  if (ev.target && ev.target.matches && ev.target.matches("[data-ask-theme]")) {
+    state.askTheme = ev.target.value;
+    render();
+  }
 });
 /** CHANGE FACE's avatar file picker (fieldMarkup's [data-avatar-file]) — a separate small listener,
  * not another branch of the big one above, so handleAvatarFileChange stays reachable by a test

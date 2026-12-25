@@ -17,6 +17,9 @@ import { manifestHistoryView } from "../data/views/manifest-history-view.js";
 import { skillChangeView } from "../data/views/skill-change-view.js";
 import { guardRead } from "./panel-request.js";
 import { cliGitPort } from "../../host/git-port.js";
+import { computeMemberCardStats, readMemberCardStats } from "../../ledger/member-card-stats.js";
+import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
+import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { readBranchDiff } from "../../workboard/branch-diff.js";
 import { fail } from "../../values.js";
 import type { PanelRouteContext, RouteHandler } from "./types.js";
@@ -131,6 +134,52 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
           }
         }
         return reply(200, { ok: true, card: detail });
+      }
+
+      const statsMemberId = url.searchParams.get("member-stats");
+      if (statsMemberId !== null) {
+        const read = guardRead(ctx, req, res, url);
+        if (!read) return true;
+        if (!manifest) return read.json(200, fail(reasonFor(picked) ?? "no squad"));
+        const id = statsMemberId.trim();
+        const isFirstClass = listFirstClassMembers(manifest).some((m) => m.id === id);
+        const eph = manifest.ephemerals.find((e) => e.id === id);
+        if (!isFirstClass && !eph) return read.json(404, fail(`member ${id} is not on squad ${manifest.id}`));
+        const backingId = eph && hasEphemeralBacking(eph) ? backingAgentId(manifest.id, eph.id) : undefined;
+        let recentCards: Array<{ id: string; title: string; status: string; updatedAt: number }> = [];
+        try {
+          const live = await getLive(manifest);
+          if (live.cards.ok) {
+            recentCards = live.cards.data.list
+              .filter((c) => c.agentId === id || (backingId !== undefined && c.agentId === backingId))
+              .slice(0, 5)
+              .map((c) => ({ id: c.id, title: c.title, status: c.status, updatedAt: c.updatedAt }));
+          }
+        } catch {
+          // Best-effort recent cards; ledger stats still return cleanly.
+        }
+        if (ledger.unavailable) {
+          const stats = computeMemberCardStats({
+            memberId: id,
+            squadId: manifest.id,
+            ...(backingId ? { backingId } : {}),
+            ...(eph ? { isEphemeral: true } : {}),
+            runs: [],
+            agentRuns: [],
+            reviews: [],
+            denials: [],
+            recentCards,
+          });
+          return read.json(200, { ok: true, stats, ledgerUnavailable: ledger.unavailable });
+        }
+        const stats = readMemberCardStats(ledger, {
+          memberId: id,
+          squadId: manifest.id,
+          ...(backingId ? { backingId } : {}),
+          ...(eph ? { isEphemeral: true } : {}),
+          recentCards,
+        });
+        return read.json(200, { ok: true, stats });
       }
 
       const diffCardId = url.searchParams.get("diff");

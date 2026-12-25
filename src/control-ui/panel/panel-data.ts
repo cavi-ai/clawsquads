@@ -42,7 +42,7 @@ import type { VoiceData } from "../voice/voice-data.js";
 
 export type PanelMemberIdentity = { name?: string; emoji?: string; theme?: string };
 export type PanelEphemeralIdentity = { name?: string; emoji?: string };
-export type PanelEphemeral = ResolvedEphemeralProfile & { identity?: PanelEphemeralIdentity; hasAvatar?: boolean };
+export type PanelEphemeral = ResolvedEphemeralProfile & { identity?: PanelEphemeralIdentity; hasAvatar?: boolean; loadout: PanelMemberLoadout };
 
 export type PanelMember = {
   id: string;
@@ -66,8 +66,9 @@ export type PanelMember = {
 };
 
 /** `narrow`: the manifest lists `tools.allow`, so the host offers `count` tools by policy (the listed ones
- * plus the squad grant). `open`: no allow list, every tool the host would offer stays offered; `count` is 0. */
-export type PanelMemberLoadout = { mode: "narrow" | "open"; allow: string[]; deny: string[]; count: number };
+ * plus the squad grant). `open`: no allow list, every tool the host would offer stays offered; `count` is 0.
+ * `inherited`: prompt-only ephemeral inheriting its owner's tool policy. */
+export type PanelMemberLoadout = { mode: "narrow" | "open" | "inherited"; allow: string[]; deny: string[]; count: number; mcpServers?: string[] };
 
 /** One memory scope: how many facts it holds and the text of its three newest, newest first. */
 export type PanelScopeCount = { label: string; factCount: number; recent: string[] };
@@ -117,6 +118,7 @@ export type PanelSnapshot =
         sharedMount: string;
         sharedState: SquadPathState;
         sandboxEnabled: boolean;
+        namingTheme?: string;
       };
       members: PanelMember[];
       voices?: VoiceData;
@@ -283,6 +285,21 @@ async function countScopes(
   return scopes;
 }
 
+function mcpServersOf(tools: readonly string[]): string[] {
+  const servers = new Set<string>();
+  for (const tool of tools) {
+    if (tool.startsWith("mcp__")) {
+      const rest = tool.slice(5);
+      const cut = rest.indexOf("__");
+      if (cut > 0) servers.add(rest.slice(0, cut));
+      continue;
+    }
+    const cut = tool.indexOf("__");
+    if (cut > 0) servers.add(tool.slice(0, cut));
+  }
+  return [...servers].sort();
+}
+
 function memberLoadout(member: SquadFirstClassMember): PanelMemberLoadout {
   const allow = [...(member.tools?.allow ?? [])];
   const deny = [...(member.tools?.deny ?? [])];
@@ -292,7 +309,28 @@ function memberLoadout(member: SquadFirstClassMember): PanelMemberLoadout {
     ...(lobsterGranted(member) ? COORDINATOR_GRANTED_TOOLS : []),
     ...(member.tier === "coordinator" ? COORDINATOR_DASHBOARD_TOOLS : []),
   ];
-  return { mode: "narrow", allow, deny, count: [...new Set([...allow, ...grant])].filter((tool) => !deny.includes(tool)).length };
+  const mcpServers = mcpServersOf(allow);
+  return {
+    mode: "narrow",
+    allow,
+    deny,
+    count: [...new Set([...allow, ...grant])].filter((tool) => !deny.includes(tool)).length,
+    ...(mcpServers.length ? { mcpServers } : {}),
+  };
+}
+
+function ephemeralLoadout(profile: SquadManifest["ephemerals"][number] | undefined): PanelMemberLoadout {
+  const allow = [...(profile?.tools?.allow ?? [])];
+  const deny = [...(profile?.tools?.deny ?? [])];
+  if (!allow.length) return { mode: "inherited", allow: [], deny, count: 0 };
+  const mcpServers = mcpServersOf(allow);
+  return {
+    mode: "narrow",
+    allow,
+    deny,
+    count: allow.filter((tool) => !deny.includes(tool)).length,
+    ...(mcpServers.length ? { mcpServers } : {}),
+  };
 }
 
 /** Assemble the panel snapshot from the manifest. Read-only: it reads files, it never writes. */
@@ -356,7 +394,12 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
       const name = profile.identity?.name;
       const emoji = raw?.identity?.emoji ?? (hasAvatar ? undefined : hostIdentity(profile.id)?.emoji);
       const identity = name || emoji ? { ...(name ? { name } : {}), ...(emoji ? { emoji } : {}) } : undefined;
-      return { ...profile, ...(identity ? { identity } : {}), ...(hasAvatar ? { hasAvatar } : {}) };
+      return {
+        ...profile,
+        ...(identity ? { identity } : {}),
+        ...(hasAvatar ? { hasAvatar } : {}),
+        loadout: ephemeralLoadout(raw),
+      };
     }),
   );
   const domains: Array<{ id: string; specialists: string[] }> = [];
@@ -434,6 +477,7 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
       sharedMount: status.sharedMount,
       sharedState: status.sharedState,
       sandboxEnabled: manifest.sandbox.enabled,
+      ...(manifest.ui?.namingTheme ? { namingTheme: manifest.ui.namingTheme } : {}),
     },
     members,
     ephemerals,

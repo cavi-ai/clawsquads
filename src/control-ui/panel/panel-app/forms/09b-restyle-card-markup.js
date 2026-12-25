@@ -323,7 +323,7 @@ function memberTileMarkup(card) {
   var chat = card.kind !== "ephemeral"
     ? '<button type="button" class="btn ghost sm card-chat" data-chat-member="' + esc(card.id) + '" aria-label="Chat with ' + esc(card.name) + '">Chat</button>'
     : "";
-  return '<div class="' + cls + '" data-id="' + esc(card.id) + '">' + memberCardInner(card) + chat + "</div>";
+  return '<div class="' + cls + '" data-id="' + esc(card.id) + '" data-agent-card="1">' + memberCardInner(card) + chat + "</div>";
 }
 /** One memory scope as its plain row label: "squad" is the whole squad, "domain/member" and a bare
  * member id use the member's display name, anything else is a domain. */

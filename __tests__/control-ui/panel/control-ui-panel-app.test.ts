@@ -146,17 +146,21 @@ describe("memberCard", () => {
     ephemerals: [{ id: "scout", applied: { model: "scout-model" } }],
   };
 
-  it("takes a host member's name/model/workspace from the live gateway roster over the manifest, marking it coordinator", () => {
+  it("prefers manifest identity name over stale gateway name while taking host model and workspace", () => {
     const { memberCard } = loadMemberCardHelpers();
     const live = { gateway: { ok: true, data: { atlas: { known: true, model: "gateway-model", workspace: "/s/private/atlas", identity: { name: "Gateway Atlas" } } } }, cards: { ok: false } };
     const card = memberCard(snapshot, live, [], "atlas");
-    expect(card).toMatchObject({ id: "atlas", name: "Gateway Atlas", kind: "coordinator", model: "gateway-model", workspace: "atlas", gateway: "ok", line1: "planner" });
+    expect(card).toMatchObject({ id: "atlas", name: "Manifest Atlas", kind: "coordinator", model: "gateway-model", workspace: "atlas", gateway: "ok", line1: "planner" });
   });
 
-  it("falls back to the catalog, then the manifest identity, then the id, when live gateway data is unavailable", () => {
+  it("falls back to live gateway, then catalog, then id when manifest has no explicit identity name", () => {
     const { memberCard } = loadMemberCardHelpers();
+    const unnamedSnapshot = {
+      ...snapshot,
+      members: [{ id: "atlas", tier: "coordinator", role: "planner", model: "manifest-model" }, snapshot.members[1]!],
+    };
     const catalog = [{ id: "atlas", identityName: "Catalog Atlas", model: "catalog-model", workspace: "/s/private/atlas-ws" }];
-    const card = memberCard(snapshot, null, catalog, "atlas");
+    const card = memberCard(unnamedSnapshot, null, catalog, "atlas");
     expect(card).toMatchObject({ name: "Catalog Atlas", model: "catalog-model", workspace: "atlas-ws", gateway: "unknown" });
   });
 
@@ -177,7 +181,27 @@ describe("memberCard", () => {
   it("returns an ephemeral card (unknown gateway, zero cards) for an ephemeral id", () => {
     const { memberCard } = loadMemberCardHelpers();
     const card = memberCard(snapshot, { gateway: { ok: true, data: {} }, cards: { ok: true, data: { byMember: {} } } }, [], "scout");
-    expect(card).toEqual({ id: "scout", name: "Scout", face: expect.stringContaining("<svg"), kind: "ephemeral", role: "", purpose: "", domain: "", line1: "", model: "scout-model", workspace: null, gateway: "unknown", cards: { total: 0, done: 0 } });
+    expect(card).toEqual({
+      id: "scout",
+      name: "Scout",
+      face: expect.stringContaining("<svg"),
+      kind: "ephemeral",
+      role: "",
+      purpose: "",
+      domain: "",
+      loadout: null,
+      isolation: "runtime",
+      skills: [],
+      persona: "",
+      toolsAllow: [],
+      toolsDeny: [],
+      agentId: "",
+      line1: "",
+      model: "scout-model",
+      workspace: null,
+      gateway: "unknown",
+      cards: { total: 0, done: 0 },
+    });
   });
 
   // A standing specialist's card kind is "specialist"; it must never read as a spawn-only ephemeral.

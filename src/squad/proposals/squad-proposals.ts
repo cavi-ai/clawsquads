@@ -280,6 +280,7 @@ export function proposalManifestObject(squad: ProposalSquad, install: ProposalIn
     coordinator: manifestMember(squad.coordinator, squad.theme, false),
     specialists: squad.specialists.map((member) => manifestMember(member, squad.theme, true)),
     ephemerals: (squad.ephemerals ?? []).map(manifestEphemeral),
+    ...(squad.theme ? { ui: { namingTheme: squad.theme.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || squad.theme } } : {}),
     ...(squad.workflows?.length ? { workflows: squad.workflows } : {}),
     ...(squad.projects?.length ? { projects: squad.projects } : {}),
     sandbox: newSquadSandbox(squad.sandbox),

@@ -44,10 +44,13 @@ export function renderMemberNote(manifest: SquadManifest, member: SquadFirstClas
       ? `- **Director delegation rule:** Plan, consult your routing matrix, and spawn isolated lanes via \`sessions_spawn(label="eph:<id>")\` — you do NOT have access to MCPs or lane execution tools. Lanes: ${idList(lanes)}.`
       : `- Delegate task-scoped work to lanes via \`sessions_spawn(label="eph:<id>")\`: ${idList(lanes)}.`
     : undefined;
+  const displayName = label(member.identity?.name);
+  const hasDistinctName = Boolean(displayName && displayName !== member.id);
+  const whoAmI = hasDistinctName ? `${displayName} (\`${member.id}\`)` : `\`${member.id}\``;
   const agents = [
     `## Squad: ${squadName}`,
     "",
-    `You are \`${member.id}\`, ${isCoordinator ? "the coordinator" : "a specialist"} of the \`${manifest.id}\` squad${role ? `, working as ${role}` : ""}. ClawSquads runs this squad on your gateway.`,
+    `You are ${whoAmI}, ${isCoordinator ? "the coordinator" : "a specialist"} of the \`${manifest.id}\` squad${role ? `, working as ${role}` : ""}. ClawSquads runs this squad on your gateway.`,
     "If this session was started as a lane, follow the lane task and report back to the member who started it.",
     "",
     ...(isCoordinator ? [] : [`- Coordinator: \`${manifest.coordinator.id}\`. Bring blockers and results to it.`]),
@@ -56,7 +59,10 @@ export function renderMemberNote(manifest: SquadManifest, member: SquadFirstClas
     `- Squad work reaches you as Workboard cards. Read the \`${MEMBER_SKILL_NAME}\` skill (\`${MEMBER_SKILL_PATH}\`) before you act on one.`,
     "- ClawSquads keeps this section and removes it when the squad is disbanded. Leave it as it is.",
   ];
-  const identity = [`- **Squad:** ${squadName} (\`${manifest.id}\`), ${member.tier}${role ? `, ${role}` : ""}`];
+  const identity = [
+    ...(hasDistinctName ? [`- **Name:** ${displayName}`] : []),
+    `- **Squad:** ${squadName} (\`${manifest.id}\`), ${member.tier}${role ? `, ${role}` : ""}`,
+  ];
   return { "AGENTS.md": agents.join("\n"), "IDENTITY.md": identity.join("\n") };
 }
 

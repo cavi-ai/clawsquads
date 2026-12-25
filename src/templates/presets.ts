@@ -64,6 +64,8 @@ export type PresetInstall = {
   memberNames?: Record<string, string>;
   /** Optional UI skin override applied to the instantiated manifest. */
   skin?: string;
+  /** Optional naming theme id stored in `ui.namingTheme`. */
+  namingTheme?: string;
 };
 
 /** The preset `init` and the create-squad action use when none is named. */
@@ -148,8 +150,9 @@ export function instantiatePreset(preset: PresetShape, install: PresetInstall): 
     : withMemberName({ ...preset.coordinator, id: scoped(preset.coordinator.id) }, preset.coordinator.id);
   const runner = (id: string) => (lead && id === preset.coordinator.id ? lead : scoped(id));
   const skinOverride = install.skin?.trim();
-  const ui = preset.ui || skinOverride
-    ? { ...(preset.ui ?? {}), ...(skinOverride ? { skin: skinOverride } : {}) }
+  const namingThemeOverride = install.namingTheme?.trim();
+  const ui = preset.ui || skinOverride || namingThemeOverride
+    ? { ...(preset.ui ?? {}), ...(skinOverride ? { skin: skinOverride } : {}), ...(namingThemeOverride ? { namingTheme: namingThemeOverride } : {}) }
     : undefined;
   return {
     schemaVersion: 1,

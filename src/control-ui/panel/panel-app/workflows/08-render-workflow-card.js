@@ -647,7 +647,7 @@ var FIELD_LABELS = {
   name: "Name", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
   memoryAdapter: "Memory adapter", memoryVaultPath: "Obsidian vault path",
   boardAdapter: "Board adapter", workflowEngine: "Default workflow engine",
-  skin: "Look", dashboards: "Dashboards", victory: "Victory",
+  skin: "Look", namingTheme: "Naming theme", dashboards: "Dashboards", victory: "Victory",
   assignMember: "Member", task: "Task", priority: "Priority", notes: "Notes",
   emoji: "Emoji", avatar: "Avatar (data URI or URL)", hostAgent: "Existing agent",
   template: "Template (role:<name>, package path, or @publisher/slug)",

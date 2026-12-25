@@ -15,6 +15,7 @@ import { STYLE_PROPOSALS_AND_LOADOUT } from "./panel-style/proposals-and-loadout
 import { STYLE_RECORDS } from "./panel-style/records.js";
 import { STYLE_WORKSHOP } from "./panel-style/workshop.js";
 import { STYLE_SWARM_OVERVIEW } from "./panel-style/swarm-overview.js";
+import { STYLE_AGENT_CARD_MODAL } from "./panel-style/agent-card-modal.js";
 
 // Panel stylesheet: shared tokens and base rules, one block per view (selectors scoped under the view
 // id), then the shell chrome (view switcher, drawer). The page starts with the bundled font faces.
@@ -41,4 +42,5 @@ export const PANEL_STYLE =
     STYLE_JOURNEY_EDGES,
     STYLE_PROPOSALS_AND_LOADOUT,
     STYLE_SWARM_OVERVIEW,
+    STYLE_AGENT_CARD_MODAL,
   ].join("");

@@ -516,12 +516,25 @@ function askAgentMarkup() {
     }
     chat = '<button type="button" class="btn" data-chat-member="' + esc(agent.id) + '">Chat with ' + esc(agent.name) + "</button>";
   }
+  var askThemes = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+  var activeAskTheme = state.askTheme || "";
+  var askThemeObj = askThemes.find(function (t) { return t.id === activeAskTheme; });
+  var askThemeOpts = '<option value=""' + (!activeAskTheme ? " selected" : "") + ">Any theme</option>";
+  for (var ati = 0; ati < askThemes.length; ati++) {
+    askThemeOpts += '<option value="' + esc(askThemes[ati].id) + '"' + (askThemes[ati].id === activeAskTheme ? " selected" : "") + ">" + esc(askThemes[ati].label) + "</option>";
+  }
+  var askThemePick = askThemes.length
+    ? '<div class="w-fields"><label>Naming theme<select data-ask-theme="1">' + askThemeOpts + "</select></label></div>"
+    : "";
+  var askSentence = askThemeObj
+    ? "Set up a ClawSquad to <your goal> using a " + askThemeObj.id + " naming theme (give each agent a personal name separate from its role)"
+    : ASK_SENTENCE + " with themed personal names separate from roles";
   return (
-    '<h4 id="ask-title">Give your agent a squad</h4>' + pick +
-    '<p class="dim">Pick the agent you already work with. It plans a squad around itself, and you approve the plan here.</p>' +
+    '<h4 id="ask-title">Give your agent a squad</h4>' + pick + askThemePick +
+    '<p class="dim">Pick the agent you already work with. It plans a squad around itself with themed personal names separate from roles, and you approve the plan here.</p>' +
     access + handoff + errorsMarkup("ask") +
-    "<code>" + esc(ASK_SENTENCE) + "</code>" +
-    '<div class="row"><button type="button" class="btn ghost" data-copy="' + esc(ASK_SENTENCE) + '">Copy</button>' + chat + "</div>"
+    "<code>" + esc(askSentence) + "</code>" +
+    '<div class="row"><button type="button" class="btn ghost" data-copy="' + esc(askSentence) + '">Copy</button>' + chat + "</div>"
   );
 }
 async function grantAskAccess(agentId) {
