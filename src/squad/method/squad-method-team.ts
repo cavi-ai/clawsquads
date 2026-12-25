@@ -12,6 +12,7 @@ import {
   isUnboundedDirector,
 } from "../../profiles/director-profiles.js";
 import { assertBackingMemoryScope, backingCollision, hasEphemeralBacking, isOwnedBackingWorkspace, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { toolPatternsOverlap } from "../../profiles/ephemeral/lane-runtime-enforce.js";
 import { exactLaneModel } from "../routing/lane-model-policy.js";
 import {
   allHost,
@@ -178,6 +179,29 @@ export const TEAM_RULES: readonly MethodRule[] = [
       }
       return [];
     }),
+  },
+  {
+    code: "tool-deny-overlaps-wildcard",
+    severity: "warn",
+    summary: "denied tools can remain visible in the prompt if an allow wildcard covers them",
+    check: (m) => {
+      const policies = [
+        ...listFirstClassMembers(m).map(({ tools }, index) => ({ tools, path: memberPath(index) })),
+        ...m.ephemerals.map(({ tools }, index) => ({ tools, path: `ephemerals.${index}` })),
+      ];
+      return policies.flatMap(({ tools, path }) => {
+        const wildcards = tools?.allow?.filter((allow) => allow.includes("*"));
+        if (!wildcards?.length || !tools?.deny) return [];
+        return tools.deny.flatMap((deny, index) => {
+          const wildcard = wildcards.find((allow) => toolPatternsOverlap(allow, deny));
+          return wildcard ? [{
+            path: `${path}.tools.deny.${index}`,
+            message: `${JSON.stringify(deny)} overlaps allow wildcard ${JSON.stringify(wildcard)}. Denied tools can still appear in the prompt.`,
+            fix: "Use explicit tools.allow entries or generate them with clawsquads profile-mcp.",
+          }] : [];
+        });
+      });
+    },
   },
   {
     code: "director-missing-lanes",

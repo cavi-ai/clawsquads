@@ -10,6 +10,8 @@ import {
   evaluateLaneToolCall,
   matchesToolPattern,
   registerLaneRuntimeEnforcement,
+  resolveDirectorToolsAllow,
+  resolveLaneToolsAllow,
 } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
 import { decideSpawn } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
 import { isOverbroadDirectorAllowlist } from "../../src/profiles/director-profiles.js";
@@ -56,7 +58,7 @@ function mediaManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
         domain: "music",
         owner: "arranger",
         model: "anthropic/claude-sonnet-5-5",
-        tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*", "exec", "process"], deny: ["video_generate"] },
+          tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*", "exec", "process"], deny: ["video_generate"] },
         skills: ["arrangement"],
         persona: "Stay in the requested genre and tempo.",
       },
@@ -183,6 +185,7 @@ describe("lane-runtime-enforce", () => {
 
   it("binds spawned sessions through hooks and releases them on subagent_ended", () => {
     const manifest = mediaManifest();
+    manifest.ephemerals[0]!.tools!.deny!.push("example-tools__publish");
     const registry = createLaneSessionRegistry();
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const api = {
@@ -216,6 +219,11 @@ describe("lane-runtime-enforce", () => {
     onSpawned(event, { requesterSessionKey });
     expect(beforeTool(tool, context)).toBeUndefined();
     expect(beforeTool({ toolName: "tool_call", params: { id: "video_generate" } }, context)).toMatchObject({ block: true });
+    const denied = { toolName: "example-tools__publish" };
+    expect(beforeTool(denied, context)).toMatchObject({ block: true });
+    for (const toolName of ["dispatch_action", "tool_call"]) {
+      expect(beforeTool({ toolName, params: { id: denied.toolName } }, context)).toMatchObject({ block: true });
+    }
 
     onEnded({ targetSessionKey: childSessionKey });
     expect(registry.getActiveLane(childSessionKey)).toBeUndefined();
@@ -420,5 +428,157 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("prompt-level zero-exposure tool narrowing and dispatch_action defense", () => {
+  it("matches mcp__<server>__<tool> and <server>__<tool> symmetrically", () => {
+    expect(matchesToolPattern("mcp__ableton__list_tracks", "ableton__list_tracks")).toBe(true);
+    expect(matchesToolPattern("ableton__list_tracks", "mcp__ableton__list_tracks")).toBe(true);
+    expect(matchesToolPattern("mcp__ableton__list_tracks", "ableton__*")).toBe(true);
+    expect(matchesToolPattern("ableton__list_tracks", "mcp__ableton__*")).toBe(true);
+    expect(matchesToolPattern("mcp__ableton__list_tracks", "blender__*")).toBe(false);
+    expect(matchesToolPattern("ableton_list_tracks", "mcp__ableton__*")).toBe(false);
+  });
+
+  it("narrows specialist directors via before_prompt_build with zero MCPs, search controls, or lane execution tools", () => {
+    const manifest = mediaManifest();
+    const arranger = { ...manifest.specialists[0]!, tier: "specialist" as const };
+    const allow = resolveDirectorToolsAllow(manifest, arranger)!;
+    expect(allow).toBeDefined();
+    expect(allow).toContain("sessions_spawn");
+    expect(allow).toContain("squad_roster");
+    expect(allow).toContain("workboard_complete");
+    for (const forbidden of [
+      "tool_search",
+      "tool_describe",
+      "tool_call",
+      "dispatch_action",
+      "example-tools__*",
+      "music_generate",
+      "video_generate",
+      "exec",
+      "process",
+    ]) {
+      expect(allow, forbidden).not.toContain(forbidden);
+    }
+    expect(evaluateDirectorToolCall(manifest, arranger, "dispatch_action", { id: "example-tools__graph_plan" }).allowed).toBe(false);
+  });
+
+  it("narrows coordinators with explicit lean tools.allow and tool-scoped lanes while preserving coordinator grants", () => {
+    const manifest = mediaManifest({
+      coordinator: {
+        id: "lead",
+        role: "media lead",
+        source: "host",
+        tools: { allow: ["read", "write", "sessions_spawn", "sessions_list"] },
+      },
+      ephemerals: [
+        {
+          id: "music-compose",
+          purpose: "Composition and arrangement",
+          owner: "lead",
+          model: "anthropic/claude-sonnet-5-5",
+          tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*"], deny: ["video_generate"] },
+          skills: ["arrangement"],
+        },
+        {
+          id: "visual-generate",
+          purpose: "Generate real video clips",
+          model: "google/gemini-4-hydrogen",
+          tools: { allow: ["read", "write", "edit", "image_generate", "video_generate", "view_image"] },
+        },
+      ],
+    });
+    const coordinator = { ...manifest.coordinator, tier: "coordinator" as const };
+    const allow = resolveDirectorToolsAllow(manifest, coordinator)!;
+    expect(allow).toContain("read");
+    expect(allow).toContain("sessions_spawn");
+    expect(allow).toContain("squad_roster");
+    expect(allow).toContain("workboard_complete");
+    expect(allow).toContain("dashboard");
+    expect(allow).toContain("lobster");
+    expect(allow).not.toContain("music_generate");
+    expect(allow).not.toContain("video_generate");
+    expect(allow).not.toContain("example-tools__*");
+    expect(allow).not.toContain("tool_search");
+    expect(allow).not.toContain("dispatch_action");
+    expect(evaluateDirectorToolCall(manifest, coordinator, "music_generate").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, coordinator, "dispatch_action", { id: "music_generate" }).allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, coordinator, "dashboard").allowed).toBe(true);
+  });
+
+  it("keeps coordinator MCP discovery and execution in sync with the prompt tool list", () => {
+    const manifest = mediaManifest({
+      coordinator: {
+        id: "lead",
+        source: "host",
+        tools: { allow: ["sessions_spawn", "mcp__example-tools__lookup"], deny: ["tool_describe"] },
+      },
+      ephemerals: [{ id: "review", owner: "lead", purpose: "Review", tools: { allow: ["read"] } }],
+    });
+    const coordinator = { ...manifest.coordinator, tier: "coordinator" as const };
+    const allow = resolveDirectorToolsAllow(manifest, coordinator);
+    expect(allow).toEqual(expect.arrayContaining(["mcp__example-tools__lookup", "example-tools__lookup", "tool_search"]));
+    expect(allow).not.toContain("tool_describe");
+    expect(evaluateDirectorToolCall(manifest, coordinator, "tool_search")).toEqual({ allowed: true });
+    expect(evaluateDirectorToolCall(manifest, coordinator, "tool_describe").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, coordinator, "dispatch_action", { id: "example-tools__lookup" })).toEqual({ allowed: true });
+  });
+
+  it("narrows spawned lanes via before_prompt_build and enforces dispatch_action", () => {
+    const manifest = mediaManifest();
+    const compose = manifest.ephemerals[0]!;
+    const composeAllow = resolveLaneToolsAllow(compose)!;
+    expect(composeAllow).toContain("music_generate");
+    expect(composeAllow).toContain("example-tools__*");
+    expect(composeAllow).toContain("tool_search");
+    expect(composeAllow).toContain("dispatch_action");
+    expect(composeAllow).not.toContain("video_generate");
+    expect(composeAllow).not.toContain("squad_roster");
+    expect(composeAllow).not.toContain("workboard_complete");
+
+    expect(evaluateLaneToolCall(compose, "dispatch_action", { id: "example-tools__graph_plan" })).toEqual({ allowed: true });
+    expect(evaluateLaneToolCall(compose, "dispatch_action", { id: "video_generate" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(compose, "dispatch_action", {}).allowed).toBe(false);
+
+    const visual = manifest.ephemerals[1]!;
+    const visualAllow = resolveLaneToolsAllow(visual)!;
+    expect(visualAllow).toContain("video_generate");
+    expect(visualAllow).not.toContain("tool_search");
+    expect(visualAllow).not.toContain("dispatch_action");
+
+    const registry = createLaneSessionRegistry();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = {
+      on: (name: string, fn: (...args: unknown[]) => unknown) => {
+        handlers.set(name, fn);
+      },
+    } as unknown as OpenClawPluginApi;
+    registerLaneRuntimeEnforcement(api, {
+      registry,
+      squadForId: (id) => (id === manifest.id ? manifest : undefined),
+      squadForMember: (id) => (["lead", "arranger", "illustrator"].includes(id) ? manifest : undefined),
+    });
+
+    const beforePromptBuild = handlers.get("before_prompt_build")!;
+    const onSpawned = handlers.get("subagent_spawned")!;
+    const requesterSessionKey = "agent:arranger:main";
+    const childSessionKey = "agent:arranger:subagent:lane-prompt-1";
+    expect(beforePromptBuild({}, { agentId: "arranger", sessionKey: childSessionKey })).toEqual({ toolsAllow: [] });
+
+    const dirResult = beforePromptBuild({}, { agentId: "arranger", sessionKey: requesterSessionKey }) as { toolsAllow?: string[] };
+    expect(dirResult.toolsAllow).toBeDefined();
+    expect(dirResult.toolsAllow).not.toContain("example-tools__*");
+    expect(dirResult.toolsAllow).not.toContain("music_generate");
+
+    registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: "arranger", squadId: manifest.id, profileId: "music-compose", label: "music-compose" });
+    onSpawned({ childSessionKey, agentId: "arranger", label: "music-compose" }, { requesterSessionKey });
+    const laneResult = beforePromptBuild({}, { agentId: "arranger", sessionKey: childSessionKey }) as { toolsAllow?: string[] };
+    expect(laneResult.toolsAllow).toEqual(composeAllow);
+
+    // Mismatched agentId on active lane fails closed to an empty allowlist.
+    const mismatchResult = beforePromptBuild({}, { agentId: "illustrator", sessionKey: childSessionKey }) as { toolsAllow?: string[] };
+    expect(mismatchResult).toEqual({ toolsAllow: [] });
   });
 });

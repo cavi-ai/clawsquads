@@ -110,6 +110,30 @@ describe("clawsquads doctor", () => {
     expect(out).toEqual([{ ok: true, manifestPath: manifest, findings: [], build: expect.objectContaining({ version: expect.any(String), commit: expect.any(String) }) }]);
   });
 
+  it("warns about overlapping tool wildcards without rejecting the manifest", async () => {
+    const root = await tempRoot();
+    const manifest = await writeManifest(root, {
+      coordinator: {
+        id: "atlas", role: "planner", identity: { emoji: "🧭" },
+        tools: { allow: [...DIRECTOR_ORCHESTRATOR_TOOLS, "example-tools__*"], deny: ["mcp__example-tools__publish"] },
+      },
+      ephemerals: [
+        { id: "scout", purpose: "Survey", model: "acme/one", tools: { allow: ["example-tools__read*"], deny: ["*__*item", "other-tools__*"] } },
+        { id: "review", purpose: "Review", model: "acme/one", tools: { allow: ["example-tools__*lookup"], deny: ["example-tools__*publish"] } },
+        { id: "check", purpose: "Check", model: "acme/one", tools: { allow: ["example-tools__publish"], deny: ["example-tools__publish"] } },
+      ],
+    });
+    const out: unknown[] = [];
+    const cli = cliHarness({ writeJson: (v) => out.push(v), runClawCommand: hostRunner([], ["acme/one"]) });
+    await cli.run("clawsquads doctor", { manifest, json: true });
+    const doc = out[0] as { ok: boolean; findings: { path: string; severity: string; code: string }[] };
+    expect(doc.ok).toBe(true);
+    expect(doc.findings.filter((finding) => finding.code === "tool-deny-overlaps-wildcard")).toEqual([
+      expect.objectContaining({ path: "coordinator.tools.deny.0", severity: "warn", fix: expect.stringContaining("clawsquads profile-mcp") }),
+      expect.objectContaining({ path: "ephemerals.0.tools.deny.0", severity: "warn" }),
+    ]);
+  });
+
   it("version --json prints the build stamp", async () => {
     const root = await tempRoot();
     const out: unknown[] = [];

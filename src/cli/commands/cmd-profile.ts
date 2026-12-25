@@ -13,7 +13,7 @@ import {
   importProfileViaAdapter,
   listProfileAdapters,
 } from "../../profiles/adapters/index.js";
-import { exportSquadProfiles, portableProfileToEphemeral, portableProfileToSpecialist, selectPortableProfile } from "../../profiles/profile-bundle.js";
+import { exportSquadProfiles, portableProfileToEphemeral, portableProfileToSpecialist, selectPortableProfile, type PortableProfile } from "../../profiles/profile-bundle.js";
 import { MAX_PROPOSAL_EPHEMERALS } from "../../squad/proposals/squad-proposals.js";
 import { loadManifest, requireManifestPath, type CliCommand, type CliContext, type ManifestOptions } from "../helpers.js";
 
@@ -121,7 +121,7 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
 
     profileCommand
       .command("adapters")
-      .description("List registered canonical profile adapters (clawsquads, capability-v1, agent-sessions)")
+      .description("List registered canonical profile adapters (clawsquads, capability-v1, agent-sessions, cavi-producer)")
       .option("--json", "Print JSON", false)
       .action((opts: { json?: boolean }) => {
         const adapters = listProfileAdapters();
@@ -139,7 +139,7 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
       .description("Export a squad's members and ephemerals as portable profile JSON")
       .option("--manifest <path>", "Squad manifest path")
       .option("--squad <id>", "Squad id in the squads home")
-      .option("--format <adapter>", "Profile adapter format (clawsquads, capability-v1, agent-sessions)", "clawsquads")
+      .option("--format <adapter>", "Profile adapter format (clawsquads, capability-v1, agent-sessions, cavi-producer)", "clawsquads")
       .option("--out <path>", "Output .json bundle file or directory for per-profile files")
       .option("--json", "Print JSON", false)
       .action(async (opts: ManifestOptions & { out?: string; format?: string }) => {
@@ -185,10 +185,14 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
 
     profileCommand
       .command("import")
-      .description("Import a portable profile JSON into a squad manifest as an ephemeral or specialist")
-      .requiredOption("--file <path>", "Portable profile or bundle JSON file")
+      .description("Import portable profile JSON file(s) into a squad manifest as ephemerals or specialists")
+      .option("--file <path>", "Portable profile or bundle JSON file")
+      .option("--dir <path>", "Directory of profile JSON files to import in sorted order")
       .option("--profile-id <id>", "Profile id to import from a bundle")
-      .option("--format <adapter>", "Profile adapter format: auto, clawsquads, capability-v1, or agent-sessions", "auto")
+      .option("--format <adapter>", "Profile adapter format: auto, clawsquads, capability-v1, agent-sessions, or cavi-producer", "auto")
+      .option("--owner <agentId>", "Optional owner agent id applied to imported ephemerals")
+      .option("--domain <domain>", "Optional domain applied to imported ephemerals/specialists")
+      .option("--model <model>", "Optional model override applied to imported profiles")
       .option("--manifest <path>", "Squad manifest path")
       .option("--squad <id>", "Squad id in the squads home")
       .option("--tier <tier>", "Target tier: ephemeral or specialist", "ephemeral")
@@ -197,9 +201,13 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
       .option("--write", "Write updated manifest to disk", false)
       .option("--json", "Print JSON", false)
       .action(async (opts: ManifestOptions & {
-        file: string;
+        file?: string;
+        dir?: string;
         profileId?: string;
         format?: string;
+        owner?: string;
+        domain?: string;
+        model?: string;
         tier?: string;
         resetModel?: boolean;
         resetSkills?: boolean;
@@ -207,13 +215,12 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
       }) => {
         const tier = opts.tier === "specialist" ? "specialist" : opts.tier === "ephemeral" ? "ephemeral" : undefined;
         if (!tier) throw new Error(`Invalid --tier ${JSON.stringify(opts.tier)}; expected "ephemeral" or "specialist".`);
-        const rawText = await fs.readFile(path.resolve(opts.file), "utf8");
-        const rawJson = JSON.parse(rawText) as unknown;
-        let format = (opts.format ?? "auto").trim().toLowerCase();
-        if (rawJson && typeof rawJson === "object" && "profiles" in rawJson && format === "auto") {
-          format = "format" in rawJson && typeof rawJson.format === "string" ? rawJson.format : "clawsquads";
+        if (Boolean(opts.file) === Boolean(opts.dir)) {
+          throw new Error("Pass exactly one of --file <path> or --dir <path>.");
         }
-        const suppliedResetFields = new WeakMap<object, { model: boolean; skills: boolean }>();
+        if (opts.resetModel && opts.model) {
+          throw new Error("Pass either --model or --reset-model.");
+        }
         const inspectResetFields = (raw: unknown) => {
           const input = raw && typeof raw === "object" ? raw : {};
           return {
@@ -221,71 +228,111 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
             skills: "skills" in input && (!Array.isArray(input.skills) || input.skills.length > 0),
           };
         };
-        const parsedProfile = selectPortableProfile(rawJson, opts.profileId, (input) => {
-          if (!opts.resetModel && !opts.resetSkills) return importProfileViaAdapter(input, format);
-
-          // Capture field presence before lossy adapters drop it. Keep the parsed ID
-          // available for bundle selection (e.g. a pin's name, not its fingerprint).
-          const outer = inspectResetFields(input);
-          const nested = input && typeof input === "object" && "format" in input &&
-            input.format === "clawsquads-agent-sessions" && "profile" in input
-            ? inspectResetFields(input.profile)
-            : undefined;
-          const result = importProfileViaAdapter(input, format);
-          if (result.ok) {
-            const metadata = result.adapterId === "agent-sessions" ? nested : undefined;
-            suppliedResetFields.set(result.profile, {
-              model: outer.model || metadata?.model === true,
-              skills: outer.skills || metadata?.skills === true,
-            });
+        const rawSources: Array<{ label: string; raw: unknown }> = [];
+        if (opts.dir) {
+          if (opts.profileId) throw new Error("--profile-id cannot be used with --dir.");
+          const dirPath = path.resolve(opts.dir);
+          const entries = (await fs.readdir(dirPath)).filter((name) => name.endsWith(".json")).sort();
+          if (!entries.length) throw new Error(`No .json profile files found in ${dirPath}.`);
+          for (const file of entries) {
+            rawSources.push({ label: file, raw: JSON.parse(await fs.readFile(path.join(dirPath, file), "utf8")) as unknown });
           }
-          return result;
-        });
-        if (!parsedProfile.ok) {
-          throw new Error(`Invalid portable profile:\n- ${parsedProfile.errors.join("\n- ")}`);
+        } else {
+          const rawText = await fs.readFile(path.resolve(opts.file!), "utf8");
+          rawSources.push({ label: opts.file!, raw: JSON.parse(rawText) as unknown });
         }
-        const profile = parsedProfile.profile;
-        const supplied = suppliedResetFields.get(profile);
-        if (opts.resetModel && (supplied?.model || profile.model !== undefined)) {
-          throw new Error("Omit model from the selected profile when using --reset-model.");
-        }
-        if (opts.resetSkills && (supplied?.skills || profile.skills?.length)) {
-          throw new Error("Invalid portable profile:\n- Omit skills or supply [] when using --reset-skills.");
+        const suppliedResetFields = new WeakMap<object, { model: boolean; skills: boolean }>();
+        const parsedProfiles: PortableProfile[] = [];
+        for (const source of rawSources) {
+          let format = (opts.format ?? "auto").trim().toLowerCase();
+          if (source.raw && typeof source.raw === "object" && "profiles" in source.raw && format === "auto") {
+            format = "format" in source.raw && typeof source.raw.format === "string" ? source.raw.format : "clawsquads";
+          }
+          const parsedProfile = selectPortableProfile(source.raw, opts.profileId, (input) => {
+            if (!opts.resetModel && !opts.resetSkills) return importProfileViaAdapter(input, format);
+            // Capture field presence before lossy adapters drop it. Keep the parsed ID
+            // available for bundle selection (e.g. a pin's name, not its fingerprint).
+            const outer = inspectResetFields(input);
+            const nested = input && typeof input === "object" && "format" in input &&
+              input.format === "clawsquads-agent-sessions" && "profile" in input
+              ? inspectResetFields(input.profile)
+              : undefined;
+            const result = importProfileViaAdapter(input, format);
+            if (result.ok) {
+              const metadata = result.adapterId === "agent-sessions" ? nested : undefined;
+              suppliedResetFields.set(result.profile, {
+                model: outer.model || metadata?.model === true,
+                skills: outer.skills || metadata?.skills === true,
+              });
+            }
+            return result;
+          });
+          if (!parsedProfile.ok) {
+            throw new Error(`Invalid portable profile (${source.label}):\n- ${parsedProfile.errors.join("\n- ")}`);
+          }
+          const profile = parsedProfile.profile;
+          const supplied = suppliedResetFields.get(profile);
+          if (opts.resetModel && (supplied?.model || profile.model !== undefined)) {
+            throw new Error("Omit model from the selected profile when using --reset-model.");
+          }
+          if (opts.resetSkills && (supplied?.skills || profile.skills?.length)) {
+            throw new Error("Invalid portable profile:\n- Omit skills or supply [] when using --reset-skills.");
+          }
+          parsedProfiles.push(profile);
         }
         const manifestPath = requireManifestPath(opts, registry);
-        const importProfile = async (write?: ManifestTextWriter) => {
+        const importProfiles = async (write?: ManifestTextWriter) => {
           const current = await readSquadManifest(manifestPath);
-          if (opts.resetModel || opts.resetSkills) {
-            const entries = tier === "ephemeral" ? current.ephemerals : current.specialists;
-            const target = entries.find((item) => item.id === profile.id);
-            if (!target) {
-              const flag = opts.resetModel ? "--reset-model" : "--reset-skills";
-              throw new Error(`${flag} requires an existing ${tier} profile: ${profile.id}`);
+          const next = { ...current, ephemerals: [...current.ephemerals], specialists: [...current.specialists] };
+          for (const profile of parsedProfiles) {
+            if (opts.resetModel || opts.resetSkills) {
+              const entries = tier === "ephemeral" ? next.ephemerals : next.specialists;
+              const target = entries.find((item) => item.id === profile.id);
+              if (!target) {
+                const flag = opts.resetModel ? "--reset-model" : "--reset-skills";
+                throw new Error(`${flag} requires an existing ${tier} profile: ${profile.id}`);
+              }
+              if (opts.resetModel) delete target.model;
+              if (opts.resetSkills) delete target.skills;
             }
-            if (opts.resetModel) delete target.model;
-            if (opts.resetSkills) delete target.skills;
-          }
-          const next = { ...current };
-          if (tier === "ephemeral") {
-            const entry = portableProfileToEphemeral(profile);
-            const existing = current.ephemerals.find((item) => item.id === profile.id);
-            next.ephemerals = existing ? current.ephemerals.map((item) => item !== existing ? item : {
-              ...existing,
-              ...entry,
-              ...(profile.effort ? { thinking: profile.thinking } : {}),
-              purpose: profile.brief || profile.role ? entry.purpose : existing.purpose,
-              ...(entry.tools ? { tools: { ...existing.tools, ...entry.tools } } : {}),
-            }) : [...current.ephemerals, entry];
-          } else {
-            const entry = portableProfileToSpecialist(profile);
-            const existing = current.specialists.find((item) => item.id === profile.id);
-            next.specialists = existing ? current.specialists.map((item) => item !== existing ? item : {
-              ...existing,
-              ...entry,
-              role: profile.role ?? existing.role,
-              domain: profile.domain ?? existing.domain,
-              ...(entry.tools ? { tools: { ...existing.tools, ...entry.tools } } : {}),
-            }) : [...current.specialists, { source: "agent", ...entry }];
+            if (tier === "ephemeral") {
+              const entry = portableProfileToEphemeral(profile);
+              const existing = next.ephemerals.find((item) => item.id === profile.id);
+              const merged = {
+                ...existing,
+                ...entry,
+                ...(profile.effort ? { thinking: profile.thinking } : {}),
+                ...(opts.owner ? { owner: opts.owner } : {}),
+                ...(opts.domain ? { domain: opts.domain } : {}),
+                ...(opts.model ? { model: opts.model } : {}),
+                purpose: profile.brief || profile.role ? entry.purpose : (existing?.purpose ?? entry.purpose),
+                ...(entry.tools ? { tools: { ...existing?.tools, ...entry.tools } } : {}),
+              };
+              next.ephemerals = existing
+                ? next.ephemerals.map((item) => (item !== existing ? item : merged))
+                : [...next.ephemerals, merged];
+            } else {
+              const entry = portableProfileToSpecialist(profile);
+              const existing = next.specialists.find((item) => item.id === profile.id);
+              const merged = existing
+                ? {
+                    ...existing,
+                    ...entry,
+                    role: profile.role ?? existing.role,
+                    domain: opts.domain ?? profile.domain ?? existing.domain,
+                    ...(opts.model ? { model: opts.model } : {}),
+                    ...(entry.tools ? { tools: { ...existing.tools, ...entry.tools } } : {}),
+                  }
+                : {
+                    source: "agent" as const,
+                    ...entry,
+                    ...(opts.domain ? { domain: opts.domain } : {}),
+                    ...(opts.model ? { model: opts.model } : {}),
+                  };
+              next.specialists = existing
+                ? next.specialists.map((item) => (item !== existing ? item : merged))
+                : [...next.specialists, merged];
+            }
           }
           const validated = parseSquadManifest(next);
           if (!validated.ok) {
@@ -297,14 +344,21 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
             await syncSquadMemberDocs(validated.manifest, () => api.config).catch(() => undefined);
           }
         };
-        if (opts.write) await withManifestUpdate(manifestPath, importProfile);
-        else await importProfile();
+        if (opts.write) await withManifestUpdate(manifestPath, importProfiles);
+        else await importProfiles();
+        const ids = parsedProfiles.map((p) => p.id);
         if (opts.json) {
-          writeJson({ ok: true, id: profile.id, tier, wrote: Boolean(opts.write), manifestPath });
+          writeJson(
+            opts.dir
+              ? { ok: true, imported: ids, count: ids.length, tier, wrote: Boolean(opts.write), manifestPath }
+              : { ok: true, id: ids[0], tier, wrote: Boolean(opts.write), manifestPath },
+          );
           return;
         }
         api.logger.info(
-          `${opts.write ? "Imported" : "Validated"} ${tier} profile ${profile.id} ${opts.write ? "into" : "for"} ${manifestPath}${opts.write ? "" : " (pass --write to save)"}`,
+          opts.dir
+            ? `${opts.write ? "Imported" : "Validated"} ${ids.length} ${tier} profile(s) (${ids.join(", ")}) ${opts.write ? "into" : "for"} ${manifestPath}${opts.write ? "" : " (pass --write to save)"}`
+            : `${opts.write ? "Imported" : "Validated"} ${tier} profile ${ids[0]} ${opts.write ? "into" : "for"} ${manifestPath}${opts.write ? "" : " (pass --write to save)"}`,
         );
       });
 }

@@ -177,8 +177,8 @@ export function portableProfileToSpecialist(profile: PortableProfile) {
 }
 
 /**
- * Splits a flat tool allowlist into capability-style `providers` (`mcp__<server>__<tool>` ->
- * `{ [server]: { [tool]: {} } }`) and `host_tools` (everything else).
+ * Splits a flat tool allowlist into capability-style `providers` (`mcp__<server>__<tool>` or
+ * `<server>__<tool>` -> `{ [server]: { [tool]: {} } }`) and `host_tools` (everything else).
  */
 export function splitAllowlistToProviders(allow: readonly string[]): {
   providers?: Record<string, Record<string, Record<string, never>>>;
@@ -187,7 +187,8 @@ export function splitAllowlistToProviders(allow: readonly string[]): {
   const providers: Record<string, Record<string, Record<string, never>>> = Object.create(null);
   const hostTools: string[] = [];
   for (const entry of [...new Set(allow)].sort()) {
-    const match = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(entry);
+    const name = /^mcp__/i.test(entry) ? entry.slice(5) : entry;
+    const match = /^([a-z0-9][a-z0-9_-]*?)__(.+)$/i.exec(name);
     if (match) {
       const server = match[1]!;
       const tool = match[2]!;
