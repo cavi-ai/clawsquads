@@ -1,14 +1,14 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
-import { explicitAgentSandboxOff, hostSandboxFacts, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
+import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
+import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRunners, verifyModelRoutes } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
 import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
 import { resolveBoardPort } from "../../../workboard/adapters/index.js";
-import { needsUnrestrictedWorkboard } from "../../../workboard/adapters/openclaw-board-adapter.js";
+import { unrestrictedWorkboardAgents } from "../../../workboard/adapters/openclaw-board-adapter.js";
 import { cardConfinementIssue, dispatchDiagnostic } from "../../../workboard/dispatch-confinement.js";
 import { buildBoardUpsert } from "../../../workboard/board-spec.js";
 import { branchDiffRevision } from "../../../workboard/branch-diff.js";
@@ -18,11 +18,10 @@ import { buildSquadCardSpec } from "../../../workboard/card-spec.js";
 import { createSquadCard, startSquadCardViaGateway, WORKBOARD_REVIEW_NOTE_LIMIT } from "../../../workboard/workboard-runner.js";
 import { str, strArray } from "../../../actions/helpers.js";
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
-import { fail, failureText } from "../../../values.js";
+import { asRecord, fail, failureText } from "../../../values.js";
 
 function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
   const hostConfig = deps.readHostConfig?.();
-  const unrestricted = needsUnrestrictedWorkboard(manifest, hostConfig);
   const { adapterId, port } = resolveBoardPort(manifest, {
     run: deps.run,
     callGateway: deps.callGateway,
@@ -38,33 +37,33 @@ function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
         const started = await port.startCard(cardId);
         return started.ok ? { ok: true as const } : fail(...started.errors);
       }
-    : (cardId: string) => deps.startCard
+    : (cardId: string, agentId?: string) => deps.startCard
         ? deps.startCard(cardId, deps.run, deps.callGateway)
-        : startSquadCardViaGateway(cardId, deps.run, deps.callGateway, { unrestricted });
-  return { adapterId, hostConfig, port, usePort, unrestricted, startCard };
+        : startSquadCardViaGateway(cardId, deps.run, deps.callGateway, port, agentId);
+  return { adapterId, hostConfig, port, usePort, startCard };
 }
 
-function needsCardWorkspaceReconcile(
+function cardWorkspaceReconciliation(
   adapterId: string,
   manifest: SquadManifest,
   hostConfig: unknown,
   card: BoardCard,
-): card is BoardCard & { id: string; agentId: string; updatedAt: number } {
-  if (adapterId !== "openclaw") return false;
+): { agentId: string; expectedUpdatedAt: number; workspace: Record<string, unknown> } | undefined {
+  if (adapterId !== "openclaw") return;
   const access = card.metadata?.automation?.workspaceAccess;
-  if (access?.unrestricted !== false || access.writable !== true) return false;
-  if (typeof card.id !== "string" || typeof card.agentId !== "string" || !card.agentId.trim()) return false;
-  if (!listFirstClassMembers(manifest).some((member) => member.id === card.agentId)) return false;
-  if (typeof card.updatedAt !== "number" || !Number.isSafeInteger(card.updatedAt)) return false;
-  if (hostSandboxFacts(hostConfig, card.agentId).sandboxed) return false;
-  return !manifest.sandbox.enabled || (hostConfig !== undefined && explicitAgentSandboxOff(hostConfig, card.agentId));
+  if (access?.unrestricted !== false || access.writable !== true) return;
+  const { agentId, updatedAt } = card;
+  if (typeof agentId !== "string" || !unrestrictedWorkboardAgents(manifest, hostConfig).has(agentId)) return;
+  if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) return;
+  const current = card.metadata?.automation?.workspace;
+  const workspace = asRecord(current);
+  if (current != null && !workspace) return;
+  return { agentId, expectedUpdatedAt: updatedAt, workspace: workspace ?? { kind: "scratch" } };
 }
 
-function workspacePatchForReconcile(card: BoardCard): Record<string, unknown> {
-  const current = card.metadata?.automation?.workspace;
-  return current !== undefined && current !== null && typeof current === "object"
-    ? (current as Record<string, unknown>)
-    : { kind: "scratch" };
+function unrestrictedStartAssignee(card: BoardCard, reconciled: boolean): string | undefined {
+  if (!reconciled && card.metadata?.automation?.workspaceAccess?.unrestricted === false) return;
+  return typeof card.agentId === "string" ? card.agentId : undefined;
 }
 
 export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
@@ -80,7 +79,7 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
   if (!built.ok) {
     return { ok: false, errors: built.errors };
   }
-  const { port, usePort, unrestricted, startCard } = boardOps(deps, manifest);
+  const { port, usePort, startCard } = boardOps(deps, manifest);
   if (deps.clipIngest?.reconcile) {
     // A lost create response can hide a committed card, including one already archived.
     const listed = await port.listCards(built.spec.boardId, { includeArchived: true });
@@ -97,7 +96,7 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
   const created = usePort
     ? await port.createCard(built.spec)
     : deps.createCard === createSquadCard
-      ? await createSquadCard(built.spec, deps.run, deps.callGateway, { unrestricted })
+      ? await createSquadCard(built.spec, deps.run, deps.callGateway, port)
       : await deps.createCard(built.spec, deps.run, deps.callGateway);
   if (!created.ok) {
     return { ok: false, errors: created.errors };
@@ -112,7 +111,7 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
   const board = boardResult.ok
     ? { upserted: true as const }
     : { upserted: false as const, reason: failureText(boardResult) };
-  const started = await startCard(cardId);
+  const started = await startCard(cardId, built.spec.agentId);
   return started.ok
     ? { ok: true, cardId, board, started: true }
     : { ok: true, cardId, board, started: false, startError: failureText(started) };
@@ -186,15 +185,16 @@ export async function runCardStart(deps: PanelActionDeps, manifest: SquadManifes
   const found = await boardCard(deps, manifest, "card-start", args);
   if ("errors" in found) return { ok: false, errors: found.errors };
   const ops = boardOps(deps, manifest);
-  if (needsCardWorkspaceReconcile(ops.adapterId, manifest, ops.hostConfig, found.card)) {
+  const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
+  if (reconcile) {
     const updated = await ops.port.updateCard({
       id: found.cardId,
-      expectedUpdatedAt: found.card.updatedAt,
-      patch: { workspace: workspacePatchForReconcile(found.card) },
-    });
+      expectedUpdatedAt: reconcile.expectedUpdatedAt,
+      patch: { workspace: reconcile.workspace },
+    }, reconcile.agentId);
     if (!updated.ok) return { ok: false, errors: updated.errors };
   }
-  const started = await ops.startCard(found.cardId);
+  const started = await ops.startCard(found.cardId, unrestrictedStartAssignee(found.card, !!reconcile));
   return started.ok ? { ok: true, cardId: found.cardId } : { ok: false, errors: started.errors };
 }
 
@@ -263,15 +263,16 @@ export async function runCardRetry(deps: PanelActionDeps, manifest: SquadManifes
   const expectedUpdatedAt = found.card.updatedAt;
   if (typeof expectedUpdatedAt !== "number" || !Number.isSafeInteger(expectedUpdatedAt)) return { ok: false, errors: ["Workboard did not report the stopped card's revision."] };
   const ops = boardOps(deps, manifest);
-  const moved = needsCardWorkspaceReconcile(ops.adapterId, manifest, ops.hostConfig, found.card)
+  const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
+  const moved = reconcile
     ? await ops.port.updateCard({
         id: found.cardId,
         expectedUpdatedAt,
-        patch: { status: "todo", workspace: workspacePatchForReconcile(found.card) },
-      })
+        patch: { status: "todo", workspace: reconcile.workspace },
+      }, reconcile.agentId)
     : await ops.port.moveCard({ id: found.cardId, status: "todo", expectedUpdatedAt });
   if (!moved.ok) return { ok: false, errors: moved.errors };
-  const started = await ops.startCard(found.cardId);
+  const started = await ops.startCard(found.cardId, unrestrictedStartAssignee(found.card, !!reconcile));
   return started.ok ? { ok: true, cardId: found.cardId, started: true } : { ok: true, cardId: found.cardId, started: false, startError: failureText(started) };
 }
 
@@ -335,15 +336,13 @@ async function returnCard(deps: PanelActionDeps, manifest: SquadManifest, args: 
   const ops = boardOps(deps, manifest);
   const at = (deps.now ?? Date.now)();
   const notes = [...(note ? [note] : []), ...comments.list.map((comment) => `Review: ${commentLine(comment)}`)];
-  const extraPatch = needsCardWorkspaceReconcile(ops.adapterId, manifest, ops.hostConfig, found.card)
-    ? { workspace: workspacePatchForReconcile(found.card) }
-    : undefined;
-  const moved = await returnCardWithNotes(ops.port, { id: found.cardId, updatedAt: expectedUpdatedAt, metadata: found.card.metadata }, notes, at, extraPatch);
+  const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
+  const moved = await returnCardWithNotes(ops.port, { id: found.cardId, updatedAt: expectedUpdatedAt, metadata: found.card.metadata }, notes, at, reconcile);
   if (!moved.ok) return { ok: false, errors: moved.errors };
   // The card's branch waits for a new commit before it is reviewed again.
   if (branch) deps.ledger?.saveCardBranch({ ...branch, state: "changes", error: undefined, ...(comments.list.length ? { comments: comments.list } : {}), updatedAt: at });
   const review = recordReview(deps, manifest, found, "sent-back", note || commentLine(comments.list[0]!));
-  const started = await ops.startCard(found.cardId);
+  const started = await ops.startCard(found.cardId, unrestrictedStartAssignee(found.card, !!reconcile));
   return started.ok
     ? { ok: true, cardId: found.cardId, started: true, ...review }
     : { ok: true, cardId: found.cardId, started: false, startError: failureText(started), ...review };

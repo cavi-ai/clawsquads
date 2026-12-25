@@ -2,13 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 import { cliWorkboardPort, gatewayWorkboardPort } from "../../src/host/host-port.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { runCardRetry, runCardReturn, runCardStart } from "../../src/control-ui/panel/panel-actions/board-actions.js";
-import { needsUnrestrictedWorkboard, openclawBoardAdapter } from "../../src/workboard/adapters/openclaw-board-adapter.js";
+import { unrestrictedWorkboardAgents, openclawBoardAdapter } from "../../src/workboard/adapters/openclaw-board-adapter.js";
 import { confinementDiagnostic } from "../../src/workboard/dispatch-confinement.js";
+import { createSquadCard } from "../../src/workboard/workboard-runner.js";
+import { runWorkflowStart } from "../../src/workflow/workboard-workflow.js";
 import type { GatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
 import { harness, ok } from "../helpers/panel-actions-harness.js";
 
 const UNRESTRICTED = ["operator.admin", "operator.write", "operator.read"];
 const RESTRICTED_DISPATCH = ["operator.write", "operator.read"];
+const mixedHostConfig = {
+  agents: {
+    defaults: { sandbox: { mode: "non-main", backend: "docker" } },
+    list: [{ id: "machine", sandbox: { mode: "off" } }],
+  },
+};
 
 function makeManifest(sandboxEnabled: boolean): SquadManifest {
   const result = parseSquadManifest({
@@ -31,7 +39,7 @@ function recordGateway() {
   const callGateway: GatewayRpcCaller = async (method, params, options) => {
     calls.push({ method, params, options });
     if (method === "workboard.cards.create") return { card: { id: "c-new" } } as never;
-    if (method === "workboard.cards.dispatch") return { started: ["c-1"], startFailures: [] } as never;
+    if (method === "workboard.cards.dispatch" || method === "workboard.cards.dispatchWithOptions") return { started: ["c-1"], startFailures: [] } as never;
     if (method === "workboard.cards.list") return { cards: [] } as never;
     return {} as never;
   };
@@ -39,21 +47,23 @@ function recordGateway() {
 }
 
 describe("unsandboxed Workboard dispatch", () => {
-  it("requests operator.admin scopes on writes, starts, and dispatch only when unrestricted is enabled", async () => {
+  it("requests operator.admin only for an eligible assignee on exact workspace operations", async () => {
     const rest = cliWorkboardPort(async () => ok("{}"));
     const unrestricted = recordGateway();
-    const unrestrictedPort = gatewayWorkboardPort(unrestricted.callGateway, rest, { unrestricted: true });
+    const unrestrictedPort = gatewayWorkboardPort(unrestricted.callGateway, rest, { unrestrictedAgentIds: new Set(["machine"]) });
 
     await unrestrictedPort.createCard({ title: "t", agentId: "machine", boardId: "media", priority: "normal" });
-    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 10, patch: { workspace: { kind: "scratch" } } });
-    await unrestrictedPort.startCard("c-1");
+    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 10, patch: { workspace: { kind: "scratch" } } }, "machine");
+    await unrestrictedPort.startCard("c-1", "machine");
+    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 20, patch: { status: "todo" } }, "machine");
     await unrestrictedPort.dispatch("media");
 
     expect(unrestricted.calls.map((c) => [c.method, c.options])).toEqual([
       ["workboard.cards.create", { scopes: UNRESTRICTED }],
       ["workboard.cards.update", { scopes: UNRESTRICTED }],
       ["workboard.cards.start", { scopes: UNRESTRICTED }],
-      ["workboard.cards.dispatch", { scopes: UNRESTRICTED }],
+      ["workboard.cards.update", undefined],
+      ["workboard.cards.dispatchWithOptions", { scopes: RESTRICTED_DISPATCH }],
     ]);
 
     const defaultGw = recordGateway();
@@ -71,31 +81,32 @@ describe("unsandboxed Workboard dispatch", () => {
     ]);
   });
 
-  it("enables unrestricted mode on openclawBoardAdapter only for unsandboxed squads or mode:off members", async () => {
+  it("keeps Docker members restricted even with a mode:off teammate or a disabled manifest sandbox", async () => {
     const sandboxed = makeManifest(true);
     const unsandboxed = makeManifest(false);
     const allSandboxedCfg = { agents: { defaults: { sandbox: { mode: "non-main", backend: "docker" } }, list: [] } };
-    const memberOffCfg = {
-      agents: {
-        defaults: { sandbox: { mode: "non-main", backend: "docker" } },
-        list: [{ id: "machine", sandbox: { mode: "off" } }],
-      },
-    };
-
-    expect(needsUnrestrictedWorkboard(unsandboxed, allSandboxedCfg)).toBe(true);
-    expect(needsUnrestrictedWorkboard(sandboxed, memberOffCfg)).toBe(true);
-    expect(needsUnrestrictedWorkboard(sandboxed, allSandboxedCfg)).toBe(false);
-    expect(needsUnrestrictedWorkboard(sandboxed, { agents: { entries: { machine: {} } } })).toBe(false);
-    expect(needsUnrestrictedWorkboard(sandboxed, undefined)).toBe(false);
+    expect(unrestrictedWorkboardAgents(unsandboxed, {})).toEqual(new Set(["machine", "pac"]));
+    expect(unrestrictedWorkboardAgents(unsandboxed, allSandboxedCfg)).toEqual(new Set());
+    expect(unrestrictedWorkboardAgents(sandboxed, mixedHostConfig)).toEqual(new Set(["machine"]));
+    expect(unrestrictedWorkboardAgents(sandboxed, allSandboxedCfg)).toEqual(new Set());
+    expect(unrestrictedWorkboardAgents(sandboxed, { agents: { entries: { machine: {} } } })).toEqual(new Set());
+    expect(unrestrictedWorkboardAgents(sandboxed, undefined)).toEqual(new Set());
 
     const offGw = recordGateway();
-    await openclawBoardAdapter.createPort({
+    const mixed = openclawBoardAdapter.createPort({
       run: async () => ok("{}"),
       callGateway: offGw.callGateway,
       manifest: sandboxed,
-      hostConfig: memberOffCfg,
-    }).startCard("c-1");
-    expect(offGw.calls).toEqual([{ method: "workboard.cards.start", params: { id: "c-1" }, options: { scopes: UNRESTRICTED } }]);
+      hostConfig: mixedHostConfig,
+    });
+    await mixed.startCard("c-1", "machine");
+    await mixed.createCard({ title: "t", agentId: "pac", boardId: "media", priority: "normal" });
+    await mixed.startCard("c-2", "pac");
+    expect(offGw.calls.map(({ method, options }) => [method, options])).toEqual([
+      ["workboard.cards.start", { scopes: UNRESTRICTED }],
+      ["workboard.cards.create", undefined],
+      ["workboard.cards.start", undefined],
+    ]);
 
     const onGw = recordGateway();
     await openclawBoardAdapter.createPort({
@@ -103,8 +114,56 @@ describe("unsandboxed Workboard dispatch", () => {
       callGateway: onGw.callGateway,
       manifest: sandboxed,
       hostConfig: allSandboxedCfg,
-    }).startCard("c-1");
+    }).startCard("c-1", "machine");
     expect(onGw.calls).toEqual([{ method: "workboard.cards.start", params: { id: "c-1" }, options: undefined }]);
+  });
+
+  it("falls back to an exact start only for a ready unsandboxed card with unrestricted persisted access", async () => {
+    const card = (id: string, agentId: string, unrestricted: boolean) => ({
+      id, agentId, status: "ready", metadata: { automation: { workspaceAccess: { unrestricted, writable: false } } },
+    });
+    const cards = [card("off", "machine", true), card("docker", "pac", true), card("read-only", "machine", false)];
+    const failures = cards.map(({ id }) => ({ cardId: id, error: "target agent is not sandboxed for this restricted Workboard card." }));
+    const calls: { method: string; params: unknown; options: unknown }[] = [];
+    const callGateway: GatewayRpcCaller = async (method, params, options) => {
+      calls.push({ method, params, options });
+      if (method === "workboard.cards.dispatchWithOptions") return { started: [], startFailures: failures } as never;
+      if (method === "workboard.cards.list") return { cards } as never;
+      return { card: cards[0] } as never;
+    };
+    const port = openclawBoardAdapter.createPort({ run: async () => ok("{}"), callGateway, manifest: makeManifest(true), hostConfig: mixedHostConfig });
+
+    expect(await port.dispatch("media")).toEqual({ ok: true, value: { started: [{ card: cards[0] }], startFailures: failures.slice(1) } });
+    expect(calls).toEqual([
+      { method: "workboard.cards.dispatchWithOptions", params: { boardId: "media", maxStarts: 3 }, options: { scopes: RESTRICTED_DISPATCH } },
+      { method: "workboard.cards.list", params: { boardId: "media" }, options: undefined },
+      { method: "workboard.cards.start", params: { id: "off" }, options: { scopes: UNRESTRICTED } },
+    ]);
+  });
+
+  it("uses the configured native Workboard port for each workflow card's creation and start", async () => {
+    const manifest = makeManifest(true);
+    manifest.workflows = [{ id: "mixed", steps: [
+      { id: "draft", title: "Draft", runner: "machine" },
+      { id: "review", title: "Review", runner: "pac" },
+    ] }];
+    const calls: { method: string; params: unknown; options: unknown }[] = [];
+    const callGateway: GatewayRpcCaller = async (method, params, options) => {
+      calls.push({ method, params, options });
+      if (method === "workboard.cards.list") return { cards: [] } as never;
+      if (method === "workboard.cards.create") return { card: { id: params?.agentId } } as never;
+      return {} as never;
+    };
+    const { deps } = harness({ callGateway, createLinkedCard: createSquadCard, readHostConfig: () => mixedHostConfig }, manifest);
+
+    expect(await runWorkflowStart(deps, manifest, { workflowId: "mixed" }))
+      .toMatchObject({ ok: true, started: ["draft", "review"], startFailures: [] });
+    expect(calls.slice(1).map(({ method, options }) => [method, options])).toEqual([
+      ["workboard.cards.create", { scopes: UNRESTRICTED }],
+      ["workboard.cards.create", undefined],
+      ["workboard.cards.start", { scopes: UNRESTRICTED }],
+      ["workboard.cards.start", undefined],
+    ]);
   });
 
   it("reconciles a restricted card before Start on an unsandboxed squad", async () => {
@@ -230,15 +289,19 @@ describe("unsandboxed Workboard dispatch", () => {
       metadata: { automation: { workspaceAccess: { unrestricted: false, roots: ["/tmp"], writable } } },
     };
     const calls: string[] = [];
-    const callGateway: GatewayRpcCaller = async (method) => {
+    const callGateway: GatewayRpcCaller = async (method, _params, options) => {
       calls.push(method);
       if (method === "workboard.cards.list") return { cards: [card] } as never;
-      if (method === "workboard.cards.start") throw new Error("Workspace access disallows dispatch.");
+      if (method === "workboard.cards.start") {
+        expect(options).toBeUndefined();
+        throw new Error("Workspace access disallows dispatch.");
+      }
       return {} as never;
     };
     const { deps } = harness({ callGateway, readHostConfig: () => ({}) }, manifest);
 
-    expect(await runCardStart(deps, manifest, { cardId: card.id })).toMatchObject({ ok: false });
+    expect(await runCardStart(deps, manifest, { cardId: card.id }))
+      .toEqual({ ok: false, errors: ["Workspace access disallows dispatch."] });
     expect(calls).toEqual(["workboard.cards.list", "workboard.cards.start"]);
   });
 

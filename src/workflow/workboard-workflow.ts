@@ -1,7 +1,7 @@
 // Starts a workflow as linked Workboard cards and records the operator's approval of a gated step.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { str } from "../actions/helpers.js";
-import { fail, failureText } from "../values.js";
+import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
@@ -13,7 +13,7 @@ import { resolveBoardPort } from "../workboard/adapters/index.js";
 import type { SquadCardSpec } from "../workboard/card-spec.js";
 import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
-import { startSquadCardViaGateway, type CreateSquadCardResult } from "../workboard/workboard-runner.js";
+import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
 import { latestDirectRunNumber } from "./direct/direct-runner.js";
 import {
@@ -93,20 +93,9 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
   const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
   if (transfer) return fail(transfer.message);
-  const createCard = usePort
-    ? async (spec: SquadCardSpec): Promise<CreateSquadCardResult> => {
-        const created = await port.createCard(spec);
-        return created.ok
-          ? { ok: true, cardId: created.value.cardId }
-          : { ...fail(...created.errors), ...(created.kind === "unreadable" ? { uncertain: true as const } : {}) };
-      }
+  const createCard = usePort || deps.createLinkedCard === createSquadCard
+    ? (spec: SquadCardSpec) => createSquadCard(spec, deps.run, deps.callGateway, port)
     : deps.createLinkedCard;
-  const startCard = usePort
-    ? async (cardId: string) => {
-        const started = await port.startCard(cardId);
-        return started.ok ? { ok: true as const } : fail(...started.errors);
-      }
-    : (deps.startCard ?? startSquadCardViaGateway);
 
   const board = verifiedCards ? { ok: true as const, cards: verifiedCards } : await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port });
   if (!board.ok) {
@@ -178,7 +167,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
 
   const cardIdByStep = new Map<string, string>();
   const created: { stepId: string; cardId: string; runner: string; parents: string[] }[] = [];
-  const startable: { stepId: string; cardId: string; parents: string[] }[] = [];
+  const startable: { stepId: string; cardId: string; parents: string[]; agentId?: string }[] = [];
   const reused: string[] = [];
   const startFailures: { stepId: string; error: string }[] = [];
   const guidance: { stepId: string; runner: string; reason: string }[] = [];
@@ -209,8 +198,9 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
         }
         if (held || existing.archived) continue;
         if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
+        const card = byCardId.get(existing.id);
         if (!usePort && (existing.awaitingApproval || (isQueuedStatus(existing.status) && parents.every((id) => doneCardIds.has(id))))) {
-          const issue = cardConfinementIssue(byCardId.get(existing.id), hostConfig);
+          const issue = cardConfinementIssue(card, hostConfig);
           if (issue) {
             startFailures.push({ stepId, error: issue });
             continue;
@@ -219,9 +209,11 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
         if (existing.awaitingApproval) {
           const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway, port);
           if (!released.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(released)}`] };
-          startable.push({ stepId, cardId: existing.id, parents });
-        } else if (isQueuedStatus(existing.status)) {
-          startable.push({ stepId, cardId: existing.id, parents });
+        }
+        if (existing.awaitingApproval || isQueuedStatus(existing.status)) {
+          const access = asRecord(asRecord(asRecord(card?.metadata)?.automation)?.workspaceAccess);
+          const agentId = access?.unrestricted !== false && typeof card?.agentId === "string" ? card.agentId : undefined;
+          startable.push({ stepId, cardId: existing.id, parents, agentId });
         }
         continue;
       }
@@ -237,7 +229,7 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
       cardIdByStep.set(stepId, result.cardId);
       const entry = { stepId, cardId: result.cardId, runner: step.runner, parents };
       created.push(entry);
-      if (!held) startable.push(entry);
+      if (!held) startable.push({ ...entry, agentId: built.spec.agentId });
     }
   }
 
@@ -245,7 +237,9 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   const started: string[] = [];
   for (const entry of startable) {
     if (entry.parents.length && !entry.parents.every((parentId) => doneCardIds.has(parentId))) continue;
-    const result = await startCard(entry.cardId, deps.run, deps.callGateway);
+    const result = !usePort && deps.startCard
+      ? await deps.startCard(entry.cardId, deps.run, deps.callGateway)
+      : await startSquadCardViaGateway(entry.cardId, deps.run, deps.callGateway, port, usePort ? undefined : entry.agentId);
     if (result.ok) started.push(entry.stepId);
     else startFailures.push({ stepId: entry.stepId, error: failureText(result) });
   }

@@ -1,5 +1,5 @@
 import { confinementDiagnostic } from "./dispatch-confinement.js";
-import { workboardPort, type WorkboardPortOptions } from "../host/host-port.js";
+import { workboardPort, type WorkboardPort } from "../host/host-port.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { openclawCliRunner, type ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
@@ -12,9 +12,9 @@ export async function createSquadCard(
   spec: SquadCardSpec,
   run: ClawCommandRunner,
   callGateway?: GatewayRpcCaller,
-  options?: WorkboardPortOptions,
+  board: Pick<WorkboardPort, "createCard"> = workboardPort(run, callGateway),
 ): Promise<CreateSquadCardResult> {
-  const created = await workboardPort(run, callGateway, options).createCard(spec);
+  const created = await board.createCard(spec);
   return created.ok ? { ok: true, cardId: created.value.cardId }
     : { ...fail(...created.errors), ...(created.kind === "unreadable" ? { uncertain: true as const } : {}) };
 }
@@ -28,9 +28,10 @@ export async function startSquadCardViaGateway(
   cardId: string,
   run: ClawCommandRunner,
   callGateway?: GatewayRpcCaller,
-  options?: WorkboardPortOptions,
+  board: Pick<WorkboardPort, "startCard"> = workboardPort(run, callGateway),
+  agentId?: string,
 ): Promise<StartSquadCardResult> {
-  const started = await workboardPort(run, callGateway, options).startCard(cardId);
+  const started = await (agentId ? board.startCard(cardId, agentId) : board.startCard(cardId));
   if (started.ok) return { ok: true };
   const issue = confinementDiagnostic(started.errors);
   return issue ? fail(issue) : fail(...started.errors);
