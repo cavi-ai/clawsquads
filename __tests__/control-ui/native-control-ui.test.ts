@@ -262,9 +262,11 @@ describe("native Control UI plugin", () => {
                 skin: { id: "campfire", label: "Campfire", tokens: { bg: "#1b1440", gold: "#ffc857" }, shape: { radius: "lg" } },
                 sandbox: { enabled: true, backend: "openshell" },
                 members: [
-                  { id: "director", name: "Director", emoji: "🎬", tier: "coordinator", role: "planner", domain: null, known: true },
+                  { id: "director", name: "Director", emoji: "🎬", tier: "coordinator", role: "planner", domain: null, model: "google/gemini-4-neon", laneCount: 1, known: true },
                 ],
-                ephemerals: [],
+                ephemerals: [
+                  { id: "mix-check", name: "Echo", role: "Mixer", purpose: "Check audio sync", emoji: null, owner: "director", domain: "audio", model: "google/gemini-4-hydrogen", toolCount: 3 },
+                ],
                 workflows: [{
                   id: "launch-reel",
                   name: "Launch reel",
@@ -278,7 +280,21 @@ describe("native Control UI plugin", () => {
                 ...(cold ? {} : approvedOnce
                   ? { approvalError: "Workboard is taking too long to respond." }
                   : { pendingApprovals: [{ workflowId: "launch-reel", stepId: "cut", cardId: "card-cut", run: 1, revision: "rev", updatedAt: 42, title: "Publish reel", prompt: "Approve final cut?", agentId: "director" }] }),
-                live: cold ? null : { cardsInFlight: 1, cardsDone: 2, guardBlocked: 0 },
+                live: cold
+                  ? null
+                  : {
+                      cardsInFlight: 1,
+                      cardsRunning: 1,
+                      cardsQueued: 2,
+                      cardsReview: 0,
+                      cardsBlocked: 0,
+                      cardsDone: 2,
+                      guardBlocked: 0,
+                      activeCards: [
+                        { id: "c-1", title: "Mix chorus", status: "running", agentId: "director", updatedAt: 100 },
+                        { id: "c-2", title: "Lock brief", status: "todo", agentId: "director", updatedAt: 90 },
+                      ],
+                    },
               },
             };
           }
@@ -369,13 +385,17 @@ describe("native Control UI plugin", () => {
       expect(findAll(container, (n) => n.textContent === "Approval required: Publish reel.")).toHaveLength(1);
 
       const seedBtn = findAll(container, (n) => n.tagName === "BUTTON" && n.textContent === "Seed dashboard")[0];
-      expect(seedBtn).toBeDefined();
-      await seedBtn.listeners.click[0]({});
-      expect(requests).toContainEqual({
-        method: "clawsquads.dashboard.seed",
-        params: { squadId: "studio", sessionKey: "agent:director:main" },
-      });
-      expect(findAll(container, (n) => n.textContent === "Themed dashboard ready on tab 'squad'.")).toHaveLength(1);
+      expect(seedBtn).toBeUndefined();
+      expect(findAll(container, (n) => n.textContent === "Running")).toHaveLength(2);
+      expect(findAll(container, (n) => n.textContent === "Queued")).toHaveLength(2);
+      expect(findAll(container, (n) => n.textContent === "Guard")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "Mix chorus")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "Lock brief")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "gemini-4-neon")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "1 lane")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "On-demand profiles")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "3 tools")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "Echo")).toHaveLength(1);
 
       expect(findAll(container, (n) => n.textContent === "Crew")).toHaveLength(0);
       expect(findAll(container, (n) => n.textContent === "Members")).toHaveLength(2);
@@ -402,6 +422,55 @@ describe("native Control UI plugin", () => {
 
       handle.dispose();
       expect(events.listenerCount(event)).toBe(0);
+      dispose();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
+  it("hides Guard KPI on unsandboxed host runtime squads with zero guard blocks", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    try {
+      const panels = new Map<string, { mount: Function }>();
+      const noop = () => () => {};
+      const host = {
+        request: vi.fn(async () => ({
+          matched: true,
+          agentId: "machine",
+          squads: [{ id: "media", name: "Media", memberCount: 1, workflowCount: 0 }],
+          squad: {
+            id: "media",
+            name: "Media",
+            panelUrl: "/plugins/clawsquads/panel?squad=media",
+            sandbox: { enabled: false },
+            members: [{ id: "machine", name: "Machine", emoji: null, tier: "coordinator", role: "Orchestrator", domain: null, known: true }],
+            ephemerals: [],
+            workflows: [],
+            live: { cardsInFlight: 0, cardsRunning: 0, cardsQueued: 18, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0, activeCards: [] },
+          },
+        })),
+        sessions: { create: vi.fn(), open: vi.fn() },
+        ui: {
+          registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
+          registerAccessory: noop,
+          registerWidget: noop,
+        },
+      } as unknown as ControlUiHost;
+      const dispose = activate(host);
+      const container = makeNode("div");
+      const ac = new AbortController();
+      const handle = panels.get("squad")!.mount(container, {
+        host,
+        signal: ac.signal,
+        props: { agentId: "machine", sessionKey: "agent:machine:main" },
+      });
+      await vi.waitFor(() => expect(findAll(container, (n) => n.textContent === "18")).toHaveLength(1));
+      expect(findAll(container, (n) => n.textContent === "Running")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "Queued")).toHaveLength(1);
+      expect(findAll(container, (n) => n.textContent === "In flight")).toHaveLength(0);
+      expect(findAll(container, (n) => n.textContent === "Guard")).toHaveLength(0);
+      handle.dispose();
       dispose();
     } finally {
       globalThis.document = prevDoc;

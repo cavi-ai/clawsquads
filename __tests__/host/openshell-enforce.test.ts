@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createOpenShellPolicyEnforcer } from "../../src/host/openshell/openshell-enforce.js";
+import type { OpenClawPluginApi } from "../../api.js";
+import { createOpenShellPolicyEnforcer, registerOpenShellPolicyEnforcement } from "../../src/host/openshell/openshell-enforce.js";
 import { generateMergedSquadOpenShellPolicy, writeBaselineOpenShellPolicy } from "../../src/host/openshell/openshell-policy.js";
 import { checkOpenShellSandboxPhase, resolveOpenShellRuntime } from "../../src/host/openshell/openshell-runtime.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
@@ -245,5 +246,39 @@ describe("checkOpenShellSandboxPhase", () => {
         throw Object.assign(new Error("command failed"), { stderr });
       }),
     ).rejects.toThrow(/Could not check OpenShell sandbox.*gateway and workspace/);
+  });
+});
+
+describe("OpenShell Code Mode exec bypass", () => {
+  it("skips policy enforcement for Code Mode JS exec while enforcing shell exec", async () => {
+    const manifest = squad();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+    let resolveCalls = 0;
+    registerOpenShellPolicyEnforcement(api, {
+      listManifests: () => [manifest],
+      readHostConfig: () => ({
+        plugins: { entries: { openshell: { enabled: true } } },
+        agents: { defaults: { sandbox: { mode: "all", scope: "session", backend: "openshell" } } },
+      }),
+      resolveRuntime: async () => {
+        resolveCalls += 1;
+        throw new Error("should not run for Code Mode exec");
+      },
+    });
+    const before = handlers.get("before_tool_call")!;
+    const after = handlers.get("after_tool_call")!;
+    const codeModeEvent = {
+      toolName: "exec",
+      toolKind: "code_mode_exec",
+      params: { code: "return 1", command: "return 1" },
+    };
+    expect(await before(codeModeEvent, { agentId: "scout", sessionKey: SESSION })).toBeUndefined();
+    expect(after(codeModeEvent, { agentId: "scout", sessionKey: SESSION })).toBeUndefined();
+    expect(resolveCalls).toBe(0);
+
+    const shellEvent = { toolName: "exec", params: { command: "ls" } };
+    const blocked = await before(shellEvent, { agentId: "scout", sessionKey: SESSION });
+    expect(blocked).toMatchObject({ block: true });
   });
 });

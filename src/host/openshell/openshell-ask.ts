@@ -10,6 +10,7 @@ import type { OpenClawPluginApi } from "../../../api.js";
 import type { GuardDenialPort, LedgerGuardDenial, LedgerStatus } from "../../ledger/ledger-types.js";
 import type { SquadManifest } from "../../manifest/squad-manifest.js";
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
+import { isCodeModeExecCall } from "../code-mode.js";
 import { OPEN_SHELL_START_TIMEOUT_MS, toolAgentId, type OpenShellAttempt, type OpenShellPolicyEnforcer } from "./openshell-enforce.js";
 import { buildOpenShellAllowArgs, type GuardEvent } from "./openshell-guard.js";
 
@@ -173,6 +174,7 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
   };
 
   api.on("after_tool_call", async (event, ctx) => {
+    if (isCodeModeExecCall(event, ctx)) return;
     const sessionKey = ctx?.sessionKey;
     const grant = sessionKey ? temporary.get(sessionKey) : undefined;
     if (sessionKey && grant && event.toolName === "exec" &&
@@ -197,6 +199,7 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
   api.on(
     "before_tool_call",
     async (event, ctx) => {
+      if (isCodeModeExecCall(event, ctx)) return undefined;
       try {
         const { sessionKey } = ctx ?? {};
         const member = toolAgentId(ctx?.agentId, sessionKey);

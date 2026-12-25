@@ -146,7 +146,8 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(html).toContain('for="board-dashboard-prompt"');
     expect(html).toContain('id="board-dashboard-prompt"');
     expect(html).toContain("Unleash your creativity and design your ideal dashboard");
-    expect(html).toContain("Seed dashboard");
+    expect(html).toContain("Design dashboard");
+    expect(html).not.toContain("Seed dashboard");
     expect(html).not.toContain('class="scopes"');
     expect(html).not.toMatch(/<small>(Members|Specialists|On the gateway|Cards done)<\/small>|DELIVERY|Shared \/squad|PRESENT/);
   });

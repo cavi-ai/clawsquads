@@ -134,7 +134,7 @@ function renderDashboards(designerHtml) {
 function newDashboardDesigner() {
   return { prompt: "", busy: false, status: "", error: "" };
 }
-/** Compact prompt bar to seed the starter dashboard or ask the coordinator to design a new one. */
+/** Compact prompt bar to ask the coordinator to design a new dashboard. */
 function renderDashboardDesigner(inputId) {
   var designer = state.dashboardDesigner;
   var msg = designer.error
@@ -146,7 +146,6 @@ function renderDashboardDesigner(inputId) {
     '<section class="panel dash-designer">' +
     '<div class="dash-designer-head">' +
     '<label class="dash-designer-label" for="' + inputId + '">Want a different dashboard?</label>' +
-    '<button type="button" class="btn ghost sm" data-dashboard-seed="1"' + (designer.busy ? " disabled" : "") + '>Seed dashboard</button>' +
     "</div>" +
     '<div class="dash-designer-row">' +
     '<input id="' + inputId + '" type="text" class="dash-designer-input" data-dashboard-prompt="1" ' +
@@ -185,29 +184,6 @@ async function submitDashboardDesign(control) {
     : "Design card sent to " + (body.coordinatorId || "the coordinator") + ".";
   render();
   poll();
-}
-async function seedThemedDashboard() {
-  var designer = state.dashboardDesigner;
-  if (designer.busy) return;
-  designer.busy = true;
-  designer.error = "";
-  designer.status = "Preparing themed dashboard…";
-  render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "dashboard-seed", args: {} }, "dashboard");
-  if (designer !== state.dashboardDesigner) return;
-  designer.busy = false;
-  if (!body || !body.ok) {
-    designer.status = "";
-    designer.error = (body && body.errors && body.errors.join("; ")) || "Could not seed the dashboard.";
-    render();
-    return;
-  }
-  designer.error = "";
-  var tabName = body.tabId || "squad";
-  designer.status = body.skipped
-    ? "Themed dashboard already exists on tab " + tabName + "."
-    : "Themed dashboard ready on tab " + tabName + ".";
-  render();
 }
 
 // ---------------------------------------------------------------------------------------------

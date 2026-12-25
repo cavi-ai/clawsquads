@@ -7,6 +7,7 @@ import { buildAgentMainSessionKey, parseAgentSessionKey } from "openclaw/plugin-
 import type { OpenClawPluginApi } from "../../../api.js";
 import type { SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim } from "../../squad/squad-registry.js";
+import { isCodeModeExecCall } from "../code-mode.js";
 import { agentSandboxMode, agentSandboxScope, hostSandboxFacts, managedUsesOpenShell, openshellPlugin } from "../host-sandbox.js";
 import { readSandboxDenials, type GuardEvent } from "./openshell-guard.js";
 import { loadOpenClawSandboxSdk } from "./openshell-sandbox-sdk.js";
@@ -297,7 +298,7 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
   api.on("before_tool_call", async (event, ctx) => {
     const { sessionKey } = ctx ?? {};
     const agentId = toolAgentId(ctx?.agentId, sessionKey);
-    if (!SANDBOX_TOOL_NAMES.has(event.toolName) || !agentId) return undefined;
+    if (isCodeModeExecCall(event, ctx) || !SANDBOX_TOOL_NAMES.has(event.toolName) || !agentId) return undefined;
     const result = await enforcer
       .ensureBefore(agentId, sessionKey ?? "", ctx.abortSignal)
       .catch((error): EnsureResult => ({ state: "failed", error: formatErrorMessage(error) }));
@@ -308,7 +309,7 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
   api.on("after_tool_call", (event, ctx) => {
     const { sessionKey } = ctx ?? {};
     const agentId = toolAgentId(ctx?.agentId, sessionKey);
-    if (!NETWORK_TOOL_NAMES.has(event.toolName) || !agentId || !sessionKey) return;
+    if (isCodeModeExecCall(event, ctx) || !NETWORK_TOOL_NAMES.has(event.toolName) || !agentId || !sessionKey) return;
     const { command, background, elevated, host } = event.params ?? {};
     const record = enforcer.session(agentId, sessionKey);
     const endedAt = Date.now();

@@ -6,6 +6,7 @@
 // direct calls and proxied `tool_call` invocations without requiring `*-eph-*` backing agents.
 import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
+import { isCodeModeControlCall } from "../../host/code-mode.js";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
@@ -39,6 +40,7 @@ export const DIRECTOR_ALWAYS_ALLOWED_PATTERNS: readonly string[] = [
     "agents_list",
     "agents_wait",
     "session_status",
+    "wait",
     "message",
     "skills_search",
     "skills_read",
@@ -364,6 +366,7 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
     deps.registry.releaseSession(event.sessionKey);
   });
   api.on("before_tool_call", (event, ctx) => {
+    const codeModeControl = isCodeModeControlCall(event, ctx);
     const activeLane = deps.registry.getActiveLane(ctx?.sessionKey);
     if (activeLane) {
       const manifest = deps.squadForId(activeLane.squadId);
@@ -371,6 +374,8 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       if (!profile || activeLane.agentId !== ctx?.agentId) {
         return { block: true, blockReason: "The active lane policy could not be verified. Start a new scoped lane." };
       }
+      // Outer Code Mode JS cells and `wait` only orchestrate; inner bridged tool calls remain gated below.
+      if (codeModeControl) return undefined;
       const decision = evaluateLaneToolCall(profile, event.toolName, event.params);
       if (!decision.allowed) return { block: true, blockReason: decision.reason };
       if (profile.tools?.allow?.length) return undefined;
@@ -380,15 +385,17 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
       if (!manifest || !member) return undefined;
       const profiles = profilesForCaller(manifest, member.id);
-      if (usesLaneOnlyTool(member, profiles, event.toolName, event.params, deps.readHostConfig)) {
-        return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
-      }
-      if (activeLane) return undefined;
-      if (isSpawnedSession(ctx.sessionKey)) {
+      if (!activeLane && isSpawnedSession(ctx.sessionKey)) {
         return profiles.some(hasRuntimeToolPolicy)
           ? { block: true, blockReason: "This child session has no verified lane policy. Use a scoped lane." }
           : undefined;
       }
+      // Standing members may run Code Mode control calls; inner bridged calls still hit this hook without toolKind.
+      if (codeModeControl) return undefined;
+      if (usesLaneOnlyTool(member, profiles, event.toolName, event.params, deps.readHostConfig)) {
+        return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
+      }
+      if (activeLane) return undefined;
       const decision = evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }

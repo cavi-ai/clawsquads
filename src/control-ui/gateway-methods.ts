@@ -5,6 +5,7 @@ import { currentBuildInfo } from "../build-info.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
@@ -84,22 +85,69 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
+type LiveCardSummary = {
+  id: string;
+  title: string;
+  status: string;
+  agentId?: string;
+  awaitingApproval?: boolean;
+  runName?: string;
+  updatedAt: number;
+};
+
+const MAX_ACTIVE_CARDS = 6;
+
+function cardUrgency(card: { status: string; awaitingApproval?: boolean }): number {
+  if (card.status === "running") return 0;
+  if (card.awaitingApproval) return 1;
+  if (card.status === "blocked") return 2;
+  if (card.status === "review") return 3;
+  if (card.status === "ready") return 4;
+  return 5;
+}
+
 function summarizeLive(live: LiveData | undefined): {
   cardsInFlight: number;
+  cardsRunning: number;
+  cardsQueued: number;
+  cardsReview: number;
+  cardsBlocked: number;
   cardsDone: number;
   guardBlocked: number;
+  activeCards: LiveCardSummary[];
   memberStates: Record<string, boolean>;
 } | null {
   if (!live) return null;
-  let cardsInFlight = 0;
+  let cardsRunning = 0;
+  let cardsQueued = 0;
+  let cardsReview = 0;
+  let cardsBlocked = 0;
   let cardsDone = 0;
   const doneSet = new Set<string>(WORKBOARD_DONE_STATUSES);
+  const nonDoneCards: LiveCardSummary[] = [];
   if (live.cards.ok) {
     for (const card of live.cards.data.list) {
-      if (doneSet.has(card.status)) cardsDone += 1;
-      else cardsInFlight += 1;
+      if (doneSet.has(card.status)) {
+        cardsDone += 1;
+        continue;
+      }
+      if (card.status === "running") cardsRunning += 1;
+      else if (card.status === "review" || card.awaitingApproval === true) cardsReview += 1;
+      else if (card.status === "blocked") cardsBlocked += 1;
+      else cardsQueued += 1;
+      nonDoneCards.push({
+        id: card.id,
+        title: card.title,
+        status: card.status,
+        ...(card.agentId ? { agentId: card.agentId } : {}),
+        ...(card.awaitingApproval ? { awaitingApproval: true } : {}),
+        ...(card.runName ? { runName: card.runName } : {}),
+        updatedAt: card.updatedAt,
+      });
     }
   }
+  nonDoneCards.sort((a, b) => cardUrgency(a) - cardUrgency(b) || b.updatedAt - a.updatedAt);
+  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS);
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {
@@ -107,7 +155,17 @@ function summarizeLive(live: LiveData | undefined): {
     }
   }
   const guardBlocked = live.guard?.ok ? live.guard.data.events.length : 0;
-  return { cardsInFlight, cardsDone, guardBlocked, memberStates };
+  return {
+    cardsInFlight: cardsRunning,
+    cardsRunning,
+    cardsQueued,
+    cardsReview,
+    cardsBlocked,
+    cardsDone,
+    guardBlocked,
+    activeCards,
+    memberStates,
+  };
 }
 
 function listSquadSummaries(registry: SquadRegistry) {
@@ -149,6 +207,8 @@ async function serializeSquad(
     tier: m.tier,
     role: m.role ?? (m.tier === "coordinator" ? "coordinator" : "specialist"),
     domain: m.domain ?? null,
+    model: (live?.gateway.ok ? live.gateway.data[m.id]?.model : undefined) ?? m.model ?? null,
+    laneCount: profilesForCaller(manifest, m.id).length,
     known: liveSummary ? Boolean(liveSummary.memberStates[m.id]) : null,
   }));
   const latestGrades = deps.ledger.unavailable
@@ -198,6 +258,10 @@ async function serializeSquad(
       role: e.role ?? null,
       purpose: e.purpose,
       emoji: e.identity?.emoji ?? null,
+      owner: e.owner ?? null,
+      domain: e.domain ?? null,
+      model: e.model ?? null,
+      toolCount: e.tools?.allow?.length ?? 0,
     })),
     workflows,
     pendingApprovals,
@@ -205,8 +269,13 @@ async function serializeSquad(
     live: liveSummary
       ? {
           cardsInFlight: liveSummary.cardsInFlight,
+          cardsRunning: liveSummary.cardsRunning,
+          cardsQueued: liveSummary.cardsQueued,
+          cardsReview: liveSummary.cardsReview,
+          cardsBlocked: liveSummary.cardsBlocked,
           cardsDone: liveSummary.cardsDone,
           guardBlocked: liveSummary.guardBlocked,
+          activeCards: liveSummary.activeCards,
         }
       : null,
   };

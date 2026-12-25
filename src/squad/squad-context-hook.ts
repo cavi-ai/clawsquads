@@ -106,6 +106,11 @@ function directorRouting(lanes: readonly SquadEphemeral[], budget: number): stri
   if (!lanes.length || head.length > budget) return "";
   const lines = [head];
   let used = head.length;
+  const codeModeTip = 'Code Mode: in one JS exec cell call await squad_roster({}) and fan out independent lanes via Promise.all([agents.run(task, { label: "eph:<id>" }), ...]) (or sessions_spawn).';
+  if (used + 1 + codeModeTip.length <= budget) {
+    lines.push(codeModeTip);
+    used += 1 + codeModeTip.length;
+  }
   for (let i = 0; i < lanes.length; i += 1) {
     const lane = lanes[i]!;
     const purpose = lane.purpose.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();

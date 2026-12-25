@@ -104,6 +104,7 @@ export function renderMemberSkill(manifest: SquadManifest, member: SquadFirstCla
           }),
           "",
           "- Start a lane with `sessions_spawn`: `label: \"eph:<lane id>\"` and a `task` you write yourself. The lane cannot read your card, so the task names the work and the full path of every file the lane reads and writes.",
+          "- In Code Mode, orchestrate lanes in a single JS `exec` cell: call `await squad_roster({})` and fan out independent lanes with `await Promise.all([agents.run(task, { label: \"eph:<lane id>\" }), ...])` (or chain dependent lanes sequentially); the `eph:` label automatically binds each lane's model, persona, skills, and isolated tool policy.",
           "- Wait for the lane's reply and check what it made. Its reply is all you get from it.",
           "- A card whose notes start with `Lane:` names the lane that does that step. You start the lane, then finish the card yourself.",
         ]

@@ -14,7 +14,19 @@ type SquadMemberPayload = {
   tier: "coordinator" | "specialist";
   role: string;
   domain: string | null;
+  model?: string | null;
+  laneCount?: number;
   known: boolean | null;
+};
+
+export type SquadLiveCardPayload = {
+  id: string;
+  title: string;
+  status: string;
+  agentId?: string;
+  awaitingApproval?: boolean;
+  runName?: string;
+  updatedAt: number;
 };
 
 type SquadWorkflowGradeSummary = {
@@ -60,11 +72,30 @@ export type SquadPayload = {
   sandbox?: { enabled?: boolean; backend?: string };
   members: SquadMemberPayload[];
   matrix?: { columns: string[]; rows: string[][]; evidence: { changes: { workflow: string; text: string }[] }[] };
-  ephemerals: Array<{ id: string; purpose: string; emoji: string | null }>;
+  ephemerals: Array<{
+    id: string;
+    name?: string | null;
+    role?: string | null;
+    purpose: string;
+    emoji: string | null;
+    owner?: string | null;
+    domain?: string | null;
+    model?: string | null;
+    toolCount?: number;
+  }>;
   workflows: SquadWorkflowPayload[];
   pendingApprovals?: PendingApprovalPayload[];
   approvalError?: string;
-  live: { cardsInFlight: number; cardsDone: number; guardBlocked: number } | null;
+  live: {
+    cardsInFlight: number;
+    cardsRunning?: number;
+    cardsQueued?: number;
+    cardsReview?: number;
+    cardsBlocked?: number;
+    cardsDone: number;
+    guardBlocked: number;
+    activeCards?: SquadLiveCardPayload[];
+  } | null;
 };
 
 export type SquadListItem = { id: string; name: string; memberCount: number; workflowCount: number };

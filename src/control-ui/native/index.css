@@ -126,6 +126,107 @@
   color: var(--cs-dim);
 }
 
+.cs-native-kpi--active {
+  border-color: color-mix(in srgb, var(--cs-cyan) 45%, transparent);
+}
+
+.cs-native-kpi--active .cs-native-kpi__val {
+  color: var(--cs-cyan);
+}
+
+.cs-native-kpi--warn {
+  border-color: color-mix(in srgb, var(--cs-gold) 45%, transparent);
+}
+
+.cs-native-kpi--warn .cs-native-kpi__val {
+  color: var(--cs-gold);
+}
+
+.cs-native-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.cs-native-section-head .cs-native-section-title {
+  margin: 0;
+}
+
+.cs-native-link {
+  color: var(--cs-cyan);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.cs-native-link:hover {
+  text-decoration: underline;
+}
+
+.cs-native-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: var(--cs-bg2);
+  color: var(--cs-dim);
+  border: 1px solid color-mix(in srgb, var(--cs-ink) 12%, transparent);
+}
+
+.cs-native-status-pill--running {
+  color: var(--cs-cyan);
+  border-color: color-mix(in srgb, var(--cs-cyan) 45%, transparent);
+}
+
+.cs-native-status-pill--review {
+  color: var(--cs-gold);
+  border-color: color-mix(in srgb, var(--cs-gold) 45%, transparent);
+}
+
+.cs-native-status-pill--blocked {
+  color: var(--cs-red);
+  border-color: color-mix(in srgb, var(--cs-red) 45%, transparent);
+}
+
+.cs-native-status-pill--queued {
+  color: var(--cs-dim);
+}
+
+.cs-native-member-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cs-native-details__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.cs-native-details__summary::-webkit-details-marker {
+  display: none;
+}
+
+.cs-native-details__summary .cs-native-section-title {
+  margin: 0;
+}
+
+.cs-native-details[open] .cs-native-details__summary {
+  margin-bottom: 8px;
+}
+
 .cs-native-list {
   list-style: none;
   margin: 0;
