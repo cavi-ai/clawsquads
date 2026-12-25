@@ -85,6 +85,53 @@ describe("registerControlUiPanel: panel/action route", () => {
     expect(second.res.statusCode).toBe(200);
   });
 
+  it("lists configured MCP servers and probes toolFilter.include without consuming the nonce", async () => {
+    const hostConfig = {
+      mcp: {
+        servers: {
+          gmail: {
+            command: "python3",
+            args: ["gmail.py"],
+            env: { TOKEN: "never-expose" },
+            toolFilter: { include: ["list_labels", "search_messages"] },
+            codex: { agents: ["lead"] },
+          },
+        },
+      },
+    };
+    const { get, post } = actionHarness({ readHostConfig: () => hostConfig });
+    const nonce = await mintedNonce(get);
+
+    const listRes = fakeRes();
+    await post.handler(
+      req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "mcp-servers-list", args: {} })),
+      listRes.io,
+    );
+    expect(listRes.res.statusCode).toBe(200);
+    const listBody = JSON.parse(listRes.res.body);
+    expect(listBody.ok).toBe(true);
+    expect(listBody.servers).toHaveLength(1);
+    expect(listBody.servers[0]).toMatchObject({ name: "gmail", filterCount: 2, canProbe: true });
+    expect(listRes.res.body).not.toContain("never-expose");
+
+    const probeRes = fakeRes();
+    await post.handler(
+      req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "mcp-server-probe", args: { servers: ["gmail"] } })),
+      probeRes.io,
+    );
+    expect(probeRes.res.statusCode).toBe(200);
+    const probeBody = JSON.parse(probeRes.res.body);
+    expect(probeBody.ok).toBe(true);
+    expect(probeBody.plan.summary.totalTools).toBe(2);
+
+    const badRes = fakeRes();
+    await post.handler(
+      req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "mcp-server-probe", args: { servers: ["missing"] } })),
+      badRes.io,
+    );
+    expect(badRes.res.statusCode).toBe(422);
+  });
+
   it("grants proposer tools when no squad exists, spending the page's nonce", async () => {
     const draft: Record<string, unknown> = { agents: { entries: { main: { tools: { profile: "coding" } } } } };
     const { routes } = harness(createStaticRegistry([]), {

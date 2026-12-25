@@ -61,13 +61,15 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 .view[hidden] { display: none !important; }
 /* #drawer, not .drawer: the shell markup gives the panel an id, not a class. */
 #drawer:empty { display: none; }
-#drawer { position: fixed; top: 52px; right: 0; bottom: 0; width: min(420px, 92vw); background: var(--tile); border-left: calc(4px * var(--border-scale)) solid var(--ink); box-shadow: calc(-6px * var(--shadow-hard-scale)) 0 0 var(--shadow), var(--shadow-soft); padding: 12px; overflow: auto; z-index: 80; border-radius: var(--radius); }
+#drawer { position: fixed; top: 60px; right: 0; bottom: 0; width: min(440px, 92vw); background: var(--tile); border-left: 1px solid var(--border-strong); box-shadow: calc(-6px * var(--shadow-hard-scale)) 0 0 var(--shadow), -12px 0 36px color-mix(in srgb, var(--shadow) 55%, transparent), 0 0 0 100vmax color-mix(in srgb, var(--shadow) 42%, transparent); padding: 16px; overflow: auto; z-index: 90; border-radius: var(--radius) 0 0 0; }
 #drawer.wf-wide { width: min(640px, 95vw); }
-/* Sits on the h2 bar (background --ink), so it takes the bar's own text color. */
-#drawer .x { position: absolute; top: 4px; right: 4px; z-index: 2; cursor: pointer; background: none; border: 0; color: var(--ink); font: inherit; font-size: 15px; line-height: 21px; padding: 4px 8px; }
+/* Sits on the h2 bar so it takes the bar's own text color. */
+#drawer .x { position: absolute; top: 10px; right: 10px; z-index: 2; cursor: pointer; background: none; border: 1px solid transparent; border-radius: var(--radius); color: var(--ink); font: inherit; font-size: 15px; line-height: 20px; padding: 4px 8px; }
+#drawer .x:hover { border-color: var(--border-subtle); background: color-mix(in srgb, var(--ink) 8%, transparent); }
 #drawer .x:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
 #drawer h2 {
-  margin: -12px -12px 10px; padding: 10px 40px 10px 12px; background: var(--tile2); color: var(--gold);
+  margin: -16px -16px 12px; padding: 14px 48px 12px 16px; background: var(--tile2); color: var(--gold);
+  border-bottom: 1px solid var(--border-subtle);
   font-family: var(--font-content); font-weight: 700; text-transform: none;
   font-size: 15px; letter-spacing: 0;
 }
@@ -210,13 +212,74 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .errs { color: var(--red); font-size: 12px; margin: 8px 0; padding-left: 16px; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .panel-head h2 { margin: 0; padding: 0; border: 0; }
-.mcp-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 8px; }
-.mcp-kpi { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--tile2); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
+.mcp-lede { margin: 0 0 14px; font-size: 13px; line-height: 1.45; }
+.mcp-section { display: flex; flex-direction: column; gap: 10px; margin: 0 0 14px; padding: 12px; background: color-mix(in srgb, var(--bg2) 65%, var(--tile)); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.9); }
+.mcp-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mcp-sec-title { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.mcp-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 700; color: var(--ink); background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.mcp-loading { margin: 2px 0; font-size: 13px; }
+.mcp-err-line { margin: 2px 0; font-size: 13px; color: var(--red); }
+.mcp-srv-list { display: flex; flex-direction: column; gap: 8px; }
+.mcp-srv-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--tile2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.8); transition: border-color 0.12s, background 0.12s; }
+.mcp-srv-card:hover:not(.disabled) { border-color: var(--border-strong); background: color-mix(in srgb, var(--ink) 4%, var(--tile2)); }
+.mcp-srv-card.selected { border-color: color-mix(in srgb, var(--gold) 65%, var(--border-strong)); background: color-mix(in srgb, var(--gold) 8%, var(--tile2)); }
+.mcp-srv-card.disabled { opacity: 0.62; }
+.mcp-srv-main { flex: 1 1 auto; display: flex; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; }
+.mcp-srv-main input[type="checkbox"] { flex: none; margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--gold); cursor: pointer; }
+.mcp-srv-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mcp-srv-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mcp-srv-top strong { font-size: 13px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.mcp-srv-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mcp-srv-sub { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.mcp-srv-btn { flex: none; white-space: nowrap; }
+.mcp-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 600; line-height: 1.25; color: var(--dim); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); white-space: nowrap; }
+.mcp-pill.squad { color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); border-color: color-mix(in srgb, var(--gold) 40%, transparent); }
+.mcp-pill.ok { color: var(--metric-good); background: color-mix(in srgb, var(--metric-good) 12%, transparent); border-color: color-mix(in srgb, var(--metric-good) 38%, transparent); }
+.mcp-pill.err { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); border-color: color-mix(in srgb, var(--red) 38%, transparent); }
+.mcp-plugins { margin-top: 2px; border-top: 1px solid var(--border-subtle); padding-top: 6px; }
+.mcp-plugins > summary { min-height: 32px; font-size: 12px; font-weight: 700; color: var(--dim); }
+.mcp-plugin-grid { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 2px; }
+.mcp-plugin-btn { gap: 7px; }
+.mcp-plugin-btn strong { font-size: 12px; color: var(--ink); }
+.mcp-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0 0 12px; }
+.mcp-controls label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--dim); min-width: 0; }
+.mcp-controls input { width: 100%; min-width: 0; min-height: 40px; padding: 6px 12px; font: inherit; font-size: 13px; color: var(--ink); background: var(--bg2); border: calc(2px * var(--border-scale)) solid var(--border-strong); border-radius: var(--radius); }
+.mcp-controls input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 30%, transparent); }
+.mcp-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
+.mcp-manual { margin: 0 0 12px; padding: 0 12px; background: color-mix(in srgb, var(--bg2) 55%, var(--tile)); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.85); }
+.mcp-manual > summary { min-height: 40px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.mcp-manual-body { display: flex; flex-direction: column; gap: 8px; padding: 0 0 12px; }
+.mcp-manual-body .lbl { font-size: 12px; color: var(--dim); }
+.mcp-manual-body textarea { width: 100%; min-height: 112px; resize: vertical; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; color: var(--ink); background: var(--bg2); border: calc(2px * var(--border-scale)) solid var(--border-strong); border-radius: var(--radius); }
+.mcp-manual-body textarea:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 30%, transparent); }
+.mcp-manual-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mcp-results { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.mcp-probe-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.mcp-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.mcp-kpi { display: flex; flex-direction: column; gap: 2px; padding: 10px; background: var(--tile2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); }
 .mcp-kpi b { font-size: 20px; font-weight: 800; line-height: 1.1; color: var(--gold); }
+.mcp-kpi.good b { color: var(--metric-good); }
 .mcp-kpi span { font-size: 12px; color: var(--dim); }
-.mcp-row { padding: 8px 10px; background: var(--tile2); border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); border-radius: calc(var(--radius) * 0.75); }
-.mcp-tools { margin: 6px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; font-size: 12px; }
+.mcp-savings-bar { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--tile2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); }
+.mcp-savings-bar p { margin: 0; font-size: 12px; }
+.mcp-savings-track { height: 8px; width: 100%; overflow: hidden; border-radius: min(999px, calc(var(--radius) * 100)); background: color-mix(in srgb, var(--metric-good) 24%, var(--bg2)); }
+.mcp-savings-fill { display: block; height: 100%; border-radius: inherit; background: var(--gold); }
+.mcp-bulk-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mcp-bulk-btns { display: inline-flex; gap: 6px; }
+.mcp-rows { display: flex; flex-direction: column; gap: 8px; }
+.mcp-row { padding: 10px 12px; background: var(--tile2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.8); transition: border-color 0.12s; }
+.mcp-row:hover { border-color: var(--border-strong); }
+.mcp-row label.chk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.mcp-row label.chk input[type="checkbox"] { accent-color: var(--gold); width: 15px; height: 15px; }
+.mcp-purpose { margin: 4px 0 6px; font-size: 12px; }
+.mcp-row > details > summary { min-height: 28px; font-size: 12px; font-weight: 600; color: var(--dim); padding-block: 2px; }
+.mcp-tools { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; font-size: 12px; }
 .mcp-tools code { display: inline; margin: 0; }
+.mcp-save-row { position: sticky; bottom: -16px; margin: 4px -16px -16px; padding: 12px 16px; background: var(--tile); border-top: 1px solid var(--border-subtle); display: flex; justify-content: flex-end; }
+@media (max-width: 560px) {
+  .mcp-controls { grid-template-columns: 1fr; }
+  .mcp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 #drawer .form .wf-step-focus { border-left: 3px solid var(--gold); padding-left: 10px; }
 
 /* Archetype picker grid, opened in the drawer from SELECT's "?" tile. Same tile look as the SELECT

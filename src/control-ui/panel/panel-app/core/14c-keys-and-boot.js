@@ -152,19 +152,42 @@ document.addEventListener("input", function (ev) {
 });
 document.addEventListener("change", function (ev) {
   var el = ev.target;
+  if (!el || !el.matches || !el.matches("[data-mcp-server]")) return;
+  if (!state.mcpSelectedServers) state.mcpSelectedServers = {};
+  var name = el.getAttribute("data-mcp-server");
+  state.mcpSelectedServers[name] = !!el.checked;
+  var card = el.closest(".mcp-srv-card");
+  if (card) card.classList.toggle("selected", !!el.checked);
+  var probeBtn = document.querySelector("#drawer [data-mcp-probe]");
+  if (probeBtn) {
+    var count = mcpSelectedServerNames().length;
+    probeBtn.disabled = !count || !!state.mcpBusy || !!state.mcpSaveBusy;
+    probeBtn.textContent = state.mcpBusy ? "Inspecting…" : "Inspect & split (" + count + ")";
+  }
+});
+document.addEventListener("change", function (ev) {
+  var el = ev.target;
   if (!el || !el.matches || !el.matches("[data-mcp-pick]")) return;
   if (!state.mcpPicked) state.mcpPicked = {};
   state.mcpPicked[el.getAttribute("data-mcp-pick")] = !!el.checked;
   var saveBtn = document.querySelector("#drawer [data-mcp-save]");
-  if (saveBtn) {
-    var count = 0;
-    var profiles = (state.mcpPlan && state.mcpPlan.profiles) || [];
-    var existing = mcpUsedProfileIds();
-    for (var i = 0; i < profiles.length; i++) {
-      if (!existing[profiles[i].id] && state.mcpPicked[profiles[i].id]) count++;
+  var countEl = document.querySelector("#drawer [data-mcp-selected-count]");
+  var count = 0;
+  var eligible = 0;
+  var profiles = (state.mcpPlan && state.mcpPlan.profiles) || [];
+  var existing = mcpUsedProfileIds();
+  for (var i = 0; i < profiles.length; i++) {
+    if (!existing[profiles[i].id]) {
+      eligible++;
+      if (state.mcpPicked[profiles[i].id]) count++;
     }
+  }
+  if (saveBtn) {
     saveBtn.disabled = !count || !!state.mcpSaveBusy;
     saveBtn.textContent = state.mcpSaveBusy ? "Adding…" : "Add selected (" + count + ")";
+  }
+  if (countEl) {
+    countEl.textContent = count + " of " + eligible + " selected";
   }
 });
 document.addEventListener("change", function (ev) {

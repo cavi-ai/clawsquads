@@ -9,7 +9,7 @@ import { compareWorkflowEngines, defaultWorkflowEngineRegistry } from "../../wor
 import type { SquadEntry } from "../../squad/squad-registry.js";
 import { runPanelAction } from "../panel/panel-actions.js";
 import { isManifestHistoryAction } from "../panel/panel-actions/history-actions.js";
-import { runMcpProfilePreview } from "../../actions/mcp-actions.js";
+import { listConfiguredMcpServers, runMcpProfilePreview, runMcpServerProbe } from "../../actions/mcp-actions.js";
 import { isVoiceAction, runVoiceAction } from "../voice/voice-actions.js";
 import { liveSwapRefusal } from "../../host/gateway-active-work.js";
 import { generateSquadOpenShellPolicies } from "../../host/openshell/openshell-policy.js";
@@ -63,6 +63,41 @@ export function createActionPostHandler(ctx: PanelRouteContext): RouteHandler {
     if (parsed.action === "mcp-profile-preview") {
       const args = parsed.args && typeof parsed.args === "object" ? parsed.args as Record<string, unknown> : {};
       const result = runMcpProfilePreview(args);
+      json(res, result.ok ? 200 : 422, cors, result);
+      return true;
+    }
+    if (parsed.action === "mcp-servers-list") {
+      const hostConfig = (deps.readHostConfig ?? (() => deps.hostConfig))();
+      const squadMemberIds = [entry.manifest.coordinator.id, ...entry.manifest.specialists.map((s) => s.id)];
+      const servers = listConfiguredMcpServers(hostConfig, squadMemberIds);
+      const pluginGroups: Array<{ id: string; label: string; toolCount: number; tools: string[] }> = [];
+      if (ctx.directGateway) {
+        const catalog = await ctx.directGateway<{ groups?: unknown }>(
+          "tools.catalog",
+          { agentId: entry.manifest.coordinator.id },
+          { fallbackToCli: false, timeoutMs: 3000 },
+        ).catch(() => null);
+        const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
+        for (const raw of groups) {
+          const group = asRecord(raw);
+          if (!group || group.source !== "plugin" || !Array.isArray(group.tools)) continue;
+          const tools = group.tools
+            .map((t) => (typeof asRecord(t)?.id === "string" ? String(asRecord(t)!.id) : ""))
+            .filter(Boolean);
+          if (tools.length < 8) continue;
+          const id = typeof group.id === "string" ? group.id : "plugin";
+          const label = typeof group.label === "string" ? group.label : id;
+          pluginGroups.push({ id, label, toolCount: tools.length, tools });
+        }
+        pluginGroups.sort((a, b) => b.toolCount - a.toolCount || a.label.localeCompare(b.label));
+      }
+      json(res, 200, cors, { ok: true, servers, pluginGroups });
+      return true;
+    }
+    if (parsed.action === "mcp-server-probe") {
+      const args = parsed.args && typeof parsed.args === "object" ? parsed.args as Record<string, unknown> : {};
+      const hostConfig = (deps.readHostConfig ?? (() => deps.hostConfig))();
+      const result = await runMcpServerProbe(args, hostConfig);
       json(res, result.ok ? 200 : 422, cors, result);
       return true;
     }

@@ -164,7 +164,14 @@ function enterSquad() {
   state.mcpPlan = null;
   state.mcpPicked = {};
   state.mcpBusy = false;
+  state.mcpBusyLabel = "";
   state.mcpSaveBusy = false;
+  state.mcpServers = null;
+  state.mcpServersBusy = false;
+  state.mcpServersError = "";
+  state.mcpPluginGroups = null;
+  state.mcpSelectedServers = null;
+  state.mcpProbeResults = null;
   resetWorkflowDraft();
   state.workflowSaveBusy = false;
   state.workflowShowAll = false;

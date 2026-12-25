@@ -525,28 +525,7 @@ document.addEventListener("click", function (ev) {
     moveWorkflowDraftStep(Number(mvParts[0]), Number(mvParts[1]));
     return;
   }
-  if (ev.target.closest("[data-mcp-sample]")) {
-    mcpDraft().rawTools = buildSampleMcpCatalog350();
-    clearMcpPreview();
-    clearErrors();
-    render();
-    return;
-  }
-  if (ev.target.closest("[data-mcp-clear]")) {
-    state.mcpDraft = { rawTools: "", maxPerProfile: "20", prefix: "" };
-    clearMcpPreview();
-    clearErrors();
-    render();
-    return;
-  }
-  if (ev.target.closest("[data-mcp-analyze]")) {
-    runMcpProfilePreviewAction();
-    return;
-  }
-  if (ev.target.closest("[data-mcp-save]")) {
-    saveMcpProfiles();
-    return;
-  }
+  if (handleMcpProfilerClick(ev.target)) return;
   var wfpat = ev.target.closest("[data-wf-use-pattern]");
   if (wfpat) {
     addWorkflowPattern(wfpat.dataset.wfUsePattern);

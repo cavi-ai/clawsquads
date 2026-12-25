@@ -30,6 +30,28 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   });
   const gateway = (known: boolean) => ({ ok: true, data: { "m-atlas": { known }, "m-brick": { known: true } } });
 
+  it("colors matrix pills by the probe and card status while showing every assignment", () => {
+    const source = [
+      "function modelSuggestFor() { return null; } function renderModelSuggestPanel() { return ''; }",
+      fns(["esc", "mmIsEmpty", "mmToneClass", "mmPillListMarkup", "mmModelCellMarkup", "mmMemberTier", "renderMemberMatrix"]),
+      "return renderMemberMatrix();",
+    ].join("\n");
+    const matrix = {
+      columns: ["Member", "Isolation", "Policy destinations", "Handoff", "Configured model", "Last model", "Skills", "Workflows", "Latest card"],
+      rows: [
+        ["Atlas", "OpenShell · all · unreachable", "—", "—", "—", "—", "—", "Draft, Edit, Publish", "blocked · Review metrics"],
+        ["Brick", "OpenShell · non-main only · gateway ready", "—", "—", "—", "—", "—", "—", "done · Approval rules"],
+      ],
+      evidence: members.map((m) => ({ member: m.id, memberLabel: [m.displayName], changes: [], cards: [] })),
+    };
+    const html = makeFn("state", "SNAPSHOT", source)({ live: { matrix } }, baseSnapshot());
+    expect(html).toContain('class="mm-pill ko"><i></i>OpenShell</span><span class="mm-sub">all · unreachable');
+    expect(html).toContain('class="mm-pill teal"><i></i>OpenShell</span><span class="mm-sub">non-main only · gateway ready');
+    expect(html).toContain('class="mm-pill ko"><i></i>blocked</span><span class="mm-sub">Review metrics');
+    expect(html).toContain('class="mm-pill ok"><i></i>done</span><span class="mm-sub">Approval rules');
+    expect(html).toContain('<span class="mm-chip">Publish</span>');
+  });
+
   function loadSelect(snapshot: unknown, state: Record<string, unknown>) {
     const body =
       "function memberCard() { return {}; } function memberTileMarkup() { return ''; } function renderWiring() { return '<wiring></wiring>'; } function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }\n" +

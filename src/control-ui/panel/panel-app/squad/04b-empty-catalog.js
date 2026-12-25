@@ -545,37 +545,6 @@ function modelSuggestClick(ev) {
   }
   return false;
 }
-function renderMemberMatrix() {
-  var matrix = state.live && state.live.matrix;
-  if (!matrix || !matrix.rows.length) return "";
-  var ms = modelSuggestFor();
-  var loading = !!(ms && ms.loading);
-  var busy = !!(ms && (ms.loading || ms.busy));
-  return '<section class="panel"><div class="mm-head"><h2>Member matrix</h2>' +
-    '<button type="button" class="btn ghost sm" data-model-suggest="1"' + (busy ? " disabled" : "") + ">" +
-    (loading ? "Checking models…" : "Ask for model suggestions") + "</button></div>" +
-    renderModelSuggestPanel() +
-    (matrix.readiness ? readinessMarkup(matrix.readiness) : "") +
-    '<div class="member-matrix" tabindex="0">' +
-    '<table aria-label="Member matrix"><thead><tr>' + matrix.columns.map(function (label) {
-      return '<th scope="col">' + esc(label) + '</th>';
-    }).join("") + '</tr></thead><tbody>' + matrix.rows.map(function (row, i) {
-      var evidence = matrix.evidence[i];
-      var details = evidence.changes.map(function (change) {
-        return '<a href="#workflows&wf=' + esc(encodeURIComponent(change.workflow)) + '">' + esc(change.text) + '</a>';
-      }).concat(evidence.cards.map(function (card) {
-        return '<button type="button" class="btn sm ghost" data-card="' + esc(card.id) + '">' + esc(card.title || card.id) + '</button>';
-      })).join("<br>");
-      var latest = esc(row[row.length - 1]);
-      var [memberName, ...memberDetails] = evidence.memberLabel;
-      return '<tr><th scope="row"><button class="btn link" type="button" data-goto="/node=' +
-        esc(encodeURIComponent(evidence.member)) + '">' + esc(memberName) + '</button>' +
-        memberDetails.map(function (part) { return '<span>' + esc(part) + '</span>'; }).join("") + '</th>' + row.slice(1, -1).map(function (value) {
-        return '<td>' + esc(value) + '</td>';
-      }).join("") + '<td>' + (details ? '<details data-keep="evidence-' + esc(evidence.member) + '"><summary>' + latest +
-        (evidence.changes.length ? ' · Review' : '') + '</summary>' + details + '</details>' : latest) + '</td></tr>';
-    }).join("") + '</tbody></table></div></section>';
-}
 
 function renderSharedServicesView() {
   var manifest = SNAPSHOT && SNAPSHOT.manifest;
