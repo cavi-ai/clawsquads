@@ -289,7 +289,7 @@ function renderDrawer() {
     var pick = hostAddPick();
     if (state.add === "host" || pick) {
       var catalog = catalogOrLoading();
-      var hostForm = formForHostAgent(catalog, existingLeadDomains(SNAPSHOT.manifest), pick);
+      var hostForm = formForHostAgent(catalog, existingLeadDomains(SNAPSHOT.manifest), pick, hostAddPick("role"));
       if (!pick || hostForm.id) return renderForm(hostForm, "");
       var reason = catalog.agents.ok ? "This agent is no longer available to add." : catalog.agents.reason;
       return '<button type="button" class="x" data-close="1" aria-label="Close">✕</button><p class="dim">' + esc(reason) +

@@ -161,7 +161,11 @@ export type AgentRunPort = {
   recordAgentRun(run: LedgerAgentRun): void;
   listAgentRuns(filter?: ListAgentRunsFilter): LedgerAgentRun[];
   usageBySession(sessionKeys: readonly string[]): Map<string, SessionUsage>;
-  usageByMember(since: number, options?: { members: readonly string[]; tokenWindows?: readonly number[] }): AgentUsageByMember;
+  usageByMember(since: number, options?: {
+    members: readonly string[];
+    tokenWindows?: readonly number[];
+    squad?: { id: string; includeLegacyFor: readonly string[] };
+  }): AgentUsageByMember;
 };
 
 export type SkillChangePort = {

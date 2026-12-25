@@ -2,29 +2,31 @@
   "schemaVersion": 1,
   "name": "Marketing Growth",
   "description": "Plan, produce, and measure multi-channel campaigns with a marketing lead, strategist, copywriter, analyst, scoped ephemerals, and a campaign-launch workflow",
+  "category": "marketing",
+  "domains": ["marketing", "growth", "campaigns"],
   "coordinator": {
     "id": "lead",
     "role": "marketing lead",
-    "identity": { "name": "Lead", "emoji": "📣" }
+    "identity": { "name": "Maya", "emoji": "📣" }
   },
   "specialists": [
     {
       "id": "strategist",
       "role": "campaign strategist",
       "domain": "strategy",
-      "identity": { "name": "Strategist", "emoji": "🧭" }
+      "identity": { "name": "Devon", "emoji": "🧭" }
     },
     {
       "id": "copywriter",
       "role": "campaign copywriter",
       "domain": "copy",
-      "identity": { "name": "Copywriter", "emoji": "✍️" }
+      "identity": { "name": "Nora", "emoji": "✍️" }
     },
     {
       "id": "analyst",
       "role": "growth analyst",
       "domain": "analytics",
-      "identity": { "name": "Analyst", "emoji": "📊" }
+      "identity": { "name": "Priya", "emoji": "📊" }
     }
   ],
   "ephemerals": [

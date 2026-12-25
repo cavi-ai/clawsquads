@@ -17,6 +17,7 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
+import { isAuthorizedSharedRef, resolveSessionSquadId } from "../squad/squad-registry.js";
 import type { Ledger, LedgerAgentRun } from "./store.js";
 import { UNKNOWN_MODEL, usageModelKey } from "./model-key.js";
 
@@ -26,6 +27,9 @@ export type LedgerHooksDeps = {
   store: Ledger;
   /** Standing-member check: a non-null manifest means the agent is a squad member worth ledgering. */
   memberSquad: (agentId: string) => SquadManifest | null;
+  /** Optional lookup by squad id for attributing cross-squad shared service card runs. */
+  squadForId?: (squadId: string) => SquadManifest | null;
+  squadIds?: () => string[];
   sessionLane?: (sessionKey: string | undefined, agentId: string) => { squadId: string; profileId: string } | undefined;
   registerToolCompletion?: (observer: ToolCompletion) => void;
   now: () => number;
@@ -96,7 +100,19 @@ function attributeRun(deps: LedgerHooksDeps, member: string, sessionKey: string 
   const lane = deps.sessionLane?.(sessionKey, member);
   if (lane) return lane;
   const squad = deps.memberSquad(member);
-  return squad ? { squadId: squad.id } : undefined;
+  if (!squad) return undefined;
+  const cardSquadId = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
+  if (cardSquadId && cardSquadId !== squad.id) {
+    if (deps.squadForId) {
+      const consumer = deps.squadForId(cardSquadId);
+      if (consumer && isAuthorizedSharedRef(squad, consumer, member)) {
+        return { squadId: consumer.id };
+      }
+      return { squadId: squad.id };
+    }
+    return { squadId: cardSquadId };
+  }
+  return { squadId: squad.id };
 }
 
 /**

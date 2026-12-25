@@ -4,7 +4,8 @@ import type { ServerResponse } from "node:http";
 import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
 import { trophiesWon } from "../data/stores/camp-store.js";
 import { expireGuard } from "../data/live-data.js";
-import type { SquadManifest } from "../../manifest/squad-manifest.js";
+import { listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { compareWorkflowEngines, defaultWorkflowEngineRegistry } from "../../workflow/adapters/index.js";
 import type { SquadEntry } from "../../squad/squad-registry.js";
 import { runPanelAction } from "../panel/panel-actions.js";
 import { isManifestHistoryAction } from "../panel/panel-actions/history-actions.js";
@@ -63,6 +64,25 @@ export function createActionPostHandler(ctx: PanelRouteContext): RouteHandler {
       const args = parsed.args && typeof parsed.args === "object" ? parsed.args as Record<string, unknown> : {};
       const result = runMcpProfilePreview(args);
       json(res, result.ok ? 200 : 422, cors, result);
+      return true;
+    }
+    if (parsed.action === "workflow-engine-compare") {
+      // Read-only engine comparison: verified by nonces.peek() above without consuming the write
+      // nonce or rebuilding the full snapshot.
+      const args = parsed.args && typeof parsed.args === "object" ? parsed.args as Record<string, unknown> : {};
+      const workflowId = typeof args.workflowId === "string" ? args.workflowId.trim() : "";
+      if (!workflowId) {
+        json(res, 422, cors, fail("workflow-engine-compare needs workflowId"));
+        return true;
+      }
+      const workflow = listWorkflows(entry.manifest).find((wf) => wf.id === workflowId);
+      if (!workflow) {
+        json(res, 422, cors, fail(`no workflow ${JSON.stringify(workflowId)} in squad ${entry.manifest.id}`));
+        return true;
+      }
+      const hostConfig = (deps.readHostConfig ?? (() => deps.hostConfig))();
+      const report = compareWorkflowEngines(entry.manifest, workflow, defaultWorkflowEngineRegistry, hostConfig);
+      json(res, 200, cors, { ok: true, ...report });
       return true;
     }
     if (parsed.action === "camp-seen") {

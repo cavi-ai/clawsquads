@@ -6,7 +6,7 @@ import type { WorkflowApplier } from "../workflow/workflow-apply.js";
 import { proposalDigest, type WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { isSquadSuggestionId, suggestSquadChanges, type SquadSuggestion } from "./squad-suggest.js";
 import { suggestWorkflows } from "./suggest.js";
-import { asWorkflowGradePort, gatherSquadInput, gatherSuggestInput, type SuggestSources } from "./suggest-inputs.js";
+import { asWorkflowGradePort, gatherWorkshopAuditInput, gatherSuggestInput, type SuggestSources } from "./suggest-inputs.js";
 import { PROPOSAL_ITEM_PREFIX, workshopItems, type WorkshopItem } from "./workshop-items.js";
 import type { WorkshopStore } from "./workshop-store.js";
 
@@ -39,12 +39,11 @@ export async function listWorkshop(deps: WorkshopDeps, manifest: SquadManifest):
     deps.proposals.list(manifest.id),
     deps.store.discarded(manifest.id),
   ]);
-  const skills = input.skills ?? {};
-  const { notes: squadNotes, ...squadInput } = await gatherSquadInput(deps.sources, manifest, skills, (deps.now ?? Date.now)());
+  const { notes: squadNotes, grades } = await gatherWorkshopAuditInput(deps.sources, manifest, input.skills ?? {});
   const dropped = new Set(discarded);
   return {
     items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded, hostConfig: deps.readHostConfig?.() }),
-    squad: suggestSquadChanges({ manifest, skills, ...squadInput }).filter((suggestion) => !dropped.has(suggestion.id)),
+    squad: suggestSquadChanges({ manifest, grades, now: (deps.now ?? Date.now)() }).filter((suggestion) => !dropped.has(suggestion.id)),
     notes: [...notes, ...squadNotes].sort(),
   };
 }

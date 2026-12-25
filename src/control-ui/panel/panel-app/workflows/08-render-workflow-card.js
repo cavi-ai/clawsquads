@@ -65,6 +65,21 @@ function renderWorkflowCard(workflow, index) {
     '<button type="button" data-wf-engine-compare="' + esc(workflow.id) + '"><b>Compare engines</b></button>' +
     '<button type="button" class="danger" data-wf-delete="' + esc(workflow.id) + '"' + saving + "><b>" + (deleting && state.workflowSaveBusy ? "Deleting…" : "Delete workflow") + "</b></button>" +
     "</div></details>";
+  var dagLegend = waves
+    ? '<div class="wf-dag-legend" aria-hidden="true">' +
+      '<span class="wf-leg-item"><i class="wf-leg-bar coord"></i>Coordinator</span>' +
+      '<span class="wf-leg-item"><i class="wf-leg-bar spec"></i>Specialist</span>' +
+      '<span class="wf-leg-item"><i class="wf-leg-bar eph"></i>Ephemeral</span>' +
+      '<span class="wf-leg-item"><i class="wf-leg-bar gate"></i>Approval gate</span>' +
+      '<span class="wf-leg-item">✓ Done</span>' +
+      '<span class="wf-leg-item">● Running</span>' +
+      '<span class="wf-leg-item">◎ Review</span>' +
+      '<span class="wf-leg-item">! Blocked</span>' +
+      '<span class="wf-leg-item">🔒 Needs you</span>' +
+      "</div>"
+    : "";
+  var stepCount = (workflow.steps || []).length;
+  var stepCountLabel = stepCount === 1 ? "1 step" : stepCount + " steps";
   return (
     '<div class="wf-head"><div class="wf-title"><h3>' + esc(workflow.name || workflow.id) + directChip + "</h3>" +
     (project ? '<p class="dim" data-workflow-project="' + esc(project.id) + '">' + esc(project.name || project.id) + " — " + esc(project.path) + "</p>" : "") +
@@ -79,17 +94,18 @@ function renderWorkflowCard(workflow, index) {
     progressMarkup("wfstart:" + workflow.id, "Starting the workflow", entry.busy) +
     (deleting && state.errorsAt === "workflow-delete"
       ? '<div class="finding error" role="alert">' + errorsMarkup("workflow-delete") + "</div>" : "") +
+    (typeof renderWorkflowEngineCompareResult === "function" ? renderWorkflowEngineCompareResult(workflow.id) : "") +
     workflowFindingsMarkup(index) +
     graphHtml +
+    dagLegend +
     renderWorkflowLobsterResult(workflow.id) +
     (typeof renderWorkflowLangGraphResult === "function" ? renderWorkflowLangGraphResult(workflow.id) : "") +
-    (typeof renderWorkflowEngineCompareResult === "function" ? renderWorkflowEngineCompareResult(workflow.id) : "") +
     renderWorkflowApprovalGates(workflow, entry, stepStatuses) +
     renderWorkflowStartResult(entry, true) +
     renderSavedDirectApprovals(workflow.id, entry) +
     renderInterruptedDirectRuns(workflow.id, entry) +
     renderWorkflowGradePanel(workflow.id) +
-    '<details class="wf-steps" data-keep="' + esc("wf-steps:" + workflow.id) + '"><summary>Step details</summary>' + renderWorkflowStepsTable(workflow) + "</details>" +
+    '<details class="wf-steps" data-keep="' + esc("wf-steps:" + workflow.id) + '"><summary>Step details<span class="wf-sum-badge">' + esc(stepCountLabel) + "</span></summary>" + renderWorkflowStepsTable(workflow) + "</details>" +
     renderWorkflowInspect(workflow.id)
   );
 }
@@ -496,59 +512,6 @@ function renderWorkflowLangGraphResult(workflowId) {
   var threadChip = res.threadId ? ' <span class="chip">' + esc("thread: " + res.threadId) + "</span>" : "";
   return error + '<p class="dim" role="status" style="margin-top:8px"><span class="chip' + (res.status === "ok" ? " lo" : "") + '">LangGraph: ' + esc(lgLabel) + "</span>" + threadChip + "</p>";
 }
-function workflowEngineCompareEntry(workflowId) {
-  if (!state.workflowEngineCompare) state.workflowEngineCompare = Object.create(null);
-  if (!Object.prototype.hasOwnProperty.call(state.workflowEngineCompare, workflowId)) {
-    state.workflowEngineCompare[workflowId] = { busy: false, report: null, error: "" };
-  }
-  return state.workflowEngineCompare[workflowId];
-}
-async function runWorkflowEngineCompareAction(workflowId) {
-  var entry = workflowEngineCompareEntry(workflowId);
-  if (entry.busy) return;
-  entry.busy = true;
-  entry.error = "";
-  render();
-  var body = await post("/plugins/clawsquads/panel/action", {
-    nonce: SNAPSHOT.nonce,
-    action: "workflow-engine-compare",
-    args: { workflowId: workflowId },
-  }, "work");
-  if (entry !== workflowEngineCompareEntry(workflowId)) return;
-  entry.busy = false;
-  if (!body || !body.ok) {
-    entry.report = null;
-    entry.error = (body && body.errors && body.errors.join("; ")) || "Could not compare engines.";
-  } else {
-    entry.report = body;
-  }
-  render();
-}
-function renderWorkflowEngineCompareResult(workflowId) {
-  var entry = workflowEngineCompareEntry(workflowId);
-  if (entry.busy) return '<p class="dim" role="status">Comparing engines…</p>';
-  if (entry.error) return '<div class="finding error" role="alert">' + esc(entry.error) + "</div>";
-  var report = entry.report;
-  if (!report || !Array.isArray(report.engines)) return "";
-  var rows = "";
-  for (var i = 0; i < report.engines.length; i++) {
-    var row = report.engines[i];
-    var statusText = row.valid ? "Valid" : (row.errors || []).join("; ") || "Invalid";
-    var exportText = row.exportFormat ? row.exportFormat + (row.artifactBytes ? " (" + row.artifactBytes + " B)" : "") : "—";
-    rows +=
-      "<tr><td><b>" + esc(row.label || row.id) + "</b>" + (row.isDefault ? ' <span class="chip lo">configured</span>' : "") + "</td>" +
-      "<td>" + esc(statusText) + "</td>" +
-      "<td>" + esc(String((row.waves || []).length)) + "</td>" +
-      "<td>" + esc(String((row.approvalSteps || []).length)) + "</td>" +
-      "<td>" + esc(exportText) + "</td></tr>";
-  }
-  return (
-    '<div class="studio-card" style="margin-top:8px;overflow-x:auto" data-engine-compare="' + esc(workflowId) + '">' +
-    '<h4>Engine comparison</h4>' +
-    '<table class="hs"><thead><tr><th>Engine</th><th>Status</th><th>Waves</th><th>Gates</th><th>Export</th></tr></thead>' +
-    "<tbody>" + rows + "</tbody></table></div>"
-  );
-}
 /** The manifest project a workflow is scoped to, or null (squad-wide, or a project id not in manifest.projects; the doctor owns that finding). */
 function workflowProjectOf(workflow) {
   if (!workflow.project) return null;
@@ -586,7 +549,33 @@ function renderWorkflowPick(workflows, picked) {
     }
     html += "</optgroup>";
   }
-  return '<select data-workflow-pick="1" aria-label="Workflow">' + html + "</select>";
+  var current = workflows[picked];
+  var metaHtml = "";
+  if (current) {
+    var cSteps = (current.steps || []).length;
+    var cGates = (current.steps || []).filter(function (st) { return st && st.approval && st.approval.prompt; }).length;
+    metaHtml += '<span class="chip">' + esc(cSteps + (cSteps === 1 ? " step" : " steps")) + "</span>";
+    if (cGates) metaHtml += '<span class="chip wf-st-warn">' + esc("🔒 " + cGates + (cGates === 1 ? " gate" : " gates")) + "</span>";
+    var statuses = typeof workflowCardStatusMap === "function" ? workflowCardStatusMap(current) : {};
+    var runningN = 0, doneN = 0, blockedN = 0, waitN = 0;
+    for (var sk in statuses) {
+      if (statuses[sk] === "running") runningN++;
+      else if (statuses[sk] === "done") doneN++;
+      else if (statuses[sk] === "blocked") blockedN++;
+      else if (statuses[sk] === "awaiting-approval") waitN++;
+    }
+    if (blockedN) metaHtml += '<span class="chip wf-st-bad">' + esc("! " + blockedN + " blocked") + "</span>";
+    else if (waitN) metaHtml += '<span class="chip wf-st-warn">' + esc("🔒 " + waitN + " needs you") + "</span>";
+    else if (runningN) metaHtml += '<span class="chip wf-st-run">' + esc("● " + runningN + " running") + "</span>";
+    else if (cSteps > 0 && doneN >= cSteps) metaHtml += '<span class="chip wf-st-done">✓ all done</span>';
+    else if (doneN > 0) metaHtml += '<span class="chip wf-st-done">' + esc("✓ " + doneN + "/" + cSteps + " done") + "</span>";
+    var cName = String(current.name || current.id || "").toLowerCase();
+    var dupCount = workflows.filter(function (w) { return String(w.name || w.id || "").toLowerCase() === cName; }).length;
+    if (dupCount > 1) metaHtml += '<span class="chip wf-st-warn">duplicate name</span>';
+    else if (/test\s+check/.test(cName)) metaHtml += '<span class="chip">test flow</span>';
+  }
+  return '<div class="wf-picker-bar"><select data-workflow-pick="1" aria-label="Workflow">' + html + '</select>' +
+    (metaHtml ? '<div class="wf-picker-meta">' + metaHtml + "</div>" : "") + "</div>";
 }
 /** A pick: kept in state.wf and the hash, then a full render (the card below the select changes). */
 function pickWorkflow(id) {
@@ -613,7 +602,7 @@ function renderWorkflowPatternsStrip(existing) {
       '<button type="button" class="btn ghost sm" data-wf-use-pattern="' + esc(pat.patternId) + '">Add pattern</button></div>';
   }
   if (!rows) return "";
-  return '<details class="wf-patterns"><summary>Recommended workflow patterns</summary>' + rows + "</details>";
+  return '<details class="wf-patterns"><summary>Recommended workflow patterns<span class="wf-sum-badge">Suggestions</span></summary>' + rows + "</details>";
 }
 function renderWorkflowsBlock() {
   var workflows = SNAPSHOT.manifest.workflows || [];

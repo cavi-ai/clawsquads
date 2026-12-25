@@ -246,9 +246,157 @@ function resultsTotals() {
   }
   return out;
 }
-/** The RESULTS hero: one sentence, a finished/stopped bar in proportion, and the token and stopped facts. */
+/** Sums 30-day session usage across all first-class members (includes direct chat, CLI, background, and card runs). */
+function resultsSessionSummary() {
+  var out = { tokens: 0, activeMembers: 0 };
+  if (typeof firstClassIds !== "function" || typeof memberLive !== "function") return out;
+  var ids = firstClassIds();
+  for (var i = 0; i < ids.length; i++) {
+    var u = memberLive(ids[i]).u;
+    if (u && u.tokens30d > 0) {
+      out.tokens += u.tokens30d;
+      out.activeMembers++;
+    }
+  }
+  return out;
+}
+/** Extracts a single `<figure class="viz" data-viz="<id>">...</figure>` block from server-rendered Records HTML. */
+function extractRecordsVizFigure(html, vizId) {
+  if (!html || typeof html !== "string") return "";
+  var marker = '<figure class="viz" data-viz="' + vizId + '">';
+  var start = html.indexOf(marker);
+  if (start < 0) return "";
+  var end = html.indexOf("</figure>", start);
+  if (end < 0) return "";
+  return html.slice(start, end + 9);
+}
+/** Client-side SVG chart mirroring token-charts.ts for all-session tokens by member (30d) using --viz-* tokens. */
+function resultsSessionTokensChart() {
+  if (typeof firstClassIds !== "function" || typeof memberLive !== "function") return "";
+  var ids = firstClassIds();
+  var rows = [];
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
+    var u = memberLive(id).u;
+    if (!u || !(u.tokens30d > 0)) continue;
+    var m = findMember(id) || { id: id };
+    rows.push({ label: displayNameOf(id), tokens: u.tokens30d, tone: m.tier === "coordinator" ? "s1" : "s3" });
+  }
+  if (!rows.length) return "";
+  rows.sort(function (a, b) { return b.tokens - a.tokens || (a.label < b.label ? -1 : 1); });
+  var total = rows.reduce(function (sum, r) { return sum + r.tokens; }, 0);
+  var max = rows[0].tokens || 1;
+  var labelW = 150, valueW = 90, rowH = 28, barH = 16, chartW = 720;
+  var plot = chartW - labelW - valueW;
+  var marks = "";
+  var tableRows = "";
+  for (var ri = 0; ri < rows.length; ri++) {
+    var row = rows[ri];
+    var top = ri * rowH;
+    var y = top + (rowH - barH) / 2;
+    var mid = y + barH / 2;
+    var w = Math.max(4, Math.round((row.tokens / max) * plot * 10) / 10);
+    var tip = row.label + ": " + Math.round(row.tokens).toLocaleString("en-US") + " tokens";
+    var shortLbl = row.label.length > 20 ? row.label.slice(0, 19) + "…" : row.label;
+    marks +=
+      '<rect class="viz-hit" x="0" y="' + top + '" width="' + chartW + '" height="' + rowH + '" data-tip="' + esc(tip) + '"/>' +
+      '<text class="viz-label" x="' + (labelW - 8) + '" y="' + mid + '" text-anchor="end" dominant-baseline="central">' + esc(shortLbl) + "</text>" +
+      '<rect class="viz-mark viz-' + row.tone + '" x="' + labelW + '" y="' + y + '" width="' + w + '" height="' + barH + '" rx="4" data-tip="' + esc(tip) + '"/>' +
+      '<text class="viz-value" x="' + (labelW + w + 8) + '" y="' + mid + '" dominant-baseline="central">' + esc(fmtTokens(row.tokens)) + "</text>";
+    tableRows += '<tr><th scope="row">' + esc(row.label) + '</th><td class="num">' + esc(Math.round(row.tokens).toLocaleString("en-US")) + "</td></tr>";
+  }
+  marks += '<line class="viz-axis" x1="' + labelW + '" y1="0" x2="' + labelW + '" y2="' + (rows.length * rowH) + '"/>';
+  var title = rows.length === 1
+    ? rows[0].label + " used " + fmtTokens(total) + " tokens (all sessions)"
+    : rows[0].label + " used the most tokens: " + fmtTokens(rows[0].tokens) + " of " + fmtTokens(total);
+  return (
+    '<figure class="viz" data-viz="session-tokens-by-member"><figcaption><b class="viz-title">' + esc(title) + "</b>" +
+    '<span class="viz-note">All sessions (direct chat, CLI, background, and board cards) in the last 30 days.</span></figcaption>' +
+    '<div class="viz-legend"><span class="viz-key"><i class="viz-sw viz-s1"></i>Coordinator</span><span class="viz-key"><i class="viz-sw viz-s3"></i>Specialist</span></div>' +
+    '<svg class="viz-svg" viewBox="0 0 ' + chartW + " " + (rows.length * rowH) + '" role="img" aria-label="' + esc(title) + '">' + marks + "</svg>" +
+    '<details class="viz-data" data-keep="viz-session-tokens-by-member"><summary>Table</summary>' +
+    '<table class="viz-table"><thead><tr><th scope="col">Member</th><th scope="col" class="num">Tokens</th></tr></thead><tbody>' + tableRows +
+    '<tr><th scope="row">Total</th><td class="num">' + esc(Math.round(total).toLocaleString("en-US")) + "</td></tr></tbody></table></details></figure>"
+  );
+}
+/** Client-side SVG segmented routing bar mirroring share-charts.ts's routingChart when Records has no card-run routing chart. */
+function resultsRoutingFallbackChart() {
+  var ledger = state.live && state.live.ledger && state.live.ledger.ok ? state.live.ledger.data : null;
+  var routing = ledger && ledger.summary && ledger.summary.routing ? ledger.summary.routing : null;
+  if (!routing) return "";
+  var local = Math.max(0, Number(routing.localTokens) || 0);
+  var cloud = Math.max(0, Number(routing.cloudTokens) || 0);
+  var unknown = Math.max(0, Number(routing.unknownTokens) || 0);
+  var whole = local + cloud + unknown;
+  if (!(whole > 0)) return "";
+  var localPct = Math.round((100 * local) / whole);
+  var cloudPct = Math.round((100 * cloud) / whole);
+  var unknownPct = Math.max(0, 100 - localPct - cloudPct);
+  var parts = [
+    { tone: "s3", label: "Local", value: local, pct: localPct },
+    { tone: "s7", label: "Cloud", value: cloud, pct: cloudPct },
+    { tone: "rest", label: "Model not recorded", value: unknown, pct: unknownPct },
+  ].filter(function (p) { return p.value > 0; });
+  var segs = parts.map(function (p) {
+    return '<i class="viz-mark viz-' + p.tone + '" style="flex-grow:' + p.value + '" data-tip="' + esc(p.label + ": " + fmtTokens(p.value) + " tokens · " + p.pct + "%") + '"></i>';
+  }).join("");
+  var legend = parts.map(function (p) {
+    return '<span class="viz-key"><i class="viz-sw viz-' + p.tone + '"></i>' + esc(p.label) + "<b>" + esc(fmtTokens(p.value) + " · " + p.pct + "%") + "</b></span>";
+  }).join("");
+  var tableRows = parts.map(function (p) {
+    return '<tr><th scope="row">' + esc(p.label) + '</th><td class="num">' + esc(Math.round(p.value).toLocaleString("en-US")) + '</td><td class="num">' + p.pct + "%</td></tr>";
+  }).join("");
+  var title = localPct + "% of tokens ran on local models";
+  return (
+    '<figure class="viz" data-viz="routing"><figcaption><b class="viz-title">' + esc(title) + "</b>" +
+    '<span class="viz-note">Tokens by where the model ran, in the last 30 days.</span></figcaption>' +
+    '<div class="viz-legend">' + legend + "</div>" +
+    '<div class="viz-seg" role="img" aria-label="' + esc(title) + '">' + segs + "</div>" +
+    '<details class="viz-data" data-keep="viz-routing"><summary>Table</summary>' +
+    '<table class="viz-table"><thead><tr><th scope="col">Model</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Share</th></tr></thead><tbody>' + tableRows + "</tbody></table></details></figure>"
+  );
+}
+/** Embeds server-rendered SVG charts (`tokensByDayChart`, `tokensByMemberChart`, `routingChart` from `?records=1`) directly inside Results,
+ * falling back to session-scoped `--viz-*` SVG charts when no board card runs exist yet. */
+function resultsChartsMarkup() {
+  if (typeof ensureRecords === "function" && typeof state !== "undefined" && state.view === "#results") {
+    var live = state.live;
+    var ledger = live?.ledger?.ok ? live.ledger.data.summary : null;
+    var finished = live?.cards?.ok ? live.cards.data.finished : null;
+    ensureRecords(false, JSON.stringify([ledger, finished]));
+  }
+  var rec = typeof recordsFor === "function" ? recordsFor() : null;
+  var recHtml = rec && !rec.loading && !rec.error && rec.html ? rec.html : "";
+  var byDay = extractRecordsVizFigure(recHtml, "tokens-by-day");
+  var byMember = extractRecordsVizFigure(recHtml, "tokens-by-member");
+  var routing = extractRecordsVizFigure(recHtml, "routing") || resultsRoutingFallbackChart();
+  var sessionChart = resultsSessionTokensChart();
+  var memberChart = byMember || sessionChart;
+  var parts = [];
+  if (routing) parts.push(routing);
+  if (memberChart) parts.push(memberChart);
+  if (byDay) parts.push(byDay);
+  if (!parts.length) return "";
+  return '<div class="res-charts" aria-label="Usage charts">' + parts.join("") + "</div>";
+}
+/** The RESULTS hero: separates All Sessions (30d) from Board Card Runs (30d) so active direct/chat sessions are never mislabeled as zero activity. */
 function resultsHeroMarkup(t) {
-  if (!t.runs) return '<section class="res-hero"><p class="res-line dim">No finished runs in the last 30 days. Results appear here when a member finishes a card.</p></section>';
+  var session = typeof resultsSessionSummary === "function" ? resultsSessionSummary() : { tokens: 0, activeMembers: 0 };
+  if (!t.runs) {
+    if (session.tokens > 0) {
+      return (
+        '<section class="res-dual" aria-label="30-day activity scope">' +
+        '<div class="res-scope"><span class="res-scope-label">All Sessions (30d)</span>' +
+        '<b class="res-scope-val">' + esc(fmtTokens(Math.round(session.tokens))) + ' tokens</b>' +
+        '<p class="res-scope-note">Across ' + session.activeMembers + (session.activeMembers === 1 ? " active member" : " active members") + " — includes direct chat, CLI, background, and card runs.</p></div>" +
+        '<div class="res-scope"><span class="res-scope-label">Board Card Runs (30d)</span>' +
+        '<b class="res-scope-val muted">0 card runs</b>' +
+        '<p class="res-scope-note">Direct and chat sessions aren\'t counted as board card runs. Start a workflow or give a card to track per-card metrics.</p></div>' +
+        "</section>"
+      );
+    }
+    return '<section class="res-hero"><p class="res-line dim">No finished runs in the last 30 days. Results appear here when a member finishes a card.</p></section>';
+  }
   var stopped = t.runs - t.done;
   var blockedN = guardEvents().length;
   var bar =
@@ -259,9 +407,12 @@ function resultsHeroMarkup(t) {
     '<div class="res-facts"><span><b>' + esc(fmtTokens(Math.round(t.tokens))) + "</b> tokens</span>" +
     (stopped ? "<span><b>" + stopped + "</b> stopped</span>" : "") +
     (blockedN ? "<span><b>" + blockedN + "</b> blocked by OpenShell</span>" : "") + "</div>";
+  var extraScope = session.tokens > t.tokens
+    ? '<p class="res-cap">All sessions (including direct chat &amp; background turns): <b>' + esc(fmtTokens(Math.round(session.tokens))) + "</b> tokens across " + session.activeMembers + (session.activeMembers === 1 ? " member" : " members") + ".</p>"
+    : "";
   return (
     '<section class="res-hero"><p class="res-line"><b>' + t.done + " of " + t.runs + "</b> runs finished in the last 30 days.</p>" + bar + facts +
-    '<p class="res-cap">A run is one card a member worked. It finishes when the member hands the card in, before your review.</p></section>'
+    '<p class="res-cap">A run is one card a member worked. It finishes when the member hands the card in, before your review.</p>' + extraScope + "</section>"
   );
 }
 /** The cards the squad finished, newest first: who did it, how long it ran and when it landed; each opens its card.
@@ -312,12 +463,16 @@ function renderResultsTable() {
   var totalCost = 0;
   var costKnown = ids.length > 0;
   var any = false;
+  var anyCardRuns = false;
+  var anySessionTokens = false;
   for (var i = 0; i < ids.length; i++) {
     var id = ids[i];
     var m = findMember(id) || { id: id };
     var s = ledgerMemberSummary(id);
     var has = !!(s && s.runs);
+    if (has) anyCardRuns = true;
     var u = memberLive(id).u;
+    if (u && u.tokens30d > 0) anySessionTokens = true;
     if (has || u) any = true;
     var pct = u ? Math.round((100 * u.tokens30d) / maxTokens) : 0;
     var sub = roleLineOf(id);
@@ -335,11 +490,15 @@ function renderResultsTable() {
       '<td class="use"><span class="tbar"><i class="' + (m.tier === "coordinator" ? "gold" : "cyan") + '" style="width:' + pct + '%"></i></span><b>' + esc(u ? fmtTokens(u.tokens30d) : "—") + "</b></td></tr>";
   }
   if (!any) return "";
+  var scopeCap = !anyCardRuns && anySessionTokens
+    ? '<p class="rt-cap">Columns Finished–Tool calls a run count Workboard card runs only. Tokens, 30 days includes all sessions (direct chat, CLI, background, and cards).</p>'
+    : "";
   return (
     '<section class="panel rt" aria-label="Members"><h2>By member</h2><div class="rt-fit"><table class="rt-table"><thead><tr>' +
     '<th scope="col">Member</th><th scope="col" class="num">Finished</th><th scope="col" class="num">Stopped</th><th scope="col" class="num">Tokens a run</th>' +
     '<th scope="col" class="num">Typical time</th><th scope="col" class="num">Tool calls a run</th>' + (showCost ? '<th scope="col" class="num">Cost a run</th>' : "") +
     '<th scope="col">Tokens, 30 days</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+    scopeCap +
     (costKnown ? '<p class="rt-cap">Cost, 30 days: $' + totalCost.toFixed(2) + "</p>" : "") + "</section>"
   );
 }

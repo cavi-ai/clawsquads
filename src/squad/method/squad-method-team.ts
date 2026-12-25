@@ -2,7 +2,7 @@
 import path from "node:path";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
-import { listFirstClassMembers, listWorkflows } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, listWorkflows } from "../../manifest/squad-manifest.js";
 import { parseRoleRef } from "../../manifest/role-source.js";
 import { agentSandboxMode, hostDefaultBackend } from "../../host/host-sandbox.js";
 import {
@@ -259,6 +259,36 @@ export const TEAM_RULES: readonly MethodRule[] = [
     },
   },
   {
+    code: "shared-ref-collision",
+    severity: "error",
+    summary: "sharedMembers ids do not collide with local members, ephemerals, or other shared refs",
+    check: (m) => {
+      const refs = listSharedMembers(m);
+      if (!refs.length) return [];
+      const local = new Map<string, string>();
+      for (const member of listFirstClassMembers(m)) local.set(member.id, member.tier);
+      for (const eph of m.ephemerals) local.set(eph.id, "ephemeral");
+      const seen = new Set<string>();
+      return refs.flatMap((ref, i) => {
+        const collision = local.get(ref.id);
+        if (collision) {
+          return [{
+            path: `sharedMembers.${i}.id`,
+            message: `shared member ${JSON.stringify(ref.id)} collides with local ${collision} ${JSON.stringify(ref.id)}`,
+          }];
+        }
+        if (seen.has(ref.id)) {
+          return [{
+            path: `sharedMembers.${i}.id`,
+            message: `shared member ${JSON.stringify(ref.id)} is listed more than once`,
+          }];
+        }
+        seen.add(ref.id);
+        return [];
+      });
+    },
+  },
+  {
     code: "host-member-missing",
     severity: "error",
     summary: "a host member exists on the host",
@@ -332,7 +362,7 @@ export const TEAM_RULES: readonly MethodRule[] = [
       const allowed = delegation[coordinator.id];
       // `*` is the whole roster (`agents/subagents/spawn/subagent-target-policy.ts`).
       if (allowed?.includes("*")) return [];
-      const targets = members.slice(1).map((member) => member.id);
+      const targets = [...members.slice(1).map((member) => member.id), ...listSharedMembers(m).map((ref) => ref.id)];
       const missing = targets.filter((id) => !allowed?.includes(id));
       if (!missing.length) return [];
       return [

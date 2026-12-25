@@ -154,11 +154,13 @@ export type BuildMemberConfigPatchOptions = {
   runtimeLaneTools?: (agentId: string) => readonly string[];
   /** True when a member has callable ephemeral lanes (triggers `delegationMode: "prefer"`). */
   hasCallableLanes?: (agentId: string) => boolean;
+  /** Authorized cross-squad shared service member ids the consumer coordinator may spawn. */
+  sharedMemberIds?: readonly string[];
 };
 
 /**
  * The delegation allowlist for one member this plugin creates. The coordinator gets every other standing member —
- * host-attached ones included, since a target only has to name an agent in the host roster —
+ * host-attached ones and authorized shared service refs included, since a target only has to name an agent in the host roster —
  * plus the native delegation preference. Specialists get only their named delegates.
  * Each managed member also gets the backing agents of profiles it may spawn.
  */
@@ -167,16 +169,20 @@ function memberSubagents(
   actions: SquadConfiguredAction[],
   backings: NonNullable<BuildMemberConfigPatchOptions["backings"]>,
   hasCallableLanes?: (agentId: string) => boolean,
+  sharedMemberIds?: readonly string[],
 ): SquadMemberSubagents {
   const backing = backingIdsForMember(backings, action);
   // Sorted, not in action order: `plan` walks the roster while `apply` groups created members before
   // attaches, so an unsorted list would make the previewed patch differ from the written one for a
   // squad that declares a host member before a provisioned one.
-  const others = actions
+  const localOthers = actions
     .filter((other) => other.agentId !== action.agentId &&
       (action.tier === "coordinator" || (other.tier === "specialist" && action.delegates?.includes(other.agentId))))
-    .map((other) => other.agentId)
-    .sort();
+    .map((other) => other.agentId);
+  const shared = action.tier === "coordinator" && sharedMemberIds?.length
+    ? sharedMemberIds.filter((id) => id !== action.agentId)
+    : [];
+  const others = dedupe([...localOthers, ...shared]).sort();
   const prefer = others.length > 0 || backing.length > 0 || hasCallableLanes?.(action.agentId) === true;
   return {
     allowAgents: [...others, ...backing],
@@ -201,7 +207,9 @@ export function buildMemberConfigPatch(
   for (const action of actions) {
     const grant = memberToolGrants(action);
     const delegation =
-      action.kind !== "attach" ? { subagents: memberSubagents(action, actions, options.backings ?? [], options.hasCallableLanes) } : {};
+      action.kind !== "attach"
+        ? { subagents: memberSubagents(action, actions, options.backings ?? [], options.hasCallableLanes, options.sharedMemberIds) }
+        : {};
     const sandboxed =
       action.kind !== "attach" ? Boolean(action.sharedMountConfig) : options.hostSandboxed?.(action.agentId) === true;
     const hostBackend = options.hostBackend?.(action.agentId);

@@ -11,17 +11,13 @@ import type { Skin, SkinShape } from "../manifest/skins.js";
 import type { SquadEphemeral, SquadSpecialist, SquadManifest } from "../manifest/squad-manifest.js";
 import { MEMORY_HOST_TOOLS } from "../squad/squad-tools.js";
 import { applyMemberRuntime as writeMemberRuntime } from "./member-runtime.js";
+import { deriveDomain, formForHostAgent, inferHostRole, type HostCatalog } from "./host-agent-form.js";
+
+export { deriveDomain, formForHostAgent, inferHostRole } from "./host-agent-form.js";
 
 // Keep the name used by the plain browser script when this function is serialized.
 const applyMemberRuntime = writeMemberRuntime;
 
-/** A host read that arrived, or one that did not. */
-type HostRead<T> = { ok: true; data: T } | { ok: false };
-/** What the forms read of the host catalog: its agents and the workspace skills it scanned. */
-type HostCatalog = {
-  agents: HostRead<{ id: string; workspace?: string; inSquad?: string }[]>;
-  scanWorkspaceSkills?: HostRead<unknown[]>;
-};
 /** What a form reads of an archetype. */
 type ArchetypeSeed = { tier: "specialist" | "ephemeral"; role?: string; domain?: string; purpose?: string };
 
@@ -104,21 +100,6 @@ function splitList(value: string | undefined): string[] {
     .split(",")
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
-}
-
-/**
- * A member's domain, derived from its workspace directory: the kebab of the workspace's basename
- * with a leading "workspace-" segment stripped (".../workspace-marketing" gives "marketing",
- * ".../support-desk" gives "support-desk"). Falls back to the agent's id when there is no workspace, or
- * the derived slug is empty, so it always satisfies the domain schema because a host agent id does.
- */
-export function deriveDomain(agent: { id: string; workspace?: string }): string {
-  if (!agent.workspace) return agent.id;
-  const trimmed = String(agent.workspace).replace(/\/+$/, "");
-  const base = trimmed.slice(trimmed.lastIndexOf("/") + 1);
-  const slug = base.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  const stripped = slug.startsWith("workspace-") ? slug.slice("workspace-".length).replace(/^-+/, "") : slug;
-  return stripped || agent.id;
 }
 
 /** Every shape token, filled from skin.shape where the skin sets it and the defaults elsewhere.
@@ -338,31 +319,6 @@ export function formForArchetype(archetype: ArchetypeSeed): NodeForm {
     id: "",
     isNew: true,
     fields: { role: archetype.role || "", model: "", domain: archetype.domain || "", extraSharedRoots: "" },
-  };
-}
-
-/**
- * The Existing-agent form: a specialist attached from the host roster instead of created by up.
- * hostAgent defaults to the first squad-eligible agent the catalog reports. There is no model field:
- * a host specialist never overrides the host's own model choice. role and domain are pre-derived
- * (never blank) so a save never trips the doctor's coordinator-role or specialist-domain errors:
- * role is always "member", domain is deriveDomain(agent) unless takenDomains (the manifest's existing
- * specialist domains) already claims it, in which case the agent's own id breaks the tie. `pick` names
- * the agent to start on instead of the first.
- */
-export function formForHostAgent(catalog: HostCatalog, takenDomains?: ReadonlySet<string>, pick?: string): NodeForm {
-  const available = catalog.agents.ok ? catalog.agents.data.filter((agent) => !agent.inSquad) : [];
-  const first = pick ? available.find((agent) => agent.id === pick) : available[0];
-  let domain = "";
-  if (first) {
-    const derived = deriveDomain(first);
-    domain = takenDomains && takenDomains.has(derived) ? first.id : derived;
-  }
-  return {
-    kind: "member",
-    id: first ? first.id : "",
-    isNew: true,
-    fields: { source: "host", hostAgent: first ? first.id : "", role: "member", domain },
   };
 }
 
@@ -693,7 +649,7 @@ export const EDIT_MODEL_RULES = {
     MEMORY_ADAPTER_OPTIONS, MEMORY_ADAPTER_HELP, MEMORY_VAULT_MAX_LEN, ABSOLUTE_PATH_RE,
   },
   functions: [
-    capitalize, splitList, deriveDomain, resolveSkinShape, manifestSpecialist, manifestEphemeral,
+    capitalize, splitList, deriveDomain, inferHostRole, resolveSkinShape, manifestSpecialist, manifestEphemeral,
     formForMember, formForEphemeral, runsInOf, applyRunsIn, formForSquad, projectRowsFromFields,
     nextStepsModel, formForArchetype, formForHostAgent, appendEphemerals, applyMemoryFields, applySquadForm, buildProposedManifest,
   ],

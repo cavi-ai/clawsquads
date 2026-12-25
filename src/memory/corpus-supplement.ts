@@ -8,6 +8,7 @@
 // nothing back.
 //
 import { resolveMemberScope, writableScopes } from "../squad/squad-memory.js";
+import { isAuthorizedSharedRef, resolveSessionSquadId, sessionSquadId } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import { factHitToCanonicalSearchResult, factToCanonicalGetResult } from "./adapters/canonical-format.js";
 import { configuredObsidianVault, readObsidianNote, searchObsidianVault } from "./adapters/obsidian-vault-adapter.js";
@@ -19,6 +20,12 @@ const CORPUS = "clawsquads";
 export type SquadMemoryCorpusSupplementDeps = {
   /** The caller's squad, by the agent id the host reports for the tool call. */
   squadForMember: (agentId: string) => SquadManifest | null;
+  /** Optional lookup by squad id for cross-squad shared service card sessions. */
+  squadForId?: (squadId: string) => SquadManifest | null;
+  /** Optional list of known squad ids for disambiguating hyphenated Workboard session keys. */
+  squadIds?: () => string[];
+  /** Optional explicit authorization check for consumer squads. */
+  isAuthorizedConsumer?: (targetAgentId: string, consumerSquadId: string) => boolean;
   /** The same per-squad store resolver `registerSquadMemoryTools` uses — never a second handle. */
   storeFor: (manifest: SquadManifest) => MemoryStore;
 };
@@ -49,26 +56,44 @@ function parseLookup(lookup: string, squadId: string): string | undefined {
 export function createSquadMemoryCorpusSupplement(
   deps: SquadMemoryCorpusSupplementDeps,
 ): CanonicalMemoryCorpusProvider {
+  const resolveActive = (agentId: string, sessionKey?: string): { manifest: SquadManifest; isGuest: boolean } | null => {
+    const home = deps.squadForMember(agentId);
+    if (!home) return null;
+    if (sessionKey && deps.squadForId) {
+      const sid = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
+      if (!sid && sessionSquadId(sessionKey)) return null;
+      if (sid && sid !== home.id) {
+        const consumer = deps.squadForId(sid);
+        if (!consumer || !isAuthorizedSharedRef(home, consumer, agentId) ||
+            (deps.isAuthorizedConsumer && !deps.isAuthorizedConsumer(agentId, consumer.id))) return null;
+        return { manifest: consumer, isGuest: true };
+      }
+    }
+    return { manifest: home, isGuest: false };
+  };
   return {
-    async search({ query, maxResults = 8, agentId }) {
+    async search(params) {
+      const { query, maxResults = 8, agentId, agentSessionKey } = params;
       if (!agentId) {
         return [];
       }
-      const manifest = deps.squadForMember(agentId);
-      if (!manifest) {
+      const active = resolveActive(agentId, agentSessionKey);
+      if (!active) {
         return [];
       }
-      const resolved = resolveMemberScope(manifest, agentId);
+      const { manifest, isGuest } = active;
+      const resolved = isGuest ? { ok: true as const, scope: {} } : resolveMemberScope(manifest, agentId);
       if (!resolved.ok) {
         return [];
       }
       // One call: a member's own scope already reads its domain's shared facts and the squad's
       // (scopeFilter ORs both in), so there is nothing a second, wider call would add — and the
       // wider {} scope means something else entirely to `recall` (the operator's unrestricted view).
+      // Guest service sessions always pass `sharedOnly: true` so private/domain scopes never leak.
       const store = deps.storeFor(manifest);
-      const vault = configuredObsidianVault(manifest);
+      const vault = isGuest ? undefined : configuredObsidianVault(manifest);
       const [hits, notes] = await Promise.all([
-        store.recall({ query, scope: resolved.scope, limit: maxResults }),
+        store.recall({ query, scope: resolved.scope, ...(isGuest ? { sharedOnly: true } : {}), limit: maxResults }),
         vault ? searchObsidianVault(vault, query, maxResults).catch(() => []) : [],
       ]);
       // Ascending: RecallHit.score is an FTS5 rank, where lower is the better match.
@@ -82,16 +107,19 @@ export function createSquadMemoryCorpusSupplement(
         .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
         .slice(0, maxResults);
     },
-    async get({ lookup, agentId }) {
+    async get(params) {
+      const { lookup, agentId, agentSessionKey } = params;
       if (!agentId) {
         return null;
       }
-      const manifest = deps.squadForMember(agentId);
-      if (!manifest) {
+      const active = resolveActive(agentId, agentSessionKey);
+      if (!active) {
         return null;
       }
+      const { manifest, isGuest } = active;
       const prefix = `squad/${manifest.id}/obsidian/`;
       if (lookup.startsWith(prefix)) {
+        if (isGuest) return null;
         const vault = configuredObsidianVault(manifest);
         if (!vault || !resolveMemberScope(manifest, agentId).ok) return null;
         const note = await readObsidianNote(vault, lookup.slice(prefix.length)).catch(() => undefined);
@@ -106,7 +134,8 @@ export function createSquadMemoryCorpusSupplement(
       if (!fact) {
         return null;
       }
-      if (!inScope(fact, writableScopes(manifest, agentId))) {
+      const allowedScopes: readonly MemoryScope[] = isGuest ? [{}] : writableScopes(manifest, agentId);
+      if (!inScope(fact, allowedScopes)) {
         return null;
       }
       return factToCanonicalGetResult(CORPUS, manifest, fact);

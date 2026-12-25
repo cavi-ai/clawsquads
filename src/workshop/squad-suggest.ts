@@ -1,8 +1,8 @@
-// Squad suggestions for the Workshop: host agents filling open roles, idle members, unbounded
-// director toolsets, homogeneous ephemeral models, and pending audit findings.
+// Squad health checks (idle members, unbounded director toolsets, homogeneous ephemeral models)
+// and pending workflow audit suggestions (model swaps, skill patches) for Workshop.
 import type { LedgerWorkflowGrade } from "../ledger/ports/workflow-grades.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { openRoleSlots, skillForSlot, type SkillsByMember, type SpecialistSlot } from "../workflow/workflow-patterns.js";
+import type { SkillsByMember, SpecialistSlot } from "../workflow/workflow-patterns.js";
 
 export const SQUAD_ITEM_PREFIX = "squad:";
 export const IDLE_DAYS = 14;
@@ -13,7 +13,6 @@ const DIRECTOR_ROLE_RE = /\b(director|lead|orchestrator|manager|producer|coordin
 export type HostAgentSkills = { id: string; name?: string; skills: readonly string[] };
 
 export type SquadSuggestionKind =
-  | "host-agent-fit"
   | "idle-member"
   | "broad-lead-tools"
   | "model-assignment"
@@ -71,50 +70,18 @@ export type SquadSuggestInput = {
 
 export const isSquadSuggestionId = (id: string): boolean => id.startsWith(SQUAD_ITEM_PREFIX);
 
-const names = (list: readonly { name: string }[]): string => list.map((entry) => entry.name).join("; ");
 const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
-
-/** One host agent per role slot no member fills: the first by id with a skill named for the slot. */
-function hostAgentFits(input: SquadSuggestInput): SquadSuggestion[] {
-  const inSquad = new Set(listFirstClassMembers(input.manifest).map((member) => member.id));
-  const agents = [...(input.hostAgents ?? [])].filter((agent) => !inSquad.has(agent.id)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const offered = new Set<string>();
-  return openRoleSlots(input.manifest, input.skills ?? {}).flatMap((open): SquadSuggestion[] => {
-    const fit = agents.flatMap((agent) => {
-      const skill = offered.has(agent.id) ? undefined : skillForSlot(open.slot, agent.skills);
-      return skill ? [{ agent, skill }] : [];
-    })[0];
-    if (!fit) return [];
-    offered.add(fit.agent.id);
-    const label = fit.agent.name && fit.agent.name !== fit.agent.id ? `${fit.agent.name} (${fit.agent.id})` : fit.agent.id;
-    const needs = open.workflows.filter((workflow) => workflow.required);
-    const shares = open.workflows.filter((workflow) => !workflow.required);
-    return [
-      {
-        id: `${SQUAD_ITEM_PREFIX}host-agent-fit:${open.slot}:${fit.agent.id}`,
-        kind: "host-agent-fit",
-        title: `Add ${label} as the squad's ${open.slot}`,
-        why: [
-          `No member of the squad fills the ${open.slot} role.`,
-          `${label} is an agent on this host with the skill ${fit.skill}, which fits ${open.slot} steps.`,
-          ...(needs.length ? [`Workflows that need a ${open.slot}: ${names(needs)}.`] : []),
-          ...(shares.length ? [`Workflows where the coordinator takes the ${open.slot} steps until then: ${names(shares)}.`] : []),
-        ],
-        evidence: [`skill ${fit.skill} (${fit.agent.id})`],
-        agent: { id: fit.agent.id, slot: open.slot, skill: fit.skill },
-      },
-    ];
-  });
-}
 
 /**
  * A specialist whose last recorded run is more than IDLE_DAYS old, or that has none since it was
  * first recorded more than IDLE_DAYS ago, while another member has run inside that time.
  */
-function idleMembers(input: SquadSuggestInput): SquadSuggestion[] {
+export const SQUAD_IDLE_MS = IDLE_DAYS * DAY_MS;
+
+export function suggestIdleMembers(input: SquadSuggestInput): SquadSuggestion[] {
   const { manifest, now } = input;
   const last = input.lastRunAt ?? {};
-  const since = now - IDLE_DAYS * DAY_MS;
+  const since = now - SQUAD_IDLE_MS;
   const members = listFirstClassMembers(manifest);
   return members.slice(1).flatMap((member): SquadSuggestion[] => {
     const lastRunAt = last[member.id];
@@ -281,15 +248,22 @@ function auditSuggestions(input: SquadSuggestInput): SquadSuggestion[] {
 }
 
 /**
- * The squad suggestions for one squad: host agents that fit an open role, idle members,
- * unbounded director toolsets, homogeneous ephemeral models, and pending audit suggestions.
+ * Squad staffing and health checks (surfaced in Members / Team Check rather than Workshop):
+ * idle members, unbounded director toolsets, and homogeneous ephemeral models.
  */
-export function suggestSquadChanges(input: SquadSuggestInput): SquadSuggestion[] {
+export function suggestSquadHealthChecks(input: SquadSuggestInput): SquadSuggestion[] {
   return [
-    ...hostAgentFits(input),
-    ...idleMembers(input),
+    ...suggestIdleMembers(input),
     ...broadLeadTools(input),
     ...homogeneousModels(input),
-    ...auditSuggestions(input),
   ];
+}
+
+/**
+ * The Workshop's non-workflow audit suggestions for one squad: pending `model_change` and
+ * `skill_patch` items from recent workflow audits. Host-agent recruitment cards and staffing
+ * health checks live on the Members / Team Check surface instead of Workshop.
+ */
+export function suggestSquadChanges(input: SquadSuggestInput): SquadSuggestion[] {
+  return [...auditSuggestions(input)];
 }

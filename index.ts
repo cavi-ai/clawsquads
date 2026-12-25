@@ -11,7 +11,7 @@ import {
 import { CLAWSQUADS_PLUGIN_ID, resolveClawsquadsPluginConfig, resolveSquadsDir, resolveWorkshopMode } from "./src/config.js";
 import { registerClawsquadsCli } from "./src/cli.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "./src/manifest/squad-manifest-file.js";
-import { createSquadRegistry, findNativeAgentClaim, routerFor } from "./src/squad/squad-registry.js";
+import { createSquadRegistry, findNativeAgentClaim, isAuthorizedConsumer, routerFor } from "./src/squad/squad-registry.js";
 import { registerEphemeralSpawnHook } from "./src/profiles/ephemeral/ephemeral-spawn-hook.js";
 import { createLaneSessionRegistry, registerLaneRuntimeEnforcement } from "./src/profiles/ephemeral/lane-runtime-enforce.js";
 import { syncSquadMemberDocs } from "./src/profiles/member/member-sync.js";
@@ -236,6 +236,9 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     api.registerMemoryCorpusSupplement(
       createSquadMemoryCorpusSupplement({
         squadForMember: (id) => registry.byMember(id)?.manifest ?? null,
+        squadForId: (id) => registry.get(id)?.manifest ?? null,
+        squadIds: () => router.squadIds(),
+        isAuthorizedConsumer: (agentId, consumerSquadId) => isAuthorizedConsumer(registry, agentId, consumerSquadId),
         storeFor: memoryStoreFor,
       }),
     );
@@ -321,6 +324,8 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       store: ledger,
       registerToolCompletion: (observer) => { observeToolCompletion = observer; },
       memberSquad: (id) => registry.byMember(id)?.manifest ?? null,
+      squadForId: (id) => registry.get(id)?.manifest ?? null,
+      squadIds: () => router.squadIds(),
       sessionLane: (sessionKey, agentId) => {
         const lane = laneRegistry.getActiveLane(sessionKey);
         return lane?.agentId === agentId ? { squadId: lane.squadId, profileId: lane.profileId } : undefined;
@@ -331,6 +336,8 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       call: callGateway,
       run,
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
+      squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+      squadIds: () => router.squadIds(),
       readHostConfig,
     });
     // A finished member run triggers one board pass so dependent cards start without a click.
@@ -388,6 +395,8 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       onAssignment: notifications.onAssignment,
       readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? null,
+      squadForId: (id) => registry.get(id)?.manifest ?? null,
+      isAuthorizedConsumer: (agentId, consumerSquadId) => isAuthorizedConsumer(registry, agentId, consumerSquadId),
       squadIds: () => router.squadIds(),
       ledger,
       callGateway,

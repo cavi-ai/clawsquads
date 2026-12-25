@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { type ClawsquadsCliDeps } from "../../src/cli.js";
 import { openLedger } from "../../src/ledger/store.js";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { buildCli, roots, tempRoot, writeManifest } from "../helpers/cli-fixtures.js";
 
 afterEach(async () => {
@@ -188,19 +189,21 @@ describe("clawsquads init", () => {
     ]);
   });
 
-  it("rejects a preset combined with a specialist", async () => {
+  it("allows combining a preset with a specialist flag (hybrid mode)", async () => {
     const root = await tempRoot();
+    const manifestPath = path.join(root, "squad.json");
     const cli = buildCli();
-    await expect(
-      cli.run("clawsquads init", {
-        id: "squad-alpha",
-        shared: path.join(root, "shared"),
-        private: path.join(root, "private"),
-        preset: "media-production",
-        specialist: ["member-two"],
-        manifest: path.join(root, "squad.json"),
-      }),
-    ).rejects.toThrow(/--preset defines the squad's specialists/);
+    await cli.run("clawsquads init", {
+      id: "squad-alpha",
+      shared: path.join(root, "shared"),
+      private: path.join(root, "private"),
+      preset: "media-production",
+      specialist: ["member-two"],
+      manifest: manifestPath,
+    });
+    const parsed = parseSquadManifest(JSON.parse(await fs.readFile(manifestPath, "utf8")));
+    expect(parsed.ok).toBe(true);
+    expect(parsed.ok && parsed.manifest.specialists.some((s) => s.id === "member-two")).toBe(true);
   });
 
   it("defaults to Starter Squad when neither --coordinator nor --preset is given", async () => {

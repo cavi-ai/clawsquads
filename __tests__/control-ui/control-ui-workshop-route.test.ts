@@ -35,7 +35,7 @@ function harness(mode?: "propose" | "auto") {
   const run: ClawCommandRunner = async (args) => {
     calls.push(args);
     if (args[0] === "skills") {
-      return { code: 0, stdout: JSON.stringify({ skills: args[3] === "member-three" ? [{ name: "code-review", eligible: true, bundled: false }] : [] }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ skills: args[3] === "member-three" ? [{ name: "code-review", eligible: true, source: "openclaw-workspace", bundled: false }] : [] }), stderr: "" };
     }
     if (args[0] === "workboard" && args[1] === "list") return { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" };
     if (args[0] === "agents") return { code: 0, stdout: "[]", stderr: "" };

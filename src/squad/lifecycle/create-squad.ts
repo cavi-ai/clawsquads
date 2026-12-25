@@ -8,13 +8,14 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { deriveHostMember } from "../../host/member/host-member-derive.js";
+import { availableLocalModel } from "../../host/catalog/model-catalog.js";
 import { listHostAgents, listHostAgentsFromConfig, type HostAgent } from "../../host/host-roster.js";
 import { SQUAD_VERSION_DEFAULT } from "../../manifest/squad-version.js";
 import { DEFAULT_PRESET, instantiatePreset, loadPreset, listPresetNames, UnknownPresetError } from "../../templates/presets.js";
-import { buildDoctorContext, runSquadDoctor } from "../health/squad-doctor.js";
+import { buildDoctorContext, listHostModelsFull, runSquadDoctor } from "../health/squad-doctor.js";
 import { setupModelIssue, withSetupRouting, type SetupModelChoices } from "../routing/model-routing.js";
 import type { ModelRouting } from "../../manifest/squad-manifest.js";
-import { newSquadSandbox, parseSquadManifest, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, newSquadSandbox, parseSquadManifest, type SquadManifest } from "../../manifest/squad-manifest.js";
 import type { DoctorFinding } from "../squad-method.js";
 import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
 import { ManifestExistsError } from "../../manifest/squad-history.js";
@@ -42,7 +43,9 @@ export type CreateSquadArgs = SetupModelChoices & {
   privateRoot?: string;
   /** A host agent that leads a preset squad in place of the preset's own coordinator. */
   coordinator?: string;
-  /** Build the manifest straight from the host roster instead of a preset — see `membersManifest`. */
+  /** Optional map of preset role id -> host agent id for hybrid preset + host creation. */
+  hostOverrides?: Record<string, string>;
+  /** Build the manifest straight from the host roster, or attach extra/override members alongside a preset. */
   members?: CreateSquadMemberArg[];
 };
 
@@ -167,7 +170,24 @@ async function writeNewSquad(
   manifestObject: unknown,
   options: { roster?: HostAgent[]; withSharedDir?: boolean; setup?: Record<string, unknown> } = {},
 ): Promise<CreateSquadResult> {
-  const setup = options.setup;
+  let setup = options.setup;
+  const routing = setup?.modelRouting;
+  const needsAutoLocal =
+    (routing === "prefer-local" || routing === "local-only") &&
+    !trimmedString(setup?.localModel) &&
+    !setup?.roleModels;
+  const original = needsAutoLocal ? parseSquadManifest(manifestObject) : undefined;
+  const hasManaged = original?.ok && (original.manifest.ephemerals.length > 0 ||
+    listFirstClassMembers(original.manifest).some((member) => member.source !== "host"));
+  if (hasManaged && setup) {
+    try {
+      const models = await listHostModelsFull(deps.run, { fallbackAgentId: options.roster?.[0]?.id ?? null });
+      const recommended = models.find((model) => availableLocalModel(model));
+      if (recommended) setup = { ...setup, localModel: recommended.key };
+    } catch {
+      // Leave setup unchanged so setupModelIssue reports the exact actionable error.
+    }
+  }
   let routed: unknown;
   try {
     routed = withSetupRouting(manifestObject, setup?.modelRouting, setup?.localModel, setup);
@@ -187,8 +207,8 @@ async function writeNewSquad(
   if (errors.length) {
     return { ok: false, errors: errors.map((f) => `${f.code} ${f.path}: ${f.message}`), findings: doctor.findings };
   }
-  if (options.setup) {
-    const issue = setupModelIssue(finalManifest, options.setup.localModel, ctx.modelsFull, options.setup);
+  if (setup) {
+    const issue = setupModelIssue(finalManifest, setup.localModel, ctx.modelsFull, setup);
     if (issue) return { ok: false, errors: [issue], findings: [] };
   }
   const mkdir = deps.mkdir ?? ((dir: string) => fs.mkdir(dir, { recursive: true }));
@@ -275,8 +295,9 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
   if (existsSync(manifestPath) || deps.registry.get(id)) {
     return { ok: false, errors: [`a squad ${JSON.stringify(id)} already exists at ${manifestPath}`], findings: [] };
   }
-  // members is the "build it from the roster" path — an alternative to a preset, not a modifier of
-  // one — so it only takes over when no preset was named; an explicit preset always wins.
+  // Build straight from the host roster/members only when no preset was named.
+  // When a preset IS named, hostOverrides and members merge onto the preset cleanly (hybrid creation)
+  // without dropping roleModels, memberNames, skin, or namingTheme.
   if (args.members !== undefined && trimmedString(args.preset) === undefined) {
     if (args.roleModels !== undefined) return { ok: false, errors: ["Choose a preset to set roleModels."], findings: [] };
     return createSquadFromMembers(deps, args, id, home, manifestPath);
@@ -294,26 +315,115 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
   }
   const namingTheme = trimmedString(args.namingTheme);
   const presetName = trimmedString(args.preset) ?? DEFAULT_PRESET;
+  const hostOverridesRaw = args.hostOverrides && typeof args.hostOverrides === "object" && !Array.isArray(args.hostOverrides)
+    ? Object.fromEntries(
+        Object.entries(args.hostOverrides as Record<string, unknown>)
+          .map(([k, v]) => [k.trim(), trimmedString(v)] as const)
+          .filter((entry): entry is readonly [string, string] => Boolean(entry[0] && entry[1])),
+      )
+    : undefined;
   let manifestObject: unknown;
+  let hybridRoster: HostAgent[] | undefined;
   try {
-    manifestObject = instantiatePreset(await loadPreset(presetName), {
+    const preset = await loadPreset(presetName);
+    const coordOverride = trimmedString(args.coordinator) ?? hostOverridesRaw?.[preset.coordinator.id];
+    manifestObject = instantiatePreset(preset, {
       backend: args.backend,
       squadId: id,
       sharedDir: trimmedString(args.sharedDir) ?? path.join(home, "shared"),
       privateRoot: trimmedString(args.privateRoot) ?? path.join(home, "private"),
       name: trimmedString(args.name),
-      coordinator: trimmedString(args.coordinator),
+      coordinator: coordOverride,
       ...(skin ? { skin } : {}),
       ...(namingTheme ? { namingTheme } : {}),
       ...(parsedNames.memberNames ? { memberNames: parsedNames.memberNames } : {}),
     });
+    const hasHybridSpecialists = Boolean(hostOverridesRaw && Object.keys(hostOverridesRaw).length > 0) || Array.isArray(args.members);
+    if (hasHybridSpecialists) {
+      try {
+        hybridRoster = listHostAgentsFromConfig(deps.hostConfig) ?? await listHostAgents(deps.run);
+      } catch {
+        hybridRoster = [];
+      }
+      const hostById = new Map((hybridRoster ?? []).map((agent) => [agent.id, agent] as const));
+      const draft = manifestObject as {
+        coordinator: { id: string; source?: string; role?: string };
+        specialists: Array<{ id: string; source?: string; role?: string; domain?: string; [key: string]: unknown }>;
+        ephemerals?: Array<{ owner?: string; [key: string]: unknown }>;
+        workflows?: Array<{ steps: Array<{ runner: string; [key: string]: unknown }>; [key: string]: unknown }>;
+      };
+      const renameMap = new Map<string, string>();
+      if (hostOverridesRaw) {
+        for (const [roleId, hostId] of Object.entries(hostOverridesRaw)) {
+          if (roleId === preset.coordinator.id) continue;
+          const scopedId = `${id}-${roleId}`;
+          const idx = draft.specialists.findIndex((s) => s.id === scopedId);
+          if (idx === -1) continue;
+          const prev = draft.specialists[idx]!;
+          draft.specialists[idx] = {
+            id: hostId,
+            source: "host",
+            ...(prev.role ? { role: prev.role } : {}),
+            ...(prev.domain ? { domain: prev.domain } : {}),
+          };
+          renameMap.set(scopedId, hostId);
+        }
+      }
+      if (Array.isArray(args.members)) {
+        const parsedMembers = parseMemberArgs(args.members);
+        if (!parsedMembers.ok) return { ok: false, errors: parsedMembers.errors, findings: [] };
+        const existingIds = new Set([draft.coordinator.id, ...draft.specialists.map((s) => s.id)]);
+        const takenDomains = new Set(draft.specialists.map((s) => s.domain).filter((d): d is string => Boolean(d)));
+        for (const entry of parsedMembers.entries) {
+          if (existingIds.has(entry.id)) continue;
+          existingIds.add(entry.id);
+          const resolvedSource = entry.source ?? "host";
+          if (resolvedSource === "host") {
+            const derived = deriveHostMember(hostById.get(entry.id) ?? { id: entry.id }, {
+              coordinator: false,
+              takenDomains,
+              explicitRole: entry.role,
+            });
+            if ("domain" in derived && derived.domain) takenDomains.add(derived.domain);
+            draft.specialists.push({
+              ...derived,
+              ...(entry.role ? { role: entry.role } : {}),
+              ...(!entry.domain ? {} : { domain: entry.domain }),
+              ...(entry.model ? { model: entry.model } : {}),
+              ...(entry.name ? { identity: { name: entry.name } } : {}),
+            });
+          } else {
+            const domain = entry.domain ?? entry.id;
+            takenDomains.add(domain);
+            draft.specialists.push({
+              id: entry.id,
+              source: "agent",
+              role: entry.role ?? "specialist",
+              domain,
+              ...(entry.model ? { model: entry.model } : {}),
+              ...(entry.name ? { identity: { name: entry.name } } : {}),
+            });
+          }
+        }
+      }
+      if (renameMap.size > 0) {
+        for (const eph of draft.ephemerals ?? []) {
+          if (eph.owner && renameMap.has(eph.owner)) eph.owner = renameMap.get(eph.owner);
+        }
+        for (const wf of draft.workflows ?? []) {
+          for (const step of wf.steps) {
+            if (renameMap.has(step.runner)) step.runner = renameMap.get(step.runner)!;
+          }
+        }
+      }
+    }
   } catch (error) {
     if (error instanceof UnknownPresetError) {
       return { ok: false, errors: [`unknown preset ${JSON.stringify(presetName)}; available: ${(await listPresetNames()).join(", ")}`], findings: [] };
     }
     throw error;
   }
-  return writeNewSquad(deps, { id, home, manifestPath }, manifestObject, { setup: args });
+  return writeNewSquad(deps, { id, home, manifestPath }, manifestObject, { roster: hybridRoster, setup: args });
 }
 
 /**

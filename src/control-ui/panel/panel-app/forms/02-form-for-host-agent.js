@@ -1,6 +1,10 @@
-/** The agent an /add=host:<id> link names; "" for the plain Existing-agent form. */
-function hostAddPick() {
-  return state.add && state.add.indexOf("host:") === 0 ? state.add.slice(5) : "";
+/** The agent and optional role named by an /add=host:<id>?role=<role> link. */
+function hostAddPick(field) {
+  if (!state.add || state.add.indexOf("host:") !== 0) return "";
+  var target = state.add.slice(5);
+  var query = target.indexOf("?");
+  if (field === "role") return query < 0 ? "" : new URLSearchParams(target.slice(query + 1)).get("role") || "";
+  return query < 0 ? target : target.slice(0, query);
 }
 
 /** The From-a-Template form: a specialist up creates with templates add; a host role by default. */

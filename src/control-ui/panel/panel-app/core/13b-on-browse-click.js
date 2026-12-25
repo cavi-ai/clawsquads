@@ -273,6 +273,7 @@ document.addEventListener("change", function (ev) {
     if (createChoice.dataset.f === "preset") {
       delete createDraft().roleModels;
       delete createDraft().specialistModel;
+      createDraft().coordinator = createChoice.value ? "" : createDraft().members[0] || "";
       createDraft().skin = "";
       createDraft().memberNames = {};
     }
@@ -288,6 +289,10 @@ document.addEventListener("change", function (ev) {
   var coordinatorRadio = ev.target.closest && ev.target.closest('#view-create [data-f="coordinator"]');
   if (coordinatorRadio) {
     state.create = setCoordinator(createDraft(), coordinatorRadio.value);
+    if (state.create.preset && state.create.roleModels) {
+      var selected = (SNAPSHOT.presets || []).find(function (entry) { return entry.name === state.create.preset; });
+      if (selected) delete state.create.roleModels[selected.coordinator.id];
+    }
     render();
     return;
   }
@@ -329,7 +334,7 @@ document.addEventListener("change", function (ev) {
       if (modelSpan) modelSpan.textContent = (chosen && chosen.model) || "Default";
       if (wsSpan) wsSpan.textContent = (chosen && chosen.workspace) || "Unknown";
       // role/domain are always recomputed on a hostAgent change, never preserving what was typed for the earlier agent.
-      var nextRole = chosen ? "member" : "";
+      var nextRole = chosen ? inferHostRole(chosen) : "";
       var nextDomain = chosen ? deriveDomain(chosen) : "";
       if (chosen && existingLeadDomains(SNAPSHOT.manifest).has(nextDomain)) nextDomain = chosen.id;
       if (roleSpan) roleSpan.textContent = nextRole;

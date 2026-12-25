@@ -337,7 +337,7 @@ describe("buildProposedManifest", () => {
     const form = formForHostAgent(catalog);
     const result = buildProposedManifest(snapshot(), form) as { manifest: SquadManifest };
     const added = result.manifest.specialists.find((specialist) => specialist.id === "scout-2");
-    expect(added).toEqual({ id: "scout-2", source: "host", role: "member", domain: "scout-2" });
+    expect(added).toEqual({ id: "scout-2", source: "host", role: "researcher", domain: "scout-2" });
   });
 
   it("blanking role/domain in the Advanced fields still drops the keys, same as any other member form", () => {

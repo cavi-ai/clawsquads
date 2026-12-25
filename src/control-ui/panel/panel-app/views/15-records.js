@@ -22,14 +22,21 @@ function recordsFetch(query, records, done) {
       render();
     });
 }
-function ensureRecords(force) {
+function ensureRecords(force, revision) {
   if (SNAPSHOT.configured === false) return;
-  if (!force && recordsFor()) return;
+  var current = recordsFor();
+  if (!force && current && (current.pending || revision === undefined || revision === current.revision)) return;
   var squad = SNAPSHOT.squad.id;
-  var records = { squad: squad, loading: true };
+  var records = { squad: squad, revision: revision ?? current?.revision, pending: true, loading: force || !current?.html };
+  if (!force && current?.html) records.html = current.html;
   state.records = records;
   recordsFetch("?records=1", records, function (body) {
-    state.records = { squad: squad, html: body.html || "", error: body.error || "" };
+    records.pending = false;
+    records.loading = false;
+    if (!body.error || !records.html) {
+      records.html = body.html || "";
+      records.error = body.error || "";
+    }
   });
 }
 function openRecord(cardId) {

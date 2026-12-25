@@ -2,8 +2,7 @@ import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { openLedger } from "../../src/ledger/store.js";
-import { listEphemeralBackings } from "../../src/profiles/ephemeral/ephemeral-backing.js";
-import { applyWorkshopItem, discardSquadSuggestion, discardWorkshopItem, findSquadSuggestion, findWorkshopItem, listWorkshop } from "../../src/workshop/workshop.js";
+import { applyWorkshopItem, discardWorkshopItem, findWorkshopItem, listWorkshop } from "../../src/workshop/workshop.js";
 import { notesPass, SCOUT_ITEM, SKILL_ITEM, workshopFixture, workshopHostRun, workshopRun } from "../helpers/workshop-fixture.js";
 
 const roots: string[] = [];
@@ -36,64 +35,25 @@ describe("listWorkshop", () => {
 });
 
 describe("squad suggestions in the list", () => {
-  it("names the host agent whose skill fits a role nobody in the squad fills", async () => {
-    const { deps, manifest } = await workshopFixture(roots);
-    expect((await listWorkshop(deps, manifest())).squad).toEqual([]);
-    const { squad, notes } = await listWorkshop({ ...deps, sources: { run: workshopHostRun } }, manifest());
-    expect(notes).toEqual([]);
-    expect(squad).toHaveLength(1);
-    expect(squad[0]).toMatchObject({ id: SCOUT_ITEM, kind: "host-agent-fit", title: "Add Scout (scout) as the squad's researcher", agent: { id: "scout", slot: "researcher", skill: "deep-research" } });
-  });
-
-  it("offers only agents the Existing-agent form offers: none in another squad, none that backs an ephemeral", async () => {
-    const { deps, manifest } = await workshopFixture(roots, { ephemerals: [{ id: "digger", owner: "atlas", purpose: "Digs through sources.", isolation: "backing", tools: { allow: ["read"] } }] });
-    const backing = listEphemeralBackings(manifest())[0]!;
-    const researcher = (id: string, workspace?: string) => ({ id, ...(workspace ? { workspace } : {}) });
-    const run: typeof workshopRun = async (args) => {
-      if (args[0] === "agents") {
-        return { code: 0, stdout: JSON.stringify([{ id: "atlas" }, { id: "brick" }, { id: "quill" }, researcher(backing.agentId, backing.workspace), researcher("scout"), researcher("zoe")]), stderr: "" };
-      }
-      if (args[0] === "skills" && [backing.agentId, "scout", "zoe"].includes(args[3] ?? "")) {
-        return { code: 0, stdout: JSON.stringify({ skills: [{ name: "deep-research", eligible: true, bundled: false }] }), stderr: "" };
-      }
-      return workshopRun(args);
-    };
-    const offered = async (squadAgents?: () => string[]) =>
-      (await listWorkshop({ ...deps, sources: { run, ...(squadAgents ? { squadAgents } : {}) } }, manifest())).squad
-        .filter((entry) => entry.kind === "host-agent-fit")
-        .map((entry) => entry.agent?.id);
-    expect(await offered()).toEqual(["scout"]);
-    expect(await offered(() => ["atlas", "brick", "quill", "scout"])).toEqual(["zoe"]);
-    expect(await offered(() => ["scout", "zoe"])).toEqual([]);
-  });
-
-  it("stays out of the list once discarded, and is never applied as a workflow", async () => {
-    const fixture = await workshopFixture(roots);
-    const deps = { ...fixture.deps, sources: { run: workshopHostRun } };
-    const before = await fixture.text();
-    expect(await applyWorkshopItem(deps, fixture.manifest(), SCOUT_ITEM)).toEqual({
-      ok: false,
-      errors: [`${SCOUT_ITEM} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`],
-    });
-    expect((await findSquadSuggestion(deps, fixture.manifest(), SCOUT_ITEM)).ok).toBe(true);
-    expect((await discardSquadSuggestion(deps, fixture.manifest(), SCOUT_ITEM)).ok).toBe(true);
-    expect((await listWorkshop(deps, fixture.manifest())).squad).toEqual([]);
-    expect(await discardSquadSuggestion(deps, fixture.manifest(), SCOUT_ITEM)).toEqual({ ok: false, errors: [`no Workshop item "${SCOUT_ITEM}" in squad crew`] });
-    expect(await fixture.text()).toBe(before);
-  });
-
-  it("lists a member whose last recorded run is more than 14 days old while another member works", async () => {
+  it("excludes host-agent-fit recruitment cards and idle-member checks from Workshop", async () => {
     const { deps, manifest } = await workshopFixture(roots);
     const now = Date.UTC(2026, 11, 23, 12);
     const day = 86_400_000;
     const ledger = openLedger(":memory:");
     const ran = (member: string, endedAt: number) =>
       ledger.recordAgentRun({ runId: `${member}-${endedAt}`, member, startedAt: endedAt - 60_000, endedAt, success: true, inputTokens: 10, outputTokens: 5, tokens: 15, calls: 1 });
-    ran("quill", now - 30 * day);
     ran("quill", now - 20 * day);
     ran("brick", now - day);
-    const { squad } = await listWorkshop({ ...deps, sources: { run: workshopRun, activity: ledger }, now: () => now }, manifest());
-    expect(squad.map((entry) => [entry.id, entry.title])).toEqual([["squad:idle-member:quill", "quill has not run in 20 days"]]);
+    const calls: string[][] = [];
+    const run: typeof workshopRun = async (args) => (calls.push(args), workshopHostRun(args));
+    const { squad, notes } = await listWorkshop({ ...deps, sources: { run, activity: ledger }, now: () => now }, manifest());
+    expect(notes).toEqual([]);
+    expect(squad).toEqual([]);
+    expect(calls.some((args) => args[0] === "skills" && args.includes("scout"))).toBe(false);
+    expect(await applyWorkshopItem({ ...deps, sources: { run: workshopHostRun } }, manifest(), SCOUT_ITEM)).toEqual({
+      ok: false,
+      errors: [`${SCOUT_ITEM} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`],
+    });
     ledger.close();
   });
 

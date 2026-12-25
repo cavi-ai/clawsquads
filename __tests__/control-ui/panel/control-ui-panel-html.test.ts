@@ -71,6 +71,37 @@ describe("serializeSnapshotForScript", () => {
 });
 
 describe("renderPanelHtml", () => {
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("uses the selected host coordinator in hybrid creation in Chrome", async ({ onTestFinished }) => {
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    onTestFinished(() => browser.close(), 30_000);
+    const page = await browser.newPage({ viewport: { width: 1160, height: 780 } });
+    page.setDefaultTimeout(5_000);
+    await page.setContent(renderPanelHtml({ ...snapshot(), installed: true, presets: [{
+      name: "starter-squad", displayName: "Starter Squad", description: "Starter squad",
+      coordinator: { id: "lead" }, specialists: [], ephemerals: [],
+    }] }));
+    await page.evaluate(() => {
+      const panel = window as unknown as { state: { view: string; catalog: unknown }; render(): void };
+      panel.state.catalog = {
+        roles: [], domains: [], skills: { ok: true, data: [] }, models: { ok: true, data: [] },
+        agents: { ok: true, data: [{ id: "editor", name: "Editor", workspace: "/s/private/editor" }] },
+      };
+      panel.state.view = "#create";
+      panel.render();
+    });
+    const create = page.locator("#view-create");
+    await create.locator('[data-f="preset"]').selectOption("starter-squad");
+    await create.locator('[data-f="member"][value="editor"]').check();
+    expect(await create.locator('[data-f="coordinator"][value="editor"]').isChecked()).toBe(false);
+    await create.locator('[data-f="coordinator"][value="editor"]').check();
+    const createPayload = await page.evaluate(() => {
+      const panel = window as unknown as { createDraft(): object; createArgs(draft: object): object };
+      return panel.createArgs({ ...panel.createDraft(), id: "hybrid" });
+    });
+    expect(createPayload).toMatchObject({ preset: "starter-squad", coordinator: "editor" });
+  }, 20_000);
+
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("shows the host-wide memory switch and inline setup failures in Chrome", async ({ onTestFinished }) => {
     const { chromium } = await import("playwright-core");
     const browser = await chromium.launch({ headless: true, channel: "chrome" });

@@ -23,11 +23,14 @@ type PatternStepTemplate = {
   check?: string;
 };
 
+export type PatternDomain = "engineering" | "creative" | "media" | "library" | "marketing" | "research";
+
 type WorkflowPatternDef = {
   id: string;
   name: string;
   goal: string;
   why: string;
+  domains: readonly PatternDomain[];
   requiredSlots: RoleSlot[];
   steps: PatternStepTemplate[];
 };
@@ -35,8 +38,8 @@ type WorkflowPatternDef = {
 /** Skill names by member id. */
 export type SkillsByMember = Readonly<Record<string, readonly string[]>>;
 
-/** Who fills a role slot; `skill` is set when a skill, not role text, bound the member. */
-export type SlotBinding = { member: string; skill?: string };
+/** Who fills a role slot; `skill` is set when a skill, not role text, bound the member; `ephemeral` is set when an ephemeral lane fills the slot. */
+export type SlotBinding = { member: string; skill?: string; ephemeral?: string };
 
 export type SkillSlot = { slot: RoleSlot; member: string; skill: string };
 
@@ -69,11 +72,49 @@ const SKILL_MATCHERS: Record<(typeof SPECIALIST_SLOTS)[number], RegExp> = {
   librarian: /(^|[^a-z])(librar|archiv|curat|wiki|knowledge)/i,
 };
 
+/** Plugin meta-skills shipped to every agent must never masquerade as specialist role skills. */
+const DENIED_ROLE_SKILLS = new Set(["build-a-team", "design-a-workflow", "squad-library"]);
+
 export type SpecialistSlot = (typeof SPECIALIST_SLOTS)[number];
 
-/** The first of `names` that reads as a skill for `slot`. */
+/** The first of `names` that reads as a skill for `slot`, excluding plugin meta-skills. */
 export const skillForSlot = (slot: SpecialistSlot, names: readonly string[]): string | undefined =>
-  names.find((name) => SKILL_MATCHERS[slot].test(name));
+  names.find((name) => !DENIED_ROLE_SKILLS.has(name.toLowerCase()) && SKILL_MATCHERS[slot].test(name));
+
+const DOMAIN_MATCHERS: Record<PatternDomain, RegExp> = {
+  marketing: /\b(marketing|growth|campaign|seo|copywrit|copy|ad-variant|ads|funnel|conversion|brand|social)\b/i,
+  engineering: /\b(eng|engineer|engineering|dev|developer|build|builder|code|coding|software|frontend|backend|fullstack|infra|api|bug|repo|delivery|ops|qa|refactor|scaffold)\b/i,
+  media: /\b(media|video|audio|music|sound|film|shot|caption|comedy|meme|score|voice|stems|podcast|broadcast)\b/i,
+  creative: /\b(creative|design|art|studio|game|daw|production|visual)\b/i,
+  library: /\b(librar|archiv|curat|wiki|knowledge|clip|ingest|reading|book|shelves)\b/i,
+  research: /\b(research|scout|investigat|literature)\b/i,
+};
+
+/** Infers high-level domains from a squad's metadata, members, ephemerals, and workflows. */
+export function inferSquadDomains(manifest: SquadManifest): Set<PatternDomain> {
+  const members = listFirstClassMembers(manifest);
+  const parts: string[] = [
+    manifest.id,
+    manifest.name ?? "",
+    ...members.flatMap((m) => [m.role ?? "", m.domain ?? ""]),
+    ...manifest.ephemerals.flatMap((e) => [e.role ?? "", e.domain ?? "", e.purpose ?? ""]),
+    ...(manifest.workflows ?? []).flatMap((w) => [w.id, w.name ?? "", w.goal ?? ""]),
+  ];
+  const text = parts.join(" ");
+  const matched = new Set<PatternDomain>();
+  for (const [domain, re] of Object.entries(DOMAIN_MATCHERS) as [PatternDomain, RegExp][]) {
+    if (re.test(text)) matched.add(domain);
+  }
+  return matched;
+}
+
+function patternMatchesDomains(pattern: WorkflowPatternDef, squadDomains: ReadonlySet<PatternDomain>): boolean {
+  if (squadDomains.size === 0) return true;
+  if (squadDomains.has("marketing") && !squadDomains.has("engineering")) {
+    return pattern.domains.includes("marketing");
+  }
+  return pattern.domains.some((domain) => squadDomains.has(domain));
+}
 
 const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
   {
@@ -81,6 +122,7 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     name: "Plan, build, review",
     goal: "Take one request from plan to verified delivery with a human sign-off gate.",
     why: "Best default delivery loop when you have a coordinator, builder, and reviewer.",
+    domains: ["engineering"],
     requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       { id: "plan", title: "Plan the work", slot: "coordinator", notes: "Write scope and acceptance criteria in the shared folder." },
@@ -94,7 +136,8 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     id: "clip-ingest-synthesize",
     name: "Clip, ingest, synthesize",
     goal: "Turn clipped web pages and media into verified team library knowledge and a brief.",
-    why: "Recommended for squads with a librarian (Sage) collecting research or ClawClip feeds.",
+    why: "Recommended for squads with a librarian collecting research or ClawClip feeds.",
+    domains: ["library", "research", "media"],
     requiredSlots: ["coordinator", "librarian"],
     steps: [
       { id: "ingest", title: "Ingest clip with source check", slot: "librarian", notes: "Verify source URL, deduplicate, and record exact passages." },
@@ -107,6 +150,7 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     name: "MCP creative production pipeline",
     goal: "Coordinate multi-stage audio, video, or game-engine work using scoped MCP profiles.",
     why: "Ideal for large creative MCP projects: separates reference gathering, execution, QA, and release approval.",
+    domains: ["creative", "media", "engineering"],
     requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       {
@@ -161,6 +205,7 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     name: "Multimodal media production",
     goal: "Run overlapping audio, visual, and comedy/copy lanes toward one cohesive final delivery verified by a multimodal coordinator.",
     why: "Best for media teams where music, video, and captions share one brief and ship as one coordinated package.",
+    domains: ["media", "creative", "engineering"],
     requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       {
@@ -251,6 +296,7 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     name: "Research, spec, implement, verify",
     goal: "De-risk an unfamiliar problem by researching and writing a spec before building.",
     why: "Fits exploratory features where requirements or APIs need verification first.",
+    domains: ["engineering"],
     requiredSlots: ["coordinator", "researcher", "builder"],
     steps: [
       { id: "explore", title: "Explore options and constraints", slot: "researcher" },
@@ -264,6 +310,7 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     name: "Bug triage, bisect, fix",
     goal: "Isolate a bug with a minimal repro before applying and verifying a targeted fix.",
     why: "Prevents speculative patches by enforcing repro -> fix -> independent review.",
+    domains: ["engineering"],
     requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       { id: "triage", title: "Triage severity and scope", slot: "coordinator", priority: "high" },
@@ -275,28 +322,51 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
 ];
 
 /**
- * Who fills each role slot: the coordinator, then a specialist whose role or domain text names the
- * slot, then, when `skills` is given, a specialist with a skill named for it (one with no slot yet
- * first).
+ * Who fills each role slot: the coordinator, then any standing member (including the coordinator)
+ * whose role or domain text names the slot, then any ephemeral lane whose role, domain, purpose, or
+ * skills match, then (when `skills` is given) a member with a skill named for it without ever
+ * double-binding the same member to two different skill-inferred slots.
  */
 export function bindRoleSlots(manifest: SquadManifest, skills: SkillsByMember = {}): Map<RoleSlot, SlotBinding> {
   const members = listFirstClassMembers(manifest);
+  const coordinator = members[0]!;
   const specialists = members.slice(1);
+  const roleCandidates = [...specialists, coordinator];
   const map = new Map<RoleSlot, SlotBinding>();
-  map.set("coordinator", { member: members[0]!.id });
+  map.set("coordinator", { member: coordinator.id });
   for (const slot of SPECIALIST_SLOTS) {
-    const match = specialists.find((m) => ROLE_MATCHERS[slot].test(m.role ?? "") || ROLE_MATCHERS[slot].test(m.domain ?? ""));
-    if (match) map.set(slot, { member: match.id });
+    const match = roleCandidates.find((m) => ROLE_MATCHERS[slot].test(m.role ?? "") || ROLE_MATCHERS[slot].test(m.domain ?? ""));
+    if (match) {
+      map.set(slot, { member: match.id });
+      continue;
+    }
+    const eph = manifest.ephemerals.find(
+      (e) =>
+        ROLE_MATCHERS[slot].test(e.role ?? "") ||
+        ROLE_MATCHERS[slot].test(e.domain ?? "") ||
+        ROLE_MATCHERS[slot].test(e.purpose ?? ""),
+    );
+    if (eph) {
+      map.set(slot, { member: eph.owner ?? coordinator.id, ephemeral: eph.id });
+    }
   }
   for (const slot of SPECIALIST_SLOTS) {
     if (map.has(slot)) continue;
     const taken = new Set([...map.values()].map((binding) => binding.member));
-    const skilled = specialists.flatMap((m) => {
+    const skilled = roleCandidates.flatMap((m) => {
       const skill = skillForSlot(slot, skills[m.id] ?? []);
       return skill ? [{ member: m.id, skill }] : [];
     });
-    const match = skilled.find((entry) => !taken.has(entry.member)) ?? skilled[0];
-    if (match) map.set(slot, match);
+    const match = skilled.find((entry) => !taken.has(entry.member));
+    if (match) {
+      map.set(slot, match);
+      continue;
+    }
+    const skilledEph = manifest.ephemerals.flatMap((e) => {
+      const skill = skillForSlot(slot, e.skills ?? []);
+      return skill ? [{ member: e.owner ?? coordinator.id, skill, ephemeral: e.id }] : [];
+    });
+    if (skilledEph[0]) map.set(slot, skilledEph[0]);
   }
   return map;
 }
@@ -308,12 +378,14 @@ export function bindRoleSlots(manifest: SquadManifest, skills: SkillsByMember = 
  */
 export function recommendWorkflowPatterns(manifest: SquadManifest, skills?: SkillsByMember): RecommendedWorkflow[] {
   const bindings = bindRoleSlots(manifest, skills);
+  const squadDomains = inferSquadDomains(manifest);
   const recommendations: RecommendedWorkflow[] = [];
   const sharedRoot = manifest.sandbox.enabled ? manifest.sharedMount : manifest.sharedDir;
   const artifactPath = (template: string) =>
     template.replaceAll("/squad/", () => sharedRoot.endsWith("/") ? sharedRoot : `${sharedRoot}/`);
 
   for (const pattern of WORKFLOW_PATTERNS) {
+    if (!patternMatchesDomains(pattern, squadDomains)) continue;
     if (!pattern.requiredSlots.every((slot) => bindings.has(slot))) continue;
 
     const matchedRoles = [...new Set(pattern.steps.map((s) => s.slot))].filter((slot) => bindings.has(slot));
@@ -327,6 +399,7 @@ export function recommendWorkflowPatterns(manifest: SquadManifest, skills?: Skil
         id: step.id,
         title: step.title,
         runner: target.member,
+        ...(target.ephemeral ? { ephemeral: target.ephemeral } : {}),
         ...(step.needs?.length ? { needs: [...step.needs] } : {}),
         ...(step.notes ? { notes: step.notes } : {}),
         ...(step.priority ? { priority: step.priority } : {}),
@@ -374,8 +447,10 @@ export type OpenRoleSlot = { slot: SpecialistSlot; workflows: { id: string; name
  */
 export function openRoleSlots(manifest: SquadManifest, skills: SkillsByMember = {}): OpenRoleSlot[] {
   const bindings = bindRoleSlots(manifest, skills);
+  const squadDomains = inferSquadDomains(manifest);
+  const matchingPatterns = WORKFLOW_PATTERNS.filter((pattern) => patternMatchesDomains(pattern, squadDomains));
   return SPECIALIST_SLOTS.filter((slot) => !bindings.has(slot)).flatMap((slot) => {
-    const workflows = WORKFLOW_PATTERNS.filter((pattern) => pattern.steps.some((step) => step.slot === slot)).map((pattern) => ({
+    const workflows = matchingPatterns.filter((pattern) => pattern.steps.some((step) => step.slot === slot)).map((pattern) => ({
       id: pattern.id,
       name: pattern.name,
       required: pattern.requiredSlots.includes(slot),

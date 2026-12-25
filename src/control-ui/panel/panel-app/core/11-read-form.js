@@ -98,7 +98,7 @@ function currentForm() {
   } else if (state.move === "identity") {
     base = state.faceFor ? formForIdentity(state.faceFor) : null;
   } else if (state.add === "host" || pick || (state.add === "*" && hasUsableHostAgent(state.catalog))) {
-    base = formForHostAgent(catalogOrLoading(), existingLeadDomains(SNAPSHOT.manifest), pick);
+    base = formForHostAgent(catalogOrLoading(), existingLeadDomains(SNAPSHOT.manifest), pick, hostAddPick("role"));
   } else if (state.add === "template") {
     base = formForTemplate();
   } else if (state.add) {
@@ -163,11 +163,50 @@ function copyText(text) {
 }
 
 /**
- * POSTs a nonce-gated body to one of the panel's action routes (manifest edit or action route), applies the response's next nonce and,
- * on success, its refreshed snapshot. Returns the parsed body (null on an unreachable gateway); on failure it has already set state.errors
- * and rendered, so the caller need only bail out.
+ * Fetches a fresh write nonce from the gateway-authenticated GET `?snapshot=1` route so a POST
+ * that hit a 401 `{ code: "nonce" }` can transparently retry once without losing the page state.
  */
-async function post(path, body, at, stale) {
+async function refreshSessionNonce() {
+  if (typeof SNAPSHOT === "undefined" || !SNAPSHOT || !SNAPSHOT.readToken) return false;
+  var squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad && SNAPSHOT.squad.id;
+  try {
+    var r = await fetch(location.pathname + "?snapshot=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
+    if (!r.ok) return false;
+    var fresh = await r.json();
+    if (!fresh || typeof fresh !== "object" || typeof fresh.nonce !== "string" || !fresh.nonce) return false;
+    if (squad && SNAPSHOT.squad && SNAPSHOT.squad.id !== squad) return false;
+    SNAPSHOT.nonce = fresh.nonce;
+    if (typeof fresh.readToken === "string" && fresh.readToken) SNAPSHOT.readToken = fresh.readToken;
+    state.sessionExpired = false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+/** Reloads the panel session: refreshes the nonce in place when possible, else reloads the tab. */
+async function reloadPanelSession() {
+  var ok = await refreshSessionNonce();
+  if (ok) {
+    clearErrors();
+    if (state.workflowEngineCompare) {
+      for (var wfId in state.workflowEngineCompare) {
+        if (Object.prototype.hasOwnProperty.call(state.workflowEngineCompare, wfId)) {
+          state.workflowEngineCompare[wfId].sessionExpired = false;
+        }
+      }
+    }
+    render();
+    return;
+  }
+  if (typeof location !== "undefined" && typeof location.reload === "function") location.reload();
+}
+
+/**
+ * POSTs a nonce-gated body to one of the panel's action routes (manifest edit or action route), applies the response's next nonce and,
+ * on success, its refreshed snapshot. On `401 { code: "nonce" }`, refreshes the nonce once via GET `?snapshot=1` and retries.
+ * Returns the parsed body (null on an unreachable gateway); on failure it has already set state.errors and rendered, so the caller need only bail out.
+ */
+async function post(path, body, at, stale, _retried) {
   body.squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad.id;
   // A manifest save names the manifest it was made from; the gateway refuses it when the squad has changed since.
   if (path === "/plugins/clawsquads/panel/manifest" && body.baseDigest === undefined) body.baseDigest = SNAPSHOT.manifestDigest;
@@ -191,6 +230,15 @@ async function post(path, body, at, stale) {
     parsed = { ok: false, errors: ["HTTP " + r.status] };
   }
   if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
+  // One-shot transparent recovery when a stale/evicted write nonce triggers 401 { code: "nonce" }.
+  if (!_retried && r.status === 401 && parsed && parsed.code === "nonce" && (!stale || !stale())) {
+    var refreshedNonce = await refreshSessionNonce();
+    if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
+    if (stale && stale()) return null;
+    if (refreshedNonce) {
+      return post(path, Object.assign({}, body, { nonce: SNAPSHOT.nonce }), at, stale, true);
+    }
+  }
   // Even a discarded request may have consumed the nonce still on this page.
   if (typeof parsed?.nonce === "string" && parsed.nonce && SNAPSHOT.nonce === body.nonce) SNAPSHOT.nonce = parsed.nonce;
   if (stale && stale()) return null;
@@ -203,6 +251,12 @@ async function post(path, body, at, stale) {
     parsed = { ok: false, errors: ["Invalid gateway response (HTTP " + r.status + ")."] };
   }
   if (!parsed.ok) {
+    if (parsed.code === "nonce") {
+      state.sessionExpired = true;
+      if (typeof toast === "function") {
+        toast("Session expired. Reload to continue.", "err", { label: "Reload session", run: function () { reloadPanelSession(); } });
+      }
+    }
     var reasons = (parsed.errors || []).filter(function (line) { return line.trim(); });
     if (!reasons.length) {
       var message = [parsed.message, parsed.error, parsed.error?.message].find(function (line) { return typeof line === "string" && line.trim(); });
@@ -220,6 +274,7 @@ async function post(path, body, at, stale) {
     render(refreshed && state.add !== "workflow");
     return parsed;
   }
+  state.sessionExpired = false;
   // create-squad's snapshot is a different squad: the caller swaps it in with replaceSnapshot() instead of merging it.
   if (parsed.snapshot && body.action !== "create-squad" && body.action !== "remove-squad") {
     Object.assign(SNAPSHOT, parsed.snapshot);
@@ -372,16 +427,21 @@ function setJobRef(ref) {
 function finishJobRef(ref, job) {
   if (!job.resumable && state.jobRef === ref) setJobRef("");
 }
-/** A finished job as the synchronous reply it replaces: applies its fresh nonce and snapshot, or
- * sets state.errors and renders. Returns { ok, result with ok set. */
-function jobOutcome(job, at, keepSnapshot) {
+/** Apply the finished job, keeping current credentials when the originating nonce has changed
+ * or the job was resumed after a reload. */
+function jobOutcome(job, at, keepSnapshot, expectedNonce) {
   var result = job.result && typeof job.result === "object" ? job.result : {};
-  if (!keepSnapshot && result.nonce) SNAPSHOT.nonce = result.nonce;
+  var acceptCredentials = !keepSnapshot && expectedNonce !== undefined && SNAPSHOT.nonce === expectedNonce;
+  var snapshot = job.state === "done" && result.snapshot;
+  if (!keepSnapshot && snapshot) {
+    var { nonce, readToken, ...data } = snapshot;
+    Object.assign(SNAPSHOT, data);
+    if (acceptCredentials && typeof readToken === "string" && readToken) SNAPSHOT.readToken = readToken;
+    if (acceptCredentials && typeof nonce === "string" && nonce) SNAPSHOT.nonce = nonce;
+    applySkin(SNAPSHOT.skin);
+  }
+  if (acceptCredentials && typeof result.nonce === "string" && result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state === "done") {
-    if (!keepSnapshot && result.snapshot) {
-      Object.assign(SNAPSHOT, result.snapshot);
-      applySkin(SNAPSHOT.skin);
-    }
     clearErrors();
     return Object.assign({}, result, { ok: true });
   }
@@ -419,16 +479,18 @@ async function postJob(action, args, slot, at) {
       (action === "workflow-propose" && request !== state.workflowAskRequest) ||
       (action === "workflow-refine" && request !== state.workflowRefineBusy);
   }
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args, async: true }, at, stale);
+  var requestNonce = SNAPSHOT.nonce;
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: requestNonce, action: action, args: args, async: true }, at, stale);
   if (stale()) return null;
   if (!body || !body.ok || !body.jobId) return body;
+  var expectedNonce = SNAPSHOT.nonce === requestNonce ? requestNonce : body.nonce;
   var ref = body.jobId + "." + action;
   if (start) start.jobRef = ref;
   setJobRef(ref);
   var job = await waitJob(body.jobId, slot, undefined, squadId, action, stale);
   if (!job || stale()) return null;
   finishJobRef(ref, job);
-  var outcome = jobOutcome(job, at);
+  var outcome = jobOutcome(job, at, false, expectedNonce);
   jobNotice(action, outcome);
   return outcome;
 }

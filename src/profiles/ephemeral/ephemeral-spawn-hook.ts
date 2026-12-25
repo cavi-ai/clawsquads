@@ -22,7 +22,7 @@ import { appliedBackingIssue, hasRuntimeToolPolicy, isOwnedBackingWorkspace, lis
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
 import type { LaneSpawnRequest } from "./lane-runtime-enforce.js";
 import { ephemeralSpawnIssue, listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { findNativeAgentClaim, type SquadRouter } from "../../squad/squad-registry.js";
+import { findNativeAgentClaim, isAuthorizedSharedRef, type SquadRouter } from "../../squad/squad-registry.js";
 import { localSpawnTarget, verifyModelRoutes } from "../../squad/routing/model-routing.js";
 import { exactLaneModel, laneModelIssue, laneModelKey, readReservedLaneModels } from "../../squad/routing/lane-model-policy.js";
 import { preferredSpawnModel } from "../../squad/routing/member-model.js";
@@ -238,6 +238,13 @@ export function backingOwnerIssue(
   const ownerWorkspace = isOwnedBackingWorkspace(agentId, workspace);
   const claim = findNativeAgentClaim(manifests, agentId);
   if (claim === "ambiguous") return `Multiple squad roles claim OpenClaw agent ${agentId}. Choose a unique member or profile id.`;
+  if (launch && claim && "tier" in claim.member && caller) {
+    const source = findNativeAgentClaim(manifests, normalizeAgentId(caller));
+    if (source === "ambiguous") return `Multiple squad roles claim OpenClaw agent ${caller}.`;
+    if (source && source.manifest.id !== claim.manifest.id && !isAuthorizedSharedRef(claim.manifest, source.manifest, agentId)) {
+      return `Squad ${source.manifest.id} is not authorized to launch shared member ${agentId}.`;
+    }
+  }
   const profile = claim && !("tier" in claim.member) ? claim.member : undefined;
   if (claim && profile && (profile.domain || profile.owner)) {
     const member = listFirstClassMembers(claim.manifest).find((entry) => entry.id === caller);

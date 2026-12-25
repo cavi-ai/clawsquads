@@ -18,14 +18,14 @@ import { resolveBoardPort } from "./adapters/index.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
-import { listProjects, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { notAMemberMessage, resolveNamedCaller } from "../squad/squad-registry.js";
+import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { isAuthorizedSharedRef, notAMemberMessage, resolveNamedCaller, resolveSessionSquadId } from "../squad/squad-registry.js";
 import { cliGitPort, type GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
-import { verifyModelRoutes } from "../squad/routing/model-routing.js";
+import { verifyLocalCardRoute } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
@@ -53,6 +53,10 @@ import { fail, failureText } from "../values.js";
 export type SquadWorkboardToolDeps = {
   /** The squad whose standing member this is, or null. */
   squadForMember: (member: string) => SquadManifest | null;
+  /** Optional lookup by squad id for cross-squad shared service dispatch and session resolution. */
+  squadForId?: (squadId: string) => SquadManifest | null;
+  /** Optional explicit authorization override for consumer squads referencing a shared member. */
+  isAuthorizedConsumer?: (targetAgentId: string, consumerSquadId: string) => boolean;
   squadIds: () => string[];
   readHostConfig: () => unknown;
   /** The approval record; a step without a recorded approval is created blocked. */
@@ -110,17 +114,63 @@ function cardStatus(card: Record<string, unknown> | undefined): SquadCardStatus 
 /** How many cards `squad_board` writes out in its text per call; `offset` reads the next ones. */
 const BOARD_TEXT_CARDS_MAX = 40;
 
+function squadAssignParameters() {
+  return Type.Object({
+    member: Type.String({ description: "Standing member id from squad_roster." }),
+    task: Type.String({ description: "What the card asks the member to do (the card title)." }),
+    notes: Type.Optional(Type.String({ description: "Card notes / detail." })),
+    priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent (default normal)." })),
+    board: Type.Optional(Type.String({ description: "The squad's own board id, which is the default; leave it out. Any other board is refused." })),
+    labels: Type.Optional(Type.Array(Type.String(), { description: "Card labels." })),
+    parents: Type.Optional(
+      Type.Array(Type.String(), { description: "Parent card ids this card depends on (a Lobster pipeline step)." }),
+    ),
+    workspace: Type.Optional(
+      Type.Object(
+        {
+          kind: Type.Literal("dir"),
+          path: Type.String({ description: "Absolute directory the card runs in: one of the squad's projects (listed under Projects in your clawsquads-member skill) or a folder inside one." }),
+        },
+        { description: "Run the card in this project directory instead of the member's own workspace." },
+      ),
+    ),
+    workflow: Type.Optional(
+      Type.String({ description: "Workflow id, when the card is a workflow step. Give it together with step." }),
+    ),
+    step: Type.Optional(
+      Type.String({ description: "Step id in that workflow; the step's runner must be member. A repeat call in the same run returns the existing card." }),
+    ),
+  });
+}
+
 export function registerSquadWorkboardTools(
   api: OpenClawPluginApi,
   deps: SquadWorkboardToolDeps,
 ): void {
   const run = deps.run ?? defaultWorkboardRunner();
+  const activeSquad = (ctx: { agentId?: string; sessionKey?: string }): SquadManifest | null => {
+    const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
+    const sid = resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds());
+    if (sid && deps.squadForId && (!home || sid !== home.id)) {
+      const candidate = deps.squadForId(sid);
+      if (candidate && ctx.agentId) {
+        const authorized =
+          isAuthorizedSharedRef(home, candidate, ctx.agentId) &&
+          (deps.isAuthorizedConsumer ? deps.isAuthorizedConsumer(ctx.agentId, candidate.id) : true);
+        if (authorized) return candidate;
+      } else if (candidate && !ctx.agentId) {
+        return candidate;
+      }
+    }
+    return home;
+  };
   const portFor = (manifest: SquadManifest | null) =>
     resolveBoardPort(manifest, {
       run,
       callGateway: deps.callGateway,
       hostConfig: deps.readHostConfig(),
       readHostConfig: deps.readHostConfig,
+      squadForMember: deps.squadForMember,
       workboard: deps.workboard,
       stateDir: deps.boardStateDir,
     });
@@ -207,32 +257,7 @@ export function registerSquadWorkboardTools(
       label: "Squad assign",
       description:
         'Assign a Workboard card to a standing member of your squad. For a workflow step, give workflow and step. Workboard holds steps that require approval. Look up the returned card id with squad_card_status in a later turn. Start on-demand profiles with sessions_spawn and label "eph:<id>".',
-      parameters: Type.Object({
-        member: Type.String({ description: "Standing member id from squad_roster." }),
-        task: Type.String({ description: "What the card asks the member to do (the card title)." }),
-        notes: Type.Optional(Type.String({ description: "Card notes / detail." })),
-        priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent (default normal)." })),
-        board: Type.Optional(Type.String({ description: "The squad's own board id, which is the default; leave it out. Any other board is refused." })),
-        labels: Type.Optional(Type.Array(Type.String(), { description: "Card labels." })),
-        parents: Type.Optional(
-          Type.Array(Type.String(), { description: "Parent card ids this card depends on (a Lobster pipeline step)." }),
-        ),
-        workspace: Type.Optional(
-          Type.Object(
-            {
-              kind: Type.Literal("dir"),
-              path: Type.String({ description: "Absolute directory the card runs in: one of the squad's projects (listed under Projects in your clawsquads-member skill) or a folder inside one." }),
-            },
-            { description: "Run the card in this project directory instead of the member's own workspace." },
-          ),
-        ),
-        workflow: Type.Optional(
-          Type.String({ description: "Workflow id, when the card is a workflow step. Give it together with step." }),
-        ),
-        step: Type.Optional(
-          Type.String({ description: "Step id in that workflow; the step's runner must be member. A repeat call in the same run returns the existing card." }),
-        ),
-      }),
+      parameters: squadAssignParameters(),
       async execute(_toolCallId, params) {
         const input = params as {
           member?: string;
@@ -246,25 +271,57 @@ export function registerSquadWorkboardTools(
           step?: string;
           workspace?: { kind?: string; path?: string };
         };
-        const manifest = deps.squadForMember(input.member ?? "");
-        if (!manifest) {
+        const targetMember = input.member ?? "";
+        const homeManifest = deps.squadForMember(targetMember);
+        if (!homeManifest) {
           const lane = ctx.agentId ? deps.squadForMember(ctx.agentId)?.ephemerals.find((entry) => entry.id === input.member) : undefined;
           if (lane) {
             throw new SquadToolError(`${JSON.stringify(lane.id)} is a lane of your squad, not a standing member, so it cannot hold a card. Start it with sessions_spawn and label "eph:${lane.id}".`);
           }
           const squads = deps.squadIds();
           const text = squads.length
-            ? `No squad has a standing member ${JSON.stringify(input.member ?? "")}. Squads: ${squads.join(", ")}; call squad_roster as a member to see who is on each.`
+            ? `No squad has a standing member ${JSON.stringify(targetMember)}. Squads: ${squads.join(", ")}; call squad_roster as a member to see who is on each.`
             : NO_SQUADS;
           throw new SquadToolError(text);
         }
         const callerSquad = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
-        if (callerSquad && callerSquad.id !== manifest.id) {
-          throw new SquadToolError(
-            `${JSON.stringify(input.member ?? "")} is a member of squad ${manifest.id} and you are a member of squad ${callerSquad.id}. Assign work to members of your own squad.`,
-          );
-        }
         const requestedBoard = input.board?.trim();
+        let manifest = homeManifest;
+        let isSharedDispatch = false;
+        let sharedRef: { id: string; homeSquad: string; role?: string; domain?: string } | undefined;
+        if (callerSquad && callerSquad.id !== homeManifest.id) {
+          sharedRef = listSharedMembers(callerSquad).find((entry) => entry.id === targetMember);
+          const allowed =
+            Boolean(sharedRef) &&
+            isAuthorizedSharedRef(homeManifest, callerSquad, targetMember) &&
+            (deps.isAuthorizedConsumer ? deps.isAuthorizedConsumer(targetMember, callerSquad.id) : true);
+          if (!allowed) {
+            if (sharedRef) {
+              throw new SquadToolError(
+                `${JSON.stringify(targetMember)} (home squad ${homeManifest.id}) does not authorize squad ${callerSquad.id} in sharedWith.`,
+              );
+            }
+            throw new SquadToolError(
+              `${JSON.stringify(targetMember)} is a member of squad ${homeManifest.id} and you are a member of squad ${callerSquad.id}. Assign work to members of your own squad.`,
+            );
+          }
+          manifest = callerSquad;
+          isSharedDispatch = true;
+        } else if (!callerSquad && requestedBoard && requestedBoard !== homeManifest.id && deps.squadForId) {
+          const consumer = deps.squadForId(requestedBoard);
+          if (consumer) {
+            const candidateRef = listSharedMembers(consumer).find((entry) => entry.id === targetMember);
+            const allowed =
+              Boolean(candidateRef) &&
+              isAuthorizedSharedRef(homeManifest, consumer, targetMember) &&
+              (deps.isAuthorizedConsumer ? deps.isAuthorizedConsumer(targetMember, consumer.id) : true);
+            if (allowed) {
+              sharedRef = candidateRef;
+              manifest = consumer;
+              isSharedDispatch = true;
+            }
+          }
+        }
         if (requestedBoard && requestedBoard !== manifest.id && deps.squadIds().includes(requestedBoard)) {
           throw new SquadToolError(`Board ${JSON.stringify(requestedBoard)} belongs to squad ${requestedBoard}; leave board out to use squad ${manifest.id}'s own board.`);
         }
@@ -272,23 +329,37 @@ export function registerSquadWorkboardTools(
         if (requestedBoard && requestedBoard !== manifest.id && !input.workflow) {
           throw new SquadToolError(`Board ${JSON.stringify(requestedBoard)} is not squad ${manifest.id}'s own board; a squad's cards go on board ${manifest.id}. Leave board out.`);
         }
-        const runtimeIssue = await acpDispatchIssue(manifest, [input.member?.trim()], deps.readHostConfig());
+        const runtimeIssue = await acpDispatchIssue(homeManifest, [targetMember.trim()], deps.readHostConfig());
         if (runtimeIssue) throw new SquadToolError(runtimeIssue);
         if (manifest.modelRouting === "local-only") {
           try {
-            await verifyModelRoutes(manifest, run, deps.readHostConfig(), { agentId: input.member ?? "", model: undefined }, deps.callGateway);
+            await verifyLocalCardRoute(manifest, { agentId: targetMember }, run, deps.readHostConfig(), deps.callGateway, deps.squadForMember);
           } catch (error) {
             throw new SquadToolError(formatErrorMessage(error));
           }
         }
+        const specManifest: SquadManifest = isSharedDispatch && sharedRef
+          ? {
+              ...manifest,
+              specialists: [
+                ...manifest.specialists,
+                {
+                  id: sharedRef.id,
+                  source: "host" as const,
+                  ...(sharedRef.role ? { role: sharedRef.role } : {}),
+                  ...(sharedRef.domain ? { domain: sharedRef.domain } : {}),
+                },
+              ],
+            }
+          : manifest;
         const assign = async () => {
           const { adapterId, port } = portFor(manifest);
           const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-          const workflowStep = await workflowStepCard(manifest, input.member ?? "", input.workflow, input.step, input.board, port, adapterId);
+          const workflowStep = await workflowStepCard(manifest, targetMember, input.workflow, input.step, input.board, port, adapterId);
           const callerNotes = workflowStep?.renderings.includes(input.notes) ? undefined : input.notes;
           const built = buildSquadCardSpec({
-            manifest,
-            member: input.member ?? "",
+            manifest: specManifest,
+            member: targetMember,
             task: input.task ?? "",
             notes: workflowStep?.notes && !callerNotes?.includes(workflowStep.notes)
               ? [callerNotes, workflowStep.notes].filter(Boolean).join("\n")
@@ -388,7 +459,7 @@ export function registerSquadWorkboardTools(
         if (squadIds.length === 0) {
           throw new SquadToolError(NO_SQUADS);
         }
-        const callerSquad = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
+        const callerSquad = activeSquad(ctx);
         if (ctx.agentId && !callerSquad) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
         const { cardId } = params as { cardId: string };
         const { port } = portFor(callerSquad);
@@ -450,7 +521,7 @@ export function registerSquadWorkboardTools(
         const input = params as { status?: string; member?: string; offset?: number; agentId?: string };
         const caller = resolveNamedCaller(ctx.agentId, input.agentId);
         if (!caller.ok) throw new SquadToolError(`No board read: ${failureText(caller)}`);
-        const manifest = deps.squadForMember(caller.agentId);
+        const manifest = activeSquad({ agentId: caller.agentId, sessionKey: ctx.sessionKey });
         if (!manifest) throw new SquadToolError(notAMemberMessage(caller.agentId, deps.squadIds()));
         const { port } = portFor(manifest);
         const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port });

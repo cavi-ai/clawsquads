@@ -356,9 +356,8 @@ async function startInternalCard(
   if (strict && typeof checkedAgent === "string" && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
     try {
       // Resolve the live route at dispatch, including when a parent releases this card later.
-      const { verifyLocalCardRunners, verifyModelRoutes } = await import("../squad/routing/model-routing.js");
-      verifyLocalCardRunners(strict, [found.card]);
-      await verifyModelRoutes(strict, ctx.run, ctx.readHostConfig?.() ?? ctx.hostConfig, { agentId: checkedAgent }, ctx.callGateway);
+      const { verifyLocalCardRoute } = await import("../squad/routing/model-routing.js");
+      await verifyLocalCardRoute(strict, found.card, ctx.run, ctx.readHostConfig?.() ?? ctx.hostConfig, ctx.callGateway, ctx.squadForMember);
       verifiedAgent = checkedAgent;
     } catch (error) {
       return refused(formatErrorMessage(error));

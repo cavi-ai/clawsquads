@@ -142,6 +142,14 @@ function findMember(id) {
   }
   return null;
 }
+function findSharedMember(id) {
+  var list = SNAPSHOT.manifest && SNAPSHOT.manifest.sharedMembers;
+  if (!Array.isArray(list)) return null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === id) return list[i];
+  }
+  return null;
+}
 function findEphemeral(id) {
   for (var i = 0; i < SNAPSHOT.ephemerals.length; i++) {
     if (SNAPSHOT.ephemerals[i].id === id) return SNAPSHOT.ephemerals[i];
@@ -255,6 +263,25 @@ function wireCardLines(node) {
       shortStatus: modelName,
     };
   }
+  if (node.kind === "shared") {
+    var shared = findSharedMember(node.id);
+    if (!shared) return { role: "Shared service", status: "" };
+    var sc = memberLive(shared.id).c;
+    var scounts = sc ? sc.counts : {};
+    var stotal = 0;
+    var sdone = 0;
+    for (var sk in scounts) {
+      stotal += scounts[sk];
+      if (sk === "done") sdone = scounts[sk];
+    }
+    var sgw = gwStatus(shared.id);
+    var badge = "Shared · from " + shared.homeSquad;
+    return {
+      role: badge,
+      shortRole: badge,
+      status: stotal + (stotal === 1 ? " card" : " cards") + (sgw === false ? " · not on the gateway" : " · " + sdone + " done"),
+    };
+  }
   var m = findMember(node.id);
   if (!m) return { role: "", status: "" };
   var role = node.kind === "coordinator" ? "Coordinator" : m.role ? capitalize(m.role) : "Specialist";
@@ -286,7 +313,7 @@ function graphMarkup(g) {
     capsSvg += '<text x="' + caps[c].x + '" y="' + caps[c].y + '" class="wire-cap" text-anchor="' + esc(caps[c].anchor) + '">' + esc(caps[c].text) + "</text>";
   }
   var domainsSvg = "";
-  var specialist = g.nodes.find(function (n) { return n.kind === "specialist"; });
+  var specialist = g.nodes.find(function (n) { return n.kind === "specialist" || n.kind === "shared"; });
   for (var d = 0; d < g.domains.length; d++) {
     var dom = g.domains[d];
     var labelWidth = (specialist ? specialist.w : dom.w) / 2 - 12;
@@ -301,8 +328,8 @@ function graphMarkup(g) {
   for (var e = 0; e < g.edges.length; e++) {
     var edge = g.edges[e];
     var label = "";
-    if (edge.from && (edge.kind === "delegate" || edge.kind === "spawn")) {
-      var verb = edge.kind === "delegate" ? "delegates to" : "spawns";
+    if (edge.from && (edge.kind === "delegate" || edge.kind === "spawn" || edge.kind === "shared")) {
+      var verb = edge.kind === "delegate" ? "delegates to" : edge.kind === "shared" ? "uses shared service" : "spawns";
       var relation = verb + " " + edge.to.map(displayNameOf).join(", ");
       label = "<title>" + esc(displayNameOf(edge.from) + " " + relation) + "</title>";
       links[edge.from] = (links[edge.from] || "") + ", " + relation;
@@ -310,13 +337,15 @@ function graphMarkup(g) {
         for (var p = 0; p < edge.to.length; p++) links[edge.to[p]] = ", owner " + displayNameOf(edge.from);
       }
     }
-    edgesSvg += '<path class="wire-edge' + (edge.kind === "spawn" ? " spawn" : "") + '"' +
-      (edge.kind === "delegate" ? ' style="stroke:var(--dim)"' : "") + ' d="' + esc(edge.d) + '">' + label + "</path>";
+    edgesSvg += '<path class="wire-edge' + (edge.kind === "spawn" ? " spawn" : edge.kind === "shared" ? " shared" : "") + '"' +
+      (edge.kind === "delegate" ? ' style="stroke:var(--dim)"' : edge.kind === "shared" ? ' style="stroke:var(--cyan,var(--dim));stroke-dasharray:5 4"' : "") +
+      ' d="' + esc(edge.d) + '">' + label + "</path>";
   }
   var nodesSvg = "";
   for (var n = 0; n < g.nodes.length; n++) {
     var node = g.nodes[n];
     var eph = node.kind === "ephemeral";
+    var isShared = node.kind === "shared";
     var name = displayNameOf(node.id);
     var text = wireCardLines(node);
     var labelName = name;
@@ -329,9 +358,9 @@ function graphMarkup(g) {
     var gw = eph ? null : gwStatus(node.id);
     var x = node.x + WIRE_PAD_X;
     nodesSvg +=
-      '<g class="wnode' + (node.kind === "coordinator" ? " coordinator" : eph ? " eph" : "") + '" data-id="' + esc(node.id) + '" tabindex="0" role="button" aria-label="' + esc(name + (text.role ? ", " + text.role : "") + (links[node.id] || "")) + '">' +
+      '<g class="wnode' + (node.kind === "coordinator" ? " coordinator" : isShared ? " shared" : eph ? " eph" : "") + '" data-id="' + esc(node.id) + '" tabindex="0" role="button" aria-label="' + esc(name + (text.role ? ", " + text.role : "") + (links[node.id] || "")) + '">' +
       "<title>" + esc(name + (text.role ? "\n" + text.role : "") + (text.status ? "\n" + text.status : "")) + "</title>" +
-      '<rect x="' + node.x + '" y="' + node.y + '" width="' + node.w + '" height="' + node.h + '" rx="12"></rect>' +
+      '<rect x="' + node.x + '" y="' + node.y + '" width="' + node.w + '" height="' + node.h + '" rx="12"' + (isShared ? ' stroke-dasharray="5 4"' : "") + '></rect>' +
       (eph ? "" : '<circle class="wdot' + (gw === null ? "" : gw ? " ok" : " off") + '" cx="' + (node.x + node.w - 18) + '" cy="' + (node.y + 23) + '" r="4"></circle>') +
       '<text x="' + x + '" y="' + (node.y + (eph ? 24 : 28)) + '" class="wire-name">' + esc(wireFit(labelName, node.w - (eph ? 0 : 16), eph ? 14 : 15, 0.56)) + "</text>" +
       '<text x="' + x + '" y="' + (node.y + (eph ? 41 : 49)) + '" class="wire-role">' + esc(role) + "</text>" +

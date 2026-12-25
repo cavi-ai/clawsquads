@@ -10,7 +10,7 @@ import {
   renderBaselineOpenShellPolicy, requiredLandlock, writeBaselineOpenShellPolicy, writeSquadOpenShellPolicies,
 } from "../../host/openshell/openshell-policy.js";
 import { openshellProbe } from "../../host/run-readiness.js";
-import { listFirstClassMembers, squadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, squadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { applyBackingConfig, backingApprovalMessage, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { profilesForCaller, runtimeLaneToolGrants } from "../../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
@@ -18,7 +18,7 @@ import { enforceLocalRoutes, verifyModelRoutes } from "../routing/model-routing.
 import { applyMemberConfigPatch, buildMemberConfigPatch, type HostConfigDraft } from "../squad-config-patch.js";
 import { runSquadDoctor } from "../health/squad-doctor.js";
 import { memberPolicyAction, type SquadConfiguredAction, type SquadPlan } from "./squad-plan.js";
-import { assertUniqueAgentClaims, type SquadRegistry } from "../squad-registry.js";
+import { assertUniqueAgentClaims, isAuthorizedSharedRef, type SquadRegistry } from "../squad-registry.js";
 
 export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
   actions: SquadConfiguredAction[] = listFirstClassMembers(manifest).map(member => memberPolicyAction(manifest, member))) {
@@ -34,6 +34,7 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
     backings,
     runtimeLaneTools: (id) => runtimeLaneToolGrants(profilesForCaller(manifest, id)),
     hasCallableLanes: (id) => profilesForCaller(manifest, id).length > 0,
+    sharedMemberIds: listSharedMembers(manifest).map((ref) => ref.id),
   });
   return { manifest, hostConfig, hostBoundary: squadHostBoundary(manifest), attachedIds, backings, missingBackings, defaultBackend, patch };
 }
@@ -53,6 +54,15 @@ export function resolveProvisioning(manifest: SquadManifest, plan: SquadPlan, ho
 type Provisioning = ReturnType<typeof resolveProvisioning>;
 const probe = openshellProbe();
 
+function assertSharedMemberGrants(manifest: SquadManifest, registry: SquadRegistry): void {
+  for (const ref of listSharedMembers(manifest)) {
+    const home = registry.byMember(ref.id)?.manifest;
+    if (!isAuthorizedSharedRef(home, manifest, ref.id)) {
+      throw new Error(`Shared member ${ref.id} must belong to ${ref.homeSquad} and authorize ${manifest.id} in sharedWith.`);
+    }
+  }
+}
+
 /** Fail before creating directories or agents, even for manifests written outside the wizard. */
 export function assertBackingApproval(plan: Provisioning, approvedBackings: readonly string[] = []): void {
   const unapproved = plan.missingBackings.filter((entry) => !approvedBackings.includes(entry.agentId));
@@ -64,6 +74,7 @@ export function assertBackingApproval(plan: Provisioning, approvedBackings: read
 export async function checkProvisioning(plan: Provisioning, run: ClawCommandRunner, registry: SquadRegistry, approvedBackings?: readonly string[]): Promise<void> {
   const { manifest, hostConfig, baseline, plugin, landlock } = plan;
   assertUniqueAgentClaims(manifest, registry);
+  assertSharedMemberGrants(manifest, registry);
   if (!hostConfig || typeof hostConfig !== "object") throw new Error("Unable to read Gateway settings. Check the Gateway and retry.");
   const hostAgents = listHostAgentsFromConfig(hostConfig) ?? undefined;
   if (manifest.sandbox.enabled && !manifest.sandbox.backend && !["docker", "openshell"].includes(plan.defaultBackend)
@@ -124,6 +135,7 @@ export async function commitProvisioning(
   const mutation = await mutateConfig({
     mutate: async (config) => {
       assertUniqueAgentClaims(manifest, registry);
+      assertSharedMemberGrants(manifest, registry);
       const draft = config as HostConfigDraft;
       if (hostDefaultBackend(draft) !== defaultBackend && !manifest.sandbox.backend) {
         throw new Error("The Gateway sandbox default changed. Review the plan again.");

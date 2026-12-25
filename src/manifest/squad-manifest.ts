@@ -12,9 +12,9 @@ import { z } from "zod";
 import { AGENT_ROLES, isRoleRef, parseRoleRef } from "./role-source.js";
 import { SQUAD_VERSION_DEFAULT, SQUAD_VERSION_PATTERN } from "./squad-version.js";
 import { isStockRef, resolveStockTemplate } from "../templates/stock-templates.js";
-import { isBundledPortrait } from "../templates/bundled-portraits.js";
+import { ephemeralIdentitySchema, memberIdentitySchema, squadUiSettingsSchema } from "./presentation-schema.js";
 import { findDuplicateStepIds } from "./step-ids.js";
-import { AVATAR_MAX_CHARS, PRIVATE_MEMORY_TOOLS, PROFILE_THINKING_LEVELS } from "../tab-rules/edit-model.js";
+import { PRIVATE_MEMORY_TOOLS, PROFILE_THINKING_LEVELS } from "../tab-rules/edit-model.js";
 import { failureText } from "../values.js";
 import {
   ephemeralRuntimeSchema,
@@ -23,6 +23,7 @@ import {
   openShellPolicyConfigSchema,
 } from "./runtime-schema.js";
 
+export { memberIdentitySchema } from "./presentation-schema.js";
 export {
   ACP_ID_RE,
   EPHEMERAL_RUNTIME_TYPES,
@@ -61,6 +62,12 @@ const squadIdSchema = z
 
 const roleSchema = z.string().min(1).max(120);
 
+export const sharedWithTargetSchema = z
+  .string()
+  .min(1)
+  .max(48)
+  .refine((value) => value === "*" || ID_PATTERN.test(value), 'sharedWith entries must be "*" or a lower-kebab squad id');
+
 export const PROFILE_PERSONA_MAX = 16_384;
 const PERSONA_CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
 export const profilePersonaSchema = z
@@ -85,21 +92,6 @@ export function thinkingToEffort(thinking: ThinkingLevel): ProfileEffort {
   return thinking === "off" ? "none" : thinking;
 }
 
-/** Squad-wide tab UI settings: which skin to render, which dashboards to offer, and where. */
-const squadUiSettingsSchema = z
-  .object({
-    skin: z.string().min(1).max(64).optional(),
-    dashboards: z.array(z.string().min(1).max(64)).max(16).optional(),
-    skinsDir: z.string().min(1).optional(),
-    dashboardsDir: z.string().min(1).optional(),
-    /** How the tab marks a card reaching done: a silent banner, a banner plus an 8-bit fanfare, or
-     * nothing at all. Absent means "banner". */
-    victory: z.enum(["banner", "chiptune", "silent"]).optional(),
-    /** Optional naming theme id (e.g. "hip-hop", "cyberpunk", "studio") used when suggesting personal names. */
-    namingTheme: z.string().min(1).max(80).optional(),
-  })
-  .strict();
-
 /**
  * A domain is a routing key, not prose: specialists that share one share a memory scope, and that scope
  * is a directory name. Same lower-kebab shape as an id so the two can never disagree about what is
@@ -111,48 +103,13 @@ const domainSchema = z
   .max(48)
   .regex(ID_PATTERN, "domains use lower-kebab: a-z, 0-9, dashes, no leading dash");
 
-const AVATAR_DATA_URI_PATTERN = /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/;
-
-/** True if any path segment (either separator) is exactly "..". */
-function hasParentSegment(value: string): boolean {
-  return value.split(/[\\/]/).some((segment) => segment === "..");
-}
-
-/**
- * Cosmetic identity for a first-class member: name, emoji, avatar, theme. None of it is read here —
- * `avatar` is a data URI, a bundled portrait, or a path resolved against the manifest directory.
- * A `..` segment is refused before anything can walk out of that directory.
- */
-export const memberIdentitySchema = z
+/** Reference from a consumer squad to a specialist owned by another home squad. */
+export const squadSharedRefSchema = z
   .object({
-    /** Display name shown in the tab. */
-    name: z.string().min(1).max(80).optional(),
-    /** A single emoji (or short glyph) shown next to the member. */
-    emoji: z.string().min(1).max(16).optional(),
-    /** A data URI, bundled portrait, or path resolved against the manifest's directory. */
-    avatar: z.string().min(1).max(AVATAR_MAX_CHARS).optional(),
-    /** The host identity theme (`agents.entries.<id>.identity.theme`); not the tab skin. */
-    theme: z.string().min(1).max(80).optional(),
-  })
-  .strict()
-  .superRefine((identity, ctx) => {
-    if (identity.avatar === undefined) return;
-    if (AVATAR_DATA_URI_PATTERN.test(identity.avatar)) return;
-    if (hasParentSegment(identity.avatar)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["avatar"],
-        message: 'avatar path must not contain a ".." segment',
-      });
-    }
-  });
-
-/** Profile identity is cosmetic. Its tool policy determines whether it has a backing workspace. */
-const ephemeralIdentitySchema = z
-  .object({
-    name: z.string().min(1).max(80).optional(),
-    emoji: z.string().min(1).max(16).optional(),
-    avatar: z.string().refine(isBundledPortrait, "expected a bundled portrait").optional(),
+    id: squadIdSchema,
+    homeSquad: squadIdSchema,
+    role: roleSchema.optional(),
+    domain: domainSchema.optional(),
   })
   .strict();
 
@@ -206,6 +163,8 @@ const squadMemberBaseSchema = z.object({
   budget: z.object({ tokens: z.number().int().positive(), period: z.enum(["day", "week"]) }).strict().optional(),
   /** Optional runtime selector ("native" default, or "acp" for an ACP-backed member). */
   runtime: memberRuntimeSchema.optional(),
+  /** Consumer squad IDs allowed to reference this member as a shared cross-squad service, or ["*"]. */
+  sharedWith: z.array(sharedWithTargetSchema).max(64).optional(),
 });
 
 export const squadCoordinatorSchema = squadMemberBaseSchema.strict();
@@ -405,6 +364,11 @@ export const squadManifestSchema = z
     sharedMount: z.string().min(1).default("/squad"),
     coordinator: squadCoordinatorSchema,
     specialists: z.array(squadSpecialistSchema).max(32).default([]),
+    /**
+     * Cross-squad service references to standing members owned by another home squad. `.optional()`,
+     * never `.default([])`, so manifests without shared refs are never modified on write-back.
+     */
+    sharedMembers: z.array(squadSharedRefSchema).max(32).optional(),
     ephemerals: z.array(checkedEphemeralSchema).max(64).default([]),
     /**
      * Workflow graphs a specialist has proposed and the operator approved: structural squad shape, next
@@ -495,6 +459,16 @@ export const squadManifestSchema = z
     manifest.ephemerals.forEach((ephemeral, index) =>
       claim(ephemeral.id, "an ephemeral", ["ephemerals", index, "id"]),
     );
+    manifest.sharedMembers?.forEach((ref, index) => {
+      claim(ref.id, "a shared member", ["sharedMembers", index, "id"]);
+      if (ref.homeSquad === manifest.id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["sharedMembers", index, "homeSquad"],
+          message: `shared member ${JSON.stringify(ref.id)} cannot reference its own squad ${JSON.stringify(manifest.id)} as homeSquad`,
+        });
+      }
+    });
 
     const specialists = new Map(manifest.specialists.map((member, index) => [member.id, { member, index }]));
     const visiting = new Set<string>();
@@ -612,6 +586,7 @@ export const squadManifestSchema = z
 
 export type SquadCoordinator = z.infer<typeof squadCoordinatorSchema>;
 export type SquadSpecialist = z.infer<typeof squadSpecialistSchema>;
+export type SquadSharedRef = z.infer<typeof squadSharedRefSchema>;
 export type SquadEphemeral = z.infer<typeof squadEphemeralSchema>;
 export type SquadManifest = z.infer<typeof squadManifestSchema>;
 
@@ -644,8 +619,13 @@ export function listProjects(manifest: SquadManifest): SquadProject[] {
   return manifest.projects ?? [];
 }
 
-/** A first-class member: coordinator or specialist. Ephemerals are deliberately not members. */
+/** A first-class member: coordinator or specialist. Ephemerals and shared service refs are excluded. */
 export type SquadFirstClassMember = SquadCoordinator & Pick<SquadSpecialist, "domain" | "delegates"> & { tier: "coordinator" | "specialist" };
+
+/** A roster entry for read/UI/routing views: owned first-class members plus cross-squad shared service refs. */
+export type SquadRosterMember =
+  | (SquadFirstClassMember & { shared?: false; homeSquad?: undefined })
+  | (SquadSharedRef & { tier: "specialist"; shared: true });
 
 export type SquadHostBoundary = "host-attached" | "fully-managed";
 
@@ -659,12 +639,34 @@ export function squadHostBoundary(squad: {
     : "fully-managed";
 }
 
-/** Coordinator first, then specialists in declared order. The only list that maps onto agent entries. */
+/** Coordinator first, then specialists in declared order. The only list that maps onto owned agent entries. */
 export function listFirstClassMembers(manifest: SquadManifest): SquadFirstClassMember[] {
   return [
     { ...manifest.coordinator, tier: "coordinator" as const },
     ...manifest.specialists.map((specialist) => ({ ...specialist, tier: "specialist" as const })),
   ];
+}
+
+/** `manifest.sharedMembers` is optional and never defaulted; read it through here. */
+export function listSharedMembers(manifest: SquadManifest): SquadSharedRef[] {
+  return manifest.sharedMembers ?? [];
+}
+
+/** Owned first-class members followed by cross-squad shared service references for read/UI/routing views. */
+export function listRosterMembers(manifest: SquadManifest): SquadRosterMember[] {
+  return [
+    ...listFirstClassMembers(manifest),
+    ...(manifest.sharedMembers ?? []).map((ref) => ({ ...ref, tier: "specialist" as const, shared: true as const })),
+  ];
+}
+
+/** True when a home-owned member explicitly authorizes `consumerSquadId` (or `"*"`) to reference it. */
+export function isSharedWithSquad(
+  member: { sharedWith?: readonly string[] } | undefined,
+  consumerSquadId: string,
+): boolean {
+  if (!member?.sharedWith?.length) return false;
+  return member.sharedWith.includes("*") || member.sharedWith.includes(consumerSquadId);
 }
 
 export function ephemeralSpawnIssue(

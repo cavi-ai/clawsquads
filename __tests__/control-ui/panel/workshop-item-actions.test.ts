@@ -2,10 +2,11 @@ import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { openLedger } from "../../../src/ledger/store.js";
 import { tabChunk } from "../../helpers/tab-chunk.js";
 import { listManifestHistory } from "../../../src/manifest/squad-history.js";
 import { listWorkshop } from "../../../src/workshop/workshop.js";
-import { notesPass, SCOUT_ITEM, SKILL_ITEM, SKILL_WORKFLOW, workshopFixture, workshopHostRun, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
+import { notesPass, SKILL_ITEM, SKILL_WORKFLOW, workshopFixture, workshopHostRun, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
 
 const PANEL_APP_16_WORKSHOP = tabChunk("panel/panel-app/views/16-workshop");
 
@@ -22,18 +23,40 @@ async function setup() {
 }
 
 describe("runPanelAction on a squad suggestion", () => {
-  it("discards it so it leaves the list, and refuses to apply it", async () => {
+  it("omits host-agent-fit items, refuses to apply an audit squad suggestion, and discards it cleanly", async () => {
     const fixture = await setup();
-    const workshop = { ...fixture.deps, sources: { run: workshopHostRun } };
+    const ledger = openLedger(":memory:");
+    const gradeId = "crew:ship:r1:audit";
+    const sugId = "sug-model";
+    const itemId = `squad:audit-model-change:${gradeId}:${sugId}`;
+    const dim = { score: 80, rationale: "Checked." };
+    ledger.recordWorkflowGrade({
+      id: gradeId,
+      squad: "crew",
+      workflow: "ship",
+      runNumber: 1,
+      trigger: "on-demand",
+      auditorModel: "openai/gpt-5.4",
+      auditorProvider: "openai",
+      impartiality: "cross-provider-elite",
+      scoredAt: Date.now() - 1000,
+      overallScore: 72,
+      rubric: { quality: dim, completeness: dim, efficiency: dim, adherence: dim, reliability: dim },
+      metrics: { tasks: 2, completed: 2, failed: 0, firstPass: 1, sentBack: 1, tokens: 1500, inputTokens: 1000, outputTokens: 500, cost: 0.02, durationMs: 250, toolCalls: 4, denials: 0, successRatePct: 100 },
+      findings: [],
+      suggestions: [{ id: sugId, kind: "model_change", target: "brick", summary: "Upgrade builder model", rationale: "Repeated send-back.", recommendedModel: "openai/gpt-5.4", status: "pending" }],
+      summary: "Audit notes.",
+    });
+    const workshop = { ...fixture.deps, sources: { run: workshopHostRun, ledger } };
     const panelDeps = { ...fixture.panelDeps, workshop };
     const listed = async () => (await listWorkshop(workshop, fixture.manifest())).squad.map((entry) => entry.id);
-    expect(await listed()).toEqual([SCOUT_ITEM]);
+    expect(await listed()).toEqual([itemId]);
     const before = await fixture.text();
-    expect(await runPanelAction(panelDeps, "workshop-item-apply", { id: SCOUT_ITEM })).toEqual({
+    expect(await runPanelAction(panelDeps, "workshop-item-apply", { id: itemId })).toEqual({
       ok: false,
-      errors: [`${SCOUT_ITEM} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`],
+      errors: [`${itemId} is a squad suggestion and holds no workflow to apply. Act on it in the ClawSquads tab, or discard it.`],
     });
-    expect(await runPanelAction(panelDeps, "workshop-item-discard", { id: SCOUT_ITEM })).toEqual({ ok: true, id: SCOUT_ITEM, discarded: true });
+    expect(await runPanelAction(panelDeps, "workshop-item-discard", { id: itemId })).toEqual({ ok: true, id: itemId, discarded: true });
     expect(await listed()).toEqual([]);
     expect(await fixture.text()).toBe(before);
   });

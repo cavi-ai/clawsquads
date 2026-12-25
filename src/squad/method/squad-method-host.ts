@@ -1,7 +1,8 @@
 // The team method, part: folders, ids and the host the squad runs on.
 import path from "node:path";
 
-import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
+import { isSharedWithSquad, listFirstClassMembers, listSharedMembers } from "../../manifest/squad-manifest.js";
+import type { SharedMemberDoctorContext } from "../squad-registry.js";
 import {
   allHost,
   inside,
@@ -56,6 +57,67 @@ export const HOST_RULES: readonly MethodRule[] = [
         return owner
           ? [{ path: `${memberPath(i)}.id`, message: `OpenClaw agent ${JSON.stringify(member.id)} is already claimed by squad ${JSON.stringify(owner)}` }]
           : [];
+      });
+    },
+  },
+  {
+    code: "shared-ref-missing",
+    severity: "error",
+    summary: "every sharedMembers entry resolves to a standing member in its declared homeSquad",
+    check: (m, ctx) => {
+      const refs = listSharedMembers(m);
+      if (!refs.length) return [];
+      const catalog = (ctx as typeof ctx & SharedMemberDoctorContext).sharedMemberCatalog;
+      const owners = ctx.otherSquadMembers;
+      if (!catalog && !owners) return [];
+      return refs.flatMap((ref, i) => {
+        if (ref.homeSquad === m.id) {
+          return [{
+            path: `sharedMembers.${i}.homeSquad`,
+            message: `shared member ${JSON.stringify(ref.id)} cannot reference its own squad ${JSON.stringify(m.id)} as homeSquad`,
+          }];
+        }
+        const entry = catalog?.[ref.id];
+        if (catalog) {
+          if (!entry || entry.homeSquad !== ref.homeSquad) {
+            return [{
+              path: `sharedMembers.${i}`,
+              message: `shared member ${JSON.stringify(ref.id)} was not found as a standing member of home squad ${JSON.stringify(ref.homeSquad)}`,
+              fix: `ensure ${ref.homeSquad} exists and owns standing member ${ref.id}`,
+            }];
+          }
+          return [];
+        }
+        const owner = owners?.[ref.id];
+        if (owner !== ref.homeSquad) {
+          return [{
+            path: `sharedMembers.${i}`,
+            message: `shared member ${JSON.stringify(ref.id)} was not found in home squad ${JSON.stringify(ref.homeSquad)}`,
+            fix: `ensure ${ref.homeSquad} exists and owns standing member ${ref.id}`,
+          }];
+        }
+        return [];
+      });
+    },
+  },
+  {
+    code: "shared-ref-unauthorized",
+    severity: "error",
+    summary: "every sharedMembers entry is authorized by the home member's sharedWith list",
+    check: (m, ctx) => {
+      const refs = listSharedMembers(m);
+      if (!refs.length) return [];
+      const catalog = (ctx as typeof ctx & SharedMemberDoctorContext).sharedMemberCatalog;
+      if (!catalog) return [];
+      return refs.flatMap((ref, i) => {
+        const entry = catalog[ref.id];
+        if (!entry || entry.homeSquad !== ref.homeSquad) return [];
+        if (isSharedWithSquad(entry, m.id)) return [];
+        return [{
+          path: `sharedMembers.${i}`,
+          message: `home member ${JSON.stringify(ref.id)} in squad ${JSON.stringify(ref.homeSquad)} does not authorize squad ${JSON.stringify(m.id)} in sharedWith`,
+          fix: `add ${JSON.stringify(m.id)} (or "*") to ${ref.id}.sharedWith in squad ${ref.homeSquad}`,
+        }];
       });
     },
   },

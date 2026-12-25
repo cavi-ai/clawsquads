@@ -25,7 +25,10 @@ function makeManifest(extra: Record<string, unknown> = {}): SquadManifest {
     sharedDir: "/srv/squads/alpha/shared",
     privateRoot: "/srv/squads/alpha/private",
     coordinator: { id: "member-one", role: "coordinator" },
-    specialists: [{ id: "member-two", role: "builder", domain: "core" }],
+    specialists: [
+      { id: "member-two", role: "builder", domain: "core" },
+      { id: "member-three", role: "writer", domain: "docs" },
+    ],
     ...extra,
   });
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
@@ -46,10 +49,10 @@ function makePanelHarness(hostConfig?: unknown, beforeWorkboardList?: () => Prom
       };
     }
     if (args[0] === "agents" && args[1] === "list") {
-      return { code: 0, stdout: JSON.stringify([{ id: "member-one" }, { id: "member-two" }]), stderr: "" };
+      return { code: 0, stdout: JSON.stringify([{ id: "member-one" }, { id: "member-two" }, { id: "member-three" }]), stderr: "" };
     }
     if (args[0] === "skills") {
-      return { code: 0, stdout: JSON.stringify({ skills: [{ name: "code-review", eligible: true, bundled: false }] }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ skills: [{ name: "code-review", eligible: true, source: "openclaw-workspace", bundled: false }] }), stderr: "" };
     }
     if (args[0] === "workboard" && args[1] === "list") {
       await beforeWorkboardList?.();
@@ -122,6 +125,7 @@ describe("Wave 10A: fast saves, async approvals, and explicit wizard models", ()
         entries: {
           "member-one": { workspace: "/srv/ws/member-one", model: "provider-a/model-one" },
           "member-two": { workspace: "/srv/ws/member-two", model: "provider-a/model-one" },
+          "member-three": { workspace: "/srv/ws/member-three", model: "provider-a/model-one" },
         },
       },
     };

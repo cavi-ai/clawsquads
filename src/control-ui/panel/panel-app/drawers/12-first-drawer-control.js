@@ -139,6 +139,7 @@ function renderWorkflowsInto(view) {
       svg.setAttribute("height", layout.height);
       svg.setAttribute("aria-label", layout.vertical ? "Steps, top to bottom" : "Steps, left to right");
       svg.innerHTML = workflowGraphSvg(layout, workflowCardStatusMap(workflow), workflow, workflowCardIdMap(workflow));
+      if (typeof loadAvatars === "function") loadAvatars(svg);
       if (active >= 0) svg.querySelectorAll(".node")[active].focus({ preventScroll: true });
     });
     view.graphObserver.observe(graph);

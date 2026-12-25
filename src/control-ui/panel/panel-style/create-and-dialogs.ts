@@ -91,6 +91,20 @@ details { margin: 8px 0 }
 .create .mrow .radio { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dim); white-space: nowrap; }
 .create .mrow .mname, .create .mrow .mmeta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .create .mrow .mmeta { color: var(--dim); font-size: 12px; }
+.create .mrow.warn-ws { border-color: color-mix(in srgb, var(--orange) 55%, var(--ink)); }
+.create .badge-warn, .create .badge-dim { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 600; vertical-align: middle; }
+.create .badge-warn { color: var(--orange); border: 1px solid color-mix(in srgb, var(--orange) 45%, transparent); background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.create .badge-dim { color: var(--dim); border: 1px solid var(--border-subtle); background: var(--tile2); }
+.create-steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; padding: 0; }
+.create-steps li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--bg2); color: var(--dim); font-size: 12px; font-weight: 600; }
+.create-steps li span { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--tile2); color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
+.create-steps li.is-active { color: var(--ink); border-color: color-mix(in srgb, var(--gold) 50%, var(--border-subtle)); }
+.create-steps li.is-active span { background: var(--gold); color: var(--bg); }
+.create-step-head { grid-column: 1 / -1; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border-subtle); font-size: 13px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.create-step-head strong { color: var(--ink); }
+.staffing-checks { margin: 8px 0; display: grid; gap: 4px; }
+.staffing-checks .lbl { font-size: 12px; font-weight: 700; color: var(--dim); }
+.staffing-check { font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 /* TEAM CHECK — the doctor's findings, as a FIGHT-stage strip and per-field lines in a drawer form. */
 .teamcheck { border: calc(1px * var(--border-scale)) solid var(--dim); padding:6px 10px; margin-bottom:8px }

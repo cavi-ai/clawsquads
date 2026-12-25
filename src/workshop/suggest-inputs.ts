@@ -6,7 +6,7 @@ import { listAgentSkills, loadCatalogModels, type CatalogSkills } from "../host/
 import { availableLocalModel } from "../host/catalog/model-catalog.js";
 import type { AgentRunPort, LedgerStatus, StampPort } from "../ledger/ledger-types.js";
 import type { ReviewOutcomePort } from "../ledger/ports/review-outcomes.js";
-import type { LedgerWorkflowGrade, WorkflowGradePort } from "../ledger/ports/workflow-grades.js";
+import type { WorkflowGradePort } from "../ledger/ports/workflow-grades.js";
 import type { Ledger } from "../ledger/store.js";
 import { listHostAgents, type HostAgent } from "../host/host-roster.js";
 import { listFirstClassMembers, listProjects, type SquadManifest } from "../manifest/squad-manifest.js";
@@ -88,7 +88,7 @@ export async function gatherSuggestInput(sources: SuggestSources, manifest: Squa
       let installed: string[] = [];
       try {
         installed = (await (sources.readAgentSkills ?? ((id) => listAgentSkills(sources.run, id, sources.callGateway)))(member.id)).list
-          .filter((skill) => skill.eligible && skill.bundled !== true)
+          .filter((skill) => skill.eligible && skill.source === "openclaw-workspace")
           .map((skill) => skill.name);
       } catch (error) {
         notes.push(oneLine(`skills of ${member.id} were not read: ${message(error)}`));
@@ -133,9 +133,6 @@ export async function gatherSuggestInput(sources: SuggestSources, manifest: Squa
 
 export type GatheredSquadInput = Omit<SquadSuggestInput, "manifest" | "skills"> & { notes: string[] };
 
-/** How many host agents outside the squad are read for skills, first by id. */
-export const HOST_AGENTS_MAX = 12;
-
 export function asWorkflowGradePort(value: unknown): WorkflowGradePort | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const candidate = value as Partial<Record<keyof WorkflowGradePort, unknown>>;
@@ -143,6 +140,31 @@ export function asWorkflowGradePort(value: unknown): WorkflowGradePort | undefin
     return undefined;
   }
   return value as WorkflowGradePort;
+}
+
+function gatherWorkshopGrades(sources: SuggestSources, squad: string): { grades: ReturnType<WorkflowGradePort["listWorkflowGrades"]>; notes: string[] } {
+  const gradePort = sources.grades ?? asWorkflowGradePort(sources.ledger);
+  try {
+    return { grades: gradePort?.listWorkflowGrades({ squad, limit: 20 }) ?? [], notes: [] };
+  } catch (error) {
+    return { grades: [], notes: [oneLine(`workflow grades were not read: ${message(error)}`)] };
+  }
+}
+
+function hostRoster(sources: SuggestSources): Promise<HostAgent[]> {
+  return sources.listAgents ? sources.listAgents() : listHostAgents(sources.run);
+}
+
+export async function gatherWorkshopAuditInput(sources: SuggestSources, manifest: SquadManifest, skills: SkillsByMember) {
+  const { grades, notes } = gatherWorkshopGrades(sources, manifest.id);
+  if (openRoleSlots(manifest, skills).length) {
+    try {
+      await hostRoster(sources);
+    } catch (error) {
+      notes.push(oneLine(`host agents were not read: ${message(error)}`));
+    }
+  }
+  return { grades, notes };
 }
 
 /**
@@ -163,20 +185,17 @@ export async function gatherSquadInput(sources: SuggestSources, manifest: SquadM
   let hostAgents: HostAgentSkills[] = [];
   if (openRoleSlots(manifest, skills).length) {
     try {
-      const others = (await (sources.listAgents ?? (() => listHostAgents(sources.run)))())
+      const others = (await hostRoster(sources))
         .filter((agent) => !taken.has(agent.id) && !isOwnedBackingWorkspace(agent.id, agent.workspace))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      if (others.length > HOST_AGENTS_MAX) {
-        notes.push(`${others.length - HOST_AGENTS_MAX} host agents were not read for skills; the first ${HOST_AGENTS_MAX} by id were`);
-      }
       hostAgents = (await runTasksWithConcurrency({
         limit: SKILL_READ_CONCURRENCY,
         throwOnError: true,
-        tasks: others.slice(0, HOST_AGENTS_MAX).map((agent) => async (): Promise<HostAgentSkills> => {
+        tasks: others.map((agent) => async (): Promise<HostAgentSkills> => {
           const named = agent.identityName ? { name: agent.identityName } : {};
           try {
             const read = await (sources.readAgentSkills ?? ((id) => listAgentSkills(sources.run, id, sources.callGateway)))(agent.id);
-            return { id: agent.id, ...named, skills: read.list.filter((skill) => skill.eligible && skill.bundled !== true).map((skill) => skill.name) };
+            return { id: agent.id, ...named, skills: read.list.filter((skill) => skill.eligible && skill.source === "openclaw-workspace").map((skill) => skill.name) };
           } catch (error) {
             notes.push(oneLine(`skills of host agent ${agent.id} were not read: ${message(error)}`));
             return { id: agent.id, ...named, skills: [] };
@@ -200,13 +219,8 @@ export async function gatherSquadInput(sources: SuggestSources, manifest: SquadM
   } catch (error) {
     notes.push(oneLine(`run history was not read: ${message(error)}`));
   }
-  let grades: LedgerWorkflowGrade[] = [];
-  const gradePort = sources.grades ?? asWorkflowGradePort(sources.ledger);
-  try {
-    grades = gradePort ? gradePort.listWorkflowGrades({ squad: manifest.id, limit: 20 }) : [];
-  } catch (error) {
-    notes.push(oneLine(`workflow grades were not read: ${message(error)}`));
-  }
+  const { grades, notes: gradeNotes } = gatherWorkshopGrades(sources, manifest.id);
+  notes.push(...gradeNotes);
   let availableModels: string[] | undefined;
   const sharedModel = manifest.ephemerals[0]?.model?.trim();
   if (sharedModel && manifest.ephemerals.length >= 2 && manifest.ephemerals.every((profile) => profile.model?.trim() === sharedModel)) {
