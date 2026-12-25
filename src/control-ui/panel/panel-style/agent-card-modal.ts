@@ -19,7 +19,7 @@ dialog.agent-card-modal:modal {
 dialog.agent-card-modal::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: color-mix(in srgb, #05070e 74%, transparent);
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
   backdrop-filter: blur(6px);
 }
 .tc-scene {
@@ -48,7 +48,7 @@ dialog.agent-card-modal::backdrop {
     radial-gradient(110% 75% at 0% 100%, color-mix(in srgb, var(--gold) 14%, transparent), transparent 55%),
     var(--tile);
   box-shadow:
-    0 24px 64px color-mix(in srgb, #000 58%, transparent),
+    0 24px 64px color-mix(in srgb, var(--shadow) 58%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--ink) 18%, transparent);
 }
 dialog.agent-card-modal[data-tier="coordinator"] .tc-face {
@@ -104,11 +104,10 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   flex-wrap: wrap;
 }
 .tc-tier {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.1em;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: min(999px, calc(var(--radius) * 100));
   background: color-mix(in srgb, var(--cyan) 20%, var(--bg2));
   color: var(--cyan);
   border: 1px solid color-mix(in srgb, var(--cyan) 42%, transparent);
@@ -120,27 +119,26 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
 }
 .tc-id-badge {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--bg2) 85%, transparent);
   color: var(--dim);
   border: 1px solid var(--border-subtle);
 }
 .tc-num {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
-  letter-spacing: 0.06em;
 }
 .tc-x {
   appearance: none;
   background: transparent;
   color: var(--dim);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius);
   width: 30px;
   height: 30px;
   cursor: pointer;
@@ -171,7 +169,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   flex: none;
   width: 84px;
   height: 84px;
-  border-radius: 18px;
+  border-radius: var(--radius-panel);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -211,10 +209,10 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   align-items: center;
 }
 .tc-chip {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: min(999px, calc(var(--radius) * 100));
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   border: 1px solid var(--border-subtle);
   color: var(--ink);
@@ -245,10 +243,8 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   gap: 8px;
 }
 .tc-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 .tc-dim {
@@ -276,9 +272,9 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   gap: 4px;
 }
 .tc-tool-list li {
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--tile) 80%, transparent);
   border: 1px solid var(--border-subtle);
 }
@@ -287,7 +283,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   border-color: color-mix(in srgb, var(--red) 45%, transparent);
 }
 .tc-deny-head {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--red);
   margin: 6px 0 3px;
@@ -303,7 +299,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   align-items: center;
   text-align: center;
   padding: 8px 6px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--tile) 76%, transparent);
   border: 1px solid var(--border-subtle);
 }
@@ -314,7 +310,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   color: var(--ink);
 }
 .tc-quick-stats span, .tc-life-grid span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dim);
 }
 .tc-back-head {
@@ -333,7 +329,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -357,9 +353,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   text-align: left;
 }
 .tc-seasons th {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 12px;
   color: var(--dim);
 }
 .tc-seasons tr.tc-current-season td {
@@ -367,21 +361,21 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
   font-weight: 700;
 }
 .tc-now {
-  font-size: 9px;
+  font-size: 12px;
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--gold) 22%, transparent);
   color: var(--gold);
 }
 .tc-persona {
   margin: 6px 0 0;
   padding: 8px;
-  font-size: 11px;
+  font-size: 12px;
   max-height: 110px;
   overflow-y: auto;
   white-space: pre-wrap;
   background: var(--bg2);
-  border-radius: 6px;
+  border-radius: var(--radius);
   border: 1px solid var(--border-subtle);
 }
 .tc-actions {

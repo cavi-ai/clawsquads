@@ -20,11 +20,14 @@ import type { SquadManifest } from "../manifest/squad-manifest.js";
 import type { Ledger, LedgerAgentRun } from "./store.js";
 import { UNKNOWN_MODEL, usageModelKey } from "./model-key.js";
 
+type ToolCompletion = (ctx: { agentId?: string; sessionKey?: string }) => void;
+
 export type LedgerHooksDeps = {
   store: Ledger;
   /** Standing-member check: a non-null manifest means the agent is a squad member worth ledgering. */
   memberSquad: (agentId: string) => SquadManifest | null;
   sessionLane?: (sessionKey: string | undefined, agentId: string) => { squadId: string; profileId: string } | undefined;
+  registerToolCompletion?: (observer: ToolCompletion) => void;
   now: () => number;
   /** How long an accumulator survives with no new `llm_output` before it is dropped. Default 24h. */
   staleAfterMs?: number;
@@ -89,6 +92,13 @@ function accumulatorKey(ctx: HookAgentContext, runId = ctx.runId): string {
   return `${ctx.sessionKey ?? ""}|${runId ?? ""}`;
 }
 
+function attributeRun(deps: LedgerHooksDeps, member: string, sessionKey: string | undefined): RunAttribution | undefined {
+  const lane = deps.sessionLane?.(sessionKey, member);
+  if (lane) return lane;
+  const squad = deps.memberSquad(member);
+  return squad ? { squadId: squad.id } : undefined;
+}
+
 /**
  * Binds `llm_output` (accumulate usage) and `agent_end` (flush one `agent_runs` row) so the ledger
  * learns token usage from the host's own hooks.
@@ -120,13 +130,6 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
     }
   };
 
-  const attribute = (member: string, sessionKey: string | undefined): RunAttribution | undefined => {
-    const lane = deps.sessionLane?.(sessionKey, member);
-    if (lane) return lane;
-    const squad = deps.memberSquad(member);
-    return squad ? { squadId: squad.id } : undefined;
-  };
-
   const beat = (member: string, sessionKey: string | undefined, now: number, attribution: RunAttribution): LiveRun | undefined => {
     if (!sessionKey) return undefined;
     const run = live.get(sessionKey) ?? {
@@ -141,7 +144,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
   api.on("llm_input", (_event, ctx) => {
     const member = ctx.agentId;
     if (!member) return;
-    const attribution = attribute(member, ctx.sessionKey);
+    const attribution = attributeRun(deps, member, ctx.sessionKey);
     if (!attribution) return;
     const now = deps.now();
     sweep(now);
@@ -181,7 +184,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         closed.set(key, closedEntry);
         return;
       }
-      const attribution = attribute(member, session) ?? (session ? live.get(session)?.attribution : undefined);
+      const attribution = attributeRun(deps, member, session) ?? (session ? live.get(session)?.attribution : undefined);
       if (!attribution) return;
       const run = beat(member, session, now, attribution);
       if (run) {
@@ -220,23 +223,25 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
     return undefined;
   });
 
-  api.on("after_tool_call", (_event, ctx) => {
+  const observeToolCompletion: ToolCompletion = (ctx) => {
     if (!ctx.agentId || !ctx.sessionKey) return;
     const run = live.get(ctx.sessionKey);
-    const attribution = run?.attribution ?? attribute(ctx.agentId, ctx.sessionKey);
+    const attribution = run?.attribution ?? attributeRun(deps, ctx.agentId, ctx.sessionKey);
     if (!attribution) return;
     const now = deps.now();
     sweep(now);
     const active = beat(ctx.agentId, ctx.sessionKey, now, attribution);
     if (active) active.completedTools += 1;
-  });
+  };
+  if (deps.registerToolCompletion) deps.registerToolCompletion(observeToolCompletion);
+  else api.on("after_tool_call", (_event, ctx) => observeToolCompletion(ctx));
 
   api.on("agent_end", (event, ctx) => {
     try {
       const member = ctx.agentId;
       if (!member) return;
       const activity = ctx.sessionKey ? live.get(ctx.sessionKey) : undefined;
-      const currentAttribution = attribute(member, ctx.sessionKey);
+      const currentAttribution = attributeRun(deps, member, ctx.sessionKey);
       const attribution = currentAttribution?.profileId ? currentAttribution : activity?.attribution ?? currentAttribution;
       if (!attribution) return;
       const now = deps.now();

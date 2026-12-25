@@ -354,7 +354,7 @@ function fieldMarkup(key, value, form) {
     );
   }
   if (key === "namingTheme") {
-    var ntList = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+    var ntList = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
     var ntCur = value || "";
     var ntOpts = '<option value=""' + (!ntCur ? " selected" : "") + ">Default</option>";
     var ntKnown = !ntCur;

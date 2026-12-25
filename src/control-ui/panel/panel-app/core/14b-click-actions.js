@@ -380,7 +380,7 @@ document.addEventListener("click", function (ev) {
   }
   var genThemeBtn = ev.target.closest("[data-generate-theme-names]");
   if (genThemeBtn) {
-    var themes = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+    var themes = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
     var sel = document.querySelector('#view-create select[data-f="namingTheme"]');
     var themeId = (sel && sel.value) || "";
     var picked = themes.find(function (t) { return t.id === themeId; }) || themes[0];
@@ -411,7 +411,7 @@ document.addEventListener("click", function (ev) {
   var funNameBtn = ev.target.closest("[data-fun-name]");
   if (funNameBtn) {
     var targetId = funNameBtn.getAttribute("data-fun-name") || "";
-    var themesList = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+    var themesList = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
     var activeTheme = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.namingTheme) || "";
     var themeObj = themesList.find(function (t) { return t.id === activeTheme; });
     var pool = themeObj && themeObj.names && themeObj.names.length ? themeObj.names : __TAB_FUN_NAMES__;

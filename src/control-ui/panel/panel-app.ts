@@ -3,7 +3,7 @@ import { DEFAULT_TOKENS_PER_TOOL } from "../../profiles/mcp-profiler.js";
 import { TAB_RULES_SOURCE } from "../../tab-rules/index.js";
 import { DEFAULT_PRESET } from "../../templates/presets.js";
 import { WORKBOARD_REVIEW_NOTE_LIMIT } from "../../workboard/workboard-runner.js";
-import { FUN_NAME_POOLS, NAMING_THEMES, TEAM_ART_STYLES } from "../identity/art-styles.js";
+import { FUN_NAME_POOLS, TEAM_ART_STYLES } from "../identity/art-styles.js";
 import { readTabChunks } from "../tab-chunks.js";
 import { RESTYLE_VIBE_PRESETS } from "./restyle-template.js";
 
@@ -64,7 +64,6 @@ const PANEL_VALUES = {
   ART_STYLES: TEAM_ART_STYLES.map(({ id, label, emoji }) => [id, label, emoji]),
   DEFAULT_ART_STYLE: TEAM_ART_STYLES[0]!.id,
   FUN_NAMES: [...new Set(Object.values(FUN_NAME_POOLS).flat())],
-  NAMING_THEMES: NAMING_THEMES.map(({ id, label, description, names }) => ({ id, label, description, names: [...names] })),
   TOKENS_PER_TOOL: DEFAULT_TOKENS_PER_TOOL,
   REVIEW_NOTE_LIMIT: WORKBOARD_REVIEW_NOTE_LIMIT,
 };

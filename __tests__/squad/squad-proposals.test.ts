@@ -495,13 +495,23 @@ describe("the tab's route", () => {
     expect(JSON.parse(r.out.body).squadProposals).toEqual([expect.objectContaining({ id: saved.id })]);
   });
 
-  it("resumes a saved proposal after an identity write fails, including after reopening the catalog", async () => {
+  it.each([false, true])("resumes a saved proposal after an identity write fails (legacy manifest: %s)", async (legacy) => {
     const w = await routeWorld({ identityFailsOnce: true });
-    const stored = await w.store.put(proposal(), "main");
+    const input = proposal();
+    const theme = "a".repeat(75);
+    const stored = await w.store.put(legacy ? { ...input, squad: { ...input.squad, theme } } : input, "main");
     const args = { id: stored.id, confirm: true, acknowledgeTemplateRisk: true };
     const first = await w.act((await w.page()).nonce, "squad-proposal-approve", args);
     expect(first.status).toBe(422);
     expect(first.body.errors[0]).toContain("identity write failed");
+    if (legacy) {
+      const savedPath = path.join(w.squadsDir, "docs-crew", "squad.json");
+      const saved = JSON.parse(await fs.readFile(savedPath, "utf8"));
+      expect(saved.ui.namingTheme).toBe(theme);
+      delete saved.ui;
+      await fs.writeFile(savedPath, JSON.stringify(saved));
+      w.registry.invalidate();
+    }
     const r = res();
     await w.get.handler({ url: `${PANEL_PATH}?catalog=1`, method: "GET", headers: {} }, r.io);
     expect(JSON.parse(r.out.body).squadProposals[0].doctor.errors).toEqual([]);
@@ -511,29 +521,6 @@ describe("the tab's route", () => {
     expect(await w.store.get(stored.id)).toBeUndefined();
     expect(w.added().filter((call) => call.includes("docs-crew-lead"))).toHaveLength(1);
     expect(w.calls.filter((call) => call[1] === "set-identity" && call.includes("docs-crew-lead"))).toHaveLength(2);
-  });
-
-  it("resumes a pre-theme-field manifest after provisioning fails with a long custom theme", async () => {
-    const w = await routeWorld({ identityFailsOnce: true });
-    const input = proposal();
-    const theme = "a".repeat(75);
-    const stored = await w.store.put({ ...input, squad: { ...input.squad, theme } }, "main");
-    const args = { id: stored.id, confirm: true, acknowledgeTemplateRisk: true };
-    const first = await w.act((await w.page()).nonce, "squad-proposal-approve", args);
-    expect(first.status).toBe(422);
-    expect(first.body.errors[0]).toContain("identity write failed");
-
-    const savedPath = path.join(w.squadsDir, "docs-crew", "squad.json");
-    const saved = JSON.parse(await fs.readFile(savedPath, "utf8"));
-    expect(saved.ui.namingTheme).toBe(theme);
-    delete saved.ui;
-    await fs.writeFile(savedPath, JSON.stringify(saved));
-    w.registry.invalidate();
-
-    const retried = await w.act(first.body.nonce, "squad-proposal-approve", args);
-    expect(retried.status).toBe(200);
-    expect(await w.store.get(stored.id)).toBeUndefined();
-    expect(w.added().filter((call) => call.includes("docs-crew-lead"))).toHaveLength(1);
   });
 
   it("leaves a distinct squad with the same ID alone when planning approval", async () => {

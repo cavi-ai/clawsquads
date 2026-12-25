@@ -363,7 +363,7 @@ function presetPersonalizationFields(draft, preset) {
   for (var si = 0; si < skins.length; si++) {
     skinOpts += '<option value="' + esc(skins[si].id) + '"' + (draft.skin === skins[si].id ? " selected" : "") + ">" + esc(skins[si].label) + "</option>";
   }
-  var themes = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+  var themes = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
   var themeOpts = '<option value=""' + (!draft.namingTheme ? " selected" : "") + ">Choose theme…</option>";
   for (var ti = 0; ti < themes.length; ti++) {
     themeOpts += '<option value="' + esc(themes[ti].id) + '"' + (draft.namingTheme === themes[ti].id ? " selected" : "") + ">" + esc(themes[ti].label) + "</option>";

@@ -258,12 +258,14 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
     });
-    // Apply the member policy before the first command and record denials after commands finish.
+    // Share the tool-completion subscription between guard enforcement and the ledger.
+    let observeToolCompletion: ((ctx: { agentId?: string; sessionKey?: string }) => void) | undefined;
     const enforcement = registerOpenShellPolicyEnforcement(api, {
       resolveRuntime: resolveOpenShellRuntime,
       listManifests,
       readHostConfig,
       logger: api.logger,
+      observeToolCompletion: (ctx) => observeToolCompletion?.(ctx),
       recordDenials: (agentId, events, attempt) => {
         const recorded = ledger.recordGuardDenials(events);
         const observed = attempt && retry.observe(events, attempt);
@@ -313,6 +315,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // Token usage reaches the ledger through the host's `llm_output`/`agent_end` hooks.
     const ledgerHooks = registerLedgerHooks(api, {
       store: ledger,
+      registerToolCompletion: (observer) => { observeToolCompletion = observer; },
       memberSquad: (id) => registry.byMember(id)?.manifest ?? null,
       sessionLane: (sessionKey, agentId) => {
         const lane = laneRegistry.getActiveLane(sessionKey);

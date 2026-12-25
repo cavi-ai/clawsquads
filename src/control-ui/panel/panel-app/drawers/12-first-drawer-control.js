@@ -516,7 +516,7 @@ function askAgentMarkup() {
     }
     chat = '<button type="button" class="btn" data-chat-member="' + esc(agent.id) + '">Chat with ' + esc(agent.name) + "</button>";
   }
-  var askThemes = typeof __TAB_NAMING_THEMES__ !== "undefined" ? __TAB_NAMING_THEMES__ : [];
+  var askThemes = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
   var activeAskTheme = state.askTheme || "";
   var askThemeObj = askThemes.find(function (t) { return t.id === activeAskTheme; });
   var askThemeOpts = '<option value=""' + (!activeAskTheme ? " selected" : "") + ">Any theme</option>";

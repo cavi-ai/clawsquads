@@ -140,7 +140,7 @@ details.teamcheck > summary.ko { color: var(--red); }
 #view-select .tile { min-width: 0; }
 #view-select .tile :is(.chips, .role, .name, .chip) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 #view-select .tile .member-card-trigger {
-  background: none; border: 0; border-radius: 3px; padding: 0; font-family: inherit;
+  background: none; border: 0; border-radius: var(--radius); padding: 0; font-family: inherit;
   font-weight: inherit; text-align: inherit; cursor: pointer;
 }
 #view-select .tile .member-card-trigger:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
