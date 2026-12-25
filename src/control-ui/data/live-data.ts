@@ -113,40 +113,42 @@ export const WORKBOARD_DONE_STATUSES = ["done"] as const;
 const DONE_STATUSES = new Set<string>(WORKBOARD_DONE_STATUSES);
 const DEFAULT_TIMEOUT_MS = 25_000;
 
-function cardUrgency(card: BoardCard): number {
+function cardUrgency(card: BoardCard, actionableApproval: boolean): number {
   if (card.status === "running") return 0;
-  if (card.awaitingApproval) return 1;
+  if (actionableApproval) return 1;
   if (card.status === "blocked") return 2;
   if (card.status === "review") return 3;
   if (card.status === "ready") return 4;
   return 5;
 }
 
-export function summarizeBoardCards(cards: readonly BoardCard[]) {
+export function summarizeBoardCards(cards: readonly BoardCard[], pendingApprovals: readonly { cardId: string }[] = []) {
   let cardsRunning = 0;
   let cardsQueued = 0;
   let cardsReview = 0;
   let cardsBlocked = 0;
   let cardsDone = 0;
-  const nonDoneCards: BoardCard[] = [];
+  const pendingIds = new Set(pendingApprovals.map((gate) => gate.cardId));
+  const nonDoneCards: Array<{ card: BoardCard; actionableApproval: boolean }> = [];
   for (const card of cards) {
     if (DONE_STATUSES.has(card.status)) {
       cardsDone += 1;
       continue;
     }
+    const actionableApproval = card.awaitingApproval === true && pendingIds.has(card.id);
     if (card.status === "running") cardsRunning += 1;
-    else if (card.status === "review" || card.awaitingApproval === true) cardsReview += 1;
+    else if (card.status === "review" || actionableApproval) cardsReview += 1;
     else if (card.status === "blocked") cardsBlocked += 1;
     else cardsQueued += 1;
-    nonDoneCards.push(card);
+    nonDoneCards.push({ card, actionableApproval });
   }
-  nonDoneCards.sort((a, b) => cardUrgency(a) - cardUrgency(b) || b.updatedAt - a.updatedAt);
-  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS).map((card) => ({
+  nonDoneCards.sort((a, b) => cardUrgency(a.card, a.actionableApproval) - cardUrgency(b.card, b.actionableApproval) || b.card.updatedAt - a.card.updatedAt);
+  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS).map(({ card, actionableApproval }) => ({
     id: card.id,
     title: card.title,
     status: card.status,
     ...(card.agentId ? { agentId: card.agentId } : {}),
-    ...(card.awaitingApproval ? { awaitingApproval: true } : {}),
+    ...(actionableApproval ? { awaitingApproval: true } : {}),
     ...(card.runName ? { runName: card.runName } : {}),
     updatedAt: card.updatedAt,
   }));
@@ -350,7 +352,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       };
     }
     return {
-      boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), summary: summarizeBoardCards(list),
+      boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), summary: summarizeBoardCards(list, pendingApprovals),
       workflowStatuses, workflowCardIds, workflowRuns, workflowApprovals, pendingApprovals,
     };
   });

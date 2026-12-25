@@ -19,6 +19,7 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
     const comparison = compareWorkflowGrades(history)?.comparison;
     return { workflow, grade, comparison };
   });
+  const pendingCardIds = new Set((live.cards.ok ? live.cards.data.pendingApprovals : undefined)?.map((gate) => gate.cardId) ?? []);
   const members = listFirstClassMembers(manifest);
   const routes = new Map<string, { model?: string; source: string }>();
   const rows = members.map((member) => {
@@ -60,12 +61,12 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
     });
     evidence.push({ member: id, cards: cards.map(({ id, title }) => ({ id, title })), changes });
     return [
-      [id, member.role ?? member.tier, member.delegates?.length ? "Delegates to " + member.delegates.join(", ") : ""].filter(Boolean).join(" · "), isolation, destinations, handoff,
+      [member.identity?.name ?? id, member.role ?? member.tier, member.delegates?.length ? "Delegates to " + member.delegates.join(", ") : ""].filter(Boolean).join(" · "), isolation, destinations, handoff,
       observed?.model ?? (member.model ? member.model + " (planned)" : configured.model ?? "Unknown"),
       model ?? "—",
       [member.skills?.join(", "), stamp?.skillsDigest.slice(0, 10)].filter(Boolean).join(" · ") || "—",
       assigned.map(({ workflow: w }) => w.name ?? w.id).join(", ") || "—",
-      card ? (card.awaitingApproval ? "Approval" : card.status) + " · " + card.title : "—",
+      card ? (card.awaitingApproval && pendingCardIds.has(card.id) ? "Approval" : card.status) + " · " + card.title : "—",
     ];
   });
   const roster = live.gateway.ok ? live.gateway.data : undefined;

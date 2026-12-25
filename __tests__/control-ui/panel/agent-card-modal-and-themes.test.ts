@@ -142,6 +142,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
     expect(PANEL_STYLE).toContain("overscroll-behavior: contain");
     expect(PANEL_STYLE).toContain("@media (prefers-reduced-motion: no-preference)");
     expect(PANEL_STYLE).toContain("rotateY(180deg)");
+    expect(PANEL_APP_SOURCE).toContain("!cached.error && cached.at && now - cached.at < AGENT_CARD_STATS_TTL_MS");
     expect(vi.isMockFunction).toBeTypeOf("function");
   });
 });

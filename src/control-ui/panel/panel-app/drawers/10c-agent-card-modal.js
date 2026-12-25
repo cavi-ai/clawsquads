@@ -302,7 +302,7 @@ function fetchMemberCardStats(memberId) {
   if (!state.memberStatsCache) state.memberStatsCache = {};
   var cached = state.memberStatsCache[cacheKey];
   var now = Date.now();
-  if (cached && (cached.loading || (cached.at && now - cached.at < AGENT_CARD_STATS_TTL_MS))) return;
+  if (cached && (cached.loading || (!cached.error && cached.at && now - cached.at < AGENT_CARD_STATS_TTL_MS))) return;
   state.memberStatsCache[cacheKey] = { loading: true, at: now, stats: cached ? cached.stats : null };
   var url = location.pathname + "?member-stats=" + encodeURIComponent(memberId) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || "");
   fetch(url, { credentials: "include" })
