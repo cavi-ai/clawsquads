@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { formatBuildInfo, readBuildInfo } from "../src/build-info.js";
+import { runtimeDigest, verifyBuild, verifyEntries } from "../scripts/verify-package.mjs";
 
 function pluginRoot(files: { pkg?: unknown; stamp?: unknown }): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "cs-build-info-"));
@@ -43,6 +44,38 @@ describe("formatBuildInfo", () => {
 });
 
 describe("version sources", () => {
+  it("rejects stale commits, dirty sources and changes to compiled output", () => {
+    const pkg = { name: "clawsquads", version: "1.0.0" };
+    const dist = pluginRoot({ pkg });
+    const entry = path.join(dist, "index.js");
+    writeFileSync(entry, "export default 1");
+    const stamp = { ...pkg, dirty: false, commit: "12345678", runtimeDigest: runtimeDigest(dist) };
+    expect(() => verifyBuild(pkg, stamp, stamp.commit, false, dist)).not.toThrow();
+    expect(() => verifyBuild(pkg, stamp, "aaaaaaaa", false, dist)).toThrow(/Stale/);
+    expect(() => verifyBuild(pkg, stamp, stamp.commit, true, dist)).toThrow(/Stale/);
+    expect(() => verifyBuild(pkg, { ...stamp, dirty: true }, stamp.commit, false, dist)).toThrow(/Stale/);
+    writeFileSync(entry, "export default 2");
+    expect(() => verifyBuild(pkg, stamp, stamp.commit, false, dist)).toThrow(/Stale/);
+  });
+
+  it("requires the packaged plugin, declarations and Control UI files", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    const manifest = JSON.parse(readFileSync(path.join(root, "openclaw.plugin.json"), "utf8"));
+    for (const missing of ["dist/index.js", "dist/index.d.ts", "dist/control-ui/index.js", "dist/control-ui/index.css"]) {
+      expect(() => verifyEntries(pkg, manifest, (name: string) => name !== missing)).toThrow(missing);
+    }
+  });
+
+  it("advertises the same plugin API, build SDK and Node range as the supported host", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    const sdk = JSON.parse(readFileSync(path.join(root, "node_modules/openclaw/package.json"), "utf8"));
+    expect(pkg.openclaw.compat?.pluginApi).toBe(pkg.peerDependencies.openclaw);
+    expect(pkg.openclaw.build?.openclawVersion).toBe(sdk.version);
+    expect(pkg.engines.node).toBe(sdk.engines.node);
+  });
+
   it("package.json and openclaw.plugin.json carry the same version", () => {
     const repo = path.resolve(import.meta.dirname, "..");
     const pkg = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8"));

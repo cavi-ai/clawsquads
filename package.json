@@ -11,13 +11,15 @@
   "bugs": { "url": "https://github.com/cavi-ai/clawsquads/issues" },
   "packageManager": "pnpm@10.32.1",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.16.0 <25 || >=26.1.0"
   },
   "publishConfig": {
     "access": "public"
   },
   "sideEffects": false,
   "openclaw": {
+    "compat": { "pluginApi": ">=2026.12.15" },
+    "build": { "openclawVersion": "2026.12.15" },
     "extensions": [
       "./dist/index.js"
     ]
@@ -39,6 +41,7 @@
     "templates"
   ],
   "scripts": {
+    "prepack": "node scripts/verify-package.mjs",
     "build": "node scripts/clean-build.mjs && tsc -p tsconfig.json && node scripts/copy-tab-runtime.mjs && tsc -p tsconfig.control-ui.json --noEmit && node scripts/build-control-ui.mjs && node scripts/write-build-info.mjs",
     "test": "vitest run",
     "test:setup-runtime": "vitest run setup-runtime",

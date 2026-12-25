@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runtimeDigest } from "./verify-package.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
@@ -17,12 +18,13 @@ function git(args) {
 }
 
 const sha = git(["rev-parse", "--short=8", "HEAD"]);
-const status = git(["status", "--porcelain", "--untracked-files=no"]);
+const status = git(["status", "--porcelain", "--untracked-files=all"]);
 const info = {
   name: pkg.name,
   version: pkg.version,
   commit: sha ?? "unknown",
-  dirty: status === undefined ? false : status.length > 0,
+  dirty: status !== "",
+  runtimeDigest: runtimeDigest(path.join(root, "dist")),
   builtAt: new Date().toISOString(),
 };
 
