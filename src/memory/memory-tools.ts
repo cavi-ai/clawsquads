@@ -11,7 +11,7 @@ import { MemoryScopeDeniedError, resolveMemoryAdapter, resolveMemoryAdapterId } 
 import type { CanonicalMemorySearchResult, MemoryAdapter } from "./memory-adapter.js";
 import type { MemoryStore } from "./types.js";
 import { mergeCanonicalRecall } from "./adapters/canonical-format.js";
-import { isAuthorizedSharedRef, notAMemberMessage, resolveCaller, resolveSessionSquadId, type SquadRouter } from "../squad/squad-registry.js";
+import { memberSessionSquad, notAMemberMessage, resolveCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import {
   resolveScopeRequest,
@@ -139,24 +139,9 @@ function bindSquadMemory(
   if (!homeManifest) {
     return { refused: notAMemberMessage(caller.agentId, router.squadIds()) };
   }
-  if (sessionKey && caller.agentId && router.squadForId) {
-    const sid = resolveSessionSquadId(sessionKey, router.squadForId, router.squadIds());
-    if (sid && sid !== homeManifest.id) {
-      const consumer = router.squadForId(sid);
-      if (consumer) {
-        const allowed =
-          isAuthorizedSharedRef(homeManifest, consumer, caller.agentId) &&
-          (router.isAuthorizedConsumer ? router.isAuthorizedConsumer(caller.agentId, consumer.id) : true);
-        if (!allowed) {
-          return {
-            refused: `${JSON.stringify(caller.agentId)} (home squad ${homeManifest.id}) is not authorized to access memory for squad ${consumer.id}.`,
-          };
-        }
-        return { manifest: consumer, store: storeFor(consumer), agent: caller.agentId, identified: Boolean(ctxAgentId), isGuest: true };
-      }
-    }
-  }
-  return { manifest: homeManifest, store: storeFor(homeManifest), agent: caller.agentId, identified: Boolean(ctxAgentId) };
+  const manifest = caller.agentId ? memberSessionSquad(homeManifest, caller.agentId, sessionKey, router) : homeManifest;
+  if (!manifest) return { refused: "This session is not authorized to access squad memory." };
+  return { manifest, store: storeFor(manifest), agent: caller.agentId, identified: Boolean(ctxAgentId), isGuest: manifest.id !== homeManifest.id };
 }
 
 export function registerSquadMemoryTools(

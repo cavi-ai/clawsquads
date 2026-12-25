@@ -227,11 +227,12 @@ export function routerFor(registry: SquadRegistry): SquadRouter {
   };
 }
 
-const INTERNAL_CARD_SESSION_RE = /(?:^|:)clawsquads:([a-z0-9][a-z0-9-]*):card:/i;
+const SQUAD_WORK_SESSION_RE = /(?:^|:)clawsquads:([a-z0-9][a-z0-9-]*):(?:card|wf):/i;
 const WORKBOARD_CARD_SESSION_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9._-]*)$/i;
 
 /**
- * Parses the active squad/board id from a card session key or active ephemeral lane:
+ * Parses the active squad/board id from a work session key or active ephemeral lane:
+ * - workflow step (`[agent:<id>:]clawsquads:<squadId>:wf:<workflowId>[:…]`)
  * - active ephemeral lane (`activeLane.squadId`)
  * - internal board card (`agent:<id>:clawsquads:<squadId>:card:<cardId>`)
  * - OpenClaw Workboard card (`agent:<id>:subagent:workboard-<boardId>-<cardId>`)
@@ -246,7 +247,7 @@ export function sessionSquadId(
 ): string | undefined {
   if (activeLane?.squadId) return activeLane.squadId;
   if (!sessionKey) return undefined;
-  const internal = INTERNAL_CARD_SESSION_RE.exec(sessionKey);
+  const internal = SQUAD_WORK_SESSION_RE.exec(sessionKey);
   if (internal) return internal[1]!.toLowerCase();
   const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
   if (!wb) return undefined;
@@ -277,7 +278,7 @@ export function resolveSessionSquadId(
 ): string | undefined {
   if (activeLane?.squadId) return activeLane.squadId;
   if (!sessionKey) return undefined;
-  const internal = INTERNAL_CARD_SESSION_RE.exec(sessionKey);
+  const internal = SQUAD_WORK_SESSION_RE.exec(sessionKey);
   if (internal) return internal[1]!.toLowerCase();
   if (knownSquadIds?.length) return sessionSquadId(sessionKey, knownSquadIds);
   const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
@@ -330,6 +331,28 @@ export function isAuthorizedSharedRef(
   if (!ref || ref.homeSquad !== home.id) return false;
   const member = listFirstClassMembers(home).find((entry) => entry.id === agentId);
   return isSharedWithSquad(member, consumer.id);
+}
+
+/** A missing or revoked consumer must never turn a service session into a home session. */
+export function memberSessionSquad(
+  home: SquadManifest,
+  agentId: string,
+  sessionKey: string | undefined,
+  lookup: {
+    squadForId?: (id: string) => SquadManifest | null | undefined;
+    squadIds?: () => string[];
+    isAuthorizedConsumer?: (agentId: string, squadId: string) => boolean;
+  },
+): SquadManifest | null {
+  if (!sessionKey) return home;
+  const workboard = WORKBOARD_CARD_SESSION_RE.test(sessionKey);
+  const id = resolveSessionSquadId(sessionKey, lookup.squadForId, workboard ? lookup.squadIds?.() : undefined);
+  if (!id) return workboard ? null : home;
+  if (id === home.id) return home;
+  const consumer = lookup.squadForId?.(id);
+  if (!consumer || !isAuthorizedSharedRef(home, consumer, agentId) ||
+      lookup.isAuthorizedConsumer?.(agentId, id) === false) return null;
+  return consumer;
 }
 
 export function authorizedSharedHome(

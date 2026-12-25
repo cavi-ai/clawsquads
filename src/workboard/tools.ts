@@ -19,7 +19,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { isAuthorizedSharedRef, notAMemberMessage, resolveNamedCaller, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { isAuthorizedSharedRef, memberSessionSquad, notAMemberMessage, resolveNamedCaller, resolveSessionSquadId } from "../squad/squad-registry.js";
 import { cliGitPort, type GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
@@ -150,19 +150,9 @@ export function registerSquadWorkboardTools(
   const run = deps.run ?? defaultWorkboardRunner();
   const activeSquad = (ctx: { agentId?: string; sessionKey?: string }): SquadManifest | null => {
     const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
+    if (ctx.agentId) return home ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps) : null;
     const sid = resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds());
-    if (sid && deps.squadForId && (!home || sid !== home.id)) {
-      const candidate = deps.squadForId(sid);
-      if (candidate && ctx.agentId) {
-        const authorized =
-          isAuthorizedSharedRef(home, candidate, ctx.agentId) &&
-          (deps.isAuthorizedConsumer ? deps.isAuthorizedConsumer(ctx.agentId, candidate.id) : true);
-        if (authorized) return candidate;
-      } else if (candidate && !ctx.agentId) {
-        return candidate;
-      }
-    }
-    return home;
+    return sid ? deps.squadForId?.(sid) ?? null : null;
   };
   const portFor = (manifest: SquadManifest | null) =>
     resolveBoardPort(manifest, {

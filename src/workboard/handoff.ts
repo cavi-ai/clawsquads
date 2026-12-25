@@ -5,7 +5,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { isAuthorizedSharedRef, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { memberSessionSquad } from "../squad/squad-registry.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
@@ -198,11 +198,8 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
 }) {
   const activeSquad = (ctx: Worker): SquadManifest | undefined => {
     const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : undefined;
-    if (!ctx.agentId || !deps.squadForId) return home;
-    const sid = resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds?.());
-    if (!sid || sid === home?.id) return home;
-    const consumer = deps.squadForId(sid);
-    return isAuthorizedSharedRef(home, consumer, ctx.agentId) ? consumer : home;
+    if (!home || !ctx.agentId) return undefined;
+    return memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps) ?? undefined;
   };
   // No contents are cached. A restarted worker reads its inputs again before completion.
   const received = new Map<string, Map<string, string>>();

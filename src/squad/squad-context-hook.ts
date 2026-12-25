@@ -12,7 +12,7 @@ import { formatToolArgRule } from "../profiles/ephemeral/lane-runtime-enforce.js
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
 import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
-import { isAuthorizedSharedRef, resolveSessionSquadId } from "./squad-registry.js";
+import { memberSessionSquad } from "./squad-registry.js";
 import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
 
 /** Longest block added to a specialist's prompt: it is paid on every turn. */
@@ -176,15 +176,11 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   if (isSpawnedRun(sessionKey)) {
     return `## Squad context\nThis run was started with sessions_spawn under the agent id \`${member.id}\`, a member of squad \`${manifest.id}\`. In this run you are not that member and you hold no Workboard card: do the one task you were given and reply with what you made, giving the full path of each file.`;
   }
-  if (deps.squadForId && sessionKey) {
-    const sid = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
-    if (sid && sid !== manifest.id) {
-      const consumerManifest = deps.squadForId(sid);
-      if (consumerManifest && isAuthorizedSharedRef(manifest, consumerManifest, agentId)) {
-        const ref = listSharedMembers(consumerManifest).find((entry) => entry.id === agentId);
-        if (ref) return serviceCardContext(manifest, consumerManifest, ref, deps.readHostConfig());
-      }
-    }
+  const active = memberSessionSquad(manifest, agentId, sessionKey, deps);
+  if (!active) return undefined;
+  if (active.id !== manifest.id) {
+    const ref = listSharedMembers(active).find((entry) => entry.id === agentId);
+    return ref && serviceCardContext(manifest, active, ref, deps.readHostConfig());
   }
 
   const hostConfig = deps.readHostConfig();
