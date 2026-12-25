@@ -187,7 +187,9 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   const langGraph = readLangGraphApprovals(manifest);
   const cards = source("workboard", deps, async () => {
     type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
-    const port = boardPortFor(manifest, { run: deps.run, hostConfig: deps.hostConfig?.(), workboard: deps.workboard });
+    const port = boardPortFor(manifest, {
+      run: deps.run, hostConfig: deps.hostConfig?.(), readHostConfig: deps.hostConfig, workboard: deps.workboard,
+    });
     const listed = await port.listCards(manifest.id, { share: true });
     if (!listed.ok) throw new Error(failureText(listed));
     const direct = await directRuns;

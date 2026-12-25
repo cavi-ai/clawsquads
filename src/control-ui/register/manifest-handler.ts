@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { listDashboardsForManifest } from "../panel/dashboards.js";
 import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-write.js";
 import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
@@ -9,11 +10,13 @@ import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
+import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
-import { listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
-import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
+import { commandErrorMessage } from "../../runners/claws-add-runner.js";
+import { isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
 import { MAX_EDIT_BODY_BYTES } from "./constants.js";
 import { asRecord, fail, failureText } from "../../values.js";
 import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
@@ -28,6 +31,46 @@ function modelSelection(manifest: SquadManifest) {
     listFirstClassMembers(manifest).map(({ id, source, model }) => [id, source, model]),
     manifest.ephemerals.map(({ id, model }) => [id, model]),
   ];
+}
+
+async function syncManagedIdentity(
+  ctx: PanelRouteContext, before: SquadManifest, manifest: SquadManifest, workspaceIds: readonly string[], editMember: unknown,
+): Promise<string[]> {
+  const previous = new Map(listFirstClassMembers(before).map((member) => [member.id, member.identity]));
+  const managed = listFirstClassMembers(manifest).filter(({ id, source, identity }) =>
+    source !== "host" && (
+      (identity?.name && (id === editMember || identity.name !== previous.get(id)?.name)) ||
+      (identity?.emoji && (id === editMember || identity.emoji !== previous.get(id)?.emoji))
+    ));
+  if (!managed.length) return [];
+  const errors: string[] = [];
+  try {
+    const configured = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+    if (!configured && !managed.some((member) => workspaceIds.includes(member.id))) return [];
+    const agents = configured ?? await listHostAgents(ctx.run);
+    const roster = new Map(agents.map((agent) => [agent.id, agent]));
+    const status = await readSquadStatus(manifest, { listHostAgentIds: async () => agents });
+    const provisioned = new Set(status.members.filter(isMemberProvisioned).map((member) => member.id));
+    for (const { id, identity } of managed) {
+      const agent = roster.get(id);
+      if (!agent || !provisioned.has(id)) continue;
+      const name = identity?.name !== agent.identityName ? identity?.name : undefined;
+      const emoji = identity?.emoji !== agent.identityEmoji ? identity?.emoji : undefined;
+      if (!name && !emoji) continue;
+      try {
+        const result = await ctx.run([
+          "agents", "set-identity", "--agent", id,
+          ...(name ? ["--name", name] : []), ...(emoji ? ["--emoji", emoji] : []), "--json",
+        ]);
+        if (result.code !== 0) errors.push(`OpenClaw did not update ${id}: ${commandErrorMessage(result)}`);
+      } catch (error) {
+        errors.push(`OpenClaw did not update ${id}: ${formatErrorMessage(error)}`);
+      }
+    }
+  } catch (error) {
+    errors.push(`Could not verify OpenClaw member identities: ${formatErrorMessage(error)}`);
+  }
+  return errors;
 }
 
 export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler {
@@ -45,7 +88,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
   } = ctx;
 
   return async (req, res) => {
-      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
+      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown; editMember?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
       if (!post) return true;
       const { cors, body: parsed } = post;
       // The nonce is checked first, by peek (not spent yet): a request with no valid nonce learns
@@ -238,7 +281,10 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
               throw new WorkflowEditError("Finish or archive the remaining cards before switching board adapters.");
             }
           }
-          await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard: currentBoard.port, ...(readDigest ? { baseDigest: readDigest } : {}) });
+          await writeWithWorkflowScheduleCleanup(ctx.run, current, edit.manifest, (cleanup) =>
+            writeManifest(manifestPath, edit.manifest, {
+              actor: "tab", workboard: currentBoard.port, ...(readDigest ? { baseDigest: readDigest } : {}), ...cleanup,
+            }));
         }
       } catch (error) {
         await rollbackSkin?.().catch(() => {});
@@ -268,32 +314,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           return true;
         }
       }
-      // Best-effort sync of renamed display name/emoji to provisioned host agents.
-      const prevMembers = new Map(listFirstClassMembers(current).map((m) => [m.id, m] as const));
-      const changes = listFirstClassMembers(edit.manifest).flatMap((member) => {
-        if (member.source === "host") return [];
-        const prev = prevMembers.get(member.id);
-        const name = member.identity?.name !== prev?.identity?.name ? member.identity?.name : undefined;
-        const emoji = member.identity?.emoji !== prev?.identity?.emoji ? member.identity?.emoji : undefined;
-        return name || emoji ? [{ id: member.id, name, emoji }] : [];
-      });
-      if (changes.length) {
-        const configAgents = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
-        const listHostAgentIds = configAgents
-          ? async () => configAgents
-          : createHostAgentLister(ctx.run);
-        const fullStatus = await readSquadStatus(edit.manifest, { listHostAgentIds }).catch(() => undefined);
-        for (const { id, name, emoji } of changes) {
-          const st = fullStatus?.members.find((m) => m.id === id);
-          if (!st || !isMemberProvisioned(st)) continue;
-          await ctx.run([
-            "agents", "set-identity", "--agent", id,
-            ...(name ? ["--name", name] : []),
-            ...(emoji ? ["--emoji", emoji] : []),
-            "--json",
-          ]).catch(() => undefined);
-        }
-      }
+      const identityErrors = cleanupOnly ? [] : await syncManagedIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
       // Built from the edit just applied, not a re-read through the registry: the write above
       // already put it on disk, but the snapshot the caller sees should not depend on a second
       // round-trip through the (now-invalidated) manifest cache.
@@ -307,7 +328,14 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         snapshot.nonce = nonce;
         snapshot.readToken = readTokens.mint(scope());
       }
-      json(res, 200, cors, { ok: true, nonce, snapshot });
+      if (identityErrors.length) {
+        json(res, 502, cors, {
+          ok: false, code: "identity-sync", nonce, snapshot,
+          errors: ["Squad saved. Retry the save to sync identities with OpenClaw.", ...identityErrors],
+        });
+      } else {
+        json(res, 200, cors, { ok: true, nonce, snapshot });
+      }
       return true;
       });
   };

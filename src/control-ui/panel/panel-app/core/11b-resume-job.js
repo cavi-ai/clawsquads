@@ -190,6 +190,7 @@ async function saveNow(action) {
     return;
   }
   postBody.manifest = built.manifest;
+  if (form.kind === "member" && !form.isNew && action !== "remove") postBody.editMember = form.id;
   var body = await post("/plugins/clawsquads/panel/manifest", postBody, "drawer");
   if (!body || !body.ok) return;
   go(state.view);

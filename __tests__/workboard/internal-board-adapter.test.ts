@@ -176,6 +176,67 @@ describe("squad-internal board store & WorkboardPort contract", () => {
     expect(after.ok && after.value.status).toBe("blocked");
   });
 
+  it("checks a dependent card's current local route before auto-dispatch", async () => {
+    const dir = await makeTempDir("cs-ib-local-route-");
+    const model = "local/worker";
+    const manifest = makeManifest(dir, {
+      modelRouting: "local-only",
+      coordinator: { id: "lead", role: "coordinator", model },
+      specialists: [{ id: "dev", role: "engineer", domain: "code", model }],
+    });
+    const route = { model, utilityModel: model, modelPolicy: { allow: [model] } };
+    const config = { agents: { entries: { lead: { ...route }, dev: { ...route } } } };
+    const calls: string[] = [];
+    const port = createInternalBoardPort({
+      manifest, stateDir: dir, hostConfig: structuredClone(config), readHostConfig: () => config,
+      run: async (args) => {
+        if (args[0] === "models") return { code: 0, stdout: JSON.stringify({ models: [{ key: model, local: true, available: true }] }), stderr: "" };
+        const agentId = args[args.indexOf("--agent") + 1]!;
+        calls.push(agentId);
+        if (agentId === "lead") config.agents.entries.dev.model = "cloud/worker";
+        return agentOk(agentId);
+      },
+    });
+    const parent = await port.createCard({ boardId: manifest.id, agentId: "lead", title: "Plan", priority: "normal" });
+    if (!parent.ok) throw new Error(parent.errors.join("; "));
+    const child = await port.createCard({
+      boardId: manifest.id, agentId: "dev", title: "Build", priority: "normal", parents: [parent.value.cardId],
+    });
+    if (!child.ok) throw new Error(child.errors.join("; "));
+    expect(await port.startCard(parent.value.cardId)).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(manifest.id);
+    expect(calls).toEqual(["lead"]);
+    expect(await port.startCard(child.value.cardId)).toMatchObject({ ok: false, errors: [expect.stringContaining("cloud/worker")] });
+    config.agents.entries.dev.model = model;
+    expect(await port.startCard(child.value.cardId)).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(manifest.id);
+    expect(calls).toEqual(["lead", "dev"]);
+  });
+
+  it("recovers a finished card after its result write failed without rerunning its session", async () => {
+    const dir = await makeTempDir("cs-ib-recover-result-");
+    const boardId = "recover-result";
+    const file = path.join(dir, boardId + ".json");
+    const saved = path.join(dir, "saved-board");
+    const run = vi.fn(async () => {
+      await fs.rename(file, saved);
+      await fs.mkdir(file);
+      return agentOk("work already finished");
+    });
+    const port = createInternalBoardPort({ stateDir: dir, run });
+    const card = await port.createCard({ boardId, agentId: "lead", title: "Run once", priority: "normal" });
+    if (!card.ok) throw new Error(card.errors.join("; "));
+    expect(await port.startCard(card.value.cardId)).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(boardId);
+    await fs.rmdir(file);
+    await fs.rename(saved, file);
+    expect(JSON.parse(await fs.readFile(file, "utf8"))[0].status).toBe("running");
+    expect(await port.showCard(card.value.cardId)).toMatchObject({
+      ok: true, value: { status: "done", metadata: { automation: { summary: "work already finished" } } },
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("recovers interrupted attempts on a board read and waits for an operator retry", async () => {
     const dir = await makeTempDir("cs-ib-recovery-");
     const manifest = makeManifest(dir);

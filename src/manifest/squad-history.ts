@@ -22,6 +22,8 @@ export type ManifestChange = {
   workboard?: Pick<WorkboardPort, "listCards">;
   /** The digest of the manifest this change was made from; the write is refused when the manifest on disk is another. */
   baseDigest?: string;
+  /** Runs after revision checks and file staging, immediately before replacing the manifest. */
+  beforeReplace?: () => Promise<void>;
 };
 export type ManifestRevisionMeta = { rev: number; digest: string; at: string; actor: string; summary: string };
 export type ManifestRevision = ManifestRevisionMeta & { text: string };
@@ -260,7 +262,10 @@ async function writeManifestTextLocked(
       }
       await atomicWrite(headPath, serialize(head));
       written.head = true;
-      if (!createOnly) return ops.rename(tmp, manifestPath);
+      if (!createOnly) {
+        await change.beforeReplace?.();
+        return ops.rename(tmp, manifestPath);
+      }
       await fs.link(tmp, manifestPath).catch((error: NodeJS.ErrnoException) => {
         throw error.code === "EEXIST" ? new ManifestExistsError(manifestPath) : error;
       });

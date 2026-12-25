@@ -120,6 +120,7 @@ export function registerSquadWorkboardTools(
       run,
       callGateway: deps.callGateway,
       hostConfig: deps.readHostConfig(),
+      readHostConfig: deps.readHostConfig,
       workboard: deps.workboard,
       stateDir: deps.boardStateDir,
     });

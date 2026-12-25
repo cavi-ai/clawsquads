@@ -209,7 +209,7 @@ async function post(path, body, at, stale) {
       reasons = [message || "The gateway refused the request (HTTP " + r.status + ")."];
     }
     parsed.errors = reasons;
-    var refreshed = parsed.code === "conflict" && !!parsed.snapshot;
+    var refreshed = (parsed.code === "conflict" || parsed.code === "identity-sync") && !!parsed.snapshot;
     if (refreshed) {
       Object.assign(SNAPSHOT, parsed.snapshot);
       applySkin(SNAPSHOT.skin);
