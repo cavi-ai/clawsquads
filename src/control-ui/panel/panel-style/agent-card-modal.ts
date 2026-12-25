@@ -26,6 +26,7 @@ dialog.agent-card-modal::backdrop {
   width: 100%;
   max-height: min(90vh, 760px);
 }
+.tc-scout [data-card-stats="models"] { display: contents; }
 .tc-card {
   position: relative;
   display: grid;
@@ -64,6 +65,9 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-face {
 }
 .tc-card.is-flipped .tc-back {
   display: flex;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-card { transition: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .tc-scene {

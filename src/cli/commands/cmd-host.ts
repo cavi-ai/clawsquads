@@ -185,7 +185,7 @@ export function registerHostCommands(command: CliCommand, ctx: CliContext): void
         "Write a member's identity to the manifest, and to the host once the member is installed",
       )
       .option("--member <id>", "Member id (standing member or ephemeral profile)")
-      .option("--name <name>", "Display name (standing members only)")
+      .option("--name <name>", "Display name")
       .option("--emoji <emoji>", "A single emoji")
       .option(
         "--avatar <value>",

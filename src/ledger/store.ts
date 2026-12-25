@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveStateDir } from "../../api.js";
 import type { ClawsquadsPluginConfig } from "../config.js";
-import { AGENT_RUNS_DDL, agentRunPort } from "./ports/agent-runs.js";
+import { AGENT_RUNS_DDL, agentRunPort, ensureAgentRunAttribution } from "./ports/agent-runs.js";
 import { CARD_BRANCHES_DDL, cardBranchPort } from "./ports/card-branches.js";
 import { GUARD_DENIALS_DDL, guardDenialPort } from "./ports/guard-denials.js";
 import type { Ledger, OpenLedgerOptions } from "./ledger-types.js";
@@ -71,6 +71,7 @@ export function openLedger(path: string, options: OpenLedgerOptions = {}): Ledge
       opened.exec("PRAGMA foreign_keys = ON");
       opened.exec(RUNS_DDL);
       opened.exec(AGENT_RUNS_DDL);
+      ensureAgentRunAttribution(opened);
       opened.exec(SKILL_CHANGES_DDL);
       opened.exec(GUARD_DENIALS_DDL);
       opened.exec(WORKFLOW_APPROVALS_DDL);

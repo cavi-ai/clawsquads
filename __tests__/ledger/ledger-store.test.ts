@@ -227,6 +227,30 @@ describe("openLedger", () => {
 });
 
 describe("agent_runs", () => {
+  it("adds attribution and tool counts to an existing ledger without inventing them for older runs", async () => {
+    const file = path.join(await tempDir(), "ledger.sqlite");
+    const previous = new DatabaseSync(file);
+    previous.exec(`
+      CREATE TABLE agent_runs (
+        run_id TEXT PRIMARY KEY, member TEXT NOT NULL, session_key TEXT,
+        model TEXT, provider TEXT, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
+        duration_ms INTEGER, success INTEGER NOT NULL, error TEXT, input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL, tokens INTEGER NOT NULL, calls INTEGER NOT NULL
+      );
+      INSERT INTO agent_runs (run_id, member, started_at, ended_at, success, input_tokens, output_tokens, tokens, calls)
+        VALUES ('run-1', 'member-one', 1000, 2000, 1, 10, 5, 15, 1);
+    `);
+    previous.close();
+    const ledger = openLedger(file);
+    expect(ledger.listAgentRuns()).toEqual([agentRun()]);
+    const live = agentRun({ runId: "run-2", squadId: "crew", profileId: "scout", toolCalls: 0 });
+    ledger.recordAgentRun(live);
+    ledger.close();
+    const reopened = openLedger(file);
+    expect(reopened.listAgentRuns({ squadId: "crew", profileId: "scout" })).toEqual([live]);
+    reopened.close();
+  });
+
   it("keeps the latest member model without attributing a mixed session to it", () => {
     const ledger = openLedger(":memory:");
     ledger.recordAgentRun(agentRun({ runId: "a", sessionKey: "s", endedAt: 1, provider: "remote", model: "same" }));

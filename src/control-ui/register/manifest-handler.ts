@@ -12,8 +12,9 @@ import { workflowRevision } from "../../workflow/workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
-import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
+import { syncBackingIdentity } from "../../runners/identity-set.js";
 import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
 import { MAX_EDIT_BODY_BYTES } from "./constants.js";
 import { asRecord, fail, failureText } from "../../values.js";
@@ -275,33 +276,32 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         const prev = prevMembers.get(member.id);
         const name = member.identity?.name !== prev?.identity?.name ? member.identity?.name : undefined;
         const emoji = member.identity?.emoji !== prev?.identity?.emoji ? member.identity?.emoji : undefined;
-        return name || emoji ? [{ id: member.id, hostId: member.id, isHost: member.source === "host", name, emoji }] : [];
+        return name || emoji ? [{ id: member.id, isHost: member.source === "host", name, emoji }] : [];
       });
       const prevEphs = new Map(current.ephemerals.map((e) => [e.id, e] as const));
-      const ephChanges = edit.manifest.ephemerals.flatMap((eph) => {
-        if (!hasEphemeralBacking(eph)) return [];
+      for (const eph of edit.manifest.ephemerals) {
+        if (!hasEphemeralBacking(eph)) continue;
         const prev = prevEphs.get(eph.id);
         const name = eph.identity?.name !== prev?.identity?.name ? eph.identity?.name : undefined;
         const emoji = eph.identity?.emoji !== prev?.identity?.emoji ? eph.identity?.emoji : undefined;
-        return name || emoji ? [{ id: eph.id, hostId: backingAgentId(edit.manifest.id, eph.id), isHost: true, name, emoji }] : [];
-      });
-      const changes = [...memberChanges, ...ephChanges];
-      if (changes.length) {
+        if (name || emoji) await syncBackingIdentity(edit.manifest, eph.id, { name, emoji }, ctx.deps.mutateConfig);
+      }
+      if (memberChanges.length) {
         const configAgents = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
         const listHostAgentIds = configAgents
           ? async () => configAgents
           : createHostAgentLister(ctx.run);
         const fullStatus = await readSquadStatus(edit.manifest, { listHostAgentIds }).catch(() => undefined);
         const knownHostIds = new Set((configAgents ?? []).map((agent) => agent.id));
-        for (const { id, hostId, isHost, name, emoji } of changes) {
+        for (const { id, isHost, name, emoji } of memberChanges) {
           if (!isHost) {
             const st = fullStatus?.members.find((m) => m.id === id);
             if (!st || !isMemberProvisioned(st)) continue;
-          } else if (configAgents && !knownHostIds.has(hostId)) {
+          } else if (configAgents && !knownHostIds.has(id)) {
             continue;
           }
           await ctx.run([
-            "agents", "set-identity", "--agent", hostId,
+            "agents", "set-identity", "--agent", id,
             ...(name ? ["--name", name] : []),
             ...(emoji ? ["--emoji", emoji] : []),
             "--json",

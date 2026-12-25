@@ -99,7 +99,8 @@ describe("computeMemberCardStats", () => {
           inputTokens: 300,
           outputTokens: 200,
           tokens: 500,
-          calls: 3,
+          calls: 7,
+          toolCalls: 3,
         },
       ],
       reviews: [
@@ -188,5 +189,6 @@ describe("computeMemberCardStats", () => {
     expect(stats.lifetime.runs).toBe(2);
     expect(stats.lifetime.totalTokens).toBe(700);
     expect(stats.lifetime.completed).toBe(2);
+    expect(stats.lifetime.totalToolCalls).toBeNull();
   });
 });

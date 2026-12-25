@@ -327,8 +327,13 @@ export async function evaluateProposal(
     privateRoot: deps.install?.privateRoot ?? path.join(home, "private"),
   });
   const parsed = parseSquadManifest(manifestObject);
-  const resumeSaved = Boolean(deps.allowResume && parsed.ok && existing?.path === squadManifestPathFor(deps.registry, squad.id) &&
-    isDeepStrictEqual(existing.manifest, parsed.manifest));
+  let resumeSaved = false;
+  if (deps.allowResume && parsed.ok && existing?.path === squadManifestPathFor(deps.registry, squad.id)) {
+    const { ui, ...legacyManifest } = parsed.manifest;
+    // Older approvals could write the manifest and fail provisioning before saving the naming theme.
+    resumeSaved = isDeepStrictEqual(existing.manifest, parsed.manifest) ||
+      Boolean(ui?.namingTheme && Object.keys(ui).length === 1 && isDeepStrictEqual(existing.manifest, legacyManifest));
+  }
   if (existing && !resumeSaved) {
     errors.push({ code: "squad-exists", message: `a squad ${JSON.stringify(squad.id)} already exists` });
   }

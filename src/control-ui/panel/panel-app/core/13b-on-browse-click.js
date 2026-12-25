@@ -262,6 +262,11 @@ document.addEventListener("change", function (ev) {
   }
   // CREATE's Members checklist: a checkbox/radio change rebuilds the draft via toggleMember/setCoordinator, then a full render()
   // (no caret or arrow-key stepping to preserve, unlike the CHOICES branch below).
+  var namingTheme = ev.target.closest && ev.target.closest('#view-create [data-f="namingTheme"]');
+  if (namingTheme) {
+    createDraft().namingTheme = namingTheme.value;
+    return;
+  }
   var createChoice = ev.target.closest && ev.target.closest('#view-create [data-f="preset"], #view-create [data-f="backend"], #view-create [data-f="skin"], #view-create [data-f="localModel"], #view-create [data-f="specialistModel"]');
   if (createChoice) {
     createDraft()[createChoice.dataset.f] = createChoice.value;

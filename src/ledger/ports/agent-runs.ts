@@ -1,7 +1,8 @@
 // Agent runs: one row per agent run with its model, time and tokens.
 import { rowToAgentRun, toAgentRunRow, type AgentRunRow } from "../ledger-rows.js";
 import type { AgentRunPort, AgentUsageByMember, LedgerAgentRun, ListAgentRunsFilter, SessionUsage } from "../ledger-types.js";
-import { withLedger, type LedgerConnection } from "../sqlite-tx.js";
+import { withImmediateTx, withLedger, type LedgerConnection } from "../sqlite-tx.js";
+import type { DatabaseSync } from "node:sqlite";
 import { UNKNOWN_MODEL, usageModelKey } from "../model-key.js";
 
 type ModelPair = [string | null, string | null];
@@ -32,11 +33,27 @@ export const AGENT_RUNS_DDL = `
           input_tokens INTEGER NOT NULL DEFAULT 0,
           output_tokens INTEGER NOT NULL DEFAULT 0,
           tokens INTEGER NOT NULL DEFAULT 0,
-          calls INTEGER NOT NULL DEFAULT 0
+          calls INTEGER NOT NULL DEFAULT 0,
+          squad_id TEXT,
+          profile_id TEXT,
+          tool_calls INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_agent_runs_member_ended ON agent_runs(member, ended_at);
         CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_key);
 `;
+
+export function ensureAgentRunAttribution(db: DatabaseSync): void {
+  const hasColumn = db.prepare("SELECT 1 FROM pragma_table_info('agent_runs') WHERE name = ?");
+  const columns = [["squad_id", "TEXT"], ["profile_id", "TEXT"], ["tool_calls", "INTEGER"]] as const;
+  if (columns.some(([name]) => !hasColumn.get(name))) {
+    withImmediateTx(db, () => {
+      for (const [name, type] of columns) {
+        if (!hasColumn.get(name)) db.exec(`ALTER TABLE agent_runs ADD COLUMN ${name} ${type}`);
+      }
+    });
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_agent_runs_profile ON agent_runs(squad_id, profile_id, ended_at)");
+}
 
 export function agentRunPort(connect: LedgerConnection): AgentRunPort {
   const recordAgentRun = (run: LedgerAgentRun): void => withLedger(connect, undefined, (handle) => {
@@ -45,14 +62,15 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
       .prepare(
         `INSERT INTO agent_runs (
            run_id, member, session_key, model, provider, started_at, ended_at, duration_ms,
-           success, error, input_tokens, output_tokens, tokens, calls
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           success, error, input_tokens, output_tokens, tokens, calls, squad_id, profile_id, tool_calls
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET
            member=excluded.member, session_key=excluded.session_key, model=excluded.model,
            provider=excluded.provider, started_at=excluded.started_at, ended_at=excluded.ended_at,
            duration_ms=excluded.duration_ms, success=excluded.success, error=excluded.error,
            input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
-           tokens=excluded.tokens, calls=excluded.calls`,
+           tokens=excluded.tokens, calls=excluded.calls, squad_id=excluded.squad_id,
+           profile_id=excluded.profile_id, tool_calls=excluded.tool_calls`,
       )
       .run(
         row.run_id,
@@ -69,6 +87,9 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
         row.output_tokens,
         row.tokens,
         row.calls,
+        row.squad_id,
+        row.profile_id,
+        row.tool_calls,
       );
   });
 
@@ -78,6 +99,14 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
     if (filter.member !== undefined) {
       sql += " AND member = ?";
       params.push(filter.member);
+    }
+    if (filter.squadId !== undefined) {
+      sql += " AND squad_id = ?";
+      params.push(filter.squadId);
+    }
+    if (filter.profileId !== undefined) {
+      sql += " AND profile_id = ?";
+      params.push(filter.profileId);
     }
     if (filter.sessionKey !== undefined) {
       sql += " AND session_key = ?";
@@ -103,6 +132,7 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
     const rows = handle.prepare(`
       SELECT session_key, SUM(tokens) AS tokens, SUM(input_tokens) AS input_tokens,
              SUM(output_tokens) AS output_tokens, SUM(calls) AS calls, SUM(duration_ms) AS duration_ms,
+             CASE WHEN COUNT(tool_calls) = COUNT(*) THEN SUM(tool_calls) END AS tool_calls,
              json_group_array(DISTINCT json_array(model, provider)) FILTER (WHERE tokens > 0) AS models
         FROM agent_runs WHERE session_key IN (SELECT value FROM json_each(?))
        GROUP BY session_key`).all(JSON.stringify(sessionKeys));
@@ -115,6 +145,7 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
         inputTokens: Number(row.input_tokens),
         outputTokens: Number(row.output_tokens),
         calls: Number(row.calls),
+        ...(typeof row.tool_calls === "number" ? { toolCalls: row.tool_calls } : {}),
         ...(typeof row.duration_ms === "number" ? { durationMs: row.duration_ms } : {}),
         // Different endpoints contributed to the card. Only the per-run details can split them.
         ...(model ? { model } : {}),

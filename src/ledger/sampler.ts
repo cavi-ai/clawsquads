@@ -93,7 +93,7 @@ export function createLedgerSampler(deps: LedgerSamplerDeps) {
     const inputTokens = usage?.inputTokens ?? prior?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? prior?.outputTokens ?? 0;
     const tokens = usage?.tokens ?? prior?.tokens ?? 0;
-    const calls = usage?.calls ?? prior?.toolCalls ?? 0;
+    const toolCalls = usage?.toolCalls ?? prior?.toolCalls;
     const resolvedDurationMs =
       usage?.durationMs ??
       prior?.durationMs ??
@@ -120,7 +120,7 @@ export function createLedgerSampler(deps: LedgerSamplerDeps) {
       // stays null (and `missingCost` true) until `clawsquads ledger backfill` fills it in.
       cost: prior?.cost ?? null,
       missingCost: prior?.missingCost ?? true,
-      ...(calls ? { toolCalls: calls } : {}),
+      ...(toolCalls !== undefined ? { toolCalls } : {}),
       ...(stampId !== undefined ? { stampId } : {}),
       sampledAt: prior?.sampledAt ?? now(),
     };
@@ -221,7 +221,7 @@ export function createLedgerSampler(deps: LedgerSamplerDeps) {
       // agent_end may be followed by late llm_output updates, even after a nonzero sample.
       if (sameRun && existing.startedAt === card.startedAt && (!usage || (
         usage.tokens === existing.tokens && usage.inputTokens === (existing.inputTokens ?? 0) &&
-        usage.outputTokens === (existing.outputTokens ?? 0) && usage.calls === (existing.toolCalls ?? 0) &&
+        usage.outputTokens === (existing.outputTokens ?? 0) && (usage.toolCalls === undefined || usage.toolCalls === existing.toolCalls) &&
         (usage.model === undefined || usage.model === existing.model) &&
         (usage.durationMs === undefined || usage.durationMs === existing.durationMs)
       ))) continue;

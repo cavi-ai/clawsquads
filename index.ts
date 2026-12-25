@@ -314,6 +314,10 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const ledgerHooks = registerLedgerHooks(api, {
       store: ledger,
       memberSquad: (id) => registry.byMember(id)?.manifest ?? null,
+      sessionLane: (sessionKey, agentId) => {
+        const lane = laneRegistry.getActiveLane(sessionKey);
+        return lane?.agentId === agentId ? { squadId: lane.squadId, profileId: lane.profileId } : undefined;
+      },
       now: Date.now,
     });
     registerHandoff(api, {

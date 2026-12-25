@@ -1,8 +1,8 @@
 // Pure career & monthly season stats aggregation for the futuristic agent card modal.
 // Strictly inside src/ledger/ so import-direction stays downward-only.
-import type { Ledger, LedgerAgentRun, LedgerGuardDenial, LedgerRun } from "./ledger-types.js";
+import type { AgentRunPort, GuardDenialPort, LedgerAgentRun, LedgerGuardDenial, LedgerRun, RunPort } from "./ledger-types.js";
 import { usageModelKey } from "./model-key.js";
-import type { LedgerReviewOutcome } from "./ports/review-outcomes.js";
+import type { LedgerReviewOutcome, ReviewOutcomePort } from "./ports/review-outcomes.js";
 
 export type SeasonStats = {
   id: string;
@@ -16,7 +16,7 @@ export type SeasonStats = {
   tokens: number;
   cost: number | null;
   medianDurationMs: number;
-  toolCalls: number;
+  toolCalls: number | null;
 };
 
 export type LifetimeStats = {
@@ -34,7 +34,7 @@ export type LifetimeStats = {
   outputTokens: number;
   totalCost: number | null;
   medianDurationMs: number;
-  totalToolCalls: number;
+  totalToolCalls: number | null;
   guardDenials: number;
   firstActiveAt: number | null;
   lastActiveAt: number | null;
@@ -57,10 +57,12 @@ export type ComputeMemberCardStatsInput = {
   squadId: string;
   backingId?: string;
   isEphemeral?: boolean;
+  legacyMemberIds?: readonly string[];
   runs: readonly LedgerRun[];
   agentRuns: readonly LedgerAgentRun[];
   reviews: readonly LedgerReviewOutcome[];
-  denials: readonly LedgerGuardDenial[];
+  denials?: readonly LedgerGuardDenial[];
+  guardDenialCount?: number;
   recentCards?: ReadonlyArray<{ id: string; title: string; status: string; updatedAt: number }>;
   now?: number;
   maxSeasons?: number;
@@ -101,11 +103,12 @@ function careerTier(totalRuns: number): LifetimeStats["tierLabel"] {
   return "Rookie";
 }
 
-function isEphSessionKey(sessionKey: string | undefined, memberId: string): boolean {
-  if (!sessionKey) return false;
-  const lower = sessionKey.toLowerCase();
-  const target = memberId.toLowerCase();
-  return lower.includes(`eph:${target}`) || lower.includes(`:eph-${target}`);
+function isLegacyProfileRun(run: LedgerAgentRun, profileId: string): boolean {
+  if (run.squadId !== undefined || !run.sessionKey) return false;
+  const [scope, member, kind, marker, id] = run.sessionKey.toLowerCase().split(":");
+  const target = profileId.toLowerCase();
+  return scope === "agent" && member === run.member.toLowerCase() && kind === "subagent" &&
+    ((marker === "eph" && id === target) || marker === `eph-${target}`);
 }
 
 type UnifiedRun = {
@@ -118,7 +121,7 @@ type UnifiedRun = {
   cost: number | null;
   missingCost: boolean;
   durationMs?: number;
-  toolCalls: number;
+  toolCalls?: number;
   model?: string;
 };
 
@@ -126,17 +129,20 @@ type UnifiedRun = {
 export function computeMemberCardStats(input: ComputeMemberCardStatsInput): MemberCardStats {
   const now = input.now ?? Date.now();
   const maxSeasons = input.maxSeasons ?? MAX_SEASONS_DEFAULT;
-  const memberIds = new Set([input.memberId]);
-  if (input.backingId) memberIds.add(input.backingId);
+  const memberIds = new Set(input.isEphemeral ? (input.backingId ? [input.backingId] : []) : [input.memberId]);
 
   const matchedCardRuns = input.runs.filter((run) => {
     if (!memberIds.has(run.member)) return false;
-    return !run.boardId || run.boardId === input.squadId;
+    return run.boardId === input.squadId || (!input.isEphemeral && !run.boardId);
   });
   const cardSessionKeys = new Set(matchedCardRuns.map((r) => r.sessionKey).filter((k): k is string => Boolean(k)));
 
   const matchedAgentRuns = input.agentRuns.filter((run) => {
-    const memberMatch = memberIds.has(run.member) || (input.isEphemeral && isEphSessionKey(run.sessionKey, input.memberId));
+    const memberMatch = input.isEphemeral
+      ? (run.squadId === input.squadId && run.profileId === input.memberId) ||
+        (isLegacyProfileRun(run, input.memberId) && (!input.legacyMemberIds || input.legacyMemberIds.includes(run.member)))
+      : memberIds.has(run.member) && run.profileId === undefined &&
+        (run.squadId === undefined || run.squadId === input.squadId);
     if (!memberMatch) return false;
     // Deduplicate runs already represented in `runs` by sessionKey so totals are never double-counted.
     if (run.sessionKey && cardSessionKeys.has(run.sessionKey)) return false;
@@ -155,7 +161,7 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
       cost: r.cost ?? null,
       missingCost: Boolean(r.missingCost || r.cost == null),
       ...(typeof r.durationMs === "number" ? { durationMs: r.durationMs } : {}),
-      toolCalls: r.toolCalls ?? 0,
+      toolCalls: r.toolCalls,
       ...(r.model ? { model: r.model } : {}),
     });
   }
@@ -171,13 +177,13 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
       cost: null,
       missingCost: true,
       ...(typeof r.durationMs === "number" ? { durationMs: r.durationMs } : {}),
-      toolCalls: r.calls,
+      toolCalls: r.toolCalls,
       ...(model ? { model } : {}),
     });
   }
 
   const matchedReviews = input.reviews.filter((rev) => rev.squad === input.squadId && rev.member && memberIds.has(rev.member));
-  const matchedDenials = input.denials.filter((d) => memberIds.has(d.member));
+  const guardDenials = input.guardDenialCount ?? input.denials?.filter((d) => memberIds.has(d.member)).length ?? 0;
 
   const seasonBuckets = new Map<string, { runs: UnifiedRun[]; accepted: number; sentBack: number }>();
   const ensureSeason = (id: string) => {
@@ -194,7 +200,6 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
   let costSum = 0;
   let anyMissingCost = false;
   let anyCostRow = false;
-  let totalToolCalls = 0;
   let firstActiveAt: number | null = null;
   let lastActiveAt: number | null = null;
   const durations: number[] = [];
@@ -209,7 +214,6 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
     if (r.missingCost || r.cost === null) anyMissingCost = true;
     else { costSum += r.cost; anyCostRow = true; }
     if (typeof r.durationMs === "number") durations.push(r.durationMs);
-    totalToolCalls += r.toolCalls;
     if (firstActiveAt === null || r.at < firstActiveAt) firstActiveAt = r.at;
     if (lastActiveAt === null || r.at > lastActiveAt) lastActiveAt = r.at;
     if (r.model) modelCounts.set(r.model, (modelCounts.get(r.model) ?? 0) + 1);
@@ -235,7 +239,7 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
       const sCompleted = bucket.runs.filter((r) => r.completed).length;
       const sFailed = bucket.runs.filter((r) => r.failed).length;
       const sTokens = bucket.runs.reduce((sum, r) => sum + r.tokens, 0);
-      const sTools = bucket.runs.reduce((sum, r) => sum + r.toolCalls, 0);
+      const sTools = countTools(bucket.runs);
       const sDurations = bucket.runs.map((r) => r.durationMs).filter((d): d is number => typeof d === "number");
       const sMissingCost = bucket.runs.some((r) => r.missingCost || r.cost === null);
       const sCost = !sMissingCost && bucket.runs.length > 0 ? bucket.runs.reduce((sum, r) => sum + (r.cost ?? 0), 0) : null;
@@ -282,8 +286,8 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
       outputTokens,
       totalCost,
       medianDurationMs: medianOf(durations),
-      totalToolCalls,
-      guardDenials: matchedDenials.length,
+      totalToolCalls: countTools(unified),
+      guardDenials,
       firstActiveAt,
       lastActiveAt,
       topModels,
@@ -294,35 +298,41 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
   };
 }
 
+function countTools(runs: readonly UnifiedRun[]): number | null {
+  return runs.some((run) => run.toolCalls === undefined)
+    ? null
+    : runs.reduce((sum, run) => sum + (run.toolCalls ?? 0), 0);
+}
+
 /** Reads the ledger rows for one squad member or ephemeral and aggregates career + monthly stats. */
 export function readMemberCardStats(
-  ledger: Pick<Ledger, "listRuns" | "listAgentRuns" | "listReviewOutcomes" | "listGuardDenials">,
+  ledger: RunPort & AgentRunPort & ReviewOutcomePort & GuardDenialPort,
   options: {
     memberId: string;
     squadId: string;
     backingId?: string;
     isEphemeral?: boolean;
+    legacyMemberIds?: readonly string[];
     recentCards?: ReadonlyArray<{ id: string; title: string; status: string; updatedAt: number }>;
     now?: number;
   },
 ): MemberCardStats {
-  const memberIds = options.backingId ? [options.memberId, options.backingId] : [options.memberId];
+  const memberIds = options.isEphemeral ? (options.backingId ? [options.backingId] : []) : [options.memberId];
   const runs = memberIds.flatMap((id) => ledger.listRuns({ member: id }));
   const agentRuns = options.isEphemeral
-    ? ledger.listAgentRuns({})
+    ? [
+      ...ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId }),
+      ...(options.legacyMemberIds ?? []).flatMap((member) =>
+        ledger.listAgentRuns({ member }).filter((run) => isLegacyProfileRun(run, options.memberId))),
+    ]
     : memberIds.flatMap((id) => ledger.listAgentRuns({ member: id }));
   const reviews = ledger.listReviewOutcomes({ squad: options.squadId });
-  const denials = ledger.listGuardDenials(memberIds, 0, 500);
+  const guardDenialCount = ledger.countGuardDenials(memberIds, 0);
   return computeMemberCardStats({
-    memberId: options.memberId,
-    squadId: options.squadId,
-    ...(options.backingId ? { backingId: options.backingId } : {}),
-    ...(options.isEphemeral ? { isEphemeral: true } : {}),
+    ...options,
     runs,
     agentRuns,
     reviews,
-    denials,
-    recentCards: options.recentCards,
-    now: options.now,
+    guardDenialCount,
   });
 }

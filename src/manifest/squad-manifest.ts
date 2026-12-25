@@ -96,7 +96,7 @@ const squadUiSettingsSchema = z
      * nothing at all. Absent means "banner". */
     victory: z.enum(["banner", "chiptune", "silent"]).optional(),
     /** Optional naming theme id (e.g. "hip-hop", "cyberpunk", "studio") used when suggesting personal names. */
-    namingTheme: z.string().min(1).max(64).optional(),
+    namingTheme: z.string().min(1).max(80).optional(),
   })
   .strict();
 

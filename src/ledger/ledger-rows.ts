@@ -35,6 +35,8 @@ export type RunRow = {
 export type AgentRunRow = {
   run_id: string;
   member: string;
+  squad_id: string | null;
+  profile_id: string | null;
   session_key: string | null;
   model: string | null;
   provider: string | null;
@@ -47,6 +49,7 @@ export type AgentRunRow = {
   output_tokens: number;
   tokens: number;
   calls: number;
+  tool_calls: number | null;
 };
 
 export type SkillChangeRow = {
@@ -154,6 +157,8 @@ export function toAgentRunRow(run: LedgerAgentRun): AgentRunRow {
   return {
     run_id: run.runId,
     member: run.member,
+    squad_id: run.squadId ?? null,
+    profile_id: run.profileId ?? null,
     session_key: run.sessionKey ?? null,
     model: run.model ?? null,
     provider: run.provider ?? null,
@@ -166,6 +171,7 @@ export function toAgentRunRow(run: LedgerAgentRun): AgentRunRow {
     output_tokens: run.outputTokens,
     tokens: run.tokens,
     calls: run.calls,
+    tool_calls: run.toolCalls ?? null,
   };
 }
 
@@ -173,6 +179,8 @@ export function rowToAgentRun(row: AgentRunRow): LedgerAgentRun {
   return {
     runId: row.run_id,
     member: row.member,
+    ...(row.squad_id !== null ? { squadId: row.squad_id } : {}),
+    ...(row.profile_id !== null ? { profileId: row.profile_id } : {}),
     ...(row.session_key !== null ? { sessionKey: row.session_key } : {}),
     ...(row.model !== null ? { model: row.model } : {}),
     ...(row.provider !== null ? { provider: row.provider } : {}),
@@ -185,6 +193,7 @@ export function rowToAgentRun(row: AgentRunRow): LedgerAgentRun {
     outputTokens: row.output_tokens,
     tokens: row.tokens,
     calls: row.calls,
+    ...(row.tool_calls !== null ? { toolCalls: row.tool_calls } : {}),
   };
 }
 

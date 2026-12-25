@@ -46,7 +46,9 @@ function roleLineOf(id) {
 /** The loadout chip text: the narrowed tool count, owner inheritance, or every tool. */
 function loadoutChipText(loadout) {
   if (loadout && loadout.mode === "narrow") return toolsWord(loadout.count);
-  if (loadout && loadout.mode === "inherited") return "Inherits owner";
+  if (loadout && loadout.mode === "inherited") {
+    return loadout.deny && loadout.deny.length ? "Inherits owner · " + loadout.deny.length + " denied" : "Inherits owner";
+  }
   return "All tools";
 }
 /** True when the member's declared voice data has a custom voiceId. */
@@ -55,7 +57,7 @@ function cardHasVoice(card) {
 }
 /** Inner content shared by a SQUAD card and a MEMBERS tile: avatar, display name, role line, model and
  * loadout chips, a voice line only when one exists, and the status pill. The id lives in the drawer. */
-function memberCardInner(card) {
+function memberCardInner(card, opensCard) {
   var st = memberStatus(card);
   var fullModel = String(card.model || "Unknown");
   var chips = '<span class="chip" title="' + esc([fullModel, card.modelSource].filter(Boolean).join(" · ")) + '">' + esc(fullModel.split("/").pop()) + "</span>";
@@ -72,7 +74,9 @@ function memberCardInner(card) {
   var voice = voiceText ? '<span class="meta voice">Voice ' + esc(voiceText) + "</span>" : "";
   return (
     '<span class="face avatar">' + card.face + "</span>" +
-    '<span class="name">' + esc(card.name) + "</span>" +
+    (opensCard
+      ? '<button type="button" class="name member-card-trigger" aria-haspopup="dialog">' + esc(card.name) + "</button>"
+      : '<span class="name">' + esc(card.name) + "</span>") +
     '<span class="role">' + esc(cardRoleLine(card)) + "</span>" +
     '<span class="chips">' + chips + "</span>" +
     voice +

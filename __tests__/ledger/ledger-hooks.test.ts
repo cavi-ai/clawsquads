@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { registerLedgerHooks } from "../../src/ledger/hooks.js";
+import { readMemberCardStats } from "../../src/ledger/member-card-stats.js";
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { createLaneSessionRegistry } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
 
 const roots: string[] = [];
 async function tempLedger(): Promise<Ledger> {
@@ -58,6 +60,51 @@ function ctx(overrides: Record<string, unknown> = {}) {
 }
 
 describe("registerLedgerHooks", () => {
+  it("persists verified lane runs and executed tools under the profile of an opaque child session", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    const lanes = createLaneSessionRegistry();
+    registerLedgerHooks(api, {
+      store,
+      now: () => 1000,
+      memberSquad: (id) => id === "member-one" ? manifest() : id === "scout" ? { ...manifest(), id: "other" } : null,
+      sessionLane: (key, agentId) => {
+        const lane = lanes.getActiveLane(key);
+        return lane?.agentId === agentId ? lane : undefined;
+      },
+    });
+    for (const [agentId, profileId, runId] of [
+      ["member-one", "scout", "runtime"],
+      ["squad-alpha-eph-scout", "scout", "backed"],
+      ["member-one", "scout-extra", "other-profile"],
+    ]) {
+      const requesterSessionKey = "agent:member-one:main";
+      const childSessionKey = `agent:${agentId}:subagent:${runId}`;
+      lanes.recordPendingSpawn({ requesterSessionKey, targetAgentId: agentId, squadId: "squad-alpha", profileId, label: profileId });
+      lanes.bindSpawnedSession({ childSessionKey, agentId, requesterSessionKey, label: profileId });
+      const turn = ctx({ agentId, sessionKey: childSessionKey, runId });
+      emit("llm_input", { runId }, turn);
+      emit("before_tool_call", { toolName: "blocked" }, turn);
+      emit("after_tool_call", { toolName: "read" }, turn);
+      emit("llm_output", { runId, provider: "ollama", model: "gemma4", usage: { input: 20 } }, turn);
+      lanes.releaseSession(childSessionKey);
+      emit("agent_end", { runId, success: true }, turn);
+      emit("llm_output", { runId, provider: "ollama", model: "gemma4", usage: { output: 10 } }, turn);
+    }
+    emit("agent_end", { runId: "standing", success: true }, ctx({ agentId: "scout", sessionKey: "agent:scout:main" }));
+
+    expect(store.listAgentRuns({ squadId: "squad-alpha", profileId: "scout" })).toMatchObject([
+      { runId: "runtime", calls: 2, toolCalls: 1, tokens: 30 },
+      { runId: "backed", calls: 2, toolCalls: 1, tokens: 30 },
+    ]);
+    expect(readMemberCardStats(store, { squadId: "squad-alpha", memberId: "scout", isEphemeral: true }).lifetime)
+      .toMatchObject({ runs: 2, totalToolCalls: 2, totalTokens: 60 });
+    expect(readMemberCardStats(store, { squadId: "squad-alpha", memberId: "member-one" }).lifetime.runs).toBe(0);
+    expect(readMemberCardStats(store, { squadId: "other", memberId: "scout" }).lifetime)
+      .toMatchObject({ runs: 1, totalToolCalls: 0 });
+    store.close();
+  });
+
   it("keeps turns in a reused session separate even when an older output arrives late", async () => {
     const store = await tempLedger();
     const { api, emit } = fakeApi();

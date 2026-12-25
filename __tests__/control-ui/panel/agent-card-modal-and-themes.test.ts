@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -12,6 +14,7 @@ import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, registerControlUiPa
 import { openLedger, type Ledger } from "../../../src/ledger/store.js";
 import { manifestReadDigest } from "../../../src/manifest/squad-manifest-file-sync.js";
 import { parseSquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { listEphemeralBackings } from "../../../src/profiles/ephemeral/ephemeral-backing.js";
 import { renderMemberNote } from "../../../src/profiles/member/member-note.js";
 import type { ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
 import { extractFunction } from "../../helpers/runtime-source.js";
@@ -42,6 +45,7 @@ function makeManifest() {
         role: "Comedy writer",
         purpose: "Write jokes",
         identity: { name: "Chris" },
+        tools: { deny: ["exec"] },
       },
     ],
   });
@@ -87,7 +91,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
       count: 3,
       mcpServers: ["audio"],
     });
-    expect(chris?.loadout).toEqual({ mode: "inherited", allow: [], deny: [], count: 0 });
+    expect(chris?.loadout).toEqual({ mode: "inherited", allow: [], deny: ["exec"], count: 0 });
   });
 
   it("includes display name alongside immutable id in rendered member notes", () => {
@@ -111,6 +115,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
     expect(cardRoleLine({ kind: "coordinator", role: "Orchestrator" })).toBe("Orchestrator");
     expect(cardRoleLine({ kind: "coordinator", role: "" })).toBe("Coordinator");
     expect(loadoutChipText({ mode: "inherited" })).toBe("Inherits owner");
+    expect(loadoutChipText({ mode: "inherited", deny: ["exec"] })).toBe("Inherits owner · 1 denied");
 
     const ephHtml = memberCardInner({
       face: "X",
@@ -167,7 +172,7 @@ async function callRoute(route: TestRoute, req: ReturnType<typeof makeReq>) {
   return { status: res.status, text: res.body, json: () => (res.body ? JSON.parse(res.body) : undefined) };
 }
 
-function setupPanelRoutes(opts?: { hostWs?: string }) {
+function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collision" }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-card-routes-"));
   tempDirs.push(dir);
   const sharedDir = path.join(dir, "shared");
@@ -188,7 +193,14 @@ function setupPanelRoutes(opts?: { hostWs?: string }) {
     ui: { namingTheme: "hip-hop" },
     coordinator: { id: "machine", source: "host", role: "Orchestrator", identity: { name: "Machine" } },
     specialists: [{ id: "pac", source: "agent", role: "Music director", domain: "music", identity: { name: "Pac" } }],
-    ephemerals: [{ id: "music-compose", role: "Music composer", purpose: "Compose music", owner: "pac", domain: "music" }],
+    ephemerals: [{
+      id: "music-compose",
+      role: "Music composer",
+      purpose: "Compose music",
+      owner: "pac",
+      domain: "music",
+      ...(opts?.backing ? { isolation: "backing", tools: { allow: ["read"] } } : { tools: { deny: ["exec"] } }),
+    }],
   });
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
   const manifestPath = path.join(dir, "squad.json");
@@ -196,11 +208,16 @@ function setupPanelRoutes(opts?: { hostWs?: string }) {
 
   const ledger = openLedger(":memory:");
   tempLedgers.push(ledger);
+  const [backing] = listEphemeralBackings(parsed.manifest);
+  const agents: Array<{ id: string; workspace: string; identity?: { name?: string; emoji?: string } }> = [
+    { id: "machine", workspace: hostWs },
+    ...(backing ? [{ id: backing.agentId, workspace: opts?.backing === "owned" ? backing.workspace : hostWs }] : []),
+  ];
   const calls: string[][] = [];
   const run: ClawCommandRunner = async (args) => {
     calls.push(args);
     if (args[0] === "agents" && args[1] === "list") {
-      return { code: 0, stdout: JSON.stringify([{ id: "machine", workspace: hostWs }]), stderr: "" };
+      return { code: 0, stdout: JSON.stringify(agents), stderr: "" };
     }
     if (args[0] === "workboard" && args[1] === "list") {
       return { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" };
@@ -232,13 +249,19 @@ function setupPanelRoutes(opts?: { hostWs?: string }) {
     fs.writeFileSync(targetPath, JSON.stringify(next, null, 2));
     Object.assign(registry.get("media")!, { manifest: next });
   };
-  const hostConfig = { agents: { list: [{ id: "machine", workspace: hostWs }] } };
+  const hostConfig = { agents: { list: agents } };
+  const backingIdentities: Array<{ name?: string; emoji?: string } | undefined> = [];
   registerControlUiPanel(api, {
     registry,
     run,
     ledger,
     hostConfig,
     readHostConfig: () => hostConfig,
+    mutateConfig: async ({ mutate }) => {
+      await mutate(hostConfig);
+      backingIdentities.push(structuredClone(agents.find((agent) => agent.id === backing?.agentId)?.identity));
+      return {} as never;
+    },
     writeManifest: writeManifest as never,
     lastSquadPath: path.join(dir, "last-squad.json"),
     workflowProposalsDir: path.join(dir, "proposals"),
@@ -253,10 +276,33 @@ function setupPanelRoutes(opts?: { hostWs?: string }) {
     const snap = JSON.parse(match![1]!);
     return { nonce: snap.nonce as string, readToken: snap.readToken as string, manifest: snap.manifest };
   };
-  return { getRoute, manifestRoute, actionRoute, readNonceAndToken, ledger, calls, hostWs, manifest: parsed.manifest, manifestPath };
+  return { getRoute, manifestRoute, actionRoute, readNonceAndToken, ledger, calls, hostWs, manifest: parsed.manifest, manifestPath, backingIdentities };
 }
 
 describe("agent card routes & rename synchronization", () => {
+  it.each(["owned", "collision"] as const)("checks a %s backing on both rename paths", async (backing) => {
+    const { manifestRoute, actionRoute, readNonceAndToken, backingIdentities, manifest } = setupPanelRoutes({ backing });
+    const { nonce } = await readNonceAndToken();
+    const edited = structuredClone(manifest);
+    edited.ephemerals[0]!.identity = { name: "Composer" };
+    const saved = await callRoute(manifestRoute, makeReq("POST", PANEL_MANIFEST_PATH, {
+      nonce, squad: "media", baseDigest: manifestReadDigest(manifest), manifest: edited,
+    }));
+    expect(saved.status).toBe(200);
+    const changed = await callRoute(actionRoute, makeReq("POST", PANEL_ACTION_PATH, {
+      nonce: saved.json().snapshot.nonce,
+      squad: "media",
+      action: "set-identity",
+      args: { member: "music-compose", name: "Arranger", emoji: "🎵" },
+    }));
+    expect(changed.status).toBe(200);
+    expect(changed.json().snapshot.manifest.ephemerals[0].identity).toMatchObject({ name: "Arranger", emoji: "🎵" });
+    expect(backingIdentities).toEqual(backing === "owned" ? [
+      { name: "Composer" },
+      { name: "Arranger", emoji: "🎵" },
+    ] : []);
+  });
+
   it("syncs agents set-identity when renaming a source:'host' member via manifest save without changing id", async () => {
     const { manifestRoute, readNonceAndToken, calls, manifest } = setupPanelRoutes();
     const { nonce } = await readNonceAndToken();
@@ -342,6 +388,13 @@ describe("agent card routes & rename synchronization", () => {
       tokens: 350,
       calls: 2,
     });
+    for (const [member, marker] of [["pac", "music-compose-extra"], ["foreign", "music-compose"]] as const) {
+      ledger.recordAgentRun({
+        runId: `foreign-${member}`, member, sessionKey: `agent:${member}:subagent:eph:${marker}:1`,
+        startedAt: dec - 2_000, endedAt: dec, success: true,
+        inputTokens: 20, outputTokens: 0, tokens: 20, calls: 1,
+      });
+    }
 
     const crossSite = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=machine&squad=media`, undefined, { origin: "null" }));
     expect(crossSite.status).toBe(401);
@@ -358,4 +411,80 @@ describe("agent card routes & rename synchronization", () => {
     expect(eph.status).toBe(200);
     expect(eph.json().stats.lifetime).toMatchObject({ runs: 1, completed: 1, totalTokens: 350 });
   });
+
+  it("returns the full guard denial count through the stats route", async () => {
+    const { getRoute, ledger } = setupPanelRoutes();
+    ledger.recordGuardDenials(Array.from({ length: 501 }, (_, i) => ({
+      member: "machine", sandbox: "machine-sandbox", at: i, binary: "curl",
+      host: "example.com", port: 443, reason: "denied",
+    })));
+    const response = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=machine&squad=media`));
+    expect(response.status).toBe(200);
+    expect(response.json().stats.lifetime.guardDenials).toBe(501);
+  });
+
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps card controls and setup naming choices across real browser updates", async ({ onTestFinished }) => {
+    const { chromium } = await import("playwright-core");
+    const { getRoute } = setupPanelRoutes();
+    const stats = Promise.withResolvers<void>();
+    const server = createServer((req, res) => {
+      const send = () => getRoute.handler(req, res);
+      void (req.url?.includes("member-stats=") ? stats.promise.then(send) : send());
+    });
+    server.listen(0, "127.0.0.1");
+    onTestFinished(() => { stats.resolve(); server.closeAllConnections(); server.close(); });
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Panel test server has no TCP address");
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    onTestFinished(() => browser.close());
+    const page = await browser.newPage({ reducedMotion: "no-preference" });
+    page.setDefaultTimeout(5_000);
+    await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#select`);
+    const trigger = page.locator('#view-select .tile[data-id="music-compose"] button[aria-haspopup="dialog"]');
+    const name = (await trigger.textContent())!.trim();
+    await trigger.press("Enter");
+    const modal = page.getByRole("dialog", { name, exact: true });
+    await modal.waitFor();
+    const card = modal.locator(".tc-card");
+    const front = modal.locator(".tc-front");
+    const back = modal.locator(".tc-back");
+    const tools = front.getByText("Inspect denied tools (1)");
+    await tools.click();
+    const root = await card.elementHandle();
+    await page.keyboard.press("f");
+    expect(await card.evaluate((node, original) => node === original, root)).toBe(true);
+    expect(await front.evaluate((node) => (node as HTMLElement).inert)).toBe(true);
+    expect(await back.getByRole("button", { name: "Flip to Front" }).evaluate((node) => node === document.activeElement)).toBe(true);
+    expect(await card.evaluate((node) => node.getAnimations().length)).toBeGreaterThan(0);
+    await page.keyboard.press("f");
+    expect(await tools.evaluate((node) => (node.parentElement as HTMLDetailsElement).open)).toBe(true);
+    const response = page.waitForResponse((candidate) => candidate.url().includes("member-stats="));
+    stats.resolve();
+    expect((await response).ok()).toBe(true);
+    await modal.getByText("Rookie season", { exact: false }).waitFor({ state: "attached" });
+    expect(await tools.evaluate((node) => (node.parentElement as HTMLDetailsElement).open)).toBe(true);
+    expect(await front.getByRole("button", { name: "Flip for Stats" }).evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.keyboard.press("f");
+    expect(await card.evaluate((node) => node.getAnimations().length)).toBe(0);
+    await page.keyboard.press("Escape");
+    await modal.waitFor({ state: "detached" });
+    expect(await trigger.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#create`);
+    const setup = page.locator("#view-create");
+    await setup.locator('select[data-f="preset"]').selectOption({ index: 1 });
+    const theme = setup.locator('select[data-f="namingTheme"]');
+    const look = setup.locator('select[data-f="skin"]');
+    await theme.selectOption("hip-hop");
+    await look.selectOption({ index: 1 });
+    expect(await theme.inputValue()).toBe("hip-hop");
+    await theme.selectOption("");
+    await setup.getByRole("button", { name: /generate themed names/i }).click();
+    expect(await theme.inputValue()).toBe(NAMING_THEMES[0]!.id);
+    expect(await setup.locator("[data-member-name]").first().inputValue()).not.toBe("");
+    await look.selectOption({ index: 0 });
+    expect(await theme.inputValue()).toBe(NAMING_THEMES[0]!.id);
+  }, 20_000);
 });

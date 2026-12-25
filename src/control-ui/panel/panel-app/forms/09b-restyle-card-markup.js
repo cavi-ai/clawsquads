@@ -316,14 +316,14 @@ function renderDrawer() {
   return '<button type="button" class="x" data-close="1" aria-label="Close">✕</button><p class="dim">Unknown node: ' + esc(id) + "</p>";
 }
 
-/** One MEMBERS tile from a memberCard; the generic [data-id] handler routes its click to /node=<id>. */
+/** One MEMBERS tile with a keyboard-accessible trading card trigger and a separate Chat action. */
 function memberTileMarkup(card) {
   if (!card) return "";
   var cls = "tile" + (card.kind === "coordinator" ? " coordinator" : card.kind === "ephemeral" ? " eph" : "");
   var chat = card.kind !== "ephemeral"
     ? '<button type="button" class="btn ghost sm card-chat" data-chat-member="' + esc(card.id) + '" aria-label="Chat with ' + esc(card.name) + '">Chat</button>'
     : "";
-  return '<div class="' + cls + '" data-id="' + esc(card.id) + '" data-agent-card="1">' + memberCardInner(card) + chat + "</div>";
+  return '<div class="' + cls + '" data-id="' + esc(card.id) + '" data-agent-card="1">' + memberCardInner(card, true) + chat + "</div>";
 }
 /** One memory scope as its plain row label: "squad" is the whole squad, "domain/member" and a bare
  * member id use the member's display name, anything else is a domain. */

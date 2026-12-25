@@ -387,6 +387,7 @@ document.addEventListener("click", function (ev) {
     if (picked && picked.names && picked.names.length) {
       var d = createDraft();
       d.namingTheme = picked.id;
+      if (sel) sel.value = picked.id;
       var inputs = document.querySelectorAll("#view-create [data-member-name]");
       var taken = {};
       var nextMap = {};

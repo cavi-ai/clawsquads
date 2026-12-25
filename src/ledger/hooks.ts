@@ -24,6 +24,7 @@ export type LedgerHooksDeps = {
   store: Ledger;
   /** Standing-member check: a non-null manifest means the agent is a squad member worth ledgering. */
   memberSquad: (agentId: string) => SquadManifest | null;
+  sessionLane?: (sessionKey: string | undefined, agentId: string) => { squadId: string; profileId: string } | undefined;
   now: () => number;
   /** How long an accumulator survives with no new `llm_output` before it is dropped. Default 24h. */
   staleAfterMs?: number;
@@ -64,6 +65,9 @@ function recordCall(
 /** A run that has not ended: its finished model calls and their tokens, the tool it last started, when it last moved and, while a model call is open, when that call began. */
 export type RunActivity = { member: string; sessionKey: string; startedAt: number; lastAt: number; calls: number; tokens: number; tools: number; tool?: string; toolAt?: number; thinkingSince?: number };
 
+type RunAttribution = { squadId: string; profileId?: string };
+type LiveRun = RunActivity & { attribution: RunAttribution; completedTools: number };
+
 /** A just-flushed run, kept briefly so a trailing `llm_output` that lands after its `agent_end`
  * patches the row instead of creating a never-flushed accumulator. */
 type ClosedRun = {
@@ -93,7 +97,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
   const acc = new Map<string, Accumulator>();
   const closed = new Map<string, ClosedRun>();
   const lastClosedBySession = new Map<string, ClosedRun>();
-  const live = new Map<string, RunActivity>();
+  const live = new Map<string, LiveRun>();
   const staleAfterMs = deps.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
 
   const sweep = (now: number): void => {
@@ -116,9 +120,19 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
     }
   };
 
-  const beat = (member: string, sessionKey: string | undefined, now: number): RunActivity | undefined => {
+  const attribute = (member: string, sessionKey: string | undefined): RunAttribution | undefined => {
+    const lane = deps.sessionLane?.(sessionKey, member);
+    if (lane) return lane;
+    const squad = deps.memberSquad(member);
+    return squad ? { squadId: squad.id } : undefined;
+  };
+
+  const beat = (member: string, sessionKey: string | undefined, now: number, attribution: RunAttribution): LiveRun | undefined => {
     if (!sessionKey) return undefined;
-    const run = live.get(sessionKey) ?? { member, sessionKey, startedAt: now, lastAt: now, calls: 0, tokens: 0, tools: 0 };
+    const run = live.get(sessionKey) ?? {
+      member, sessionKey, startedAt: now, lastAt: now, calls: 0, tokens: 0, tools: 0, completedTools: 0, attribution,
+    };
+    if (attribution.profileId) run.attribution = attribution;
     run.lastAt = now;
     live.set(sessionKey, run);
     return run;
@@ -126,19 +140,19 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
 
   api.on("llm_input", (_event, ctx) => {
     const member = ctx.agentId;
-    if (!member || !deps.memberSquad(member)) return;
+    if (!member) return;
+    const attribution = attribute(member, ctx.sessionKey);
+    if (!attribution) return;
     const now = deps.now();
     sweep(now);
-    const run = beat(member, ctx.sessionKey, now);
+    const run = beat(member, ctx.sessionKey, now, attribution);
     if (run) run.thinkingSince = now;
   });
 
   api.on("llm_output", (event, ctx) => {
     try {
       const member = ctx.agentId;
-      if (!member || !deps.memberSquad(member)) {
-        return;
-      }
+      if (!member) return;
       const now = deps.now();
       sweep(now);
       // The host can report an attempt ID on model output. Fall back to the session only until
@@ -167,7 +181,9 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         closed.set(key, closedEntry);
         return;
       }
-      const run = beat(member, ctx.sessionKey, now);
+      const attribution = attribute(member, session) ?? (session ? live.get(session)?.attribution : undefined);
+      if (!attribution) return;
+      const run = beat(member, session, now, attribution);
       if (run) {
         run.calls += 1;
         run.tokens += (event.usage?.input ?? 0) + (event.usage?.output ?? 0);
@@ -204,12 +220,25 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
     return undefined;
   });
 
+  api.on("after_tool_call", (_event, ctx) => {
+    if (!ctx.agentId || !ctx.sessionKey) return;
+    const run = live.get(ctx.sessionKey);
+    const attribution = run?.attribution ?? attribute(ctx.agentId, ctx.sessionKey);
+    if (!attribution) return;
+    const now = deps.now();
+    sweep(now);
+    const active = beat(ctx.agentId, ctx.sessionKey, now, attribution);
+    if (active) active.completedTools += 1;
+  });
+
   api.on("agent_end", (event, ctx) => {
     try {
       const member = ctx.agentId;
-      if (!member || !deps.memberSquad(member)) {
-        return;
-      }
+      if (!member) return;
+      const activity = ctx.sessionKey ? live.get(ctx.sessionKey) : undefined;
+      const currentAttribution = attribute(member, ctx.sessionKey);
+      const attribution = currentAttribution?.profileId ? currentAttribution : activity?.attribution ?? currentAttribution;
+      if (!attribution) return;
       const now = deps.now();
       if (ctx.sessionKey) live.delete(ctx.sessionKey);
       const key = accumulatorKey(ctx, ctx.runId ?? event.runId);
@@ -233,6 +262,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       const run: LedgerAgentRun = {
         runId: event.runId ?? ctx.runId ?? `${key}:${now}`,
         member,
+        ...attribution,
         ...(ctx.sessionKey !== undefined ? { sessionKey: ctx.sessionKey } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(provider !== undefined ? { provider } : {}),
@@ -245,6 +275,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         outputTokens: current?.output ?? 0,
         tokens: (current?.input ?? 0) + (current?.output ?? 0),
         calls: current?.calls ?? 0,
+        ...(ctx.sessionKey ? { toolCalls: activity?.completedTools ?? 0 } : {}),
       };
       deps.store.recordAgentRun(run);
       const closedEntry = { run, lastAt: now };
@@ -260,6 +291,6 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
   });
 
   return {
-    inFlight: () => [...live.values()].map((run) => ({ ...run })),
+    inFlight: () => [...live.values()].map(({ attribution: _attribution, completedTools: _completedTools, ...run }) => run),
   };
 }

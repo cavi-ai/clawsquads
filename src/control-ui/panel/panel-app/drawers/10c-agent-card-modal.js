@@ -81,7 +81,10 @@ function agentCardToolSectionMarkup(card) {
     var allowItems = allow.map(function (t) { return "<li><code>" + esc(t) + "</code></li>"; }).join("");
     var denyItems = deny.map(function (t) { return '<li class="tc-deny"><code>' + esc(t) + "</code></li>"; }).join("");
     detail =
-      '<details class="tc-tools-details"><summary>Inspect exact tool list (' + allow.length + " allow" + (deny.length ? ", " + deny.length + " deny" : "") + ")</summary>" +
+      '<details class="tc-tools-details"><summary>' +
+      (loadout && loadout.mode === "inherited" ? "Inspect denied tools (" + deny.length + ")" :
+        "Inspect exact tool list (" + allow.length + " allow" + (deny.length ? ", " + deny.length + " deny" : "") + ")") +
+      "</summary>" +
       '<div class="tc-tools-scroll">' +
       (allowItems ? '<ul class="tc-tool-list">' + allowItems + "</ul>" : "") +
       (denyItems ? '<div class="tc-deny-head">Denied</div><ul class="tc-tool-list">' + denyItems + "</ul>" : "") +
@@ -105,7 +108,7 @@ function agentCardQuickStripMarkup(statsState) {
   var loading = statsState && statsState.loading;
   var val = function (v) { return loading ? "…" : v; };
   return (
-    '<div class="tc-quick-stats" aria-label="Career summary">' +
+    '<div class="tc-quick-stats" data-card-stats="career-summary" aria-label="Career summary">' +
     '<div><b>' + val(life ? String(life.runs) : "—") + "</b><span>Runs</span></div>" +
     '<div><b>' + val(life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Win %</span></div>" +
     '<div><b>' + val(life ? agentCardFmtTokens(life.totalTokens) : "—") + "</b><span>Tokens</span></div>" +
@@ -206,18 +209,18 @@ function agentCardModalMarkup(card, statsState, flipped) {
   var back =
     '<div class="tc-face tc-back"' + (flipped ? "" : " inert") + ">" +
     '<div class="tc-chrome">' +
-      '<span class="tc-tier tc-tier-' + esc(card.kind) + '">' + esc(life ? life.tierLabel.toUpperCase() : "CAREER") + "</span>" +
+      '<span class="tc-tier tc-tier-' + esc(card.kind) + '" data-card-stats="tier">' + esc(life ? life.tierLabel.toUpperCase() : "CAREER") + "</span>" +
       '<span class="tc-id-badge">' + esc(idLabel) + "</span>" +
       '<button type="button" class="tc-x" data-card-close="1" aria-label="Close card">✕</button>' +
     "</div>" +
     '<div class="tc-back-head">' +
-      '<div><div class="tc-back-name">' + esc(card.name) + '</div><div class="tc-role">' + esc(roleLine) + "</div></div>" +
-      '<div class="tc-back-dates">' +
+      '<div><div id="agent-card-back-title" class="tc-back-name">' + esc(card.name) + '</div><div class="tc-role">' + esc(roleLine) + "</div></div>" +
+      '<div class="tc-back-dates" data-card-stats="dates">' +
         '<span>First: ' + esc(life ? agentCardFmtDate(life.firstActiveAt) : "—") + "</span>" +
         '<span>Last: ' + esc(life ? agentCardFmtDate(life.lastActiveAt) : "—") + "</span>" +
       "</div>" +
     "</div>" +
-    '<section class="tc-section" aria-label="Lifetime stats">' +
+    '<section class="tc-section" data-card-stats="lifetime" aria-label="Lifetime stats">' +
       '<div class="tc-section-head"><span class="tc-label">Lifetime Career</span>' +
       (life ? '<span class="tc-chip tc-chip-lo">' + esc(life.tierLabel) + "</span>" : "") + "</div>" +
       '<div class="tc-life-grid">' +
@@ -226,20 +229,21 @@ function agentCardModalMarkup(card, statsState, flipped) {
         '<div><b>' + (life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Review pass</span></div>" +
         '<div><b>' + (life ? agentCardFmtTokens(life.totalTokens) : "—") + "</b><span>Tokens</span></div>" +
         '<div><b>' + (life ? agentCardFmtDuration(life.medianDurationMs) : "—") + "</b><span>Median time</span></div>" +
-        '<div><b>' + (life ? life.totalToolCalls : "—") + "</b><span>Tool calls</span></div>" +
+        '<div><b>' + (life && life.totalToolCalls != null ? life.totalToolCalls : "—") + "</b><span>Tool calls</span></div>" +
         '<div><b>' + (life ? life.guardDenials : "—") + "</b><span>Guard blocks</span></div>" +
         '<div><b>' + (life ? life.reviewAccepted + "/" + (life.reviewAccepted + life.reviewSentBack) : "—") + "</b><span>Accepted</span></div>" +
       "</div>" +
       ledgerNote +
     "</section>" +
-    '<section class="tc-section" aria-label="Monthly seasons">' +
+    '<section class="tc-section" data-card-stats="seasons" aria-label="Monthly seasons">' +
       '<div class="tc-section-head"><span class="tc-label">Monthly Seasons</span></div>' +
       agentCardSeasonsMarkup(statsState) +
     "</section>" +
     '<section class="tc-section tc-scout" aria-label="Scouting report">' +
       '<div class="tc-section-head"><span class="tc-label">Scouting Report</span></div>' +
       (skillChips ? '<div class="tc-chip-row">' + skillChips + "</div>" : "") +
-      (modelRows ? '<div class="tc-chip-row"><span class="tc-dim">Models:</span>' + modelRows + "</div>" : "") +
+      '<div data-card-stats="models">' +
+        (modelRows ? '<div class="tc-chip-row"><span class="tc-dim">Models:</span>' + modelRows + "</div>" : "") + "</div>" +
       (voiceText ? '<div class="tc-dim">Voice: ' + esc(voiceText) + "</div>" : "") +
       (card.persona ? '<details class="tc-tools-details"><summary>Persona</summary><pre class="tc-persona">' + esc(card.persona) + "</pre></details>" : "") +
     "</section>" +
@@ -263,8 +267,32 @@ function renderAgentCardDialog() {
   }
   var cacheKey = (SNAPSHOT.squad ? SNAPSHOT.squad.id : "") + ":" + card.id;
   var statsState = state.memberStatsCache && state.memberStatsCache[cacheKey];
-  AGENT_CARD_DIALOG.innerHTML = agentCardModalMarkup(card, statsState, !!state.agentCardFlipped);
+  var markup = agentCardModalMarkup(card, statsState, !!state.agentCardFlipped);
+  if (AGENT_CARD_DIALOG.firstElementChild) {
+    var update = document.createElement("template");
+    update.innerHTML = markup;
+    update.content.querySelectorAll("[data-card-stats]").forEach(function (region) {
+      var current = AGENT_CARD_DIALOG.querySelector('[data-card-stats="' + region.dataset.cardStats + '"]');
+      if (current) current.replaceWith(region);
+    });
+  } else {
+    AGENT_CARD_DIALOG.innerHTML = markup;
+  }
   AGENT_CARD_DIALOG.setAttribute("data-tier", card.kind);
+}
+
+function flipAgentCard(dialog) {
+  var card = dialog.querySelector(".tc-card");
+  if (!card) return;
+  var front = card.querySelector(".tc-front");
+  var back = card.querySelector(".tc-back");
+  var flipped = !state.agentCardFlipped;
+  state.agentCardFlipped = flipped;
+  card.classList.toggle("is-flipped", flipped);
+  front.inert = flipped;
+  back.inert = !flipped;
+  dialog.setAttribute("aria-labelledby", flipped ? "agent-card-back-title" : "agent-card-title");
+  (flipped ? back : front).querySelector("[data-card-flip]").focus();
 }
 
 function fetchMemberCardStats(memberId) {
@@ -330,10 +358,7 @@ function openAgentCardModal(memberId) {
     ev.stopPropagation();
     if (ev.target.closest("[data-card-close]")) { closeAgentCardModal(); return; }
     if (ev.target.closest("[data-card-flip]")) {
-      state.agentCardFlipped = !state.agentCardFlipped;
-      renderAgentCardDialog();
-      var flipBtn = dialog.querySelector(state.agentCardFlipped ? ".tc-back .tc-flip-btn" : ".tc-front .tc-flip-btn");
-      if (flipBtn) flipBtn.focus();
+      flipAgentCard(dialog);
       return;
     }
     var editBtn = ev.target.closest("[data-card-edit]");
@@ -359,8 +384,7 @@ function openAgentCardModal(memberId) {
     if (target && target.closest && target.closest("input, textarea, select, [contenteditable]")) return;
     if (!ev.metaKey && !ev.ctrlKey && !ev.altKey && String(ev.key || "").toLowerCase() === "f") {
       ev.preventDefault();
-      state.agentCardFlipped = !state.agentCardFlipped;
-      renderAgentCardDialog();
+      flipAgentCard(dialog);
     }
   });
   dialog.addEventListener("close", function () {
