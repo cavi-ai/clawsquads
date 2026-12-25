@@ -5,6 +5,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { isAuthorizedSharedRef, resolveSessionSquadId } from "../squad/squad-registry.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
@@ -190,8 +191,19 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
   call: GatewayRpcCaller;
   run?: ClawCommandRunner;
   squadForMember: (id: string) => SquadManifest | undefined;
+  /** Optional lookup by squad id for cross-squad shared service card sessions. */
+  squadForId?: (id: string) => SquadManifest | undefined;
+  squadIds?: () => string[];
   readHostConfig: () => unknown;
 }) {
+  const activeSquad = (ctx: Worker): SquadManifest | undefined => {
+    const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : undefined;
+    if (!ctx.agentId || !deps.squadForId) return home;
+    const sid = resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds?.());
+    if (!sid || sid === home?.id) return home;
+    const consumer = deps.squadForId(sid);
+    return isAuthorizedSharedRef(home, consumer, ctx.agentId) ? consumer : home;
+  };
   // No contents are cached. A restarted worker reads its inputs again before completion.
   const received = new Map<string, Map<string, string>>();
   const key = (session: string, card: string, attempt: unknown) => JSON.stringify([session, card, attempt]);
@@ -227,7 +239,7 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
     async execute(_callId, params) {
       const inputParams = params as { cardId: string; fileName: string; action?: "read" | "write"; content?: string; contentBase64?: string; url?: string };
       const { cardId, fileName } = inputParams;
-      const manifest = ctx.agentId && deps.squadForMember(ctx.agentId);
+      const manifest = activeSquad(ctx);
       if (!manifest || !ctx.sessionKey) throw new Error("A squad worker session is required.");
       const { port, cards, transfer, hostConfig } = await resolve(manifest, cardId, ctx);
       const card = cards.find((entry) => entry.id === cardId);
@@ -258,7 +270,7 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
     const otherCompletion = (["workboard_release", "workboard_move"].includes(event.toolName) && event.params.status === "done") ||
       (event.toolName === "workboard_decompose" && event.params.completeParent !== false);
     if ((!otherCompletion && event.toolName !== "workboard_complete") || !ctx.agentId) return;
-    const manifest = deps.squadForMember(ctx.agentId);
+    const manifest = activeSquad(ctx);
     if (!manifest) return;
     const hostConfig = deps.readHostConfig();
     if (resolveBoardAdapterId(manifest, hostConfig) !== "openclaw") return;
