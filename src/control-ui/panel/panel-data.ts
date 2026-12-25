@@ -397,8 +397,10 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
     workflowExecution[wf.id] = exec;
     workflowRevisions[wf.id] = workflowRevision(wf);
     try {
+      const direct = (exec.effectiveEngine !== "lobster" && exec.bypassesWorkboard) ||
+        shouldBypassWorkboardForWorkflow(manifest, wf, o.hostConfig).bypass;
       workflowPipelines[wf.id] = {
-        lobster: renderSquadPipeline(manifest, wf, { direct: exec.bypassesWorkboard || shouldBypassWorkboardForWorkflow(manifest, wf, o.hostConfig).bypass }),
+        lobster: renderSquadPipeline(manifest, wf, { direct }),
         mermaid: renderWorkflowMermaid(wf),
       };
     } catch {

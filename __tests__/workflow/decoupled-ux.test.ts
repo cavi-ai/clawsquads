@@ -131,6 +131,23 @@ describe("adapter-first workflow engine UX", () => {
     expect(parsed).toMatchObject({ ok: true, dryRun: true, engine: "langgraph", workflowId: "wf1" });
   });
 
+  it.each([
+    { hostConfig: {}, command: "openclaw.invoke --tool squad_assign" },
+    { hostConfig: { plugins: { entries: { workboard: { enabled: false } } } }, command: "clawsquads.step" },
+  ])("uses $command in the panel preview and Lobster export", async ({ hostConfig, command }) => {
+    const { dir, manifest: squad } = await makeSquad({ engine: "lobster" });
+    const manifest = { ...squad, sandbox: { enabled: false } };
+    const { deps } = harness({ readHostConfig: () => hostConfig }, manifest);
+    const snap = await buildPanelSnapshot({
+      manifest, squads: [], squadsDir: dir, presets: [], archetypes: async () => [], hostConfig,
+    });
+    const exported = await runPanelAction(deps, "workflow-engine-export", { workflowId: "wf1", engine: "lobster" });
+
+    const preview = snap.configured && snap.workflowPipelines?.wf1?.lobster;
+    expect(preview).toContain(command);
+    expect(exported).toMatchObject({ ok: true, content: preview });
+  });
+
   it("flags Workboard upfront in engine comparison and doctor only when explicitly pinned on openclaw board + OpenShell", async () => {
     const { manifest, workflow } = await makeSquad({ engine: "workboard", boardAdapter: "openclaw" });
     const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
