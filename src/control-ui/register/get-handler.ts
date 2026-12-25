@@ -147,17 +147,20 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         const eph = manifest.ephemerals.find((e) => e.id === id);
         if (!isFirstClass && !eph) return read.json(404, fail(`member ${id} is not on squad ${manifest.id}`));
         const backingId = eph && hasEphemeralBacking(eph) ? backingAgentId(manifest.id, eph.id) : undefined;
+        const cardMemberId = eph ? backingId : id;
         let recentCards: Array<{ id: string; title: string; status: string; updatedAt: number }> = [];
-        try {
-          const live = await getLive(manifest);
-          if (live.cards.ok) {
-            recentCards = live.cards.data.list
-              .filter((c) => c.agentId === (eph ? backingId : id))
-              .slice(0, 5)
-              .map((c) => ({ id: c.id, title: c.title, status: c.status, updatedAt: c.updatedAt }));
+        if (cardMemberId) {
+          try {
+            const live = await getLive(manifest);
+            if (live.cards.ok) {
+              recentCards = live.cards.data.list
+                .filter((c) => c.agentId === cardMemberId)
+                .slice(0, 5)
+                .map((c) => ({ id: c.id, title: c.title, status: c.status, updatedAt: c.updatedAt }));
+            }
+          } catch {
+            // Best-effort recent cards; ledger stats still return cleanly.
           }
-        } catch {
-          // Best-effort recent cards; ledger stats still return cleanly.
         }
         if (ledger.unavailable) {
           const stats = computeMemberCardStats({

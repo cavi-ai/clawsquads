@@ -16,7 +16,7 @@ import type {
   WorkflowEngineRunResult,
   WorkflowEngineValidation,
 } from "../engine-adapter.js";
-import { fail, type Failure } from "../../values.js";
+import { asRecord, fail, type Failure } from "../../values.js";
 import { withWriteLock } from "../../memory/fact-file.js";
 import { workflowRevision } from "../workflow-run.js";
 import { langGraphCheckpointPath, loadLangGraphCheckpoint, saveLangGraphCheckpoint } from "./langgraph-checkpoints.js";
@@ -305,10 +305,14 @@ function requestOptions(ctx: WorkflowEngineRunContext | WorkflowEngineResumeCont
 }
 
 function langGraphInterrupts(payload: unknown, workflow: SquadWorkflow) {
-  const record = payload as { status?: unknown; __interrupt__?: unknown; values?: { __interrupt__?: unknown } } | null;
-  const interrupts: unknown[] = Array.isArray(record?.__interrupt__) && record.__interrupt__.length
-    ? record.__interrupt__
-    : Array.isArray(record?.values?.__interrupt__) ? record.values.__interrupt__ : [];
+  const record = asRecord(payload);
+  const tasks: unknown[] = Array.isArray(record?.tasks) ? record.tasks : [];
+  const taskInterrupts = tasks.flatMap((task) => {
+    const interrupts = asRecord(task)?.interrupts;
+    return Array.isArray(interrupts) ? interrupts : [];
+  });
+  const interrupts: unknown[] = [record?.__interrupt__, asRecord(record?.values)?.__interrupt__, record?.interrupts, taskInterrupts]
+    .find((entries): entries is unknown[] => Array.isArray(entries) && entries.length > 0) ?? [];
   const approvals = interrupts.flatMap((item) => {
     const interrupt = item as { id?: unknown; value?: { stepId?: unknown } } | null;
     const step = workflow.steps.find((candidate) => candidate.id === interrupt?.value?.stepId);
@@ -319,6 +323,25 @@ function langGraphInterrupts(payload: unknown, workflow: SquadWorkflow) {
   });
   const interrupted = interrupts.length > 0 || record?.status === "interrupted" || record?.status === "needs_approval";
   return { interrupted, approvals };
+}
+
+async function readLangGraphInterrupts(
+  fetchFn: typeof fetch, threadUrl: string, options: RequestInit, workflow: SquadWorkflow,
+) {
+  const response = await fetchFn(`${threadUrl}/state`, options);
+  if (!response.ok) throw new Error(`LangGraph thread state lookup failed (${response.status})`);
+  const output: unknown = await response.json();
+  return { ...langGraphInterrupts(output, workflow), output };
+}
+
+async function resolveLangGraphInterrupts(
+  output: unknown, fetchFn: typeof fetch, threadUrl: string, options: RequestInit, workflow: SquadWorkflow,
+) {
+  const result = langGraphInterrupts(output, workflow);
+  if (!result.interrupted || result.approvals.length) return result;
+  // Save the thread even if its state is temporarily unavailable. A later check can read it again.
+  const state = await readLangGraphInterrupts(fetchFn, threadUrl, options, workflow).catch(() => undefined);
+  return { interrupted: true, approvals: state?.approvals ?? [] };
 }
 
 const endpointIdentity = (url: string) => createHash("sha256").update(url).digest("hex");
@@ -426,10 +449,24 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
       const file = langGraphCheckpointPath(ctx.manifest.id, ctx.workflow.id, ctx.stateDir);
       return await withWriteLock(file, async (): Promise<WorkflowEngineRunResult> => {
         const existing = await loadLangGraphCheckpoint(file);
-        if (existing && !existing.closed) {
-          return { ok: false, engine: "langgraph", errors: ["This workflow already has a LangGraph run waiting for approval."] };
-        }
         const options = requestOptions(ctx, env);
+        const endpointKey = endpointIdentity(endpoint.url!);
+        if (existing && !existing.closed) {
+          if (existing.approvals.length || existing.endpoint !== endpointKey || existing.assistantId !== assistantId ||
+              !/^[a-zA-Z0-9_-]+$/.test(existing.threadId)) {
+            return { ok: false, engine: "langgraph", errors: ["This workflow already has a LangGraph run waiting for approval."] };
+          }
+          const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(existing.threadId)}`;
+          const recovered = await readLangGraphInterrupts(fetchFn, threadUrl, options, ctx.workflow);
+          const next = asRecord(recovered.output)?.next;
+          const closed = !recovered.interrupted && Array.isArray(next) && next.length === 0;
+          await saveLangGraphCheckpoint(file, { ...existing, approvals: recovered.approvals, ...(closed ? { closed: true } : {}) });
+          return {
+            ok: true, engine: "langgraph", status: closed ? "ok" : "needs_approval",
+            threadId: existing.threadId, assistantId, output: recovered.output, spec,
+            approvals: recovered.approvals, stale: existing.revision !== workflowRevision(ctx.workflow),
+          };
+        }
         const threadRes = await fetchFn(`${endpoint.url}/threads`, {
           ...options,
           method: "POST",
@@ -444,7 +481,8 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
           return { ok: false, engine: "langgraph", errors: ["LangGraph /threads response has an invalid thread_id"] };
         }
 
-        const runRes = await fetchFn(`${endpoint.url}/threads/${encodeURIComponent(threadId)}/runs/wait`, {
+        const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(threadId)}`;
+        const runRes = await fetchFn(`${threadUrl}/runs/wait`, {
           ...options,
           method: "POST",
           body: JSON.stringify({
@@ -461,9 +499,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
           return { ok: false, engine: "langgraph", errors: [`LangGraph POST /runs/wait failed (${runRes.status})`] };
         }
         const output = await runRes.json();
-        const { interrupted, approvals } = langGraphInterrupts(output, ctx.workflow);
+        const { interrupted, approvals } = await resolveLangGraphInterrupts(output, fetchFn, threadUrl, options, ctx.workflow);
         if (interrupted) {
-          await saveLangGraphCheckpoint(file, { threadId, assistantId, revision: workflowRevision(ctx.workflow), endpoint: endpointIdentity(endpoint.url!), approvals });
+          await saveLangGraphCheckpoint(file, { threadId, assistantId, revision: workflowRevision(ctx.workflow), endpoint: endpointKey, approvals });
         }
         return {
           ok: true,
@@ -534,7 +572,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
           return { ok: false, engine: "langgraph", errors: ["The LangGraph thread belongs to a different squad, workflow, or assistant"] };
         }
         const decision = { approved: ctx.approved, stepId: ctx.stepId };
-        const runRes = await fetchFn(`${endpoint.url}/threads/${encodeURIComponent(threadId)}/runs/wait`, {
+        const runRes = await fetchFn(`${threadUrl}/runs/wait`, {
           ...options,
           method: "POST",
           body: JSON.stringify({
@@ -548,7 +586,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
           return { ok: false, engine: "langgraph", errors: [`LangGraph resume /runs/wait failed (${runRes.status})`] };
         }
         const output = await runRes.json();
-        const { interrupted, approvals } = langGraphInterrupts(output, ctx.workflow);
+        const { interrupted, approvals } = await resolveLangGraphInterrupts(output, fetchFn, threadUrl, options, ctx.workflow);
         await saveLangGraphCheckpoint(file, {
           threadId, assistantId, revision: saved && !saved.closed ? saved.revision : revision,
           endpoint: endpointIdentity(endpoint.url!), approvals,

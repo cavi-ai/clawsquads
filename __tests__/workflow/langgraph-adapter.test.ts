@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   compileLangGraphSpec,
@@ -213,6 +216,41 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
     });
     expect(other.ok).toBe(false);
     expect(calls).toHaveLength(5);
+  });
+
+  it("recovers approvals from the existing thread when the run only returns its interrupt status", async () => {
+    const manifest = sampleManifest();
+    const workflow = manifest.workflows![0]!;
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "langgraph-interrupt-"));
+    let available = false;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/threads")) return Response.json({ thread_id: "thread-1" });
+      if (url.endsWith("/runs/wait")) return Response.json({ status: "interrupted" });
+      if (url.endsWith("/state") && available) {
+        return Response.json({ tasks: [{ interrupts: [{ id: "review-1", value: { stepId: "publish" } }] }] });
+      }
+      return new Response("", { status: 503 });
+    });
+    const options = { manifest, workflow, stateDir, env: { LANGGRAPH_API_URL: "http://localhost:8123" }, fetch };
+    try {
+      expect(await langGraphEngineAdapter.run(options)).toMatchObject({
+        ok: true, status: "needs_approval", threadId: "thread-1", approvals: [],
+      });
+      available = true;
+      expect(await langGraphEngineAdapter.run(options)).toMatchObject({
+        ok: true, status: "needs_approval", threadId: "thread-1",
+        approvals: [{ stepId: "publish", approvalId: "review-1" }],
+      });
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        "http://localhost:8123/threads",
+        "http://localhost:8123/threads/thread-1/runs/wait",
+        "http://localhost:8123/threads/thread-1/state",
+        "http://localhost:8123/threads/thread-1/state",
+      ]);
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
   });
 
   it("allows custom OSS third-party adapters to register and run through panel actions", async () => {

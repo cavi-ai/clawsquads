@@ -7,6 +7,7 @@ import { buildAgentMainSessionKey, parseAgentSessionKey } from "openclaw/plugin-
 import type { OpenClawPluginApi } from "../../../api.js";
 import type { SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim } from "../../squad/squad-registry.js";
+import { isCodeModeExecCall } from "../code-mode.js";
 import { agentSandboxMode, agentSandboxScope, hostSandboxFacts, managedUsesOpenShell, openshellPlugin } from "../host-sandbox.js";
 import { readSandboxDenials, type GuardEvent } from "./openshell-guard.js";
 import { loadOpenClawSandboxSdk } from "./openshell-sandbox-sdk.js";
@@ -26,6 +27,7 @@ const NETWORK_TOOL_NAMES = new Set(["exec", "process"]);
 /** The native backend allows five minutes for cold creation. Operators can override this hook budget. */
 export const OPEN_SHELL_START_TIMEOUT_MS = 330_000;
 const MAX_SESSIONS = 500;
+const MAX_CODE_MODE_CALLS = 1_024;
 
 export type OpenShellAttempt = { command: string; startedAt: number; endedAt: number; policyHash: string };
 
@@ -250,10 +252,20 @@ export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
 
 export type OpenShellPolicyEnforcer = ReturnType<typeof createOpenShellPolicyEnforcer>;
 
+type CallIdentity = { runId?: string; toolCallId?: string };
+
+function toolCallKey(event: CallIdentity, ctx?: CallIdentity & { sessionKey?: string }): string | undefined {
+  const runId = event.runId ?? ctx?.runId;
+  const toolCallId = event.toolCallId ?? ctx?.toolCallId;
+  return ctx?.sessionKey && runId && toolCallId ? JSON.stringify([ctx.sessionKey, runId, toolCallId]) : undefined;
+}
+
 export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps: OpenShellEnforcerDeps): OpenShellPolicyEnforcer {
   const enforcer = createOpenShellPolicyEnforcer(deps);
   const reading = new Set<string>();
   const again = new Map<string, OpenShellAttempt | undefined>();
+  // OpenClaw's completion event retains the call IDs but can omit the trusted tool kind.
+  const codeModeCalls = new Set<string>();
 
   async function recordDenials(agentId: string, sessionKey: string, attempt?: OpenShellAttempt): Promise<void> {
     const record = enforcer.session(agentId, sessionKey);
@@ -295,6 +307,14 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
 
   // Only release an OpenShell command after the member's own policy is active.
   api.on("before_tool_call", async (event, ctx) => {
+    if (isCodeModeExecCall(event, ctx)) {
+      const key = toolCallKey(event, ctx);
+      if (event.toolName === "exec" && key) {
+        codeModeCalls.add(key);
+        if (codeModeCalls.size > MAX_CODE_MODE_CALLS) codeModeCalls.delete(codeModeCalls.values().next().value!);
+      }
+      return undefined;
+    }
     const { sessionKey } = ctx ?? {};
     const agentId = toolAgentId(ctx?.agentId, sessionKey);
     if (!SANDBOX_TOOL_NAMES.has(event.toolName) || !agentId) return undefined;
@@ -306,9 +326,12 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
   }, { timeoutMs: OPEN_SHELL_START_TIMEOUT_MS });
 
   api.on("after_tool_call", (event, ctx) => {
+    if (!NETWORK_TOOL_NAMES.has(event.toolName)) return;
+    const key = toolCallKey(event, ctx);
+    if ((event.toolName === "exec" && key && codeModeCalls.delete(key)) || isCodeModeExecCall(event, ctx)) return;
     const { sessionKey } = ctx ?? {};
     const agentId = toolAgentId(ctx?.agentId, sessionKey);
-    if (!NETWORK_TOOL_NAMES.has(event.toolName) || !agentId || !sessionKey) return;
+    if (!agentId || !sessionKey) return;
     const { command, background, elevated, host } = event.params ?? {};
     const record = enforcer.session(agentId, sessionKey);
     const endedAt = Date.now();
@@ -317,7 +340,7 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
       duration !== undefined && Number.isFinite(duration) && duration >= 0 &&
       (host === undefined || host === "auto" || host === "sandbox") &&
       (elevated === undefined || elevated === false || elevated === "off") &&
-      (event.runId ?? ctx.runId) && (event.toolCallId ?? ctx.toolCallId)
+      key
       ? { command, policyHash: record.policyHash, startedAt: Math.max(record.appliedAt, endedAt - duration), endedAt }
       : undefined;
     void recordDenials(agentId, sessionKey, attempt);

@@ -42,7 +42,6 @@ document.addEventListener("click", function (ev) {
   }
   if (t.closest("[data-loadout-fill]")) { loadoutFill(); return; }
   if ((hit = t.closest("[data-dashboard-design]"))) { submitDashboardDesign(hit); return; }
-  if (t.closest("[data-dashboard-seed]")) { seedThemedDashboard(); return; }
 });
 document.addEventListener("change", function (ev) {
   if (ev.target && ev.target.matches && ev.target.matches("[data-up-backing-ack]") && state.up) {

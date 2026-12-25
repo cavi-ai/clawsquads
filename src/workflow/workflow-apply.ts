@@ -8,9 +8,11 @@ import { applyManifestEdit, writeManifestAtomic } from "../manifest/manifest-wri
 import type { ManifestChange } from "../manifest/squad-history.js";
 import { manifestReadDigest } from "../manifest/squad-manifest-file-sync.js";
 import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
+import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { proposalDigest, validateWorkflowProposal, type WorkflowProposalStore } from "./workflow-proposals.js";
 import { workflowRevision } from "./workflow-run.js";
+import { writeWithWorkflowScheduleCleanup } from "./workflow-schedules.js";
 
 /** `needsApproval`: the step ids whose approval the write would have removed; the operator decides. */
 export type WorkflowApplyResult = { ok: true; saved?: SquadWorkflow } | { ok: false; errors: string[]; needsApproval?: string[] };
@@ -141,7 +143,7 @@ export type WorkflowRemoveResult = { ok: true; remaining: string[] } | { ok: fal
 
 /** Deletes one workflow from a squad's manifest as the operator's change; the squad's history keeps the revision before it. */
 export async function removeSquadWorkflow(
-  deps: WorkflowApplierDeps,
+  deps: WorkflowApplierDeps & { run: ClawCommandRunner },
   squadId: string,
   workflowId: string,
   options?: ManifestChange,
@@ -162,12 +164,13 @@ export async function removeSquadWorkflow(
   if (!edit.ok) return edit;
   try {
     const baseDigest = options?.baseDigest ?? manifestReadDigest(current);
-    await (deps.write ?? writeManifestAtomic)(entry.path, edit.manifest, {
+    await writeWithWorkflowScheduleCleanup(deps.run, current, edit.manifest, (cleanup) => (deps.write ?? writeManifestAtomic)(entry.path, edit.manifest, {
       workboard: deps.workboardFor?.(current) ?? deps.workboard,
       actor: options?.actor ?? "operator",
       summary: options?.summary ?? `Removed workflow ${workflowId}`,
       ...(baseDigest ? { baseDigest } : {}),
-    });
+      ...cleanup,
+    }));
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }

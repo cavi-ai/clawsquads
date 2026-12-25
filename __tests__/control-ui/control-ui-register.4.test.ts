@@ -9,7 +9,7 @@ import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
-import { harness, fakeRes, fakeReq, req } from "../helpers/panel-route-harness.js";
+import { doctorHostStub, harness, fakeRes, fakeReq, req } from "../helpers/panel-route-harness.js";
 
 describe("registerControlUiPanel: create-squad action", () => {
   const roots: string[] = [];
@@ -191,6 +191,52 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
       cyan: "#33ccff", lime: "#88ff88", red: "#ff4444", orange: "#ff9944", shadow: "#000000", tile: "#202020", tile2: "#282828",
     },
   };
+
+  it("reports a partial identity save and retries the same value against the registered agent", async () => {
+    const m = await tempManifest();
+    const root = path.dirname(m.privateRoot);
+    const squadsDir = path.join(root, "squads");
+    const manifestPath = path.join(squadsDir, m.id, "squad.json");
+    const workspace = path.join(m.privateRoot, m.coordinator.id);
+    await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.writeFile(manifestPath, JSON.stringify(m));
+    const registry = createSquadRegistry({ squadsDir });
+    let attempts = 0;
+    let name = "Original";
+    const { routes } = harness(registry, {
+      readHostConfig: () => ({ agents: { entries: { [m.coordinator.id]: { workspace, identity: { name } } } } }),
+      run: async (args) => {
+        if (args[0] !== "agents" || args[1] !== "set-identity") return doctorHostStub(args);
+        attempts++;
+        if (attempts === 1) return { code: 1, stdout: "", stderr: "host write refused" };
+        name = args[args.indexOf("--name") + 1]!;
+        return { code: 0, stdout: "{}", stderr: "" };
+      },
+    });
+    const get = routes.find((route) => route.path === PANEL_PATH)!;
+    const post = routes.find((route) => route.path === PANEL_MANIFEST_PATH)!;
+    const initial = fakeRes();
+    await get.handler(req("GET", PANEL_PATH), initial.io);
+    const snapshot = JSON.parse(initial.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const manifest = { ...m, coordinator: { ...m.coordinator, identity: { name: "Atlas" } } };
+    const save = async (nonce: string, baseDigest: string) => {
+      const response = fakeRes();
+      await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+        nonce, baseDigest, squad: m.id, manifest, editMember: m.coordinator.id,
+      })), response.io);
+      return { status: response.res.statusCode, body: JSON.parse(response.res.body) };
+    };
+    const failed = await save(snapshot.nonce, snapshot.manifestDigest);
+    expect(failed).toMatchObject({ status: 502, body: { ok: false, code: "identity-sync" } });
+    expect(failed.body.errors).toContain("OpenClaw did not update member-one: host write refused");
+    expect(JSON.parse(await fs.readFile(manifestPath, "utf8")).coordinator.identity.name).toBe("Atlas");
+    expect(name).toBe("Original");
+    const retry = await save(failed.body.nonce, failed.body.snapshot.manifestDigest);
+    expect(retry).toMatchObject({ status: 200, body: { ok: true } });
+    expect(attempts).toBe(2);
+    expect(name).toBe("Atlas");
+  });
 
   it("writes a valid skinDraft to resolveSkinsUserDir and accepts a ui.skin referencing it in the same request", async () => {
     const m = await tempManifest();

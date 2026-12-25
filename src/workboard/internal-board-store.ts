@@ -47,6 +47,7 @@ const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
 
 const inFlightRuns = new Map<string, { boardId: string; boardsDir: string; promise: Promise<void> }>();
+const pendingCompletions = new Map<string, Map<string, () => Promise<HostReply<boolean>>>>();
 
 function refused(message: string) {
   return { ...fail(message), kind: "refused" as const };
@@ -188,6 +189,39 @@ function blockInterruptedRun(card: WorkboardCardRecord, at: number): WorkboardCa
   };
 }
 
+async function recoverBoardCards(
+  boardsDir: string,
+  boardId: string,
+  now: () => number,
+  withBoard: BoardTx,
+  advance?: () => void,
+): Promise<HostReply<WorkboardCardRecord[]>> {
+  const file = boardFilePath(boardsDir, boardId);
+  const pending = pendingCompletions.get(file);
+  let released = false;
+  let failure: string[] | undefined;
+  for (const [id, finish] of pending ?? []) {
+    const completion = await finish();
+    if (!completion.ok) {
+      failure ??= completion.errors;
+      continue;
+    }
+    pending?.delete(id);
+    released ||= completion.value;
+  }
+  if (pending?.size === 0 && pendingCompletions.get(file) === pending) pendingCompletions.delete(file);
+  if (released) advance?.();
+  if (failure) return refused(`Could not record finished card: ${failure.join("; ")}`);
+  const scanned = await readBoardCardsFile(boardsDir, boardId);
+  const cutoff = now();
+  if (!scanned.some((card) => interruptedInternalRun(card, cutoff))) return { ok: true, value: scanned };
+  return withBoard(boardId, async (cards) => {
+    const at = now();
+    const recovered = cards.map((card) => interruptedInternalRun(card, at) ? blockInterruptedRun(card, at) : card);
+    return { result: { ok: true, value: recovered }, save: recovered };
+  });
+}
+
 /** Awaits all currently running (and auto-chained) internal board card executions. */
 export async function drainInternalBoardRuns(boardId?: string): Promise<void> {
   while (true) {
@@ -239,6 +273,7 @@ function legacyHandoffInputs(ctx: BoardAdapterContext, card: WorkboardCardRecord
 
 async function runInternalCard(
   ctx: BoardAdapterContext,
+  boardsDir: string,
   withBoard: BoardTx,
   now: () => number,
   dispatchBoard: (boardId: string) => Promise<unknown>,
@@ -256,7 +291,9 @@ async function runInternalCard(
   } catch (error) {
     outcome = { ok: false, error: formatErrorMessage(error) };
   }
-  const completion = await withBoard(boardId, async (cards) => {
+  const at = now();
+  let finalOutcome: typeof outcome | undefined;
+  const finish = () => withBoard(boardId, async (cards) => {
     const idx = cards.findIndex((card) => card.id === cardId);
     if (idx === -1) return { result: { ok: true, value: false } };
     const card = cards[idx]!;
@@ -267,12 +304,11 @@ async function runInternalCard(
     const startedAt = typeof execution.startedAt === "number" ? execution.startedAt : 0;
     const missing = outcome.ok ? missingRequiredOutputs(card, startedAt) : [];
     const unread = outcome.ok ? missingHandoffInputs(card, legacyHandoffInputs(ctx, card)) : [];
-    const finalOutcome = unread.length
+    finalOutcome ??= unread.length
       ? { ok: false as const, error: `Read required handoff input(s) with squad_handoff: ${unread.join(", ")}.` }
       : missing.length
       ? { ok: false as const, error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").` }
       : outcome;
-    const at = now();
     const fromStatus = typeof card.status === "string" ? card.status : "running";
     const toStatus = finalOutcome.ok ? "done" : "blocked";
     const summary = clipSummary(finalOutcome.ok ? finalOutcome.text : finalOutcome.error);
@@ -292,7 +328,15 @@ async function runInternalCard(
     next[idx] = updated;
     return { result: { ok: true, value: finalOutcome.ok }, save: next };
   });
-  if (completion.ok && completion.value) await dispatchBoard(boardId);
+  const completion = await finish();
+  if (!completion.ok) {
+    const file = boardFilePath(boardsDir, boardId);
+    const pending = pendingCompletions.get(file) ?? new Map();
+    pending.set(runId, finish);
+    pendingCompletions.set(file, pending);
+  } else if (completion.value) {
+    await dispatchBoard(boardId);
+  }
 }
 
 async function startInternalCard(
@@ -306,6 +350,20 @@ async function startInternalCard(
 ): Promise<HostReply<void>> {
   const found = await locateCard(cardId);
   if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
+  const strict = ctx.manifest?.modelRouting === "local-only" ? ctx.manifest : undefined;
+  const checkedAgent = found.card.agentId;
+  let verifiedAgent: string | undefined;
+  if (strict && typeof checkedAgent === "string" && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
+    try {
+      // Resolve the live route at dispatch, including when a parent releases this card later.
+      const { verifyLocalCardRunners, verifyModelRoutes } = await import("../squad/routing/model-routing.js");
+      verifyLocalCardRunners(strict, [found.card]);
+      await verifyModelRoutes(strict, ctx.run, ctx.readHostConfig?.() ?? ctx.hostConfig, { agentId: checkedAgent }, ctx.callGateway);
+      verifiedAgent = checkedAgent;
+    } catch (error) {
+      return refused(formatErrorMessage(error));
+    }
+  }
   let launch: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string } | undefined;
   const started = await withBoard(found.boardId, async (cards) => {
     const idx = cards.findIndex((card) => card.id === cardId);
@@ -320,6 +378,9 @@ async function startInternalCard(
     if (waiting.length > 0) return { result: refused(`Card ${cardId} waits on parent card(s): ${waiting.join(", ")}.`) };
     const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
     if (!agentId) return { result: refused(`Card ${cardId} has no assigned agentId.`) };
+    if (strict && verifiedAgent !== agentId) {
+      return { result: refused(`Card ${cardId} changed before its local route was verified. Refresh and retry.`) };
+    }
     const at = now();
     const runId = `run_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const bareKey = `clawsquads:${found.boardId}:card:${cardId}`;
@@ -338,7 +399,7 @@ async function startInternalCard(
   });
   if (!started.ok || !launch) return started;
   const key = `${boardsDir}\0${found.boardId}\0${cardId}`;
-  const promise = runInternalCard(ctx, withBoard, now, dispatchBoard, launch).finally(() => {
+  const promise = runInternalCard(ctx, boardsDir, withBoard, now, dispatchBoard, launch).finally(() => {
     if (inFlightRuns.get(key)?.promise === promise) inFlightRuns.delete(key);
   });
   inFlightRuns.set(key, { boardId: found.boardId, boardsDir, promise });
@@ -438,16 +499,9 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     return undefined;
   };
 
-  async function readRecoverableCards(boardId: string): Promise<HostReply<WorkboardCardRecord[]>> {
-    const scanned = await readBoardCardsFile(boardsDir, boardId);
-    const cutoff = now();
-    if (!scanned.some((card) => interruptedInternalRun(card, cutoff))) return { ok: true, value: scanned };
-    return withBoard(boardId, async (cards) => {
-      const at = now();
-      const recovered = cards.map((card) => interruptedInternalRun(card, at) ? blockInterruptedRun(card, at) : card);
-      return { result: { ok: true, value: recovered }, save: recovered };
-    });
-  }
+  const readRecoverableCards = (boardId: string, advance = true) => recoverBoardCards(
+    boardsDir, boardId, now, withBoard, advance ? () => { void port.dispatch(boardId); } : undefined,
+  );
 
   const port: WorkboardPort = {
     async listBoards() {
@@ -503,7 +557,8 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
       try {
         const found = await locateCard(cardId);
         if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
-        if (!interruptedInternalRun(found.card, now())) return { ok: true, value: found.card };
+        if (!pendingCompletions.has(boardFilePath(boardsDir, found.boardId)) &&
+            !interruptedInternalRun(found.card, now())) return { ok: true, value: found.card };
         const recovered = await readRecoverableCards(found.boardId);
         if (!recovered.ok) return recovered;
         const card = recovered.value.find((entry) => entry.id === cardId);
@@ -568,23 +623,27 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
       startInternalCard(ctx, boardsDir, withBoard, locateCard, now, (id) => port.dispatch(id), cardId),
 
     async dispatch(boardId): Promise<HostReply<WorkboardDispatchReply>> {
-      const listed = await port.listCards(boardId, { includeArchived: false });
-      if (!listed.ok) return listed;
-      const all = await port.listCards(boardId, { includeArchived: true });
-      if (!all.ok) return all;
-      const byId = new Map(all.value.map((card) => [String(card.id), card]));
-      const ready = listed.value.filter((card) =>
-        QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && !isDirectWorkflowCard(card) &&
-        cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
-      );
-      const started: string[] = [];
-      const startFailures: Array<{ cardId: string; error: string }> = [];
-      for (const card of ready) {
-        const res = await port.startCard(String(card.id));
-        if (res.ok) started.push(String(card.id));
-        else startFailures.push({ cardId: String(card.id), error: res.errors.join("; ") });
+      if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
+      try {
+        const all = await readRecoverableCards(boardId, false);
+        if (!all.ok) return all;
+        const byId = new Map(all.value.map((card) => [String(card.id), card]));
+        const ready = all.value.filter((card) =>
+          asRecord(card.metadata)?.archivedAt === undefined &&
+          QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && !isDirectWorkflowCard(card) &&
+          cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+        );
+        const started: string[] = [];
+        const startFailures: Array<{ cardId: string; error: string }> = [];
+        for (const card of ready) {
+          const res = await port.startCard(String(card.id));
+          if (res.ok) started.push(String(card.id));
+          else startFailures.push({ cardId: String(card.id), error: res.errors.join("; ") });
+        }
+        return { ok: true, value: { started, startFailures } };
+      } catch (error) {
+        return refused(formatErrorMessage(error));
       }
-      return { ok: true, value: { started, startFailures } };
     },
 
     putAttachment: (input) => putInternalAttachment(boardsDir, withBoard, locateCard, now, input),

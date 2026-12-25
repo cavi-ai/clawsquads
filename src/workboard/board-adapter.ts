@@ -29,6 +29,7 @@ export type BoardAdapterContext = {
   manifest?: SquadManifest;
   callGateway?: GatewayRpcCaller;
   hostConfig?: unknown;
+  readHostConfig?: () => unknown;
   stateDir?: string;
   now?: () => number;
 };

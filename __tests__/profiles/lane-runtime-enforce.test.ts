@@ -274,6 +274,10 @@ describe("lane-runtime-enforce", () => {
     expect(beforeTool(tool, parent)).toMatchObject({ block: true });
     expect(beforeTool(proxiedTool, parent)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
+    const unverified = { agentId, sessionKey: "agent:lead:subagent:unverified" };
+    expect(beforeTool(tool, unverified)).toMatchObject({ block: true });
+    expect(beforeTool(proxiedTool, unverified)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read" }, unverified)).toBeUndefined();
 
     // The standing allowlist can grant a formerly lane-only tool through a native group.
     manifest = {
@@ -597,5 +601,78 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     // Mismatched agentId on active lane fails closed to an empty allowlist.
     const mismatchResult = beforePromptBuild({}, { agentId: "illustrator", sessionKey: childSessionKey }) as { toolsAllow?: string[] };
     expect(mismatchResult).toEqual({ toolsAllow: [] });
+  });
+
+  it("allows Code Mode control tools on directors and lanes while blocking shell exec and unverified subagents", () => {
+    const manifest = mediaManifest({
+      ephemerals: [
+        {
+          id: "music-compose",
+          purpose: "Composition and arrangement",
+          owner: "arranger",
+          model: "anthropic/claude-sonnet-5-5",
+          tools: { allow: ["read", "write", "edit", "music_generate", "example-tools__*", "exec", "process"], deny: ["video_generate"] },
+        },
+        {
+          id: "visual-render",
+          purpose: "Render video without shell exec",
+          owner: "illustrator",
+          model: "google/gemini-4-hydrogen",
+          tools: { allow: ["read", "video_generate"] },
+        },
+      ],
+    });
+    const arranger = { ...manifest.specialists[0]!, tier: "specialist" as const };
+    const directorAllow = resolveDirectorToolsAllow(manifest, arranger)!;
+    expect(directorAllow).toContain("wait");
+    expect(directorAllow).not.toContain("exec");
+
+    const registry = createLaneSessionRegistry();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = {
+      on: (name: string, fn: (...args: unknown[]) => unknown) => {
+        handlers.set(name, fn);
+      },
+    } as unknown as OpenClawPluginApi;
+    registerLaneRuntimeEnforcement(api, {
+      registry,
+      squadForId: (id) => (id === manifest.id ? manifest : undefined),
+      squadForMember: (id) => (["lead", "arranger", "illustrator"].includes(id) ? manifest : undefined),
+    });
+
+    const beforeTool = handlers.get("before_tool_call")!;
+    const onSpawned = handlers.get("subagent_spawned")!;
+    const codeModeExec = {
+      toolName: "exec",
+      toolKind: "code_mode_exec",
+      toolInputKind: "javascript",
+      params: { code: "return await squad_roster({})", command: "return await squad_roster({})" },
+    };
+    const codeModeWait = { toolName: "wait", params: { runId: "r1" } };
+    const shellExec = { toolName: "exec", params: { command: "ls" } };
+
+    // Director can run Code Mode JS cells and wait, but inner shell exec / MCP / tool_search remain blocked.
+    const dirCtx = { agentId: "arranger", sessionKey: "agent:arranger:main" };
+    expect(beforeTool(codeModeExec, dirCtx)).toBeUndefined();
+    expect(beforeTool(codeModeWait, dirCtx)).toBeUndefined();
+    expect(beforeTool(shellExec, dirCtx)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "example-tools__graph_plan", params: {} }, dirCtx)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "tool_search", params: { query: "ableton" } }, dirCtx)).toMatchObject({ block: true });
+
+    // Unverified spawned session cannot run Code Mode exec either.
+    const untrackedCtx = { agentId: "arranger", sessionKey: "agent:arranger:subagent:untracked" };
+    expect(beforeTool(codeModeExec, untrackedCtx)).toMatchObject({ block: true });
+
+    // Active verified lane whose allowlist omits shell exec can run Code Mode exec/wait, while shell exec stays blocked.
+    const visualReq = "agent:illustrator:main";
+    const visualChild = "agent:illustrator:subagent:visual-1";
+    registry.recordPendingSpawn({ requesterSessionKey: visualReq, targetAgentId: "illustrator", squadId: manifest.id, profileId: "visual-render", label: "visual-render" });
+    onSpawned({ childSessionKey: visualChild, agentId: "illustrator", label: "visual-render" }, { requesterSessionKey: visualReq });
+    const laneCtx = { agentId: "illustrator", sessionKey: visualChild };
+    expect(beforeTool(codeModeExec, laneCtx)).toBeUndefined();
+    expect(beforeTool(codeModeWait, laneCtx)).toBeUndefined();
+    expect(beforeTool(shellExec, laneCtx)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "video_generate", params: {} }, laneCtx)).toBeUndefined();
+    expect(beforeTool({ toolName: "music_generate", params: {} }, laneCtx)).toMatchObject({ block: true });
   });
 });

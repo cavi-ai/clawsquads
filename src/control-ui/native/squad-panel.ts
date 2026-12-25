@@ -1,6 +1,6 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
-import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
+import type { SquadLiveCardPayload, SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 
@@ -21,8 +21,24 @@ type SquadPanelView = {
   load(squadId?: string, status?: HTMLElement): Promise<void>;
 };
 
-/** The squad's title, sandbox badge and header buttons, with the line the Seed button reports to. */
-function headerSection(view: SquadPanelView, squad: SquadPayload) {
+function shortModel(model: string | null | undefined): string | null {
+  if (!model) return null;
+  const trimmed = model.trim();
+  if (!trimmed) return null;
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+function cardStatusDisplay(card: SquadLiveCardPayload): { label: string; modifier: string } {
+  if (card.status === "running") return { label: "Running", modifier: "running" };
+  if (card.awaitingApproval) return { label: "Approval", modifier: "review" };
+  if (card.status === "blocked") return { label: "Blocked", modifier: "blocked" };
+  if (card.status === "review") return { label: "Review", modifier: "review" };
+  return { label: "Queued", modifier: "queued" };
+}
+
+/** The squad's title, sandbox badge and header buttons. */
+function headerSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
   const header = el("header", "cs-native-header");
   const titleWrap = el("div", "cs-native-title-wrap");
   titleWrap.append(
@@ -35,41 +51,13 @@ function headerSection(view: SquadPanelView, squad: SquadPayload) {
   refreshBtn.addEventListener("click", () => {
     void view.load(view.activeSquadId ?? undefined);
   });
-  const seedBtn = el("button", "cs-native-btn cs-native-btn--sm", "Seed dashboard");
-  seedBtn.type = "button";
-  const seedStatus = el("p", "cs-native-status");
-  seedStatus.setAttribute("role", "status");
-  seedStatus.setAttribute("aria-live", "polite");
-  seedBtn.addEventListener("click", async () => {
-    const seq = view.runSeq;
-    seedBtn.disabled = true;
-    seedStatus.classList.remove("cs-native-status--error");
-    seedStatus.textContent = "Preparing themed dashboard…";
-    try {
-      const res = await view.ctx.host.request<{ skipped?: boolean; tabId?: string }>("clawsquads.dashboard.seed", {
-        squadId: squad.id,
-        ...(view.ctx.props.sessionKey ? { sessionKey: view.ctx.props.sessionKey } : {}),
-      });
-      if (!view.isCurrent(seq)) return;
-      const tabName = res?.tabId ?? "squad";
-      seedStatus.textContent = res?.skipped
-        ? `Themed dashboard already exists on tab '${tabName}'.`
-        : `Themed dashboard ready on tab '${tabName}'.`;
-    } catch (error) {
-      if (!view.isCurrent(seq)) return;
-      seedStatus.classList.add("cs-native-status--error");
-      seedStatus.textContent = errorText(error, "Could not seed dashboard.");
-    } finally {
-      seedBtn.disabled = false;
-    }
-  });
   const openLink = el("a", "cs-native-btn cs-native-btn--sm", "Open full tab");
   openLink.href = squad.panelUrl;
   openLink.target = "_blank";
   openLink.rel = "noopener";
-  actions.append(refreshBtn, seedBtn, openLink);
+  actions.append(refreshBtn, openLink);
   header.append(titleWrap, actions);
-  return { header, seedStatus };
+  return header;
 }
 
 /** The squad picker, shown when there is more than one squad. */
@@ -94,17 +82,61 @@ function squadSwitcher(view: SquadPanelView, squad: SquadPayload, squads: SquadL
 function liveKpis(squad: SquadPayload): HTMLElement | undefined {
   if (!squad.live) return undefined;
   const kpis = el("div", "cs-native-kpis");
-  for (const [label, value] of [
-    ["Members", String(squad.members.length)],
-    ["In flight", String(squad.live.cardsInFlight)],
-    ["Done", String(squad.live.cardsDone)],
-    ["Guard", squad.live.guardBlocked > 0 ? `${squad.live.guardBlocked} blocked` : "OK"],
-  ] as const) {
-    const kpi = el("div", "cs-native-kpi");
-    kpi.append(el("strong", "cs-native-kpi__val", value), el("span", "cs-native-kpi__lbl", label));
+  const running = squad.live.cardsRunning ?? squad.live.cardsInFlight;
+  const queued = squad.live.cardsQueued ?? 0;
+  const attention = (squad.live.cardsReview ?? 0) + (squad.live.cardsBlocked ?? 0);
+  const items: Array<{ label: string; value: string; modifier?: string }> = [
+    { label: "Members", value: String(squad.members.length) },
+    { label: "Running", value: String(running), ...(running > 0 ? { modifier: "cs-native-kpi--active" } : {}) },
+    { label: "Queued", value: String(queued) },
+    { label: "Done", value: String(squad.live.cardsDone) },
+  ];
+  if (attention > 0) {
+    items.push({ label: "Attention", value: String(attention), modifier: "cs-native-kpi--warn" });
+  }
+  if (squad.sandbox?.backend === "openshell" || squad.live.guardBlocked > 0) {
+    items.push({
+      label: "Guard",
+      value: squad.live.guardBlocked > 0 ? `${squad.live.guardBlocked} blocked` : "OK",
+      ...(squad.live.guardBlocked > 0 ? { modifier: "cs-native-kpi--warn" } : {}),
+    });
+  }
+  for (const item of items) {
+    const kpi = el("div", item.modifier ? `cs-native-kpi ${item.modifier}` : "cs-native-kpi");
+    kpi.append(el("strong", "cs-native-kpi__val", item.value), el("span", "cs-native-kpi__lbl", item.label));
     kpis.append(kpi);
   }
   return kpis;
+}
+
+/** Compact preview of active and queued board cards. */
+function workSection(squad: SquadPayload): HTMLElement | undefined {
+  const activeCards = squad.live?.activeCards ?? [];
+  if (!activeCards.length) return undefined;
+  const card = el("section", "cs-native-card");
+  const head = el("div", "cs-native-section-head");
+  const boardLink = el("a", "cs-native-link", "View board");
+  boardLink.href = `${squad.panelUrl}#cabinet`;
+  boardLink.target = "_blank";
+  boardLink.rel = "noopener";
+  head.append(el("h3", "cs-native-section-title", "Board"), boardLink);
+  const memberNames = new Map(squad.members.map((m) => [m.id, m.name]));
+  const list = el("ul", "cs-native-list");
+  for (const item of activeCards) {
+    const li = el("li", "cs-native-list-item");
+    const info = el("div", "cs-native-wf-info");
+    const { label, modifier } = cardStatusDisplay(item);
+    const pill = el("span", `cs-native-status-pill cs-native-status-pill--${modifier}`, label);
+    const assignee = item.agentId ? (memberNames.get(item.agentId) ?? item.agentId) : null;
+    const titleRow = el("div", "cs-native-member-info");
+    titleRow.append(pill, el("strong", "cs-native-member-name", item.title));
+    info.append(titleRow);
+    if (assignee) info.append(el("span", "cs-native-muted", assignee));
+    li.append(info);
+    list.append(li);
+  }
+  card.append(head, list);
+  return card;
 }
 
 /** The approval gates waiting on the operator, each with its Approve button. */
@@ -163,19 +195,38 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
   return apprCard;
 }
 
-/** The roster, with Chat and New for each member. */
-function membersSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
+/** The roster, with model/lane chips and Chat and New for each member. */
+function membersSection(view: SquadPanelView, squad: SquadPayload) {
   const membersCard = el("section", "cs-native-card");
   membersCard.append(el("h3", "cs-native-section-title", "Members"));
   const membersList = el("ul", "cs-native-list");
   const chatStatus = el("p", "cs-native-status");
   chatStatus.setAttribute("role", "status");
+  const modelUpdates = new Map<string, (model: string | null | undefined) => void>();
   for (const member of squad.members) {
     const li = el("li", "cs-native-list-item");
-    const info = el("div", "cs-native-member-info");
+    const info = el("div", "cs-native-member-meta");
+    const top = el("div", "cs-native-member-info");
     const dot = el("span", `cs-native-dot${member.known ? " cs-native-dot--ok" : ""}`);
     const nameText = `${member.emoji ? `${member.emoji} ` : ""}${member.name}`;
-    info.append(dot, el("strong", "cs-native-member-name", nameText), el("span", "cs-native-muted", member.role));
+    top.append(dot, el("strong", "cs-native-member-name", nameText), el("span", "cs-native-muted", member.role));
+    const laneCount = member.laneCount ?? 0;
+    let modelLabel: string | null | undefined;
+    const updateModel = (model: string | null | undefined) => {
+      const label = shortModel(model);
+      if (label === modelLabel) return;
+      modelLabel = label;
+      if (!label && laneCount === 0) {
+        info.replaceChildren(top);
+        return;
+      }
+      const chips = el("div", "cs-native-pills");
+      if (label) chips.append(el("span", "cs-native-chip", label));
+      if (laneCount > 0) chips.append(el("span", "cs-native-chip", `${laneCount} lane${laneCount === 1 ? "" : "s"}`));
+      info.replaceChildren(top, chips);
+    };
+    updateModel(member.model);
+    modelUpdates.set(member.id, updateModel);
     const memberActions = el("div", "cs-native-member-actions");
     const chatBtn = el("button", "cs-native-btn cs-native-btn--sm", "Chat");
     chatBtn.type = "button";
@@ -207,7 +258,45 @@ function membersSection(view: SquadPanelView, squad: SquadPayload): HTMLElement 
     membersList.append(li);
   }
   membersCard.append(membersList, chatStatus);
-  return membersCard;
+  return {
+    element: membersCard,
+    updateModels(members: SquadPayload["members"]) {
+      for (const member of members) modelUpdates.get(member.id)?.(member.model);
+    },
+  };
+}
+
+/** Collapsible roster of on-demand ephemeral profiles. */
+function ephemeralsSection(squad: SquadPayload): HTMLElement {
+  const details = el("details", "cs-native-card cs-native-details");
+  const summary = el("summary", "cs-native-details__summary");
+  summary.append(
+    el("span", "cs-native-section-title", "On-demand profiles"),
+    el("span", "cs-native-chip", String(squad.ephemerals.length)),
+  );
+  const list = el("ul", "cs-native-list");
+  for (const eph of squad.ephemerals) {
+    const li = el("li", "cs-native-list-item");
+    const info = el("div", "cs-native-member-meta");
+    const titleText = `${eph.emoji ? `${eph.emoji} ` : ""}${eph.name || eph.id}`;
+    info.append(
+      el("strong", "cs-native-member-name", titleText),
+      el("span", "cs-native-muted", eph.role || eph.purpose),
+    );
+    const modelLabel = shortModel(eph.model);
+    const toolCount = eph.toolCount ?? 0;
+    if (eph.owner || modelLabel || toolCount > 0) {
+      const chips = el("div", "cs-native-pills");
+      if (eph.owner) chips.append(el("span", "cs-native-chip", eph.owner));
+      if (modelLabel) chips.append(el("span", "cs-native-chip", modelLabel));
+      if (toolCount > 0) chips.append(el("span", "cs-native-chip", `${toolCount} tool${toolCount === 1 ? "" : "s"}`));
+      info.append(chips);
+    }
+    li.append(info);
+    list.append(li);
+  }
+  details.append(summary, list);
+  return details;
 }
 
 /** The squad's workflows, each with Grade and Run, and a rating form once it has a grade. */
@@ -384,6 +473,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   let lastChange: WorkboardChange | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshing = false;
+  let roster: ReturnType<typeof membersSection> | undefined;
 
   const root = el("section", "cs-native-root cs-native-panel");
   const body = el("div", "cs-native-stack");
@@ -415,8 +505,8 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     activeSquadId = squad.id;
     applyThemeTokens(root, squad.skin);
 
-    const { header, seedStatus } = headerSection(view, squad);
-    const pieces: HTMLElement[] = [header, seedStatus];
+    const header = headerSection(view, squad);
+    const pieces: HTMLElement[] = [header];
     if (workflowStatus) pieces.push(workflowStatus);
 
     if (squads.length > 1) pieces.push(squadSwitcher(view, squad, squads));
@@ -432,6 +522,8 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     const pieces: HTMLElement[] = [];
     const kpis = liveKpis(squad);
     if (kpis) pieces.push(kpis);
+    const work = workSection(squad);
+    if (work) pieces.push(work);
 
     const pendingApprovals = squad.pendingApprovals ?? [];
     if (pendingApprovals.length || squad.approvalError) pieces.push(approvalsSection(view, squad, pendingApprovals));
@@ -440,7 +532,9 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   };
 
   const renderForms = (squad: SquadPayload, pieces: HTMLElement[]) => {
-    pieces.push(membersSection(view, squad));
+    roster = membersSection(view, squad);
+    pieces.push(roster.element);
+    if (squad.ephemerals.length > 0) pieces.push(ephemeralsSection(squad));
     if (squad.workflows.length > 0) pieces.push(workflowsSection(view, squad));
     pieces.push(assignSection(view, squad));
     pieces.push(
@@ -472,7 +566,10 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
         squadId,
         ...(workboardChange ? { workboardChange } : {}),
       });
-      if (isCurrent(seq) && result?.squad?.id === squadId) renderLive(result.squad);
+      if (isCurrent(seq) && result?.squad?.id === squadId) {
+        roster?.updateModels(result.squad.members);
+        renderLive(result.squad);
+      }
     } catch {
       // Keep the previous live snapshot and leave manual refresh available.
       if (lastChange === workboardChange) lastChange = undefined;

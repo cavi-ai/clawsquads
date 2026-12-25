@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { listDashboardsForManifest } from "../panel/dashboards.js";
 import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-write.js";
 import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
@@ -9,13 +10,15 @@ import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
+import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
-import { listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
+import { commandErrorMessage } from "../../runners/claws-add-runner.js";
 import { syncBackingIdentity } from "../../runners/identity-set.js";
-import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
+import { isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
 import { MAX_EDIT_BODY_BYTES } from "./constants.js";
 import { asRecord, fail, failureText } from "../../values.js";
 import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
@@ -30,6 +33,46 @@ function modelSelection(manifest: SquadManifest) {
     listFirstClassMembers(manifest).map(({ id, source, model }) => [id, source, model]),
     manifest.ephemerals.map(({ id, model }) => [id, model]),
   ];
+}
+
+async function syncStandingIdentity(
+  ctx: PanelRouteContext, before: SquadManifest, manifest: SquadManifest, workspaceIds: readonly string[], editMember: unknown,
+): Promise<string[]> {
+  const previous = new Map(listFirstClassMembers(before).map((member) => [member.id, member.identity]));
+  const changed = listFirstClassMembers(manifest).filter(({ id, identity }) =>
+    (identity?.name && (id === editMember || identity.name !== previous.get(id)?.name)) ||
+    (identity?.emoji && (id === editMember || identity.emoji !== previous.get(id)?.emoji)));
+  if (!changed.length) return [];
+  const errors: string[] = [];
+  try {
+    const configured = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+    if (!configured && !changed.some((member) => member.source === "host" || workspaceIds.includes(member.id))) return [];
+    const agents = configured ?? await listHostAgents(ctx.run);
+    const roster = new Map(agents.map((agent) => [agent.id, agent]));
+    const status = await readSquadStatus(manifest, { listHostAgentIds: async () => agents });
+    const provisioned = new Set(status.members.filter(isMemberProvisioned).map((member) => member.id));
+    for (const { id, source, identity } of changed) {
+      const agent = roster.get(id);
+      if (!agent || (source !== "host" && !provisioned.has(id))) continue;
+      const prev = previous.get(id);
+      const reconcile = source !== "host" || id === editMember;
+      const name = (reconcile || identity?.name !== prev?.name) && identity?.name !== agent.identityName ? identity?.name : undefined;
+      const emoji = (reconcile || identity?.emoji !== prev?.emoji) && identity?.emoji !== agent.identityEmoji ? identity?.emoji : undefined;
+      if (!name && !emoji) continue;
+      try {
+        const result = await ctx.run([
+          "agents", "set-identity", "--agent", id,
+          ...(name ? ["--name", name] : []), ...(emoji ? ["--emoji", emoji] : []), "--json",
+        ]);
+        if (result.code !== 0) errors.push(`OpenClaw did not update ${id}: ${commandErrorMessage(result)}`);
+      } catch (error) {
+        errors.push(`OpenClaw did not update ${id}: ${formatErrorMessage(error)}`);
+      }
+    }
+  } catch (error) {
+    errors.push(`Could not verify OpenClaw member identities: ${formatErrorMessage(error)}`);
+  }
+  return errors;
 }
 
 export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler {
@@ -47,7 +90,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
   } = ctx;
 
   return async (req, res) => {
-      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
+      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown; editMember?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
       if (!post) return true;
       const { cors, body: parsed } = post;
       // The nonce is checked first, by peek (not spent yet): a request with no valid nonce learns
@@ -240,7 +283,10 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
               throw new WorkflowEditError("Finish or archive the remaining cards before switching board adapters.");
             }
           }
-          await writeManifest(manifestPath, edit.manifest, { actor: "tab", workboard: currentBoard.port, ...(readDigest ? { baseDigest: readDigest } : {}) });
+          await writeWithWorkflowScheduleCleanup(ctx.run, current, edit.manifest, (cleanup) =>
+            writeManifest(manifestPath, edit.manifest, {
+              actor: "tab", workboard: currentBoard.port, ...(readDigest ? { baseDigest: readDigest } : {}), ...cleanup,
+            }));
         }
       } catch (error) {
         await rollbackSkin?.().catch(() => {});
@@ -270,42 +316,15 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           return true;
         }
       }
-      // Best-effort sync of renamed display name/emoji to provisioned host agents (including attached host members and backed ephemerals).
-      const prevMembers = new Map(listFirstClassMembers(current).map((m) => [m.id, m] as const));
-      const memberChanges = listFirstClassMembers(edit.manifest).flatMap((member) => {
-        const prev = prevMembers.get(member.id);
-        const name = member.identity?.name !== prev?.identity?.name ? member.identity?.name : undefined;
-        const emoji = member.identity?.emoji !== prev?.identity?.emoji ? member.identity?.emoji : undefined;
-        return name || emoji ? [{ id: member.id, isHost: member.source === "host", name, emoji }] : [];
-      });
-      const prevEphs = new Map(current.ephemerals.map((e) => [e.id, e] as const));
-      for (const eph of edit.manifest.ephemerals) {
-        if (!hasEphemeralBacking(eph)) continue;
-        const prev = prevEphs.get(eph.id);
-        const name = eph.identity?.name !== prev?.identity?.name ? eph.identity?.name : undefined;
-        const emoji = eph.identity?.emoji !== prev?.identity?.emoji ? eph.identity?.emoji : undefined;
-        if (name || emoji) await syncBackingIdentity(edit.manifest, eph.id, { name, emoji }, ctx.deps.mutateConfig);
-      }
-      if (memberChanges.length) {
-        const configAgents = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
-        const listHostAgentIds = configAgents
-          ? async () => configAgents
-          : createHostAgentLister(ctx.run);
-        const fullStatus = await readSquadStatus(edit.manifest, { listHostAgentIds }).catch(() => undefined);
-        const knownHostIds = new Set((configAgents ?? []).map((agent) => agent.id));
-        for (const { id, isHost, name, emoji } of memberChanges) {
-          if (!isHost) {
-            const st = fullStatus?.members.find((m) => m.id === id);
-            if (!st || !isMemberProvisioned(st)) continue;
-          } else if (configAgents && !knownHostIds.has(id)) {
-            continue;
-          }
-          await ctx.run([
-            "agents", "set-identity", "--agent", id,
-            ...(name ? ["--name", name] : []),
-            ...(emoji ? ["--emoji", emoji] : []),
-            "--json",
-          ]).catch(() => undefined);
+      const identityErrors = cleanupOnly ? [] : await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
+      if (!cleanupOnly) {
+        const previous = new Map(current.ephemerals.map((profile) => [profile.id, profile.identity]));
+        for (const profile of edit.manifest.ephemerals) {
+          if (!hasEphemeralBacking(profile)) continue;
+          const prev = previous.get(profile.id);
+          const name = profile.identity?.name !== prev?.name ? profile.identity?.name : undefined;
+          const emoji = profile.identity?.emoji !== prev?.emoji ? profile.identity?.emoji : undefined;
+          if (name || emoji) await syncBackingIdentity(edit.manifest, profile.id, { name, emoji }, ctx.deps.mutateConfig);
         }
       }
       // Built from the edit just applied, not a re-read through the registry: the write above
@@ -321,7 +340,14 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         snapshot.nonce = nonce;
         snapshot.readToken = readTokens.mint(scope());
       }
-      json(res, 200, cors, { ok: true, nonce, snapshot });
+      if (identityErrors.length) {
+        json(res, 502, cors, {
+          ok: false, code: "identity-sync", nonce, snapshot,
+          errors: ["Squad saved. Retry the save to sync identities with OpenClaw.", ...identityErrors],
+        });
+      } else {
+        json(res, 200, cors, { ok: true, nonce, snapshot });
+      }
       return true;
       });
   };

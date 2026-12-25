@@ -210,7 +210,9 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   const sentBack = `sent back, round ${reviewed.rounds} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then call workboard_complete again.`;
   const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];
   const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
-  const { adapterId, port } = resolveBoardPort(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+  const { adapterId, port } = resolveBoardPort(manifest, {
+    run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), readHostConfig: deps.readHostConfig,
+  });
   const returned = await returnCardWithNotes(port, { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
   if (!returned.ok) {
     deps.ledger.saveCardBranch({ ...reviewed, error: `the card was not sent back: ${failureText(returned)}`, failedState: await branch.settledHead() });
