@@ -110,6 +110,8 @@ function libraryApplyMatrixStyle(section, on) {
     "#view-library[data-matrix] .lib-space-wrap { background: #000 !important; border-color: " + m.dim + " !important; box-shadow: inset 0 0 90px rgba(0, 255, 65, 0.10) !important; }" +
     "#view-library[data-matrix] #lib-rain { pointer-events: none; opacity: 0.62; }" +
     "#view-library[data-matrix] .lib-space-wrap::after { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.42) 46%, rgba(0, 0, 0, 0) 80%); }" +
+    "#view-library[data-matrix] .lib-hud-card, #view-library[data-matrix] .lib-hud-cam, #view-library[data-matrix] .lib-hud-legend, #view-library[data-matrix] .lib-hud-hint { background: rgba(0, 0, 0, 0.8) !important; border-color: " + m.dim + " !important; color: " + m.green + " !important; font-family: " + m.font + "; box-shadow: none !important; }" +
+    "#view-library[data-matrix] .lib-hud-eyebrow, #view-library[data-matrix] .lib-hud-stats span, #view-library[data-matrix] .lib-hud-btn { color: " + m.green + " !important; }" +
     "#view-library[data-matrix] .lib-strip, #view-library[data-matrix] .lib-row, #view-library[data-matrix] .lib-chip, #view-library[data-matrix] .lib-owner, #view-library[data-matrix] .lib-reader-head h3 { font-family: " + m.font + "; }";
   document.head.appendChild(el);
 }

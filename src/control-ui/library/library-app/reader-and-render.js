@@ -3,9 +3,9 @@ function librarySelectedNodeId() {
   var n = state.node;
   return n === "sun" || (n && String(n).indexOf("member:") === 0) ? n : null;
 }
-/** Whether the map is shown: only once the visitor turns it on; the list is what the view opens with. */
+/** Whether the map is shown: the view opens on it, until the visitor turns it off. */
 function libraryMapOn() {
-  return state.libraryMap === true;
+  return state.libraryMap !== false;
 }
 /** What a hidden button says about its node. */
 function libraryNodeLabel(node, scene) {
@@ -28,6 +28,21 @@ function libraryNodeListMarkup(scene) {
     html += '<li><button type="button" data-lib-node="' + esc(n.id) + '" data-lib-kind="' + esc(n.kind) + '">' + face + esc(libraryNodeLabel(n, scene)) + "</button></li>";
   }
   return html + "</ul>";
+}
+/** The glass overlay on the map: the library's name and what it holds, the camera buttons, the moon legend, and the gestures. */
+function libraryHudMarkup(scene) {
+  var c = scene.counts;
+  function stat(n, one, many) { return "<span><b>" + n + "</b> " + (n === 1 ? one : many) + "</span>"; }
+  function cam(how, label, path) {
+    return '<button type="button" class="lib-hud-btn" data-lib-cam="' + how + '" aria-label="' + label + '" title="' + label + '"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="' + path + '"/></svg></button>';
+  }
+  return (
+    '<div class="lib-hud lib-hud-top"><div class="lib-hud-card lib-hud-title"><span class="lib-hud-eyebrow">Squad library</span><span class="lib-hud-name">' + esc(scene.nodes[0].label) + "</span></div>" +
+    '<div class="lib-hud-card lib-hud-stats">' + stat(c.members, "member", "members") + stat(c.pages, "page", "pages") + stat(c.facts, "fact", "facts") + stat(c.clips + c.files, "clip or file", "clips &amp; files") + "</div></div>" +
+    '<div class="lib-hud lib-hud-cam" role="group" aria-label="Map camera">' + cam("out", "Zoom out", "M3.5 8h9") + cam("reset", "Reset view", "M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2M8 5.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5") + cam("in", "Zoom in", "M3.5 8h9M8 3.5v9") + "</div>" +
+    '<div class="lib-hud lib-hud-legend" aria-hidden="true"><span><i class="lk lk-page"></i>Pages</span><span><i class="lk lk-fact"></i>Facts</span><span><i class="lk lk-file"></i>Clips &amp; files</span></div>' +
+    '<div class="lib-hud lib-hud-hint" aria-hidden="true"><kbd>Drag</kbd> orbit <kbd>Scroll</kbd> zoom <kbd>M</kbd> Matrix</div>'
+  );
 }
 /** The reader for a planet or the sun: its name, what it holds, and a row per item that opens it. */
 function libraryOwnerReaderMarkup(node, scene) {
@@ -91,7 +106,7 @@ function renderLibrary() {
     space =
       '<div class="lib-space-wrap">' + (state.libraryMatrix ? '<canvas id="lib-rain" aria-hidden="true"></canvas>' : "") +
       '<canvas id="lib-space" tabindex="0" aria-label="' + esc(scene ? libraryCanvasLabel(scene) : "Library map") + '"></canvas>' +
-      (scene ? libraryNodeListMarkup(scene) : "") + "</div>";
+      (scene ? libraryNodeListMarkup(scene) + libraryHudMarkup(scene) : "") + "</div>";
   }
   var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
   var adapterLabel = adapterId === "obsidian-vault" ? "Obsidian Vault" : adapterId === "sqlite-markdown" ? "SQLite + Markdown" : adapterId === "openclaw-canonical" ? "OpenClaw Canonical" : "OpenClaw Knowledge";

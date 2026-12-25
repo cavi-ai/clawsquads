@@ -314,7 +314,7 @@ describe("LIBRARY list + reader", () => {
   it("rows are buttons carrying their key, and the open one is marked", () => {
     const items = h.libraryItems(snapshot);
     const row = h.libraryRowMarkup(items[0], "page:sources/a.md");
-    expect(row).toContain('<button type="button" class="lib-row raw sel" data-lib-item="page:sources/a.md" aria-current="true">');
+    expect(row).toContain('<button type="button" class="lib-row raw sel" data-lib-item="page:sources/a.md" data-kind="page" aria-current="true">');
     expect(h.libraryRowMarkup(items[1], "page:sources/a.md")).not.toContain("aria-current");
   });
 

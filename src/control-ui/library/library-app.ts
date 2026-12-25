@@ -8,7 +8,7 @@ import { readTabChunks } from "../tab-chunks.js";
 // render() reaches renderLibrary(). So a chunk declares functions only, plus event listeners at the
 // very end: LIBRARY state lives on the shared `state` object, created lazily inside functions.
 // The matrix chunk holds the Matrix-mode helpers; each random draw takes an injected rnd() in [0,1),
-// so a fixed seed gives a fixed result.
+// so a fixed seed gives a fixed result. The canvas-bodies chunk paints the map's space, sun, worlds and moons.
 const LIBRARY_CHUNKS = [
   "camera-and-data",
   "markdown",
@@ -19,6 +19,7 @@ const LIBRARY_CHUNKS = [
   "canvas-draw",
   "events-and-boot",
   "matrix",
+  "canvas-bodies",
 ] as const;
 
 export const LIBRARY_APP_SOURCE = "\n" + readTabChunks(new URL("./library-app/", import.meta.url), LIBRARY_CHUNKS);
