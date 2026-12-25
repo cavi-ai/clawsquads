@@ -127,7 +127,7 @@ function memberCard(snapshot, live, catalogAgents, id) {
     var ephDomain = eph.domain || (profile && profile.domain) || "";
     return {
       id: id,
-      name: ephName && ephName !== id ? ephName : humanizeId(id),
+      name: ephName || humanizeId(id),
       face: faceMarkup(eph),
       kind: "ephemeral",
       role: ephRole,

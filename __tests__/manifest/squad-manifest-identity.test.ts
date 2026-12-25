@@ -74,7 +74,7 @@ describe("member identity", () => {
   it("refuses an unknown key in an ephemeral's identity (strict)", () => {
     const result = parseSquadManifest({
       ...base,
-      ephemerals: [{ ...base.ephemerals[0], identity: { emoji: "🛰️", name: "Scout" } }],
+      ephemerals: [{ ...base.ephemerals[0], identity: { emoji: "🛰️", name: "Scout", nickname: "Scout" } }],
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {

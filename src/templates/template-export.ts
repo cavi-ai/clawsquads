@@ -69,6 +69,9 @@ export function squadExportDocument(manifest: SquadManifest, packaged: ReadonlyS
         ? {
             ephemerals: manifest.ephemerals.map((entry) => ({
               id: entry.id,
+              ...(entry.identity?.name ? { name: entry.identity.name } : {}),
+              ...(entry.identity?.emoji ? { emoji: entry.identity.emoji } : {}),
+              ...(entry.role ? { role: entry.role } : {}),
               purpose: entry.purpose,
               ...model(entry),
               ...(entry.thinking ? { thinking: entry.thinking } : {}),

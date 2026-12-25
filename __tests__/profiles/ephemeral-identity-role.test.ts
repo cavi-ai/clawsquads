@@ -168,4 +168,12 @@ describe("ephemeral personal names and roles", () => {
     expect(cardRoleLine(ghostCard)).toBe("DevOps");
     expect(cardRoleLine(ghostCard)).not.toContain("Spawns on demand");
   });
+
+  it("keeps an explicit ephemeral name that matches its ID", () => {
+    const snapshot = { members: [], ephemerals: [{ id: "gza", identity: { name: "gza" } }] };
+    const { memberCard, displayNameOf } = loadUiHelpers()(snapshot);
+
+    expect(memberCard(snapshot, {}, [], "gza")?.name).toBe("gza");
+    expect(displayNameOf("gza")).toBe("gza");
+  });
 });

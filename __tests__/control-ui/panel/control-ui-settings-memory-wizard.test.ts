@@ -287,7 +287,9 @@ describe("createSquad skin + memberNames pass-through", () => {
     if (!ok.ok) return;
     expect(ok.manifest.ui?.skin).toBe("campfire");
     expect(ok.manifest.coordinator.identity?.name).toBe("Holly");
-    expect(ok.manifest.ephemerals.find((e) => e.id === "team-lib-intake-elf")?.identity?.name).toBeUndefined();
-    expect(ok.manifest.ephemerals.find((e) => e.id === "team-lib-intake-elf")?.purpose).toMatch(/^Dash — /);
+    expect(ok.manifest.ephemerals.find((e) => e.id === "team-lib-intake-elf")).toMatchObject({
+      identity: { name: "Dash", emoji: "📎" },
+      purpose: expect.stringMatching(/^Intake helper\./),
+    });
   });
 });

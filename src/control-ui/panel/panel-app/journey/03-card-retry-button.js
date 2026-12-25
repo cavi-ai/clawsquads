@@ -503,20 +503,19 @@ function journeyNodeMarkup(node, fresh, aura, standing, world) {
     '<span class="jtext" aria-hidden="true"><span class="jlabel">' + text + "</span>" + journeyPill(node) + journeyBossBar(node, world) + journeyFoeBar(node) + journeyOwnerChip(node, standing) + "</span></button>"
   );
 }
-/** The name a member is shown under everywhere: the gateway's identity name, else the snapshot's
- * displayName, when one is set and differs from the id; else the humanised id. */
+/** Ephemerals use their configured name. Standing members prefer the gateway name, then their
+ * snapshot name. Humanise the id when there is no display name. */
 function displayNameOf(id) {
-  var g = state.live && state.live.gateway && state.live.gateway.ok ? state.live.gateway.data[id] : null;
-  var m = SNAPSHOT.members ? findMember(id) : null;
-  var e = null;
   var ephs = (SNAPSHOT && SNAPSHOT.ephemerals) || [];
   for (var i = 0; i < ephs.length; i++) {
-    if (ephs[i].id === id) { e = ephs[i]; break; }
+    var eph = ephs[i];
+    if (eph.id === id) return (eph.identity && eph.identity.name) || humanizeId(id);
   }
+  var g = state.live && state.live.gateway && state.live.gateway.ok ? state.live.gateway.data[id] : null;
+  var m = SNAPSHOT.members ? findMember(id) : null;
   var name =
     (g && g.identity && g.identity.name) ||
     (m && (m.displayName || (m.identity && m.identity.name))) ||
-    (e && e.identity && e.identity.name) ||
     "";
   return name && name !== id ? name : humanizeId(id);
 }
