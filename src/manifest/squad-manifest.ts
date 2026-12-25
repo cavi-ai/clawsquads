@@ -14,6 +14,7 @@ import { SQUAD_VERSION_DEFAULT, SQUAD_VERSION_PATTERN } from "./squad-version.js
 import { isStockRef, resolveStockTemplate } from "../templates/stock-templates.js";
 import { ephemeralIdentitySchema, memberIdentitySchema, squadUiSettingsSchema } from "./presentation-schema.js";
 import { findDuplicateStepIds } from "./step-ids.js";
+import { squadMemberToolsSchema, toolArgRuleSchema } from "./tool-policy-schema.js";
 import { PRIVATE_MEMORY_TOOLS, PROFILE_THINKING_LEVELS } from "../tab-rules/edit-model.js";
 import { failureText } from "../values.js";
 import {
@@ -24,6 +25,10 @@ import {
 } from "./runtime-schema.js";
 
 export { memberIdentitySchema } from "./presentation-schema.js";
+export {
+  squadMemberToolsSchema, toolArgRuleSchema, toolParamConstraintSchema,
+  type SquadMemberTools, type ToolArgRule, type ToolParamConstraint,
+} from "./tool-policy-schema.js";
 export {
   ACP_ID_RE,
   EPHEMERAL_RUNTIME_TYPES,
@@ -118,38 +123,6 @@ export const squadSharedRefSchema = z
  * model-visible squad context, not an access boundary; isolation comes from the workspace and the
  * sandbox mount set.
  */
-/** Constraint on one parameter value in a declarative tool-argument policy rule. */
-export const toolParamConstraintSchema = z
-  .object({
-    required: z.boolean().optional(),
-    in: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1).max(64).optional(),
-    notIn: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1).max(64).optional(),
-    prefix: z.array(z.string().min(1).max(240)).min(1).max(32).optional(),
-    denySubstring: z.array(z.string().min(1).max(240)).min(1).max(32).optional(),
-  })
-  .strict();
-export type ToolParamConstraint = z.infer<typeof toolParamConstraintSchema>;
-
-/** Declarative, fail-closed argument restriction for a matched tool name or glob. */
-export const toolArgRuleSchema = z
-  .object({
-    tool: z.string().min(1).max(160),
-    params: z.record(z.string().min(1).max(120), toolParamConstraintSchema).optional(),
-    denyParams: z.array(z.string().min(1).max(120)).min(1).max(32).optional(),
-  })
-  .strict();
-export type ToolArgRule = z.infer<typeof toolArgRuleSchema>;
-
-/** A standing member's tool loadout: allow/deny lists plus optional argument-level policy rules. */
-export const squadMemberToolsSchema = z
-  .object({
-    allow: z.array(z.string().min(1)).min(1, "tools.allow must list at least one tool").optional(),
-    deny: z.array(z.string().min(1)).optional(),
-    rules: z.array(toolArgRuleSchema).max(64).optional(),
-  })
-  .strict();
-export type SquadMemberTools = z.infer<typeof squadMemberToolsSchema>;
-
 const squadMemberBaseSchema = z.object({
   id: squadIdSchema,
   role: roleSchema.optional(),
