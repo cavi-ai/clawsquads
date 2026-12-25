@@ -5,6 +5,8 @@ import vm from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
+import { workboardSessionBoardLookup } from "../../src/host/host-port.js";
+import type { GatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { layoutSquadGraph } from "../../src/control-ui/graph/graph-layout.js";
 import { registerLedgerHooks } from "../../src/ledger/hooks.js";
@@ -26,7 +28,7 @@ import { registerEphemeralSpawnHook } from "../../src/profiles/ephemeral/ephemer
 import { verifyBoardDispatch } from "../../src/squad/routing/model-routing.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildMemberConfigPatch, removeMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
-import { squadContextFor } from "../../src/squad/squad-context-hook.js";
+import { registerSquadContextHook, squadContextFor } from "../../src/squad/squad-context-hook.js";
 import {
   createSquadRegistry,
   doctorContextFrom,
@@ -133,6 +135,62 @@ describe("Option B multi-team shared specialists", () => {
     expect(sessionSquadId("agent:scout:subagent:workboard-alpha-team-card-42", known)).toBe("alpha-team");
     expect(sessionSquadId("agent:scout:subagent:opaque", known, { squadId: "beta-team" })).toBe("beta-team");
     expect(resolveSessionSquadId("agent:scout:subagent:workboard-alpha-team-xyz99", (id) => registry.get(id)?.manifest)).toBe("alpha-team");
+    const retired = "agent:scout:subagent:workboard-alpha-team-retired-12345678-1234-4234-8234-123456789abc";
+    expect(resolveSessionSquadId(retired, (id) => registry.get(id)?.manifest)).toBeUndefined();
+    expect(resolveSessionSquadId(retired, undefined, known)).toBeUndefined();
+  });
+
+  it("uses the native card board when a consumer's normalized session key matches its home", async () => {
+    const original = baseSquads();
+    const consumerId = "shared--services";
+    const home = { ...original.home, specialists: original.home.specialists.map((member) =>
+      member.id === "scout" ? { ...member, sharedWith: [consumerId] } : member) };
+    const consumer = { ...original.alpha, id: consumerId };
+    const registry = await writeRegistry([home, consumer]);
+    const router = routerFor(registry);
+    const cardId = "12345678-1234-4234-8234-123456789abc";
+    const sessionKey = `agent:scout:subagent:workboard-shared-services-${cardId}`;
+    const sessionCard = { id: cardId, sessionKey, metadata: { automation: { boardId: consumerId } } };
+    const call = vi.fn(async () => ({ cards: [sessionCard] }));
+    const workboardSessionBoard = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
+    const { api, tools, emit } = fakeToolApi(() => ({ agentId: "scout", sessionKey }));
+    const storeFor = createSquadMemoryStoreResolver({ memoryDir: await makeTempDir("clawsquads-native-memory-") });
+    const homeStore = storeFor(home);
+    const consumerStore = storeFor(consumer);
+    try {
+      await homeStore.remember({ text: "private native token42", scope: { domain: "research", member: "scout" } });
+      const shared = await consumerStore.remember({ text: "consumer native token42", scope: {} });
+      const lookups = { squadForId: (id: string) => registry.get(id)?.manifest ?? null, squadIds: router.squadIds, workboardSessionBoard };
+      registerSquadMemoryTools(api, { router, storeFor, workboardSessionBoard });
+      registerSquadContextHook(api, {
+        ...lookups, squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+        squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined, readHostConfig: () => ({}),
+      });
+      const supplement = createSquadMemoryCorpusSupplement({
+        ...lookups, squadForMember: (id) => registry.byMember(id)?.manifest ?? null, storeFor,
+      });
+      const recall = () => tools.get("squad_memory_recall")!.execute("recall", { query: "token42" });
+      const prompt = () => emit("before_prompt_build", {}, { agentId: "scout", sessionKey });
+      expect((await recall()).details.hits).toMatchObject([{ id: shared.id }]);
+      expect(await prompt()).toMatchObject({ appendSystemContext: expect.stringContaining("consumer squad `shared--services`") });
+      expect(call).toHaveBeenCalledWith("workboard.cards.list", { sessionKey }, expect.anything());
+
+      await fs.unlink(registry.get(consumer.id)!.path);
+      registry.invalidate();
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      expect(await prompt()).toBeUndefined();
+      expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: sessionKey })).toEqual([]);
+
+      call.mockResolvedValue({ cards: [] });
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      call.mockResolvedValue({ cards: [{ ...sessionCard, id: "wrong-card", metadata: { automation: { boardId: home.id } } }] });
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      call.mockResolvedValue({ cards: [{ ...sessionCard, metadata: { automation: { boardId: home.id } } }] });
+      expect((await recall()).details.hits).toMatchObject([{ text: "private native token42" }]);
+    } finally {
+      homeStore.close();
+      consumerStore.close();
+    }
   });
 
   it("reports shared-ref-missing, shared-ref-unauthorized, and shared-ref-collision in doctor", async () => {

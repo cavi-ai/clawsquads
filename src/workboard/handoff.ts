@@ -2,10 +2,10 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
-import type { WorkboardPort } from "../host/host-port.js";
+import type { WorkboardPort, WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { memberSessionSquad } from "../squad/squad-registry.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad } from "../squad/squad-registry.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
@@ -191,15 +191,16 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
   call: GatewayRpcCaller;
   run?: ClawCommandRunner;
   squadForMember: (id: string) => SquadManifest | undefined;
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   /** Optional lookup by squad id for cross-squad shared service card sessions. */
   squadForId?: (id: string) => SquadManifest | undefined;
   squadIds?: () => string[];
   readHostConfig: () => unknown;
 }) {
-  const activeSquad = (ctx: Worker): SquadManifest | undefined => {
+  const activeSquad = (ctx: Worker, nativeBoard?: string | null): SquadManifest | undefined => {
     const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : undefined;
     if (!home || !ctx.agentId) return undefined;
-    return memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps) ?? undefined;
+    return memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, nativeBoard) ?? undefined;
   };
   // No contents are cached. A restarted worker reads its inputs again before completion.
   const received = new Map<string, Map<string, string>>();
@@ -236,7 +237,8 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
     async execute(_callId, params) {
       const inputParams = params as { cardId: string; fileName: string; action?: "read" | "write"; content?: string; contentBase64?: string; url?: string };
       const { cardId, fileName } = inputParams;
-      const manifest = activeSquad(ctx);
+      const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+      const manifest = activeSquad(ctx, nativeBoard);
       if (!manifest || !ctx.sessionKey) throw new Error("A squad worker session is required.");
       const { port, cards, transfer, hostConfig } = await resolve(manifest, cardId, ctx);
       const card = cards.find((entry) => entry.id === cardId);
@@ -267,8 +269,14 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
     const otherCompletion = (["workboard_release", "workboard_move"].includes(event.toolName) && event.params.status === "done") ||
       (event.toolName === "workboard_decompose" && event.params.completeParent !== false);
     if ((!otherCompletion && event.toolName !== "workboard_complete") || !ctx.agentId) return;
-    const manifest = activeSquad(ctx);
-    if (!manifest) return;
+    const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+    const manifest = activeSquad(ctx, nativeBoard);
+    if (!manifest) {
+      if (nativeBoard !== undefined && deps.squadForMember(ctx.agentId)) {
+        return { block: true, blockReason: "This session is not authorized to complete a squad card." };
+      }
+      return;
+    }
     const hostConfig = deps.readHostConfig();
     if (resolveBoardAdapterId(manifest, hostConfig) !== "openclaw") return;
     if (!listWorkflows(manifest).some((wf) =>

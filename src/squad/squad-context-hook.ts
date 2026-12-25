@@ -12,7 +12,8 @@ import { formatToolArgRule } from "../profiles/ephemeral/lane-runtime-enforce.js
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
 import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
-import { memberSessionSquad } from "./squad-registry.js";
+import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad } from "./squad-registry.js";
 import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
 
 /** Longest block added to a specialist's prompt: it is paid on every turn. */
@@ -26,6 +27,7 @@ const BLOCKED_HOST_HINT = "When OpenShell blocks a host, run the command that na
 
 export type SquadContextDeps = {
   squadForMember: (agentId: string) => SquadManifest | undefined;
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   readHostConfig: () => unknown;
   /** Optional lookup for resolving an active spawned lane's squad manifest. */
   squadForId?: (squadId: string) => SquadManifest | undefined;
@@ -160,7 +162,7 @@ function serviceCardContext(
 export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
 /** The context block for a standing squad member, or nothing for any other agent. */
-export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSandboxed?: boolean, sessionKey?: string): string | undefined {
+export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSandboxed?: boolean, sessionKey?: string, nativeBoard?: string | null): string | undefined {
   if (isSpawnedRun(sessionKey)) {
     const activeLane = deps.activeLaneForSession?.(sessionKey);
     if (activeLane) {
@@ -176,7 +178,7 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   if (isSpawnedRun(sessionKey)) {
     return `## Squad context\nThis run was started with sessions_spawn under the agent id \`${member.id}\`, a member of squad \`${manifest.id}\`. In this run you are not that member and you hold no Workboard card: do the one task you were given and reply with what you made, giving the full path of each file.`;
   }
-  const active = memberSessionSquad(manifest, agentId, sessionKey, deps);
+  const active = memberSessionSquad(manifest, agentId, sessionKey, deps, nativeBoard);
   if (!active) return undefined;
   if (active.id !== manifest.id) {
     const ref = listSharedMembers(active).find((entry) => entry.id === agentId);
@@ -266,9 +268,15 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
 
 export function registerSquadContextHook(api: OpenClawPluginApi, deps: SquadContextDeps): void {
   api.on("before_prompt_build", (_event, ctx) => {
-    const text = ctx?.agentId ? (squadContextFor(deps, ctx.agentId, ctx.sandboxed, ctx.sessionKey) ?? deps.guide?.(ctx)) : undefined;
-    const notice = ctx?.agentId ? deps.notice?.(ctx) : undefined;
-    if (!text && !notice) return undefined;
-    return { ...(text ? { appendSystemContext: text } : {}), ...(notice ? { prependContext: notice } : {}) };
+    const agentId = ctx?.agentId;
+    if (!agentId) return undefined;
+    const render = (nativeBoard?: string | null) => {
+      const text = squadContextFor(deps, agentId, ctx.sandboxed, ctx.sessionKey, nativeBoard) ?? deps.guide?.(ctx);
+      const notice = deps.notice?.(ctx);
+      if (!text && !notice) return undefined;
+      return { ...(text ? { appendSystemContext: text } : {}), ...(notice ? { prependContext: notice } : {}) };
+    };
+    const lookup = lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+    return lookup ? lookup.then(render) : render();
   });
 }

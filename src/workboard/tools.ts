@@ -12,14 +12,14 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
 import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
-import type { WorkboardPort } from "../host/host-port.js";
+import type { WorkboardPort, WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { resolveBoardPort } from "./adapters/index.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { isAuthorizedSharedRef, memberSessionSquad, notAMemberMessage, resolveNamedCaller, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { isAuthorizedSharedRef, isWorkboardSessionKey, lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveNamedCaller, resolveSessionSquadId } from "../squad/squad-registry.js";
 import { cliGitPort, type GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
@@ -53,6 +53,7 @@ import { fail, failureText } from "../values.js";
 export type SquadWorkboardToolDeps = {
   /** The squad whose standing member this is, or null. */
   squadForMember: (member: string) => SquadManifest | null;
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   /** Optional lookup by squad id for cross-squad shared service dispatch and session resolution. */
   squadForId?: (squadId: string) => SquadManifest | null;
   /** Optional explicit authorization override for consumer squads referencing a shared member. */
@@ -148,10 +149,11 @@ export function registerSquadWorkboardTools(
   deps: SquadWorkboardToolDeps,
 ): void {
   const run = deps.run ?? defaultWorkboardRunner();
-  const activeSquad = (ctx: { agentId?: string; sessionKey?: string }): SquadManifest | null => {
+  const activeSquad = async (ctx: { agentId?: string; sessionKey?: string }): Promise<SquadManifest | null> => {
+    const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
     const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
-    if (ctx.agentId) return home ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps) : null;
-    const sid = resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds());
+    if (ctx.agentId) return home ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, nativeBoard) : null;
+    const sid = nativeBoard === undefined ? resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds()) : nativeBoard;
     return sid ? deps.squadForId?.(sid) ?? null : null;
   };
   const portFor = (manifest: SquadManifest | null) =>
@@ -449,8 +451,8 @@ export function registerSquadWorkboardTools(
         if (squadIds.length === 0) {
           throw new SquadToolError(NO_SQUADS);
         }
-        const callerSquad = activeSquad(ctx);
-        if (ctx.agentId && !callerSquad) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
+        const callerSquad = await activeSquad(ctx);
+        if (!callerSquad && (ctx.agentId || isWorkboardSessionKey(ctx.sessionKey))) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
         const { cardId } = params as { cardId: string };
         const { port } = portFor(callerSquad);
         const shown = await port.showCard(cardId);
@@ -511,7 +513,7 @@ export function registerSquadWorkboardTools(
         const input = params as { status?: string; member?: string; offset?: number; agentId?: string };
         const caller = resolveNamedCaller(ctx.agentId, input.agentId);
         if (!caller.ok) throw new SquadToolError(`No board read: ${failureText(caller)}`);
-        const manifest = activeSquad({ agentId: caller.agentId, sessionKey: ctx.sessionKey });
+        const manifest = await activeSquad({ agentId: caller.agentId, sessionKey: ctx.sessionKey });
         if (!manifest) throw new SquadToolError(notAMemberMessage(caller.agentId, deps.squadIds()));
         const { port } = portFor(manifest);
         const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port });

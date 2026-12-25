@@ -391,7 +391,7 @@ async function* scanSkillRoot(dir: string) {
         continue;
       }
       const frontmatter = skillFrontmatterName(content)?.trim().toLowerCase();
-      yield { names: [entry.name.toLowerCase(), frontmatter], filePath: path.join(dir, rel), content };
+      yield { names: [entry.name.toLowerCase(), frontmatter], root: dir, rel };
     }
   }
 }
@@ -399,7 +399,7 @@ async function* scanSkillRoot(dir: string) {
 /** Resume a single ordered scan on each miss. Keep only requested aliases for this call. */
 function fallbackSkillLookup(skills: readonly string[], dirs: readonly string[]) {
   const wanted = new Set(skills.map(ref => ref.trim()).filter(ref => VALID_SLUG_RE.test(ref)));
-  const matches = new Map<string, { filePath: string; content: string }>();
+  const matches = new Map<string, { root: string; rel: string }>();
   async function* candidates() {
     for (const dir of new Set(dirs)) if (dir) yield* scanSkillRoot(dir);
   }
@@ -504,8 +504,14 @@ export async function resolveRuntimeProfileSkills(
       }
       if (contents === undefined) {
         const found = await fallback(ref);
-        contents = found?.content;
-        skillFile = found?.filePath;
+        if (found) {
+          try {
+            contents = await readSafeSkillFile(found.root, found.rel);
+            skillFile = path.join(found.root, found.rel);
+          } catch {
+            // The file became unreadable after the scan.
+          }
+        }
       }
       if (contents === undefined) {
         failure = `no SKILL.md found for slug "${ref}" in configured skill directories`;

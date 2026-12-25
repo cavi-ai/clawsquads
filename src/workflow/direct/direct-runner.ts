@@ -340,6 +340,10 @@ export async function runDirectWorkflowStep(
   }
 }
 
+function isDirectApprovalStep(step: SquadWorkflowStep, ephemeralIds: ReadonlySet<string>): boolean {
+  return Boolean(step.approval) && !ephemeralIds.has(step.runner);
+}
+
 /** Dry run, initial dispatch and approval all check the same graph and roster. */
 export function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadWorkflow): WorkflowEngineValidation {
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
@@ -364,8 +368,9 @@ export function validateDirectWorkflow(manifest: SquadManifest, workflow: SquadW
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
-  const runnableSteps = waves.flat().filter((id) => !ephemeralIds.has(stepById.get(id)!.runner));
-  const approvalSteps = runnableSteps.filter((id) => Boolean(stepById.get(id)?.approval));
+  const stepOrder = waves.flat();
+  const runnableSteps = stepOrder.filter((id) => !ephemeralIds.has(stepById.get(id)!.runner));
+  const approvalSteps = stepOrder.filter((id) => isDirectApprovalStep(stepById.get(id)!, ephemeralIds));
   const warnings = workflow.steps
     .filter((step) => ephemeralIds.has(step.runner))
     .map((step) => `step ${JSON.stringify(step.id)} uses ephemeral profile ${JSON.stringify(step.runner)} and runs manually`);
@@ -415,7 +420,7 @@ async function executeWaves(
 
     const gated = remaining.find((id) => {
       const step = stepById.get(id)!;
-      return Boolean(step.approval) && !ephemeralIds.has(step.runner) && !approved.has(id);
+      return isDirectApprovalStep(step, ephemeralIds) && !approved.has(id);
     });
     if (gated) {
       const step = stepById.get(gated)!;
@@ -658,8 +663,11 @@ async function claimDirectWorkflow(
     return { ok: false, engine: "direct", errors: ["The workflow changed. Cancel this run and review the updated workflow."] };
   }
   // A retry addressed only to the run could release the next approval in the same wave.
-  if (options.approved && !options.stepId && options.workflow.steps.filter(step => step.approval).length > 1) {
-    return { ok: false, engine: "direct", errors: [`This run has multiple gates. Review and specify the pending step ${pending!.stepId}.`] };
+  if (options.approved && !options.stepId) {
+    const ephemeralIds = new Set(options.manifest.ephemerals.map((profile) => profile.id));
+    if (options.workflow.steps.filter((step) => isDirectApprovalStep(step, ephemeralIds)).length > 1) {
+      return { ok: false, engine: "direct", errors: [`This run has multiple gates. Review and specify the pending step ${pending!.stepId}.`] };
+    }
   }
   const board = state.mirrorBoard === false ? undefined : options.board;
   const boardCardIds = !board || interrupted ? new Map<string, string>() : await resumeBoardCards(options, state);

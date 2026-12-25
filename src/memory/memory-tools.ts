@@ -11,7 +11,8 @@ import { MemoryScopeDeniedError, resolveMemoryAdapter, resolveMemoryAdapterId } 
 import type { CanonicalMemorySearchResult, MemoryAdapter } from "./memory-adapter.js";
 import type { MemoryStore } from "./types.js";
 import { mergeCanonicalRecall } from "./adapters/canonical-format.js";
-import { memberSessionSquad, notAMemberMessage, resolveCaller, type SquadRouter } from "../squad/squad-registry.js";
+import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import {
   resolveScopeRequest,
@@ -23,6 +24,7 @@ import { fail, failureText } from "../values.js";
 export type SquadMemoryToolDeps = {
   /** The caller's squad, by the agent id the host reports for the tool call. */
   router: SquadRouter;
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   /** Operator override for the memory tree location; one subdirectory per squad. */
   memoryDir?: string;
   /** Injected store, for tests. Defaults to a SquadMemoryStore over the resolved directory. */
@@ -124,22 +126,24 @@ type Bound = { manifest: SquadManifest; store: MemoryStore; agent: string | unde
 const UNIDENTIFIED = "the host did not identify you, so only squad-wide memory is available: set shared:true.";
 const GUEST_SCOPE_ONLY = "in a cross-squad service card session, only the consumer squad's squad-wide scope (shared:true) is allowed.";
 
-function bindSquadMemory(
+async function bindSquadMemory(
   router: SquadMemoryToolDeps["router"],
   storeFor: SquadMemoryStoreResolver,
   ctxAgentId: string | undefined,
   claimed: string | undefined,
   sessionKey?: string,
-): Bound | { refused: string } {
+  workboardSessionBoard?: WorkboardSessionBoardLookup,
+): Promise<Bound | { refused: string }> {
   const caller = resolveCaller(ctxAgentId, claimed);
   if (!caller.ok) {
     return { refused: failureText(caller) };
   }
+  const nativeBoard = await lookupNativeWorkboardBoard(sessionKey, workboardSessionBoard);
   const homeManifest = router.squadFor(caller.agentId);
   if (!homeManifest) {
     return { refused: notAMemberMessage(caller.agentId, router.squadIds()) };
   }
-  const manifest = caller.agentId ? memberSessionSquad(homeManifest, caller.agentId, sessionKey, router) : homeManifest;
+  const manifest = caller.agentId ? memberSessionSquad(homeManifest, caller.agentId, sessionKey, router, nativeBoard) : homeManifest;
   if (!manifest) return { refused: "This session is not authorized to access squad memory." };
   return { manifest, store: storeFor(manifest), agent: caller.agentId, identified: Boolean(ctxAgentId), isGuest: manifest.id !== homeManifest.id };
 }
@@ -179,7 +183,7 @@ export function registerSquadMemoryTools(
           tags?: string[];
           source?: string;
         };
-        const bound = bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey);
+        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey, deps.workboardSessionBoard);
         if ("refused" in bound) {
           return textResult(`Nothing was written: ${bound.refused}`, fail(bound.refused));
         }
@@ -241,7 +245,7 @@ export function registerSquadMemoryTools(
           domainShared?: boolean;
           limit?: number;
         };
-        const bound = bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey);
+        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey, deps.workboardSessionBoard);
         if ("refused" in bound) {
           return textResult(`Nothing was searched: ${bound.refused}`, { ...fail(bound.refused), hits: [] });
         }
@@ -310,7 +314,7 @@ export function registerSquadMemoryTools(
       }),
       async execute(_toolCallId, params) {
         const { id, agentId: claimed } = params as { id: string; agentId?: string };
-        const bound = bindSquadMemory(deps.router, storeFor, ctx.agentId, claimed, ctx.sessionKey);
+        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, claimed, ctx.sessionKey, deps.workboardSessionBoard);
         const kept = (reason: string, code?: "scope-denied") =>
           textResult(`Nothing was removed: ${reason}`, { ...fail(reason), removed: false, ...(code ? { code } : {}) });
         if ("refused" in bound) return kept(bound.refused);

@@ -43,6 +43,7 @@ import { readGuard } from "./src/host/openshell/openshell-guard.js";
 import { createRecordingGuard } from "./src/host/openshell/guard-record.js";
 import { agentEntry, agentSandboxScope, openshellPlugin } from "./src/host/host-sandbox.js";
 import { hostPort } from "./src/host/host.js";
+import { workboardSessionBoardLookup } from "./src/host/host-port.js";
 import { createBindAllowlistProbe } from "./src/host/host-config-schema.js";
 import { registerOpenShellAsk } from "./src/host/openshell/openshell-ask.js";
 import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshell-enforce.js";
@@ -171,6 +172,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const run = openclawCliRunner();
     // One SDK client and Workboard revision cache for tools, hooks and the panel.
     const callGateway = createGatewayRpcCaller({ run, useDirect: true });
+    const workboardSessionBoard = workboardSessionBoardLookup(callGateway);
     const host = hostPort(run, { callGateway, readHostConfig });
     registerClawsquadsCli(api, pluginConfig, { runReport: readRunReport });
 
@@ -225,6 +227,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const memoryStoreFor = createSquadMemoryStoreResolver({ memoryDir: pluginConfig.memoryDir, readHostConfig });
     registerSquadMemoryTools(api, {
       router,
+      workboardSessionBoard,
       storeFor: memoryStoreFor,
       canonicalRecall: {
         adapterId: openclawCanonicalMemoryAdapter.id,
@@ -237,6 +240,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     api.registerMemoryCorpusSupplement(
       createSquadMemoryCorpusSupplement({
         squadForMember: (id) => registry.byMember(id)?.manifest ?? null,
+        workboardSessionBoard,
         squadForId: (id) => registry.get(id)?.manifest ?? null,
         squadIds: () => router.squadIds(),
         isAuthorizedConsumer: (agentId, consumerSquadId) => isAuthorizedConsumer(registry, agentId, consumerSquadId),
@@ -326,6 +330,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const proposalCapture = createSquadProposalCapture({ registry, store: squadProposals, run, readHostConfig, handOff: squadApply.handOff });
     registerSquadContextHook(api, {
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
+      workboardSessionBoard,
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
       activeLaneForSession: (sessionKey) => laneRegistry.getActiveLane(sessionKey),
       readHostConfig,
@@ -350,6 +355,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     registerHandoff(api, {
       call: callGateway,
       run,
+      workboardSessionBoard,
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
       squadIds: () => router.squadIds(),
@@ -408,6 +414,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
     registerSquadWorkboardTools(api, {
       onAssignment: notifications.onAssignment,
+      workboardSessionBoard,
       readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? null,
       squadForId: (id) => registry.get(id)?.manifest ?? null,

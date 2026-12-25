@@ -142,6 +142,20 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
       .toMatchObject({ approvedSteps: ["build"], pendingApproval: { stepId: "plan" }, steps: {} });
   });
 
+  it("resumes a single standing gate by run ID when a manual step also declares approval", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-manual-gate-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = { id: "review", steps: [
+      { id: "build", title: "Build", runner: "builder", approval: { prompt: "Build?" } },
+      { id: "check", title: "Check", runner: "qa-pass", approval: { prompt: "Check?" } },
+    ] };
+    const manifest = squad({ workflows: [workflow], ephemerals: [{ id: "qa-pass", purpose: "Review the build" }] });
+    const options = { manifest, workflow, stateDir, run: async () => agentOk("done") };
+    expect(await runDirectWorkflow(options)).toMatchObject({ status: "needs_approval", pendingApprovals: [{ stepId: "build" }] });
+    expect(await resumeDirectWorkflow({ ...options, runId: "review-r1", approved: true }))
+      .toMatchObject({ ok: true, steps: { build: { status: "done" }, check: { status: "skipped" } } });
+  });
+
   it("marks a moved project stale and permits only cancellation", async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-project-"));
     dirs.push(stateDir);

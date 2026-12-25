@@ -229,6 +229,31 @@ export function routerFor(registry: SquadRegistry): SquadRouter {
 
 const SQUAD_WORK_SESSION_RE = /(?:^|:)clawsquads:([a-z0-9][a-z0-9-]*):(?:card|wf):/i;
 const WORKBOARD_CARD_SESSION_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9._-]*)$/i;
+const NATIVE_WORKBOARD_CARD_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9_-]*)-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
+
+export function isWorkboardSessionKey(sessionKey: string | undefined): boolean {
+  return Boolean(sessionKey && WORKBOARD_CARD_SESSION_RE.test(sessionKey));
+}
+
+function nativeWorkboardBoardSegment(sessionKey: string): string | undefined {
+  return NATIVE_WORKBOARD_CARD_RE.exec(sessionKey)?.[1]?.toLowerCase();
+}
+
+function encodeWorkboardBoardId(id: string): string {
+  return id.replace(/[^a-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+}
+
+/** When the native card can be read, use its actual board to disambiguate sanitized IDs. */
+export function lookupNativeWorkboardBoard(
+  sessionKey: string | undefined,
+  lookup?: (sessionKey: string, cardId: string) => Promise<string | null>,
+): Promise<string | null> | undefined {
+  if (!sessionKey || !lookup) return undefined;
+  const match = NATIVE_WORKBOARD_CARD_RE.exec(sessionKey.toLowerCase());
+  if (!match) return undefined;
+  const [, segment, cardId] = match;
+  return lookup(sessionKey, cardId!).then((board) => board && encodeWorkboardBoardId(board) === segment ? board : null);
+}
 
 /**
  * Parses the active squad/board id from a work session key or active ephemeral lane:
@@ -237,8 +262,7 @@ const WORKBOARD_CARD_SESSION_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9._-
  * - internal board card (`agent:<id>:clawsquads:<squadId>:card:<cardId>`)
  * - OpenClaw Workboard card (`agent:<id>:subagent:workboard-<boardId>-<cardId>`)
  *
- * When `knownSquadIds` is provided, Workboard keys match the longest known `<squadId>-` prefix so
- * hyphenated squad ids (`studio-squad`) resolve unambiguously.
+ * Native card UUIDs delimit the board ID. Legacy keys use the longest known board prefix.
  */
 export function sessionSquadId(
   sessionKey: string | undefined,
@@ -251,6 +275,12 @@ export function sessionSquadId(
   if (internal) return internal[1]!.toLowerCase();
   const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
   if (!wb) return undefined;
+  const nativeBoard = nativeWorkboardBoardSegment(sessionKey);
+  if (nativeBoard) {
+    if (!knownSquadIds) return nativeBoard;
+    const matches = knownSquadIds.filter((id) => encodeWorkboardBoardId(id) === nativeBoard);
+    return matches.length === 1 && matches[0] === nativeBoard ? nativeBoard : undefined;
+  }
   const rest = wb[1]!.toLowerCase();
   if (knownSquadIds?.length) {
     let best: string | undefined;
@@ -280,6 +310,11 @@ export function resolveSessionSquadId(
   if (!sessionKey) return undefined;
   const internal = SQUAD_WORK_SESSION_RE.exec(sessionKey);
   if (internal) return internal[1]!.toLowerCase();
+  const nativeBoard = nativeWorkboardBoardSegment(sessionKey);
+  if (nativeBoard) {
+    if (knownSquadIds) return sessionSquadId(sessionKey, knownSquadIds);
+    return !squadForId || squadForId(nativeBoard) ? nativeBoard : undefined;
+  }
   if (knownSquadIds?.length) return sessionSquadId(sessionKey, knownSquadIds);
   const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
   if (!wb) return undefined;
@@ -343,10 +378,13 @@ export function memberSessionSquad(
     squadIds?: () => string[];
     isAuthorizedConsumer?: (agentId: string, squadId: string) => boolean;
   },
+  nativeBoard?: string | null,
 ): SquadManifest | null {
   if (!sessionKey) return home;
-  const workboard = WORKBOARD_CARD_SESSION_RE.test(sessionKey);
-  const id = resolveSessionSquadId(sessionKey, lookup.squadForId, workboard ? lookup.squadIds?.() : undefined);
+  const workboard = isWorkboardSessionKey(sessionKey);
+  const id = nativeBoard === undefined
+    ? resolveSessionSquadId(sessionKey, lookup.squadForId, workboard ? lookup.squadIds?.() : undefined)
+    : nativeBoard;
   if (!id) return workboard ? null : home;
   if (id === home.id) return home;
   const consumer = lookup.squadForId?.(id);

@@ -166,6 +166,41 @@ describe("workflow approval gates: holds Workboard accepts", () => {
 });
 
 describe("workflow approval gates", () => {
+  it("releases an existing card while its budget pauses new cards and their approvals", async () => {
+    const team = manifest();
+    const workflow = { id: "partial", steps: [
+      { id: "plan", title: "Plan", runner: team.coordinator.id, approval: { prompt: "Plan?" } },
+      { id: "next", title: "Next", runner: team.coordinator.id, approval: { prompt: "Next?" } },
+    ] };
+    team.workflows = [workflow];
+    team.budget = { tokens: 100, period: "day" };
+    const now = Date.now();
+    const ledger = await tempLedger();
+    const board = boardList({
+      id: "c-plan", status: "blocked", updatedAt: 42, labels: workflowCardLabels(workflow, "plan", true),
+      metadata: { automation: { idempotencyKey: workflowCardKey(team.id, workflow.id, 1, "plan") } },
+    });
+    const run = vi.fn(async (args: string[]) => args.includes("workboard.cards.update") ? ok("{}") : board);
+    const createLinkedCard = vi.fn();
+    const startCard = vi.fn().mockResolvedValue({ ok: true });
+    const { deps } = harness({ run, ledger, startCard, createLinkedCard, now: () => now }, team);
+    const target = { workflowId: workflow.id, run: 1, revision: workflowRevision(workflow) };
+    try {
+      ledger.recordAgentRun({ runId: "spent", member: team.coordinator.id, squadId: team.id,
+        startedAt: now - 2000, endedAt: now - 1000, success: true, inputTokens: 100, outputTokens: 0, tokens: 100, calls: 1 });
+      expect(await runPanelAction(deps, "workflow-approve", { ...target, stepId: "next", cardId: null }))
+        .toMatchObject({ ok: false, errors: [expect.stringContaining("budget")] });
+      expect(ledger.listWorkflowApprovals({ squad: team.id })).toEqual([]);
+      expect(await runPanelAction(deps, "workflow-approve", { ...target, stepId: "plan", cardId: "c-plan", updatedAt: 42 }))
+        .toMatchObject({ ok: true, approved: { stepId: "plan", run: 1 }, created: [], started: ["plan"],
+          startFailures: [{ stepId: "next", error: expect.stringContaining("budget") }] });
+      expect(ledger.listWorkflowApprovals({ squad: team.id })).toMatchObject([{ step: "plan", decision: "approved" }]);
+      expect(createLinkedCard).not.toHaveBeenCalled();
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("pauses at a step-1 approval gate until workflow-approve records it, whatever the request claims", async () => {
     const wfManifest = parseSquadManifest({
       schemaVersion: 1,

@@ -189,6 +189,25 @@ type Page = {
   revision?: BoardRevision;
   unchanged?: boolean;
 };
+
+export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null>;
+
+/** Read the persisted card association because the session key encodes a sanitized board ID. */
+export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSessionBoardLookup {
+  return async (sessionKey, cardId) => {
+    try {
+      const page = await call<Page>("workboard.cards.list", { sessionKey }, { timeoutMs: 3_000, fallbackToCli: false });
+      const card = page.cards?.[0];
+      if (!card || card.id !== cardId || page.cards?.length !== 1 || page.nextCursor ||
+          workboardExecution(card).sessionKey !== sessionKey) return null;
+      const boardId = asRecord(asRecord(card.metadata)?.automation)?.boardId;
+      return typeof boardId === "string" ? boardId : "default";
+    } catch {
+      return null;
+    }
+  };
+}
+
 type BoardSnapshot = { revision: BoardRevision; cards: WorkboardCardRecord[] };
 const boardsByGateway = new WeakMap<GatewayRpcCaller, Map<string, BoardSnapshot>>();
 const readsByGateway = new WeakMap<GatewayRpcCaller, Map<string, Promise<WorkboardCardRecord[]>>>();
