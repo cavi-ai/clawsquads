@@ -7,13 +7,56 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 .views a[data-needs]::after { content: attr(data-needs); min-width: 18px; margin-left: 7px; padding: 0 5px; line-height: 18px; text-align: center; font-family: var(--font-content); font-size: 12px; font-weight: 700; letter-spacing: 0; color: var(--bg); background: var(--gold); border-radius: var(--radius); }
 .views .upd[data-live]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--lime); animation: var(--anim-pulse) 1.6s ease-in-out infinite; }
 .views .upd { margin-left: auto; font-family: var(--font-content); font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--dim); font-size: 12px; }
+.views a.nav-create { margin-left: auto; min-height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--ink); background: var(--tile); font-size: 13px; white-space: nowrap; }
+.views a.nav-create:hover { border-color: var(--gold); color: var(--ink); background: var(--tile2); }
+.views a.nav-create.on { border-color: var(--gold); color: var(--gold); }
+.views a.nav-create + .upd { margin-left: 12px; }
 .views .ver { margin-left: 12px; font-family: var(--font-content); font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--dim); font-size: 12px; white-space: nowrap; }
+.tier2-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 16px; padding: 8px 12px; background: color-mix(in srgb, var(--bg) 55%, var(--bg2)); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.pill-subtabs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px; background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.sub-pill { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 12px; background: transparent; border: 1px solid transparent; border-radius: calc(var(--radius) * 0.75); color: var(--dim); font-family: var(--font-content); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 0.12s, color 0.12s, border-color 0.12s; }
+.sub-pill:hover { color: var(--ink); background: color-mix(in srgb, var(--tile) 60%, transparent); }
+.sub-pill.on { background: var(--tile2); border-color: var(--border-strong); color: var(--ink); }
+.sub-pill .sub-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 700; line-height: 1; color: var(--ink); background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.sub-pill .sub-count.warn { color: var(--bg); background: var(--orange); }
+.sub-pill .sub-count.accent { color: var(--on-accent); background: var(--accent-fill); }
+.sub-pill .sub-count.shared { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 14%, transparent); }
+.tier2-meta { font-size: 12px; color: var(--dim); white-space: nowrap; }
+.shared-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; margin-top: 12px; }
+.shared-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; background: var(--tile2); border: 1px dashed color-mix(in srgb, var(--cyan) 55%, transparent); border-radius: var(--radius); }
+.shared-card.outbound { border-style: solid; border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
+.shared-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.shared-card-head b { font-size: 15px; color: var(--ink); }
+.shared-card-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.shared-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 600; color: var(--cyan); background: color-mix(in srgb, var(--cyan) 12%, transparent); border: 1px dashed color-mix(in srgb, var(--cyan) 55%, transparent); }
+.shared-chip.out { color: var(--ink); background: var(--tile); border-style: solid; border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
+.shared-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--dim); }
+.staffing-view-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
+.staffing-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; background: var(--tile2); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.staffing-stat b { font-size: 22px; font-weight: 800; line-height: 1.1; color: var(--ink); }
+.staffing-stat.err b { color: var(--red); }
+.staffing-stat.warn b { color: var(--orange); }
+.staffing-stat.ok b { color: var(--lime); }
+.staffing-stat small { font-size: 12px; color: var(--dim); }
+.staffing-view-panel .staffing-checks { margin-top: 12px; }
+.staffing-view-panel .syncblock { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.ws-skill-changes { margin-top: 16px; }
+.sc-home-bar { margin: 12px 0; }
+.sc-home-link { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: min(999px, calc(var(--radius) * 100)); background: var(--tile); color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: none; }
+.sc-home-link:hover { border-color: var(--gold); color: var(--gold); }
+.members-shared-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 10px 14px; background: color-mix(in srgb, var(--cyan) 8%, var(--tile)); border: 1px dashed color-mix(in srgb, var(--cyan) 45%, transparent); border-radius: var(--radius); font-size: 13px; color: var(--ink); }
 @media (max-width: 720px) {
   .views { padding: 6px 12px; }
   .views a, .views .upd, .views .ver { flex: none; }
   .views a { padding: 0 10px; min-height: 34px; }
+  .views a.nav-create { margin-left: 0; }
+  .views a.nav-create + .upd { margin-left: 0; }
   .views .upd { margin-left: 0; }
   .views .ver { margin-left: auto; }
+  .tier2-bar { padding: 8px; }
+  .pill-subtabs { width: 100%; }
+  .sub-pill { flex: 1 1 auto; justify-content: center; padding: 4px 10px; font-size: 12px; }
+  .staffing-view-summary { grid-template-columns: 1fr; }
 }
 .view[hidden] { display: none !important; }
 /* #drawer, not .drawer: the shell markup gives the panel an id, not a class. */

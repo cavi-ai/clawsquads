@@ -459,12 +459,13 @@ describe("JOURNEY page wiring", () => {
     expect(PANEL_APP_SOURCE.split("function buildJourney(")).toHaveLength(2);
   });
 
-  it("lists JOURNEY right after SQUAD in the nav, with its own section", () => {
+  it("keeps JOURNEY as its own view section under Board's Tier-2 sub-tabs", () => {
     const html = renderPanelHtml({ configured: true, team: { name: "T" }, squads: [] } as never);
-    expect(html).toContain('<a href="#fight">Squad</a><a href="#journey">Journey</a><a href="#select">');
+    expect(html).toContain('<a href="#fight">Squad</a><a href="#cabinet">Board</a>');
     expect(html).toContain('<section class="view" id="view-journey" hidden>');
     expect(html).toContain("function buildJourney(");
     expect(PANEL_APP_SOURCE).toContain('var VIEWS = ["#fight", "#journey", "#select"');
+    expect(PANEL_APP_SOURCE).toContain('{ id: "journey", label: "Journey"');
   });
 
   it("styles only with skin tokens and turns every motion off for reduced-motion", () => {

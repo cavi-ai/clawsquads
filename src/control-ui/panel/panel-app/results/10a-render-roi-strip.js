@@ -355,13 +355,17 @@ function boardStats() {
   return out;
 }
 function renderCabinet() {
+  var boardTab = state.boardSubtab || "kanban";
+  if (boardTab === "dashboards") {
+    return '<div class="cab">' + renderDashboards(renderDashboardDesigner("board-dashboard-prompt"), true) + "</div>";
+  }
   var st = boardStats();
   var tiles =
     statTileMarkup(st.done, "Done") + statTileMarkup(st.running, "Running") + statTileMarkup(st.needsYou, "Waiting on you") + statTileMarkup(st.todo, "To do") +
     statTileMarkup(st.lastEventAt ? ageWords(st.lastEventAt, Date.now()) : "—", "Last activity");
   return (
     '<div class="cab"><section class="bstats" aria-label="Board numbers">' + tiles + "</section>" +
-    renderKanban() + renderDashboards(renderDashboardDesigner("board-dashboard-prompt")) + "</div>"
+    renderKanban() + "</div>"
   );
 }
 /** The WORKFLOWS view: the workflow picker, card and patterns, or the way to start the first one. */

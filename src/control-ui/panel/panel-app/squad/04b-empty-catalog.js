@@ -577,6 +577,64 @@ function renderMemberMatrix() {
     }).join("") + '</tbody></table></div></section>';
 }
 
+function renderSharedServicesView() {
+  var manifest = SNAPSHOT && SNAPSHOT.manifest;
+  var inbound = (manifest && Array.isArray(manifest.sharedMembers) && manifest.sharedMembers) || [];
+  var home = manifest ? [manifest.coordinator].concat(manifest.specialists || []) : [];
+  var outbound = [];
+  for (var oi = 0; oi < home.length; oi++) {
+    if (home[oi] && Array.isArray(home[oi].sharedWith) && home[oi].sharedWith.length > 0) outbound.push(home[oi]);
+  }
+  if (!inbound.length && !outbound.length) {
+    return (
+      '<section class="panel shared-services-panel"><h2>Shared Services</h2>' +
+      '<p class="dim">No cross-squad services are attached or shared from this squad yet. Add <code>sharedMembers</code> in <code>squad.json</code> to consume another squad\'s specialist, or set <code>sharedWith</code> on a member to share it with other squads.</p>' +
+      "</section>"
+    );
+  }
+  var parts = [];
+  if (inbound.length) {
+    var inCards = "";
+    for (var i = 0; i < inbound.length; i++) {
+      var ref = inbound[i];
+      var liveInfo = memberLive(ref.id);
+      var gw = gwStatus(ref.id);
+      var count = 0;
+      if (liveInfo.c && liveInfo.c.counts) {
+        for (var ck in liveInfo.c.counts) count += liveInfo.c.counts[ck];
+      }
+      var gwWord = gw === null ? "Status unknown" : gw ? "On gateway" : "Not on gateway";
+      var meta = '<span class="shared-chip">Shared · from ' + esc(ref.homeSquad) + "</span>";
+      if (ref.role) meta += '<span class="chip">' + esc(ref.role) + "</span>";
+      if (ref.domain) meta += '<span class="chip">' + esc(ref.domain) + "</span>";
+      inCards +=
+        '<article class="shared-card">' +
+        '<div class="shared-card-head"><b>' + esc(displayNameOf(ref.id)) + '</b><span class="pill ' + (gw === true ? "ok" : gw === false ? "ko" : "dim") + '"><i></i>' + esc(gwWord) + "</span></div>" +
+        '<div class="shared-card-meta">' + meta + "</div>" +
+        '<div class="shared-card-foot"><span>ID: ' + esc(ref.id) + "</span><span>" + esc(count + (count === 1 ? " card" : " cards")) + "</span></div>" +
+        '<div class="shared-card-meta"><button type="button" class="btn ghost sm" data-id="' + esc(ref.id) + '">Inspect</button></div>' +
+        "</article>";
+    }
+    parts.push('<section class="panel shared-services-panel"><h2>Attached from other squads <span class="count">' + inbound.length + '</span></h2><p class="dim">Specialists owned by another home squad and authorized for work here.</p><div class="shared-grid">' + inCards + "</div></section>");
+  }
+  if (outbound.length) {
+    var outCards = "";
+    for (var j = 0; j < outbound.length; j++) {
+      var m = outbound[j];
+      var targets = m.sharedWith.map(function (t) { return t === "*" ? "All squads (*)" : t; });
+      var tChips = targets.map(function (t) { return '<span class="shared-chip out">' + esc(t) + "</span>"; }).join("");
+      outCards +=
+        '<article class="shared-card outbound">' +
+        '<div class="shared-card-head"><b>' + esc(displayNameOf(m.id)) + '</b><span class="chip">' + esc(m.id === manifest.coordinator.id ? "Coordinator" : m.role || "Specialist") + "</span></div>" +
+        '<div class="shared-card-meta"><span class="dim">Shared with:</span>' + tChips + "</div>" +
+        '<div class="shared-card-foot"><span>Home-owned</span><button type="button" class="btn ghost sm" data-id="' + esc(m.id) + '">Open member</button></div>' +
+        "</article>";
+    }
+    parts.push('<section class="panel shared-services-panel"><h2>Shared with other squads <span class="count">' + outbound.length + '</span></h2><p class="dim">Members this squad owns and exposes via <code>sharedWith</code>.</p><div class="shared-grid">' + outCards + "</div></section>");
+  }
+  return parts.join("");
+}
+
 function renderWiring() {
   return (
     renderMemberMatrix() + '<section class="panel wiring"><h2>How the squad is wired</h2><div class="wirewrap">' +

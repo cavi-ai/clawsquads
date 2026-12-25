@@ -140,11 +140,13 @@ const render = (workshop: unknown, extra: Record<string, unknown> = {}, snapshot
 const READING = '<p class="dim">Reading the Workshop…</p>';
 
 describe("the Workshop view in the tab", () => {
-  it("is a view of its own between Workflows and Board", () => {
+  it("is a view of its own under Workflows' Tier-2 sub-tabs", () => {
     const html = renderPanelHtml({ configured: true, team: { name: "T" }, squads: [] } as never);
-    expect(html).toContain('<a href="#workflows">Workflows</a><a href="#workshop">Workshop</a><a href="#cabinet">Board</a>');
+    expect(html).toContain('<a href="#workflows">Workflows</a>');
+    expect(html).toContain('<a href="#cabinet">Board</a>');
     expect(html).toContain('<section class="view" id="view-workflows" hidden></section><section class="view" id="view-workshop" hidden></section>');
     expect(PANEL_APP_SOURCE).toContain('"#workflows", "#workshop", "#cabinet"');
+    expect(PANEL_APP_SOURCE).toContain('{ id: "workshop", label: "Workshop"');
     expect(PANEL_APP_SOURCE).toContain('renderWorkshopInto(document.getElementById("view-workshop"));');
     expect(PANEL_STYLE).toContain("#view-workshop .ws-diff {");
   });
