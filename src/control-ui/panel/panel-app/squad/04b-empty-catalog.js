@@ -538,10 +538,10 @@ function renderMemberMatrix() {
         return '<button type="button" class="btn sm ghost" data-card="' + esc(card.id) + '">' + esc(card.title || card.id) + '</button>';
       })).join("<br>");
       var latest = esc(row[row.length - 1]);
-      var memberLabel = row[0].split(" · ");
+      var [memberName, ...memberDetails] = evidence.memberLabel;
       return '<tr><th scope="row"><button class="btn link" type="button" data-goto="/node=' +
-        esc(encodeURIComponent(evidence.member)) + '">' + esc(memberLabel.shift()) + '</button>' +
-        memberLabel.map(function (part) { return '<span>' + esc(part) + '</span>'; }).join("") + '</th>' + row.slice(1, -1).map(function (value) {
+        esc(encodeURIComponent(evidence.member)) + '">' + esc(memberName) + '</button>' +
+        memberDetails.map(function (part) { return '<span>' + esc(part) + '</span>'; }).join("") + '</th>' + row.slice(1, -1).map(function (value) {
         return '<td>' + esc(value) + '</td>';
       }).join("") + '<td>' + (details ? '<details data-keep="evidence-' + esc(evidence.member) + '"><summary>' + latest +
         (evidence.changes.length ? ' · Review' : '') + '</summary>' + details + '</details>' : latest) + '</td></tr>';
