@@ -119,46 +119,52 @@ function textResult(text: string, details: Record<string, unknown>) {
   return { content: [{ type: "text" as const, text }], details };
 }
 
+/** `identified`: the host named the caller. `isGuest`: shared service card session on a consumer squad. */
+type Bound = { manifest: SquadManifest; store: MemoryStore; agent: string | undefined; identified: boolean; isGuest?: boolean };
+const UNIDENTIFIED = "the host did not identify you, so only squad-wide memory is available: set shared:true.";
+const GUEST_SCOPE_ONLY = "in a cross-squad service card session, only the consumer squad's squad-wide scope (shared:true) is allowed.";
+
+function bindSquadMemory(
+  router: SquadMemoryToolDeps["router"],
+  storeFor: SquadMemoryStoreResolver,
+  ctxAgentId: string | undefined,
+  claimed: string | undefined,
+  sessionKey?: string,
+): Bound | { refused: string } {
+  const caller = resolveCaller(ctxAgentId, claimed);
+  if (!caller.ok) {
+    return { refused: failureText(caller) };
+  }
+  const homeManifest = router.squadFor(caller.agentId);
+  if (!homeManifest) {
+    return { refused: notAMemberMessage(caller.agentId, router.squadIds()) };
+  }
+  if (sessionKey && caller.agentId && router.squadForId) {
+    const sid = resolveSessionSquadId(sessionKey, router.squadForId, router.squadIds());
+    if (sid && sid !== homeManifest.id) {
+      const consumer = router.squadForId(sid);
+      if (consumer) {
+        const allowed =
+          isAuthorizedSharedRef(homeManifest, consumer, caller.agentId) &&
+          (router.isAuthorizedConsumer ? router.isAuthorizedConsumer(caller.agentId, consumer.id) : true);
+        if (!allowed) {
+          return {
+            refused: `${JSON.stringify(caller.agentId)} (home squad ${homeManifest.id}) is not authorized to access memory for squad ${consumer.id}.`,
+          };
+        }
+        return { manifest: consumer, store: storeFor(consumer), agent: caller.agentId, identified: Boolean(ctxAgentId), isGuest: true };
+      }
+    }
+  }
+  return { manifest: homeManifest, store: storeFor(homeManifest), agent: caller.agentId, identified: Boolean(ctxAgentId) };
+}
+
 export function registerSquadMemoryTools(
   api: OpenClawPluginApi,
   deps: SquadMemoryToolDeps,
 ): void {
   const storeFor =
     deps.storeFor ?? createSquadMemoryStoreResolver({ memoryDir: deps.memoryDir, createStore: deps.createStore });
-
-  /** `identified`: the host named the caller. `isGuest`: shared service card session on a consumer squad. */
-  type Bound = { manifest: SquadManifest; store: MemoryStore; agent: string | undefined; identified: boolean; isGuest?: boolean };
-  const UNIDENTIFIED = "the host did not identify you, so only squad-wide memory is available: set shared:true.";
-  const GUEST_SCOPE_ONLY = "in a cross-squad service card session, only the consumer squad's squad-wide scope (shared:true) is allowed.";
-
-  const bind = (ctxAgentId: string | undefined, claimed: string | undefined, sessionKey?: string): Bound | { refused: string } => {
-    const caller = resolveCaller(ctxAgentId, claimed);
-    if (!caller.ok) {
-      return { refused: failureText(caller) };
-    }
-    const homeManifest = deps.router.squadFor(caller.agentId);
-    if (!homeManifest) {
-      return { refused: notAMemberMessage(caller.agentId, deps.router.squadIds()) };
-    }
-    if (sessionKey && caller.agentId && deps.router.squadForId) {
-      const sid = resolveSessionSquadId(sessionKey, deps.router.squadForId, deps.router.squadIds());
-      if (sid && sid !== homeManifest.id) {
-        const consumer = deps.router.squadForId(sid);
-        if (consumer) {
-          const allowed =
-            isAuthorizedSharedRef(homeManifest, consumer, caller.agentId) &&
-            (deps.router.isAuthorizedConsumer ? deps.router.isAuthorizedConsumer(caller.agentId, consumer.id) : true);
-          if (!allowed) {
-            return {
-              refused: `${JSON.stringify(caller.agentId)} (home squad ${homeManifest.id}) is not authorized to access memory for squad ${consumer.id}.`,
-            };
-          }
-          return { manifest: consumer, store: storeFor(consumer), agent: caller.agentId, identified: Boolean(ctxAgentId), isGuest: true };
-        }
-      }
-    }
-    return { manifest: homeManifest, store: storeFor(homeManifest), agent: caller.agentId, identified: Boolean(ctxAgentId) };
-  };
 
   api.registerTool(
     (ctx) => ({
@@ -188,7 +194,7 @@ export function registerSquadMemoryTools(
           tags?: string[];
           source?: string;
         };
-        const bound = bind(ctx.agentId, input.agentId, ctx.sessionKey);
+        const bound = bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey);
         if ("refused" in bound) {
           return textResult(`Nothing was written: ${bound.refused}`, fail(bound.refused));
         }
@@ -250,7 +256,7 @@ export function registerSquadMemoryTools(
           domainShared?: boolean;
           limit?: number;
         };
-        const bound = bind(ctx.agentId, input.agentId, ctx.sessionKey);
+        const bound = bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey);
         if ("refused" in bound) {
           return textResult(`Nothing was searched: ${bound.refused}`, { ...fail(bound.refused), hits: [] });
         }
@@ -319,7 +325,7 @@ export function registerSquadMemoryTools(
       }),
       async execute(_toolCallId, params) {
         const { id, agentId: claimed } = params as { id: string; agentId?: string };
-        const bound = bind(ctx.agentId, claimed, ctx.sessionKey);
+        const bound = bindSquadMemory(deps.router, storeFor, ctx.agentId, claimed, ctx.sessionKey);
         const kept = (reason: string, code?: "scope-denied") =>
           textResult(`Nothing was removed: ${reason}`, { ...fail(reason), removed: false, ...(code ? { code } : {}) });
         if ("refused" in bound) return kept(bound.refused);

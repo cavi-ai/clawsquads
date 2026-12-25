@@ -231,7 +231,7 @@ function memberRows(catalog, draft) {
 /** The create-squad action args from a CREATE draft: supports pure host checklist, pure preset,
  * AND hybrid preset + hostOverrides/members without dropping roleModels/memberNames/skin/namingTheme.
  * Auto-selects the first verified local model from the catalog for prefer-local / local-only when available. */
-function createArgs(draft) {
+function createArgs(draft, suggestedLocal) {
   var id = String(draft.id || "").trim();
   var preset = draft.preset || "";
   var members = draft.members || [];
@@ -245,7 +245,7 @@ function createArgs(draft) {
   var memberDomains = draft.memberDomains && typeof draft.memberDomains === "object" ? draft.memberDomains : {};
   if (preset) {
     var args = { preset: preset, id: id, name: draft.name || "" };
-    var chosenLocal = draft.localModel || (typeof state !== "undefined" && state ? recommendedLocalModel(state.catalog) : "");
+    var chosenLocal = draft.localModel || suggestedLocal;
     if (draft.roleModels && Object.keys(draft.roleModels).length) args.roleModels = { ...draft.roleModels };
     if (draft.modelRouting && draft.modelRouting !== "current") {
       if (!chosenLocal && !args.roleModels) return { errors: ["Choose a local model or set a model for each role."] };
@@ -577,7 +577,7 @@ async function submitCreate() {
     }
     d.memberNames = nextNames;
   }
-  var built = createArgs(d);
+  var built = createArgs(d, d.preset ? recommendedLocalModel(state.catalog) : "");
   if (built.errors) {
     setErrors(built.errors, "create");
     render();

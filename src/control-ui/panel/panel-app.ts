@@ -32,6 +32,7 @@ const PANEL_CHUNKS = [
   "workflows/07b-render-workflow-proposal-review",
   "workflows/07c-workflow-width-for-chars",
   "workflows/08-render-workflow-card",
+  "workflows/08a-workflow-engine-compare",
   "squad/08b-team-check-model",
   "forms/09-field-markup",
   "forms/09b-restyle-card-markup",

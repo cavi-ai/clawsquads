@@ -12,9 +12,9 @@ import { z } from "zod";
 import { AGENT_ROLES, isRoleRef, parseRoleRef } from "./role-source.js";
 import { SQUAD_VERSION_DEFAULT, SQUAD_VERSION_PATTERN } from "./squad-version.js";
 import { isStockRef, resolveStockTemplate } from "../templates/stock-templates.js";
-import { isBundledPortrait } from "../templates/bundled-portraits.js";
+import { ephemeralIdentitySchema, memberIdentitySchema, squadUiSettingsSchema } from "./presentation-schema.js";
 import { findDuplicateStepIds } from "./step-ids.js";
-import { AVATAR_MAX_CHARS, PRIVATE_MEMORY_TOOLS, PROFILE_THINKING_LEVELS } from "../tab-rules/edit-model.js";
+import { PRIVATE_MEMORY_TOOLS, PROFILE_THINKING_LEVELS } from "../tab-rules/edit-model.js";
 import { failureText } from "../values.js";
 import {
   ephemeralRuntimeSchema,
@@ -23,6 +23,7 @@ import {
   openShellPolicyConfigSchema,
 } from "./runtime-schema.js";
 
+export { memberIdentitySchema } from "./presentation-schema.js";
 export {
   ACP_ID_RE,
   EPHEMERAL_RUNTIME_TYPES,
@@ -91,21 +92,6 @@ export function thinkingToEffort(thinking: ThinkingLevel): ProfileEffort {
   return thinking === "off" ? "none" : thinking;
 }
 
-/** Squad-wide tab UI settings: which skin to render, which dashboards to offer, and where. */
-const squadUiSettingsSchema = z
-  .object({
-    skin: z.string().min(1).max(64).optional(),
-    dashboards: z.array(z.string().min(1).max(64)).max(16).optional(),
-    skinsDir: z.string().min(1).optional(),
-    dashboardsDir: z.string().min(1).optional(),
-    /** How the tab marks a card reaching done: a silent banner, a banner plus an 8-bit fanfare, or
-     * nothing at all. Absent means "banner". */
-    victory: z.enum(["banner", "chiptune", "silent"]).optional(),
-    /** Optional naming theme id (e.g. "hip-hop", "cyberpunk", "studio") used when suggesting personal names. */
-    namingTheme: z.string().min(1).max(80).optional(),
-  })
-  .strict();
-
 /**
  * A domain is a routing key, not prose: specialists that share one share a memory scope, and that scope
  * is a directory name. Same lower-kebab shape as an id so the two can never disagree about what is
@@ -124,51 +110,6 @@ export const squadSharedRefSchema = z
     homeSquad: squadIdSchema,
     role: roleSchema.optional(),
     domain: domainSchema.optional(),
-  })
-  .strict();
-
-const AVATAR_DATA_URI_PATTERN = /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/;
-
-/** True if any path segment (either separator) is exactly "..". */
-function hasParentSegment(value: string): boolean {
-  return value.split(/[\\/]/).some((segment) => segment === "..");
-}
-
-/**
- * Cosmetic identity for a first-class member: name, emoji, avatar, theme. None of it is read here —
- * `avatar` is a data URI, a bundled portrait, or a path resolved against the manifest directory.
- * A `..` segment is refused before anything can walk out of that directory.
- */
-export const memberIdentitySchema = z
-  .object({
-    /** Display name shown in the tab. */
-    name: z.string().min(1).max(80).optional(),
-    /** A single emoji (or short glyph) shown next to the member. */
-    emoji: z.string().min(1).max(16).optional(),
-    /** A data URI, bundled portrait, or path resolved against the manifest's directory. */
-    avatar: z.string().min(1).max(AVATAR_MAX_CHARS).optional(),
-    /** The host identity theme (`agents.entries.<id>.identity.theme`); not the tab skin. */
-    theme: z.string().min(1).max(80).optional(),
-  })
-  .strict()
-  .superRefine((identity, ctx) => {
-    if (identity.avatar === undefined) return;
-    if (AVATAR_DATA_URI_PATTERN.test(identity.avatar)) return;
-    if (hasParentSegment(identity.avatar)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["avatar"],
-        message: 'avatar path must not contain a ".." segment',
-      });
-    }
-  });
-
-/** Profile identity is cosmetic. Its tool policy determines whether it has a backing workspace. */
-const ephemeralIdentitySchema = z
-  .object({
-    name: z.string().min(1).max(80).optional(),
-    emoji: z.string().min(1).max(16).optional(),
-    avatar: z.string().refine(isBundledPortrait, "expected a bundled portrait").optional(),
   })
   .strict();
 

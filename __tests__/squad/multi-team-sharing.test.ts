@@ -41,6 +41,7 @@ import { registerHandoff } from "../../src/workboard/handoff.js";
 import { registerSquadWorkboardTools } from "../../src/workboard/tools.js";
 import { registerWorkflowAssignGate } from "../../src/workflow/assign-gate.js";
 import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
+import { baseSquads, mustParse } from "../helpers/multi-team-squads.js";
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -54,51 +55,6 @@ async function makeTempDir(prefix: string): Promise<string> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
-}
-
-function mustParse(raw: unknown): SquadManifest {
-  const parsed = parseSquadManifest(raw);
-  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
-  return parsed.manifest;
-}
-
-function baseSquads() {
-  const home = mustParse({
-    schemaVersion: 1,
-    id: "shared-services",
-    sharedDir: "/srv/shared-services/shared",
-    privateRoot: "/srv/shared-services/private",
-    coordinator: { id: "services-lead", role: "coordinator" },
-    specialists: [
-      { id: "scout", role: "researcher", domain: "research", sharedWith: ["alpha-team"] },
-      { id: "sage", role: "librarian", domain: "library", sharedWith: ["*"] },
-      { id: "private-ops", role: "operator", domain: "ops" },
-    ],
-  });
-  const alpha = mustParse({
-    schemaVersion: 1,
-    id: "alpha-team",
-    sharedDir: "/srv/alpha-team/shared",
-    privateRoot: "/srv/alpha-team/private",
-    coordinator: { id: "alpha-lead", role: "coordinator" },
-    specialists: [{ id: "alpha-dev", role: "builder", domain: "delivery" }],
-    sharedMembers: [
-      { id: "scout", homeSquad: "shared-services", role: "researcher", domain: "research" },
-    ],
-  });
-  const beta = mustParse({
-    schemaVersion: 1,
-    id: "beta-team",
-    sharedDir: "/srv/beta-team/shared",
-    privateRoot: "/srv/beta-team/private",
-    coordinator: { id: "beta-lead", role: "coordinator" },
-    specialists: [{ id: "beta-dev", role: "builder", domain: "delivery" }],
-    sharedMembers: [
-      // Unauthorized: scout only shares with alpha-team.
-      { id: "scout", homeSquad: "shared-services", role: "researcher" },
-    ],
-  });
-  return { home, alpha, beta };
 }
 
 async function writeRegistry(manifests: SquadManifest[]) {

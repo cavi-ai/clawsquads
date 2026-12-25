@@ -114,6 +114,35 @@ function cardStatus(card: Record<string, unknown> | undefined): SquadCardStatus 
 /** How many cards `squad_board` writes out in its text per call; `offset` reads the next ones. */
 const BOARD_TEXT_CARDS_MAX = 40;
 
+function squadAssignParameters() {
+  return Type.Object({
+    member: Type.String({ description: "Standing member id from squad_roster." }),
+    task: Type.String({ description: "What the card asks the member to do (the card title)." }),
+    notes: Type.Optional(Type.String({ description: "Card notes / detail." })),
+    priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent (default normal)." })),
+    board: Type.Optional(Type.String({ description: "The squad's own board id, which is the default; leave it out. Any other board is refused." })),
+    labels: Type.Optional(Type.Array(Type.String(), { description: "Card labels." })),
+    parents: Type.Optional(
+      Type.Array(Type.String(), { description: "Parent card ids this card depends on (a Lobster pipeline step)." }),
+    ),
+    workspace: Type.Optional(
+      Type.Object(
+        {
+          kind: Type.Literal("dir"),
+          path: Type.String({ description: "Absolute directory the card runs in: one of the squad's projects (listed under Projects in your clawsquads-member skill) or a folder inside one." }),
+        },
+        { description: "Run the card in this project directory instead of the member's own workspace." },
+      ),
+    ),
+    workflow: Type.Optional(
+      Type.String({ description: "Workflow id, when the card is a workflow step. Give it together with step." }),
+    ),
+    step: Type.Optional(
+      Type.String({ description: "Step id in that workflow; the step's runner must be member. A repeat call in the same run returns the existing card." }),
+    ),
+  });
+}
+
 export function registerSquadWorkboardTools(
   api: OpenClawPluginApi,
   deps: SquadWorkboardToolDeps,
@@ -228,32 +257,7 @@ export function registerSquadWorkboardTools(
       label: "Squad assign",
       description:
         'Assign a Workboard card to a standing member of your squad. For a workflow step, give workflow and step. Workboard holds steps that require approval. Look up the returned card id with squad_card_status in a later turn. Start on-demand profiles with sessions_spawn and label "eph:<id>".',
-      parameters: Type.Object({
-        member: Type.String({ description: "Standing member id from squad_roster." }),
-        task: Type.String({ description: "What the card asks the member to do (the card title)." }),
-        notes: Type.Optional(Type.String({ description: "Card notes / detail." })),
-        priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent (default normal)." })),
-        board: Type.Optional(Type.String({ description: "The squad's own board id, which is the default; leave it out. Any other board is refused." })),
-        labels: Type.Optional(Type.Array(Type.String(), { description: "Card labels." })),
-        parents: Type.Optional(
-          Type.Array(Type.String(), { description: "Parent card ids this card depends on (a Lobster pipeline step)." }),
-        ),
-        workspace: Type.Optional(
-          Type.Object(
-            {
-              kind: Type.Literal("dir"),
-              path: Type.String({ description: "Absolute directory the card runs in: one of the squad's projects (listed under Projects in your clawsquads-member skill) or a folder inside one." }),
-            },
-            { description: "Run the card in this project directory instead of the member's own workspace." },
-          ),
-        ),
-        workflow: Type.Optional(
-          Type.String({ description: "Workflow id, when the card is a workflow step. Give it together with step." }),
-        ),
-        step: Type.Optional(
-          Type.String({ description: "Step id in that workflow; the step's runner must be member. A repeat call in the same run returns the existing card." }),
-        ),
-      }),
+      parameters: squadAssignParameters(),
       async execute(_toolCallId, params) {
         const input = params as {
           member?: string;
