@@ -13,6 +13,7 @@ import { registerClawsquadsCli } from "./src/cli.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "./src/manifest/squad-manifest-file.js";
 import { createSquadRegistry, findNativeAgentClaim, isAuthorizedConsumer, routerFor } from "./src/squad/squad-registry.js";
 import { registerEphemeralSpawnHook } from "./src/profiles/ephemeral/ephemeral-spawn-hook.js";
+import { collectHostSkillSearchDirs } from "./src/profiles/profile-skills.js";
 import { createLaneSessionRegistry, registerLaneRuntimeEnforcement } from "./src/profiles/ephemeral/lane-runtime-enforce.js";
 import { syncSquadMemberDocs } from "./src/profiles/member/member-sync.js";
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "./src/memory/memory-tools.js";
@@ -264,13 +265,13 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
         const hostConfig = readHostConfig();
         const ownerWs = ownerId ? agentEntry(hostConfig, ownerId)?.workspace : undefined;
         const callerWs = callerId ? agentEntry(hostConfig, callerId)?.workspace : undefined;
-        const searchDirs = [
-          ...(typeof ownerWs === "string" && ownerWs.trim() ? [ownerWs] : []),
-          ...(typeof callerWs === "string" && callerWs.trim() ? [callerWs] : []),
-          ...(manifestDir ? [path.join(manifestDir, "skills"), path.join(manifestDir, "specialists"), manifestDir] : []),
-          manifest.sharedDir,
-        ];
-        return { baseDir: manifestDir, searchDirs: [...new Set(searchDirs)] };
+        const searchDirs = collectHostSkillSearchDirs(hostConfig, {
+          manifest,
+          manifestDir,
+          ownerWs: typeof ownerWs === "string" ? ownerWs : undefined,
+          callerWs: typeof callerWs === "string" ? callerWs : undefined,
+        });
+        return { baseDir: manifestDir, searchDirs };
       },
     });
     registerLaneRuntimeEnforcement(api, {

@@ -62,6 +62,7 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
     context.ephemeralSkills = await probeEphemeralSkills(manifest, {
       manifestDir: path.dirname(manifestPath),
       hostAgents: context.hostAgents,
+      hostConfig: api.config,
     });
     if (usesOpenShell(manifest, api.config)) {
       Object.assign(context, await probeOpenShellPolicy(api.config), { openshellBaselinePath: baselinePolicyPath() });

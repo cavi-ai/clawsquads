@@ -39,6 +39,7 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
       ? await probeEphemeralSkills(manifest, {
         manifestDir: manifestPath ? path.dirname(manifestPath) : undefined,
         hostAgents: options.hostContext?.hostAgents ?? listHostAgentsFromConfig(hostConfig) ?? undefined,
+        hostConfig,
       })
       : undefined;
     const policyCtx =

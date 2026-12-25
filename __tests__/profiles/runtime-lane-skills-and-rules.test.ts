@@ -8,7 +8,7 @@ import { backingAgentId, hasEphemeralBacking, hasRuntimeToolPolicy, isRuntimeSco
 import { findEphemeralProfile } from "../../src/profiles/ephemeral/ephemeral-profile.js";
 import { registerEphemeralSpawnHook } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
 import { createLaneSessionRegistry, evaluateDirectorToolCall, evaluateLaneToolCall, evaluateToolArgRules, formatToolArgRule, registerLaneRuntimeEnforcement } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
-import { formatInlineRuntimeSkills, resolveRuntimeProfileSkills } from "../../src/profiles/profile-skills.js";
+import { collectHostSkillSearchDirs, findSkillToolDrift, formatInlineRuntimeSkills, resolveRuntimeProfileSkills } from "../../src/profiles/profile-skills.js";
 import { probeEphemeralSkills, runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
 import { registerSquadPlanContextTool } from "../../src/squad/lifecycle/squad-plan-context.js";
@@ -240,6 +240,186 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(result.ok).toBe(false);
     expect(result.findings.some((f) => f.code === "ephemeral-skill-missing" && f.severity === "error")).toBe(true);
     expect(result.findings.some((f) => f.code === "ephemeral-skill-tool-drift" && f.severity === "warn" && f.message.includes("github_publish"))).toBe(true);
+  });
+
+  it("collectHostSkillSearchDirs expands extraDirs and resolves skills consistently in doctor and spawn hook", async () => {
+    const homeDir = await makeTempDir();
+    const stateDir = path.join(homeDir, ".openclaw");
+    const extraSkillRoot = path.join(homeDir, ".agents", "skills");
+    const extraSkillDir = path.join(extraSkillRoot, "bobby-browser");
+    await fsp.mkdir(extraSkillDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(extraSkillDir, "SKILL.md"),
+      "---\nname: bobby-browser\n---\nDrive the browser safely with `bobby_browser__session_create`.\n",
+      "utf8",
+    );
+    const tildeRoot = path.join(homeDir, "custom-skills");
+    const hostConfig = {
+      skills: {
+        load: {
+          extraDirs: ["${HOME}/.agents/skills", "${OPENCLAW_STATE_DIR}/workspace/skills", "~/custom-skills"],
+        },
+      },
+    };
+    const dirs = collectHostSkillSearchDirs(hostConfig, {
+      env: { HOME: homeDir, OPENCLAW_STATE_DIR: stateDir },
+    });
+    expect(dirs).toContain(extraSkillRoot);
+    expect(dirs).toContain(path.join(stateDir, "workspace", "skills"));
+    expect(dirs).toContain(tildeRoot);
+    expect(dirs).toContain(path.join(stateDir, "skills"));
+
+    const manifest = baseManifest(homeDir, [
+      {
+        id: "browser-operator",
+        purpose: "Browser operator",
+        owner: "bobby",
+        model: "openai/gpt-6.2-sol",
+        runTimeoutSeconds: 300,
+        tools: { allow: ["bobby_browser__*"] },
+        skills: ["bobby-browser"],
+      },
+    ]);
+    const probed = await probeEphemeralSkills(manifest, {
+      manifestDir: homeDir,
+      hostConfig: { skills: { load: { extraDirs: [extraSkillRoot] } } },
+    });
+    expect(probed["browser-operator"]?.missing).toEqual([]);
+    expect(probed["browser-operator"]?.driftedTools).toEqual([]);
+    const doctor = runSquadDoctor(manifest, { ephemeralSkills: probed });
+    expect(doctor.ok).toBe(true);
+
+    // Spawn hook resolves the exact same extraDirs skill and inlines its contents.
+    let handler: ((event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string; sessionKey?: string }) => unknown) | undefined;
+    const api = {
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      on: (name: string, fn: typeof handler) => {
+        if (name === "before_tool_call") handler = fn;
+      },
+    } as unknown as OpenClawPluginApi;
+    registerEphemeralSpawnHook(api, {
+      router: { squadFor: (id?: string) => (id === "bobby" ? manifest : null), squadIds: () => ["dev"] },
+      listManifests: () => [manifest],
+      squadsForProfile: () => [manifest],
+      readHostConfig: () => ({ agents: { entries: { bobby: { workspace: homeDir, model: "openai/gpt-6.2-sol" } } }, skills: { load: { extraDirs: [extraSkillRoot] } } }),
+      onLaneSpawn: vi.fn(),
+      skillSearchDirs: () => ({ baseDir: homeDir, searchDirs: collectHostSkillSearchDirs({ skills: { load: { extraDirs: [extraSkillRoot] } } }, { env: { HOME: homeDir, OPENCLAW_STATE_DIR: stateDir } }) }),
+    });
+    const spawned = await handler!(
+      { toolName: "sessions_spawn", params: { label: "eph:browser-operator", task: "Inspect page" } },
+      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+    ) as { params?: Record<string, unknown> };
+    expect(String(spawned.params?.task)).toContain("Drive the browser safely");
+  });
+
+  it("uses the effective OpenClaw home for extra dirs and the config directory for managed skills", async () => {
+    const home = await makeTempDir();
+    const effectiveHome = path.join(home, "claw-home");
+    const configDir = path.join(effectiveHome, "config");
+    const dirs = collectHostSkillSearchDirs({ skills: { load: { extraDirs: ["~/extra"] } } }, {
+      env: { HOME: home, OPENCLAW_HOME: "~/claw-home", OPENCLAW_CONFIG_PATH: "~/config/openclaw.json" },
+    });
+    expect(dirs).toEqual([
+      path.join(effectiveHome, "extra"),
+      path.join(configDir, "skills"),
+      path.join(effectiveHome, ".openclaw", "workspace", "skills"),
+      path.join(effectiveHome, ".openclaw", ".agents", "skills"),
+      path.join(home, ".agents", "skills"),
+    ]);
+  });
+
+  it("includes personal skills only for the default state or when explicitly configured", async () => {
+    const home = await makeTempDir();
+    const personalSkills = path.join(home, ".agents", "skills");
+    const defaultState = path.join(home, ".openclaw");
+    const stateAlias = path.join(home, "default-state");
+    await fsp.mkdir(defaultState);
+    await fsp.symlink(defaultState, stateAlias, "dir");
+
+    const namedEnv = { HOME: home, OPENCLAW_PROFILE: "review" };
+    const namedDirs = collectHostSkillSearchDirs({}, { env: namedEnv });
+    expect(namedDirs).toContain(path.join(home, ".openclaw-review", "skills"));
+    expect(namedDirs).not.toContain(personalSkills);
+    const customEnv = { HOME: home, OPENCLAW_STATE_DIR: "~/custom-state" };
+    expect(collectHostSkillSearchDirs({}, { env: customEnv })).not.toContain(personalSkills);
+    expect(collectHostSkillSearchDirs({ skills: { load: { extraDirs: [personalSkills] } } }, { env: customEnv }))
+      .toContain(personalSkills);
+    expect(collectHostSkillSearchDirs({}, { env: { ...namedEnv, OPENCLAW_STATE_DIR: stateAlias } }))
+      .toContain(personalSkills);
+  });
+
+  it("matches bare slugs via case-insensitive directory or frontmatter name while still rejecting symlinks", async () => {
+    const dir = await makeTempDir();
+    const renamedDir = path.join(dir, "skills", "ReleaseDir");
+    await fsp.mkdir(renamedDir, { recursive: true });
+    await fsp.writeFile(path.join(renamedDir, "SKILL.md"), "---\nname: git-grandmaster\n---\nRelease steps.\n", "utf8");
+    const casedDir = path.join(dir, "skills", "MyHelper");
+    await fsp.mkdir(casedDir, { recursive: true });
+    await fsp.writeFile(path.join(casedDir, "SKILL.md"), "---\nname: MyHelper\n---\nHelper steps.\n", "utf8");
+    const outsideDir = await makeTempDir();
+    await fsp.writeFile(path.join(outsideDir, "SKILL.md"), "---\nname: leaked-skill\n---\nsecret\n", "utf8");
+    await fsp.symlink(outsideDir, path.join(dir, "skills", "leaked-link"));
+
+    const res = await resolveRuntimeProfileSkills(["git-grandmaster", "myhelper", "leaked-skill"], {
+      baseDir: dir,
+      searchDirs: [dir],
+    });
+    expect(res.resolved.map((s) => s.slug)).toEqual(["git-grandmaster", "MyHelper"]);
+    expect(res.missing.map((m) => m.ref)).toEqual(["leaked-skill"]);
+  });
+
+  it("keeps a workspace's fallback scan inside its guarded root", async () => {
+    const workspace = await makeTempDir();
+    const skillRoot = await makeTempDir();
+    const skillDir = path.join(skillRoot, "helper-dir");
+    await fsp.mkdir(skillDir);
+    await fsp.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: sample-helper\n---\nHelper steps.\n");
+    await fsp.symlink(skillRoot, path.join(workspace, "skills"), "dir");
+
+    const workspaceResult = await resolveRuntimeProfileSkills(["sample-helper"], { searchDirs: [workspace] });
+    expect(workspaceResult.resolved).toEqual([]);
+    expect(workspaceResult.missing.map(({ ref }) => ref)).toEqual(["sample-helper"]);
+    const trustedResult = await resolveRuntimeProfileSkills(["sample-helper"], { searchDirs: [skillRoot] });
+    expect(trustedResult.resolved.map(({ slug }) => slug)).toEqual(["sample-helper"]);
+  });
+
+  it("findSkillToolDrift ignores prose snake_case identifiers and data fences while catching real tool refs", () => {
+    const md = [
+      "When `selected_character` is set, save output to `output_path` at `frame_rate` with `session_key` and `dry_run`.",
+      "```json",
+      '{ "github_publish": true, "exec_shell": false }',
+      "```",
+      "```yaml",
+      "action: delete_repo",
+      "```",
+      "Use `read`, `github_publish`, `github_delete_repo`, `exec_shell`, `mcp__foo__bar`, and `custom_fn(arg)`.",
+    ].join("\n");
+    const drifted = findSkillToolDrift(md, ["read"]);
+    expect(drifted).toEqual([
+      "custom_fn",
+      "exec_shell",
+      "github_delete_repo",
+      "github_publish",
+      "mcp__foo__bar",
+    ]);
+  });
+
+  it("ignores tool-shaped data inside fences and warns about native tools in adjacent prose", () => {
+    const md = [
+      "Use `session_status`.",
+      "~~~yaml",
+      "action: '`github_publish`'",
+      "~~~",
+      "```json",
+      '{ "marker": "```", "action": "`github_delete_repo`" }',
+      "```",
+      "````toml",
+      "```",
+      'action = "`exec_shell`"',
+      "````",
+      "Use `conversations_send`.",
+    ].join("\r\n");
+    expect(findSkillToolDrift(md, ["read"])).toEqual(["conversations_send", "session_status"]);
   });
 });
 

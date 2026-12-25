@@ -1,13 +1,68 @@
 // Materializes declared SKILL.md files into a member or backing-agent workspace under
 // `skills/<slug>/SKILL.md`, refusing path traversal and collisions with `clawsquads-member`.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { resolveRequiredHomeDir, resolveStateDir } from "openclaw/plugin-sdk/state-paths";
+import { resolveConfigDir, resolveUserPath } from "openclaw/plugin-sdk/text-utility-runtime";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { memberFolder } from "../host/member/member-folder.js";
 import { MEMBER_SKILL_NAME, skillFrontmatterName } from "./member/member-skill.js";
 import { profilePersonaSchema } from "../manifest/squad-manifest.js";
 
-const SKILL_TOOL_REF_RE = /`((?:(?:mcp__)?[a-z0-9][a-z0-9_-]*?__[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+))`/gu;
+const SKILL_TOOL_REF_RE = /`((?:(?:mcp__)?[a-z0-9][a-z0-9_-]*?__[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+))(?:\s*\([^`]*\))?`/gu;
+const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const DATA_FENCE_LANGUAGES = new Set(["json", "json5", "yaml", "yml", "toml", "env", "ini", "csv", "sql", "css", "html", "xml"]);
+const CALL_SYNTAX_RE = /`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*\([^`]*\)`/gu;
+
+const FIELD_SUFFIX_RE = /_(?:key|id|ids|path|dir|url|uri|name|title|label|value|count|total|tokens|rate|size|limit|ms|sec|seconds|pct|percent|ratio|flag|slug|hash|sha|ref|tag|tags|text|body|note|notes|reason|error|errors|timestamp|date|time|at)$/i;
+
+const NATIVE_TOOL_REFS = new Set(["session_status", "conversations_send"]);
+
+const KNOWN_TOOL_PREFIXES = new Set([
+  "squad", "workboard", "sessions", "memory", "github", "git", "web", "x",
+  "file", "dir", "codex", "wiki", "lcm", "browser", "bobby", "video", "image", "audio",
+  "music", "sandbox", "exec", "shell", "bash", "run", "apply", "deep", "talk", "node",
+  "view", "agents", "get", "list", "set", "create", "update", "delete", "remove",
+  "read", "write", "edit", "search", "fetch", "send", "post", "check", "verify", "validate",
+  "inspect", "analyze", "render", "export", "import", "publish", "dispatch", "tool", "code",
+  "decision", "firecrawl", "tavily", "ats", "mcp", "cron", "gateway", "openclaw", "lobster",
+  "canvas", "screen", "mobile", "computer", "pdf", "tts", "stt", "transcribe", "generate",
+  "compose", "mix", "master", "workflow", "card", "board", "profile", "skill", "channel",
+  "message", "notify", "alert", "http", "curl", "ssh", "docker", "openshell", "k8s",
+  "kubectl", "db", "sql", "query", "graph", "trace", "audit", "lint", "test", "build",
+  "deploy", "release", "pr", "issue", "branch", "commit", "diff", "patch",
+]);
+
+function isExplicitToolReference(name: string, callSyntaxRefs: ReadonlySet<string>): boolean {
+  if (name.includes("__")) return true;
+  if (callSyntaxRefs.has(name)) return true;
+  if (NATIVE_TOOL_REFS.has(name)) return true;
+  if (FIELD_SUFFIX_RE.test(name)) return false;
+  const idx = name.indexOf("_");
+  if (idx <= 0) return false;
+  return KNOWN_TOOL_PREFIXES.has(name.slice(0, idx).toLowerCase());
+}
+
+function omitDataFences(markdown: string): string {
+  let open: { marker: string; isData: boolean } | undefined;
+  return markdown.split(/\r\n?|\n/).map((line) => {
+    const fence = FENCE_LINE_RE.exec(line);
+    const marker = fence?.[1];
+    const info = fence?.[2] ?? "";
+    if (open) {
+      const { marker: opening, isData } = open;
+      if (marker && marker[0] === opening[0] && marker.length >= opening.length && /^[ \t]*$/.test(info)) {
+        open = undefined;
+      }
+      return isData ? "" : line;
+    }
+    if (!marker || (marker[0] === "`" && info.includes("`"))) return line;
+    const [language = ""] = info.trim().toLowerCase().split(/[ \t]+/, 1);
+    open = { marker, isData: DATA_FENCE_LANGUAGES.has(language) };
+    return open.isData ? "" : line;
+  }).join("\n");
+}
 
 function normalizeMcpName(raw: string): string {
   const lowered = raw.trim().toLowerCase();
@@ -29,15 +84,24 @@ function matchesPattern(toolName: string, pattern: string): boolean {
 }
 
 /**
- * Checks backticked snake_case tool names in a SKILL.md against a profile's `tools.allow`.
- * Matches exact names, `mcp__<server>__<tool>`, `<server>__<tool>`, wildcards, and bare suffixes
- * after `__`. Returns sorted drifted tool names not permitted by `allowedTools`.
+ * Checks backticked tool names in a SKILL.md against a profile's `tools.allow`.
+ * Strips data/config fenced blocks, matches MCP `__` namespaced refs, explicit call syntax
+ * (`snake_case(...)`), and bare `snake_case` names under known tool/action/plugin prefixes.
+ * Returns sorted drifted tool names not permitted by `allowedTools`.
  */
 export function findSkillToolDrift(skillMarkdown: string, allowedTools: readonly string[]): string[] {
   if (!allowedTools.length) return [];
+  const scanned = omitDataFences(skillMarkdown);
+  const callSyntaxRefs = new Set<string>();
+  for (const match of scanned.matchAll(CALL_SYNTAX_RE)) {
+    callSyntaxRefs.add(match[1]!);
+  }
   const referenced = new Set<string>();
-  for (const match of skillMarkdown.matchAll(SKILL_TOOL_REF_RE)) {
-    referenced.add(match[1]!);
+  for (const match of scanned.matchAll(SKILL_TOOL_REF_RE)) {
+    const ref = match[1]!;
+    if (isExplicitToolReference(ref, callSyntaxRefs)) {
+      referenced.add(ref);
+    }
   }
   const suffixes = allowedTools.flatMap((entry) => {
     const idx = entry.lastIndexOf("__");
@@ -211,6 +275,93 @@ export type ResolveRuntimeSkillsOptions = {
   maxTotalChars?: number;
 };
 
+export type HostSkillSearchDirOptions = {
+  manifest?: { sharedDir?: string };
+  manifestDir?: string;
+  ownerWs?: string;
+  callerWs?: string;
+  coordWs?: string;
+  env?: NodeJS.ProcessEnv;
+  includeHostDefaults?: boolean;
+};
+
+function expandSkillPath(raw: string, env: NodeJS.ProcessEnv, home: string, stateDir: string): string {
+  const expanded = raw.replace(/\$\{([A-Z0-9_]+)\}/g, (whole, key: string) => {
+    if (key === "HOME") return env.HOME || home;
+    if (key === "OPENCLAW_STATE_DIR") return stateDir;
+    const val = env[key];
+    return typeof val === "string" && val.trim() ? val : whole;
+  });
+  return resolveUserPath(expanded, env);
+}
+
+function canonicalStateDir(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
+}
+
+function usesDefaultStateDir(env: NodeJS.ProcessEnv, stateDir: string): boolean {
+  const defaultStateDir = resolveStateDir({ ...env, OPENCLAW_STATE_DIR: undefined, OPENCLAW_PROFILE: undefined });
+  if (!env.OPENCLAW_STATE_DIR?.trim()) return path.relative(defaultStateDir, stateDir) === "";
+  // OpenClaw treats an explicit alias of the default state directory as the default.
+  return path.relative(canonicalStateDir(defaultStateDir), canonicalStateDir(stateDir)) === "";
+}
+
+function readExtraSkillDirs(hostConfig: unknown): string[] {
+  if (!hostConfig || typeof hostConfig !== "object" || Array.isArray(hostConfig)) return [];
+  const skills = (hostConfig as { skills?: unknown }).skills;
+  if (!skills || typeof skills !== "object" || Array.isArray(skills)) return [];
+  const load = (skills as { load?: unknown }).load;
+  if (!load || typeof load !== "object" || Array.isArray(load)) return [];
+  const extraDirs = (load as { extraDirs?: unknown }).extraDirs;
+  if (!Array.isArray(extraDirs)) return [];
+  return extraDirs
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Collects ordered, deduplicated skill search roots across squad workspaces, manifest dirs,
+ * configured OpenClaw `skills.load.extraDirs`, and standard OpenClaw host skill directories.
+ */
+export function collectHostSkillSearchDirs(
+  hostConfig: unknown,
+  options: HostSkillSearchDirOptions = {},
+): string[] {
+  const env = options.env ?? process.env;
+  const home = resolveRequiredHomeDir({ ...env, OPENCLAW_HOME: undefined });
+  const stateDir = resolveStateDir(env);
+  const out: string[] = [];
+  const push = (value: string | undefined) => {
+    if (!value) return;
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    out.push(expandSkillPath(trimmed, env, home, stateDir));
+  };
+
+  push(options.ownerWs);
+  push(options.callerWs);
+  push(options.coordWs);
+  if (options.manifestDir) {
+    push(path.join(options.manifestDir, "skills"));
+    push(path.join(options.manifestDir, "specialists"));
+    push(options.manifestDir);
+  }
+  push(options.manifest?.sharedDir);
+  for (const extra of readExtraSkillDirs(hostConfig)) push(extra);
+  if (options.includeHostDefaults !== false) {
+    push(path.join(resolveConfigDir(env), "skills"));
+    push(path.join(stateDir, "workspace", "skills"));
+    push(path.join(stateDir, ".agents", "skills"));
+    if (usesDefaultStateDir(env, stateDir)) push(path.join(home, ".agents", "skills"));
+  }
+  return [...new Set(out)];
+}
+
 /** True when a skill ref names an explicit path rather than a bare slug. */
 export function isExplicitSkillPath(ref: string): boolean {
   const trimmed = ref.trim();
@@ -223,6 +374,33 @@ async function readSafeSkillFile(
 ): Promise<string> {
   const folder = await memberFolder(rootDir, { maxBytes: SKILL_MAX_BYTES });
   return folder.readText(relPath);
+}
+
+async function findSlugSkillByScan(
+  dir: string,
+  targetSlug: string,
+): Promise<{ filePath: string; content: string } | undefined> {
+  const lowerTarget = targetSlug.toLowerCase();
+  const folder = await memberFolder(dir, { maxBytes: SKILL_MAX_BYTES }).catch(() => undefined);
+  if (!folder) return undefined;
+  for (const subdir of [".", "skills"]) {
+    const entries = await folder.list(subdir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory) continue;
+      const rel = path.join(subdir, entry.name, "SKILL.md");
+      let content: string;
+      try {
+        content = await folder.readText(rel);
+      } catch {
+        continue;
+      }
+      const frontmatter = skillFrontmatterName(content)?.trim().toLowerCase();
+      if (entry.name.toLowerCase() === lowerTarget || frontmatter === lowerTarget) {
+        return { filePath: path.join(dir, rel), content };
+      }
+    }
+  }
+  return undefined;
 }
 
 function truncateSkillContent(content: string, budget: number): string {
@@ -309,6 +487,17 @@ export async function resolveRuntimeProfileSkills(
           }
         }
         if (contents !== undefined) break;
+      }
+      if (contents === undefined) {
+        for (const dir of dirs) {
+          if (!dir) continue;
+          const found = await findSlugSkillByScan(dir, ref);
+          if (found) {
+            contents = found.content;
+            skillFile = found.filePath;
+            break;
+          }
+        }
       }
       if (contents === undefined) {
         failure = `no SKILL.md found for slug "${ref}" in configured skill directories`;
