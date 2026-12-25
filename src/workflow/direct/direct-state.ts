@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveStateDir } from "../../../api.js";
-import type { SquadManifest } from "../../manifest/squad-manifest.js";
+import { listProjects, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import { cliCommandTimeoutMs } from "../../runners/claws-add-runner.js";
 import { executionOwnerExited } from "../../runners/execution-owner.js";
@@ -29,6 +29,7 @@ export type SavedDirectApproval = DirectPendingApproval & DirectRunIdentity & { 
 export type DirectWorkflowRunState = DirectRunIdentity & {
   squadId: string;
   revision: string;
+  projectPath?: string;
   status: "running" | "needs_approval" | "interrupted" | "ok" | "failed" | "cancelled";
   /** This run started without a board and has no mirrors to update. */
   mirrorBoard?: false;
@@ -124,12 +125,21 @@ export async function recoverDirectRun(state: DirectWorkflowRunState, now: numbe
 
 type PendingDirectRun = DirectWorkflowRunState & { pendingApproval: DirectPendingApproval };
 
+export function directRunBinding(manifest: SquadManifest, workflow: SquadWorkflow) {
+  const project = workflow.project && listProjects(manifest).find(entry => entry.id === workflow.project);
+  return { revision: workflowRevision(workflow), projectPath: project ? project.path : undefined };
+}
+
+export function directRunStale(state: DirectWorkflowRunState, binding: ReturnType<typeof directRunBinding>): boolean {
+  return state.revision !== binding.revision || state.projectPath !== binding.projectPath;
+}
+
 export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir?: string, now = Date.now()): Promise<{
   approvals: SavedDirectApproval[];
   pendingMirrorRuns: PendingDirectRun[];
   interrupted: DirectRunIdentity[];
 }> {
-  const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, workflowRevision(workflow)]));
+  const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, directRunBinding(manifest, workflow)]));
   const approvals: SavedDirectApproval[] = [];
   const pendingMirrorRuns: PendingDirectRun[] = [];
   const interrupted: DirectRunIdentity[] = [];
@@ -143,8 +153,8 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
       await archiveRunFile(file);
       continue;
     }
-    const revision = workflows.get(state.workflowId);
-    if (!revision) continue;
+    const binding = workflows.get(state.workflowId);
+    if (!binding) continue;
     if (wasInterrupted(state, now)) {
       state = await withWriteLock(file, async () => {
         const current = await readRunFile(file);
@@ -156,7 +166,7 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
     const identity = { workflowId: state.workflowId, runId: id, run: state.run };
     if (state.status === "interrupted") interrupted.push(identity);
     if (state.status === "needs_approval" && state.pendingApproval) {
-      const stale = state.revision !== revision;
+      const stale = directRunStale(state, binding);
       approvals.push({ ...state.pendingApproval, ...identity, stale });
       if (!stale && state.mirrorBoard !== false) pendingMirrorRuns.push({ ...state, pendingApproval: state.pendingApproval });
     }

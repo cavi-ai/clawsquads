@@ -29,6 +29,8 @@ import {
   DEFAULT_STEP_TIMEOUT_SECONDS,
   DIRECT_INTERRUPTED_MESSAGE,
   SAFE_RUN_ID_RE,
+  directRunBinding,
+  directRunStale,
   latestDirectRunNumber,
   loadDirectWorkflowRun,
   recoverDirectRun,
@@ -46,7 +48,6 @@ import {
   recordedWorkflowRevision,
   withWorkflowRunLock,
   workflowCardLabels,
-  workflowRevision,
 } from "../workflow-run.js";
 
 export { directRunsDir, latestDirectRunNumber, loadDirectWorkflowRun } from "./direct-state.js";
@@ -609,7 +610,7 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
       runId: `${options.workflow.id}-r${run}`,
       squadId: options.manifest.id,
       workflowId: options.workflow.id,
-      revision: workflowRevision(options.workflow),
+      ...directRunBinding(manifest, workflow),
       run,
       status: "running",
       ...executionOwner,
@@ -653,8 +654,12 @@ async function claimDirectWorkflow(
   if (pending && options.stepId && options.stepId !== pending.stepId) {
     return { ok: false, engine: "direct", errors: [`Run ${JSON.stringify(options.runId)} is waiting on step ${pending.stepId}, not ${options.stepId}`] };
   }
-  if (options.approved && state.revision !== workflowRevision(options.workflow)) {
+  if (options.approved && directRunStale(state, directRunBinding(options.manifest, options.workflow))) {
     return { ok: false, engine: "direct", errors: ["The workflow changed. Cancel this run and review the updated workflow."] };
+  }
+  // A retry addressed only to the run could release the next approval in the same wave.
+  if (options.approved && !options.stepId && options.workflow.steps.filter(step => step.approval).length > 1) {
+    return { ok: false, engine: "direct", errors: [`This run has multiple gates. Review and specify the pending step ${pending!.stepId}.`] };
   }
   const board = state.mirrorBoard === false ? undefined : options.board;
   const boardCardIds = !board || interrupted ? new Map<string, string>() : await resumeBoardCards(options, state);

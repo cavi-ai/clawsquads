@@ -11,6 +11,7 @@ import {
 import { createWorkflowEngineRegistry, type WorkflowEngineAdapter } from "../../src/workflow/engine-adapter.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
+import { workflowRevision } from "../../src/workflow/workflow-revision.js";
 import type { SquadManifest, SquadWorkflow } from "../../src/manifest/squad-manifest.js";
 
 function sampleManifest(): SquadManifest {
@@ -182,6 +183,7 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
       { stepId: "publish", approvalId: "publish-interrupt", prompt: workflow.steps.find((step) => step.id === "publish")!.approval!.prompt },
     ]);
     expect(calls[0]?.url).toBe("http://127.0.0.1:8123/threads");
+    expect(calls[0]?.body.metadata.workflow_revision).toBe(workflowRevision(workflow));
     expect(calls[0]?.apiKey).toBe("test-key");
     expect(calls[1]?.url).toBe("http://127.0.0.1:8123/threads/thr-123/runs/wait");
     expect(calls[1]?.body.input).toEqual({ squad_id: manifest.id, workflow_id: workflow.id, inputs: {} });
@@ -216,6 +218,57 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
     });
     expect(other.ok).toBe(false);
     expect(calls).toHaveLength(5);
+  });
+
+  it.each(["missing", "changed", "wrong-interrupt", "matching"])("checks the remote revision and gate without a local checkpoint (%s)", async (scenario) => {
+    const manifest = sampleManifest();
+    const workflow = manifest.workflows![0]!;
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "langgraph-approval-"));
+    const posted: string[] = [];
+    try {
+      const result = await langGraphEngineAdapter.resume!({
+        manifest, workflow, stateDir, threadId: "thread-1", stepId: "publish", approvalId: "gate", approved: true,
+        env: { LANGGRAPH_API_URL: "http://localhost:8123" },
+        fetch: async (url, init) => {
+          if (init?.method === "POST") {
+            posted.push(String(url));
+            return Response.json({ status: "ok" });
+          }
+          if (String(url).endsWith("/state")) return Response.json({ interrupts: [
+            { id: scenario === "wrong-interrupt" ? "other" : "gate", value: { stepId: "publish" } },
+          ] });
+          return Response.json({ metadata: {
+            squad_id: manifest.id, workflow_id: workflow.id, assistant_id: workflow.id,
+            workflow_revision: scenario === "missing" ? undefined : workflowRevision(
+              scenario === "changed" ? { ...workflow, goal: "Earlier goal" } : workflow),
+          } });
+        },
+      });
+      expect(posted).toHaveLength(scenario === "matching" ? 1 : 0);
+      expect(result.ok).toBe(scenario === "matching");
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a second gate stale when rejecting an older thread without local state", async () => {
+    const manifest = sampleManifest();
+    const workflow = manifest.workflows![0]!;
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "langgraph-reject-"));
+    try {
+      const options = {
+        manifest, workflow, stateDir, threadId: "older", stepId: "publish", env: { LANGGRAPH_API_URL: "http://localhost:8123" },
+        fetch: async (_url: unknown, init?: RequestInit) => init?.method === "POST"
+          ? Response.json({ interrupts: [{ id: "next", value: { stepId: "publish" } }] })
+          : Response.json({ metadata: { squad_id: manifest.id, workflow_id: workflow.id, assistant_id: workflow.id } }),
+      };
+      expect(await langGraphEngineAdapter.resume!({ ...options, approvalId: "previous", approved: false }))
+        .toMatchObject({ ok: true, status: "needs_approval" });
+      expect(await langGraphEngineAdapter.resume!({ ...options, approvalId: "next", approved: true }))
+        .toMatchObject({ ok: false, errors: [expect.stringContaining("changed")] });
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
   });
 
   it("recovers approvals from the existing thread when the run only returns its interrupt status", async () => {

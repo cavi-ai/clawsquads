@@ -53,6 +53,44 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 
+describe("Direct workflow CLI", () => {
+  it("rejects a worktree in dry run before writing a pipeline", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cli-direct-isolated-"));
+    const manifest = { ...squad(), sharedDir: dir, projects: [{ id: "repo", path: dir, isolate: "worktree" as const }],
+      workflows: [{ ...proposal, project: "repo" }] };
+    const out: unknown[] = [];
+    const cli = cliHarness({ writeJson: (v) => out.push(v),
+      registry: createStaticRegistry([{ id: manifest.id, path: path.join(dir, "squad.json"), manifest }]) });
+    try {
+      await cli.run("clawsquads workflow run", { squad: manifest.id, workflow: proposal.id, engine: "direct", dryRun: true, json: true });
+      expect(out[0]).toMatchObject({ ok: false, errors: [expect.stringContaining("worktree isolation")] });
+      expect(process.exitCode).toBe(1);
+      expect(await fs.readdir(dir)).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prints the next gate's prompt and bound resume command", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cli-direct-gates-"));
+    const manifest = { ...squad(), sharedDir: dir, workflows: [{ id: "review", steps: [
+      { id: "one", runner: "ds-lead", title: "First", approval: { prompt: "Review first?" } },
+      { id: "two", runner: "ds-analyst", title: "Second", approval: { prompt: "Review second?" } },
+    ] }] };
+    const cli = cliHarness({ registry: createStaticRegistry([{ id: manifest.id, path: path.join(dir, "squad.json"), manifest }]) });
+    try {
+      await cli.run("clawsquads workflow run", { squad: manifest.id, workflow: "review", engine: "direct" });
+      const runId = cli.logs.join(" ").match(/--run-id (review-r\d+)/)?.[1];
+      expect(runId).toBeDefined();
+      await cli.run("clawsquads workflow resume", { squad: manifest.id, runId, step: "one", approve: true });
+      expect(cli.logs.join(" ")).toContain("Review second?");
+      expect(cli.logs.join(" ")).toContain(`--run-id ${runId} --step two --approve`);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("workflow propose", () => {
   it("checks handoffs against the host's default sandbox before storing a workflow", async () => {
     const draft = { ...proposal, steps: [{ ...proposal.steps[0], inputs: ["missing.md"] }] };

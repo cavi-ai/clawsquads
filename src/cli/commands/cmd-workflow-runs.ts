@@ -5,6 +5,7 @@ import { compareWorkflowGrades } from "../../audit/workflow-trends.js";
 import { listWorkflows } from "../../manifest/squad-manifest.js";
 import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import { ensureSquadPipelineFile } from "../../workflow/lobster/lobster-runner.js";
+import type { WorkflowEngineRunResult } from "../../workflow/engine-adapter.js";
 import { confinementDiagnostic, shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { failureText } from "../../values.js";
 import type { WorkflowCommandScope } from "../helpers.js";
@@ -15,6 +16,19 @@ export function workflowStartRequest(squadId: string, workflowId: string, engine
     "clawsquads.workflow.start", { json: true, timeout: "120000" }, { squadId, workflowId, ...(engine ? { engine } : {}) },
     { progress: false, scopes: ["operator.write"] },
   ];
+}
+
+function logApproval(scope: WorkflowCommandScope, squadId: string, result: Extract<WorkflowEngineRunResult, { ok: true }>, workflowId?: string) {
+  const req = result.requiresApproval as { prompt?: string; approvalId?: string; resumeToken?: string } | undefined;
+  const pending = Array.isArray(result.pendingApprovals) ? result.pendingApprovals[0] : undefined;
+  const { logger } = scope.api;
+  const label = workflowId ? `workflow ${workflowId} paused for approval` : "workflow paused for next approval";
+  logger.info(`${label}: ${req?.prompt ?? pending?.prompt ?? "Approve?"}`);
+  if (typeof result.runId === "string" && pending?.stepId) {
+    logger.info(`resume: openclaw clawsquads workflow resume --squad ${squadId} --engine ${result.engine} --run-id ${result.runId} --step ${pending.stepId} --approve`);
+  }
+  if (req?.approvalId) logger.info(`approvalId: ${req.approvalId}`);
+  if (workflowId && req?.resumeToken) logger.info(`resumeToken: ${req.resumeToken}`);
 }
 
 function registerRunCommand(scope: WorkflowCommandScope): void {
@@ -78,6 +92,10 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
       const { effectiveEngine: engine, adapter } = resolved;
       if (engine === "workboard" && !opts.dryRun) return runWorkboard();
       if (opts.dryRun) {
+        if (engine === "direct") {
+          const checked = adapter.validate(manifest, workflow);
+          if (!checked.ok) return workflowFail(opts, checked.errors);
+        }
         if (engine === "lobster" || engine === "direct") {
           const direct = engine === "direct" || shouldBypassWorkboardForWorkflow(manifest, workflow, api.config).bypass;
           const ensured = await ensureSquadPipelineFile(manifest, workflow, { direct });
@@ -128,14 +146,7 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
       if (opts.json) writeJson(res);
       else if (!res.ok) api.logger.error(`${engine} run failed: ${failureText(res)}`);
       else if (res.status === "needs_approval") {
-        const req = res.requiresApproval as { prompt?: string; approvalId?: string; resumeToken?: string } | undefined;
-        const pending = Array.isArray(res.pendingApprovals) ? (res.pendingApprovals as Array<{ stepId?: string; prompt?: string }>)[0] : undefined;
-        api.logger.info(`workflow ${workflowId} paused for approval: ${req?.prompt ?? pending?.prompt ?? "Approve?"}`);
-        if (typeof res.runId === "string" && pending?.stepId) {
-          api.logger.info(`resume: openclaw clawsquads workflow resume --squad ${squadId} --engine ${engine} --run-id ${res.runId} --step ${pending.stepId} --approve`);
-        }
-        if (req?.approvalId) api.logger.info(`approvalId: ${req.approvalId}`);
-        if (req?.resumeToken) api.logger.info(`resumeToken: ${req.resumeToken}`);
+        logApproval(scope, squadId, res, workflowId);
       } else {
         api.logger.info(`workflow ${workflowId} finished with status: ${res.status}`);
       }
@@ -228,9 +239,7 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
       }
       if (opts.json) writeJson(res);
       else if (res.status === "needs_approval") {
-        const req = res.requiresApproval as { prompt?: string; approvalId?: string } | undefined;
-        api.logger.info(`workflow paused for next approval: ${req?.prompt ?? "Approve?"}`);
-        if (req?.approvalId) api.logger.info(`approvalId: ${req.approvalId}`);
+        logApproval(scope, squadId, res);
       } else {
         api.logger.info(`workflow resumed with status: ${res.status}`);
       }

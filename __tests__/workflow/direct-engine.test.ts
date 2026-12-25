@@ -122,6 +122,42 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(calls[1]![calls[1]!.indexOf("--message") + 1]).toContain("constructor: compiled");
   });
 
+  it("requires an explicit gate for multi-approval runs, including retries", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-gates-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = { id: "review", steps: [
+      { id: "build", title: "Build", runner: "builder", approval: { prompt: "Build?" } },
+      { id: "plan", title: "Plan", runner: "lead", approval: { prompt: "Plan?" } },
+    ] };
+    const options = { manifest: squad({ workflows: [workflow] }), workflow, stateDir,
+      run: async () => { throw new Error("unexpected dispatch"); } };
+    const decision = { ...options, runId: "review-r1", approved: true };
+    expect(await runDirectWorkflow(options)).toMatchObject({ status: "needs_approval" });
+    expect(await resumeDirectWorkflow(decision)).toMatchObject({ ok: false, errors: [expect.stringContaining("step")] });
+    const first = { ...decision, stepId: "build" };
+    expect(await resumeDirectWorkflow(first)).toMatchObject({ pendingApprovals: [{ stepId: "plan" }] });
+    expect(await resumeDirectWorkflow(first)).toMatchObject({ ok: false });
+    expect(await resumeDirectWorkflow(decision)).toMatchObject({ ok: false });
+    expect(await loadDirectWorkflowRun(options.manifest.id, decision.runId, stateDir))
+      .toMatchObject({ approvedSteps: ["build"], pendingApproval: { stepId: "plan" }, steps: {} });
+  });
+
+  it("marks a moved project stale and permits only cancellation", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-project-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = { id: "ship", project: "repo", steps: [
+      { id: "go", title: "Deploy", runner: "lead", approval: { prompt: "Deploy?" } },
+    ] };
+    const project = (dir: string) => squad({ workflows: [workflow], projects: [{ id: "repo", path: path.join(stateDir, dir) }] });
+    const options = { manifest: project("before"), workflow, stateDir, run: async () => agentOk("unexpected") };
+    expect(await runDirectWorkflow(options)).toMatchObject({ status: "needs_approval" });
+    expect((await readDirectRunCheckpoints(options.manifest, stateDir)).approvals[0]?.stale).toBe(false);
+    const changed = { ...options, manifest: project("after"), runId: "ship-r1", stepId: "go" };
+    expect((await readDirectRunCheckpoints(changed.manifest, stateDir)).approvals[0]?.stale).toBe(true);
+    expect(await resumeDirectWorkflow({ ...changed, approved: true })).toMatchObject({ ok: false, errors: [expect.stringContaining("changed")] });
+    expect(await resumeDirectWorkflow({ ...changed, approved: false })).toMatchObject({ status: "cancelled", steps: {} });
+  });
+
   it("keeps only the current approval held when several steps share a wave", async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-peers-"));
     dirs.push(stateDir);
