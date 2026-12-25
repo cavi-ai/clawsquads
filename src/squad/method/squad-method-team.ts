@@ -25,6 +25,9 @@ import {
 } from "./squad-method-kit.js";
 import { resolveMemberWorkspace } from "../lifecycle/squad-plan.js";
 
+const PROSE_SKILL_REF_RE = /(?:SKILL\.md|\bskills\/|\bskill\s+file\b|\b[\w./-]+\.skill\b)/i;
+const EPHEMERAL_ROSTER_BLOAT_THRESHOLD = 8;
+
 export const TEAM_RULES: readonly MethodRule[] = [
   {
     code: "coordinator-role",
@@ -228,6 +231,55 @@ export const TEAM_RULES: readonly MethodRule[] = [
         fix: "set an explicit provider/model key on this ephemeral profile",
       }],
     ),
+  },
+  {
+    code: "ephemeral-missing-tools",
+    severity: "warn",
+    summary: "every ephemeral declares an explicit tools.allow or tools.deny policy",
+    check: (m) => m.ephemerals.flatMap((e, i) =>
+      (e.tools?.allow?.length || e.tools?.deny?.length) ? [] : [{
+        path: `ephemerals.${i}.tools`,
+        message: `${JSON.stringify(e.id)} declares neither tools.allow nor tools.deny; unscoped ephemerals risk inheriting overbroad host or plugin catalogs`,
+        fix: "Set a least-privilege role-specific tools.allow list (or split large plugin/MCP catalogs with clawsquads profile-mcp).",
+      }],
+    ),
+  },
+  {
+    code: "ephemeral-missing-timeout",
+    severity: "warn",
+    summary: "every ephemeral declares a positive runTimeoutSeconds",
+    check: (m) => m.ephemerals.flatMap((e, i) =>
+      typeof e.runTimeoutSeconds === "number" && e.runTimeoutSeconds > 0 ? [] : [{
+        path: `ephemerals.${i}.runTimeoutSeconds`,
+        message: `${JSON.stringify(e.id)} omits a positive runTimeoutSeconds; spawned runs can hang or consume unbounded budget`,
+        fix: "Set an explicit positive runTimeoutSeconds matched to the role's workload.",
+      }],
+    ),
+  },
+  {
+    code: "ephemeral-prose-skill-unbound",
+    severity: "warn",
+    summary: "ephemerals that mention skills in prose bind them explicitly in skills[]",
+    check: (m) => m.ephemerals.flatMap((e, i) => {
+      if (e.skills?.length) return [];
+      const prose = [e.purpose, e.persona].filter(Boolean).join("\n");
+      if (!PROSE_SKILL_REF_RE.test(prose)) return [];
+      return [{
+        path: `ephemerals.${i}.skills`,
+        message: `${JSON.stringify(e.id)} references a skill in prose (purpose/persona) without binding it in skills[]`,
+        fix: "Bind the referenced skill path or ref explicitly in skills[] so it is loaded and verifiable at runtime.",
+      }];
+    }),
+  },
+  {
+    code: "ephemeral-roster-bloat",
+    severity: "warn",
+    summary: "large ephemeral rosters (>8) are reviewed for overlapping roles",
+    check: (m) => m.ephemerals.length > EPHEMERAL_ROSTER_BLOAT_THRESHOLD ? [{
+      path: "ephemerals",
+      message: `${m.ephemerals.length} ephemeral profiles declared; rosters above ${EPHEMERAL_ROSTER_BLOAT_THRESHOLD} should be audited for overlapping roles and consolidated`,
+      fix: "Evaluate overlapping responsibilities and merge redundant profiles to optimize for effective coverage rather than headcount.",
+    }] : [],
   },
   {
     code: "ephemeral-unenforced",
