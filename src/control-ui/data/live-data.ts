@@ -17,7 +17,7 @@ import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/eph
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
-import { reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
+import { directRunMirrorCards, reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
 import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
 import { readLangGraphApprovals } from "../../workflow/adapters/langgraph-checkpoints.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
@@ -40,7 +40,7 @@ export type GatewayMemberIdentity = { name?: string; emoji?: string; avatarUrl?:
 export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: boolean; model?: string; workspace?: string; identity?: GatewayMemberIdentity }>;
 export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
 /** One live (not archived) card on the squad's board, for the BOARD kanban. */
-export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
+export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** This held card mirrors a current Direct approval checkpoint. */ awaitingDirectApproval?: true; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
 export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary?: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
 export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member"> }>;
 /** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
@@ -113,40 +113,42 @@ export const WORKBOARD_DONE_STATUSES = ["done"] as const;
 const DONE_STATUSES = new Set<string>(WORKBOARD_DONE_STATUSES);
 const DEFAULT_TIMEOUT_MS = 25_000;
 
-function cardUrgency(card: BoardCard): number {
+function cardUrgency(card: BoardCard, actionableApproval: boolean): number {
   if (card.status === "running") return 0;
-  if (card.awaitingApproval) return 1;
+  if (actionableApproval) return 1;
   if (card.status === "blocked") return 2;
   if (card.status === "review") return 3;
   if (card.status === "ready") return 4;
   return 5;
 }
 
-export function summarizeBoardCards(cards: readonly BoardCard[]) {
+export function summarizeBoardCards(cards: readonly BoardCard[], pendingApprovals: readonly { cardId: string }[] = []) {
   let cardsRunning = 0;
   let cardsQueued = 0;
   let cardsReview = 0;
   let cardsBlocked = 0;
   let cardsDone = 0;
-  const nonDoneCards: BoardCard[] = [];
+  const pendingIds = new Set(pendingApprovals.map((gate) => gate.cardId));
+  const nonDoneCards: Array<{ card: BoardCard; actionableApproval: boolean }> = [];
   for (const card of cards) {
     if (DONE_STATUSES.has(card.status)) {
       cardsDone += 1;
       continue;
     }
+    const actionableApproval = card.awaitingApproval === true && (card.awaitingDirectApproval === true || pendingIds.has(card.id));
     if (card.status === "running") cardsRunning += 1;
-    else if (card.status === "review" || card.awaitingApproval === true) cardsReview += 1;
+    else if (card.status === "review" || actionableApproval) cardsReview += 1;
     else if (card.status === "blocked") cardsBlocked += 1;
     else cardsQueued += 1;
-    nonDoneCards.push(card);
+    nonDoneCards.push({ card, actionableApproval });
   }
-  nonDoneCards.sort((a, b) => cardUrgency(a) - cardUrgency(b) || b.updatedAt - a.updatedAt);
-  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS).map((card) => ({
+  nonDoneCards.sort((a, b) => cardUrgency(a.card, a.actionableApproval) - cardUrgency(b.card, b.actionableApproval) || b.card.updatedAt - a.card.updatedAt);
+  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS).map(({ card, actionableApproval }) => ({
     id: card.id,
     title: card.title,
     status: card.status,
     ...(card.agentId ? { agentId: card.agentId } : {}),
-    ...(card.awaitingApproval ? { awaitingApproval: true } : {}),
+    ...(actionableApproval ? { awaitingApproval: true } : {}),
     ...(card.runName ? { runName: card.runName } : {}),
     updatedAt: card.updatedAt,
   }));
@@ -236,6 +238,11 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     if (!listed.ok) throw new Error(failureText(listed));
     const direct = await directRuns;
     const boardCards = direct.ok ? await reconcileDirectMirrors(port, manifest.id, listed.value) : listed.value;
+    const directApprovalCardIds = new Set<string>();
+    for (const state of direct.ok ? direct.data.pendingMirrorRuns : []) {
+      const cardId = directRunMirrorCards(state, boardCards).get(state.pendingApproval.stepId);
+      if (cardId) directApprovalCardIds.add(cardId);
+    }
     const parsed = { cards: boardCards as Card[] };
     const byMember: CardsByMember["byMember"] = {};
     for (const id of members) byMember[id] = { counts: {}, stranded: 0 };
@@ -253,6 +260,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       // `workboard list --json` also returns archived cards; the kanban shows the live board only.
       if (typeof c.id === "string" && typeof c.status === "string" && c.metadata?.archivedAt === undefined) {
         records.set(c.id, c as Record<string, unknown>);
+        const held = isWorkflowApprovalHeld(c);
         list.push({
           id: c.id,
           title: typeof c.title === "string" ? c.title : "",
@@ -264,7 +272,8 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
           ...(runStartedAt(c) !== undefined ? { startedAt: runStartedAt(c) } : {}),
           ...(typeof c.completedAt === "number" ? { completedAt: c.completedAt } : {}),
           ...(stringList(c.labels) ? { labels: stringList(c.labels) } : {}),
-          ...(isWorkflowApprovalHeld(c) ? { awaitingApproval: true } : {}),
+          ...(held ? { awaitingApproval: true } : {}),
+          ...(held && directApprovalCardIds.has(c.id) ? { awaitingDirectApproval: true as const } : {}),
           ...workflowRunOf(c),
           ...(parentIds(c) ? { parents: parentIds(c) } : {}),
           ...(typeof sessionKey === "string" ? { sessionKey } : {}),
@@ -350,7 +359,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       };
     }
     return {
-      boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), summary: summarizeBoardCards(list),
+      boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), summary: summarizeBoardCards(list, pendingApprovals),
       workflowStatuses, workflowCardIds, workflowRuns, workflowApprovals, pendingApprovals,
     };
   });

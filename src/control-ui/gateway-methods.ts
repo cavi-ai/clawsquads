@@ -87,7 +87,7 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
 function summarizeLive(live: LiveData | undefined) {
   if (!live) return null;
   const cards = live.cards.ok ? live.cards.data : undefined;
-  const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? []);
+  const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? [], cards?.pendingApprovals);
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {

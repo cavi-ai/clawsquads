@@ -174,4 +174,31 @@ describe("Media Studio", () => {
     expect(routed.routes["studio-sound-notes"]?.model).toEqual("local/child");
     expect(routed.rows.find(row => row[0]?.startsWith("studio-sound-notes"))?.slice(4, 6)).toEqual(["local/child · Default subagents.model", "—"]);
   });
+
+  it("renders identity display names and only labels actionable approvals in memberMatrix", async () => {
+    const manifest = await studio();
+    manifest.coordinator.identity = { name: "Producer" };
+    manifest.specialists[0]!.identity = { name: "Audio Lead" };
+    const coordId = manifest.coordinator.id;
+    const specId = manifest.specialists[0]!.id;
+    const live = {
+      gateway: { ok: true, data: {} },
+      usage: { ok: true, data: {} },
+      cards: {
+        ok: true,
+        data: {
+          list: [
+            { id: "c-real", title: "Ready gate", status: "blocked", agentId: coordId, awaitingApproval: true, updatedAt: 2 },
+            { id: "c-stale", title: "Old hold", status: "todo", agentId: specId, awaitingApproval: true, updatedAt: 1 },
+          ],
+          pendingApprovals: [{ cardId: "c-real" }],
+        },
+      },
+    } as unknown as LiveData;
+    const matrix = memberMatrix(manifest, {}, live);
+    expect(matrix.rows[0]?.[0]).toMatch(/^Producer\b/);
+    expect(matrix.rows[0]?.[8]).toBe("Approval · Ready gate");
+    expect(matrix.rows[1]?.[0]).toMatch(/^Audio Lead\b/);
+    expect(matrix.rows[1]?.[8]).toBe("todo · Old hold");
+  });
 });

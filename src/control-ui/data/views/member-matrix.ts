@@ -12,13 +12,14 @@ import type { LiveData } from "../live-data.js";
 
 /** Both dashboard surfaces use this projection. A policy describes intent, a probe only checks readiness. */
 export function memberMatrix(manifest: SquadManifest, config: unknown, live: LiveData, grades: LedgerWorkflowGrade[] = []) {
-  const evidence: { member: string; cards: { id: string; title: string }[]; changes: { workflow: string; text: string }[] }[] = [];
+  const evidence: { member: string; memberLabel: string[]; cards: { id: string; title: string }[]; changes: { workflow: string; text: string }[] }[] = [];
   const workflows = listWorkflows(manifest).map((workflow) => {
     const history = grades.filter(g => g.squad === manifest.id && g.workflow === workflow.id);
     const grade = latestWorkflowGrade(history);
     const comparison = compareWorkflowGrades(history)?.comparison;
     return { workflow, grade, comparison };
   });
+  const pendingCardIds = new Set((live.cards.ok ? live.cards.data.pendingApprovals : undefined)?.map((gate) => gate.cardId) ?? []);
   const members = listFirstClassMembers(manifest);
   const routes = new Map<string, { model?: string; source: string }>();
   const rows = members.map((member) => {
@@ -58,14 +59,17 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
       if (comparison?.change) items.push({ workflow: workflow.id, text: "Runs " + comparison.fromRun + " → " + grade.runNumber + " · " + comparison.change });
       return items;
     });
-    evidence.push({ member: id, cards: cards.map(({ id, title }) => ({ id, title })), changes });
+    const memberLabel = [member.identity?.name ?? id, member.role ?? member.tier];
+    if (member.delegates?.length) memberLabel.push("Delegates to " + member.delegates.join(", "));
+    const actionableApproval = card?.awaitingApproval && (card.awaitingDirectApproval || pendingCardIds.has(card.id));
+    evidence.push({ member: id, memberLabel, cards: cards.map(({ id, title }) => ({ id, title })), changes });
     return [
-      [id, member.role ?? member.tier, member.delegates?.length ? "Delegates to " + member.delegates.join(", ") : ""].filter(Boolean).join(" · "), isolation, destinations, handoff,
+      memberLabel.join(" · "), isolation, destinations, handoff,
       observed?.model ?? (member.model ? member.model + " (planned)" : configured.model ?? "Unknown"),
       model ?? "—",
       [member.skills?.join(", "), stamp?.skillsDigest.slice(0, 10)].filter(Boolean).join(" · ") || "—",
       assigned.map(({ workflow: w }) => w.name ?? w.id).join(", ") || "—",
-      card ? (card.awaitingApproval ? "Approval" : card.status) + " · " + card.title : "—",
+      card ? (actionableApproval ? "Approval" : card.status) + " · " + card.title : "—",
     ];
   });
   const roster = live.gateway.ok ? live.gateway.data : undefined;
@@ -81,15 +85,17 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
     routes.set(id, route);
     const recommendation = live.promotions?.find(p => p.id === id);
     const label = profile.memory ? "Hybrid" : backed ? "Scoped profile" : "On demand";
+    const memberLabel = [profile.identity?.name ?? id, profile.role ?? label];
+    if (profile.owner) memberLabel.push(profile.owner);
     const state = readiness.rows[rows.length]!.state;
     rows.push([
-      [profile.identity?.name ?? id, profile.role ?? label, profile.owner].filter(Boolean).join(" · "),
+      memberLabel.join(" · "),
       backed ? "Dedicated agent · " + state : "Caller sandbox", "—", "Parent session",
       [route.model, route.source].filter(Boolean).join(" · "), "—",
       profile.skills?.join(", ") || "—", assigned.map(({ workflow }) => workflow.name ?? workflow.id).join(", ") || "—",
       recommendation ? `Review for ${recommendation.target} · ${recommendation.sessions} sessions` : "—",
     ]);
-    evidence.push({ member: id, cards: [], changes: [] });
+    evidence.push({ member: id, memberLabel, cards: [], changes: [] });
   }
   return {
     columns: ["Member", "Isolation", "Policy destinations", "Handoff", "Configured model", "Last model", "Skills / revision", "Workflows", "Latest card"],

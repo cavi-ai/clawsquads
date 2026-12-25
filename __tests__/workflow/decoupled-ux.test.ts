@@ -294,6 +294,23 @@ describe("adapter-first workflow engine UX", () => {
     const mirror = held.value.find((card) => card.status === "blocked");
     if (!mirror) throw new Error("Direct approval has no held card");
 
+    expect(loaded.cards).toMatchObject({
+      ok: true,
+      data: { summary: { cardsReview: 1, cardsBlocked: 0, activeCards: [{ id: mirror.id, awaitingApproval: true }] } },
+    });
+    const devRow = loaded.matrix?.evidence.findIndex((row) => row.member === "dev");
+    expect(loaded.matrix?.rows[devRow ?? -1]?.at(-1)).toBe("Approval · Release");
+
+    const edited = structuredClone(manifest);
+    edited.workflows![0]!.steps[1]!.approval!.prompt = "Release the revised plan?";
+    const stale = await buildLiveData(edited, {}, { run, workboard: board });
+    expect(stale.directApprovals).toMatchObject([{ runId: "review-r1", stepId: "release", stale: true }]);
+    expect(stale.cards).toMatchObject({
+      ok: true,
+      data: { summary: { cardsReview: 0, cardsBlocked: 1, activeCards: [{ id: mirror.id, status: "blocked" }] } },
+    });
+    expect(stale.matrix?.rows[devRow ?? -1]?.at(-1)).toBe("blocked · Release");
+
     expect(await runPanelAction(deps, "workflow-approve", approval)).toMatchObject({ ok: true, engine: "direct", status: "ok" });
     expect(await loadDirectWorkflowRun(manifest.id, approval.runId)).toMatchObject({ status: "ok" });
     expect(await board.showCard(String(mirror.id))).toMatchObject({ ok: true, value: { status: "done" } });

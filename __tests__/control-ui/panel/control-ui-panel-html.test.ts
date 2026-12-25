@@ -133,6 +133,8 @@ describe("renderPanelHtml", () => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const squad = manifest();
+    const displayName = "R&D · Europe";
+    squad.coordinator.identity = { name: displayName };
     const config = {
       agents: { entries: { atlas: {} }, defaults: { model: "local/planner", sandbox: { backend: "openshell" } } },
       plugins: { entries: { openshell: { enabled: true } } },
@@ -179,6 +181,8 @@ describe("renderPanelHtml", () => {
     await page.locator('.views a[href="#select"]').click();
     const members = page.locator("#view-select");
     await members.getByText("Check setup", { exact: true }).waitFor();
+    await members.getByRole("table", { name: "Member matrix" })
+      .getByRole("button", { name: displayName, exact: true }).waitFor({ timeout: 2_000 });
     if (process.env.CLAWSQUADS_CAPTURE_DIR) await page.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "members.png") });
     await page.evaluate(() => { location.hash = "#create"; });
     const create = page.locator("#view-create");

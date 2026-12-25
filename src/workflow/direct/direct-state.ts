@@ -122,14 +122,18 @@ export async function recoverDirectRun(state: DirectWorkflowRunState, now: numbe
   await saveRunState(state, stateDir);
 }
 
+type PendingDirectRun = DirectWorkflowRunState & { pendingApproval: DirectPendingApproval };
+
 export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir?: string, now = Date.now()): Promise<{
   approvals: SavedDirectApproval[];
+  pendingMirrorRuns: PendingDirectRun[];
   interrupted: DirectRunIdentity[];
 }> {
   const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, workflowRevision(workflow)]));
   const approvals: SavedDirectApproval[] = [];
+  const pendingMirrorRuns: PendingDirectRun[] = [];
   const interrupted: DirectRunIdentity[] = [];
-  if (!workflows.size) return { approvals, interrupted };
+  if (!workflows.size) return { approvals, pendingMirrorRuns, interrupted };
   for (const id of await runFiles(directRunsDir(manifest.id, stateDir))) {
     if (!SAFE_RUN_ID_RE.test(id)) continue;
     const file = runStatePath(manifest.id, id, stateDir);
@@ -152,8 +156,10 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
     const identity = { workflowId: state.workflowId, runId: id, run: state.run };
     if (state.status === "interrupted") interrupted.push(identity);
     if (state.status === "needs_approval" && state.pendingApproval) {
-      approvals.push({ ...state.pendingApproval, ...identity, stale: state.revision !== revision });
+      const stale = state.revision !== revision;
+      approvals.push({ ...state.pendingApproval, ...identity, stale });
+      if (!stale && state.mirrorBoard !== false) pendingMirrorRuns.push({ ...state, pendingApproval: state.pendingApproval });
     }
   }
-  return { approvals: approvals.sort((a, b) => b.run - a.run), interrupted: interrupted.sort((a, b) => b.run - a.run) };
+  return { approvals: approvals.sort((a, b) => b.run - a.run), pendingMirrorRuns, interrupted: interrupted.sort((a, b) => b.run - a.run) };
 }

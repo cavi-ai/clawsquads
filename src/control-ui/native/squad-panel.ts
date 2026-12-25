@@ -202,7 +202,7 @@ function membersSection(view: SquadPanelView, squad: SquadPayload) {
   const membersList = el("ul", "cs-native-list");
   const chatStatus = el("p", "cs-native-status");
   chatStatus.setAttribute("role", "status");
-  const modelUpdates = new Map<string, (model: string | null | undefined) => void>();
+  const memberUpdates = new Map<string, (member: SquadPayload["members"][number]) => void>();
   for (const member of squad.members) {
     const li = el("li", "cs-native-list-item");
     const info = el("div", "cs-native-member-meta");
@@ -212,8 +212,9 @@ function membersSection(view: SquadPanelView, squad: SquadPayload) {
     top.append(dot, el("strong", "cs-native-member-name", nameText), el("span", "cs-native-muted", member.role));
     const laneCount = member.laneCount ?? 0;
     let modelLabel: string | null | undefined;
-    const updateModel = (model: string | null | undefined) => {
-      const label = shortModel(model);
+    const updateMember = (next: SquadPayload["members"][number]) => {
+      dot.className = `cs-native-dot${next.known ? " cs-native-dot--ok" : ""}`;
+      const label = shortModel(next.model);
       if (label === modelLabel) return;
       modelLabel = label;
       if (!label && laneCount === 0) {
@@ -225,8 +226,8 @@ function membersSection(view: SquadPanelView, squad: SquadPayload) {
       if (laneCount > 0) chips.append(el("span", "cs-native-chip", `${laneCount} lane${laneCount === 1 ? "" : "s"}`));
       info.replaceChildren(top, chips);
     };
-    updateModel(member.model);
-    modelUpdates.set(member.id, updateModel);
+    updateMember(member);
+    memberUpdates.set(member.id, updateMember);
     const memberActions = el("div", "cs-native-member-actions");
     const chatBtn = el("button", "cs-native-btn cs-native-btn--sm", "Chat");
     chatBtn.type = "button";
@@ -260,8 +261,8 @@ function membersSection(view: SquadPanelView, squad: SquadPayload) {
   membersCard.append(membersList, chatStatus);
   return {
     element: membersCard,
-    updateModels(members: SquadPayload["members"]) {
-      for (const member of members) modelUpdates.get(member.id)?.(member.model);
+    updateMembers(members: SquadPayload["members"]) {
+      for (const member of members) memberUpdates.get(member.id)?.(member);
     },
   };
 }
@@ -567,7 +568,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
         ...(workboardChange ? { workboardChange } : {}),
       });
       if (isCurrent(seq) && result?.squad?.id === squadId) {
-        roster?.updateModels(result.squad.members);
+        roster?.updateMembers(result.squad.members);
         renderLive(result.squad);
       }
     } catch {

@@ -161,11 +161,10 @@ async function ensureBoardReady(options: DirectWorkflowOptions): Promise<void> {
 }
 
 /** Find mirrors owned by this checkpoint. A legacy held card was written after the checkpoint. */
-async function resumeBoardCards(options: DirectWorkflowOptions, state: DirectWorkflowRunState): Promise<Map<string, string>> {
+export function directRunMirrorCards(state: DirectWorkflowRunState, cards: readonly WorkboardCardRecord[]): Map<string, string> {
   const ids = new Map<string, string>();
-  const listed = await options.board?.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
-  if (!listed?.ok) return ids;
-  for (const card of listed.value) {
+  for (const card of cards) {
+    if ((card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) continue;
     const link = workflowLinkOfCard(card);
     if (!link || link.squadId !== state.squadId || link.workflowId !== state.workflowId || link.run !== state.run || typeof card.id !== "string") continue;
     const legacyHold = state.pendingApproval?.stepId === link.stepId && card.agentId === state.pendingApproval.runner &&
@@ -174,6 +173,11 @@ async function resumeBoardCards(options: DirectWorkflowOptions, state: DirectWor
     if (isDirectWorkflowCard(card, link) || (legacyHold && !ids.has(link.stepId))) ids.set(link.stepId, card.id);
   }
   return ids;
+}
+
+async function resumeBoardCards(options: DirectWorkflowOptions, state: DirectWorkflowRunState): Promise<Map<string, string>> {
+  const listed = await options.board?.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
+  return listed?.ok ? directRunMirrorCards(state, listed.value) : new Map();
 }
 
 async function cancelDirectMirror(board: WorkboardPort | undefined, cardId: string | undefined): Promise<void> {

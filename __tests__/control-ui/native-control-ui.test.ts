@@ -356,6 +356,7 @@ describe("native Control UI plugin", () => {
       expect.soft(findAll(container, (n) => n.tagName === "A" && n.textContent === "View board")[0]?.href)
         .toBe("/plugins/clawsquads/panel?squad=studio#cabinet");
       expect(findAll(container, (n) => n.textContent === "claude-sonnet-5-5")).toHaveLength(1);
+      expect(findAll(container, (n) => n.className.includes("cs-native-dot--ok"))).toHaveLength(2);
 
       const labels = findAll(container, (n) => n.tagName === "LABEL").map((n) => n.textContent);
       expect(labels).toContain("Want a different dashboard?");

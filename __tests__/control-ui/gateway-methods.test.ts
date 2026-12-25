@@ -446,9 +446,33 @@ describe("gateway-methods", () => {
                 labels: workflowCardLabels(manifest.workflows![0]!, "cut", true),
                 agentId: "director",
                 updatedAt: 50,
+                metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "cut") } },
+              },
+              {
+                id: "c-appr-wait",
+                title: "Wait for parent",
+                status: "todo",
+                labels: ["clawsquads:awaiting-approval"],
+                agentId: "director",
+                updatedAt: 55,
+              },
+              {
+                id: "c-appr-stale",
+                title: "Stale approval hold",
+                status: "blocked",
+                labels: ["clawsquads:awaiting-approval"],
+                agentId: "director",
+                updatedAt: 58,
               },
               { id: "c-blk", title: "Fix stem", status: "blocked", agentId: "writer", updatedAt: 60 },
-              { id: "c-done", title: "Lock brief", status: "done", agentId: "director", updatedAt: 70 },
+              {
+                id: "c-done",
+                title: "Lock brief",
+                status: "done",
+                agentId: "director",
+                updatedAt: 70,
+                metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "script") } },
+              },
             ],
           }),
         };
@@ -478,11 +502,13 @@ describe("gateway-methods", () => {
     }).squad;
     expect(squad.live.cardsInFlight).toBe(1);
     expect(squad.live.cardsRunning).toBe(1);
-    expect(squad.live.cardsQueued).toBe(2);
+    expect(squad.live.cardsQueued).toBe(3);
     expect(squad.live.cardsReview).toBe(2);
-    expect(squad.live.cardsBlocked).toBe(1);
+    expect(squad.live.cardsBlocked).toBe(2);
     expect(squad.live.cardsDone).toBe(1);
-    expect(squad.live.activeCards.map((c) => c.id)).toEqual(["c-run", "c-appr", "c-blk", "c-rev", "c-ready", "c-todo"]);
+    expect(squad.live.activeCards.map((c) => c.id)).toEqual(["c-run", "c-appr", "c-blk", "c-appr-stale", "c-rev", "c-ready"]);
+    expect(squad.live.activeCards.find((c) => c.id === "c-appr")?.awaitingApproval).toBe(true);
+    expect(squad.live.activeCards.find((c) => c.id === "c-appr-stale")?.awaitingApproval).toBeUndefined();
     expect(squad.members).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "director", model: "google/gemini-4-neon", laneCount: 1 }),
       expect.objectContaining({ id: "writer", model: "anthropic/claude-sonnet-5-5", laneCount: 0 }),
