@@ -33,7 +33,7 @@ describe("the Existing-agent form opened on a named agent", () => {
 
   it("picks the suggested agent without substituting another when it is unavailable", () => {
     const { formForHostAgent } = runtime({ add: "host:scout" });
-    expect(formForHostAgent(catalog, new Set(), "scout")).toMatchObject({ kind: "member", id: "scout", isNew: true, fields: { source: "host", hostAgent: "scout", role: "member" } });
+    expect(formForHostAgent(catalog, new Set(), "scout")).toMatchObject({ kind: "member", id: "scout", isNew: true, fields: { source: "host", hostAgent: "scout", role: "researcher" } });
     expect(formForHostAgent(catalog, new Set(), "atlas").id).toBe("");
     expect(formForHostAgent(catalog, new Set(), "nobody").id).toBe("");
     expect(formForHostAgent(catalog, new Set()).id).toBe("mona");

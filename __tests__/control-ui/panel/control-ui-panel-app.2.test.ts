@@ -35,7 +35,7 @@ type CreateMemberHelpers = {
   memberRows: (
     catalog: { agents: { ok: boolean; data?: { id: string; name: string; identityEmoji?: string; model?: string; workspace?: string; inSquad?: string }[]; reason?: string } },
     draft: { members?: string[]; coordinator?: string },
-  ) => { id: string; label: string; meta: string; disabled: boolean; reason: string; checked: boolean; coordinator: boolean }[];
+  ) => { id: string; label: string; meta: string; disabled: boolean; reason: string; missingWorkspace: boolean; checked: boolean; coordinator: boolean }[];
   createArgs: (
     draft: { id?: string; name?: string; preset?: string; members?: string[]; coordinator?: string; sharedDir?: string; privateRoot?: string;
       modelRouting?: string; localModel?: string; roleModels?: Record<string, string> },
@@ -234,10 +234,11 @@ describe("memberRows (D3)", () => {
       meta: "opus · workspace-marketing",
       disabled: false,
       reason: "",
+      missingWorkspace: false,
       checked: true,
       coordinator: true,
     });
-    expect(rows[2]).toMatchObject({ id: "quill", label: "quill", meta: "default model · no workspace", checked: false, coordinator: false });
+    expect(rows[2]).toMatchObject({ id: "quill", label: "quill", meta: "default model · no workspace", missingWorkspace: true, checked: false, coordinator: false });
   });
 
   it("disables an agent already inSquad and names the squad in reason", () => {
@@ -268,10 +269,17 @@ describe("createArgs (D3)", () => {
     });
   });
 
-  it("builds the preset path when a preset is picked, ignoring any checked members", () => {
+  it("builds the hybrid preset path when a preset and host members are both picked", () => {
     const { createArgs } = loadCreateMemberHelpers();
     const args = createArgs({ id: "alpha", name: "Alpha Squad", preset: "guarded-crew", members: ["atlas"], sharedDir: "/x/shared", privateRoot: "/x/private" });
-    expect(args).toEqual({ preset: "guarded-crew", id: "alpha", name: "Alpha Squad", sharedDir: "/x/shared", privateRoot: "/x/private" });
+    expect(args).toEqual({
+      preset: "guarded-crew",
+      id: "alpha",
+      name: "Alpha Squad",
+      members: [{ id: "atlas", source: "host" }],
+      sharedDir: "/x/shared",
+      privateRoot: "/x/private",
+    });
   });
 
   it("accepts complete local role selections without a group model and keeps server validation", async () => {
@@ -307,7 +315,7 @@ describe("createArgs (D3)", () => {
   it("refuses when neither a preset nor any member is chosen", () => {
     const { createArgs } = loadCreateMemberHelpers();
     const args = createArgs({ id: "alpha", name: "Alpha Squad", members: [] });
-    expect(args).toEqual({ errors: ["pick at least one agent, or a preset under Advanced"] });
+    expect(args).toEqual({ errors: ["pick at least one agent, or a preset under Start from"] });
   });
 
   it("refuses when id is empty, even with members chosen", () => {

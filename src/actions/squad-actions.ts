@@ -307,7 +307,7 @@ export async function runRemoveSquad(deps: PanelActionDeps, manifest: SquadManif
     if (busy) return { ok: false, errors: [busy] };
   }
   try {
-    const result = await disbandSquad({ run: deps.run, mutateConfig: deps.mutateConfig }, manifest, realSquadDir);
+    const result = await disbandSquad({ run: deps.run, mutateConfig: deps.mutateConfig, registry: deps.registry }, manifest, realSquadDir);
     return { ok: true, removed: manifest.id, ...result };
   } catch (error) {
     return { ok: false, errors: [`squad ${manifest.id} was not disbanded: ${formatErrorMessage(error)}`] };

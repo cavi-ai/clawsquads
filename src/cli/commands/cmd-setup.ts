@@ -1,3 +1,4 @@
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -126,7 +127,7 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
           } catch (error) {
             const ids = provisioning.missingBackings.map((entry) => entry.agentId);
             const hint = ids.length ? ` Re-run with: openclaw clawsquads up --squad ${squadId} --approve-backing ${ids.join(" ")}` : "";
-            throw new Error(`${error instanceof Error ? error.message : String(error)}${hint}`);
+            throw new Error(`${formatErrorMessage(error)}${hint}`);
           }
         }
         await fs.mkdir(path.dirname(manifestPath), { recursive: true });

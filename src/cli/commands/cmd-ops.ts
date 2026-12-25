@@ -481,7 +481,7 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         }
         const active = await gatewayActiveWork(runClawCommand);
         if (active.state === "busy") throw new Error(liveSwapRefusalLine(active));
-        const result = await disbandSquad({ run: runClawCommand, mutateConfig }, entry.manifest, squadDir);
+        const result = await disbandSquad({ run: runClawCommand, mutateConfig, registry }, entry.manifest, squadDir);
         registry.invalidate();
         if (opts.json) {
           writeJson({ ok: true, removed: squadId, ...result });

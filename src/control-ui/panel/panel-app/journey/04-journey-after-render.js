@@ -261,7 +261,7 @@ function createArgs(draft) {
     if (draft.backend) args.backend = draft.backend;
     if (draft.skin && String(draft.skin).trim()) args.skin = String(draft.skin).trim();
     if (draft.namingTheme && String(draft.namingTheme).trim()) args.namingTheme = String(draft.namingTheme).trim();
-    if (draft.lead && String(draft.lead).trim()) args.coordinator = String(draft.lead).trim();
+    if (draft.lead && String(draft.lead).trim() && preset !== "starter-squad") args.coordinator = String(draft.lead).trim();
     if (draft.hostOverrides && typeof draft.hostOverrides === "object" && Object.keys(draft.hostOverrides).length) {
       args.hostOverrides = { ...draft.hostOverrides };
     }

@@ -356,17 +356,18 @@ export function inferHostRole(
   const hints = [agent.identityName, agent.name, agent.description, agent.workspace, agent.id]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .join(" ");
-  const patterns: [string, RegExp][] = [
-    ["librarian", /\b(librarian|library|archivist|archive|curator|wiki|knowledge|sage)\b/i],
-    ["researcher", /\b(researcher|research|scout|investigator|analyst)\b/i],
-    ["reviewer", /\b(reviewer|review|qa|critic|auditor|audit|verify|security)\b/i],
-    ["copywriter", /\b(copywriter|copy|writer|editor|content|journalist)\b/i],
-    ["strategist", /\b(strategist|strategy|marketing|growth|campaign)\b/i],
-    ["designer", /\b(designer|design|visual|creative|ux|ui)\b/i],
-    ["builder", /\b(builder|build|developer|dev|engineer|engineering|coder|frontend|backend|fullstack|architect|ops|devops)\b/i],
+  const patterns = [
+    { role: "librarian", re: /\b(librarian|library|archivist|archive|curator|wiki|knowledge|sage)\b/i },
+    { role: "researcher", re: /\b(researcher|research|scout|investigator|analyst)\b/i },
+    { role: "reviewer", re: /\b(reviewer|review|qa|critic|auditor|audit|verify|security)\b/i },
+    { role: "copywriter", re: /\b(copywriter|copy|writer|editor|content|journalist)\b/i },
+    { role: "strategist", re: /\b(strategist|strategy|marketing|growth|campaign)\b/i },
+    { role: "designer", re: /\b(designer|design|visual|creative|ux|ui)\b/i },
+    { role: "builder", re: /\b(builder|build|developer|dev|engineer|engineering|coder|frontend|backend|fullstack|architect|ops|devops)\b/i },
   ];
-  for (const [role, re] of patterns) {
-    if (re.test(hints)) return role;
+  for (let i = 0; i < patterns.length; i++) {
+    const entry = patterns[i];
+    if (entry && entry.re.test(hints)) return entry.role;
   }
   return "member";
 }

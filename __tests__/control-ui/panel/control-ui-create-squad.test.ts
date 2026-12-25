@@ -332,8 +332,8 @@ describe("createSquad: members path (host roster, no preset)", () => {
     );
     expect(result.ok).toBe(true);
     expect(result.ok && result.manifest.specialists).toEqual([
-      { id: "vale", source: "host", role: "member", domain: "marketing" },
-      { id: "rue", source: "host", role: "member", domain: "rue" },
+      { id: "vale", source: "host", role: "strategist", domain: "marketing" },
+      { id: "rue", source: "host", role: "strategist", domain: "rue" },
     ]);
   });
 
@@ -379,15 +379,16 @@ describe("createSquad: members path (host roster, no preset)", () => {
     expect(!result.ok && result.errors.join(" ")).toMatch(/duplicate member id/);
   });
 
-  it("an explicit preset wins over members when both are present", async () => {
+  it("combines a preset with host members when both are present", async () => {
     const squadsDir = path.join(await tempRoot(), "squads");
     const registry = createSquadRegistry({ squadsDir });
     const result = await createSquad(
-      { registry, run: host([]) },
+      { registry, run: twoHostAgents },
       { id: "preset-wins", preset: "knowledge-lab", members: [{ id: "atlas" }] },
     );
     expect(result.ok).toBe(true);
     expect(result.ok && result.manifest.coordinator.source).toBe("agent");
+    expect(result.ok && result.manifest.specialists.some((s) => s.id === "atlas" && s.source === "host")).toBe(true);
   });
 });
 

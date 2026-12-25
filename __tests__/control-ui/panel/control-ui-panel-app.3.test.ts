@@ -399,7 +399,7 @@ describe("runtime manifest edit model", () => {
       const form = formForHostAgent({
         agents: { ok: true, data: [{ id: "atlas", inSquad: "squad-alpha" }, { id: "scout-2" }] },
       });
-      expect(form).toEqual({ kind: "member", id: "scout-2", isNew: true, fields: { source: "host", hostAgent: "scout-2", role: "member", domain: "scout-2" } });
+      expect(form).toEqual({ kind: "member", id: "scout-2", isNew: true, fields: { source: "host", hostAgent: "scout-2", role: "researcher", domain: "scout-2" } });
     });
 
     it("derives domain from the chosen agent's workspace (D4/D8)", () => {
@@ -407,7 +407,7 @@ describe("runtime manifest edit model", () => {
       const form = formForHostAgent({
         agents: { ok: true, data: [{ id: "scout-2", workspace: "/srv/teams/marketing/workspace-marketing" }] },
       });
-      expect(form.fields.role).toBe("member");
+      expect(form.fields.role).toBe("researcher");
       expect(form.fields.domain).toBe("marketing");
     });
 
@@ -553,7 +553,7 @@ describe("runtime manifest edit model", () => {
       const form = formForHostAgent({ agents: { ok: true, data: [{ id: "scout-2" }] } });
       const built = buildProposedManifest(snapshot, form, "save");
       const specialists = (built.manifest as { specialists: Record<string, unknown>[] }).specialists;
-      expect(specialists.find((l) => l.id === "scout-2")).toEqual({ id: "scout-2", source: "host", role: "member", domain: "scout-2" });
+      expect(specialists.find((l) => l.id === "scout-2")).toEqual({ id: "scout-2", source: "host", role: "researcher", domain: "scout-2" });
     });
 
     it("blanking role/domain in the Advanced fields still drops the keys, same as any other member form", () => {

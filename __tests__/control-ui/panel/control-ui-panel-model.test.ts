@@ -103,7 +103,7 @@ describe("formForHostAgent", () => {
       kind: "member",
       id: "scout-2",
       isNew: true,
-      fields: { source: "host", hostAgent: "scout-2", role: "member", domain: "scout-2" },
+      fields: { source: "host", hostAgent: "scout-2", role: "researcher", domain: "scout-2" },
     });
   });
 
@@ -114,7 +114,7 @@ describe("formForHostAgent", () => {
       data: [{ id: "scout-2", name: "Scout Two", workspace: "/srv/teams/marketing/workspace-marketing" }],
     });
     const form = formForHostAgent(catalog);
-    expect(form.fields.role).toBe("member");
+    expect(form.fields.role).toBe("researcher");
     expect(form.fields.domain).toBe("marketing");
   });
 

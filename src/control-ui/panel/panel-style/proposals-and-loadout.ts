@@ -97,7 +97,7 @@ export const STYLE_PROPOSALS_AND_LOADOUT = `/* welcome, start step, proposed squ
 .wf-gates { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .wf-gate-card { padding: 14px 16px; background: color-mix(in srgb, var(--metric-warn) 6%, var(--tile2)); border: 1px solid color-mix(in srgb, var(--metric-warn) 32%, var(--border-subtle)); border-left: 4px solid var(--metric-warn); border-radius: var(--radius); display: flex; flex-direction: column; gap: 8px; }
 .wf-gate-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.wf-gate-lock { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--metric-warn); background: color-mix(in srgb, var(--metric-warn) 16%, transparent); flex: none; }
+.wf-gate-lock { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--radius); color: var(--metric-warn); background: color-mix(in srgb, var(--metric-warn) 16%, transparent); flex: none; }
 .wf-gate-lock svg { width: 13px; height: 13px; }
 .wf-gate-pill { color: var(--metric-warn) !important; background: color-mix(in srgb, var(--metric-warn) 14%, var(--bg2)) !important; border: 1px solid color-mix(in srgb, var(--metric-warn) 40%, transparent) !important; font-weight: 700 !important; }
 .wf-gate-prompt { margin: 0; font-size: 14px; color: var(--ink); line-height: 1.45; }

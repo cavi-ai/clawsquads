@@ -45,11 +45,11 @@ describe("squad suggestions in the Workshop view", () => {
     const html = workshopMarkup([], [], "propose", [fit]);
     expect(html).toContain('<p class="ws-count"><b>1</b> item to review</p>');
     expect(html).toContain('<section class="panel ws-item" data-ws-item="squad:host-agent-fit:researcher:scout">');
-    expect(html).toContain('<span class="ws-kind">Host agent</span><h2>Add Scout (scout) as the squad&#39;s researcher</h2>');
+    expect(html).toContain('<span class="ws-kind">host-agent-fit</span><h2>Add Scout (scout) as the squad&#39;s researcher</h2>');
     expect(html).toContain('<ul class="ws-why"><li>No member of the squad fills the researcher role.</li></ul>');
     expect(html).toContain('<p class="dim ws-evidence">Rests on: skill deep-research (scout)</p>');
     expect(html).toContain(
-      '<div class="ws-actions"><button type="button" class="btn" data-goto="/add=host:scout">Add to the squad</button><button type="button" class="btn danger" data-ws-discard="squad:host-agent-fit:researcher:scout">Discard</button></div>',
+      '<div class="ws-actions"><button type="button" class="btn" data-goto="/add=host:scout?role=researcher">Add to the squad</button><button type="button" class="btn danger" data-ws-discard="squad:host-agent-fit:researcher:scout">Discard</button></div>',
     );
     expect(html).not.toContain("data-ws-apply");
   });
@@ -66,7 +66,7 @@ describe("squad suggestions in the Workshop view", () => {
     const html = workshopMarkup([], [], "propose", [{ ...fit, id: 'squad:x"><script>', title: "<b>bold</b>", agent: { ...fit.agent, id: 'a"b/c' } }]);
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<b>bold</b>");
-    expect(html).toContain('data-goto="/add=host:a%22b%2Fc"');
+    expect(html).toContain('data-goto="/add=host:a%22b%2Fc?role=researcher"');
   });
 });
 

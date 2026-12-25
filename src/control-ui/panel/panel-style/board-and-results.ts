@@ -90,7 +90,7 @@ export const STYLE_BOARD_AND_RESULTS = `/* BOARD — stat tiles, kanban. The wor
 .wf-picker-meta .wf-st-bad { color: var(--metric-bad); border-color: color-mix(in srgb, var(--metric-bad) 40%, transparent); }
 .wf-dag-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 12px; padding: 6px 10px; font-size: 12px; color: var(--dim); background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); }
 .wf-leg-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.wf-leg-bar { display: inline-block; width: 4px; height: 11px; border-radius: 2px; background: var(--dim); }
+.wf-leg-bar { display: inline-block; width: 4px; height: 11px; border-radius: var(--radius); background: var(--dim); }
 .wf-leg-bar.coord { background: var(--viz-s7, #9887ef); }
 .wf-leg-bar.spec { background: var(--viz-s1, #338ced); }
 .wf-leg-bar.gate { background: var(--metric-warn); }

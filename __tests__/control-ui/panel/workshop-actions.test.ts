@@ -141,7 +141,7 @@ describe("runPanelAction: workshop-suggest", () => {
   it("still returns skill suggestions when the board throws and a project folder is missing", async () => {
     const panelDeps = deps(await ledgerWithTwoSendBacks(), (args) => {
       if (args[0] === "workboard") throw new Error("board transport closed");
-      return skillsOf("member-three", [{ name: "code-review", eligible: true, bundled: false }])(args);
+      return skillsOf("member-three", [{ name: "code-review", eligible: true, source: "openclaw-workspace", bundled: false }])(args);
     });
     const squad = manifest();
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-suggest-missing-"));
