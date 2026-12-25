@@ -4,10 +4,13 @@
 // tool-search discovery (`tool_search`, `tool_describe`, `tool_call`), or lane-owned execution
 // tools. Spawned ephemeral lanes get their declared `tools.allow` / `tools.deny` enforced on both
 // direct calls and proxied `tool_call` invocations without requiring `*-eph-*` backing agents.
+import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
+import { agentEntry } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
+import { asRecord } from "../../values.js";
 import { DIRECTOR_ORCHESTRATOR_TOOLS, isDirectorRole } from "../director-profiles.js";
 import { hasRuntimeToolPolicy } from "./ephemeral-backing.js";
 import { normalizeRuntimeToolName, profilesForCaller, runtimeLaneToolGrants } from "./ephemeral-profile.js";
@@ -171,11 +174,17 @@ function usesLaneOnlyTool(
   profiles: readonly SquadEphemeral[],
   toolName: string,
   params?: Record<string, unknown>,
+  readHostConfig?: () => unknown,
 ): boolean {
   if (member.source === "host" || !member.tools?.allow?.length) return false;
   const laneTools = runtimeLaneToolGrants(profiles);
-  const standingTools = [...member.tools.allow, ...memberToolGrants(member)];
-  const laneOnly = (name: string) => matchesAny(name, laneTools) && !matchesAny(name, standingTools);
+  // A manifest edit takes effect before the next provisioning pass updates the native allowlist.
+  const appliedAllow = asRecord(agentEntry(readHostConfig?.(), member.id)?.tools)?.allow;
+  if (Array.isArray(appliedAllow)) {
+    laneTools.push(...appliedAllow.filter((entry): entry is string => typeof entry === "string"));
+  }
+  const standingAllows = toolPolicy.createToolPolicyMatcher({ allow: [...member.tools.allow, ...memberToolGrants(member)] });
+  const laneOnly = (name: string) => matchesAny(name, laneTools) && !standingAllows(name);
   const target = normalizeRuntimeToolName(toolName) === "dispatch_action" ? extractProxiedToolName(params) : undefined;
   return laneOnly(toolName) || Boolean(target && laneOnly(target));
 }
@@ -339,6 +348,7 @@ export function evaluateDirectorToolCall(
 
 export type LaneRuntimeEnforcementDeps = {
   registry: LaneSessionRegistry;
+  readHostConfig?: () => unknown;
   squadForId: (squadId: string) => SquadManifest | undefined;
   squadForMember: (agentId: string) => SquadManifest | undefined;
 };
@@ -370,7 +380,7 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
       if (!manifest || !member) return undefined;
       const profiles = profilesForCaller(manifest, member.id);
-      if (usesLaneOnlyTool(member, profiles, event.toolName, event.params)) {
+      if (usesLaneOnlyTool(member, profiles, event.toolName, event.params, deps.readHostConfig)) {
         return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
       }
       if (activeLane) return undefined;
