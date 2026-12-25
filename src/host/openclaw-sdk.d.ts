@@ -1,4 +1,8 @@
 // OpenClaw exports these SDK modules as JavaScript only.
+declare module "openclaw/plugin-sdk/text-utility-runtime" {
+  export function resolveConfigDir(env?: NodeJS.ProcessEnv): string;
+  export function resolveUserPath(input: string, env?: NodeJS.ProcessEnv): string;
+}
 declare module "openclaw/plugin-sdk/acp-runtime" {
   export function resolveAcpSessionAvailability(params: {
     config: import("../../api.js").OpenClawPluginApi["config"];

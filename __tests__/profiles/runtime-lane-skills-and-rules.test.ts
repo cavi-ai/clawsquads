@@ -312,6 +312,42 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(String(spawned.params?.task)).toContain("Drive the browser safely");
   });
 
+  it("uses the effective OpenClaw home for extra dirs and the config directory for managed skills", async () => {
+    const home = await makeTempDir();
+    const effectiveHome = path.join(home, "claw-home");
+    const configDir = path.join(effectiveHome, "config");
+    const dirs = collectHostSkillSearchDirs({ skills: { load: { extraDirs: ["~/extra"] } } }, {
+      env: { HOME: home, OPENCLAW_HOME: "~/claw-home", OPENCLAW_CONFIG_PATH: "~/config/openclaw.json" },
+    });
+    expect(dirs).toEqual([
+      path.join(effectiveHome, "extra"),
+      path.join(configDir, "skills"),
+      path.join(effectiveHome, ".openclaw", "workspace", "skills"),
+      path.join(effectiveHome, ".openclaw", ".agents", "skills"),
+      path.join(home, ".agents", "skills"),
+    ]);
+  });
+
+  it("includes personal skills only for the default state or when explicitly configured", async () => {
+    const home = await makeTempDir();
+    const personalSkills = path.join(home, ".agents", "skills");
+    const defaultState = path.join(home, ".openclaw");
+    const stateAlias = path.join(home, "default-state");
+    await fsp.mkdir(defaultState);
+    await fsp.symlink(defaultState, stateAlias, "dir");
+
+    const namedEnv = { HOME: home, OPENCLAW_PROFILE: "review" };
+    const namedDirs = collectHostSkillSearchDirs({}, { env: namedEnv });
+    expect(namedDirs).toContain(path.join(home, ".openclaw-review", "skills"));
+    expect(namedDirs).not.toContain(personalSkills);
+    const customEnv = { HOME: home, OPENCLAW_STATE_DIR: "~/custom-state" };
+    expect(collectHostSkillSearchDirs({}, { env: customEnv })).not.toContain(personalSkills);
+    expect(collectHostSkillSearchDirs({ skills: { load: { extraDirs: [personalSkills] } } }, { env: customEnv }))
+      .toContain(personalSkills);
+    expect(collectHostSkillSearchDirs({}, { env: { ...namedEnv, OPENCLAW_STATE_DIR: stateAlias } }))
+      .toContain(personalSkills);
+  });
+
   it("matches bare slugs via case-insensitive directory or frontmatter name while still rejecting symlinks", async () => {
     const dir = await makeTempDir();
     const renamedDir = path.join(dir, "skills", "ReleaseDir");
@@ -330,6 +366,21 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     });
     expect(res.resolved.map((s) => s.slug)).toEqual(["git-grandmaster", "MyHelper"]);
     expect(res.missing.map((m) => m.ref)).toEqual(["leaked-skill"]);
+  });
+
+  it("keeps a workspace's fallback scan inside its guarded root", async () => {
+    const workspace = await makeTempDir();
+    const skillRoot = await makeTempDir();
+    const skillDir = path.join(skillRoot, "helper-dir");
+    await fsp.mkdir(skillDir);
+    await fsp.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: sample-helper\n---\nHelper steps.\n");
+    await fsp.symlink(skillRoot, path.join(workspace, "skills"), "dir");
+
+    const workspaceResult = await resolveRuntimeProfileSkills(["sample-helper"], { searchDirs: [workspace] });
+    expect(workspaceResult.resolved).toEqual([]);
+    expect(workspaceResult.missing.map(({ ref }) => ref)).toEqual(["sample-helper"]);
+    const trustedResult = await resolveRuntimeProfileSkills(["sample-helper"], { searchDirs: [skillRoot] });
+    expect(trustedResult.resolved.map(({ slug }) => slug)).toEqual(["sample-helper"]);
   });
 
   it("findSkillToolDrift ignores prose snake_case identifiers and data fences while catching real tool refs", () => {
@@ -351,6 +402,24 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
       "github_publish",
       "mcp__foo__bar",
     ]);
+  });
+
+  it("ignores tool-shaped data inside fences and warns about native tools in adjacent prose", () => {
+    const md = [
+      "Use `session_status`.",
+      "~~~yaml",
+      "action: '`github_publish`'",
+      "~~~",
+      "```json",
+      '{ "marker": "```", "action": "`github_delete_repo`" }',
+      "```",
+      "````toml",
+      "```",
+      'action = "`exec_shell`"',
+      "````",
+      "Use `conversations_send`.",
+    ].join("\r\n");
+    expect(findSkillToolDrift(md, ["read"])).toEqual(["conversations_send", "session_status"]);
   });
 });
 
