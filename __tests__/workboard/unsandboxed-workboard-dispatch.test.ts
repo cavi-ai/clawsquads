@@ -117,7 +117,7 @@ describe("unsandboxed Workboard dispatch", () => {
       updatedAt: 100,
       metadata: {
         automation: {
-          workspace: { kind: "dir", path: "/Volumes/MIRZA/teams/media/workspace-media" },
+          workspace: { kind: "dir", path: "/srv/squads/media/shared" },
           workspaceAccess: { unrestricted: false, roots: ["/tmp"], writable: true },
         },
       },
@@ -138,7 +138,7 @@ describe("unsandboxed Workboard dispatch", () => {
         params: {
           id: "c-restricted",
           expectedUpdatedAt: 100,
-          patch: { workspace: { kind: "dir", path: "/Volumes/MIRZA/teams/media/workspace-media" } },
+          patch: { workspace: { kind: "dir", path: "/srv/squads/media/shared" } },
         },
         options: { scopes: UNRESTRICTED },
       },
@@ -220,6 +220,28 @@ describe("unsandboxed Workboard dispatch", () => {
     expect(calls[1]!.options).toBeUndefined();
   });
 
+  it.each([
+    { agentId: "machine", writable: false },
+    { agentId: "outside-member", writable: true },
+  ])("preserves restricted workspace access for $agentId with writable=$writable", async ({ agentId, writable }) => {
+    const manifest = makeManifest(false);
+    const card = {
+      id: "card-1", agentId, status: "todo", updatedAt: 100,
+      metadata: { automation: { workspaceAccess: { unrestricted: false, roots: ["/tmp"], writable } } },
+    };
+    const calls: string[] = [];
+    const callGateway: GatewayRpcCaller = async (method) => {
+      calls.push(method);
+      if (method === "workboard.cards.list") return { cards: [card] } as never;
+      if (method === "workboard.cards.start") throw new Error("Workspace access disallows dispatch.");
+      return {} as never;
+    };
+    const { deps } = harness({ callGateway, readHostConfig: () => ({}) }, manifest);
+
+    expect(await runCardStart(deps, manifest, { cardId: card.id })).toMatchObject({ ok: false });
+    expect(calls).toEqual(["workboard.cards.list", "workboard.cards.start"]);
+  });
+
   it("includes workspace when returning a restricted review card for an unsandboxed squad", async () => {
     const m = makeManifest(false);
     const card = {
@@ -230,7 +252,7 @@ describe("unsandboxed Workboard dispatch", () => {
       metadata: {
         comments: [],
         automation: {
-          workspace: { kind: "dir", path: "/Volumes/MIRZA/teams/media/workspace-media" },
+          workspace: { kind: "dir", path: "/srv/squads/media/shared" },
           workspaceAccess: { unrestricted: false, roots: ["/tmp"], writable: true },
         },
       },
@@ -252,7 +274,7 @@ describe("unsandboxed Workboard dispatch", () => {
         expectedUpdatedAt: 400,
         patch: {
           status: "todo",
-          workspace: { kind: "dir", path: "/Volumes/MIRZA/teams/media/workspace-media" },
+          workspace: { kind: "dir", path: "/srv/squads/media/shared" },
           metadata: { comments: [expect.objectContaining({ body: "Fix audio sync", createdAt: 999 })] },
         },
       },

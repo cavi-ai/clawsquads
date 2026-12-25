@@ -4,7 +4,7 @@ import { listFirstClassMembers, type SquadManifest, type SquadWorkflow } from ".
 import { asRecord } from "../values.js";
 
 const guidance = "A restricted Workboard card requires local workspace confinement. OpenShell does not provide it. Ask the operator to check a session-scoped Docker or Podman sandbox with `openclaw sandbox explain --agent <member-id>`.";
-const unsandboxedRestrictedGuidance = "This Workboard card has restricted workspace access while its target agent is unsandboxed. Retry Start from ClawSquads or re-save the card with unrestricted access.";
+const unsandboxedRestrictedGuidance = "This Workboard card has restricted workspace access while its target agent is unsandboxed. Check that the agent's sandbox can provide the card's required workspace access.";
 
 export type WorkboardBypassReason = "workboard-disabled" | "openshell-confinement";
 export type WorkflowBypassCheck = { bypass: boolean; reason?: WorkboardBypassReason; runners: string[] };

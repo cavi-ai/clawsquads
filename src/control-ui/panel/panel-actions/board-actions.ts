@@ -2,7 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
 import { explicitAgentSandboxOff, hostSandboxFacts, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
-import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRunners, verifyModelRoutes } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
@@ -41,7 +41,7 @@ function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
     : (cardId: string) => deps.startCard
         ? deps.startCard(cardId, deps.run, deps.callGateway)
         : startSquadCardViaGateway(cardId, deps.run, deps.callGateway, { unrestricted });
-  return { adapterId, port, usePort, unrestricted, startCard };
+  return { adapterId, hostConfig, port, usePort, unrestricted, startCard };
 }
 
 function needsCardWorkspaceReconcile(
@@ -51,8 +51,10 @@ function needsCardWorkspaceReconcile(
   card: BoardCard,
 ): card is BoardCard & { id: string; agentId: string; updatedAt: number } {
   if (adapterId !== "openclaw") return false;
-  if (card.metadata?.automation?.workspaceAccess?.unrestricted !== false) return false;
+  const access = card.metadata?.automation?.workspaceAccess;
+  if (access?.unrestricted !== false || access.writable !== true) return false;
   if (typeof card.id !== "string" || typeof card.agentId !== "string" || !card.agentId.trim()) return false;
+  if (!listFirstClassMembers(manifest).some((member) => member.id === card.agentId)) return false;
   if (typeof card.updatedAt !== "number" || !Number.isSafeInteger(card.updatedAt)) return false;
   if (hostSandboxFacts(hostConfig, card.agentId).sandboxed) return false;
   return !manifest.sandbox.enabled || (hostConfig !== undefined && explicitAgentSandboxOff(hostConfig, card.agentId));
@@ -129,7 +131,7 @@ type BoardCard = {
     automation?: {
       idempotencyKey?: unknown;
       workspace?: unknown;
-      workspaceAccess?: { unrestricted?: unknown };
+      workspaceAccess?: { unrestricted?: unknown; writable?: unknown };
     };
   };
 };
@@ -184,8 +186,7 @@ export async function runCardStart(deps: PanelActionDeps, manifest: SquadManifes
   const found = await boardCard(deps, manifest, "card-start", args);
   if ("errors" in found) return { ok: false, errors: found.errors };
   const ops = boardOps(deps, manifest);
-  const hostConfig = deps.readHostConfig?.();
-  if (needsCardWorkspaceReconcile(ops.adapterId, manifest, hostConfig, found.card)) {
+  if (needsCardWorkspaceReconcile(ops.adapterId, manifest, ops.hostConfig, found.card)) {
     const updated = await ops.port.updateCard({
       id: found.cardId,
       expectedUpdatedAt: found.card.updatedAt,
@@ -262,8 +263,7 @@ export async function runCardRetry(deps: PanelActionDeps, manifest: SquadManifes
   const expectedUpdatedAt = found.card.updatedAt;
   if (typeof expectedUpdatedAt !== "number" || !Number.isSafeInteger(expectedUpdatedAt)) return { ok: false, errors: ["Workboard did not report the stopped card's revision."] };
   const ops = boardOps(deps, manifest);
-  const hostConfig = deps.readHostConfig?.();
-  const moved = needsCardWorkspaceReconcile(ops.adapterId, manifest, hostConfig, found.card)
+  const moved = needsCardWorkspaceReconcile(ops.adapterId, manifest, ops.hostConfig, found.card)
     ? await ops.port.updateCard({
         id: found.cardId,
         expectedUpdatedAt,
@@ -333,10 +333,9 @@ async function returnCard(deps: PanelActionDeps, manifest: SquadManifest, args: 
     if (stray) return { ok: false, errors: [`${stray.file} is not a file this branch changed.`] };
   }
   const ops = boardOps(deps, manifest);
-  const hostConfig = deps.readHostConfig?.();
   const at = (deps.now ?? Date.now)();
   const notes = [...(note ? [note] : []), ...comments.list.map((comment) => `Review: ${commentLine(comment)}`)];
-  const extraPatch = needsCardWorkspaceReconcile(ops.adapterId, manifest, hostConfig, found.card)
+  const extraPatch = needsCardWorkspaceReconcile(ops.adapterId, manifest, ops.hostConfig, found.card)
     ? { workspace: workspacePatchForReconcile(found.card) }
     : undefined;
   const moved = await returnCardWithNotes(ops.port, { id: found.cardId, updatedAt: expectedUpdatedAt, metadata: found.card.metadata }, notes, at, extraPatch);
