@@ -16,7 +16,7 @@ Every tool answers from the caller's own squad, found through the agent id the h
 
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
-| `squad_roster` | `agentId?` | List the agents in your squad with roles, the shared directory path, every workflow's steps, and which work goes to which member, workflow or profile. Call before handing work to a teammate. |
+| `squad_roster` | `agentId?` | List the squad's standing members and authorized shared services, the shared directory path, every workflow's steps, and which work goes to which member, workflow or profile. Call before handing work to a teammate. |
 | `squad_ephemeral_profile` | `profile` | Look up an on-demand profile listed in `squad_roster`. Returns the spawn instruction (`sessions_spawn` with label `eph:<profile-id>`), the overrides applied automatically, and any declared settings the runtime cannot enforce. |
 | `squad_profile_mcp` | `tools` (string[]), `maxPerProfile?` (1–`MAX_PROFILE_TOOLS`, default 20), `maxProfiles?` (1–64, default the proposal ephemeral cap), `prefix?`, `model?`, `modelWhy?` | Partition a large MCP tool catalog into focused ephemeral profiles with per-turn token reduction estimates, ready for `squad_propose.ephemerals`. |
 
@@ -24,10 +24,10 @@ Every tool answers from the caller's own squad, found through the agent id the h
 
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
-| `squad_assign` | `member`, `task`; optional `notes`, `priority` (`low`, `normal`, `high`, `urgent`; default `normal`), `board`, `labels`, `parents` (card ids), `workspace` (`{ kind: "dir", path }` — a squad project directory), `workflow` + `step` (for a workflow step) | Assign a Workboard card to a standing member. `board` defaults to the squad's own board; any other board is refused. A repeat call for the same workflow step in the same run returns the existing card. Steps that require approval are held by Workboard. |
+| `squad_assign` | `member`, `task`; optional `notes`, `priority` (`low`, `normal`, `high`, `urgent`; default `normal`), `board`, `labels`, `parents` (card ids), `workspace` (`{ kind: "dir", path }` — a squad project directory), `workflow` + `step` (for a workflow step) | Assign a Workboard card to one of the squad's standing members or an [authorized shared member](manifest.md#shared-members). Cards go to the squad's board. A repeat call for the same workflow step in the same run returns the existing card. Steps that require approval are held by Workboard. |
 | `squad_card_status` | `cardId` | Read a card's Workboard status: `todo`, `ready`, `running` (unfinished); `review` (finished, awaiting acceptance); `done`; `blocked`. A card held for operator approval says so. Cards on other boards are refused. |
 | `squad_board` | optional `status`, `member`, `offset` (≥ 0), `agentId` | List the squad board's cards, newest first (id, status, member, title). Archived cards are omitted. The text lists 40 cards at a time; `offset` reads further. |
-| `squad_handoff` | `cardId` (your own card), `fileName` (≤ 240 chars, relative path as listed in the card's Inputs line) | Read one input of the workflow card you are running: text a parent step attached, or an https link to a parent's media or folder output. Completing a card that lists inputs is refused until each has been read; declared outputs are verified on completion. |
+| `squad_handoff` | `cardId` (your own card), `fileName` (≤ 240 chars, the declared relative path), `action?` (`read` or `write`), `content?`, `contentBase64?`, `url?` | Reads one declared input by default. On the internal board, use `action: "write"` to publish a declared output with UTF-8 text or an HTTPS reference. Required inputs and outputs are verified on completion. |
 
 ### Workflows
 
@@ -35,7 +35,7 @@ Every tool answers from the caller's own squad, found through the agent id the h
 | --- | --- | --- |
 | `squad_workflow_propose` | `workflow` (`id`, optional `name`, `goal`, `project`, and `steps`), optional `squad`, `agentId` | Submit a workflow for your squad. A coordinator's submission is saved at once; other members' submissions wait for the operator (the squad's workflow mode can also save standing members' submissions at once). A change that removes an approval from a saved workflow waits for the operator in the Workshop. Resubmitting an existing id replaces that workflow. No agent tool deletes a workflow. |
 
-Each step: `id`, `title` (≤ 120 chars), `runner` (a standing member id), and optionally `needs` (step ids in the same workflow; no cycles), `notes`, `priority`, `approval` (`{ prompt }`, a human approval before the step runs in Lobster), `ephemeral` (a bare ephemeral profile id for the step's lane), `ephemeralMode` (`"context"` consults the runner's own private notes only), `inputs` and `outputs` (artifact paths), and `check` (a verification condition, ≤ 1000 chars). Ephemeral profiles cannot be a step's runner. See [Workflows](./workflows.md).
+Each step: `id`, `title` (≤ 120 chars), `runner` (an owned or authorized shared standing member), and optionally `needs` (step ids in the same workflow; no cycles), `notes`, `priority`, `approval` (`{ prompt }`, human approval before the step runs), `ephemeral` (a profile id for an owned runner), `ephemeralMode` (`"context"` consults the runner's own private notes only), `inputs` and `outputs` (artifact paths), and `check` (a verification condition, ≤ 1000 chars). See [Workflows](./workflows.md).
 
 ### Planning and proposing a squad
 

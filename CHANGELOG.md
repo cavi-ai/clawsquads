@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### Added
+
+- Home squads can authorize standing members to take assignments and run workflow
+  steps for another squad. Set `sharedWith` on the home member and `sharedMembers`
+  in the consumer squad, in their respective `squad.json` files. View shares under
+  **Members → Shared Services**.
+- Workflows support Lobster, Direct, Workboard, LangGraph and Swarm adapters.
+  Use `workflow engines` and `workflow compare` to inspect their capabilities.
+- Doctor flags ephemerals with missing model keys, tool policies, timeouts or
+  skill bindings, and surfaces staffing findings under **Members → Staffing & Health**.
+- Library readers can remove squad memory facts with **Forget fact**.
+- [Profile resets](docs/profile-model-reset.md): `profile import` can now clear
+  an existing profile's model override with `--reset-model`, its skill list
+  with `--reset-skills`, or both. Omitting these fields alone preserves them.
+- [Setup and runtime checks](docs/setup-runtime.md): `pnpm test:setup-runtime` exercises
+  setup, upgrades, profile imports and dispatch with local fixtures. It does
+  not verify a live Gateway or sandbox.
+
+### Changed
+
+- Workflows groups **Workflow DAG**, **Swarm Runs** and **Workshop**. Board groups
+  **Kanban**, **Dashboards** and **Journey**. Results groups **Overview** and **Run Records**.
+- Workflow graphs show runners and dependency state, and Results groups run outcomes,
+  timing and token use. Workshop brings workflow proposals and skill changes together.
+- Library opens on the map. Select **Map** to hide it and browse the searchable list.
+
 ### Fixed
 
 - Loading the member skill before the template module no longer causes a
@@ -16,12 +42,6 @@
 - [Restricted card dispatch](docs/dispatch-confinement.md) now explains when a
   sandbox cannot confine work to the local workspace. Workflow resume leaves
   known incompatible cards in place instead of trying to start them.
-
-### Added
-
-- [Profile resets](docs/profile-model-reset.md): `profile import` can now clear
-  an existing profile's model override with `--reset-model`, its skill list
-  with `--reset-skills`, or both. Omitting these fields alone preserves them.
-- [Setup and runtime checks](docs/setup-runtime.md): `pnpm test:setup-runtime` exercises
-  setup, upgrades, profile imports and dispatch with local fixtures. It does
-  not verify a live Gateway or sandbox.
+- Workflow retries recover existing runs and cards. Approval requests stay bound
+  to the run and revision the operator reviewed.
+- Squad memory recall combines scoped facts with authorized OpenClaw recall where available.

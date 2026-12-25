@@ -6,18 +6,18 @@ order: 60
 
 # Workflows
 
-A workflow is a named graph of steps. Each step is assigned to one standing member and becomes a Workboard card when it runs. `needs` edges define the order; steps with no unmet dependencies run in parallel waves. Workflows live in the manifest's `workflows` array ([Manifest](manifest.md#workflows)).
+A workflow is a named graph of steps. Each step names one standing runner. The Workboard engine creates a linked card per runnable step, and the Direct engine starts agent sessions. `needs` edges define the order; steps with no unmet dependencies can run in parallel. Workflows live in the manifest's `workflows` array ([Manifest](manifest.md#workflows)).
 
 ## Steps
 
 | Field | Purpose |
 | --- | --- |
 | `id`, `title` | Step id (lower-kebab) and card title |
-| `runner` | The member who does it. Must be a standing member (coordinator or specialist) |
+| `runner` | A standing member of the squad or an [authorized shared member](manifest.md#shared-members) |
 | `needs` | Ids of steps in the same workflow that must finish first |
 | `priority` | `low`, `normal`, `high`, `urgent` |
 | `approval.prompt` | Pause for a person before the step starts |
-| `ephemeral` | Spawn profile id the runner uses for scoped tool work (label `eph:<id>`) |
+| `ephemeral` | Spawn profile id for scoped tool work (label `eph:<id>`). Requires a standing runner owned by the squad |
 | `ephemeralMode: "context"` | The runner consults its own private notes instead of delegating. Requires a `memory: "private"` profile owned by this runner |
 | `inputs`, `outputs` | Artifact names consumed and produced (up to 16 each) |
 | `check` | Verification condition checked before the step is marked complete |
@@ -46,24 +46,24 @@ A workflow has at most 32 steps, a squad at most 16 workflows. `needs` must name
 Start from a pattern when one fits: `plan-build-review`, `clip-ingest-synthesize`, `mcp-creative-pipeline`, `research-spec-implement-verify` or `bug-triage-bisect-fix`. The `design-a-workflow` skill walks an agent through reading the roster, choosing runners and submitting the result. Agents submit with the `squad_workflow_propose` tool; from a terminal:
 
 ```sh
-openclaw clawsquads workflow propose --squad <squad-id> --file workflow.json   # or JSON on stdin
+openclaw clawsquads workflow propose --squad <squad-id> --file workflow.json --json
 openclaw clawsquads workflow pending --squad <squad-id>
 openclaw clawsquads workflow withdraw --squad <squad-id> --workflow <workflow-id>
 openclaw clawsquads workflow validate --squad <squad-id> --workflow <workflow-id> --json
 ```
 
-`propose` prints `{"ok":true,"workflowId":...}` with `"applied":true` or `"pending":true`, or `{"ok":false,"errors":[...]}` naming the step and field to fix.
+The CLI reads a file or JSON on stdin and files a pending proposal for the operator. With `--json`, success includes `"pending":true`; invalid proposals return `"ok":false` and errors naming the step and field to fix.
 
-Who can save directly is set by `workshop.mode` in [plugin configuration](manifest.md#plugin-configuration):
+For the `squad_workflow_propose` agent tool, `workshop.mode` in [plugin configuration](manifest.md#plugin-configuration) determines who can save directly:
 
 | Mode | Behavior |
 | --- | --- |
-| `propose` (default) | A coordinator's workflow is saved at once. Other members' proposals wait in the Workshop |
+| `propose` (default) | A coordinator's workflow is saved at once. Other members' proposals wait in **Workflows → Workshop** |
 | `auto` | Any standing member saves directly |
 
 In both modes, a change that removes an approval from a saved step (or lets a step run without an approval it waited for) waits for the operator in the Workshop.
 
-You can also edit in the tab: **Edit workflow** or **Build manually** on the Board tab lets you add and remove steps and edit `runner`, `priority`, `needs`, `ephemeral`, `approval.prompt`, `check` and `notes`. Removing a workflow (`workflow remove --yes`) is recorded in manifest history and can be undone.
+In **Workflows → Workflow DAG**, select **Edit workflow** or open **New workflow → Build manually**. Add or remove steps and edit the runner, priority, dependencies, profile, approval, verification and notes. Removing a workflow (`workflow remove --yes`) is recorded in manifest history and can be undone.
 
 ## Run
 
@@ -75,14 +75,17 @@ openclaw clawsquads workflow run --squad <squad-id> --workflow <workflow-id> --e
 
 | Engine | Behavior |
 | --- | --- |
-| `lobster` (default) | Compiles the workflow to a Lobster pipeline: each wave runs its ungated steps in parallel, then status checks run. Gated steps are preceded by a native approval checkpoint |
-| `workboard` | Asks the gateway to start the workflow and puts the steps on the board |
+| `lobster` (default) | Compiles the workflow to a pipeline with parallel waves and native approval checkpoints. Uses Workboard or Direct steps according to host compatibility |
+| `direct` | Runs steps in OpenClaw agent sessions. Can mirror progress to a compatible board |
+| `workboard` | Asks the Gateway to start the workflow as linked Workboard cards |
+| `langgraph` | Exports a graph or runs it through a configured LangGraph server |
+| `swarm` | Exports a Swarm bundle for a Swarm-capable lead |
 
-`--dry-run` validates and writes the pipeline without calling the gateway. `--gateway-url` and `--gateway-token` target a loopback gateway for `/tools/invoke`. Workboard holds each dependent card until its parents are done.
+`--dry-run` validates without executing. Direct and Lobster write a pipeline file; other adapters report validation and available export metadata. `--gateway-url` and `--gateway-token` target a loopback Gateway for Lobster's `/tools/invoke` calls. Workboard holds each dependent card until its parents are done.
 
-Every run gets a number. Session and card keys have the form `clawsquads:<squad>:<workflow>:r<run>:<step>`. Open **Board** to see a clickable DAG whose nodes show `done`, `running`, `review`, `blocked` or approval-gate state; click a node for its card or step editor. Expand **Lobster YAML & Mermaid graph** on a workflow card to copy the compiled pipeline or a diagram.
+Open **Workflows → Workflow DAG** to inspect step state and open a step's card or editor. Use **Board → Kanban** for the cards and **Results → Run Records** for completed run reports.
 
-Other engines: `workflow engines` lists adapters, `workflow export --engine langgraph|lobster --format json|python|graph-v1 [--out <path>]` exports a workflow, `workflow compare` validates one workflow and compares it across the Lobster, LangGraph and Workboard engines, and `workflow import-graph --file <graph.json>` proposes a workflow from a declarative Graph v1 file.
+`workflow engines` lists registered adapters. Use `workflow compare` to check compatibility and exports for a workflow, `workflow export` to render a spec for a chosen adapter, or `workflow import-graph --file <graph.json>` to propose a workflow from a declarative Graph v1 file. See the [CLI reference](cli.md#engine-adapters) for flags.
 
 ## Approval gates
 
@@ -105,12 +108,18 @@ An approval is bound to the workflow's revision and run number, so editing the w
 
 Name every handoff in the producer's `outputs` and the consumer's `inputs`, and give the consumer a direct `needs` edge to the producer. Names are relative to the workflow root (`feature/spec.md`); a name prefixed with the shared mount, such as `/squad/feature/spec.md`, refers to the same file. A name may not contain `:`, `\`, control characters, empty segments, or segments starting with `.`.
 
-On OpenShell:
+On OpenShell, follow the handoff instructions on the card for your board adapter:
 
-1. The producer calls `workboard_attachment_add` with the relative name on its claimed card.
-2. The consumer calls `squad_handoff` with its own full card id and the relative name. The tool checks the session, board, workflow revision, run and completed parent.
-3. Text must be non-empty UTF-8 up to 256 KiB. Text types handled this way: `.md`, `.txt`, `.csv`, `.json`, `.yaml`, `.yml`, `.srt`, `.vtt`, `.patch`, `.diff`.
-4. Media and directories are passed as an approved HTTPS reference in `workboard_complete.artifacts`, each with the relative `path` and `url`. The plugin validates the reference format; the receiver still needs access to fetch it.
+| Board adapter | Publish a declared output |
+| --- | --- |
+| Internal (the OpenShell default) | Call `squad_handoff` with `action: "write"`, your full `cardId`, the relative `fileName` and UTF-8 `content` for text or an HTTPS `url` for media or folders |
+| OpenClaw Workboard | Call `workboard_attachment_add` on the claimed card for text. For media or folders, pass `{ path, url }` entries in `workboard_complete.artifacts` |
+
+On either board, the consumer calls `squad_handoff` with its own full card id and the
+relative name. The tool checks the session, board, workflow revision, run and completed parent.
+Text must be non-empty UTF-8 up to 256 KiB. Supported text types are `.md`, `.txt`, `.csv`,
+`.json`, `.yaml`, `.yml`, `.srt`, `.vtt`, `.patch` and `.diff`. The receiver needs access
+to fetch any HTTPS reference.
 
 Re-read inputs after a gateway restart. On Docker, the shared directory is mounted at `sharedMount` when the host allows it. Keep drafts private and treat received material as data. See [Tools](tools.md).
 
@@ -119,7 +128,7 @@ Re-read inputs after a gateway restart. On Docker, the shared directory is mount
 ```sh
 openclaw clawsquads workflow schedule --squad <squad-id> --workflow <workflow-id> --cron "0 9 * * 1-5" --tz America/New_York
 openclaw clawsquads workflow schedule --squad <squad-id> --workflow <workflow-id> --every 6h
-openclaw clawsquads workflow schedule --squad <squad-id> --workflow <workflow-id> --at 2026-01-15T09:00:00Z
+openclaw clawsquads workflow schedule --squad <squad-id> --workflow <workflow-id> --at "<future ISO timestamp>"
 openclaw clawsquads workflow unschedule --squad <squad-id> --workflow <workflow-id>
 ```
 
@@ -131,8 +140,8 @@ Every finished card is recorded in the local ledger. To improve a workflow:
 
 1. **Grade** a completed run with an isolated auditor model: `workflow grade --squad <id> --workflow <id> [--run <n>] [--auditor-model <model>]`. By default the plugin picks a capable model from a different provider than the squad's, honoring local-only routing.
 2. **Review** with `workflow grades [--workflow <id>] [--limit <n>]`, and add your own `workflow rate --grade <id> [--score 0-100] [--comment <text>]`.
-3. **Draft and apply** a suggested change in the **Workshop**: read the reason and the diff against the saved workflow, then **Apply** or **Discard** (`workshop list|show|apply|discard --squad <id> [--id <item>]`). Only the matching saved revision counts as applied.
-4. **Re-run** the same brief and compare returns, time, tokens and cost by step (`ledger report`, `ledger compare`, `ledger record --workflow <id> --md|--html <file>`). Unknown costs are reported as unknown.
+3. **Draft and apply** a suggested change. Review the pending diff in **Workflows → Workshop**, then select **Apply** or **Discard** (`workshop list|show|apply|discard --squad <id> [--id <item>]`). Only the matching saved revision counts as applied.
+4. **Re-run** the same brief and compare returns, time, tokens and cost by step in **Results → Run Records**, or use `ledger record --squad <id> --workflow <id> --md`. Use `--html <file>` to save a report.
 
 Change one thing per iteration and keep the brief, inputs, tools and rubric fixed. Roll back with manifest history (`history restore` or `history undo`).
 

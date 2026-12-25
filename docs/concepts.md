@@ -18,7 +18,7 @@ A squad is a team of OpenClaw agents described by one manifest (`squad.json`). I
 | **Specialists** | The same, plus a domain they own | — |
 | **Ephemerals** | On-demand sessions with a model, tool policy and optional private notes | Standing Workboard ownership |
 
-Standing members are OpenClaw agents with their own workspaces. Attached agents (`source: "host"`) keep their host settings. An ephemeral with a tool allowlist runs through a dedicated backing agent; other profiles inherit their caller's boundary.
+Standing members are OpenClaw agents with their own workspaces. Attached agents (`source: "host"`) keep their host settings. Runtime-scoped ephemerals get a tool policy for their child session. Use a backing agent when a profile needs a persistent workspace, private memory or its own OpenShell policy. See [Ephemerals](manifest.md#ephemerals).
 
 ### Choosing a role
 
@@ -28,7 +28,7 @@ Standing members are OpenClaw agents with their own workspaces. Attached agents 
 | Private continuity for one lead | Ephemeral with an `owner`, `memory: "private"` and explicit tools | Delivery or delegation becomes part of the job |
 | Own cards, receive chat or direct other agents | Specialist | Review assignments, tool grants and model use in **Members** |
 
-**Members** suggests a review after 3 completed workflow sessions on 2 days in the past 30 days. Promoting to a specialist requires 6 sessions on 3 days across at least 2 workflows and 2 runners; for a single-owner private profile, 8 sessions on 4 days across at least 2 workflows. Promotion always requires your decision.
+**Members → Staffing & Health** highlights profiles that warrant review. A review is suggested after 3 completed workflow sessions on 2 days in the past 30 days. Promoting to a specialist requires 6 sessions on 3 days across at least 2 workflows and 2 runners; for a single-owner private profile, 8 sessions on 4 days across at least 2 workflows. Promotion always requires your decision.
 
 ### Private profiles
 
@@ -67,15 +67,15 @@ The host adds a plugin's lines to prompts unless `plugins.entries.clawsquads.hoo
 
 ## Workboard
 
-Workboard is OpenClaw's task dispatcher. Each workflow step becomes a card assigned to a member. Cards carry proof, comments and attachments, and the **Board** tab shows them as a kanban and a step graph. See [Workflows](workflows.md).
+Workboard dispatches cards assigned to standing members. Cards carry proof, comments and attachments. Open **Board → Kanban** for cards and **Workflows → Workflow DAG** for step dependencies. ClawSquads can use the OpenClaw Workboard plugin or its [internal board](manifest.md#top-level). See [Workflows](workflows.md) for execution engines.
 
 ## Ledger and results
 
-Every finished Workboard card is recorded in a local SQLite ledger tagged with a skill-state stamp. The **Results** tab shows completion rates, token use, typical duration and the local-versus-cloud routing share. Use `openclaw clawsquads ledger report --squad <id>` from the terminal.
+Every finished Workboard card is recorded in a local SQLite ledger tagged with a skill-state stamp. Open **Results → Overview** for completion rates, token use, typical duration and local-versus-cloud routing. Open **Results → Run Records** for individual runs, or use `openclaw clawsquads ledger report --squad <id>` from the terminal.
 
 ## Team library
 
-The **Library** view combines squad facts, shared files and an optional `memory-wiki` vault slice into a map, a searchable list and a Markdown reader.
+**Library** opens on an interactive map of squad facts, shared files and an optional `memory-wiki` vault slice. Select an item to open its reader. Select **Map** again for the searchable list, or use **Forget fact** in a squad memory fact's reader to remove it.
 
 - **Squad memory** is durable Markdown bullets under `<privateRoot>/.memory`, in `squad`, `domain` and `member` scopes, with a disposable SQLite/FTS5 index that rebuilds on the next recall. Tools: `squad_memory_store`, `squad_memory_recall`, `squad_memory_forget`.
 - **ClawClip** is an unpacked Chrome extension (`clawclip/`) that sends the active page, selection, tags and media to the Gateway. The plugin saves a Markdown note with its media under `<sharedDir>/clips/` and assigns an `Ingest clip:` card to the librarian, or to the coordinator when there is none.
@@ -87,4 +87,4 @@ Standing members can store a provider-agnostic `voice` (`voiceId`, and optionall
 
 ## Skill workshop
 
-Click **Teach** on a finished card to run a `skill_workshop` turn. In **Workflows**, grade a completed run to draft one suggested change; in **Workshop**, review the diff and **Apply** or **Discard** it. **Squad settings** shows the squad version and the history of manifest changes, with **Restore** and **Undo the last change**.
+Click **Teach** on a finished card to run a `skill_workshop` turn. Grade a completed run in **Workflows → Workflow DAG**. In **Workflows → Workshop**, review pending proposals and skill changes. **Squad settings** shows the squad version and the history of manifest changes, with **Restore** and **Undo the last change**.

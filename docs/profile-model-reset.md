@@ -25,6 +25,9 @@ The first command does not write. After the second, the exported profile
 has no `model` field. This removes the profile override, not any model
 defaults. Other supplied fields still merge as usual.
 
+An ephemeral spawn still needs an explicit `provider/model` key. For a legacy
+profile without a saved model, pass an allowed explicit key on the spawn.
+
 Use `--tier specialist` for a specialist or `--profile-id <id>` to select
 a profile in a bundle. Reset fails if the selected profile supplies a model
 or does not already exist in the target tier.

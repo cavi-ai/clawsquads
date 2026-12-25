@@ -14,7 +14,7 @@ Give your OpenClaw agent a job that needs more than one pair of hands. ClawSquad
 
 With the **Guarded Delivery** preset, a researcher pulls in source material from GitHub, a builder can reach npm, and a reviewer examines the patch inside a sandbox with no network access. Each step gets the files it needs from the previous one. The planner prepares the release handoff when you approve it.
 
-![An example ClawSquads board showing the crew, its task queue, and a review waiting for approval.](.github/assets/clawsquads-tab.jpg)
+![Squad home with the crew, task entry box and a workflow proposal.](.github/assets/clawsquads-tab.jpg)
 
 | Built-in 350-tool sample | One agent, full catalog | ClawSquads profiles |
 | --- | ---: | ---: |
@@ -52,8 +52,8 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
   reaches GitHub, the builder reaches npm and the reviewer has no network access.
 - **Every chat already knows the team.** Each member's sessions start with the squad
   brief: teammates, workflows and who handles what.
-- **Humans approve what matters.** Workflows run as a live DAG on the Board. Approval
-  gates hold every downstream step until you sign off.
+- **Humans approve what matters.** Open **Workflows → Workflow DAG** to follow dependencies.
+  Approval gates hold downstream steps until you sign off.
 - **Cost you can see and cap.** The ledger records tokens, time and local or cloud
   routing for every finished card. Token budgets pause new work at the limit. Rerun the
   same brief and compare it step by step.
@@ -69,18 +69,18 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 - **Native Swarm & ACP lead sync.** Export any workflow as a `swarm-plan-v1` bundle
   and fold the board back with `openclaw clawsquads swarm export|sync|status` (or
   `squad_swarm_export` / `squad_swarm_sync`). Inspect outcome threads, worker states,
-  and the **Screenshot timeline** inside **Swarm overview**.
+  and the **Screenshot timeline** under **Workflows → Swarm Runs**.
 - **ClawClip to your squad library.** The included MV3 browser extension (`clawclip/`)
   sends the active page, selection, and media straight to a squad such as
   **Team Librarian** for sanitization, dedupe, and human-approved routing.
 
 ## See it work
 
-![Journey, Board, Workflows and Results views of a four-member squad.](.github/assets/clawsquads-screens.jpg)
+![Workflow DAG, Workshop, Results Overview and Member Roster for the example crew.](.github/assets/clawsquads-screens.jpg)
 
-**Journey** maps the run as a road with each member's position. **Board** holds the
-cards and token use per member. **Workflows** shows the step graph with its runners.
-**Results** shows what finished, what it cost and how long it took.
+**Board → Kanban** shows cards, while **Board → Journey** maps the run as a road.
+**Workflows → Workflow DAG** shows the steps and their runners. **Results → Overview**
+summarizes time and token use, and **Results → Run Records** shows individual runs.
 
 ## Start with one sentence
 
@@ -108,7 +108,7 @@ openclaw clawsquads plan --squad delivery
 openclaw clawsquads up --squad delivery
 ```
 
-In the OpenClaw Control UI, open **ClawSquads → Guarded Delivery → Workflows → Ship change**. Choose **Edit workflow** and add the repository URL and requested change to the research step’s notes. Save and select **Start workflow**. Check the patch, test results, and review on the Board, then approve the release handoff to let the final step run.
+In the OpenClaw Control UI, open **ClawSquads → Guarded Delivery → Workflows → Workflow DAG** and select **Ship change**. Choose **Edit workflow** and add the repository URL and requested change to the research step’s notes. Save and select **Start workflow**. Check the patch, test results, and review under **Board → Kanban**, then approve the release handoff to let the final step run.
 
 For a custom team, ask your agent, “Set up a ClawSquad to write and review our next release announcement.” Review the proposed members and their access in the ClawSquads tab. To bring an existing team, see [adopt and the CLI reference](docs/cli.md).
 

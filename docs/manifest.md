@@ -90,7 +90,7 @@ Related: [Concepts](concepts.md), [Security](security.md), [Workflows](workflows
 
 - **Ids** (squad, member, ephemeral, workflow, step, project, domain): lower-kebab, `a-z`, `0-9` and dashes, no leading dash, 1–48 characters.
 - **One id namespace** across the coordinator, specialists and ephemerals. A workflow id only needs to be unique among workflows, a step id among its workflow's steps, a project id among projects.
-- **Paths** named as host or container paths (`sharedDir`, `privateRoot`, `sharedMount`, `extraSharedRoots`, `sharedRoots`, project `path`) must be absolute.
+- **Paths** named as host or container paths (`sharedDir`, `privateRoot`, `sharedMount`, `extraSharedRoots`, project `path`) must be absolute.
 
 ## Top level
 
@@ -107,6 +107,7 @@ Related: [Concepts](concepts.md), [Security](security.md), [Workflows](workflows
 | `sharedMount` | absolute path | `"/squad"` | Container path where `sharedDir` is mounted |
 | `coordinator` | [member](#members) | required | Exactly one |
 | `specialists` | array of [specialist](#members) | `[]` | Max 32 |
+| `sharedMembers` | array of [shared member references](#shared-members) | absent | Max 32 |
 | `ephemerals` | array of [ephemeral](#ephemerals) | `[]` | Max 64 |
 | `workflows` | array of [workflow](#workflows) | absent | Max 16 |
 | `projects` | array of [project](#projects) | absent | Max 32 |
@@ -114,6 +115,7 @@ Related: [Concepts](concepts.md), [Security](security.md), [Workflows](workflows
 | `ui` | [object](#ui) | absent | |
 | `audit` | [object](#audit) | absent | |
 | `workflowEngine` | id | `lobster` | Default workflow engine adapter |
+| `board` | object | auto | Set `adapter` to `internal` or `openclaw`. Defaults to `internal` for OpenShell squads or when the Workboard plugin is disabled |
 | `memory` | object | absent | `adapter` (id, default `knowledge`) and `vaultPath` (string, 1–1024) |
 
 ## Members
@@ -127,7 +129,7 @@ The coordinator and each specialist share these fields. Members are standing age
 | `source` | `agent` \| `template` \| `host` | `agent` | `agent`: `up` creates the agent and seeds its workspace. `template`: `up` installs `template`. `host`: attach an agent the gateway already has; the squad never creates or removes it |
 | `template` | string | none | Required with `source: "template"`, rejected otherwise. A package directory (absolute or relative to the manifest), a ClawHub ref like `@publisher/slug`, a stock template `stock:coordinator\|builder\|reviewer\|researcher\|librarian`, or a host role `role:coordinator\|researcher\|writer\|reviewer` |
 | `model` | string | none | Model key. Blank follows the group or native setting |
-| `tools` | object | none | `allow` (non-empty array of tool names) narrows what the host offers; `deny` removes tools |
+| `tools` | object | none | `allow` (non-empty array of tool names) narrows what the host offers. `deny` removes tools |
 | `skills` | array of string (1–300 each) | none | Max 32. `SKILL.md` files or directories copied into the member's workspace on `up` |
 | `persona` | string, 1–16384 | none | Markdown persona and guardrails, written as `PERSONA.md`. Must contain text and no control characters |
 | `effort` | `none` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` | none | Portable reasoning effort |
@@ -138,6 +140,7 @@ The coordinator and each specialist share these fields. Members are standing age
 | `openshellPolicy` | [policy](#openshell-policy) | none | Network and landlock additions for this member |
 | `budget` | object | none | `tokens` (positive int), `period` (`day` \| `week`). `squad_assign` gives no new card once reached |
 | `runtime` | object | native | `type`: `native` \| `acp`. With `acp`, an `acp` object is required: `agent` (1–64, letters, digits, `.`, `_`, `-`), optional `backend`, `model` (≤160), `cwd` (absolute, ≤1024), `swarm` (boolean). `acp` is rejected with `native` |
+| `sharedWith` | array of squad ids or `"*"` | absent | Max 64. Consumer squads authorized to use this member |
 
 Specialists add:
 
@@ -146,28 +149,49 @@ Specialists add:
 | `domain` | id | Routing key and shared memory scope for specialists that share it |
 | `delegates` | array of specialist ids, 1–31 | Specialists this member may spawn through `sessions_spawn`. Each named once, no cycles, not allowed on `source: "host"` members, and the member must allow `sessions_spawn` |
 
+### Shared members
+
+Set `"sharedWith": ["delivery"]` on the `research` squad's standing member `scout`. In the
+`delivery` manifest, add `"sharedMembers": [{ "id": "scout", "homeSquad": "research" }]`.
+Each reference can also specify `role` and `domain` for the consumer's roster.
+
+The home squad owns the member's identity and workspace. The consumer can assign Workboard
+cards and use the member as a workflow runner on its own board while the share is authorized.
+Use **Members → Shared Services** to inspect incoming and outgoing shares. Steps with
+`ephemeral` require a standing member of the consumer squad.
+
 ## Ephemerals
 
 On-demand spawn profiles, not standing members.
 
+The spawn hook requires an explicit `provider/model` key. For native subagents, set
+a tool policy and a positive `runTimeoutSeconds`. Omit `tools` and `runTimeoutSeconds`
+for `runtime: "acp"` profiles, since either field makes the ACP spawn fail. Doctor
+can warn about both omissions on ACP profiles. Bind skills named in the profile's
+purpose or persona in `skills[]`.
+
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `id` | id | required | |
+| `role` | string, 1–120 | none | Role shown separately from the profile's display name |
 | `purpose` | string, 1–280 | required | Shown to the spawning agent |
 | `owner` | member id | none | The only standing member that may spawn it. The owner must be allowed `sessions_spawn` |
 | `domain` | id | none | Only a coordinator or a specialist in that domain may spawn it |
 | `memory` | `"private"` | none | Private notes searchable across runs by the owner. Requires `owner` and explicit `tools.allow` of `memory_search`, `memory_get` and `write` (not denied) |
-| `model` | string | none | |
+| `model` | string | none | Set an exact `provider/model` key for the spawned run |
 | `thinking` | `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` | none | |
 | `effort` | as member `effort` | none | Maps to `thinking` when `thinking` is omitted (`none` becomes `off`) |
 | `persona` | string, 1–16384 | none | Materialized on backed ephemerals |
-| `tools` | object | none | `allow`, `deny`. A tool allowlist gives the profile a dedicated backing agent |
-| `skills` | array of string | none | Skills to load |
-| `sharedRoots` | array of absolute paths | none | Roots it may mount beyond the shared directory |
-| `runTimeoutSeconds` | integer ≥ 0 | none | |
-| `identity` | object | none | `emoji` only |
+| `tools` | object | none | `allow` and `deny`. Runtime-scoped native profiles apply this policy to the spawned session |
+| `skills` | array of string | none | Skill names or paths. The task lists the bindings and asks the child to read each `SKILL.md` from a location it can access |
+| `runTimeoutSeconds` | integer ≥ 0 | none | For native subagents, use a positive timeout matched to the workload |
+| `identity` | object | none | Display `name`, `emoji`, or a bundled portrait as `avatar` |
+| `isolation` | `runtime` \| `backing` | automatic | Runtime scope uses a child session. Backing needs a tool allowlist and is used for a persistent workspace, private memory, or a custom OpenShell policy |
 | `openshellPolicy` | [policy](#openshell-policy) | none | |
 | `runtime` | `subagent` \| `acp` | `subagent` | `acp` only where ACP execution is permitted |
+
+Pass scoped artifacts for extra inputs. Doctor rejects ephemeral `sharedRoots` because
+the runtime cannot mount them.
 
 ## Workflows
 
@@ -186,12 +210,12 @@ Step fields:
 | --- | --- | --- |
 | `id` | id | Unique within the workflow |
 | `title` | string, 1–120 | |
-| `runner` | id | A member id. Cards run on standing members |
+| `runner` | id | A standing member id from the squad or an authorized shared member |
 | `needs` | array of step ids | Dependencies; no cycles |
 | `priority` | `low` \| `normal` \| `high` \| `urgent` | |
 | `notes` | string, 1–2000 | |
 | `approval` | `{ "prompt": string 1–300 }` | Approval gate before the step |
-| `ephemeral` | id | Profile the runner spawns (`eph:<id>`) |
+| `ephemeral` | id | Profile the runner spawns (`eph:<id>`). Requires a standing member of this squad |
 | `ephemeralMode` | `"context"` | The runner uses its own private notes. Requires a `memory: "private"` profile owned by the runner |
 | `inputs`, `outputs` | arrays of string 1–240, max 16 | Artifact names |
 | `check` | string, 1–1000 | Verification before completion |
