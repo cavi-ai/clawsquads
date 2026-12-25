@@ -18,7 +18,7 @@ export function workflowStartRequest(squadId: string, workflowId: string, engine
 }
 
 function registerRunCommand(scope: WorkflowCommandScope): void {
-  const { api, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
+  const { api, registry, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("run")
     .description("Run a squad workflow through any registered engine adapter (default: lobster)")
@@ -115,6 +115,7 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
       }
       const res = await adapter.run({
         manifest,
+        squadRegistry: registry,
         workflow,
         args: {
           gatewayUrl: opts.gatewayUrl,
@@ -143,7 +144,7 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
 }
 
 function registerResumeCommand(scope: WorkflowCommandScope): void {
-  const { api, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
+  const { api, registry, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("resume")
     .description("Resume or cancel a paused workflow checkpoint through its engine adapter")
@@ -201,6 +202,7 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
       const approved = opts.cancel !== true && !opts.reject;
       const res = await adapter.resume({
         manifest,
+        squadRegistry: registry,
         workflow,
         token: opts.token?.trim() || undefined,
         approvalId: opts.approvalId?.trim() || undefined,

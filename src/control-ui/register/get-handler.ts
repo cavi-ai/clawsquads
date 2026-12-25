@@ -19,6 +19,7 @@ import { guardRead } from "./panel-request.js";
 import { cliGitPort } from "../../host/git-port.js";
 import { computeMemberCardStats, readMemberCardStats } from "../../ledger/member-card-stats.js";
 import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
+import { authorizedSharedIds } from "../../squad/squad-registry.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { readBranchDiff } from "../../workboard/branch-diff.js";
 import { fail } from "../../values.js";
@@ -212,7 +213,9 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         // ungated behaviour: the gateway auth on this route is the only check.
         const read = guardRead(ctx, req, res, url);
         if (!read) return true;
-        let body: (LiveData & { servedAt: number; dashboards: ResolvedDashboard[]; workflowProposals: PendingWorkflowView[]; voices: Awaited<ReturnType<typeof getVoices>>; trophies: Trophy[] }) | { configured: false; reason: string; squads: ReturnType<typeof items> };
+        let body: (LiveData & { servedAt: number; dashboards: ResolvedDashboard[]; workflowProposals: PendingWorkflowView[];
+          authorizedSharedMembers: string[]; voices: Awaited<ReturnType<typeof getVoices>>; trophies: Trophy[] }) |
+          { configured: false; reason: string; squads: ReturnType<typeof items> };
         if (manifest) {
           const [live, extras] = await Promise.all([getLive(manifest), getLiveExtras(manifest)]);
           const { defs, dashboardSnapshot, voices } = extras;
@@ -223,7 +226,8 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
           // submit one while the tab is open, and the next poll shows it.
           // A read writes nothing: the shelf is what is saved plus the bosses beaten since. The page's camp-seen action saves them.
           const trophies = live.cards.ok ? await camp.shelf(manifest.id, trophiesWon(live.cards.data.list)) : (await camp.read(manifest.id)).trophies;
-          body = { ...live, servedAt: Date.now(), ...(deps.runActivity ? { activity: cardActivity(live, deps.runActivity()) } : {}), dashboards, voices, workflowProposals: await workflowProposalsFor(manifest), trophies };
+          body = { ...live, servedAt: Date.now(), ...(deps.runActivity ? { activity: cardActivity(live, deps.runActivity()) } : {}), dashboards, voices,
+            workflowProposals: await workflowProposalsFor(manifest), authorizedSharedMembers: authorizedSharedIds(registry, manifest), trophies };
         } else {
           body = { configured: false, reason: reasonFor(picked) ?? "no squad", squads: items() };
         }

@@ -48,6 +48,7 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
   const mode = resolveWorkshopMode(pluginConfig);
   const readHostConfig = () => api.config;
   const deps: WorkshopDeps = {
+    registry,
     sources: {
       run: runClawCommand,
       ledger,

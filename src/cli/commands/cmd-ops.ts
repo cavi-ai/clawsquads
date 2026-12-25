@@ -4,7 +4,7 @@ import { gatewayActiveWork, liveSwapRefusalLine } from "../../host/gateway-activ
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { baselinePolicyPath } from "../../host/openshell/openshell-policy.js";
 import { resolveLedgerPath } from "../../ledger/store.js";
-import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "../../manifest/squad-manifest-file.js";
 import { usesOpenShell } from "../../host/host-sandbox.js";
 import { assertBackingApproval, checkProvisioning, commitProvisioning, resolveProvisioning, verifyProvisioning } from "../../squad/lifecycle/squad-provisioning.js";
@@ -25,7 +25,7 @@ import { buildDoctorContext, buildSyncContext, formatDoctorFindings, probeOpenSh
 import type { SquadHealthTarget } from "../../squad/health/squad-health.js";
 import type { DoctorContext } from "../../squad/squad-method.js";
 import { buildSquadPlan } from "../../squad/lifecycle/squad-plan.js";
-import { assertUniqueAgentClaims, doctorContextFrom } from "../../squad/squad-registry.js";
+import { assertUniqueAgentClaims, authorizedSharedHome, doctorContextFrom } from "../../squad/squad-registry.js";
 import { createHostAgentLister, formatSquadStatus, HostRosterTimeoutError, readSquadStatus } from "../../squad/health/squad-status.js";
 import { execReviewedUp } from "../../squad/lifecycle/squad-up-exec.js";
 import { acpDispatchIssue } from "../../squad/member-runtime.js";
@@ -285,7 +285,8 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           listHostAgentIds: createHostAgentLister(runClawCommand, { timeoutMs: deps.hostRosterTimeoutMs }),
         });
         if (opts.json) {
-          writeJson(status);
+          const sharedMembers = listSharedMembers(manifest).filter((ref) => authorizedSharedHome(registry, manifest, ref.id));
+          writeJson(sharedMembers.length ? { ...status, sharedMembers } : status);
           return;
         }
         for (const line of formatSquadStatus(status)) {

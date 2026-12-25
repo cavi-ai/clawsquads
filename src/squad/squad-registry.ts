@@ -16,6 +16,7 @@ import {
   listFirstClassMembers,
   listSharedMembers,
   type SquadManifest,
+  type SquadWorkflowStep,
 } from "../manifest/squad-manifest.js";
 import { backingAgentId, hasEphemeralBacking } from "../profiles/ephemeral/ephemeral-backing.js";
 import type { DoctorContext } from "./squad-method.js";
@@ -329,6 +330,27 @@ export function isAuthorizedSharedRef(
   if (!ref || ref.homeSquad !== home.id) return false;
   const member = listFirstClassMembers(home).find((entry) => entry.id === agentId);
   return isSharedWithSquad(member, consumer.id);
+}
+
+export function authorizedSharedHome(
+  registry: Pick<SquadRegistry, "byMember"> | undefined,
+  consumer: SquadManifest,
+  agentId: string,
+): SquadManifest | undefined {
+  if (!listSharedMembers(consumer).some((ref) => ref.id === agentId)) return;
+  const home = registry?.byMember(agentId)?.manifest;
+  return home && isAuthorizedSharedRef(home, consumer, agentId) ? home : undefined;
+}
+
+export function authorizedSharedIds(registry: Pick<SquadRegistry, "byMember">, consumer: SquadManifest): string[] {
+  return listSharedMembers(consumer).filter((ref) => authorizedSharedHome(registry, consumer, ref.id)).map((ref) => ref.id);
+}
+
+/** A shared runner's spawn labels resolve in its home squad. */
+export function sharedWorkflowProfileError(manifest: SquadManifest, step: SquadWorkflowStep): string | undefined {
+  if (step.ephemeral && listSharedMembers(manifest).some((ref) => ref.id === step.runner)) {
+    return `step ${JSON.stringify(step.id)} ephemeral: use a member of squad ${manifest.id} to run profile ${JSON.stringify(step.ephemeral)}`;
+  }
 }
 
 /** Home squad id plus every consumer squad id authorized to reference `agentId` via `sharedMembers`. */

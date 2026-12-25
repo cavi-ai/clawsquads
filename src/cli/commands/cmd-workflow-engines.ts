@@ -105,7 +105,7 @@ function registerCompareCommand(scope: WorkflowCommandScope): void {
 }
 
 function registerImportGraphCommand(scope: WorkflowCommandScope): void {
-  const { api, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
+  const { api, writeJson, registry, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("import-graph")
     .description("Import a declarative Graph v1 JSON file as a pending workflow proposal (writes no manifest)")
@@ -136,7 +136,7 @@ function registerImportGraphCommand(scope: WorkflowCommandScope): void {
         ...(opts.project?.trim() ? { project: opts.project.trim() } : {}),
       });
       if (!imported.ok) return workflowFail(opts, imported.errors);
-      const checked = validateWorkflowProposal(manifest, imported.workflow, api.config);
+      const checked = validateWorkflowProposal(manifest, imported.workflow, api.config, registry);
       if (!checked.ok) return workflowFail(opts, checked.errors);
       const stored = await workflowProposals.put(squadId, checked.workflow, opts.by?.trim() || undefined);
       if (!stored.ok) return workflowFail(opts, stored.errors);

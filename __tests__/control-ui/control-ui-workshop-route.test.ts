@@ -117,7 +117,8 @@ describe("the Workshop view's read", () => {
     const { read } = harness();
     const page = await read("");
     expect(page.statusCode).toBe(200);
-    expect(page.body).toContain('<a href="#workshop">Workshop</a>');
+    expect(page.body).toContain('<a href="#workflows">Workflows</a>');
+    expect(page.body).toContain('id: "workshop", label: "Workshop"');
     expect(page.body).toContain('<section class="view" id="view-workshop" hidden></section>');
   });
 });

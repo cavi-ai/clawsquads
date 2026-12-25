@@ -174,7 +174,7 @@ export async function runGradeSuggestionAction(
       goal: workflow.goal,
       ...(workflow.engine ? { engine: workflow.engine } : {}),
       ...(workflow.project ? { project: workflow.project } : {}),
-    }, deps.readHostConfig?.());
+    }, deps.readHostConfig?.(), deps.registry);
     if (!validated.ok) return validated;
     if (workflow.steps.some((step) => step.approval && !validated.workflow.steps.find((next) => next.id === step.id)?.approval)) {
       return { ok: false, errors: ["The proposed workflow removed a required approval."] };

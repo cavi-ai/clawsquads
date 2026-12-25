@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { WorkshopMode } from "../config.js";
 import type { SquadNotifications } from "../notifications.js";
-import { notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
+import { notAMemberMessage, resolveNamedCaller, type SquadRegistry, type SquadRouter } from "../squad/squad-registry.js";
 import type { WorkflowApplier } from "./workflow-apply.js";
 import { workflowRevision } from "./workflow-run.js";
 import { proposalDigest, validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
@@ -19,6 +19,7 @@ import { failureText } from "../values.js";
 
 export type SquadWorkflowToolDeps = {
   router: SquadRouter;
+  registry?: Pick<SquadRegistry, "byMember">;
   store: WorkflowProposalStore;
   apply: WorkflowApplier;
   readHostConfig?: () => unknown;
@@ -40,7 +41,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
           ? "A standing member's submission is saved to the squad at once. "
           : "A coordinator's submission is saved to the squad at once. Other members' submissions wait for the operator. ") +
         "A change that removes an approval from a saved workflow waits for the operator in the Workshop. " +
-        "Every step's runner must be a standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
+        "Every step's runner must be an owned or authorized shared standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
       parameters: Type.Object({
         workflow: Type.Object(
           {
@@ -91,7 +92,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         if (input.squad && input.squad !== manifest.id) {
           throw new SquadToolError(`You are a member of squad ${manifest.id}, not ${JSON.stringify(input.squad)}; a workflow is proposed for your own squad.`);
         }
-        const checked = validateWorkflowProposal(manifest, input.workflow, deps.readHostConfig?.());
+        const checked = validateWorkflowProposal(manifest, input.workflow, deps.readHostConfig?.(), deps.registry);
         if (!checked.ok) {
           throw new SquadToolError(`Workflow not submitted:\n- ${checked.errors.join("\n- ")}`);
         }

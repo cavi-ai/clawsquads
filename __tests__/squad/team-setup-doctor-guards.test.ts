@@ -191,6 +191,15 @@ describe("team-setup doctor guards", () => {
     expect(byCode(nine, "ephemeral-roster-bloat")).toHaveLength(1);
   });
 
+  it("reports a named skill missing from an otherwise populated binding list", () => {
+    const profile = { id: "reader", purpose: "Follow skills/release/SKILL.md", skills: ["skills/triage/SKILL.md"] };
+    expect(byCode(manifest({ ephemerals: [profile] }), "ephemeral-prose-skill-unbound")).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("skills/release/SKILL.md") }),
+    ]);
+    expect(byCode(manifest({ ephemerals: [{ ...profile, skills: [...profile.skills, "./skills/release/SKILL.md"] }] }),
+      "ephemeral-prose-skill-unbound")).toEqual([]);
+  });
+
   it("accepts authorized sharedMembers in workflow-unknown-runner and board-sync, while rejecting unknown ids", () => {
     const withShared = manifest({
       sharedMembers: [{ id: "orion-lead", homeSquad: "dev", role: "advisor" }],

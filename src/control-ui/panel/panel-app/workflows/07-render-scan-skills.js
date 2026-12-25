@@ -359,6 +359,7 @@ async function saveMcpProfiles() {
 function workflowRunnerOptions() {
   var ids = [];
   for (var i = 0; i < SNAPSHOT.members.length; i++) ids.push(SNAPSHOT.members[i].id);
+  if (SNAPSHOT.authorizedSharedMembers) ids = ids.concat(SNAPSHOT.authorizedSharedMembers);
   for (var j = 0; j < SNAPSHOT.ephemerals.length; j++) ids.push(SNAPSHOT.ephemerals[j].id);
   return ids;
 }

@@ -13,32 +13,7 @@ document.addEventListener("click", function (ev) {
   }
   var sub = ev.target.closest("[data-subtab]");
   if (sub) {
-    var subParts = String(sub.getAttribute("data-subtab") || "").split(":");
-    var subGroup = subParts[0];
-    var subTab = subParts[1] || "";
-    if (subGroup === "workflows") {
-      if (subTab === "workshop") {
-        go("#workshop");
-      } else {
-        state.workflowsSubtab = subTab === "swarm" ? "swarm" : "dag";
-        if (state.view !== "#workflows") go("#workflows");
-        else render();
-      }
-    } else if (subGroup === "results") {
-      go(subTab === "records" ? "#records" : "#results");
-    } else if (subGroup === "board") {
-      if (subTab === "journey") {
-        go("#journey");
-      } else {
-        state.boardSubtab = subTab === "dashboards" ? "dashboards" : "kanban";
-        if (state.view !== "#cabinet") go("#cabinet");
-        else render();
-      }
-    } else if (subGroup === "members") {
-      state.membersSubtab = subTab === "shared" || subTab === "staffing" ? subTab : "roster";
-      if (state.view !== "#select") go("#select");
-      else render();
-    }
+    activateSubtab(sub.getAttribute("data-subtab"));
     return;
   }
   var cr = ev.target.closest("[data-create]");

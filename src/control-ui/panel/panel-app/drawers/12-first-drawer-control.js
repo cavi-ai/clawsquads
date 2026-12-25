@@ -205,6 +205,7 @@ function render(discardDrawerDraft) {
   // Same-drawer re-renders (a poll tick, the catalog landing, an error retry) must not drop the
   // operator's keyboard position: remember which drawer control has focus, and its caret.
   var focusedEl = document.activeElement;
+  var focusedSubtab = focusedEl?.matches?.(".sub-pill");
   // Read before the drawer is rebuilt: afterwards focusedEl is detached and closest() finds nothing.
   var focusInDrawer = !!(drawerKey === state._drawerKey && focusedEl && focusedEl.closest && focusedEl.closest("#drawer"));
   var focusKey = focusInDrawer ? drawerFocusKey(focusedEl) : null;
@@ -331,6 +332,7 @@ function render(discardDrawerDraft) {
   loadAvatars();
   libraryAfterRender();
   inferenceAfterRender();
+  if (focusedSubtab && document.activeElement === document.body) focusActiveSubtab();
 }
 
 /** Tells the gateway this squad's tab is open and whether it is in view, at most once a minute and at once when it
@@ -377,6 +379,9 @@ async function poll() {
     // Workflow proposals an agent submitted while the tab was open ride the live poll.
     if (state.live && Array.isArray(state.live.workflowProposals) && SNAPSHOT.configured !== false) {
       SNAPSHOT.workflowProposals = state.live.workflowProposals;
+    }
+    if (Array.isArray(live?.authorizedSharedMembers) && SNAPSHOT.configured !== false) {
+      SNAPSHOT.authorizedSharedMembers = live.authorizedSharedMembers;
     }
   }
   // D10's stranded check only resolves once live gateway data exists, which never happens before

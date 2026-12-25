@@ -261,12 +261,18 @@ export const TEAM_RULES: readonly MethodRule[] = [
     severity: "warn",
     summary: "ephemerals that mention skills in prose bind them explicitly in skills[]",
     check: (m) => m.ephemerals.flatMap((e, i) => {
-      if (e.skills?.length) return [];
       const prose = [e.purpose, e.persona].filter(Boolean).join("\n");
       if (!PROSE_SKILL_REF_RE.test(prose)) return [];
+      const normalize = (ref: string) => ref.replace(/^\.\//, "");
+      const bound = new Set(e.skills?.map(normalize));
+      const refs = new Set((prose.match(/[\w./@-]+\/SKILL\.md\b|[\w./@-]+\.skill\b/gi) ?? []).map(normalize));
+      const missing = [...refs].filter((ref) => !bound.has(ref));
+      if (bound.size && !missing.length) return [];
       return [{
         path: `ephemerals.${i}.skills`,
-        message: `${JSON.stringify(e.id)} references a skill in prose (purpose/persona) without binding it in skills[]`,
+        message: missing.length
+          ? `${JSON.stringify(e.id)} references unbound skills in prose: ${missing.join(", ")}`
+          : `${JSON.stringify(e.id)} references a skill in prose (purpose/persona) without binding it in skills[]`,
         fix: "Bind the referenced skill path or ref explicitly in skills[] so it is loaded and verifiable at runtime.",
       }];
     }),

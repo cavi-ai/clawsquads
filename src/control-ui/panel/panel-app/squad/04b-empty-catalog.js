@@ -594,6 +594,7 @@ function renderSharedServicesView() {
   }
   var parts = [];
   if (inbound.length) {
+    var authorized = SNAPSHOT.authorizedSharedMembers || [];
     var inCards = "";
     for (var i = 0; i < inbound.length; i++) {
       var ref = inbound[i];
@@ -605,6 +606,7 @@ function renderSharedServicesView() {
       }
       var gwWord = gw === null ? "Status unknown" : gw ? "On gateway" : "Not on gateway";
       var meta = '<span class="shared-chip">Shared · from ' + esc(ref.homeSquad) + "</span>";
+      meta += '<span class="chip">' + (authorized.includes(ref.id) ? "Authorized" : "Authorization required") + "</span>";
       if (ref.role) meta += '<span class="chip">' + esc(ref.role) + "</span>";
       if (ref.domain) meta += '<span class="chip">' + esc(ref.domain) + "</span>";
       inCards +=
@@ -615,7 +617,7 @@ function renderSharedServicesView() {
         '<div class="shared-card-meta"><button type="button" class="btn ghost sm" data-id="' + esc(ref.id) + '">Inspect</button></div>' +
         "</article>";
     }
-    parts.push('<section class="panel shared-services-panel"><h2>Attached from other squads <span class="count">' + inbound.length + '</span></h2><p class="dim">Specialists owned by another home squad and authorized for work here.</p><div class="shared-grid">' + inCards + "</div></section>");
+    parts.push('<section class="panel shared-services-panel"><h2>Attached from other squads <span class="count">' + inbound.length + '</span></h2><div class="shared-grid">' + inCards + "</div></section>");
   }
   if (outbound.length) {
     var outCards = "";

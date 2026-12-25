@@ -2,8 +2,8 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
 import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
-import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
-import { verifyBoardDispatch, verifyLocalCardRoute } from "../../../squad/routing/model-routing.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
+import { verifyBoardDispatch, verifyLocalCardRoute, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
 import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
@@ -169,6 +169,14 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   }
   if (dispatching) {
     const config = deps.readHostConfig?.();
+    if (link?.squadId === manifest.id && typeof card.agentId === "string" &&
+        !listFirstClassMembers(manifest).some((member) => member.id === card.agentId)) {
+      try {
+        await verifySharedRunnerRoute(manifest, card.agentId, squadForMember(card.agentId), { run: deps.run, hostConfig: config, callGateway: deps.callGateway });
+      } catch (error) {
+        return { errors: [formatErrorMessage(error)] };
+      }
+    }
     const issue = await acpDispatchIssue(manifest, [card.agentId], config) ?? (usePort ? undefined : cardConfinementIssue(card, config));
     if (issue) return { errors: [issue] };
   }

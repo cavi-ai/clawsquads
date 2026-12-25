@@ -335,6 +335,32 @@ function tier2BadgeCount(group, id) {
   }
   return { count: 0, tone: "" };
 }
+function focusActiveSubtab() {
+  var tab = document.querySelector('.view:not([hidden]) .sub-pill[aria-selected="true"]');
+  if (tab) tab.focus({ preventScroll: true });
+}
+function activateSubtab(key) {
+  var parts = key.split(":");
+  var group = parts[0];
+  var tab = parts[1];
+  var view;
+  if (group === "workflows") {
+    view = tab === "workshop" ? "#workshop" : "#workflows";
+    if (view === "#workflows") state.workflowsSubtab = tab;
+  } else if (group === "results") {
+    view = tab === "records" ? "#records" : "#results";
+  } else if (group === "board") {
+    view = tab === "journey" ? "#journey" : "#cabinet";
+    if (view === "#cabinet") state.boardSubtab = tab;
+  } else if (group === "members") {
+    view = "#select";
+    state.membersSubtab = tab;
+  }
+  if (!view) return;
+  if (view === state.view) render();
+  else go(view);
+  focusActiveSubtab();
+}
 /** Builds the Tier-2 sub-tab bar HTML for workflows, results, board, or members. */
 function renderTier2Bar(group) {
   var labelMap = { workflows: "Workflows", results: "Results", board: "Board", members: "Members" };
@@ -368,7 +394,7 @@ function renderTier2Bar(group) {
       ? '<span class="sub-count' + (badge.tone ? " " + badge.tone : "") + '">' + badge.count + "</span>"
       : "";
     pills +=
-      '<button type="button" role="tab" aria-selected="' + (d.active ? "true" : "false") + '" class="sub-pill' + (d.active ? " on" : "") + '" data-subtab="' + esc(group + ":" + d.id) + '">' +
+      '<button type="button" role="tab" aria-selected="' + (d.active ? "true" : "false") + '" class="sub-pill' + (d.active ? " on" : "") + '" data-subtab="' + esc(group + ":" + d.id) + '" tabindex="' + (d.active ? "0" : "-1") + '">' +
       esc(d.label) + badgeHtml + "</button>";
   }
   var ownedCount = SNAPSHOT && Array.isArray(SNAPSHOT.members) ? SNAPSHOT.members.length : 0;

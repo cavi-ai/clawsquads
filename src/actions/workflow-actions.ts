@@ -2,7 +2,8 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { askAgentForJson } from "../runners/ask-coordinator.js";
 import { askModelForJson } from "../runners/ask-model.js";
 import { verifyModelRoutes } from "../squad/routing/model-routing.js";
-import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listProjects, listSharedMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { authorizedSharedHome } from "../squad/squad-registry.js";
 import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
 import type { WorkflowEngineAdapter } from "../workflow/engine-adapter.js";
 import {
@@ -36,12 +37,14 @@ async function designRouteFailure(deps: PanelActionDeps, manifest: SquadManifest
   }
 }
 
-function workflowRosterPrompt(manifest: SquadManifest): string {
+function workflowRosterPrompt(manifest: SquadManifest, registry: PanelActionDeps["registry"]): string {
   const roster = listFirstClassMembers(manifest).map(({ id, tier, role, domain, delegates }) =>
     ({ id, tier, role, domain, delegates }));
   const profiles = manifest.ephemerals.map(({ id, purpose, owner, memory }) => ({ id, purpose, owner, memory }));
+  const shared = listSharedMembers(manifest).filter((ref) => authorizedSharedHome(registry, manifest, ref.id));
   return `Choose every step's runner only from this roster.\n` +
     `Standing members: ${JSON.stringify(roster)}\n` +
+    (shared.length ? `Authorized shared standing members: ${JSON.stringify(shared)}\n` : "") +
     `Ephemeral profiles: ${JSON.stringify(profiles)}\n` +
     'Only standing members can run a Workboard card. Use "ephemeral" for an optional profile the runner should spawn. ' +
     'When a profile has an owner, that owner must run the step. Private profiles keep notes between runs. ' +
@@ -66,7 +69,7 @@ function validateDesignReply(
       return { ok: false, errors: [`Project ${projectId} changed during workflow design. Review the project and ask again.`] };
     }
   }
-  return validateWorkflowProposal(latest, draft, deps.readHostConfig?.());
+  return validateWorkflowProposal(latest, draft, deps.readHostConfig?.(), deps.registry);
 }
 
 export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>, model?: string): Promise<PanelActionResult> {
@@ -83,7 +86,7 @@ export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadM
     `Design a workflow — a graph of steps with dependencies — for squad ${JSON.stringify(manifest.id)} ` +
     `to accomplish this goal:\n\n${goal}\n\n` +
     (project ? `The workflow is scoped to the project ${JSON.stringify(project.name ?? project.id)} at ${JSON.stringify(project.path)}; plan its steps for work in that folder.\n\n` : "") +
-    workflowRosterPrompt(manifest) +
+    workflowRosterPrompt(manifest, deps.registry) +
     `Reply with one JSON object, every key and string double-quoted, in exactly this shape:\n` +
     `{"id":"review-a-change","name":"Review a change","goal":"...","steps":[` +
     `{"id":"plan","title":"Plan the change","runner":"<roster id>"},` +
@@ -186,7 +189,7 @@ export async function runWorkflowRefine(
   if (instruction.length > MAX_REFINE_INSTRUCTION_CHARS) {
     return { ok: false, errors: [`instruction must be at most ${MAX_REFINE_INSTRUCTION_CHARS} characters`] };
   }
-  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow, deps.readHostConfig?.());
+  const parsedCurrent = validateWorkflowProposal(manifest, args.workflow, deps.readHostConfig?.(), deps.registry);
   if (!parsedCurrent.ok) return parsedCurrent;
   const current = parsedCurrent.workflow;
   const stepId = str(args.stepId)?.trim() || undefined;
@@ -201,7 +204,7 @@ export async function runWorkflowRefine(
     `Instruction: ${instruction}\n\n` +
     `${scopeLine}\n\n` +
     `Current workflow JSON:\n${JSON.stringify(current, null, 2)}\n\n` +
-    workflowRosterPrompt(manifest) +
+    workflowRosterPrompt(manifest, deps.registry) +
     `Reply with one JSON object representing the FULL updated workflow, double-quoted, preserving "id": ${JSON.stringify(current.id)}.`;
   const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
   const failure = await designRouteFailure(deps, manifest, model);
@@ -463,7 +466,7 @@ export function runWorkflowGraphImport(
     ...(project ? { project } : {}),
   });
   if (!imported.ok) return { ok: false, errors: imported.errors };
-  const checked = validateWorkflowProposal(manifest, imported.workflow, deps.readHostConfig?.());
+  const checked = validateWorkflowProposal(manifest, imported.workflow, deps.readHostConfig?.(), deps.registry);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, proposal: checked.workflow, graphId: imported.graph.id };
 }

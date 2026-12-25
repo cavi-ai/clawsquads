@@ -51,7 +51,7 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
   // Workflow proposals agents submitted (CLI or squad_workflow_propose), waiting for approval; each
   // carries the errors it has against the squad as it is now, so the tab shows those instead of Approve.
   const workflowProposalsFor = async (manifest: SquadManifest) =>
-    viewPendingProposals(manifest, await workflowProposals.list(manifest.id), readHostConfig());
+    viewPendingProposals(manifest, await workflowProposals.list(manifest.id), readHostConfig(), registry);
   const skillChangesFor = (manifest: SquadManifest) =>
     ledger
       .listSkillChanges(listFirstClassMembers(manifest).map((m) => m.id))

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
+import { workshopMarkup } from "../../../src/control-ui/data/views/workshop-view.js";
+import { workshopItems } from "../../../src/workshop/workshop-items.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { PanelSnapshot } from "../../../src/control-ui/panel/panel-data.js";
@@ -78,6 +80,46 @@ function makeSnapshot(over: Record<string, unknown> = {}): PanelSnapshot {
 }
 
 describe("Two-Tier Workspace navigation shell", () => {
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("preserves keyboard focus and an open Workshop diff in Chrome", async ({ onTestFinished }) => {
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    onTestFinished(() => browser.close(), 20_000);
+    const page = await browser.newPage({ viewport: { width: 1160, height: 780 } });
+    page.setDefaultTimeout(5_000);
+    const snapshot = makeSnapshot({ installed: true, readOnly: true, skillChanges: [
+      { id: "change", member: "pac", skillName: "captions", action: "updated", updatedAt: Date.now() },
+    ] });
+    const items = workshopItems(makeManifest(), { suggestions: [], proposals: [{
+      submittedAt: "2026-01-01T00:00:00Z",
+      workflow: { id: "edit", steps: Array.from({ length: 12 }, (_, i) => ({ id: `edit-${i}`, title: `Edit scene ${i}`, runner: "pac" })) },
+    }] });
+    await page.setContent(renderPanelHtml(snapshot));
+    await page.evaluate((html) => {
+      const panel = window as unknown as { go(view: string): void; state: { workshop: object } };
+      panel.state.workshop = { squad: "media", html };
+      panel.go("#cabinet");
+    }, workshopMarkup(items, [], "propose"));
+    const kanban = page.getByRole("tab", { name: "Kanban" });
+    const dashboards = page.getByRole("tab", { name: "Dashboards" });
+    await kanban.focus();
+    await page.keyboard.press("ArrowRight");
+    expect(await dashboards.getAttribute("aria-selected")).toBe("true");
+    await page.keyboard.press("Enter");
+    expect(await dashboards.evaluate((el) => document.activeElement === el)).toBe(true);
+    await page.evaluate(() => (window as unknown as { render(): void }).render());
+    expect(await dashboards.evaluate((el) => document.activeElement === el)).toBe(true);
+
+    await page.locator('.views [href="#workflows"]').click();
+    await page.getByRole("tab", { name: /Workshop/ }).click();
+    const diff = page.locator(".ws-raw-diff");
+    await diff.locator("summary").click();
+    const scroll = await diff.locator("pre").evaluate((el) => { el.scrollTop = 80; return el.scrollTop; });
+    expect(scroll).toBeGreaterThan(0);
+    await page.locator("[data-skill-open]").click();
+    expect(await diff.getAttribute("open")).not.toBeNull();
+    expect(await diff.locator("pre").evaluate((el) => el.scrollTop)).toBe(scroll);
+  }, 20_000);
+
   it("renders exactly 6 primary tabs + right-aligned New squad CTA while keeping all 10 view sections", () => {
     const html = renderPanelHtml(makeSnapshot());
     const navMatch = html.match(/<nav class="views">([\s\S]*?)<\/nav>/);
@@ -190,9 +232,9 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
   it("renders inbound sharedMembers and outbound sharedWith members safely", () => {
     const rawManifest = {
       ...makeManifest(),
-      sharedMembers: [{ id: "scout", homeSquad: "ops<x>", role: "research", domain: "research" }],
+      sharedMembers: [{ id: "scout", homeSquad: "ops<x>", role: "research", domain: "research" }, { id: "revoked", homeSquad: "ops" }],
     };
-    const snap = makeSnapshot({ manifest: rawManifest });
+    const snap = makeSnapshot({ manifest: rawManifest, authorizedSharedMembers: ["scout"] });
     const body =
       "function memberLive() { return { c: { counts: { running: 1, done: 2 } } }; }\n" +
       "function gwStatus(id) { return id === 'scout' ? true : null; }\n" +
@@ -201,6 +243,8 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
       "\nreturn renderSharedServicesView;";
     const html = (makeFn("SNAPSHOT", body)(snap) as () => string)();
     expect(html).toContain("Attached from other squads");
+    expect(html).toMatch(/<b>Scout<\/b>[^]*?>Authorized</);
+    expect(html).toMatch(/<b>revoked<\/b>[^]*?>Authorization required</);
     expect(html).toContain("Shared · from ops&lt;x&gt;");
     expect(html).not.toContain("ops<x>");
     expect(html).toContain("3 cards");
@@ -271,21 +315,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     }) as () => string)();
     expect(linkHtml).toBe('<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">2 skills changed · Review in Workshop →</a></div>');
 
-    const workshopFn = makeFn(
-      "viewHead",
-      "renderTier2Bar",
-      "workshopViewMarkup",
-      "renderSkillChangesStrip",
-      'var WORKSHOP_DRAWN = "";\n' + extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto") + "\nreturn renderWorkshopInto;",
-    )(
-      () => "<h/>",
-      (group: string) => `<t2>${group}</t2>`,
-      () => "<ws/>",
-      () => "<skills/>",
-    ) as (el: { innerHTML: string; firstChild: unknown }) => void;
-    const el = { innerHTML: "", firstChild: null as unknown };
-    workshopFn(el);
-    expect(el.innerHTML).toBe('<h/><t2>workflows</t2><ws/><div class="ws-skill-changes"><skills/></div>');
+    expect(extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto")).toContain('renderTier2Bar("workflows")');
   });
 
   it("mounts #swarm-overview-root only when workflowsSubtab is swarm and removes stale root on DAG", () => {
@@ -318,7 +348,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
       PANEL_APP_SOURCE.indexOf('document.addEventListener("click", function (ev) {\n  var wfItem = ev.target.closest(".wf-menu button");'),
     );
     const handlerBody = clickChunk.slice(0, clickChunk.indexOf("\n});") + 3);
-    makeFn("document", "state", "go", "render", handlerBody)(doc, state, go, render);
+    makeFn("document", "state", "go", "render", "focusActiveSubtab", fns(["activateSubtab"]) + "\n" + handlerBody)(doc, state, go, render, vi.fn());
 
     const clickAttr = (attr: string, val: string) => {
       listeners.click!({

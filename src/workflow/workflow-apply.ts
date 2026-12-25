@@ -81,7 +81,7 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
     if (options?.coordinator && options.coordinator !== current.coordinator.id) {
       return { ok: false, errors: ["The squad coordinator changed before the write."] };
     }
-    const checked = validateWorkflowProposal(current, workflow, deps.readHostConfig?.());
+    const checked = validateWorkflowProposal(current, workflow, deps.readHostConfig?.(), deps.registry);
     if (!checked.ok) return checked;
     const existing = current.workflows ?? [];
     const previous = existing.find((wf) => wf.id === checked.workflow.id);

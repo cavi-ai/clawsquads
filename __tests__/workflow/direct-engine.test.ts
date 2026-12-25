@@ -19,6 +19,7 @@ import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/l
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 const dirs: string[] = [];
 
@@ -53,6 +54,29 @@ function agentOk(text: string): ClawCommandResult {
 }
 
 describe("direct workflow engine (zero Workboard dependency)", () => {
+  it.each(["direct", "lobster"])("checks the home policy before dispatching a shared runner via %s", async (engine) => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-shared-direct-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = { id: "shared", steps: [{ id: "research", title: "Research", runner: "researcher" }] };
+    const manifest = squad({ sharedDir: path.join(stateDir, "shared"), workflows: [workflow], sharedMembers: [{ id: "researcher", homeSquad: "services" }] });
+    const home = squad({ id: "services", coordinator: { id: "researcher", sharedWith: ["os-squad"] }, specialists: [] });
+    const entry = { id: "services", path: "/services/squad.json", manifest: home };
+    const calls: string[][] = [];
+    const run = async (argv: string[]) => { calls.push(argv); return agentOk("done"); };
+    const start = (registry: ReturnType<typeof createStaticRegistry>) => engine === "direct"
+      ? runDirectWorkflow({ manifest, workflow, registry, stateDir, run })
+      : runSquadLobsterWorkflow({ manifest, workflow, registry, stateDir, direct: true, approvals: { run } });
+    const revoked = { ...home, coordinator: { ...home.coordinator, sharedWith: ["other"] } };
+    expect(await start(createStaticRegistry([{ ...entry, manifest: revoked }]))).toMatchObject({
+      ok: false, errors: [expect.stringMatching(/researcher.*not authorized/)],
+    });
+    expect(calls).toEqual([]);
+    const result = await start(createStaticRegistry([entry]));
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(0, 3)).toEqual(["agent", "--agent", "researcher"]);
+  });
+
   it("rejects a project that requires a worktree before calling an agent", async () => {
     const workflow: SquadWorkflow = { id: "isolated", project: "repo", steps: [{ id: "write", title: "Write", runner: "lead" }] };
     const manifest = squad({ workflows: [workflow], projects: [{ id: "repo", path: "/tmp/sample-repo", isolate: "worktree" }] });

@@ -11,7 +11,7 @@ import {
 import { PROFILE_LABEL_PREFIX } from "./profiles/ephemeral/ephemeral-spawn-hook.js";
 import { clusterMcpTools, MAX_PROFILE_TOOLS, toProposalEphemerals } from "./profiles/mcp-profiler.js";
 import { MAX_PROPOSAL_EPHEMERALS } from "./squad/proposals/squad-proposals.js";
-import { notAMemberMessage, resolveCaller, type SquadRouter } from "./squad/squad-registry.js";
+import { authorizedSharedHome, notAMemberMessage, resolveCaller, type SquadRegistry, type SquadRouter } from "./squad/squad-registry.js";
 import { buildSquadBrief, formatSquadBriefDetail } from "./squad/health/squad-brief.js";
 import { buildSquadRoster, formatSquadRoster } from "./squad/squad-roster.js";
 import { registerSwarmTools } from "./swarm/swarm-tools.js";
@@ -20,6 +20,7 @@ import { failureText } from "./values.js";
 export type SquadToolDeps = {
   /** The caller's squad, by the agent id the host reports for the tool call. */
   router: SquadRouter;
+  registry?: Pick<SquadRegistry, "byMember">;
 };
 
 export function registerSquadTools(api: OpenClawPluginApi, deps: SquadToolDeps): void {
@@ -47,8 +48,11 @@ export function registerSquadTools(api: OpenClawPluginApi, deps: SquadToolDeps):
           const squads = router.squadIds();
           return { content: [{ type: "text", text: notAMemberMessage(caller.agentId, squads) }], details: { squad: null, squads } };
         }
-        const roster = buildSquadRoster(manifest, caller.agentId);
-        const brief = caller.agentId ? buildSquadBrief(manifest, caller.agentId) : undefined;
+        const rosterManifest = manifest.sharedMembers?.length
+          ? { ...manifest, sharedMembers: manifest.sharedMembers.filter((ref) => authorizedSharedHome(deps.registry, manifest, ref.id)) }
+          : manifest;
+        const roster = buildSquadRoster(rosterManifest, caller.agentId);
+        const brief = caller.agentId ? buildSquadBrief(rosterManifest, caller.agentId) : undefined;
         const detail = brief ? formatSquadBriefDetail(brief) : "";
         return {
           content: [{ type: "text", text: formatSquadRoster(roster) + (detail ? "\n\n" + detail : "") }],

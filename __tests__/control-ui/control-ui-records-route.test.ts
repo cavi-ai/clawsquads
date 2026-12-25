@@ -154,7 +154,8 @@ describe("the Records view's reads", () => {
     const { read, calls } = harness();
     const page = await read("");
     expect(page.statusCode).toBe(200);
-    expect(page.body).toContain('<a href="#records">Records</a>');
+    expect(page.body).toContain('<a href="#results">Results</a>');
+    expect(page.body).toContain('id: "records", label: "Run Records"');
     expect(page.body).toContain('<section class="view" id="view-records" hidden></section>');
     expect(boardReads(calls)).toBe(0);
   });

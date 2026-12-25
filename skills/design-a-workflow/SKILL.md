@@ -29,8 +29,8 @@ Confirm the target squad id with the operator before reading its roster.
 openclaw clawsquads status --squad <squad-id> --json
 ```
 
-Use the coordinator, standing specialists, and authorized `sharedMembers` from this roster as runner ids. An ephemeral is a
-spawn profile that a standing member can use for scoped work (set `ephemeral: <id>` on the step alongside its standing `runner`).
+Use the coordinator, standing specialists, and authorized `sharedMembers` from this roster as runner ids. Set `ephemeral: <id>`
+on a step assigned to one of the squad's own standing members to run a profile for scoped work.
 
 ## 4. Recommend a proven pattern or design custom steps
 

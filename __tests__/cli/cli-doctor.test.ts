@@ -35,7 +35,7 @@ async function writeManifest(root: string, manifest: Record<string, unknown>): P
       { id: "vale", role: "builder", domain: "delivery", identity: { emoji: "🔨" } },
       { id: "rue", role: "reviewer", domain: "review", identity: { emoji: "🔍" } },
     ],
-    ephemerals: [{ id: "scout", purpose: "survey", model: "acme/one", identity: { emoji: "🛰️" } }],
+    ephemerals: [{ id: "scout", purpose: "survey", model: "acme/one", identity: { emoji: "🛰️" }, tools: { allow: ["read"] }, runTimeoutSeconds: 120 }],
     ...manifest,
   }));
   return file;

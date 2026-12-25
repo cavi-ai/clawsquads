@@ -12,7 +12,8 @@ import type { LedgerStatus, WorkflowApprovalPort } from "../../ledger/ledger-typ
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
-import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
+import { verifySharedRunnerRoutes, verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
+import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
 import type { WorkboardPort } from "../../host/host-port.js";
 import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
@@ -271,6 +272,7 @@ function directBoardFor(
 
 async function prepareLobsterHandoff(
   board: WorkboardPort, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflowStep, runKey: string, startedAt: number,
+  sharedHome?: SquadManifest,
 ): Promise<string> {
   const parents: string[] = [];
   if (step.needs?.length) {
@@ -290,7 +292,7 @@ async function prepareLobsterHandoff(
       parents.push(parent);
     }
   }
-  const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: 1, parents, handoff: "internal", engine: "direct" });
+  const built = buildWorkflowStepCardSpec({ manifest, sharedHome, workflow, step, run: 1, parents, handoff: "internal", engine: "direct" });
   if (!built.ok) throw new Error(built.errors.join("\n"));
   const created = await board.createCard({ ...built.spec, idempotencyKey: lobsterWorkflowCardKey(manifest.id, workflow.id, runKey, step.id), status: "blocked" });
   if (!created.ok) throw new Error(created.errors.join("\n"));
@@ -308,6 +310,7 @@ function directStepRegistry(
   workflow: SquadWorkflow,
   run: ClawCommandRunner,
   runKey: string,
+  registry: RunSquadLobsterOptions["registry"],
   handoff?: { board: WorkboardPort; hostConfig: unknown },
 ) {
   const board = handoff && boardSupportsAttachments(handoff.board) && usesOpenShellHandoff(manifest, handoff.hostConfig, workflow) &&
@@ -339,9 +342,10 @@ function directStepRegistry(
       ctx.assertInvocationCurrent?.();
       ctx.onNonRetryableSideEffect?.();
       const startedAt = Date.now();
-      const cardId = board ? await prepareLobsterHandoff(board, manifest, workflow, step, runKey, startedAt) : undefined;
+      const sharedHome = authorizedSharedHome(registry, manifest, step.runner);
+      const cardId = board ? await prepareLobsterHandoff(board, manifest, workflow, step, runKey, startedAt, sharedHome) : undefined;
       const handoffInstruction = board && (step.inputs?.length || step.outputs?.length) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
-      const raw = await runDirectWorkflowStep({ run }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
+      const raw = await runDirectWorkflowStep({ run, registry }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
       let result = raw;
       if (raw.ok && board && cardId && (step.inputs?.length || step.outputs?.length)) {
         const shown = await board.showCard(cardId).catch(() => undefined);
@@ -419,6 +423,7 @@ async function recordCheckpoint(
 
 export type RunSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
+  registry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   direct?: boolean;
   args?: Record<string, unknown>;
@@ -430,11 +435,18 @@ export type RunSquadLobsterOptions = GatewayInvokeOptions & {
 };
 
 async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSquadLobsterOptions, workflow?: SquadWorkflow) {
-  if (!needsDispatchCheck(options.manifest)) return;
   if (options.manifest.modelRouting !== "local-only") {
-    if (!workflow) throw new Error("Cannot verify the ACP runners of a removed workflow.");
+    if (!workflow) {
+      if (needsDispatchCheck(options.manifest)) throw new Error("Cannot verify the ACP runners of a removed workflow.");
+      return;
+    }
+    const runners = workflow.steps.map(step => step.runner);
+    await verifySharedRunnerRoutes(options.manifest, workflow, {
+      registry: options.registry, run: options.approvals?.run, hostConfig: options.hostConfig,
+      callGateway: options.approvals?.callGateway, check: "config",
+    });
     // Lobster can run in a CLI process. squad_assign checks live availability on the target Gateway.
-    const issue = await acpDispatchIssue(options.manifest, workflow.steps.map(step => step.runner), options.hostConfig, "config");
+    const issue = await acpDispatchIssue(options.manifest, runners, options.hostConfig, "config");
     if (issue) throw new Error(issue);
     return;
   }
@@ -442,7 +454,7 @@ async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSqua
     throw new Error("Local only requires the configured OpenClaw Gateway.");
   }
   if (!workflow || !options.approvals) throw new Error("Local only requires a workflow with native OpenClaw route verification.");
-  await verifyWorkflowRoutes(options.manifest, workflow, options.approvals.run, options.hostConfig, options.approvals.callGateway);
+  await verifyWorkflowRoutes(options.manifest, workflow, options.approvals.run, options.hostConfig, options.approvals.callGateway, options.registry);
 }
 
 export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
@@ -488,7 +500,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
     await atomicWrite(pipelinePath, validated.yaml);
     const registry = directRun && directRunKey
-      ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined)
+      ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, options.registry, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined)
       : undefined;
     const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     const envelope = await runtime.runToolRequest({
@@ -510,6 +522,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
 
 export type ResumeSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
+  registry?: Pick<SquadRegistry, "byMember">;
   /** A token-only resume has no selection. Otherwise the checkpoint must name this workflow. */
   workflowId?: string;
   token?: string;
@@ -583,7 +596,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
-      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined);
+      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey, options.registry, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined);
     }
     if (!checkpoint.direct && !options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
       const approvals = options.approvals;

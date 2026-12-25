@@ -5,6 +5,7 @@ import type { PanelActionDeps } from "../actions/types.js";
 import type { WorkboardPort } from "../host/host-port.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import type { SquadRegistry } from "../squad/squad-registry.js";
 
 export const DEFAULT_WORKFLOW_ENGINE_ID = "lobster";
 
@@ -47,6 +48,7 @@ export type WorkflowEngineValidation =
 
 export type WorkflowEngineRunContext = {
   manifest: SquadManifest;
+  squadRegistry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   args?: Record<string, unknown>;
   panelDeps?: PanelActionDeps;
@@ -62,6 +64,7 @@ export type WorkflowEngineRunContext = {
 
 export type WorkflowEngineResumeContext = {
   manifest: SquadManifest;
+  squadRegistry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   token?: string;
   approvalId?: string;
