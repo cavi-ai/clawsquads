@@ -177,6 +177,21 @@ document.addEventListener("click", function (ev) {
     openLibraryPage(openBtn.dataset.libOpen);
     return;
   }
+  var forgetBtn = ev.target.closest && ev.target.closest("[data-lib-forget]");
+  if (forgetBtn) {
+    var factId = forgetBtn.getAttribute("data-lib-forget");
+    if (!factId || forgetBtn.disabled) return;
+    forgetBtn.disabled = true;
+    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "memory-forget", args: { id: factId } }, "library").then(function (body) {
+      if (!body || !body.ok) {
+        forgetBtn.disabled = false;
+        return;
+      }
+      if (state.librarySel && state.librarySel.indexOf(":" + factId) !== -1) state.librarySel = "";
+      libraryReloadNow();
+    });
+    return;
+  }
   var nodeBtn = ev.target.closest && ev.target.closest("[data-lib-node]");
   if (nodeBtn) {
     libraryChooseNode(nodeBtn.getAttribute("data-lib-node"));

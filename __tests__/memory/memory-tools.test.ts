@@ -321,3 +321,59 @@ describe("a caller the host does not identify", () => {
     expect(removed.details.removed).toBe(true);
   });
 });
+
+describe("noise filtering and OpenClaw canonical recall alignment", () => {
+  it("refuses transient BLOCKER_V1/card dumps while allowing durable escalation rules", async () => {
+    const dump = await call("squad_memory_store", {
+      text: "BLOCKER_V1\ncardId: c61bdd68\nsession: agent:pac:main\nstatus: BLOCKED\nTried:\n- Option A: fix it",
+      shared: true,
+      tags: ["blocker"],
+    }, "member-one");
+    expect(dump.details.ok).toBe(false);
+    expect(text(dump)).toContain("Workboard card");
+
+    const statusLog = await call("squad_memory_store", {
+      text: "cardId: abc123 session: agent:pac:subagent:xyz failed once",
+      shared: true,
+    }, "member-one");
+    expect(statusLog.details.ok).toBe(false);
+
+    const rule = await call("squad_memory_store", {
+      text: "Escalate blockers promptly to the coordinator and continue unblocked work.",
+      shared: true,
+      tags: ["blocker"],
+    }, "member-one");
+    expect(rule.details.ok).toBe(true);
+  });
+
+  it("bridges OpenClaw canonical recall on the default knowledge adapter without noisy unavailable warnings", async () => {
+    const fake = fakeApi();
+    const store = new SquadMemoryStore({ baseDir: path.join(root, "private") });
+    opened.push(store);
+    const search = vi.fn(async () => [{
+      corpus: "memory-core",
+      path: "MEMORY.md",
+      snippet: "Ship weekly on Thursdays",
+      score: 0.9,
+      source: "memory",
+    }]);
+    registerSquadMemoryTools(fake.api, {
+      router: router(),
+      storeFor: () => store,
+      canonicalRecall: {
+        adapterId: "openclaw-canonical",
+        adapterIds: ["knowledge", "openclaw-canonical"],
+        search,
+      },
+    });
+    const recallFactory = fake.tools.get("squad_memory_recall") as ToolFactory;
+    const recall = recallFactory({ agentId: "member-one" });
+    const hit = await recall.execute("call-1", { query: "Thursdays" });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(text(hit)).toContain("Ship weekly on Thursdays");
+
+    search.mockResolvedValueOnce(undefined as unknown as []);
+    const offline = await recall.execute("call-2", { query: "nothing" });
+    expect(text(offline)).not.toContain("Canonical memory is unavailable.");
+  });
+});

@@ -98,6 +98,22 @@ describe("libraryCounters", () => {
     const { libraryCounters } = loadCountersHelper();
     expect(libraryCounters(null)).toEqual({ facts: 0, factsByScope: [], pagesByKind: {}, shown: 0, total: 0, files: 0 });
   });
+
+  it("renders a Forget fact button with the fact id in the library reader", () => {
+    const { libraryReaderMarkup } = loadListHelpers();
+    const snap = {
+      memory: {
+        dir: "/m",
+        scopes: [
+          { label: "squad", scope: {}, facts: [{ id: "deadbeef1234", text: "Durable note", tags: [], adopted: false }] },
+        ],
+      },
+    };
+    const item = { kind: "fact", key: "fact:squad:deadbeef1234", title: "Durable note", owner: "squad", ref: { scope: "squad", index: 0 } };
+    const html = libraryReaderMarkup(item, snap, null);
+    expect(html).toContain('data-lib-forget="deadbeef1234"');
+    expect(html).toContain("Forget fact");
+  });
 });
 
 describe("bodyPosition", () => {

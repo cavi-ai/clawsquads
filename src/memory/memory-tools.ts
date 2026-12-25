@@ -7,7 +7,7 @@
 import { Type } from "typebox";
 
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
-import { MemoryScopeDeniedError, resolveMemoryAdapter } from "./index.js";
+import { MemoryScopeDeniedError, resolveMemoryAdapter, resolveMemoryAdapterId } from "./index.js";
 import type { CanonicalMemorySearchResult, MemoryAdapter } from "./memory-adapter.js";
 import type { MemoryStore } from "./types.js";
 import { mergeCanonicalRecall } from "./adapters/canonical-format.js";
@@ -34,7 +34,8 @@ export type SquadMemoryToolDeps = {
    */
   storeFor?: SquadMemoryStoreResolver;
   canonicalRecall?: {
-    adapterId: string;
+    adapterId?: string;
+    adapterIds?: readonly string[];
     search(
       ctx: OpenClawPluginToolContext, config: OpenClawPluginApi["config"], query: string, maxResults: number,
     ): Promise<CanonicalMemorySearchResult[] | undefined>;
@@ -94,6 +95,24 @@ const DOMAIN_SHARED_FIELD = Type.Optional(
   }),
 );
 
+const TRANSIENT_NOISE_REFUSAL =
+  "Transient blockers, card status logs, and session dumps belong on the Workboard card or in escalation messages, not durable squad memory.";
+
+/** Refuse raw escalation/incident dumps while still allowing durable rules about blockers. */
+export function transientMemoryNoiseReason(text: string, tags?: readonly string[]): string | undefined {
+  if (/\bBLOCKER_V1\b/i.test(text) || /\bstatus\s*:\s*BLOCKED\b/i.test(text)) {
+    return TRANSIENT_NOISE_REFUSAL;
+  }
+  if (/\bcardId\s*:/i.test(text) && /\bsession\s*:/i.test(text)) {
+    return TRANSIENT_NOISE_REFUSAL;
+  }
+  const hasBlockerTag = tags?.some((tag) => tag.trim().toLowerCase() === "blocker") ?? false;
+  if (hasBlockerTag && /\b(?:cardId|session|Tried)\s*:/i.test(text)) {
+    return TRANSIENT_NOISE_REFUSAL;
+  }
+  return undefined;
+}
+
 function textResult(text: string, details: Record<string, unknown>) {
   return { content: [{ type: "text" as const, text }], details };
 }
@@ -126,9 +145,10 @@ export function registerSquadMemoryTools(
       name: "squad_memory_store",
       label: "Squad memory: remember",
       description:
-        "Save a durable fact into squad memory. Defaults to your own memory; set shared to put it " +
-        "where every member can read it, or domainShared for your domain. Storing the same text " +
-        "twice updates the one fact rather than duplicating it.",
+        "Save a durable fact, decision, preference, or convention into squad memory. Never store " +
+        "transient blockers (BLOCKER_V1), card/session IDs, or turn logs (put those on the Workboard card). " +
+        "Defaults to your own memory; set shared to put it where every member can read it, or domainShared " +
+        "for your domain. Storing the same text twice updates the one fact rather than duplicating it.",
       parameters: Type.Object({
         text: Type.String({ description: "The fact to remember, stated so it reads later." }),
         agentId: AGENT_FIELD,
@@ -158,6 +178,10 @@ export function registerSquadMemoryTools(
         const resolved = resolveScopeRequest(bound.manifest, { shared: input.shared, domainShared: input.domainShared, agent: bound.agent });
         if (!resolved.ok) {
           return textResult(`Nothing was written: ${failureText(resolved)}`, resolved);
+        }
+        const noise = transientMemoryNoiseReason(input.text, input.tags);
+        if (noise) {
+          return textResult(`Nothing was written: ${noise}`, fail(noise));
         }
         const fact = await bound.store.remember({
           text: input.text,
@@ -212,7 +236,10 @@ export function registerSquadMemoryTools(
         if (!resolved.ok) {
           return textResult(`Nothing was searched: ${failureText(resolved)}`, { ...resolved, hits: [] });
         }
-        const canonicalRecall = bound.manifest.memory?.adapter === deps.canonicalRecall?.adapterId &&
+        const activeAdapterId = resolveMemoryAdapterId(bound.manifest);
+        const recallAdapters = deps.canonicalRecall?.adapterIds ??
+          (deps.canonicalRecall?.adapterId ? [deps.canonicalRecall.adapterId] : []);
+        const canonicalRecall = deps.canonicalRecall && recallAdapters.includes(activeAdapterId) &&
           bound.manifest.modelRouting !== "local-only" && bound.identified && !input.shared && !input.domainShared
           ? deps.canonicalRecall : undefined;
         const limit = input.limit ?? 20;
@@ -226,7 +253,9 @@ export function registerSquadMemoryTools(
         const text = hits.length
           ? hits.map((hit) => `- [${hit.fact.id}] ${hit.fact.text}`).join("\n")
           : `Nothing in ${resolved.label} memory matches that.`;
-        const warning = canonicalRecall && !canonical ? "Canonical memory is unavailable." : undefined;
+        const warning = canonicalRecall && !canonical && bound.manifest.memory?.adapter === "openclaw-canonical"
+          ? "Canonical memory is unavailable."
+          : undefined;
         return textResult(warning ? text + "\n" + warning : text, {
           ok: true,
           scopeLabel: resolved.label,

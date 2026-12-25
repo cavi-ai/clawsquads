@@ -38,10 +38,15 @@ function metaJson(fact: SquadFact): string {
   return JSON.stringify(meta);
 }
 
+/** Collapse embedded newlines and whitespace runs so every fact stays one valid markdown bullet. */
+export function normalizeFactText(raw: string): string {
+  return raw.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export function serializeFacts(facts: readonly SquadFact[], scope: MemoryScope): string {
   const lines = [scopeHeading(scope), ""];
   for (const fact of facts) {
-    lines.push(`- ${fact.text.trim()} <!-- ${COMMENT_PREFIX}${metaJson(fact)} -->`);
+    lines.push(`- ${normalizeFactText(fact.text)} <!-- ${COMMENT_PREFIX}${metaJson(fact)} -->`);
   }
   return `${lines.join("\n")}\n`;
 }

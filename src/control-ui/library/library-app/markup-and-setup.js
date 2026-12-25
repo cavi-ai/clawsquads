@@ -49,6 +49,9 @@ function libraryReaderMarkup(item, snapshot, doc, send) {
     }
     if (fact.source) html += '<p class="dim">Source: ' + esc(fact.source) + "</p>";
     if (fact.createdAt) html += '<p class="dim">Created ' + esc(agoIso(fact.createdAt)) + "</p>";
+    if (fact.id) {
+      html += '<div class="lib-meta-bar"><button type="button" class="btn ghost sm" data-lib-forget="' + esc(fact.id) + '">Forget fact</button></div>';
+    }
     return html + "</div>";
   }
   if (!doc || doc.key !== item.key || doc.loading) return html + '<div class="dim">Opening…</div>';

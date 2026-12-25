@@ -45,6 +45,21 @@ describe("fact text that looks like metadata", () => {
     expect(parsed[0]?.text).toContain("a fact worth keeping");
     expect(parsed[0]?.adopted).toBe(true);
   });
+
+  it("collapses multiline fact text into one valid bullet without shredding or triggering drift", async () => {
+    const { store, baseDir } = await newStore();
+    const multiline = "Release checklist:\n- Run typecheck\n- Verify smoke tests\nNote: keep green";
+    const first = await store.remember({ text: multiline, scope: {} });
+    const second = await store.remember({ text: "Follow-up durable fact", scope: {} });
+    const file = path.join(baseDir, "shared.md");
+    const raw = await fs.readFile(file, "utf8");
+    expect(await detectDrift(file, raw)).toEqual({ drifted: false });
+    const parsed = parseFacts(raw);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]?.text).toBe("Release checklist: - Run typecheck - Verify smoke tests Note: keep green");
+    expect(parsed[1]?.text).toBe(second.text);
+    expect(await store.forget(first.id)).toBe(true);
+  });
 });
 
 describe("bullet parsing", () => {

@@ -6,6 +6,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { OpenClawPluginApi } from "../../../api.js";
+import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { SquadMemoryStore } from "../../../src/memory/sqlite-memory-store.js";
+import { resolveSquadMemoryDir } from "../../../src/squad/squad-memory.js";
 import {
   buildLibrarySnapshot,
   createLibraryCache,
@@ -363,5 +366,36 @@ describe("readSharedFile", () => {
     const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
     expect(snapshot.shared.files).toEqual([]);
     expect((await readSharedFile(dir, "clips/private.md")).ok).toBe(false);
+  });
+
+  it("removes a fact through the memory-forget panel action and clears it from the library snapshot", async () => {
+    const dir = await shared();
+    const privateRoot = await shared();
+    const manifest = twoDomainManifest(privateRoot, dir);
+    const store = new SquadMemoryStore({ baseDir: resolveSquadMemoryDir(manifest) });
+    let factId = "";
+    try {
+      factId = (await store.remember({ text: "Noise fact to remove", scope: {} })).id;
+    } finally {
+      store.close();
+    }
+    const deps = {
+      getManifest: () => manifest,
+      manifestPath: path.join(dir, "squad.json"),
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      identitySet: async () => ({ ok: true as const }),
+      upsertBoard: async () => ({ ok: true as const, boardId: manifest.id }),
+      createCard: async () => ({ ok: true as const, cardId: "c1" }),
+      createLinkedCard: async () => ({ ok: true as const, cardId: "c2" }),
+      mkdir: async () => undefined,
+      writeNewFile: async () => {},
+      getLiveCards: async () => [],
+    };
+    expect(await runPanelAction(deps, "memory-forget", {})).toMatchObject({ ok: false });
+    expect(await runPanelAction(deps, "memory-forget", { id: factId })).toEqual({ ok: true, id: factId, removed: true });
+    expect(await runPanelAction(deps, "memory-forget", { id: factId })).toMatchObject({ ok: false });
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    const squadFacts = snapshot.memory.scopes.find((s) => s.label === "squad")?.facts ?? [];
+    expect(squadFacts).toEqual([]);
   });
 });

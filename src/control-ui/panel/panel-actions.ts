@@ -27,6 +27,7 @@ import {
   runOpenShellPoliciesWrite,
 } from "./panel-actions/openshell-actions.js";
 import { runManifestBump, runManifestRestore, runManifestUndo } from "./panel-actions/history-actions.js";
+import { runMemoryForget } from "./panel-actions/memory-actions.js";
 import { runModelSuggest, runModelSuggestApply } from "./panel-actions/model-suggest-actions.js";
 import { runProposerGrant, runSystemAgentSetup } from "./panel-actions/proposer-actions.js";
 import { runScanPropose, runWorkshopTeach, runWorkshopUndo } from "./panel-actions/scan-and-workshop-actions.js";
@@ -161,6 +162,8 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runSwarmSync(deps, manifest, a);
     case "memory-adapter-list":
       return runMemoryAdapterList(manifest);
+    case "memory-forget":
+      return runMemoryForget(deps, manifest, a);
     case "board-adapter-list":
       return runBoardAdapterList(manifest, deps);
     case "workflow-approve":
