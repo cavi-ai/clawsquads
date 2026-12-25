@@ -381,10 +381,12 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     const timers: Array<() => void> = [];
     const cleared: number[] = [];
     const doc = { hidden: false };
+    const state = { stale: false, live: null, liveRequest: 1, view: "#fight" };
     const body =
       "var POLL_TIMER = 0; var POLL_IN_FLIGHT = false;\n" +
-      "async " + extractFunction(PANEL_APP_SOURCE, "pollTick") +
-      "\nreturn { pollTick: pollTick, getTimer: function() { return POLL_TIMER; } };";
+      "async " + extractFunction(PANEL_APP_SOURCE, "pollTick") + "\n" +
+      extractFunction(PANEL_APP_SOURCE, "syncLibraryLivePoll") +
+      "\nreturn { pollTick, syncLibraryLivePoll, getTimer: function() { return POLL_TIMER; } };";
     const ctx = new Function(
       "poll",
       "pollDelay",
@@ -396,14 +398,14 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     )(
       poll,
       () => 5000,
-      { stale: false, live: null },
+      state,
       doc,
       (fn: () => void) => {
         timers.push(fn);
         return timers.length;
       },
       (id: number) => cleared.push(id),
-    ) as { pollTick: () => Promise<void>; getTimer: () => number };
+    ) as { pollTick: () => Promise<void>; syncLibraryLivePoll: () => void; getTimer: () => number };
 
     const first = ctx.pollTick();
     await ctx.pollTick();
@@ -417,5 +419,25 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(poll).toHaveBeenCalledTimes(1);
     expect(ctx.getTimer()).toBe(0);
     expect(cleared.length).toBeGreaterThanOrEqual(1);
+
+    doc.hidden = false;
+    const pending = ctx.pollTick();
+    state.view = "#library";
+    ctx.syncLibraryLivePoll();
+    release();
+    await pending;
+    await ctx.pollTick();
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(ctx.getTimer()).toBe(0);
+    expect(timers).toHaveLength(1);
+
+    state.view = "#fight";
+    ctx.syncLibraryLivePoll();
+    ctx.syncLibraryLivePoll();
+    expect(timers).toHaveLength(2);
+    state.view = "#library";
+    ctx.syncLibraryLivePoll();
+    expect(ctx.getTimer()).toBe(0);
+    expect(cleared).toContain(2);
   });
 });

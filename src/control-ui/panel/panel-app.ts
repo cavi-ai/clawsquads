@@ -8,7 +8,7 @@ import { readTabChunks } from "../tab-chunks.js";
 import { RESTYLE_VIBE_PRESETS } from "./restyle-template.js";
 
 // In-page runtime for the ClawSquads control-UI tab: browser JavaScript, plain ES2020, no imports,
-// no bundler. It reads the embedded #snapshot JSON once, polls ?live=1 every 30s and renders every
+// no bundler. It reads the embedded #snapshot JSON once, refreshes live data outside Library and renders every
 // view client-side; any value that could carry manifest- or agent-authored text goes through esc()
 // before it becomes innerHTML. The chunks in ./panel-app run as one script, in this order.
 const PANEL_CHUNKS = [

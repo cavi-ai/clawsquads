@@ -193,6 +193,16 @@ document.addEventListener("click", function (ev) {
     });
     return;
   }
+  var camBtn = ev.target.closest && ev.target.closest("[data-lib-cam]");
+  if (camBtn) {
+    var how = camBtn.getAttribute("data-lib-cam");
+    var camNow = libraryCamera();
+    if (how === "in") camNow.zoom = libraryClampZoom(camNow.zoom * 1.2);
+    else if (how === "out") camNow.zoom = libraryClampZoom(camNow.zoom / 1.2);
+    else libraryResetCamera();
+    libraryKick();
+    return;
+  }
   var nodeBtn = ev.target.closest && ev.target.closest("[data-lib-node]");
   if (nodeBtn) {
     libraryChooseNode(nodeBtn.getAttribute("data-lib-node"));
@@ -266,6 +276,7 @@ document.addEventListener("pointerout", function (ev) {
   }
 });
 document.addEventListener("wheel", function (ev) {
+  if (!ev.altKey || ev.ctrlKey || ev.metaKey || !ev.deltaY) return;
   if (state.view !== "#library" || !(ev.target.closest && ev.target.closest("#lib-space"))) return;
   ev.preventDefault();
   var cam = libraryCamera();

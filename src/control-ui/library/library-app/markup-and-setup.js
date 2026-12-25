@@ -72,7 +72,7 @@ function libraryReaderMarkup(item, snapshot, doc, send) {
 function libraryRowMarkup(item, selectedKey) {
   var sel = item.key === selectedKey;
   return (
-    '<button type="button" class="lib-row' + (item.raw ? " raw" : "") + (sel ? " sel" : "") + '" data-lib-item="' + esc(item.key) + '"' + (sel ? ' aria-current="true"' : "") + ">" +
+    '<button type="button" class="lib-row' + (item.raw ? " raw" : "") + (sel ? " sel" : "") + '" data-lib-item="' + esc(item.key) + '" data-kind="' + esc(item.kind) + '"' + (sel ? ' aria-current="true"' : "") + ">" +
     '<span class="lib-kind">' + esc(item.kind === "page" ? item.sub || "page" : item.kind) + "</span>" +
     '<span class="lib-title">' + esc(String(item.title).slice(0, 140)) + "</span>" +
     (item.updatedAt ? '<span class="dim lib-age">' + esc(agoIso(item.updatedAt)) + "</span>" : "") +
@@ -316,9 +316,8 @@ async function sendClip(args, sentKey) {
     return;
   }
   c.result = out;
-  render();
-  poll();
   libraryReloadNow();
+  poll();
 }
 // Keep the request open through the config write. Replying early closes the host's work scope.
 function postLibrarySetup(u, confirm) {
@@ -363,9 +362,8 @@ async function libSetupRun() {
     u.done = true;
     u.plan = null;
     u.choice = null;
-    render();
-    poll();
     libraryReloadNow();
+    poll();
     return;
   }
   if (out && out.reviewRequired) {

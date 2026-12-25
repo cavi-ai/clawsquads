@@ -148,9 +148,7 @@ function enterSquad() {
   state.library = null;
   state.records = null;
   state.workshop = null;
-  state.libraryAt = 0;
   state.libraryError = null;
-  state.libraryLoading = false;
   state.libraryStale = false;
   state.libraryRead = null;
   state.librarySel = null;

@@ -210,7 +210,7 @@ function libraryLabelPlan(scene, pos, ask, measure, W, H) {
     var asked = nd.id === ask.selId || nd.id === ask.hoverId || nd.id === ask.focusId;
     if (nd.raw && !asked) continue;
     if (nd.kind === "moon" && !asked && !(ask.query && ask.match[nd.id]) && scene.moons >= 12) continue;
-    cands.push({ id: nd.id, text: nd.label, x: np.x, y: np.y, r: nd.kind === "planet" ? libraryCloudRadius(scene, pos, nd.id) : np.r, w: Math.ceil(measure(nd.label)) + 6, h: 17, prio: asked ? 0 : nd.kind === "sun" ? 1 : nd.kind === "planet" ? 2 : 3, depth: np.depth });
+    cands.push({ id: nd.id, text: nd.label, x: np.x, y: np.y, r: nd.kind === "planet" ? libraryCloudRadius(scene, pos, nd.id) : np.r, w: Math.ceil(measure(nd.label)) + 16, h: 20, prio: asked ? 0 : nd.kind === "sun" ? 1 : nd.kind === "planet" ? 2 : 3, depth: np.depth });
   }
   cands.sort(function (a, b) { return a.prio - b.prio || a.depth - b.depth; });
   return { cands: cands, obstacles: obstacles, placed: libraryPlaceLabels(cands, obstacles, W, H) };

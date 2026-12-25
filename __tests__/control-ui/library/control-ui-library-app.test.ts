@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
@@ -56,6 +56,47 @@ function loadCountersHelper(): CountersHelpers {
   const body = extractFunction(LIBRARY_APP_SOURCE, "libraryCounters") + "\nreturn { libraryCounters: libraryCounters };";
   return new Function(body)() as CountersHelpers;
 }
+
+it("keeps the Library snapshot until a write invalidates it and coalesces pending reads", async () => {
+  const cached = { squad: "squad", at: 1 };
+  const state = { view: "#library", libraryMap: false, library: null as typeof cached | null };
+  const requests: Array<(snapshot: typeof cached) => void> = [];
+  const fetch = vi.fn(() => new Promise((resolve) => {
+    requests.push((snapshot) => resolve({ ok: true, json: async () => snapshot }));
+  }));
+  const source = ["libraryMapOn", "libraryAfterRender", "libraryReloadNow"]
+    .map((name) => extractFunction(LIBRARY_APP_SOURCE, name)).join("\n") +
+    "\nasync " + extractFunction(LIBRARY_APP_SOURCE, "loadLibrary") +
+    "\nfunction render() { libraryAfterRender(); }\nreturn { render, libraryReloadNow };";
+  const ui = new Function("state", "SNAPSHOT", "location", "squadQuery", "fetch", source)(
+    state, { readToken: "read" }, { pathname: "/panel" }, () => "&squad=squad", fetch,
+  ) as { render: () => void; libraryReloadNow: () => void };
+
+  ui.render();
+  ui.render();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  requests[0](cached);
+  await vi.waitFor(() => expect(state.library).toBe(cached));
+  ui.render();
+  state.view = "#fight";
+  ui.render();
+  state.view = "#library";
+  ui.render();
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  ui.libraryReloadNow();
+  ui.libraryReloadNow();
+  ui.libraryReloadNow();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  requests[1]({ ...cached, at: 2 });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  expect(state.library).toBe(cached);
+  const fresh = { ...cached, at: 3 };
+  requests[2](fresh);
+  await vi.waitFor(() => expect(state.library).toBe(fresh));
+  ui.render();
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
 
 
 describe("libraryCounters", () => {
@@ -314,7 +355,7 @@ describe("LIBRARY list + reader", () => {
   it("rows are buttons carrying their key, and the open one is marked", () => {
     const items = h.libraryItems(snapshot);
     const row = h.libraryRowMarkup(items[0], "page:sources/a.md");
-    expect(row).toContain('<button type="button" class="lib-row raw sel" data-lib-item="page:sources/a.md" aria-current="true">');
+    expect(row).toContain('<button type="button" class="lib-row raw sel" data-lib-item="page:sources/a.md" data-kind="page" aria-current="true">');
     expect(h.libraryRowMarkup(items[1], "page:sources/a.md")).not.toContain("aria-current");
   });
 

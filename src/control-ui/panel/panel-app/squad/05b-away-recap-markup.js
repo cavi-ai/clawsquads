@@ -70,34 +70,37 @@ function pollDelay(live, hidden, staleReads) {
   for (var i = 0; i < rows.length; i++) if (rows[i].status === "running") return POLL_FAST_MS;
   return POLL_IDLE_MS;
 }
-/** One live read, then the next one is set. Skips overlapping reads and pauses while hidden. */
+var POLL_TIMER = 0;
 var POLL_IN_FLIGHT = false;
+/** Bootstrap live data once, then refresh only outside the Library and while visible. */
 async function pollTick() {
   if (POLL_IN_FLIGHT) return;
   clearTimeout(POLL_TIMER);
-  if (typeof document !== "undefined" && document.hidden) {
-    POLL_TIMER = 0;
-    return;
-  }
+  POLL_TIMER = 0;
+  if ((state.view === "#library" && state.liveRequest > 0) || (typeof document !== "undefined" && document.hidden)) return;
   POLL_IN_FLIGHT = true;
   try {
     await poll();
   } finally {
     POLL_IN_FLIGHT = false;
   }
-  if (state.stale) return;
-  clearTimeout(POLL_TIMER);
-  if (typeof document !== "undefined" && document.hidden) {
+  if (state.stale || state.view === "#library" || (typeof document !== "undefined" && document.hidden)) return;
+  POLL_TIMER = setTimeout(pollTick, pollDelay(state.live, false, state.staleReads));
+}
+/** Navigation to the Library pauses the live timer. Other views resume the normal cadence. */
+function syncLibraryLivePoll() {
+  if (state.view === "#library") {
+    clearTimeout(POLL_TIMER);
     POLL_TIMER = 0;
-    return;
+  } else if (!POLL_TIMER && !POLL_IN_FLIGHT && !state.stale && !document.hidden) {
+    POLL_TIMER = setTimeout(pollTick, pollDelay(state.live, false, state.staleReads));
   }
-  POLL_TIMER = setTimeout(pollTick, pollDelay(state.live, typeof document !== "undefined" && document.hidden, state.staleReads));
 }
 /** After a render: the freshness line shows a pulse while the board is read every few seconds. */
 function pulseSync() {
   var el = document.getElementById("upd");
   if (!el || !el.setAttribute) return;
-  if (pollDelay(state.live, false) === POLL_FAST_MS) el.setAttribute("data-live", "1");
+  if (state.view !== "#library" && pollDelay(state.live, false) === POLL_FAST_MS) el.setAttribute("data-live", "1");
   else el.removeAttribute("data-live");
 }
 /** One entry per first-class member for the scene and the header sentence: name, role line, face, its fighter's

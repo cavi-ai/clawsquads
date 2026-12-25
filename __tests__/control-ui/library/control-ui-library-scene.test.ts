@@ -315,6 +315,18 @@ describe("canvas drawing", () => {
     expect(draw({ library: snapshot }).filter((t) => t.startsWith("Shared fact"))).toEqual(["Shared fact"]);
   });
 
+  it("marks a selected planet with a dashed orbit and draws a selected page's links as arcs", () => {
+    const planet = fakeCanvas(1200, 620);
+    load({ canvas: planet.canvas, state: { node: "member:atlas" } }).api.drawSpace(0);
+    expect(planet.calls.filter((c) => c[0] === "setLineDash" && (c[1] as number[]).length === 2)).toHaveLength(1);
+    const page = fakeCanvas(1200, 620);
+    load({ canvas: page.canvas, state: { librarySel: "page:a.md" } }).api.drawSpace(0);
+    expect(page.calls.filter((c) => c[0] === "quadraticCurveTo")).toHaveLength(1);
+    const none = fakeCanvas(1200, 620);
+    load({ canvas: none.canvas }).api.drawSpace(0);
+    expect(none.calls.some((c) => c[0] === "quadraticCurveTo" || c[0] === "setLineDash")).toBe(false);
+  });
+
   it("with motion off draws the same still frame whatever the time and schedules nothing", () => {
     const still = fakeCanvas(900, 600);
     const a = load({ canvas: still.canvas, motion: false });
@@ -343,15 +355,16 @@ describe("tab layout", () => {
     expect(load({ state: { library } }).api.renderLibrary()).toMatch(/0 pages · 0 facts · 2 clips · 0 files · \d+ tags/);
   });
 
-  it("opens on the list, and draws the map under the chips and above the list once Map is on", () => {
-    const closed = load().api.renderLibrary();
+  it("opens on the map, under the chips and above the list, and shows only the list once Map is off", () => {
+    const closed = load({ state: { libraryMap: false } }).api.renderLibrary();
     expect(closed).not.toContain('id="lib-space"');
     expect(closed).toContain('data-lib-map aria-pressed="false"');
     expect(closed).toContain('class="lib-grid"');
-    const { api } = load({ state: { libraryMap: true } });
+    const { api } = load();
     const html = api.renderLibrary();
     expect(html.indexOf('class="lib-strip"')).toBeLessThan(html.indexOf('class="lib-space-wrap"'));
     expect(html.indexOf('id="lib-space"')).toBeLessThan(html.indexOf('class="lib-grid"'));
+    expect(html).toMatch(/id="lib-space"[\s\S]*data-lib-cam="out"[\s\S]*data-lib-cam="reset"[\s\S]*data-lib-cam="in"[\s\S]*data-lib-node="sun"/);
     expect(html).toContain('data-lib-map aria-pressed="true"');
     expect(html).toContain('aria-label="Library map: 2 members');
     expect(html).not.toContain("Nothing saved yet");
