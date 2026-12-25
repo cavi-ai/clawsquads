@@ -16,7 +16,7 @@ const ok = (stdout: string): ClawCommandResult => ({ code: 0, stdout, stderr: ""
 /** The host CLI as the Workshop reads it: quill has the code-review skill, the board is empty and the host has the squad's agents only. */
 export const workshopRun: ClawCommandRunner = async (args) => {
   if (args[0] === "skills") {
-    return ok(JSON.stringify({ skills: args[3] === "quill" ? [{ name: "code-review", eligible: true, bundled: false }] : [] }));
+    return ok(JSON.stringify({ skills: args[3] === "quill" ? [{ name: "code-review", eligible: true, bundled: false, source: "openclaw-workspace" }] : [] }));
   }
   if (args[0] === "workboard") return ok(JSON.stringify({ cards: [] }));
   if (args[0] === "agents") return ok(JSON.stringify([{ id: "atlas" }, { id: "brick" }, { id: "quill" }]));
@@ -26,7 +26,7 @@ export const workshopRun: ClawCommandRunner = async (args) => {
 /** The same host with one more agent, scout, whose deep-research skill fits the researcher role nobody in crew fills. */
 export const workshopHostRun: ClawCommandRunner = async (args) => {
   if (args[0] === "agents") return ok(JSON.stringify([{ id: "atlas" }, { id: "brick" }, { id: "quill" }, { id: "scout", identityName: "Scout" }]));
-  if (args[0] === "skills" && args[3] === "scout") return ok(JSON.stringify({ skills: [{ name: "deep-research", eligible: true, bundled: false }] }));
+  if (args[0] === "skills" && args[3] === "scout") return ok(JSON.stringify({ skills: [{ name: "deep-research", eligible: true, bundled: false, source: "openclaw-workspace" }] }));
   return workshopRun(args);
 };
 export const SCOUT_ITEM = "squad:host-agent-fit:researcher:scout";

@@ -47,7 +47,7 @@ function makeHarness() {
         code: 0,
         stdout: JSON.stringify({
           workspaceDir: `/srv/ws/${args[3]}`,
-          skills: args[3] === "member-three" ? [{ name: "code-review", eligible: true, bundled: false }] : [],
+          skills: args[3] === "member-three" ? [{ name: "code-review", eligible: true, bundled: false, source: "openclaw-workspace" }] : [],
         }),
         stderr: "",
       };
@@ -220,7 +220,7 @@ describe("Workshop caching and in-process RPC", () => {
     const cliRun = vi.fn<ClawCommandRunner>(async () => ({ code: 0, stdout: JSON.stringify({ skills: [{ name: "cli-skill", eligible: true, bundled: false }] }), stderr: "" }));
     const rpc = vi.fn<GatewayRpcCaller>(async (method, params) => {
       if (method === "skills.status") {
-        return { workspaceDir: `/srv/ws/${String(params?.agentId)}`, skills: [{ name: "rpc-skill", eligible: true, bundled: false }] };
+        return { workspaceDir: `/srv/ws/${String(params?.agentId)}`, skills: [{ name: "rpc-skill", eligible: true, bundled: false, source: "openclaw-workspace" }] };
       }
       if (method === "workboard.cards.list") {
         return { cards: [{ id: "c1", title: "Step", status: "done" }] };

@@ -7,7 +7,10 @@ async function createStarter() {
     return;
   }
   if (state.createBusy || !w.preset) return;
-  var args = createArgs({ ...w, id: id, name: String(w.name || "").trim() || id });
+  var autoLocal = !w.localModel && typeof state !== "undefined" && state && state.catalog && state.catalog.models && state.catalog.models.ok
+    ? (state.catalog.models.data.find(function (m) { return m && m.local === true && m.available === true; }) || {}).key || ""
+    : "";
+  var args = createArgs({ ...w, id: id, name: String(w.name || "").trim() || id, ...(autoLocal ? { localModel: autoLocal } : {}) });
   if (args.errors) {
     setErrors(args.errors, "welcome");
     render();

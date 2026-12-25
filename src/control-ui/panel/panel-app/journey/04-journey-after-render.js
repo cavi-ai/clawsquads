@@ -193,10 +193,19 @@ function setCoordinator(draft, id) {
   if (members.indexOf(id) === -1) members.push(id);
   return Object.assign({}, draft, { members: members, coordinator: id });
 }
+/** Returns the first verified local model key from the catalog, or "" if none is available. */
+function recommendedLocalModel(catalog) {
+  var modelsSrc = catalog && catalog.models;
+  if (!modelsSrc || !modelsSrc.ok || !Array.isArray(modelsSrc.data)) return "";
+  for (var i = 0; i < modelsSrc.data.length; i++) {
+    var m = modelsSrc.data[i];
+    if (m && m.local === true && m.available === true && m.key) return m.key;
+  }
+  return "";
+}
 /** One row per catalog agent for the Members checklist: id/label/meta for display, disabled+reason
- * when the agent already belongs to a squad (never selectable), checked/coordinator from the current
- * draft. Empty when the catalog's agent source has not resolved ok yet (still loading, or failed) —
- * that copy is renderCreate's job, not this pure model's. */
+ * when the agent already belongs to a squad, missingWorkspace warning when unset, checked/coordinator
+ * from the current draft. */
 function memberRows(catalog, draft) {
   var agentsSource = catalog && catalog.agents;
   if (!agentsSource || !agentsSource.ok) return [];
@@ -205,39 +214,46 @@ function memberRows(catalog, draft) {
   var rows = [];
   for (var i = 0; i < agentsSource.data.length; i++) {
     var a = agentsSource.data[i];
+    var missingWorkspace = !a.workspace;
     rows.push({
       id: a.id,
       label: (a.identityEmoji ? a.identityEmoji + " " : "") + a.name,
       meta: (a.model || "default model") + " · " + workspaceBasename(a.workspace),
       disabled: !!a.inSquad,
       reason: a.inSquad ? "in " + a.inSquad : "",
+      missingWorkspace: missingWorkspace,
       checked: members.indexOf(a.id) !== -1,
       coordinator: coordinator === a.id,
     });
   }
   return rows;
 }
-/** The create-squad action args from a CREATE draft: the checklist path (id/name + members with coordinator flags) when no preset is picked,
- * else the preset path (id/name/preset/dirs); a preset wins, matching create-squad.ts. sharedDir/privateRoot forward when set.
- * Returns { errors } with no preset or checked member, or an empty id. */
+/** The create-squad action args from a CREATE draft: supports pure host checklist, pure preset,
+ * AND hybrid preset + hostOverrides/members without dropping roleModels/memberNames/skin/namingTheme.
+ * Auto-selects the first verified local model from the catalog for prefer-local / local-only when available. */
 function createArgs(draft) {
   var id = String(draft.id || "").trim();
   var preset = draft.preset || "";
   var members = draft.members || [];
   if (!preset && !members.length) {
-    return { errors: ["pick at least one agent, or a preset under Advanced"] };
+    return { errors: ["pick at least one agent, or a preset under Start from"] };
   }
   if (!id) {
     return { errors: ["id is required"] };
   }
+  var autoLocal = !draft.localModel && typeof state !== "undefined" && state && state.catalog && state.catalog.models && state.catalog.models.ok
+    ? (state.catalog.models.data.find(function (m) { return m && m.local === true && m.available === true; }) || {}).key || ""
+    : "";
+  var chosenLocal = draft.localModel || autoLocal;
+  var memberRoles = draft.memberRoles && typeof draft.memberRoles === "object" ? draft.memberRoles : {};
+  var memberDomains = draft.memberDomains && typeof draft.memberDomains === "object" ? draft.memberDomains : {};
   if (preset) {
     var args = { preset: preset, id: id, name: draft.name || "" };
     if (draft.roleModels && Object.keys(draft.roleModels).length) args.roleModels = { ...draft.roleModels };
     if (draft.modelRouting && draft.modelRouting !== "current") {
-      // The server checks the installed roles and catalog, including an attached coordinator.
-      if (!draft.localModel && !args.roleModels) return { errors: ["Choose a local model or set a model for each role."] };
+      if (!chosenLocal && !args.roleModels) return { errors: ["Choose a local model or set a model for each role."] };
       args.modelRouting = draft.modelRouting;
-      if (draft.localModel) args.localModel = draft.localModel;
+      if (chosenLocal) args.localModel = chosenLocal;
     } else {
       if (draft.coordinatorModel) args.coordinatorModel = draft.coordinatorModel;
       if (draft.specialistModel) args.specialistModel = draft.specialistModel;
@@ -245,6 +261,21 @@ function createArgs(draft) {
     if (draft.backend) args.backend = draft.backend;
     if (draft.skin && String(draft.skin).trim()) args.skin = String(draft.skin).trim();
     if (draft.namingTheme && String(draft.namingTheme).trim()) args.namingTheme = String(draft.namingTheme).trim();
+    if (draft.lead && String(draft.lead).trim()) args.coordinator = String(draft.lead).trim();
+    if (draft.hostOverrides && typeof draft.hostOverrides === "object" && Object.keys(draft.hostOverrides).length) {
+      args.hostOverrides = { ...draft.hostOverrides };
+    }
+    if (members.length) {
+      var hybridMembers = [];
+      for (var hm = 0; hm < members.length; hm++) {
+        var hId = members[hm];
+        var hEntry = { id: hId, source: "host" };
+        if (memberRoles[hId]) hEntry.role = memberRoles[hId];
+        if (memberDomains[hId]) hEntry.domain = memberDomains[hId];
+        hybridMembers.push(hEntry);
+      }
+      args.members = hybridMembers;
+    }
     if (draft.memberNames && typeof draft.memberNames === "object") {
       var customNames = {};
       var nameKeys = Object.keys(draft.memberNames);
@@ -261,10 +292,19 @@ function createArgs(draft) {
   }
   var coordinator = draft.coordinator || members[0];
   var memberArgs = [];
-  for (var i = 0; i < members.length; i++) memberArgs.push({ id: members[i], coordinator: members[i] === coordinator });
+  for (var i = 0; i < members.length; i++) {
+    var mId = members[i];
+    var mArg = { id: mId, coordinator: mId === coordinator };
+    if (memberRoles[mId]) mArg.role = memberRoles[mId];
+    if (memberDomains[mId]) mArg.domain = memberDomains[mId];
+    memberArgs.push(mArg);
+  }
   var out = { id: id, name: draft.name || "", members: memberArgs };
   if (draft.backend) out.backend = draft.backend;
-  if (draft.modelRouting && draft.modelRouting !== "current") out.modelRouting = draft.modelRouting;
+  if (draft.modelRouting && draft.modelRouting !== "current") {
+    out.modelRouting = draft.modelRouting;
+    if (chosenLocal) out.localModel = chosenLocal;
+  }
   if (draft.sharedDir) out.sharedDir = draft.sharedDir;
   if (draft.privateRoot) out.privateRoot = draft.privateRoot;
   return out;
@@ -279,9 +319,10 @@ function modelRoutingFields(attr, draft, managed) {
   var catalog = state.catalog && state.catalog.models;
   var local = catalog && catalog.ok ? catalog.data.filter(function (m) { return m.local === true && m.available === true; }) : [];
   if (local.length) {
-    html += '<label>Local model<select ' + attr + '="localModel"><option value="">Choose a model</option>' +
+    var selectedLocal = draft.localModel || local[0].key;
+    html += '<label>Local model<select ' + attr + '="localModel"><option value="">Auto (' + esc(local[0].key) + ')</option>' +
       local.map(function (m) {
-        return '<option value="' + esc(m.key) + '"' + (draft.localModel === m.key ? " selected" : "") + '>' + esc(m.key) + '</option>';
+        return '<option value="' + esc(m.key) + '"' + (selectedLocal === m.key ? " selected" : "") + '>' + esc(m.key) + (m.key === local[0].key ? " · auto" : "") + '</option>';
       }).join("") + "</select></label>";
   } else {
     html += '<p class="dim">No verified local model. Choose llama.cpp in <code>openclaw onboard</code>.</p>';
@@ -452,35 +493,49 @@ function renderCreate() {
       for (var r = 0; r < rows.length; r++) {
         var row = rows[r];
         rowsHtml +=
-          '<div class="mrow' + (row.disabled ? " off" : "") + '">' +
+          '<div class="mrow' + (row.disabled ? " off" : "") + (row.missingWorkspace ? " warn-ws" : "") + '">' +
           '<label class="chk"><input type="checkbox" data-f="member" value="' + esc(row.id) + '"' +
           (row.checked ? " checked" : "") + (row.disabled ? " disabled" : "") + "></label>" +
           '<label class="radio"><input type="radio" name="create-coordinator" data-f="coordinator" value="' + esc(row.id) + '"' +
           (row.coordinator ? " checked" : "") + (row.disabled ? " disabled" : "") + "> coordinator</label>" +
           '<span class="mname">' + esc(row.label) + "</span>" +
-          '<span class="mmeta">' + esc(row.meta) + (row.reason ? " · " + esc(row.reason) : "") + "</span>" +
-          "</div>";
+          '<span class="mmeta">' + esc(row.meta) +
+          (row.missingWorkspace ? ' <span class="badge-warn">missing workspace</span>' : "") +
+          (row.reason ? ' <span class="badge-dim">' + esc(row.reason) + "</span>" : "") +
+          "</span></div>";
       }
       membersHtml = '<div class="mem-list">' + rowsHtml + "</div>";
     }
   }
+  var presetObj = presetSelected ? presets.find(function (p) { return p.name === d.preset; }) : null;
+  var stepperHtml =
+    '<ol class="create-steps" aria-label="Squad creation steps">' +
+    '<li class="is-active"><span>1</span> Goal &amp; preset</li>' +
+    '<li class="' + (presetSelected || d.members.length ? "is-active" : "") + '"><span>2</span> Roster</li>' +
+    '<li class="' + ((presetSelected || d.members.length) && id ? "is-active" : "") + '"><span>3</span> Routing &amp; launch</li>' +
+    "</ol>";
   return (
     (state.up && state.up.proposalId ? startStepMarkup(state.up, "") : "") +
     (typeof proposalsMarkup === "function" ? proposalsMarkup() : "") +
     '<div class="create-options">' +
     (typeof askAgentMarkup === "function" ? '<section class="panel w-choice">' + askAgentMarkup() + "</section>" : "") +
-    '<section class="panel create"><h2>New squad</h2><div class="form">' +
+    '<section class="panel create"><h2>New squad</h2>' + stepperHtml + '<div class="form">' +
+    '<div class="create-step-head"><strong>Step 1 · Goal &amp; preset</strong></div>' +
     '<label>Name<input data-f="name" value="' + esc(d.name) + '" placeholder="Alpha Squad"></label>' +
     (presets.length ? '<label>Start from<select data-f="preset">' + optHtml + "</select></label>" : "") +
-    newSandboxField('data-f="backend"', d.backend, !presetSelected) +
-    modelRoutingFields("data-f", d, presetSelected) +
-    (presetSelected && typeof presetPersonalizationFields === "function" ? presetPersonalizationFields(d, presets.find(function (p) { return p.name === d.preset; })) : "") +
-    (presetSelected ? explicitSetupModelFields(d, presets.find(function (p) { return p.name === d.preset; }), "data-f") : "") +
     '<p class="dim" data-create-files>Files: ' + esc(home) + "/{squad.json, shared, private}</p>" +
     strandedHtml +
-    '<div class="field"' + (presetSelected ? ' style="display:none"' : "") + '><span class="lbl">Members</span>' + membersHtml + "</div>" +
+    '<div class="create-step-head"><strong>Step 2 · Roster</strong> <span class="dim">' +
+    (presetSelected ? "Preset slots active — optionally check existing gateway agents to attach alongside the preset." : "Pick gateway agents to form the squad.") +
+    "</span></div>" +
+    '<div class="field"><span class="lbl">' + (presetSelected ? "Attach existing host agents (hybrid)" : "Members") + "</span>" + membersHtml + "</div>" +
+    (presetSelected && typeof presetPersonalizationFields === "function" ? presetPersonalizationFields(d, presetObj) : "") +
+    '<div class="create-step-head"><strong>Step 3 · Routing &amp; launch</strong></div>' +
+    newSandboxField('data-f="backend"', d.backend, !presetSelected) +
+    modelRoutingFields("data-f", d, presetSelected) +
+    (presetSelected ? explicitSetupModelFields(d, presetObj, "data-f") : "") +
     errorsMarkup("create") +
-    '<div class="row"><button type="button" class="btn" data-create="1"' + (state.createBusy ? " disabled" : "") + ">" + (state.createBusy ? "Creating…" : "Create") + "</button></div>" +
+    '<div class="row"><button type="button" class="btn" data-create="1"' + (state.createBusy ? " disabled" : "") + ">" + (state.createBusy ? "Creating…" : "Create &amp; start") + "</button></div>" +
     progressMarkup("create", "Creating the squad", !!state.createBusy) +
     '<details' + (d.advanced ? " open" : "") + "><summary>Advanced</summary>" +
     '<label>Id<input data-f="id" value="' + esc(id) + '"></label>' +

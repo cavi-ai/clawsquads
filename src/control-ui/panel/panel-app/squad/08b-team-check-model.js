@@ -69,6 +69,92 @@ function renderSyncBlock() {
     "</div>"
   );
 }
+/** Squad staffing & health checks relocated from Workshop into Team Check (broad-lead-tools,
+ * model-assignment, idle-member). Pure over the snapshot so it runs cleanly in tests too. */
+function staffingChecksModel(snapshot) {
+  var manifest = snapshot && snapshot.manifest;
+  if (!manifest) return [];
+  var out = [];
+  var ephs = manifest.ephemerals || [];
+  var members = [manifest.coordinator].concat(manifest.specialists || []).filter(Boolean);
+  var directorRe = /\b(director|lead|orchestrator|manager|producer|coordinator|head|chief)\b/i;
+  if (ephs.length) {
+    for (var i = 0; i < members.length; i++) {
+      var m = members[i];
+      var isCoord = i === 0;
+      var isDir = directorRe.test(m.role || "");
+      var delegates = Array.isArray(m.delegates) && m.delegates.length > 0;
+      if (!isCoord && !isDir && !delegates) continue;
+      if (m.tools && m.tools.allow && m.tools.allow.length) continue;
+      out.push({
+        kind: "broad-lead-tools",
+        memberId: m.id,
+        title: "Narrow " + m.id + "'s tool allowlist",
+        detail: "Omits tools.allow while " + ephs.length + (ephs.length === 1 ? " ephemeral profile exists." : " ephemeral profiles exist."),
+      });
+    }
+  }
+  if (ephs.length >= 2) {
+    var unset = [];
+    var models = {};
+    var modelCount = 0;
+    for (var ei = 0; ei < ephs.length; ei++) {
+      var em = (ephs[ei].model || "").trim();
+      if (!em) unset.push(ephs[ei].id);
+      else {
+        if (!models[em]) { models[em] = true; modelCount++; }
+      }
+    }
+    if (unset.length >= 2) {
+      out.push({
+        kind: "model-assignment",
+        title: "Assign explicit models to " + unset.length + " ephemerals",
+        detail: "Unset: " + unset.join(", "),
+      });
+    } else if (unset.length === 0 && modelCount === 1) {
+      var sharedKey = Object.keys(models)[0];
+      out.push({
+        kind: "model-assignment",
+        title: "Review shared model across " + ephs.length + " ephemerals",
+        detail: "All ephemerals share " + sharedKey + ".",
+      });
+    }
+  }
+  var snapMembers = (snapshot && snapshot.members) || [];
+  var idleCutoff = Date.now() - 14 * 86400000;
+  var hasRecent = false;
+  for (var si = 0; si < snapMembers.length; si++) {
+    if ((snapMembers[si].lastRunAt || 0) >= idleCutoff) { hasRecent = true; break; }
+  }
+  if (hasRecent) {
+    for (var mi = 1; mi < snapMembers.length; mi++) {
+      var sm = snapMembers[mi];
+      if (typeof sm.lastRunAt === "number" && sm.lastRunAt < idleCutoff) {
+        var idleDays = Math.floor((Date.now() - sm.lastRunAt) / 86400000);
+        out.push({
+          kind: "idle-member",
+          memberId: sm.id,
+          title: sm.id + " has not run in " + idleDays + " days",
+          detail: "Assign a workflow step or review whether it should stay in the squad.",
+        });
+      }
+    }
+  }
+  return out;
+}
+function renderStaffingChecks() {
+  var checks = staffingChecksModel(typeof SNAPSHOT !== "undefined" ? SNAPSHOT : null);
+  if (!checks.length) return "";
+  var rows = "";
+  for (var i = 0; i < checks.length; i++) {
+    var c = checks[i];
+    var act = c.memberId
+      ? ' <button type="button" class="btn ghost sm" data-goto="/node=' + esc(encodeURIComponent(c.memberId)) + '">Open ' + esc(c.memberId) + "</button>"
+      : "";
+    rows += '<div class="warn staffing-check"><strong>' + esc(c.title) + "</strong> — " + esc(c.detail) + act + "</div>";
+  }
+  return '<div class="staffing-checks"><span class="lbl">Staffing &amp; health</span>' + rows + "</div>";
+}
 /** TEAM CHECK: errors render open; warnings collapse into "N notes", excluding board-sync/memory-sync (SYNC shows those).
  * The strip always renders for a configured squad: SYNC's lines and the Reconcile button are a standing status. */
 function renderTeamCheck() {
@@ -78,9 +164,13 @@ function renderTeamCheck() {
     var code = model.warns[k].code;
     if (code !== "board-sync" && code !== "memory-sync") otherWarns.push(model.warns[k]);
   }
+  var staffing = typeof staffingChecksModel === "function" ? staffingChecksModel(SNAPSHOT) : [];
   var summary = "Team check";
   if (model.errors.length) summary += " · " + model.errors.length + (model.errors.length === 1 ? " problem" : " problems");
-  else if (otherWarns.length) summary += " · " + otherWarns.length + (otherWarns.length === 1 ? " note" : " notes");
+  else if (otherWarns.length + staffing.length) {
+    var noteCount = otherWarns.length + staffing.length;
+    summary += " · " + noteCount + (noteCount === 1 ? " note" : " notes");
+  }
   var html = '<details class="teamcheck" data-keep="teamcheck"><summary' + (model.errors.length ? ' class="ko"' : "") + ">" + esc(summary) + "</summary>";
   for (var i = 0; i < model.errors.length; i++) {
     var f = model.errors[i];
@@ -90,6 +180,7 @@ function renderTeamCheck() {
     var w = otherWarns[j];
     html += teamCheckLine("warn", w);
   }
+  html += typeof renderStaffingChecks === "function" ? renderStaffingChecks() : "";
   html += renderSyncBlock();
   return html + "</details>";
 }

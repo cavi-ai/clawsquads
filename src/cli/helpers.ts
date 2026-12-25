@@ -122,20 +122,20 @@ export async function loadManifest(opts: ManifestOptions, registry: SquadRegistr
 
 export type InitTarget = PresetInstall;
 
-/** Instantiates a preset into a manifest, validated through the same parser as any hand-written one. */
+/** Instantiates a preset into a manifest, allowing optional `--specialist`, `--member-name`, and `--skin` overrides. */
 export async function buildPresetManifest(presetName: string, target: InitTarget, opts: InitOptions): Promise<string> {
-  if (opts.specialist && opts.specialist.length > 0) {
-    throw new Error("--preset defines the squad's specialists; do not also pass --specialist.");
-  }
   const preset = await loadPreset(presetName);
   const lead = opts.coordinator?.trim();
   const memberIds = new Set([preset.coordinator.id, ...(preset.specialists ?? []).map((member) => member.id), ...(preset.ephemerals ?? []).map((member) => member.id)]);
+  const extraSpecialists = [...new Set((opts.specialist ?? []).map((id) => id.trim()).filter(Boolean))];
   const memberNames: [string, string][] = (opts.memberName ?? []).map((entry) => {
     const separator = entry.indexOf("=");
     const id = entry.slice(0, separator).trim();
     const name = entry.slice(separator + 1).trim();
     if (separator < 1 || !name || name.length > 80) throw new Error("--member-name expects a preset member id and a name of 1 to 80 characters, as id=name.");
-    if (!memberIds.has(id)) throw new Error(`Unknown preset member ${JSON.stringify(id)}. Choose from ${[...memberIds].join(", ")}.`);
+    if (!memberIds.has(id) && !extraSpecialists.includes(id)) {
+      throw new Error(`Unknown preset member ${JSON.stringify(id)}. Choose from ${[...memberIds].join(", ")}.`);
+    }
     if (lead && id === preset.coordinator.id) throw new Error("The attached coordinator keeps its existing display name.");
     return [id, name];
   });
@@ -144,7 +144,32 @@ export async function buildPresetManifest(presetName: string, target: InitTarget
     ...(lead ? { coordinator: lead } : {}),
     ...(memberNames.length ? { memberNames: Object.fromEntries(memberNames) } : {}),
     ...(opts.skin !== undefined ? { skin: opts.skin } : {}),
-  });
+  }) as Record<string, unknown>;
+  if (extraSpecialists.length) {
+    const existing = new Set<string>([
+      String((manifest.coordinator as { id?: string })?.id ?? ""),
+      ...((manifest.specialists as Array<{ id: string }> | undefined) ?? []).map((m) => m.id),
+    ]);
+    const takenDomains = new Set<string>(
+      ((manifest.specialists as Array<{ domain?: string }> | undefined) ?? []).map((m) => m.domain ?? "").filter(Boolean),
+    );
+    const list = (manifest.specialists as Array<Record<string, unknown>> | undefined) ?? [];
+    const customNames = Object.fromEntries(memberNames);
+    for (const spId of extraSpecialists) {
+      if (existing.has(spId)) continue;
+      existing.add(spId);
+      const domain = takenDomains.has(spId) ? `${spId}-extra` : spId;
+      takenDomains.add(domain);
+      list.push({
+        id: spId,
+        source: "host",
+        role: "member",
+        domain,
+        ...(customNames[spId] ? { identity: { name: customNames[spId] } } : {}),
+      });
+    }
+    manifest.specialists = list;
+  }
   const result = parseSquadManifest(manifest);
   if (!result.ok) {
     throw new Error(`Preset "${presetName}"${lead ? ` led by "${lead}"` : ""} produced an invalid manifest:\n  ${result.errors.join("\n  ")}`);
@@ -153,7 +178,29 @@ export async function buildPresetManifest(presetName: string, target: InitTarget
 }
 
 export function buildCoordinatorManifest(target: InitTarget, opts: InitOptions): string {
-  return buildSquadManifestTemplate({ ...target, coordinatorId: opts.coordinator as string, specialistIds: opts.specialist ?? [] });
+  const base = buildSquadManifestTemplate({ ...target, coordinatorId: opts.coordinator as string, specialistIds: opts.specialist ?? [] });
+  if (!opts.memberName?.length && opts.skin === undefined) return base;
+  const obj = JSON.parse(base) as {
+    coordinator: { id: string; identity?: { name?: string } };
+    specialists?: Array<{ id: string; identity?: { name?: string } }>;
+    ui?: { skin?: string };
+  };
+  if (opts.skin?.trim()) {
+    obj.ui = { ...(obj.ui ?? {}), skin: opts.skin.trim() };
+  }
+  for (const entry of opts.memberName ?? []) {
+    const separator = entry.indexOf("=");
+    const id = entry.slice(0, separator).trim();
+    const name = entry.slice(separator + 1).trim();
+    if (separator < 1 || !name || name.length > 80) throw new Error("--member-name expects <id>=<name> (1 to 80 characters).");
+    if (obj.coordinator.id === id) {
+      obj.coordinator.identity = { ...(obj.coordinator.identity ?? {}), name };
+      continue;
+    }
+    const spec = (obj.specialists ?? []).find((m) => m.id === id);
+    if (spec) spec.identity = { ...(spec.identity ?? {}), name };
+  }
+  return `${JSON.stringify(obj, null, 2)}\n`;
 }
 
 export const TEMPLATE_RISK_OPTION_HELP =

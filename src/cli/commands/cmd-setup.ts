@@ -83,9 +83,6 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
           name: opts.name,
         };
         const presetName = opts.preset ?? (opts.coordinator ? undefined : DEFAULT_PRESET);
-        if (!presetName && (opts.memberName?.length || opts.skin !== undefined)) {
-          throw new Error("--member-name and --skin require a preset. Pass --preset when attaching an existing coordinator.");
-        }
         let contents = presetName ? await buildPresetManifest(presetName, target, opts) : buildCoordinatorManifest(target, opts);
         const presetsRaw = opts.openshellPresets?.trim();
         if ((!presetName && backendRaw) || presetsRaw !== undefined) {
@@ -123,7 +120,14 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
         if (issue) throw new Error(issue);
         if (opts.up) {
           const plan = buildSquadPlan(parsed.manifest, { manifestDir: path.dirname(manifestPath) });
-          assertBackingApproval(resolveProvisioning(parsed.manifest, plan, api.config), opts.approveBacking);
+          const provisioning = resolveProvisioning(parsed.manifest, plan, api.config);
+          try {
+            assertBackingApproval(provisioning, opts.approveBacking);
+          } catch (error) {
+            const ids = provisioning.missingBackings.map((entry) => entry.agentId);
+            const hint = ids.length ? ` Re-run with: openclaw clawsquads up --squad ${squadId} --approve-backing ${ids.join(" ")}` : "";
+            throw new Error(`${error instanceof Error ? error.message : String(error)}${hint}`);
+          }
         }
         await fs.mkdir(path.dirname(manifestPath), { recursive: true });
         await createManifestText(manifestPath, contents, { actor: "cli" });

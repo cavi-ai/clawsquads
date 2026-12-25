@@ -22,7 +22,6 @@ const KIND_LABELS: Record<WorkshopItem["kind"], string> = {
 };
 
 const SQUAD_KIND_LABELS: Record<SquadSuggestion["kind"], string> = {
-  "host-agent-fit": "Host agent",
   "idle-member": "Idle member",
   "broad-lead-tools": "Lead tools",
   "model-assignment": "Model fit",
@@ -47,11 +46,55 @@ const stamp = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")} UT
 const diffLineKind = (line: string, index: number): string =>
   index < 2 ? "file" : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "same";
 
+function diffStepCardsMarkup(item: WorkshopItem): string {
+  const steps = Array.isArray(item.workflow.steps) ? item.workflow.steps : [];
+  if (!steps.length) return "";
+  const addedIds = new Set<string>();
+  const removedIds = new Set<string>();
+  if (item.replaces) {
+    for (const line of item.diff) {
+      const m = /^([+-])\s*"id":\s*"([^"]+)"/.exec(line);
+      if (!m) continue;
+      if (m[1] === "+") addedIds.add(m[2]!);
+      else removedIds.add(m[2]!);
+    }
+  }
+  const cards = steps.map((step) => {
+    const isAdded = !item.replaces || (addedIds.has(step.id) && !removedIds.has(step.id));
+    const badge = isAdded ? "+ Add step" : "Step";
+    const needs = step.needs?.length ? `<span class="ws-step-meta">needs: ${esc(step.needs.join(", "))}</span>` : "";
+    const eph = step.ephemeral ? `<span class="ws-step-pill">${esc(step.ephemeral)}</span>` : "";
+    const gate = step.approval?.prompt
+      ? `<span class="ws-gate-pill">Approval gate</span>`
+      : "";
+    const note = step.notes ?? step.check ?? (step.approval?.prompt ? `Gate: ${step.approval.prompt}` : "");
+    return (
+      `<li class="ws-step-card${isAdded ? " is-add" : ""}">` +
+      `<div class="ws-step-top">` +
+      `<span class="ws-step-badge">${esc(badge)}</span>` +
+      `<strong class="ws-step-title">${esc(step.title || step.id)}</strong>` +
+      `<span class="ws-runner-pill">@${esc(step.runner)}</span>` +
+      eph +
+      gate +
+      `</div>` +
+      (needs ? `<div class="ws-step-sub">${needs}</div>` : "") +
+      (note ? `<p class="ws-step-notes">${esc(note)}</p>` : "") +
+      `</li>`
+    );
+  }).join("");
+  return `<ol class="ws-steps" aria-label="Workflow steps">${cards}</ol>`;
+}
+
 function diffMarkup(item: WorkshopItem): string {
   if (!item.diff.length) return '<p class="dim ws-same">The same as the workflow the squad has now.</p>';
   const label = item.replaces ? `Changes to workflow ${item.workflowId}` : `New workflow ${item.workflowId}`;
   const lines = item.diff.map((line, index) => `<span class="ws-l ws-${diffLineKind(line, index)}">${esc(line)}</span>`).join("");
-  return `<pre class="ws-diff" tabindex="0" aria-label="${esc(label)}">${lines}</pre>`;
+  return (
+    diffStepCardsMarkup(item) +
+    `<details class="ws-raw-diff"><summary>Raw diff</summary>` +
+    `<pre class="ws-diff" tabindex="0" aria-label="${esc(label)}">${lines}</pre>` +
+    `</details>`
+  );
 }
 
 function itemMarkup(item: WorkshopItem): string {
@@ -81,16 +124,17 @@ function itemMarkup(item: WorkshopItem): string {
   );
 }
 
-/** A squad suggestion: its reason, the button that opens the form to act on it, and Discard. */
+/** A squad audit suggestion: its reason, the button that opens the form to act on it, and Discard. */
 function squadMarkup(suggestion: SquadSuggestion): string {
   const act = suggestion.agent
-    ? `<button type="button" class="btn" data-goto="/add=host:${esc(encodeURIComponent(suggestion.agent.id))}">Add to the squad</button>`
+    ? `<button type="button" class="btn" data-goto="/add=host:${esc(encodeURIComponent(suggestion.agent.id))}?role=${esc(encodeURIComponent(suggestion.agent.slot))}">Add to the squad</button>`
     : suggestion.member
       ? `<button type="button" class="btn" data-goto="/node=${esc(encodeURIComponent(suggestion.member.id))}">Open ${esc(suggestion.member.id)}</button>`
       : "";
+  const kindLabel = SQUAD_KIND_LABELS[suggestion.kind] ?? suggestion.kind;
   return (
     `<section class="panel ws-item" data-ws-item="${esc(suggestion.id)}">` +
-    `<header class="ws-head"><span class="ws-kind">${esc(SQUAD_KIND_LABELS[suggestion.kind])}</span><h2>${esc(suggestion.title)}</h2></header>` +
+    `<header class="ws-head"><span class="ws-kind">${esc(kindLabel)}</span><h2>${esc(suggestion.title)}</h2></header>` +
     list(suggestion.why, "ws-why") +
     (suggestion.evidence.length ? `<p class="dim ws-evidence">Rests on: ${esc(suggestion.evidence.join(", "))}</p>` : "") +
     `<div class="ws-actions">${act}<button type="button" class="btn danger" data-ws-discard="${esc(suggestion.id)}">Discard</button></div></section>`

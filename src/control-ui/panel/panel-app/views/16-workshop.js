@@ -47,7 +47,7 @@ function workshopViewMarkup() {
 var WORKSHOP_DRAWN = "";
 /** Writes the view only when its markup changed, so a poll's render leaves a diff's scroll position alone. */
 function renderWorkshopInto(el) {
-  var html = viewHead("Workshop", "Workflow suggestions and proposals, each with its reason and what it changes.") + workshopViewMarkup();
+  var html = viewHead("Workshop", "Workflow suggestions and proposals, each with its reason and step changes.") + workshopViewMarkup();
   if (html === WORKSHOP_DRAWN && el.firstChild) return;
   WORKSHOP_DRAWN = html;
   el.innerHTML = html;
