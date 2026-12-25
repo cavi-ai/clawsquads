@@ -95,6 +95,25 @@ export const OPENCLAW_FALLBACK: Skin = {
   shape: { radius: "md", borderWidth: "hairline", density: "cozy", caseStyle: "sentence", shadowStyle: "soft", motion: "none", tileStyle: "card" },
 };
 
+/** Decoupled semantic token defaults for KPI metrics, disclosures, and accents across themes.
+ * Keeps neutral counts and positive savings distinct from brand/danger accents (e.g. OpenClaw red). */
+export const SEMANTIC_TOKEN_DEFAULTS = {
+  dark: {
+    metricGood: "#22c55e",
+    metricWarn: "#f59e0b",
+    metricBad: "#f87171",
+    metricNeutral: "var(--ink)",
+    link: "color-mix(in srgb, var(--ink) 82%, var(--cyan))",
+  },
+  light: {
+    metricGood: "#15803d",
+    metricWarn: "#b45309",
+    metricBad: "#b91c1c",
+    metricNeutral: "var(--ink)",
+    link: "color-mix(in srgb, var(--ink) 86%, #0f766e)",
+  },
+} as const;
+
 export { resolveSkinShape } from "../tab-rules/edit-model.js";
 
 /** <packageRoot>/skins, the folder of skins the plugin ships. */

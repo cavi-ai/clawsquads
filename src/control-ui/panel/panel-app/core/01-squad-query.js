@@ -253,7 +253,7 @@ var state = {
   // needsSkip the queue items parked behind the others; away the absence the recap covers; hiddenAt when the tab
   // last left view; trophySeen the trophies the shelf has shown; replaySince a replay the Journey starts once shown.
   needsSkip: Object.create(null), away: null, hiddenAt: 0, trophySeen: null, replaySince: 0,
-  journey: null, journeySquad: "", journeyScroll: {}, journeyHeroPos: {}, journeySeenBlocked: {}, journeyReturn: null, journeyPending: [], stale: false,
+  journey: null, journeySquad: "", journeyScroll: {}, journeyHeroPos: {}, journeySeenBlocked: {}, journeyReturn: null, journeyPending: [], stale: false, sessionExpired: false,
   // TEACH (drawer, a done card): teachFor is the card the form is open for; teachBusy guards the workshop-teach POST;
   // teachResult is the success line. teachSkill/teachNewSkillName/teachNewSkillDescription live in state because every
   // poll re-render rebuilds the <select> and would drop a DOM-only choice. teachSkill defaults to "__new__":

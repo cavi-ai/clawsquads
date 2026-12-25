@@ -6,11 +6,17 @@ export const STYLE_TOKENS_AND_BASE = `/* OpenClaw Native base: the values every 
   --ink-body: var(--ink);
   --dim: #8b8b94;
   --gold: #ff5c5c;
+  --accent: var(--gold);
   --hot: #ff7070;
   --cyan: #14b8a6;
   --lime: #22c55e;
   --red: #f87171;
   --orange: #f59e0b;
+  --metric-good: var(--lime);
+  --metric-warn: var(--orange);
+  --metric-bad: var(--red);
+  --metric-neutral: var(--ink);
+  --link: color-mix(in srgb, var(--ink) 82%, var(--cyan));
   --shadow: #000000;
   --tile: #191c24;
   --tile2: #1f2330;
@@ -42,8 +48,21 @@ export const STYLE_TOKENS_AND_BASE = `/* OpenClaw Native base: the values every 
 }
 html:not(.openclaw-native) {
   --on-accent: #2a1c00;
+  --accent: var(--gold);
   --accent-fill: var(--gold);
+  --metric-good: var(--lime);
+  --metric-warn: var(--orange);
+  --metric-bad: var(--red);
+  --metric-neutral: var(--ink);
+  --link: color-mix(in srgb, var(--ink) 82%, var(--cyan));
   --font-content: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+html.openclaw-native.host-light {
+  --metric-good: #15803d;
+  --metric-warn: #b45309;
+  --metric-bad: #b91c1c;
+  --metric-neutral: var(--ink);
+  --link: color-mix(in srgb, var(--ink) 86%, #0f766e);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink-body); }

@@ -37,10 +37,20 @@ function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
   if (workflow && workflow.steps) {
     for (var s = 0; s < workflow.steps.length; s++) stepMap[workflow.steps[s].id] = workflow.steps[s];
   }
-  var edgesSvg = '<defs><marker id="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="wf-arrow" d="M0 0L10 5L0 10z"></path></marker></defs>';
+  var edgesSvg =
+    '<defs>' +
+    '<marker id="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="wf-arrow" d="M0 0L10 5L0 10z"></path></marker>' +
+    '<marker id="wf-arrow-lit" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="wf-arrow wf-arrow-lit" d="M0 0L10 5L0 10z"></path></marker>' +
+    '<marker id="wf-arrow-gate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="wf-arrow wf-arrow-gate" d="M0 0L10 5L0 10z"></path></marker>' +
+    '</defs>';
   for (var e = 0; e < layout.edges.length; e++) {
-    var lit = Object.prototype.hasOwnProperty.call(statuses, layout.edges[e].from) && statuses[layout.edges[e].from] === "done";
-    edgesSvg += '<path class="edge' + (lit ? " lit" : "") + '" marker-end="url(#wf-arrow)" d="' + esc(layout.edges[e].d) + '"></path>';
+    var edge = layout.edges[e];
+    var lit = Object.prototype.hasOwnProperty.call(statuses, edge.from) && statuses[edge.from] === "done";
+    var toStep = Object.prototype.hasOwnProperty.call(stepMap, edge.to) ? stepMap[edge.to] : null;
+    var toGate = !!(toStep && toStep.approval && toStep.approval.prompt);
+    var edgeCls = lit ? "edge lit" : toGate ? "edge edge-gate" : "edge";
+    var markerId = lit ? "wf-arrow-lit" : toGate ? "wf-arrow-gate" : "wf-arrow";
+    edgesSvg += '<path class="' + edgeCls + '" marker-end="url(#' + markerId + ')" d="' + esc(edge.d) + '"></path>';
   }
   var nodesSvg = "";
   for (var n = 0; n < layout.nodes.length; n++) {
@@ -48,14 +58,16 @@ function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
     var status = Object.prototype.hasOwnProperty.call(statuses, node.id) ? statuses[node.id] : "";
     var cardId = Object.prototype.hasOwnProperty.call(cardIds, node.id) ? cardIds[node.id] : "";
     var step = Object.prototype.hasOwnProperty.call(stepMap, node.id) ? stepMap[node.id] : null;
+    var isGateStep = !!(step && step.approval && step.approval.prompt);
     var statusCls = "";
     var statusTag = "";
-    if (status === "done") { statusCls = " wf-done"; statusTag = "done"; }
-    else if (status === "running") { statusCls = " wf-running"; statusTag = "running"; }
-    else if (status === "review") { statusCls = " wf-review"; statusTag = "in review"; }
-    else if (status === "blocked") { statusCls = " wf-blocked"; statusTag = "blocked"; }
-    else if (status === "awaiting-approval") { statusCls = " wf-gate"; statusTag = "needs you"; }
-    else if (!status && step && step.approval && step.approval.prompt) { statusCls = " wf-gate"; statusTag = "approval"; }
+    var statusGlyph = "";
+    if (status === "done") { statusCls = " wf-done"; statusTag = "done"; statusGlyph = "✓"; }
+    else if (status === "running") { statusCls = " wf-running"; statusTag = "running"; statusGlyph = "●"; }
+    else if (status === "review") { statusCls = " wf-review"; statusTag = "in review"; statusGlyph = "◎"; }
+    else if (status === "blocked") { statusCls = " wf-blocked"; statusTag = "blocked"; statusGlyph = "!"; }
+    else if (status === "awaiting-approval") { statusCls = " wf-gate"; statusTag = "needs you"; statusGlyph = "🔒"; }
+    else if (!status && isGateStep) { statusCls = " wf-gate"; statusTag = "approval"; statusGlyph = "🔒"; }
     var actionAttrs = "";
     var titleTip = "";
     if (cardId) {
@@ -69,21 +81,31 @@ function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
     }
     var titleSvg = "";
     for (var t = 0; t < node.titleLines.length; t++) {
-      titleSvg += '<text x="' + (node.x + 12) + '" y="' + (node.y + 24 + t * 18) + '" class="nm" font-size="14">' + esc(node.titleLines[t]) + "</text>";
+      titleSvg += '<text x="' + (node.x + 14) + '" y="' + (node.y + 24 + t * 18) + '" class="nm" font-size="14">' + esc(node.titleLines[t]) + "</text>";
     }
     var rowY = layout.vertical ? node.y + node.h - 18 : node.y + 24 + (node.titleLines.length - 1) * 18 + 24;
     var runner = node.runner ? findMember(node.runner) || { id: node.runner } : null;
+    var laneCls = isGateStep || status === "awaiting-approval"
+      ? "wf-lane-gate"
+      : (step && step.ephemeral) || (runner && runner.kind === "ephemeral")
+        ? "wf-lane-eph"
+        : runner && runner.tier === "coordinator"
+          ? "wf-lane-coord"
+          : "wf-lane-spec";
     var runnerName = node.runnerLabel;
     if (runner && !statusTag && runnerName.endsWith("…")) {
       runnerName = fitRow(displayNameOf(node.runner), maxRowChars(node.w - 24, WORKFLOW_RUNNER_FONT));
     }
+    var xhtmlNs = "http:" + "//www.w3.org/1999/xhtml";
     nodesSvg +=
       '<g class="node' + statusCls + '"' + actionAttrs + ">" +
       titleTip +
-      '<rect x="' + node.x + '" y="' + node.y + '" width="' + node.w + '" height="' + node.h + '" rx="10"></rect>' +
+      '<rect class="wf-box" x="' + node.x + '" y="' + node.y + '" width="' + node.w + '" height="' + node.h + '" rx="10"></rect>' +
+      '<rect class="wf-accent ' + laneCls + '" x="' + node.x + '" y="' + (node.y + 6) + '" width="4" height="' + Math.max(12, node.h - 12) + '" rx="2" aria-hidden="true"></rect>' +
       titleSvg +
-      (runner ? '<foreignObject x="' + (node.x + 10) + '" y="' + (rowY - 15) + '" width="20" height="20"><span class="wf-face">' + faceMarkup(runner) + "</span></foreignObject>" : "") +
-      '<text x="' + (node.x + (runner ? 36 : 12)) + '" y="' + rowY + '" class="badge">' + esc(runnerName) + "</text>" +
+      (statusGlyph ? '<text x="' + (node.x + node.w - 10) + '" y="' + (node.y + 15) + '" class="wf-glyph" text-anchor="end" aria-hidden="true">' + statusGlyph + "</text>" : "") +
+      (runner ? '<foreignObject x="' + (node.x + 12) + '" y="' + (rowY - 15) + '" width="20" height="20"><div xmlns="' + xhtmlNs + '" class="wf-face-wrap"><span class="wf-face">' + faceMarkup(runner) + "</span></div></foreignObject>" : "") +
+      '<text x="' + (node.x + (runner ? 38 : 14)) + '" y="' + rowY + '" class="badge">' + esc(runnerName) + "</text>" +
       (statusTag ? '<text x="' + (node.x + node.w - 12) + '" y="' + rowY + '" class="badge wf-st" text-anchor="end">' + statusTag + "</text>" : "") +
       "</g>";
   }
@@ -408,7 +430,11 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
       var needStatus = Object.prototype.hasOwnProperty.call(statuses, needId) ? statuses[needId] : "";
       if (needStatus) anyStarted = true;
       if (needStatus !== "done") ready = false;
-      chips += ' <span class="chip' + (needStatus === "done" ? " lo" : "") + '">' + esc(needId + ": " + (needStatus || "not started")) + "</span>";
+      var needTitle = (stepMap[needId] && stepMap[needId].title) || needId;
+      var depGlyph = needStatus === "done" ? "✓ " : needStatus === "running" ? "● " : needStatus === "review" ? "◎ " : needStatus === "blocked" ? "! " : "○ ";
+      var depLabel = needStatus === "done" ? "done" : needStatus === "running" ? "running" : needStatus === "review" ? "in review" : needStatus === "blocked" ? "blocked" : "not started";
+      var depCls = needStatus === "done" ? "wf-dep-done lo" : needStatus === "running" ? "wf-dep-run" : needStatus === "blocked" ? "wf-dep-bad" : "wf-dep-todo";
+      chips += ' <span class="chip ' + depCls + '">' + esc(depGlyph + needTitle + " · " + depLabel) + "</span>";
     }
     var manualGate = ephemeralIds.has(gate.runner);
     var hint = invalidDependency || (manualGate ? "Workboard cannot run this ephemeral step." :
@@ -417,7 +443,7 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
     var record = Object.prototype.hasOwnProperty.call(approvals, key) ? approvals[key] : null;
     var when = record ? ' <span class="dim">' + esc(ago(record.at) + (record.requestedBy ? " · asked by " + displayNameOf(record.requestedBy) : "")) + "</span>" : "";
     var approvedChip = record && record.decision === "approved"
-      ? '<span class="chip">' + esc(record.via === "lobster" ? "Approved in Lobster" : record.via === "tab" ? "Approved in the tab" : "Approved at the prompt") + "</span>" + when
+      ? '<span class="chip lo">' + esc(record.via === "lobster" ? "Approved in Lobster" : record.via === "tab" ? "Approved in the tab" : "Approved at the prompt") + "</span>" + when
       : "";
     var deniedChip = record && record.decision === "denied" ? ' <span class="chip">Denied at the prompt</span>' + when : "";
     var actions;
@@ -433,16 +459,17 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
         return row.cardId === cardId && row.revision === revision && row.run === shownRun;
       });
       var needsCard = !!cardId || statuses[gate.id] === "awaiting-approval";
-      actions = '<button type="button" class="btn" data-workflow-approve="1" data-wf-id="' + esc(workflow.id) + '" data-wf-step="' + esc(gate.id) + '"' +
+      actions = '<button type="button" class="btn wf-gate-btn" data-workflow-approve="1" data-wf-id="' + esc(workflow.id) + '" data-wf-step="' + esc(gate.id) + '"' +
         ' data-wf-run="' + esc(shownRun || 1) + '" data-wf-revision="' + esc(revision || "") + '"' +
         (heldGate ? ' data-wf-card="' + esc(cardId) + '" data-wf-updated="' + esc(heldGate.updatedAt) + '"' : "") +
         (entry.busy || invalidDependency || manualGate || !ready || !liveData || !revision || (needsCard && !heldGate) ? " disabled" : "") + ">Approve &amp; continue</button>" +
         deniedChip +
-        (hint ? ' <span class="dim">' + esc(hint) + "</span>" : "");
+        (hint ? ' <span class="wf-gate-hint">' + esc(hint) + "</span>" : "");
     }
+    var lockIcon = '<span class="wf-gate-lock" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path></svg></span>';
     cardsHtml +=
       '<div class="wf-gate-card" data-wf-gate="' + esc(gate.id) + '">' +
-      '<div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.id) + '</strong> <span class="dim">(' + esc(displayNameOf(gate.runner)) + ")</span>" + runChip + "</div>" +
+      '<div class="wf-gate-head">' + lockIcon + '<span class="chip wf-gate-pill">Approval gate</span> <strong>' + esc(gate.title || gate.id) + '</strong> <span class="dim">(' + esc(displayNameOf(gate.runner)) + ")</span>" + runChip + "</div>" +
       '<p class="wf-gate-prompt">' + esc(gate.approval.prompt) + "</p>" +
       (chips ? '<div class="wf-gate-deps">' + chips + "</div>" : "") +
       '<div class="wf-gate-actions">' + actions + "</div></div>";
@@ -491,7 +518,7 @@ function renderWorkflowInspect(workflowId) {
   var p = Object.prototype.hasOwnProperty.call(pipes, workflowId) ? pipes[workflowId] : null;
   if (!p) return "";
   return (
-    '<details class="wf-inspect"><summary>Lobster YAML &amp; Mermaid graph</summary>' +
+    '<details class="wf-inspect"><summary>Lobster YAML &amp; Mermaid graph<span class="wf-sum-badge">YAML · Mermaid</span></summary>' +
     '<div class="row"><strong>Mermaid</strong><button type="button" class="btn ghost sm" data-copy="' + esc(p.mermaid) + '">Copy Mermaid</button></div>' +
     '<pre class="code-box"><code>' + esc(p.mermaid) + "</code></pre>" +
     '<div class="row"><strong>Lobster pipeline</strong><button type="button" class="btn ghost sm" data-copy="' + esc(p.lobster) + '">Copy YAML</button></div>' +
