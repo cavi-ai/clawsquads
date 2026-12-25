@@ -34,7 +34,7 @@ export async function runSetIdentity(deps: PanelActionDeps, manifest: SquadManif
       emoji: str(args.emoji),
       avatar: str(args.avatar),
     },
-    { run: deps.run },
+    { run: deps.run, mutateConfig: deps.mutateConfig },
   );
   if (!result.ok) {
     return { ok: false, errors: result.errors };

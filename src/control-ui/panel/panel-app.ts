@@ -38,6 +38,7 @@ const PANEL_CHUNKS = [
   "results/10-dash-task-rows",
   "results/10a-render-roi-strip",
   "drawers/10b-card-drawer",
+  "drawers/10c-agent-card-modal",
   "core/11-read-form",
   "core/11b-resume-job",
   "core/11c-danger-confirm",

@@ -48,6 +48,14 @@ export function guardDenialPort(connect: LedgerConnection): GuardDenialPort {
     return rows.map(rowToGuardDenial);
   });
 
+  const countGuardDenials: GuardDenialPort["countGuardDenials"] = (members, since) => withLedger(connect, 0, (handle) => {
+    if (!members.length) return 0;
+    const placeholders = members.map(() => "?").join(", ");
+    const row = handle.prepare(`SELECT COUNT(*) AS total FROM guard_denials WHERE member IN (${placeholders}) AND at >= ?`)
+      .get(...members, since);
+    return Number(row?.total ?? 0);
+  });
+
   const findGuardDenial: GuardDenialPort["findGuardDenial"] = (match) => withLedger(connect, undefined, (handle) => {
     const row = handle
       .prepare("SELECT * FROM guard_denials WHERE member = ? AND sandbox = ? AND host = ? AND port = ? AND binary = ? ORDER BY at DESC, id DESC LIMIT 1")
@@ -63,5 +71,5 @@ export function guardDenialPort(connect: LedgerConnection): GuardDenialPort {
     return Number(result.changes);
   });
 
-  return { recordGuardDenials, listGuardDenials, findGuardDenial, decideGuardDenials };
+  return { recordGuardDenials, listGuardDenials, countGuardDenials, findGuardDenial, decideGuardDenials };
 }

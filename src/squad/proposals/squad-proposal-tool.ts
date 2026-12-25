@@ -156,7 +156,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
           modelRouting: Type.Optional(Type.Union(MODEL_ROUTING.map((mode) => Type.Literal(mode)), {
             description: "The operator's routing choice. For local-only, give every managed member and backed profile a verified local model. Never change an attached agent's model.",
           })),
-          theme: Type.Optional(Type.String({ description: "A short theme word for the squad's look." })),
+          theme: Type.Optional(Type.String({ description: "Naming and visual theme (e.g. studio, hip-hop, cyberpunk, mythology, noir, reef, rpg, scifi) used for personal agent names separate from their roles." })),
           coordinator: member(false),
           specialists: Type.Array(member(true), { description: "Standing domain owners. Leave empty for a single lead with on-demand profiles." }),
           ephemerals: Type.Optional(Type.Array(ephemeral, { description: "Optional tool-scoped spawn profiles (e.g. split from large MCP servers)." })),

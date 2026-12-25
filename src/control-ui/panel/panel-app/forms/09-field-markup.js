@@ -353,11 +353,27 @@ function fieldMarkup(key, value, form) {
       "</div>" + findingsHtml
     );
   }
-  if (key === "name" && (form.kind === "member" || form.kind === "identity")) {
+  if (key === "namingTheme") {
+    var ntList = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
+    var ntCur = value || "";
+    var ntOpts = '<option value=""' + (!ntCur ? " selected" : "") + ">Default</option>";
+    var ntKnown = !ntCur;
+    for (var nti = 0; nti < ntList.length; nti++) {
+      if (ntList[nti].id === ntCur) ntKnown = true;
+      ntOpts += '<option value="' + esc(ntList[nti].id) + '"' + (ntCur === ntList[nti].id ? " selected" : "") + ">" + esc(ntList[nti].label) + "</option>";
+    }
+    if (!ntKnown && ntCur) ntOpts += '<option value="' + esc(ntCur) + '" selected>' + esc(humanizeId(ntCur)) + "</option>";
+    return "<label>" + esc(label) + '<select data-f="namingTheme">' + ntOpts + "</select></label>" + findingsHtml;
+  }
+  if (key === "name" && (form.kind === "member" || form.kind === "ephemeral" || form.kind === "identity")) {
+    var idHint = !form.isNew && form.id && (form.kind === "member" || form.kind === "ephemeral")
+      ? '<p class="dim">ID stays <code>' + esc(form.id) + "</code> — sessions, cards, and history stay in sync when you rename.</p>"
+      : "";
     return (
       '<div class="field"><label class="lbl" for="member-name">' + esc(label) + '</label>' +
-      '<div class="name-row"><input id="member-name" data-f="name" value="' + esc(value) + '">' +
-      '<button type="button" class="btn ghost sm fun-name-btn" data-fun-name="' + esc(form.id || "") + '">🎲 Suggest name</button></div></div>' +
+      '<div class="name-row"><input id="member-name" data-f="name" value="' + esc(value) + '" placeholder="Personal name">' +
+      '<button type="button" class="btn ghost sm fun-name-btn" data-fun-name="' + esc(form.id || "") + '">🎲 Suggest name</button></div>' +
+      idHint + "</div>" +
       findingsHtml
     );
   }
@@ -407,6 +423,7 @@ function drawerSections(form) {
     if (Object.prototype.hasOwnProperty.call(fields, "boardAdapter")) squadAdvanced.push("boardAdapter");
     if (Object.prototype.hasOwnProperty.call(fields, "workflowEngine")) squadAdvanced.push("workflowEngine");
     if (Object.prototype.hasOwnProperty.call(fields, "squadBudgetTokens")) squadAdvanced.push("squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt");
+    if (Object.prototype.hasOwnProperty.call(fields, "namingTheme")) squadAdvanced.push("namingTheme");
     return { simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"], advanced: squadAdvanced.concat(["dashboards", "victory"]) };
   }
   if (form.kind === "assign") {
@@ -585,9 +602,11 @@ function renderForm(form, factsHtml, faceHtml) {
     removeBtn +
     "</div>";
   // A member's drawer opens on what it is doing and the way to talk to it; its settings sit one click below.
+  var openEdit = !!(state.openMemberEdit && state.openMemberEdit === form.id);
+  if (openEdit) state.openMemberEdit = "";
   var body = isMember
     ? '<div class="mact"><button type="button" class="btn" data-first="1" data-chat-member="' + esc(form.id) + '">Chat with ' + esc(displayNameOf(form.id)) + "</button></div>" +
-      '<details class="medit"' + (errsHtml || state.saveBusy ? " open" : "") + "><summary>Edit " + esc(displayNameOf(form.id)) + "</summary>" + formBlock + "</details>"
+      '<details class="medit"' + (errsHtml || state.saveBusy || openEdit ? " open" : "") + "><summary>Edit " + esc(displayNameOf(form.id)) + "</summary>" + formBlock + "</details>"
     : formBlock;
   return (
     '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>' +

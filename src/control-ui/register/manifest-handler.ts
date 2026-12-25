@@ -14,8 +14,10 @@ import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedu
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import { commandErrorMessage } from "../../runners/claws-add-runner.js";
+import { syncBackingIdentity } from "../../runners/identity-set.js";
 import { isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
 import { MAX_EDIT_BODY_BYTES } from "./constants.js";
 import { asRecord, fail, failureText } from "../../values.js";
@@ -33,29 +35,29 @@ function modelSelection(manifest: SquadManifest) {
   ];
 }
 
-async function syncManagedIdentity(
+async function syncStandingIdentity(
   ctx: PanelRouteContext, before: SquadManifest, manifest: SquadManifest, workspaceIds: readonly string[], editMember: unknown,
 ): Promise<string[]> {
   const previous = new Map(listFirstClassMembers(before).map((member) => [member.id, member.identity]));
-  const managed = listFirstClassMembers(manifest).filter(({ id, source, identity }) =>
-    source !== "host" && (
-      (identity?.name && (id === editMember || identity.name !== previous.get(id)?.name)) ||
-      (identity?.emoji && (id === editMember || identity.emoji !== previous.get(id)?.emoji))
-    ));
-  if (!managed.length) return [];
+  const changed = listFirstClassMembers(manifest).filter(({ id, identity }) =>
+    (identity?.name && (id === editMember || identity.name !== previous.get(id)?.name)) ||
+    (identity?.emoji && (id === editMember || identity.emoji !== previous.get(id)?.emoji)));
+  if (!changed.length) return [];
   const errors: string[] = [];
   try {
     const configured = listHostAgentsFromConfig(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
-    if (!configured && !managed.some((member) => workspaceIds.includes(member.id))) return [];
+    if (!configured && !changed.some((member) => member.source === "host" || workspaceIds.includes(member.id))) return [];
     const agents = configured ?? await listHostAgents(ctx.run);
     const roster = new Map(agents.map((agent) => [agent.id, agent]));
     const status = await readSquadStatus(manifest, { listHostAgentIds: async () => agents });
     const provisioned = new Set(status.members.filter(isMemberProvisioned).map((member) => member.id));
-    for (const { id, identity } of managed) {
+    for (const { id, source, identity } of changed) {
       const agent = roster.get(id);
-      if (!agent || !provisioned.has(id)) continue;
-      const name = identity?.name !== agent.identityName ? identity?.name : undefined;
-      const emoji = identity?.emoji !== agent.identityEmoji ? identity?.emoji : undefined;
+      if (!agent || (source !== "host" && !provisioned.has(id))) continue;
+      const prev = previous.get(id);
+      const reconcile = source !== "host" || id === editMember;
+      const name = (reconcile || identity?.name !== prev?.name) && identity?.name !== agent.identityName ? identity?.name : undefined;
+      const emoji = (reconcile || identity?.emoji !== prev?.emoji) && identity?.emoji !== agent.identityEmoji ? identity?.emoji : undefined;
       if (!name && !emoji) continue;
       try {
         const result = await ctx.run([
@@ -314,7 +316,17 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           return true;
         }
       }
-      const identityErrors = cleanupOnly ? [] : await syncManagedIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
+      const identityErrors = cleanupOnly ? [] : await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
+      if (!cleanupOnly) {
+        const previous = new Map(current.ephemerals.map((profile) => [profile.id, profile.identity]));
+        for (const profile of edit.manifest.ephemerals) {
+          if (!hasEphemeralBacking(profile)) continue;
+          const prev = previous.get(profile.id);
+          const name = profile.identity?.name !== prev?.name ? profile.identity?.name : undefined;
+          const emoji = profile.identity?.emoji !== prev?.emoji ? profile.identity?.emoji : undefined;
+          if (name || emoji) await syncBackingIdentity(edit.manifest, profile.id, { name, emoji }, ctx.deps.mutateConfig);
+        }
+      }
       // Built from the edit just applied, not a re-read through the registry: the write above
       // already put it on disk, but the snapshot the caller sees should not depend on a second
       // round-trip through the (now-invalidated) manifest cache.

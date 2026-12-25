@@ -289,6 +289,10 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
     return { ok: false, errors: ["Choose a valid skin name."], findings: [] };
   }
   const skin = trimmedString(args.skin);
+  if (args.namingTheme !== undefined && typeof args.namingTheme !== "string") {
+    return { ok: false, errors: ["Choose a valid naming theme."], findings: [] };
+  }
+  const namingTheme = trimmedString(args.namingTheme);
   const presetName = trimmedString(args.preset) ?? DEFAULT_PRESET;
   let manifestObject: unknown;
   try {
@@ -300,6 +304,7 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
       name: trimmedString(args.name),
       coordinator: trimmedString(args.coordinator),
       ...(skin ? { skin } : {}),
+      ...(namingTheme ? { namingTheme } : {}),
       ...(parsedNames.memberNames ? { memberNames: parsedNames.memberNames } : {}),
     });
   } catch (error) {

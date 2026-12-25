@@ -33,7 +33,7 @@ function cardRoleLine(card) {
     if (card.hybrid && label !== "Private memory") extras.push("Private memory");
     return extras.length ? label + " · " + extras.join(" · ") : label;
   }
-  if (card.kind === "coordinator") return "Coordinator";
+  if (card.kind === "coordinator") return card.role ? capitalize(card.role) : "Coordinator";
   var role = card.role ? capitalize(card.role) : "Specialist";
   return card.domain ? role + " · " + card.domain : role;
 }
@@ -43,9 +43,13 @@ function roleLineOf(id) {
   var card = memberCard(SNAPSHOT, state.live, catalog, id);
   return card ? cardRoleLine(card) : "";
 }
-/** The loadout chip text: the narrowed tool count, else every tool. */
+/** The loadout chip text: the narrowed tool count, owner inheritance, or every tool. */
 function loadoutChipText(loadout) {
-  return loadout && loadout.mode === "narrow" ? toolsWord(loadout.count) : "All tools";
+  if (loadout && loadout.mode === "narrow") return toolsWord(loadout.count);
+  if (loadout && loadout.mode === "inherited") {
+    return loadout.deny && loadout.deny.length ? "Inherits owner · " + loadout.deny.length + " denied" : "Inherits owner";
+  }
+  return "All tools";
 }
 /** True when the member's declared voice data has a custom voiceId. */
 function cardHasVoice(card) {
@@ -53,19 +57,26 @@ function cardHasVoice(card) {
 }
 /** Inner content shared by a SQUAD card and a MEMBERS tile: avatar, display name, role line, model and
  * loadout chips, a voice line only when one exists, and the status pill. The id lives in the drawer. */
-function memberCardInner(card) {
+function memberCardInner(card, opensCard) {
   var st = memberStatus(card);
   var fullModel = String(card.model || "Unknown");
   var chips = '<span class="chip" title="' + esc([fullModel, card.modelSource].filter(Boolean).join(" · ")) + '">' + esc(fullModel.split("/").pop()) + "</span>";
   if (card.promotion) chips += '<span class="chip review">Review for ' + esc(card.promotion.target) + "</span>";
-  if (card.kind !== "ephemeral") chips += '<span class="chip lo">' + esc(loadoutChipText(card.loadout)) + "</span>";
+  var loTitle = card.loadout && card.loadout.mcpServers && card.loadout.mcpServers.length
+    ? ' title="Scoped MCPs: ' + esc(card.loadout.mcpServers.join(", ")) + '"'
+    : card.loadout && card.loadout.allow && card.loadout.allow.length
+      ? ' title="' + esc(card.loadout.allow.slice(0, 8).join(", ") + (card.loadout.allow.length > 8 ? "…" : "")) + '"'
+      : "";
+  if (card.kind !== "ephemeral" || card.loadout) chips += '<span class="chip lo"' + loTitle + ">" + esc(loadoutChipText(card.loadout)) + "</span>";
   var voiceText = card.kind !== "ephemeral" && cardHasVoice(card)
     ? (card.voice.label || card.voice.voiceId) + (card.voice.provider ? " · " + card.voice.provider : "")
     : "";
   var voice = voiceText ? '<span class="meta voice">Voice ' + esc(voiceText) + "</span>" : "";
   return (
     '<span class="face avatar">' + card.face + "</span>" +
-    '<span class="name">' + esc(card.name) + "</span>" +
+    (opensCard
+      ? '<button type="button" class="name member-card-trigger" aria-haspopup="dialog">' + esc(card.name) + "</button>"
+      : '<span class="name">' + esc(card.name) + "</span>") +
     '<span class="role">' + esc(cardRoleLine(card)) + "</span>" +
     '<span class="chips">' + chips + "</span>" +
     voice +

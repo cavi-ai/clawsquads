@@ -38,6 +38,7 @@ export type OpenShellEnforcerDeps = {
   resolveRuntime: (agentId: string, sessionKey: string, config: unknown, signal?: AbortSignal) => Promise<string>;
   exec?: ProbeExec;
   logger?: { warn: (m: string) => void };
+  observeToolCompletion?: (ctx: { agentId?: string; sessionKey?: string }) => void;
   /** Stores observed denials after a sandboxed command ends. Repeated log reads may return the same events. */
   recordDenials?: (agentId: string, events: GuardEvent[], attempt?: OpenShellAttempt) => void;
 };
@@ -326,6 +327,11 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
   }, { timeoutMs: OPEN_SHELL_START_TIMEOUT_MS });
 
   api.on("after_tool_call", (event, ctx) => {
+    try {
+      deps.observeToolCompletion?.(ctx);
+    } catch (error) {
+      deps.logger?.warn(`clawsquads ledger: tool completion hook failed: ${formatErrorMessage(error)}`);
+    }
     if (!NETWORK_TOOL_NAMES.has(event.toolName)) return;
     const key = toolCallKey(event, ctx);
     if ((event.toolName === "exec" && key && codeModeCalls.delete(key)) || isCodeModeExecCall(event, ctx)) return;

@@ -378,13 +378,60 @@ document.addEventListener("click", function (ev) {
     state.studioAutoOpen = false;
     return;
   }
+  var genThemeBtn = ev.target.closest("[data-generate-theme-names]");
+  if (genThemeBtn) {
+    var themes = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
+    var sel = document.querySelector('#view-create select[data-f="namingTheme"]');
+    var themeId = (sel && sel.value) || "";
+    var picked = themes.find(function (t) { return t.id === themeId; }) || themes[0];
+    if (picked && picked.names && picked.names.length) {
+      var d = createDraft();
+      d.namingTheme = picked.id;
+      if (sel) sel.value = picked.id;
+      var inputs = document.querySelectorAll("#view-create [data-member-name]");
+      var taken = {};
+      var nextMap = {};
+      var cursor = Math.floor(Math.random() * picked.names.length);
+      for (var ii = 0; ii < inputs.length; ii++) {
+        var nameVal = "";
+        for (var tries = 0; tries < picked.names.length; tries++) {
+          var cand = picked.names[(cursor + tries) % picked.names.length];
+          if (!taken[cand.toLowerCase()]) { nameVal = cand; cursor = (cursor + tries + 1) % picked.names.length; break; }
+        }
+        if (!nameVal) { nameVal = picked.names[ii % picked.names.length] + " " + (Math.floor(ii / picked.names.length) + 2); }
+        taken[nameVal.toLowerCase()] = 1;
+        inputs[ii].value = nameVal;
+        var rid = inputs[ii].getAttribute("data-member-name");
+        if (rid) nextMap[rid] = nameVal;
+      }
+      d.memberNames = nextMap;
+    }
+    return;
+  }
   var funNameBtn = ev.target.closest("[data-fun-name]");
   if (funNameBtn) {
-    var pool = __TAB_FUN_NAMES__;
+    var targetId = funNameBtn.getAttribute("data-fun-name") || "";
+    var themesList = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
+    var activeTheme = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.namingTheme) || "";
+    var themeObj = themesList.find(function (t) { return t.id === activeTheme; });
+    var pool = themeObj && themeObj.names && themeObj.names.length ? themeObj.names : __TAB_FUN_NAMES__;
+    var used = {};
+    var allRoster = ((SNAPSHOT && SNAPSHOT.members) || []).concat((SNAPSHOT && SNAPSHOT.ephemerals) || []);
+    for (var ur = 0; ur < allRoster.length; ur++) {
+      if (allRoster[ur].id === targetId) continue;
+      var rn = allRoster[ur].identity && allRoster[ur].identity.name;
+      if (rn) used[String(rn).trim().toLowerCase()] = 1;
+    }
     var nameInput = document.querySelector('#drawer input[data-f="name"]');
     if (nameInput) {
-      var idx = pool.indexOf(nameInput.value.trim());
-      nameInput.value = pool[(idx + 1) % pool.length];
+      var cur = nameInput.value.trim();
+      var idx = pool.indexOf(cur);
+      var chosen = "";
+      for (var step = 1; step <= pool.length; step++) {
+        var nextCand = pool[(idx + step) % pool.length];
+        if (!used[nextCand.toLowerCase()]) { chosen = nextCand; break; }
+      }
+      nameInput.value = chosen || pool[(idx + 1) % pool.length];
       nameInput.dispatchEvent(new Event("input", { bubbles: true }));
     }
     return;
@@ -560,7 +607,11 @@ document.addEventListener("click", function (ev) {
   }
   var t = ev.target.closest("[data-id]");
   if (t) {
-    go(state.view + "/node=" + encodeURIComponent(t.dataset.id));
+    if (t.hasAttribute("data-agent-card") && typeof openAgentCardModal === "function") {
+      openAgentCardModal(t.dataset.id);
+    } else {
+      go(state.view + "/node=" + encodeURIComponent(t.dataset.id));
+    }
     return;
   }
   var x = ev.target.closest("[data-close]");

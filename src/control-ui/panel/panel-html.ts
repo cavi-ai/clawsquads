@@ -9,6 +9,7 @@
 // and re-fetches live data itself, so the shell below never touches the DOM directly.
 
 import { currentBuildInfo, formatBuildInfo, type BuildInfo } from "../../build-info.js";
+import { NAMING_THEMES } from "../identity/art-styles.js";
 import { INFERENCE_APP_SOURCE } from "../inference/inference-app.js";
 import { LIBRARY_APP_SOURCE } from "../library/library-app.js";
 import { PANEL_APP_SOURCE } from "./panel-app.js";
@@ -38,12 +39,18 @@ export function esc(value: string): string {
  * string literal parser before ES2019 does), and no bare `&` (which an HTML parser inside a
  * non-`text/html` script tag may still treat as an entity start in some parsers).
  */
-export function serializeSnapshotForScript(snapshot: PanelSnapshot): string {
-  return JSON.stringify(snapshot).replace(
+function serializeJsonForScript(value: unknown): string {
+  return JSON.stringify(value).replace(
     /[<>&\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 }
+
+export function serializeSnapshotForScript(snapshot: PanelSnapshot): string {
+  return serializeJsonForScript(snapshot);
+}
+
+const NAMING_THEMES_SCRIPT = `<script type="application/json" id="naming-themes">${serializeJsonForScript(NAMING_THEMES)}</script>`;
 
 function doc(title: string, head: string, body: string, htmlClass: string): string {
   return `<!doctype html>
@@ -104,10 +111,11 @@ function unopenedMarkup(snapshot: Extract<PanelSnapshot, { configured: false }>)
  * ledger data and `?library=1` for the LIBRARY view.
  */
 export function renderPanelHtml(snapshot: PanelSnapshot, build: BuildInfo = currentBuildInfo()): string {
+  const head = `<script type="application/json" id="snapshot">${serializeSnapshotForScript(snapshot)}</script>\n${NAMING_THEMES_SCRIPT}`;
   if (!snapshot.configured) {
     return doc(
       "ClawSquads",
-      `<script type="application/json" id="snapshot">${serializeSnapshotForScript(snapshot)}</script>`,
+      head,
       `<nav class="views"><a href="#create">Create</a></nav>
 <div class="wrap"><div class="marquee"><span class="small">ClawSquads</span><span class="big">No squad</span></div>
 ${unopenedMarkup(snapshot)}<section class="view" id="view-create"></section></div>
@@ -121,7 +129,7 @@ ${unopenedMarkup(snapshot)}<section class="view" id="view-create"></section></di
   const htmlClass = snapshot.skin?.id === "openclaw" ? "soft openclaw-native" : "soft";
   return doc(
     title,
-    `<script type="application/json" id="snapshot">${serializeSnapshotForScript(snapshot)}</script>`,
+    head,
     `<nav class="views"><a href="#fight">Squad</a><a href="#journey">Journey</a><a href="#select">Members</a><a href="#workflows">Workflows</a><a href="#workshop">Workshop</a><a href="#cabinet">Board</a><a href="#results">Results</a><a href="#records">Records</a><a href="#library">Library</a><span class="upd" id="upd"></span><span class="ver" title="${esc(buildTitle(build))}">v${esc(formatBuildInfo(build))}</span></nav>
 <div class="wrap"><div class="marquee"><span class="small">ClawSquads</span><span class="big">${esc(title)}</span><select id="squad-switch" aria-label="Squad"></select><button type="button" id="proposal-chip" data-proposal-chip="1" hidden></button></div>
 <section class="view" id="view-fight"></section><section class="view" id="view-journey" hidden></section><section class="view" id="view-select" hidden></section><section class="view" id="view-workflows" hidden></section><section class="view" id="view-workshop" hidden></section><section class="view" id="view-cabinet" hidden></section><section class="view" id="view-results" hidden></section><section class="view" id="view-records" hidden></section><section class="view" id="view-library" hidden></section><section class="view" id="view-create" hidden></section></div>

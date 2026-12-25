@@ -2,11 +2,15 @@
 // config once the member is provisioned. `clawsquads identity set` (cli.ts) and the panel's action
 // route (control-ui/panel-actions.ts) both call this, so a tab click and a CLI invocation enforce
 // exactly the same tier rules, the same provisioned-avatar refusal, and the same host push.
+import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
+import { agentEntry } from "../host/host-sandbox.js";
 import { writeManifestAtomic } from "../manifest/manifest-write.js";
 import { manifestReadDigest } from "../manifest/squad-manifest-file.js";
 import { commandErrorMessage, type ClawCommandRunner } from "./claws-add-runner.js";
 import { listFirstClassMembers, parseSquadManifest, type SquadManifest } from "../manifest/squad-manifest.js";
 import { createHostAgentLister, isMemberProvisioned, readSquadStatus } from "../squad/health/squad-status.js";
+import { backingCollision, listEphemeralBackings } from "../profiles/ephemeral/ephemeral-backing.js";
+import { recordOrEmpty } from "../values.js";
 
 /** A data URI or an https URL passes straight through to a provisioned member's host identity. */
 const AVATAR_REMOTE_RE = /^(data:|https:\/\/)/;
@@ -21,6 +25,36 @@ export function findMemberTier(manifest: SquadManifest, memberId: string): Membe
 }
 
 type IdentityPatchInput = Record<string, string | undefined>;
+type MutateIdentityConfig = (params: { mutate: (draft: Record<string, unknown>) => void }) => Promise<unknown>;
+
+export async function syncBackingIdentity(
+  manifest: SquadManifest,
+  profileId: string,
+  { name, emoji }: { name?: string; emoji?: string },
+  mutateConfig: MutateIdentityConfig = mutateConfigFile,
+): Promise<string> {
+  const backing = listEphemeralBackings(manifest).find((entry) => entry.ephemeralId === profileId);
+  if (!backing) return "skipped: not provisioned";
+  if (name === undefined && emoji === undefined) return "skipped: no identity changes";
+  const missing = new Error("Backing agent is not registered");
+  try {
+    await mutateConfig({ mutate: (draft) => {
+      const target = agentEntry(draft, backing.agentId);
+      if (!target) throw missing;
+      const conflict = backingCollision(backing, target.workspace);
+      if (conflict) throw new Error(conflict);
+      target.identity = {
+        ...recordOrEmpty(target.identity),
+        ...(name !== undefined ? { name } : {}),
+        ...(emoji !== undefined ? { emoji } : {}),
+      };
+    } });
+    return "written";
+  } catch (error) {
+    if (error === missing) return "skipped: not provisioned";
+    return `failed: ${String(error)}`;
+  }
+}
 
 /** Merges only the defined fields of `patch` onto `existing`; an untouched, absent identity stays absent. */
 function mergeIdentity<T extends IdentityPatchInput>(
@@ -55,6 +89,7 @@ export type SetMemberIdentityResult =
 export type SetMemberIdentityDeps = {
   /** Shells `agents set-identity` for a provisioned member; injected so a test never spawns the real CLI. */
   run: ClawCommandRunner;
+  mutateConfig?: MutateIdentityConfig;
   /** Defaults to the real fs-backed status read. */
   readStatus?: typeof readSquadStatus;
   /** Defaults to the real atomic writer. */
@@ -132,7 +167,9 @@ export async function setMemberIdentity(
   await writeManifest(input.manifestPath, parsed.manifest, { baseDigest: manifestReadDigest(manifest) });
 
   let host: string;
-  if (tier === "ephemeral" || !provisioned) {
+  if (tier === "ephemeral") {
+    host = await syncBackingIdentity(parsed.manifest, memberId, input, deps.mutateConfig);
+  } else if (!provisioned) {
     host = "skipped: not provisioned";
   } else {
     const args = ["agents", "set-identity", "--agent", memberId];

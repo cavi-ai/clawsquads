@@ -133,6 +133,13 @@ function memberCard(snapshot, live, catalogAgents, id) {
       role: ephRole,
       purpose: ephPurpose,
       domain: ephDomain,
+      loadout: eph.loadout || null,
+      isolation: (profile && profile.isolation) || (eph.applied && eph.applied.agentId ? "backing" : "runtime"),
+      skills: (profile && profile.skills) || [],
+      persona: (profile && profile.persona) || "",
+      toolsAllow: (profile && profile.tools && profile.tools.allow) || [],
+      toolsDeny: (profile && profile.tools && profile.tools.deny) || [],
+      agentId: (eph.applied && eph.applied.agentId) || "",
       ...(comparison ? { readiness: comparison.state } : {}),
       line1: ephRole || ephPurpose,
       model: (eph.applied && eph.applied.model) || (route && (route.model || route.source)) || "Checking model",
@@ -156,9 +163,9 @@ function memberCard(snapshot, live, catalogAgents, id) {
     if (agents[k].id === id) { catalogAgent = agents[k]; break; }
   }
   var name =
+    (member.identity && member.identity.name) ||
     (g && g.identity && g.identity.name) ||
     (catalogAgent && catalogAgent.identityName) ||
-    (member.identity && member.identity.name) ||
     member.displayName ||
     "";
   name = name && name !== id ? name : humanizeId(id);
@@ -185,6 +192,9 @@ function memberCard(snapshot, live, catalogAgents, id) {
     kind: member.tier === "coordinator" ? "coordinator" : "specialist",
     role: member.role || "",
     domain: member.domain || "",
+    source: member.source || (manifestEntry && manifestEntry.source) || "agent",
+    skills: member.skills || [],
+    persona: member.persona || "",
     installed: hostOwned || member.provisioned === true || member.workspaceState === "present",
     line1: lineParts.join(" · "),
     model: model,

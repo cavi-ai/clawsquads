@@ -1,4 +1,5 @@
 var SNAPSHOT = JSON.parse(document.getElementById("snapshot").textContent);
+var PANEL_NAMING_THEMES = JSON.parse(document.getElementById("naming-themes")?.textContent || "[]");
 var VIEWS = ["#fight", "#journey", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];
 
 /** "&squad=<id>" for every fetch and POST of a configured page; empty otherwise. */

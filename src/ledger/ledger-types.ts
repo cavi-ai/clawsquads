@@ -79,16 +79,21 @@ export type LedgerAgentRun = {
   outputTokens: number;
   tokens: number;
   calls: number;
+  toolCalls?: number;
+  squadId?: string;
+  profileId?: string;
 };
 
 export type ListAgentRunsFilter = {
   member?: string;
+  squadId?: string;
+  profileId?: string;
   sessionKey?: string;
   sessionKeys?: readonly string[];
   since?: number;
 };
 
-export type SessionUsage = Pick<LedgerAgentRun, "tokens" | "inputTokens" | "outputTokens" | "calls" | "durationMs" | "model">;
+export type SessionUsage = Pick<LedgerAgentRun, "tokens" | "inputTokens" | "outputTokens" | "calls" | "toolCalls" | "durationMs" | "model">;
 
 export type AgentUsageByMember = Record<
   string,
@@ -170,6 +175,7 @@ export type GuardDenialPort = {
   recordGuardDenials(rows: readonly Omit<LedgerGuardDenial, "id" | "decision" | "decidedAt">[]): number;
   /** Newest first, at most `limit` rows (default 50) for the given members from `since` on. */
   listGuardDenials(members: readonly string[], since: number, limit?: number): LedgerGuardDenial[];
+  countGuardDenials(members: readonly string[], since: number): number;
   /** The newest stored denial of one member, sandbox, host, port and binary. */
   findGuardDenial(match: { member: string; sandbox: string; host: string; port: number; binary: string }): LedgerGuardDenial | undefined;
   /** Marks a member's undecided denials of one host and port; returns how many. */

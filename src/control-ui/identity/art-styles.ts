@@ -63,6 +63,98 @@ export const TEAM_ART_STYLES: readonly TeamArtStyle[] = [
   },
 ];
 
+export type NamingTheme = {
+  id: string;
+  label: string;
+  description: string;
+  names: readonly string[];
+};
+
+/** Personal name pools by theme — names stay distinct from job roles ("Atlas" for a researcher, never "Researcher"). */
+export const NAMING_THEMES: readonly NamingTheme[] = [
+  {
+    id: "studio",
+    label: "Creative Studio",
+    description: "Warm, memorable studio crew handles",
+    names: ["Atlas", "Nova", "Wren", "Sora", "Milo", "Juno", "Quill", "Koi", "Biscuit", "Ripley", "Clover", "Ember", "Nico", "Pip", "Mochi", "Ziggy"],
+  },
+  {
+    id: "hip-hop",
+    label: "Hip-Hop Crew",
+    description: "Classic MC, producer, and DJ-inspired handles",
+    names: ["Machine", "Alchemist", "Daringer", "Conductor", "Beat Butcha", "Stove God", "Rome Streetz", "Boldy", "Armani", "Raekwon", "Ghostface", "Method Man", "GZA", "Inspectah Deck", "Masta Killa", "Cappadonna", "U-God", "Cilvaringz"],
+  },
+  {
+    id: "cyberpunk",
+    label: "Cyberpunk",
+    description: "Sharp neon-future callsigns",
+    names: ["Vex", "Kestrel", "Nyra", "Cipher", "Nyx", "Jax", "Kael", "Sable", "Raze", "Onyx", "Talia", "Zero", "Vector", "Pulse", "Hex", "Kira"],
+  },
+  {
+    id: "mythology",
+    label: "Mythology",
+    description: "Timeless names drawn from world myth",
+    names: ["Athena", "Hermes", "Freya", "Orion", "Anubis", "Lyra", "Thoth", "Valkyrie", "Ceres", "Apollo", "Iris", "Siren", "Tiamat", "Fenrir", "Kalliope", "Zephyr"],
+  },
+  {
+    id: "noir",
+    label: "Noir Detective",
+    description: "Classic mid-century mystery surnames and aliases",
+    names: ["Marlowe", "Spade", "Vance", "Moreau", "Sutton", "Mercer", "Hollis", "Cross", "delacroix", "Vesper", "Keane", "Sloane", "Reno", "Larkin", "Caine", "Monroe"].map((n) => n[0]!.toUpperCase() + n.slice(1)),
+  },
+  {
+    id: "reef",
+    label: "Ocean & Reef",
+    description: "Coastal, tide, and reef-inspired names",
+    names: ["Coral", "Kelp", "Marlin", "Nautilus", "Cove", "Drift", "Bramble", "Pearl", "Manta", "Tide", "Skipper", "Oyster", "Lagoon", "Riptide", "Fin", "Current"],
+  },
+  {
+    id: "rpg",
+    label: "16-Bit Party",
+    description: "Classic RPG companion names",
+    names: ["Bramble", "Cedric", "Lyric", "Tamsin", "Garrick", "Rowan", "Vesper", "Orin", "Saffron", "Bram", "Elara", "Merek", "Kaelen", "Thorne", "Nadia", "Alder"],
+  },
+  {
+    id: "scifi",
+    label: "Starship Crew",
+    description: "Crisp orbital and deep-space callsigns",
+    names: ["Vega", "Altair", "Cassini", "Draco", "Helios", "Kepler", "Polaris", "Sirius", "Rigel", "Lyra", "Mira", "Orion", "Solis", "Titan", "Halley", "Nova"],
+  },
+];
+
+export function findNamingTheme(themeId?: string): NamingTheme {
+  const key = (themeId ?? "").trim().toLowerCase();
+  return NAMING_THEMES.find((theme) => theme.id === key) ?? NAMING_THEMES[0]!;
+}
+
+/** Returns `count` unique personal names from `themeId`, avoiding anything in `exclude`. */
+export function pickThemedNames(themeId: string | undefined, count: number, exclude: readonly string[] = []): string[] {
+  const theme = findNamingTheme(themeId);
+  const taken = new Set(exclude.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const out: string[] = [];
+  for (const candidate of theme.names) {
+    if (out.length >= count) break;
+    const key = candidate.toLowerCase();
+    if (taken.has(key)) continue;
+    taken.add(key);
+    out.push(candidate);
+  }
+  let suffix = 2;
+  let index = 0;
+  while (out.length < count) {
+    const base = theme.names[index % theme.names.length]!;
+    const candidate = `${base} ${suffix}`;
+    const key = candidate.toLowerCase();
+    if (!taken.has(key)) {
+      taken.add(key);
+      out.push(candidate);
+    }
+    index += 1;
+    if (index % theme.names.length === 0) suffix += 1;
+  }
+  return out;
+}
+
 export const FUN_NAME_POOLS: Record<string, readonly string[]> = {
   coordinator: ["Captain Cue", "Maestro", "Skipper", "Showrunner", "Orbit", "Conductor", "Beacon", "Tempo"],
   writer: ["Inkwell", "Quill", "Punchline", "Drafty", "Cadence", "Scribe", "Fable", "Witty"],

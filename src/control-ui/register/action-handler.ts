@@ -13,6 +13,7 @@ import { isVoiceAction, runVoiceAction } from "../voice/voice-actions.js";
 import { liveSwapRefusal } from "../../host/gateway-active-work.js";
 import { generateSquadOpenShellPolicies } from "../../host/openshell/openshell-policy.js";
 import { ASYNC_PANEL_ACTIONS, MAX_EDIT_BODY_BYTES } from "./constants.js";
+import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import { asRecord, fail, handlerError } from "../../values.js";
 import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
 import { answerSquadlessAction } from "./squadless-actions.js";
@@ -170,7 +171,14 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
   const executeIdentity = () =>
     inManifestOrder(async () => {
       const saved = await executePanel();
-      if (saved.ok) registry.invalidate();
+      if (saved.ok && parsed.action === "set-identity") {
+        registry.invalidate();
+        ctx.expireCatalog();
+        const latest = getManifest() ?? current;
+        await syncSquadMemberDocs(latest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig).catch(() => undefined);
+      } else if (saved.ok) {
+        registry.invalidate();
+      }
       return saved;
     });
   // Keep guide-card lookup and creation together across confirmations from separate tabs.

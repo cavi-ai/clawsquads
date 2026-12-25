@@ -110,7 +110,7 @@ describe("sampleCards", () => {
     await sampler.sampleCards(manifest(), [card()]);
     const first = store.getRun("c1")!;
     store.recordRun({ ...first, cost: 1, missingCost: false });
-    store.recordAgentRun(agentRun("r1", 45, { model: "latest", calls: 3 }));
+    store.recordAgentRun(agentRun("r1", 45, { model: "latest", calls: 2, toolCalls: 3 }));
     expect((await sampler.sampleCards(manifest(), [card()])).sampledNow).toBe(1);
     expect(store.getRun("c1")).toMatchObject({ tokens: 45, model: "latest", toolCalls: 3, cost: 1, missingCost: false, sampledAt: first.sampledAt });
     expect((await sampler.sampleCards(manifest(), [card()])).sampledNow).toBe(0);
@@ -132,7 +132,8 @@ describe("sampleCards", () => {
       inputTokens: 300,
       outputTokens: 200,
       tokens: 500,
-      calls: 3,
+      calls: 2,
+      toolCalls: 3,
     });
     const r = runner({});
     const sampler = createLedgerSampler({ run: r.run, store, now: () => 9_000, readFile: async () => "" });
