@@ -389,4 +389,106 @@ describe("gateway-methods", () => {
     expect(await h.call("clawsquads.workflow.start", start)).toMatchObject({ ok: true, payload: { run: 1, started: [] } });
     expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
   });
+
+  it("counts the full board and includes older urgent cards in the native preview", async () => {
+    const manifest = sampleManifest();
+    const cards = [
+      { id: "old-running", title: "Long-running task", status: "running", updatedAt: 1 },
+      { id: "old-blocked", title: "Held task", status: "blocked", updatedAt: 2 },
+      { id: "archived", title: "Archived task", status: "running", updatedAt: 3, metadata: { archivedAt: 4 } },
+      ...Array.from({ length: 201 }, (_, index) => ({
+        id: `done-${index}`, title: "Completed task", status: "done", updatedAt: index + 10,
+      })),
+    ];
+    const run = vi.fn(async (args: string[]) => ({
+      code: 0,
+      stderr: "",
+      stdout: args[0] === "workboard" && args[1] === "list" ? JSON.stringify({ cards }) : "[]",
+    }));
+    const live = await buildLiveData(manifest, {}, { run });
+    expect(live.cards.ok && live.cards.data.list).toHaveLength(200);
+    const h = harness(manifest, { run, getLive: async () => live });
+    expect(await h.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
+      ok: true,
+      payload: { squad: { live: {
+        cardsRunning: 1,
+        cardsBlocked: 1,
+        cardsDone: 201,
+        activeCards: [expect.objectContaining({ id: "old-running" }), expect.objectContaining({ id: "old-blocked" })],
+      } } },
+    });
+  });
+
+  it("reports accurate running, queued, review, blocked, and done counts with member and ephemeral metadata", async () => {
+    const manifest = sampleManifest({
+      coordinator: { id: "director", role: "creative director", model: "google/gemini-4-neon", identity: { name: "Director", emoji: "🎬" } },
+      specialists: [{ id: "writer", role: "writer", domain: "copy", model: "anthropic/claude-sonnet-5-5", identity: { name: "Writer", emoji: "✍️" } }],
+      ephemerals: [
+        { id: "mix-check", purpose: "Check audio sync", owner: "director", domain: "audio", model: "google/gemini-4-hydrogen", tools: { allow: ["read", "exec"] } },
+      ],
+    });
+    const run = vi.fn(async (args: string[]) => {
+      if (args[0] === "workboard" && args[1] === "list") {
+        return {
+          ok: true,
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            cards: [
+              { id: "c-run", title: "Mix chorus", status: "running", agentId: "writer", updatedAt: 10 },
+              { id: "c-todo", title: "Plan cover", status: "todo", agentId: "director", updatedAt: 20 },
+              { id: "c-ready", title: "Export stems", status: "ready", agentId: "writer", updatedAt: 30 },
+              { id: "c-rev", title: "Check master", status: "review", agentId: "director", updatedAt: 40 },
+              {
+                id: "c-appr",
+                title: "Approve cut",
+                status: "blocked",
+                labels: workflowCardLabels(manifest.workflows![0]!, "cut", true),
+                agentId: "director",
+                updatedAt: 50,
+              },
+              { id: "c-blk", title: "Fix stem", status: "blocked", agentId: "writer", updatedAt: 60 },
+              { id: "c-done", title: "Lock brief", status: "done", agentId: "director", updatedAt: 70 },
+            ],
+          }),
+        };
+      }
+      return { ok: true, code: 0, stderr: "", stdout: "[]" };
+    });
+    const h = harness(manifest, {
+      run,
+      getLive: (squad) => buildLiveData(squad, {}, { run }),
+    });
+    const res = await h.call("clawsquads.squad.status", { squadId: "studio" });
+    expect(res.ok).toBe(true);
+    const squad = (res.payload as {
+      squad: {
+        live: {
+          cardsInFlight: number;
+          cardsRunning: number;
+          cardsQueued: number;
+          cardsReview: number;
+          cardsBlocked: number;
+          cardsDone: number;
+          activeCards: Array<{ id: string; status: string; awaitingApproval?: boolean }>;
+        };
+        members: Array<{ id: string; model: string | null; laneCount: number }>;
+        ephemerals: Array<{ id: string; owner: string | null; domain: string | null; model: string | null; toolCount: number }>;
+      };
+    }).squad;
+    expect(squad.live.cardsInFlight).toBe(1);
+    expect(squad.live.cardsRunning).toBe(1);
+    expect(squad.live.cardsQueued).toBe(2);
+    expect(squad.live.cardsReview).toBe(2);
+    expect(squad.live.cardsBlocked).toBe(1);
+    expect(squad.live.cardsDone).toBe(1);
+    expect(squad.live.activeCards.map((c) => c.id)).toEqual(["c-run", "c-appr", "c-blk", "c-rev", "c-ready", "c-todo"]);
+    expect(squad.members).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "director", model: "google/gemini-4-neon", laneCount: 1 }),
+      expect.objectContaining({ id: "writer", model: "anthropic/claude-sonnet-5-5", laneCount: 0 }),
+    ]));
+    expect(squad.ephemerals).toEqual([
+      expect.objectContaining({ id: "mix-check", owner: "director", domain: "audio", model: "google/gemini-4-hydrogen", toolCount: 2 }),
+    ]);
+  });
 });

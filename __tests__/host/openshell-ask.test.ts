@@ -393,4 +393,16 @@ describe("the blocked-host check when its own sources fail", () => {
     expect(await hook(event, ctx)).toEqual({ block: true, blockReason: "api.example.com:443 was not opened for dev: the squad file is locked. This command did not run." });
     expect(warnings).toEqual(["clawsquads: api.example.com:443 was not opened for dev: the squad file is locked"]);
   });
+
+  it("ignores Code Mode JS exec even when command text mentions a blocked host", async () => {
+    const { hook } = hookOf({
+      squadForMember: () => manifest.manifest,
+      enforcement,
+      hasSessionSandbox: () => true,
+      ledger: { listGuardDenials: () => [REFUSED] } as never,
+      allow: async () => ({ ok: true }),
+    });
+    expect(await hook({ ...event, toolKind: "code_mode_exec", params: { code: "return 'api.example.com'", command: "return 'api.example.com'" } }, ctx)).toBeUndefined();
+    expect((await hook(event, ctx))?.requireApproval).toBeDefined();
+  });
 });

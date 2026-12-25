@@ -41,7 +41,7 @@ export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: b
 export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
 /** One live (not archived) card on the squad's board, for the BOARD kanban. */
 export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
-export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
+export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary?: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
 export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member"> }>;
 /** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
  * history — both computed on the server from the same pure functions `clawsquads ledger
@@ -100,6 +100,7 @@ export function expireGuard(readGuard: object, squadId: string): void {
 const FINISHED_CARD_STATUSES = new Set(["done", "review", "blocked"]);
 /** How many of the board's live cards the BOARD kanban receives per poll, newest first. */
 const MAX_BOARD_CARDS = 200;
+const MAX_ACTIVE_CARDS = 6;
 /** How many of the most recently updated finished cards the sampler sees per poll. */
 const MAX_FINISHED_CARDS = 200;
 /** The `summary` block's window: last 30 days by completion time. */
@@ -109,7 +110,48 @@ const SUMMARY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_STAMPS_PER_MEMBER = 8;
 
 export const WORKBOARD_DONE_STATUSES = ["done"] as const;
+const DONE_STATUSES = new Set<string>(WORKBOARD_DONE_STATUSES);
 const DEFAULT_TIMEOUT_MS = 25_000;
+
+function cardUrgency(card: BoardCard): number {
+  if (card.status === "running") return 0;
+  if (card.awaitingApproval) return 1;
+  if (card.status === "blocked") return 2;
+  if (card.status === "review") return 3;
+  if (card.status === "ready") return 4;
+  return 5;
+}
+
+export function summarizeBoardCards(cards: readonly BoardCard[]) {
+  let cardsRunning = 0;
+  let cardsQueued = 0;
+  let cardsReview = 0;
+  let cardsBlocked = 0;
+  let cardsDone = 0;
+  const nonDoneCards: BoardCard[] = [];
+  for (const card of cards) {
+    if (DONE_STATUSES.has(card.status)) {
+      cardsDone += 1;
+      continue;
+    }
+    if (card.status === "running") cardsRunning += 1;
+    else if (card.status === "review" || card.awaitingApproval === true) cardsReview += 1;
+    else if (card.status === "blocked") cardsBlocked += 1;
+    else cardsQueued += 1;
+    nonDoneCards.push(card);
+  }
+  nonDoneCards.sort((a, b) => cardUrgency(a) - cardUrgency(b) || b.updatedAt - a.updatedAt);
+  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS).map((card) => ({
+    id: card.id,
+    title: card.title,
+    status: card.status,
+    ...(card.agentId ? { agentId: card.agentId } : {}),
+    ...(card.awaitingApproval ? { awaitingApproval: true } : {}),
+    ...(card.runName ? { runName: card.runName } : {}),
+    updatedAt: card.updatedAt,
+  }));
+  return { cardsRunning, cardsQueued, cardsReview, cardsBlocked, cardsDone, activeCards };
+}
 
 async function source<T>(subject: SummarySubject, deps: LiveDataDeps, work: () => Promise<T>): Promise<LiveSource<T>> {
   const now = deps.now ?? Date.now;
@@ -255,7 +297,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       const updatedAt = typeof c.updatedAt === "number" ? c.updatedAt : 0;
       const lastEvent = Math.max(updatedAt, ...(c.events ?? []).map((e) => (typeof e.at === "number" ? e.at : 0)));
       if (lastEvent && (!entry.lastEventAt || lastEvent > entry.lastEventAt)) entry.lastEventAt = lastEvent;
-      if (!(WORKBOARD_DONE_STATUSES as readonly string[]).includes(c.status) && (!entry.current || updatedAt > entry.current.updatedAt)) {
+      if (!DONE_STATUSES.has(c.status) && (!entry.current || updatedAt > entry.current.updatedAt)) {
         entry.current = { id: c.id, title: typeof c.title === "string" ? c.title : "", status: c.status, priority: typeof c.priority === "string" ? c.priority : "normal", updatedAt, stranded };
       }
     }
@@ -307,7 +349,10 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
         at: row.at,
       };
     }
-    return { boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), workflowStatuses, workflowCardIds, workflowRuns, workflowApprovals, pendingApprovals };
+    return {
+      boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), summary: summarizeBoardCards(list),
+      workflowStatuses, workflowCardIds, workflowRuns, workflowApprovals, pendingApprovals,
+    };
   });
 
   // Token usage comes straight from the ledger's `agent_runs` (recorded by the host's

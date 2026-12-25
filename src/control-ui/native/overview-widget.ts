@@ -73,7 +73,8 @@ export function mountOverviewWidget(
       for (const [label, value] of [
         ["Members", String(squad.members.length)],
         ["Workflows", String(squad.workflows.length)],
-        ["In flight", String(squad.live?.cardsInFlight ?? 0)],
+        ["Running", String(squad.live?.cardsRunning ?? squad.live?.cardsInFlight ?? 0)],
+        ["Queued", String(squad.live?.cardsQueued ?? 0)],
         ["Done", String(squad.live?.cardsDone ?? 0)],
       ] as const) {
         const box = el("div", "cs-native-kpi");
