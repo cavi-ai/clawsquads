@@ -54,6 +54,12 @@ export type WorkboardPort = {
 };
 
 const DISPATCH_SCOPES: GatewayRpcScopes = ["operator.write", "operator.read"];
+const UNRESTRICTED_SCOPES: GatewayRpcScopes = ["operator.admin", "operator.write", "operator.read"];
+
+export type WorkboardPortOptions = {
+  /** When true, request operator.admin on card writes/starts/dispatch for intentionally unsandboxed agents. */
+  unrestricted?: boolean;
+};
 
 const unreadable = (error: string) => ({ ...fail(error), kind: "unreadable" as const });
 
@@ -245,11 +251,22 @@ function boardMatches(board: WorkboardBoardRecord, spec: BoardUpsertSpec): boole
     : isDeepStrictEqual(board[key], value));
 }
 
-export function gatewayWorkboardPort(callGateway: GatewayRpcCaller, rest: WorkboardPort): WorkboardPort {
+export function gatewayWorkboardPort(
+  callGateway: GatewayRpcCaller,
+  rest: WorkboardPort,
+  options?: WorkboardPortOptions,
+): WorkboardPort {
+  const unrestricted = options?.unrestricted === true;
+  const writeOptions = unrestricted ? { scopes: [...UNRESTRICTED_SCOPES] } : undefined;
+  const dispatchScopes = unrestricted ? UNRESTRICTED_SCOPES : DISPATCH_SCOPES;
   const refused = (error: unknown) => ({ ...fail(formatErrorMessage(error)), kind: "refused" as const });
-  const change = async (method: string, params: Record<string, unknown>): Promise<HostReply<void>> => {
+  const change = async (
+    method: string,
+    params: Record<string, unknown>,
+    callOptions?: { scopes?: GatewayRpcScopes },
+  ): Promise<HostReply<void>> => {
     try {
-      await callGateway(method, params);
+      await (callOptions ? callGateway(method, params, callOptions) : callGateway(method, params));
       return { ok: true, value: undefined };
     } catch (error) {
       return refused(error);
@@ -270,12 +287,15 @@ export function gatewayWorkboardPort(callGateway: GatewayRpcCaller, rest: Workbo
     showCard: rest.showCard,
     listBoards,
     moveCard: (move) => change("workboard.cards.move", move),
-    updateCard: (update) => change("workboard.cards.update", update),
+    updateCard: (update) => change("workboard.cards.update", update, writeOptions),
     archiveCard: ({ id, expectedUpdatedAt }) => change("workboard.cards.archive", { id, archived: true, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}) }),
-    startCard: (id) => change("workboard.cards.start", { id }),
+    startCard: (id) => change("workboard.cards.start", { id }, writeOptions),
     async createCard(spec) {
       try {
-        const { card } = await callGateway<{ card: { id: string } }>("workboard.cards.create", createCardParams(spec));
+        const params = createCardParams(spec);
+        const { card } = await (writeOptions
+          ? callGateway<{ card: { id: string } }>("workboard.cards.create", params, writeOptions)
+          : callGateway<{ card: { id: string } }>("workboard.cards.create", params));
         return typeof card?.id === "string" && card.id.trim()
           ? { ok: true, value: { cardId: card.id } }
           : unreadable("workboard.cards.create succeeded but reported no card id");
@@ -310,7 +330,7 @@ export function gatewayWorkboardPort(callGateway: GatewayRpcCaller, rest: Workbo
     },
     async dispatch(boardId) {
       try {
-        return { ok: true, value: (await callGateway<WorkboardDispatchReply | undefined>("workboard.cards.dispatch", { boardId }, { scopes: [...DISPATCH_SCOPES] })) ?? {} };
+        return { ok: true, value: (await callGateway<WorkboardDispatchReply | undefined>("workboard.cards.dispatch", { boardId }, { scopes: [...dispatchScopes] })) ?? {} };
       } catch (error) {
         return refused(error);
       } finally {
@@ -343,7 +363,7 @@ export function gatewayWorkboardPort(callGateway: GatewayRpcCaller, rest: Workbo
 }
 
 /** The port for a caller: in-process where a gateway call is given, else a CLI process per call. */
-export function workboardPort(run: ClawCommandRunner, callGateway?: GatewayRpcCaller): WorkboardPort {
+export function workboardPort(run: ClawCommandRunner, callGateway?: GatewayRpcCaller, options?: WorkboardPortOptions): WorkboardPort {
   const cli = cliWorkboardPort(run);
-  return callGateway ? gatewayWorkboardPort(callGateway, cli) : cli;
+  return callGateway ? gatewayWorkboardPort(callGateway, cli, options) : cli;
 }

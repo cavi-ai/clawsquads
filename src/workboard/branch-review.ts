@@ -103,12 +103,13 @@ export async function returnCardWithNotes(
   card: { id: string; updatedAt: number; metadata?: { comments?: unknown[] } },
   notes: readonly string[],
   at: number,
+  extraPatch?: Record<string, unknown>,
 ): Promise<{ ok: true } | Failure> {
   const comments = notes.map((body) => ({ id: randomUUID(), body, createdAt: at }));
   const moved = await port.updateCard({
     id: card.id,
     expectedUpdatedAt: card.updatedAt,
-    patch: { status: "todo", metadata: { comments: [...(card.metadata?.comments ?? []), ...comments] } },
+    patch: { status: "todo", ...(extraPatch ?? {}), metadata: { comments: [...(card.metadata?.comments ?? []), ...comments] } },
   });
   return moved.ok ? { ok: true } : fail(...moved.errors);
 }

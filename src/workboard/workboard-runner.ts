@@ -1,5 +1,5 @@
 import { confinementDiagnostic } from "./dispatch-confinement.js";
-import { workboardPort } from "../host/host-port.js";
+import { workboardPort, type WorkboardPortOptions } from "../host/host-port.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { openclawCliRunner, type ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
@@ -8,8 +8,13 @@ import { fail, type Failure } from "../values.js";
 
 export type CreateSquadCardResult = { ok: true; cardId: string } | (Failure & { uncertain?: true });
 
-export async function createSquadCard(spec: SquadCardSpec, run: ClawCommandRunner, callGateway?: GatewayRpcCaller): Promise<CreateSquadCardResult> {
-  const created = await workboardPort(run, callGateway).createCard(spec);
+export async function createSquadCard(
+  spec: SquadCardSpec,
+  run: ClawCommandRunner,
+  callGateway?: GatewayRpcCaller,
+  options?: WorkboardPortOptions,
+): Promise<CreateSquadCardResult> {
+  const created = await workboardPort(run, callGateway, options).createCard(spec);
   return created.ok ? { ok: true, cardId: created.value.cardId }
     : { ...fail(...created.errors), ...(created.kind === "unreadable" ? { uncertain: true as const } : {}) };
 }
@@ -19,8 +24,13 @@ export type StartSquadCardResult = { ok: true } | Failure;
 // Workboard includes the first 400 characters of each comment in the restarted worker's context.
 export const WORKBOARD_REVIEW_NOTE_LIMIT = 400;
 
-export async function startSquadCardViaGateway(cardId: string, run: ClawCommandRunner, callGateway?: GatewayRpcCaller): Promise<StartSquadCardResult> {
-  const started = await workboardPort(run, callGateway).startCard(cardId);
+export async function startSquadCardViaGateway(
+  cardId: string,
+  run: ClawCommandRunner,
+  callGateway?: GatewayRpcCaller,
+  options?: WorkboardPortOptions,
+): Promise<StartSquadCardResult> {
+  const started = await workboardPort(run, callGateway, options).startCard(cardId);
   if (started.ok) return { ok: true };
   const issue = confinementDiagnostic(started.errors);
   return issue ? fail(issue) : fail(...started.errors);
