@@ -288,15 +288,13 @@ export async function verifyBoardDispatch(
   });
   const issue = await acpDispatchIssue(manifest, queued.map(card => card.agentId), hostConfig);
   if (issue) throw new Error(issue);
+  verifyLocalCardRunners(manifest, queued, homeFor);
   for (const id of new Set(queued.map(card => card.agentId))) {
     if (typeof id === "string" && shared.has(id)) {
       await verifySharedRunnerRoute(manifest, id, homeFor?.(id), { run, hostConfig, callGateway });
     }
   }
   if (manifest.modelRouting !== "local-only") return;
-  for (const card of queued) {
-    if (!shared.has(card.agentId as string)) localCardManifest(manifest, card, homeFor);
-  }
   await verifyModelRoutes(manifest, run, hostConfig, true, callGateway);
 }
 
