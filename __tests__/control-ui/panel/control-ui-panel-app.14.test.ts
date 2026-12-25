@@ -54,25 +54,29 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(loadSelect(baseSnapshot(), { live: null, showAllScopes: true })()).not.toContain("data-toggle-scopes");
   });
 
-  it("MEMBERS offers Show all when facts exist and an empty scope is hidden, and Hide empty once shown", () => {
+  it("MEMBERS offers Show all scopes when facts exist and an empty scope is hidden, and Hide empty once shown", () => {
     const snap = baseSnapshot({ scopes: [{ label: "squad", factCount: 3 }, { label: "m-atlas", factCount: 0 }] });
     const closed = loadSelect(snap, { live: null, showAllScopes: false })();
     expect(closed).toContain("Whole squad");
-    expect(closed).toContain(">Show all</button>");
-    expect(closed).not.toContain("Atlas</span><b>0 facts");
+    expect(closed).toContain(">Show all scopes</button>");
+    expect(closed).not.toContain("Atlas <b>0</b>");
     const open = loadSelect(snap, { live: null, showAllScopes: true })();
-    expect(open).toContain("Atlas</span><b>0 facts");
+    expect(open).toContain("Atlas <b>0</b>");
     expect(open).toContain(">Hide empty</button>");
     const allShown = loadSelect(baseSnapshot({ scopes: [{ label: "squad", factCount: 2 }] }), { live: null, showAllScopes: false })();
     expect(allShown).not.toContain("data-toggle-scopes");
   });
 
-  it("MEMBERS shows a scope's newest facts under its count, and how many more the library holds", () => {
-    const snap = baseSnapshot({ scopes: [{ label: "squad", factCount: 5, recent: ["Ship on Fridays", "Use <b> sparingly", "Tests first"] }, { label: "m-atlas", factCount: 0, recent: [] }] });
+  it("MEMBERS replaces redundant raw fact bullet dumps with a compact Library summary strip and Open Library link", () => {
+    const snap = baseSnapshot({ scopes: [{ label: "squad", factCount: 5, recent: ["Ship on Fridays", "Use <b> sparingly", "Tests first"] }, { label: "m-atlas", factCount: 2, recent: ["Always verify"] }] });
     const html = loadSelect(snap, { live: null, showAllScopes: false })();
-    expect(html).toMatch(/<ul class="mfacts"><li>Ship on Fridays<\/li><li>Use &lt;b&gt; sparingly<\/li><li>Tests first<\/li><\/ul>/);
-    expect(html).toContain('data-view="library">2 more in the library</button>');
-    expect(html.match(/class="mfacts"/g)).toHaveLength(1);
+    expect(html).toContain("Roster readiness &amp; memory");
+    expect(html).toContain("7 facts");
+    expect(html).toContain("Whole squad <b>5</b>");
+    expect(html).toContain("Atlas <b>2</b>");
+    expect(html).toContain('data-view="library">Open Library →</button>');
+    expect(html).not.toContain("Ship on Fridays");
+    expect(html).not.toContain('class="mfacts"');
   });
 
   it("MEMBERS footer states the shared folder and the gateway count in words", () => {

@@ -61,13 +61,15 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 .view[hidden] { display: none !important; }
 /* #drawer, not .drawer: the shell markup gives the panel an id, not a class. */
 #drawer:empty { display: none; }
-#drawer { position: fixed; top: 52px; right: 0; bottom: 0; width: min(420px, 92vw); background: var(--tile); border-left: calc(4px * var(--border-scale)) solid var(--ink); box-shadow: calc(-6px * var(--shadow-hard-scale)) 0 0 var(--shadow), var(--shadow-soft); padding: 12px; overflow: auto; z-index: 80; border-radius: var(--radius); }
+#drawer { position: fixed; top: 60px; right: 0; bottom: 0; width: min(440px, 92vw); background: var(--tile); border-left: 1px solid var(--border-strong); box-shadow: calc(-6px * var(--shadow-hard-scale)) 0 0 var(--shadow), var(--shadow-soft); padding: 16px; overflow: auto; z-index: 90; border-radius: var(--radius) 0 0 0; }
 #drawer.wf-wide { width: min(640px, 95vw); }
-/* Sits on the h2 bar (background --ink), so it takes the bar's own text color. */
-#drawer .x { position: absolute; top: 4px; right: 4px; z-index: 2; cursor: pointer; background: none; border: 0; color: var(--ink); font: inherit; font-size: 15px; line-height: 21px; padding: 4px 8px; }
+/* Sits on the h2 bar so it takes the bar's own text color. */
+#drawer .x { position: absolute; top: 10px; right: 10px; z-index: 2; cursor: pointer; background: none; border: 1px solid transparent; border-radius: var(--radius); color: var(--ink); font: inherit; font-size: 15px; line-height: 20px; padding: 4px 8px; }
+#drawer .x:hover { border-color: var(--border-subtle); background: color-mix(in srgb, var(--ink) 8%, transparent); }
 #drawer .x:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
 #drawer h2 {
-  margin: -12px -12px 10px; padding: 10px 40px 10px 12px; background: var(--tile2); color: var(--gold);
+  margin: -16px -16px 12px; padding: 14px 48px 12px 16px; background: var(--tile2); color: var(--gold);
+  border-bottom: 1px solid var(--border-subtle);
   font-family: var(--font-content); font-weight: 700; text-transform: none;
   font-size: 15px; letter-spacing: 0;
 }

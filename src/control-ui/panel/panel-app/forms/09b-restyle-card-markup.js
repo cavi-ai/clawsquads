@@ -334,29 +334,102 @@ function scopeRowLabel(label) {
   if (findMember(memberId)) return displayNameOf(memberId) + (slash === -1 ? "" : " · " + label.slice(0, slash));
   return capitalize(label);
 }
-/** What the squad remembers: one row per scope with its fact count; rows with no facts wait behind Show all. */
+/** Roster Readiness & Library Summary Strip: replaces redundant raw fact walls with capability coverage KPIs and a compact Library jump bar. */
 function memoryScopesMarkup() {
-  var rows = "";
-  var hidden = 0;
-  for (var s = 0; s < SNAPSHOT.scopes.length && totalFacts() > 0; s++) {
-    var sc = SNAPSHOT.scopes[s];
-    if (!sc.factCount && !state.showAllScopes) { hidden++; continue; }
-    var recent = sc.recent || [];
-    var facts = "";
-    for (var f = 0; f < recent.length; f++) facts += "<li>" + esc(recent[f]) + "</li>";
-    var more = sc.factCount - recent.length;
-    rows +=
-      '<li class="mrow2"><div class="mrow2-h"><span>' + esc(scopeRowLabel(sc.label)) + "</span><b>" + sc.factCount + (sc.factCount === 1 ? " fact" : " facts") + "</b></div>" +
-      (facts ? '<ul class="mfacts">' + facts + "</ul>" : "") +
-      (facts && more > 0 ? '<button type="button" class="btn link" data-view="library">' + more + " more in the library</button>" : "") + "</li>";
+  var manifest = (SNAPSHOT && SNAPSHOT.manifest) || {};
+  var members = (SNAPSHOT && SNAPSHOT.members) || [];
+  var ephs = Array.isArray(manifest.ephemerals) ? manifest.ephemerals : ((SNAPSHOT && SNAPSHOT.ephemerals) || []);
+  var workflows = Array.isArray(manifest.workflows) ? manifest.workflows : [];
+  var totalRoster = members.length + ephs.length;
+  var withModels = 0;
+  for (var mi = 0; mi < members.length; mi++) if (members[mi] && members[mi].model) withModels++;
+  var ephModels = 0, ephTools = 0, ephSkills = 0, ephTimeouts = 0, ephCovered = 0;
+  var wfRefs = {};
+  for (var wi = 0; wi < workflows.length; wi++) {
+    var steps = (workflows[wi] && workflows[wi].steps) || [];
+    for (var si = 0; si < steps.length; si++) {
+      if (steps[si] && steps[si].ephemeral) wfRefs[steps[si].ephemeral] = true;
+      if (steps[si] && steps[si].runner) wfRefs[steps[si].runner] = true;
+    }
   }
-  var anyFacts = totalFacts() > 0;
-  var toggle = anyFacts && (hidden || state.showAllScopes)
-    ? '<button type="button" class="btn ghost" data-toggle-scopes="1" aria-pressed="' + (state.showAllScopes ? "true" : "false") + '">' + (state.showAllScopes ? "Hide empty" : "Show all") + "</button>"
+  for (var ei = 0; ei < ephs.length; ei++) {
+    var ep = ephs[ei] || {};
+    if (ep.model || (ep.applied && ep.applied.model)) ephModels++;
+    if (ep.tools && ((ep.tools.allow && ep.tools.allow.length) || (ep.tools.deny && ep.tools.deny.length) || (ep.tools.rules && ep.tools.rules.length))) ephTools++;
+    else if (ep.runtimeTools && ((ep.runtimeTools.allow && ep.runtimeTools.allow.length) || (ep.runtimeTools.deny && ep.runtimeTools.deny.length))) ephTools++;
+    if (ep.skills && ep.skills.length) ephSkills++;
+    if ((ep.runTimeoutSeconds != null && ep.runTimeoutSeconds > 0) || (ep.applied && ep.applied.runTimeoutSeconds > 0)) ephTimeouts++;
+    if (ep.id && wfRefs[ep.id]) ephCovered++;
+  }
+  withModels += ephModels;
+
+  function kpiTile(label, value, total, sub, zeroBad) {
+    var tone = "neutral";
+    if (total > 0) {
+      if (value >= total) tone = "good";
+      else if (zeroBad && value === 0) tone = "bad";
+      else tone = "warn";
+    }
+    var pct = total > 0 ? Math.min(100, Math.round((value / total) * 100)) : 0;
+    return (
+      '<div class="rs-kpi rs-' + tone + '">' +
+        '<span class="rs-kpi-label">' + esc(label) + '</span>' +
+        '<b class="rs-kpi-val">' + value + (total > 0 ? '<span class="rs-kpi-of">/' + total + '</span>' : '') + '</b>' +
+        '<div class="rs-kpi-bar"><i style="width:' + pct + '%"></i></div>' +
+        '<small>' + esc(sub) + '</small>' +
+      '</div>'
+    );
+  }
+
+  var covHtml =
+    '<div class="rs-kpis">' +
+      '<div class="rs-kpi rs-neutral">' +
+        '<span class="rs-kpi-label">Roster size</span>' +
+        '<b class="rs-kpi-val">' + totalRoster + '</b>' +
+        '<small>' + members.length + (members.length === 1 ? ' member' : ' members') + ' · ' + ephs.length + ' on-demand</small>' +
+      '</div>' +
+      kpiTile("Models assigned", withModels, totalRoster, withModels === totalRoster ? "All assigned" : "Needs model keys", true) +
+      (ephs.length
+        ? kpiTile("Tool policies", ephTools, ephs.length, ephTools === ephs.length ? "All scoped" : "Unscoped lanes", true) +
+          kpiTile("Bound skills", ephSkills, ephs.length, ephSkills === ephs.length ? "All bound" : "Bind SKILL.md", false) +
+          kpiTile("Timeouts", ephTimeouts, ephs.length, ephTimeouts === ephs.length ? "All bounded" : "Add runTimeoutSeconds", false) +
+          kpiTile("In workflows", ephCovered, ephs.length, workflows.length + (workflows.length === 1 ? " saved workflow" : " saved workflows"), false)
+        : '') +
+    '</div>';
+
+  var scopes = (SNAPSHOT && SNAPSHOT.scopes) || [];
+  var total = totalFacts();
+  var chips = "";
+  var hiddenEmpty = 0;
+  for (var s = 0; s < scopes.length && total > 0; s++) {
+    var sc = scopes[s];
+    if (!sc.factCount && !state.showAllScopes) { hiddenEmpty++; continue; }
+    chips += '<span class="rs-scope-chip">' + esc(scopeRowLabel(sc.label)) + ' <b>' + sc.factCount + '</b></span>';
+  }
+  var emptyToggle = total > 0 && (hiddenEmpty || state.showAllScopes)
+    ? '<button type="button" class="btn ghost sm" data-toggle-scopes="1" aria-pressed="' + (state.showAllScopes ? "true" : "false") + '">' + (state.showAllScopes ? "Hide empty" : "Show all scopes") + "</button>"
     : "";
+  var libBar =
+    '<div class="rs-lib-bar">' +
+      '<div class="rs-lib-meta">' +
+        '<span class="rs-lib-title">Library memory</span>' +
+        (total > 0
+          ? '<span class="rs-lib-total">' + total + (total === 1 ? ' fact' : ' facts') + '</span><div class="rs-scope-chips">' + chips + '</div>'
+          : '<span class="dim">Nothing remembered yet.</span>') +
+      '</div>' +
+      '<div class="rs-lib-actions">' +
+        emptyToggle +
+        '<button type="button" class="btn ghost sm" data-view="library">Open Library →</button>' +
+      '</div>' +
+    '</div>';
+
   return (
-    '<section class="panel memory"><h2>What the squad remembers</h2>' +
-    (rows ? '<ul class="mlist">' + rows + "</ul>" : '<p class="dim">Nothing remembered yet.</p>') + toggle + "</section>"
+    '<section class="panel roster-summary">' +
+      '<div class="rs-head"><h2>Roster readiness &amp; memory</h2>' +
+      '<span class="dim">Capabilities verified on disk · Full facts live in Library</span></div>' +
+      covHtml +
+      libBar +
+    '</section>'
   );
 }
 function renderSelect() {

@@ -52,9 +52,39 @@ function agentCardFmtDate(ms) {
 }
 
 function agentCardTierLabel(card) {
-  if (card.kind === "coordinator") return "COORDINATOR";
-  if (card.kind === "ephemeral") return card.hybrid ? "PRIVATE LANE" : "ON-DEMAND";
-  return "SPECIALIST";
+  if (card.kind === "coordinator") return "★ Coordinator";
+  if (card.kind === "ephemeral") return card.hybrid ? "◈ Private lane" : "⚡ On-demand";
+  return "◆ Specialist";
+}
+
+function agentCardRawProfile(card) {
+  var manifest = (SNAPSHOT && SNAPSHOT.manifest) || {};
+  if (card.kind === "ephemeral") {
+    var ephs = manifest.ephemerals || [];
+    for (var i = 0; i < ephs.length; i++) if (ephs[i].id === card.id) return ephs[i];
+  } else if (card.kind === "coordinator" && manifest.coordinator && manifest.coordinator.id === card.id) {
+    return manifest.coordinator;
+  } else {
+    var specs = manifest.specialists || [];
+    for (var j = 0; j < specs.length; j++) if (specs[j].id === card.id) return specs[j];
+  }
+  return null;
+}
+
+function agentCardOvrEmblem(statsState) {
+  var life = statsState && statsState.stats && statsState.stats.lifetime;
+  if (!life || !life.runs) {
+    return '<div class="tc-ovr tc-ovr-rookie"><b>NEW</b><span>Rookie</span></div>';
+  }
+  var score = typeof life.successRatePct === "number" && isFinite(life.successRatePct) ? Math.round(life.successRatePct) : 0;
+  var cls = score >= 85 ? "tc-ovr-elite" : score >= 65 ? "tc-ovr-good" : "tc-ovr-warn";
+  return '<div class="tc-ovr ' + cls + '"><b>' + score + '</b><span>WIN %</span></div>';
+}
+
+function agentCardMeter(val) {
+  var pct = typeof val === "number" && isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : 0;
+  var tone = pct >= 85 ? "good" : pct >= 60 ? "warn" : "bad";
+  return '<div class="tc-meter tc-meter-' + tone + '"><i style="width:' + pct + '%"></i></div>';
 }
 
 function agentCardRuntimeBadge(card) {
@@ -68,14 +98,21 @@ function agentCardRuntimeBadge(card) {
 
 function agentCardToolSectionMarkup(card) {
   var loadout = card.loadout;
+  var raw = agentCardRawProfile(card);
   var label = loadoutChipText(loadout);
   var servers = (loadout && loadout.mcpServers) || [];
   var allow = (loadout && loadout.allow) || card.toolsAllow || [];
   var deny = (loadout && loadout.deny) || card.toolsDeny || [];
+  var rules = (raw && raw.tools && Array.isArray(raw.tools.rules)) ? raw.tools.rules : [];
+  var skills = (raw && Array.isArray(raw.skills) && raw.skills.length) ? raw.skills : (card.skills || []);
+  var timeoutSec = raw && typeof raw.runTimeoutSeconds === "number" && raw.runTimeoutSeconds > 0 ? raw.runTimeoutSeconds : 0;
   var serverChips = "";
   for (var i = 0; i < servers.length; i++) {
     serverChips += '<span class="tc-chip tc-chip-mcp">' + esc(servers[i]) + "</span>";
   }
+  if (rules.length) serverChips += '<span class="tc-chip tc-chip-rule">Rules: ' + rules.length + "</span>";
+  if (skills.length) serverChips += '<span class="tc-chip tc-chip-skill">Skills: ' + skills.length + "</span>";
+  if (timeoutSec) serverChips += '<span class="tc-chip tc-chip-time">' + timeoutSec + "s cap</span>";
   var detail = "";
   if (allow.length || deny.length) {
     var allowItems = allow.map(function (t) { return "<li><code>" + esc(t) + "</code></li>"; }).join("");
@@ -103,6 +140,39 @@ function agentCardToolSectionMarkup(card) {
   );
 }
 
+function agentCardCurrentSeasonStrip(statsState) {
+  var stats = statsState && statsState.stats;
+  var seasons = (stats && stats.seasons) || [];
+  var cur = null;
+  for (var i = 0; i < seasons.length; i++) {
+    if (seasons[i].id === stats.currentSeasonId) { cur = seasons[i]; break; }
+  }
+  if (!cur && seasons.length) cur = seasons[0];
+  if (!cur) {
+    return (
+      '<section class="tc-section tc-season-front" data-card-stats="current-season" aria-label="Current season">' +
+        '<div class="tc-section-head"><span class="tc-label">Current Season</span><span class="tc-chip">Rookie</span></div>' +
+        '<p class="tc-dim">No recorded card runs yet — stats populate automatically after the first run.</p>' +
+      "</section>"
+    );
+  }
+  var reviews = (cur.reviewAccepted + cur.reviewSentBack) > 0
+    ? cur.reviewAccepted + "/" + (cur.reviewAccepted + cur.reviewSentBack)
+    : "—";
+  return (
+    '<section class="tc-section tc-season-front" data-card-stats="current-season" aria-label="Current season">' +
+      '<div class="tc-section-head"><span class="tc-label">Current Season · ' + esc(cur.label) + '</span><span class="tc-now">NOW</span></div>' +
+      '<div class="tc-season-row">' +
+        '<div><b>' + cur.runs + '</b><span>Runs</span></div>' +
+        '<div><b>' + cur.completed + '</b><span>Done</span></div>' +
+        '<div><b>' + agentCardFmtPct(cur.successRatePct) + '</b><span>Win %</span></div>' +
+        '<div><b>' + reviews + '</b><span>Reviews</span></div>' +
+        '<div><b>' + agentCardFmtDuration(cur.medianDurationMs) + '</b><span>Median</span></div>' +
+      "</div>" +
+    "</section>"
+  );
+}
+
 function agentCardQuickStripMarkup(statsState) {
   var life = statsState && statsState.stats && statsState.stats.lifetime;
   var loading = statsState && statsState.loading;
@@ -110,10 +180,10 @@ function agentCardQuickStripMarkup(statsState) {
   return (
     '<div class="tc-quick-stats" data-card-stats="career-summary" aria-label="Career summary">' +
     '<div><b>' + val(life ? String(life.runs) : "—") + "</b><span>Runs</span></div>" +
-    '<div><b>' + val(life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Win %</span></div>" +
+    '<div><b>' + val(life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Win %</span>" + (life && life.runs ? agentCardMeter(life.successRatePct) : "") + "</div>" +
     '<div><b>' + val(life ? agentCardFmtTokens(life.totalTokens) : "—") + "</b><span>Tokens</span></div>" +
-    '<div><b>' + val(life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Approved</span></div>" +
-    "</div>"
+    '<div><b>' + val(life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Approved</span>" + (life && life.runs ? agentCardMeter(life.approvalRatePct) : "") + "</div>" +
+    '</div>'
   );
 }
 
@@ -176,12 +246,19 @@ function agentCardModalMarkup(card, statsState, flipped) {
     ? '<p class="tc-dim">Ledger unavailable: ' + esc(statsState.ledgerUnavailable) + "</p>"
     : "";
 
+  var raw = agentCardRawProfile(card);
+  var rules = (raw && raw.tools && Array.isArray(raw.tools.rules)) ? raw.tools.rules : [];
+  var ruleChips = "";
+  for (var ri = 0; ri < rules.length; ri++) {
+    ruleChips += '<span class="tc-chip tc-chip-rule">Rule: ' + esc(rules[ri].tool) + "</span>";
+  }
   var front =
     '<div class="tc-face tc-front"' + (flipped ? " inert" : "") + ">" +
+    '<div class="tc-holo" aria-hidden="true"></div>' +
     '<div class="tc-chrome">' +
       '<span class="tc-tier tc-tier-' + esc(card.kind) + '">' + esc(agentCardTierLabel(card)) + "</span>" +
       '<span class="tc-id-badge" title="Immutable agent ID">' + esc(idLabel) + "</span>" +
-      (num ? '<span class="tc-num">' + esc(num) + "</span>" : "") +
+      (num ? '<span class="tc-num">NO. ' + esc(num) + "</span>" : "") +
       '<button type="button" class="tc-x" data-card-close="1" aria-label="Close card">✕</button>' +
     "</div>" +
     '<div class="tc-hero">' +
@@ -195,9 +272,11 @@ function agentCardModalMarkup(card, statsState, flipped) {
           '<span class="tc-chip">' + esc(agentCardRuntimeBadge(card)) + "</span>" +
         "</div>" +
       "</div>" +
+      '<div data-card-stats="ovr">' + agentCardOvrEmblem(statsState) + "</div>" +
     "</div>" +
     agentCardToolSectionMarkup(card) +
     agentCardQuickStripMarkup(statsState) +
+    agentCardCurrentSeasonStrip(statsState) +
     '<div class="tc-actions">' +
       '<button type="button" class="btn tc-flip-btn" data-card-flip="1" autofocus>Flip for Stats ↻</button>' +
       '<button type="button" class="btn ghost" data-card-edit="' + esc(card.id) + '">Edit</button>' +
@@ -208,8 +287,9 @@ function agentCardModalMarkup(card, statsState, flipped) {
 
   var back =
     '<div class="tc-face tc-back"' + (flipped ? "" : " inert") + ">" +
+    '<div class="tc-holo" aria-hidden="true"></div>' +
     '<div class="tc-chrome">' +
-      '<span class="tc-tier tc-tier-' + esc(card.kind) + '" data-card-stats="tier">' + esc(life ? life.tierLabel.toUpperCase() : "CAREER") + "</span>" +
+      '<span class="tc-tier tc-tier-' + esc(card.kind) + '" data-card-stats="tier">' + esc(life ? life.tierLabel : "Career record") + "</span>" +
       '<span class="tc-id-badge">' + esc(idLabel) + "</span>" +
       '<button type="button" class="tc-x" data-card-close="1" aria-label="Close card">✕</button>' +
     "</div>" +
@@ -225,8 +305,8 @@ function agentCardModalMarkup(card, statsState, flipped) {
       (life ? '<span class="tc-chip tc-chip-lo">' + esc(life.tierLabel) + "</span>" : "") + "</div>" +
       '<div class="tc-life-grid">' +
         '<div><b>' + (life ? life.runs : "—") + "</b><span>Total runs</span></div>" +
-        '<div><b>' + (life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Completion</span></div>" +
-        '<div><b>' + (life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Review pass</span></div>" +
+        '<div><b>' + (life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Completion</span>" + (life && life.runs ? agentCardMeter(life.successRatePct) : "") + "</div>" +
+        '<div><b>' + (life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Review pass</span>" + (life && life.runs ? agentCardMeter(life.approvalRatePct) : "") + "</div>" +
         '<div><b>' + (life ? agentCardFmtTokens(life.totalTokens) : "—") + "</b><span>Tokens</span></div>" +
         '<div><b>' + (life ? agentCardFmtDuration(life.medianDurationMs) : "—") + "</b><span>Median time</span></div>" +
         '<div><b>' + (life && life.totalToolCalls != null ? life.totalToolCalls : "—") + "</b><span>Tool calls</span></div>" +
@@ -242,6 +322,7 @@ function agentCardModalMarkup(card, statsState, flipped) {
     '<section class="tc-section tc-scout" aria-label="Scouting report">' +
       '<div class="tc-section-head"><span class="tc-label">Scouting Report</span></div>' +
       (skillChips ? '<div class="tc-chip-row">' + skillChips + "</div>" : "") +
+      (ruleChips ? '<div class="tc-chip-row">' + ruleChips + "</div>" : "") +
       '<div data-card-stats="models">' +
         (modelRows ? '<div class="tc-chip-row"><span class="tc-dim">Models:</span>' + modelRows + "</div>" : "") + "</div>" +
       (voiceText ? '<div class="tc-dim">Voice: ' + esc(voiceText) + "</div>" : "") +
@@ -397,6 +478,28 @@ function openAgentCardModal(memberId) {
   });
 
   document.body.appendChild(dialog);
+  if (!window.matchMedia || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    dialog.addEventListener("pointermove", function (ev) {
+      var scene = dialog.querySelector(".tc-scene");
+      if (!scene || state.agentCardFlipped) return;
+      var r = scene.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      var px = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      var py = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+      scene.style.setProperty("--mx", Math.round(px * 100) + "%");
+      scene.style.setProperty("--my", Math.round(py * 100) + "%");
+      scene.style.setProperty("--rx", ((0.5 - py) * 7).toFixed(2) + "deg");
+      scene.style.setProperty("--ry", ((px - 0.5) * 9).toFixed(2) + "deg");
+    });
+    dialog.addEventListener("pointerleave", function () {
+      var scene = dialog.querySelector(".tc-scene");
+      if (!scene) return;
+      scene.style.removeProperty("--mx");
+      scene.style.removeProperty("--my");
+      scene.style.removeProperty("--rx");
+      scene.style.removeProperty("--ry");
+    });
+  }
   fetchMemberCardStats(memberId);
   renderAgentCardDialog();
   try {
