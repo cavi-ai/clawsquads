@@ -274,6 +274,10 @@ describe("lane-runtime-enforce", () => {
     expect(beforeTool(tool, parent)).toMatchObject({ block: true });
     expect(beforeTool(proxiedTool, parent)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
+    const unverified = { agentId, sessionKey: "agent:lead:subagent:unverified" };
+    expect(beforeTool(tool, unverified)).toMatchObject({ block: true });
+    expect(beforeTool(proxiedTool, unverified)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read" }, unverified)).toBeUndefined();
 
     // The standing allowlist can grant a formerly lane-only tool through a native group.
     manifest = {

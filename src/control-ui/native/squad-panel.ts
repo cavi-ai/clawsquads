@@ -116,7 +116,7 @@ function workSection(squad: SquadPayload): HTMLElement | undefined {
   const card = el("section", "cs-native-card");
   const head = el("div", "cs-native-section-head");
   const boardLink = el("a", "cs-native-link", "View board");
-  boardLink.href = `${squad.panelUrl}#board`;
+  boardLink.href = `${squad.panelUrl}#cabinet`;
   boardLink.target = "_blank";
   boardLink.rel = "noopener";
   head.append(el("h3", "cs-native-section-title", "Board"), boardLink);
@@ -196,12 +196,13 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
 }
 
 /** The roster, with model/lane chips and Chat and New for each member. */
-function membersSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
+function membersSection(view: SquadPanelView, squad: SquadPayload) {
   const membersCard = el("section", "cs-native-card");
   membersCard.append(el("h3", "cs-native-section-title", "Members"));
   const membersList = el("ul", "cs-native-list");
   const chatStatus = el("p", "cs-native-status");
   chatStatus.setAttribute("role", "status");
+  const modelUpdates = new Map<string, (model: string | null | undefined) => void>();
   for (const member of squad.members) {
     const li = el("li", "cs-native-list-item");
     const info = el("div", "cs-native-member-meta");
@@ -209,15 +210,23 @@ function membersSection(view: SquadPanelView, squad: SquadPayload): HTMLElement 
     const dot = el("span", `cs-native-dot${member.known ? " cs-native-dot--ok" : ""}`);
     const nameText = `${member.emoji ? `${member.emoji} ` : ""}${member.name}`;
     top.append(dot, el("strong", "cs-native-member-name", nameText), el("span", "cs-native-muted", member.role));
-    info.append(top);
-    const modelLabel = shortModel(member.model);
     const laneCount = member.laneCount ?? 0;
-    if (modelLabel || laneCount > 0) {
+    let modelLabel: string | null | undefined;
+    const updateModel = (model: string | null | undefined) => {
+      const label = shortModel(model);
+      if (label === modelLabel) return;
+      modelLabel = label;
+      if (!label && laneCount === 0) {
+        info.replaceChildren(top);
+        return;
+      }
       const chips = el("div", "cs-native-pills");
-      if (modelLabel) chips.append(el("span", "cs-native-chip", modelLabel));
+      if (label) chips.append(el("span", "cs-native-chip", label));
       if (laneCount > 0) chips.append(el("span", "cs-native-chip", `${laneCount} lane${laneCount === 1 ? "" : "s"}`));
-      info.append(chips);
-    }
+      info.replaceChildren(top, chips);
+    };
+    updateModel(member.model);
+    modelUpdates.set(member.id, updateModel);
     const memberActions = el("div", "cs-native-member-actions");
     const chatBtn = el("button", "cs-native-btn cs-native-btn--sm", "Chat");
     chatBtn.type = "button";
@@ -249,7 +258,12 @@ function membersSection(view: SquadPanelView, squad: SquadPayload): HTMLElement 
     membersList.append(li);
   }
   membersCard.append(membersList, chatStatus);
-  return membersCard;
+  return {
+    element: membersCard,
+    updateModels(members: SquadPayload["members"]) {
+      for (const member of members) modelUpdates.get(member.id)?.(member.model);
+    },
+  };
 }
 
 /** Collapsible roster of on-demand ephemeral profiles. */
@@ -459,6 +473,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   let lastChange: WorkboardChange | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshing = false;
+  let roster: ReturnType<typeof membersSection> | undefined;
 
   const root = el("section", "cs-native-root cs-native-panel");
   const body = el("div", "cs-native-stack");
@@ -517,7 +532,8 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   };
 
   const renderForms = (squad: SquadPayload, pieces: HTMLElement[]) => {
-    pieces.push(membersSection(view, squad));
+    roster = membersSection(view, squad);
+    pieces.push(roster.element);
     if (squad.ephemerals.length > 0) pieces.push(ephemeralsSection(squad));
     if (squad.workflows.length > 0) pieces.push(workflowsSection(view, squad));
     pieces.push(assignSection(view, squad));
@@ -550,7 +566,10 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
         squadId,
         ...(workboardChange ? { workboardChange } : {}),
       });
-      if (isCurrent(seq) && result?.squad?.id === squadId) renderLive(result.squad);
+      if (isCurrent(seq) && result?.squad?.id === squadId) {
+        roster?.updateModels(result.squad.members);
+        renderLive(result.squad);
+      }
     } catch {
       // Keep the previous live snapshot and leave manual refresh available.
       if (lastChange === workboardChange) lastChange = undefined;

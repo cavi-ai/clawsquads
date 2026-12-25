@@ -1,9 +1,10 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { createOpenShellPolicyEnforcer, registerOpenShellPolicyEnforcement } from "../../src/host/openshell/openshell-enforce.js";
+import * as guard from "../../src/host/openshell/openshell-guard.js";
 import { generateMergedSquadOpenShellPolicy, writeBaselineOpenShellPolicy } from "../../src/host/openshell/openshell-policy.js";
 import { checkOpenShellSandboxPhase, resolveOpenShellRuntime } from "../../src/host/openshell/openshell-runtime.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
@@ -250,6 +251,42 @@ describe("checkOpenShellSandboxPhase", () => {
 });
 
 describe("OpenShell Code Mode exec bypass", () => {
+  it("skips denial reads for JS completion without toolKind on a provisioned session", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-os-enf-"));
+    const readDenials = vi.spyOn(guard, "readSandboxDenials").mockResolvedValue([]);
+    try {
+      const manifest = squad();
+      const host = config(await writeBaselineOpenShellPolicy(root));
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+      const enforcer = registerOpenShellPolicyEnforcement(api, {
+        listManifests: () => [manifest],
+        readHostConfig: () => host,
+        resolveRuntime: async () => "sandbox-first",
+        exec: async () => ({ stdout: JSON.stringify({ policy: { network_policies: {} } }), stderr: "" }),
+        recordDenials: vi.fn(),
+      });
+      const before = handlers.get("before_tool_call")!;
+      const after = handlers.get("after_tool_call")!;
+      const ctx = { agentId: "scout", sessionKey: SESSION };
+      const shell = { toolName: "exec", runId: "shell-run", toolCallId: "call-1", params: { command: "pwd" } };
+      expect(await before(shell, ctx)).toBeUndefined();
+      expect(enforcer.session("scout", SESSION)).toBeDefined();
+
+      const js = { toolName: "exec", runId: "js-run", toolCallId: "call-1", params: { code: "return 1", command: "return 1" } };
+      expect(await before({ ...js, toolKind: "code_mode_exec" }, ctx)).toBeUndefined();
+      after({ ...shell, durationMs: 1 }, ctx);
+      expect(readDenials).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+
+      after({ ...js, durationMs: 1 }, ctx);
+      expect(readDenials).toHaveBeenCalledTimes(1);
+    } finally {
+      readDenials.mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("skips policy enforcement for Code Mode JS exec while enforcing shell exec", async () => {
     const manifest = squad();
     const handlers = new Map<string, (...args: unknown[]) => unknown>();

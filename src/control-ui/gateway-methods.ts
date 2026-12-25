@@ -19,8 +19,7 @@ import {
   resolveSquadSkin,
   seedSquadDashboard,
 } from "../squad/lifecycle/dashboard-seed.js";
-import type { LiveData } from "./data/live-data.js";
-import { WORKBOARD_DONE_STATUSES } from "./data/live-data.js";
+import { summarizeBoardCards, type LiveData } from "./data/live-data.js";
 import { panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
 import { runPanelAction, type PanelActionResult } from "./panel/panel-actions.js";
 import { resolveSkinShape } from "../manifest/skins.js";
@@ -85,69 +84,10 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
-type LiveCardSummary = {
-  id: string;
-  title: string;
-  status: string;
-  agentId?: string;
-  awaitingApproval?: boolean;
-  runName?: string;
-  updatedAt: number;
-};
-
-const MAX_ACTIVE_CARDS = 6;
-
-function cardUrgency(card: { status: string; awaitingApproval?: boolean }): number {
-  if (card.status === "running") return 0;
-  if (card.awaitingApproval) return 1;
-  if (card.status === "blocked") return 2;
-  if (card.status === "review") return 3;
-  if (card.status === "ready") return 4;
-  return 5;
-}
-
-function summarizeLive(live: LiveData | undefined): {
-  cardsInFlight: number;
-  cardsRunning: number;
-  cardsQueued: number;
-  cardsReview: number;
-  cardsBlocked: number;
-  cardsDone: number;
-  guardBlocked: number;
-  activeCards: LiveCardSummary[];
-  memberStates: Record<string, boolean>;
-} | null {
+function summarizeLive(live: LiveData | undefined) {
   if (!live) return null;
-  let cardsRunning = 0;
-  let cardsQueued = 0;
-  let cardsReview = 0;
-  let cardsBlocked = 0;
-  let cardsDone = 0;
-  const doneSet = new Set<string>(WORKBOARD_DONE_STATUSES);
-  const nonDoneCards: LiveCardSummary[] = [];
-  if (live.cards.ok) {
-    for (const card of live.cards.data.list) {
-      if (doneSet.has(card.status)) {
-        cardsDone += 1;
-        continue;
-      }
-      if (card.status === "running") cardsRunning += 1;
-      else if (card.status === "review" || card.awaitingApproval === true) cardsReview += 1;
-      else if (card.status === "blocked") cardsBlocked += 1;
-      else cardsQueued += 1;
-      nonDoneCards.push({
-        id: card.id,
-        title: card.title,
-        status: card.status,
-        ...(card.agentId ? { agentId: card.agentId } : {}),
-        ...(card.awaitingApproval ? { awaitingApproval: true } : {}),
-        ...(card.runName ? { runName: card.runName } : {}),
-        updatedAt: card.updatedAt,
-      });
-    }
-  }
-  nonDoneCards.sort((a, b) => cardUrgency(a) - cardUrgency(b) || b.updatedAt - a.updatedAt);
-  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS);
+  const cards = live.cards.ok ? live.cards.data : undefined;
+  const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? []);
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {
@@ -156,14 +96,9 @@ function summarizeLive(live: LiveData | undefined): {
   }
   const guardBlocked = live.guard?.ok ? live.guard.data.events.length : 0;
   return {
-    cardsInFlight: cardsRunning,
-    cardsRunning,
-    cardsQueued,
-    cardsReview,
-    cardsBlocked,
-    cardsDone,
+    cardsInFlight: summary.cardsRunning,
+    ...summary,
     guardBlocked,
-    activeCards,
     memberStates,
   };
 }

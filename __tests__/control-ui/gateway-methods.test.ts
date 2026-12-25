@@ -390,6 +390,35 @@ describe("gateway-methods", () => {
     expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
   });
 
+  it("counts the full board and includes older urgent cards in the native preview", async () => {
+    const manifest = sampleManifest();
+    const cards = [
+      { id: "old-running", title: "Long-running task", status: "running", updatedAt: 1 },
+      { id: "old-blocked", title: "Held task", status: "blocked", updatedAt: 2 },
+      { id: "archived", title: "Archived task", status: "running", updatedAt: 3, metadata: { archivedAt: 4 } },
+      ...Array.from({ length: 201 }, (_, index) => ({
+        id: `done-${index}`, title: "Completed task", status: "done", updatedAt: index + 10,
+      })),
+    ];
+    const run = vi.fn(async (args: string[]) => ({
+      code: 0,
+      stderr: "",
+      stdout: args[0] === "workboard" && args[1] === "list" ? JSON.stringify({ cards }) : "[]",
+    }));
+    const live = await buildLiveData(manifest, {}, { run });
+    expect(live.cards.ok && live.cards.data.list).toHaveLength(200);
+    const h = harness(manifest, { run, getLive: async () => live });
+    expect(await h.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
+      ok: true,
+      payload: { squad: { live: {
+        cardsRunning: 1,
+        cardsBlocked: 1,
+        cardsDone: 201,
+        activeCards: [expect.objectContaining({ id: "old-running" }), expect.objectContaining({ id: "old-blocked" })],
+      } } },
+    });
+  });
+
   it("reports accurate running, queued, review, blocked, and done counts with member and ephemeral metadata", async () => {
     const manifest = sampleManifest({
       coordinator: { id: "director", role: "creative director", model: "google/gemini-4-neon", identity: { name: "Director", emoji: "🎬" } },

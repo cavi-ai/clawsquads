@@ -263,6 +263,7 @@ describe("native Control UI plugin", () => {
                 sandbox: { enabled: true, backend: "openshell" },
                 members: [
                   { id: "director", name: "Director", emoji: "🎬", tier: "coordinator", role: "planner", domain: null, model: "google/gemini-4-neon", laneCount: 1, known: true },
+                  { id: "writer", name: "Writer", emoji: null, tier: "specialist", role: "writer", domain: null, model: cold ? null : "anthropic/claude-sonnet-5-5", laneCount: 0, known: !cold },
                 ],
                 ephemerals: [
                   { id: "mix-check", name: "Echo", role: "Mixer", purpose: "Check audio sync", emoji: null, owner: "director", domain: "audio", model: "google/gemini-4-hydrogen", toolCount: 3 },
@@ -352,6 +353,9 @@ describe("native Control UI plugin", () => {
 
       await vi.waitFor(() => expect(findAll(container, (n) => n.textContent === "Publish reel")).toHaveLength(1));
       expect(requests).toContainEqual({ method: "clawsquads.squad.status", params: { squadId: "studio" } });
+      expect.soft(findAll(container, (n) => n.tagName === "A" && n.textContent === "View board")[0]?.href)
+        .toBe("/plugins/clawsquads/panel?squad=studio#cabinet");
+      expect(findAll(container, (n) => n.textContent === "claude-sonnet-5-5")).toHaveLength(1);
 
       const labels = findAll(container, (n) => n.tagName === "LABEL").map((n) => n.textContent);
       expect(labels).toContain("Want a different dashboard?");

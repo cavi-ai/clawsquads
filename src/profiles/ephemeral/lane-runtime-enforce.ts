@@ -385,17 +385,16 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
       if (!manifest || !member) return undefined;
       const profiles = profilesForCaller(manifest, member.id);
-      if (!activeLane && isSpawnedSession(ctx.sessionKey)) {
-        return profiles.some(hasRuntimeToolPolicy)
-          ? { block: true, blockReason: "This child session has no verified lane policy. Use a scoped lane." }
-          : undefined;
+      const spawned = isSpawnedSession(ctx.sessionKey);
+      if (!activeLane && spawned && profiles.some(hasRuntimeToolPolicy)) {
+        return { block: true, blockReason: "This child session has no verified lane policy. Use a scoped lane." };
       }
       // Standing members may run Code Mode control calls; inner bridged calls still hit this hook without toolKind.
       if (codeModeControl) return undefined;
       if (usesLaneOnlyTool(member, profiles, event.toolName, event.params, deps.readHostConfig)) {
         return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
       }
-      if (activeLane) return undefined;
+      if (activeLane || spawned) return undefined;
       const decision = evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
