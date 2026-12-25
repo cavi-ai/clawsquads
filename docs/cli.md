@@ -130,7 +130,7 @@ Every squad in the squads home (and the configured manifest outside it), with in
 
 ### `status`
 
-Shows whether each member's workspace and the shared directory exist. Flags: `--manifest <path>`, `--squad <id>`, `--json`.
+Shows whether each member's workspace and the shared directory exist. JSON also includes `sharedMembers` when the squad has authorized references. Flags: `--manifest <path>`, `--squad <id>`, `--json`.
 
 ### `brief`
 
@@ -283,16 +283,16 @@ openclaw clawsquads workflow validate --squad research-desk
 
 ### `workflow run`
 
-Runs a workflow through the embedded Lobster runtime (default) or Workboard. Exits `1` when the run fails.
+Runs a workflow through a registered engine adapter. Lobster is the default when the workflow and squad leave the engine unset. Compatibility checks can select a fallback. Exits `1` when the run fails.
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--squad <id>` | required | Squad id. |
 | `--workflow <id>` | required | Workflow to run. |
-| `--engine <engine>` | `lobster` | `lobster` or `workboard`. |
+| `--engine <engine>` | workflow or squad engine, otherwise `lobster` | Built-in adapters are `lobster`, `direct`, `workboard`, `langgraph` and `swarm`. |
 | `--gateway-url <url>` | — | Loopback gateway base URL for `/tools/invoke`. |
 | `--gateway-token <token>` | — | Bearer token for `/tools/invoke`. |
-| `--dry-run` | off | Validate and write the `.lobster` pipeline without invoking the gateway. |
+| `--dry-run` | off | Validate without executing. Direct and Lobster write a pipeline; other adapters report validation and export metadata. |
 | `--json` | off | Print JSON. |
 
 ```sh
@@ -306,9 +306,13 @@ Resumes or cancels a paused workflow checkpoint. An interrupted Direct run can b
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--squad <id>` | required | Squad that owns the checkpoint. |
+| `--engine <engine>` | inferred | Select the engine that started the run. |
 | `--token <token>` | — | Lobster resume token. |
 | `--approval-id <id>` | — | Short Lobster approval id. |
 | `--run-id <id>` | — | Direct run ID. |
+| `--thread-id <id>` | — | Remote engine thread, such as LangGraph. |
+| `--workflow <id>` | — | Workflow associated with the checkpoint. |
+| `--step <id>` | — | Step awaiting approval. |
 | `--approve` | off (approve is the default action) | Approve the checkpoint. |
 | `--reject` | off | Reject the checkpoint. |
 | `--cancel` | off | Cancel the checkpoint. |
@@ -353,7 +357,7 @@ openclaw clawsquads workflow grade --squad research-desk --workflow weekly-diges
 | --- | --- |
 | `workflow engines` | `--json`. Lists registered engine adapters and their capabilities. |
 | `workflow export` | `--squad <id>` (required), `--workflow <id>` (required), `--engine <engine>` (`langgraph` or `lobster`, default `langgraph`), `--format <format>` (for langgraph: `json`, `python` or `graph-v1`; default `json`), `--out <path>` (default: stdout), `--json` (wrap export metadata) |
-| `workflow compare` | `--squad <id>` (required), `--workflow <id>` (required), `--json`. Validates and compares one workflow across Lobster, LangGraph and Workboard. |
+| `workflow compare` | `--squad <id>` (required), `--workflow <id>` (required), `--json`. Compares validation, host compatibility and exports across registered adapters. |
 | `workflow import-graph` | `--squad <id>` (required), `--file <path>` (required, declarative Graph v1 JSON), `--runner <id>` (default: coordinator), `--project <id>`, `--by <agent-id>`, `--json`. Files a pending proposal; writes no manifest. |
 
 ```sh
@@ -512,7 +516,7 @@ openclaw clawsquads swarm sync --squad research-desk --run weekly-digest-2026010
 
 ## Doctor
 
-`openclaw clawsquads doctor` checks a squad against the team method: errors block provisioning, warnings inform.
+`openclaw clawsquads doctor` checks a squad against the team method: errors block provisioning, warnings inform. It checks shared-member references and warns about missing ephemeral models, tool policies, positive timeouts and skill bindings.
 
 | Flag | Default | Description |
 | --- | --- | --- |

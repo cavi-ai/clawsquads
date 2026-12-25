@@ -80,10 +80,10 @@ This starts or reuses a dedicated check session with that member's workspace and
 
 ## Run the first workflow
 
-1. Open the OpenClaw Control UI and go to **ClawSquads → Guarded Delivery → Workflows → Ship change**.
+1. Open **ClawSquads → Guarded Delivery → Workflows → Workflow DAG** in the OpenClaw Control UI and select **Ship change**.
 2. Choose **Edit workflow** and add the repository URL and the requested change to the research step's notes. Save.
 3. Select **Start workflow**.
-4. Watch the **Board**. Check the patch, the test results and the review.
+4. Open **Board → Kanban** and check the patch, test results and review.
 5. Approve the release handoff to let the final step run.
 
 ## Create a custom squad
@@ -109,7 +109,7 @@ Use `--solo` to adopt the coordinator alone.
 ## Verify
 
 ```sh
-openclaw clawsquads status --squad crew
+openclaw clawsquads status --squad delivery
 openclaw clawsquads doctor --all
 ```
 

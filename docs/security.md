@@ -120,7 +120,7 @@ In chat, when a member retries a command that names a host OpenShell refused ear
 A workflow step with `approval: { prompt }` does not start until a person approves it. Approval is bound to the specific run and workflow revision: editing the workflow after a request invalidates it.
 
 - `squad_assign` creates the gated card blocked and, in a chat session, offers an `allow-once` / `deny` prompt through the host.
-- The operator can also approve in the tab, with `openclaw clawsquads workflow resume --approval-id <id> --approve` (or `--reject`, `--cancel`), or through a gateway method.
+- The operator can also approve in the tab, through a gateway method, or for a Lobster checkpoint with `openclaw clawsquads workflow resume --squad <squad-id> --approval-id <id> --approve` (or `--reject`, `--cancel`).
 - A change that removes an approval from a saved step waits for the operator in the Workshop, even when `workshop.mode` is `auto`.
 - With `modelRouting: "local-only"`, the in-chat prompt is not offered; approve in the tab.
 

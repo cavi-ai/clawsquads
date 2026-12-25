@@ -12,15 +12,19 @@ ClawSquads is an OpenClaw plugin that turns one goal into a team of agents. Each
 
 OpenClaw runs the agents and dispatches their work through Workboard. ClawSquads supplies the team, the workflow and the controls to inspect each handoff.
 
-![The ClawSquads tab: four members at work, a task box, a review waiting for approval, and the live task list.](../.github/assets/clawsquads-tab.jpg)
+![Squad home with the crew, task entry box and a workflow proposal.](../.github/assets/clawsquads-tab.jpg)
 
 ## How it works
 
 1. **Ask.** Tell your main agent "Set up a ClawSquad to `<your goal>`". It inspects the available models and agents and files a proposal that explains each member's role, tools and model choice.
 2. **Approve.** Review or edit the plan in the **ClawSquads** tab. Nothing is created until you approve it.
-3. **Run and observe.** Follow progress in **Squad**, **Journey**, **Members**, **Board**, **Results** and **Library**.
+3. **Run and observe.** Start in **Workflows → Workflow DAG**. Follow cards in **Board → Kanban** or **Board → Journey** and review completed runs in **Results → Run Records**.
 
-![Journey, Board, Workflows and Results views of a four-member squad.](../.github/assets/clawsquads-screens.jpg)
+![Workflow DAG, Workshop, Results Overview and Member Roster for the example crew.](../.github/assets/clawsquads-screens.jpg)
+
+Open **Workflows → Workshop** for proposals and skill changes, **Members → Shared Services**
+for cross-squad members, **Members → Staffing & Health** for staffing diagnostics, and
+**Library** for the map of squad knowledge.
 
 ## Documentation
 
