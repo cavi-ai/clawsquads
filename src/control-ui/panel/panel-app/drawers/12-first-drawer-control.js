@@ -79,13 +79,13 @@ function keptDetailsOpen() {
   for (var i = 0; i < els.length; i++) if (els[i].open) out.push(detailsKey(els[i]));
   return out;
 }
-function restoreDetailsOpen(keys) {
-  var els = document.querySelectorAll(".view:not([hidden]) details[data-keep]");
+function restoreDetailsOpen(keys, root) {
+  var els = (root || document).querySelectorAll(".view:not([hidden]) details[data-keep]");
   for (var i = 0; i < els.length; i++) if (keys.indexOf(detailsKey(els[i])) !== -1) els[i].open = true;
 }
 // Keep the operator on the same member or setup field through a live refresh. A link to
 // the same member can occur twice, so resolve matrix controls within the matrix.
-function refreshRosterView(view, html) {
+function refreshRosterView(view, html, keptOpen) {
   var active = document.activeElement;
   var focused = !view.hidden && active && view.contains(active);
   var selector = "";
@@ -105,10 +105,15 @@ function refreshRosterView(view, html) {
   }
   var caret = selector && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   var matrix = view.querySelector(".member-matrix");
-  var offset = matrix && matrix.scrollLeft;
+  var scrollLeft = matrix && matrix.scrollLeft;
+  var scrollTop = matrix && matrix.scrollTop;
   view.innerHTML = html;
   matrix = view.querySelector(".member-matrix");
-  if (matrix && offset) matrix.scrollLeft = offset;
+  if (matrix) {
+    if (keptOpen) restoreDetailsOpen(keptOpen, matrix);
+    if (scrollLeft) matrix.scrollLeft = scrollLeft;
+    if (scrollTop) matrix.scrollTop = scrollTop;
+  }
   if (!selector) return;
   var next = view.querySelector(selector);
   if (!next || next.disabled) return;
@@ -264,7 +269,7 @@ function render(discardDrawerDraft) {
         : ((typeof sharedServicesCount === "function" && sharedServicesCount() > 0
             ? '<div class="members-shared-note"><span>This squad uses or exposes ' + sharedServicesCount() + (sharedServicesCount() === 1 ? " shared service." : " shared services.") + '</span><button type="button" class="btn ghost sm" data-subtab="members:shared">Open Shared Services</button></div>'
             : "") + renderSelect());
-    refreshRosterView(document.getElementById("view-select"), viewHead("Members", "Who is on the squad, shared services, and roster health.") + mTier2 + mBody);
+    refreshRosterView(document.getElementById("view-select"), viewHead("Members", "Who is on the squad, shared services, and roster health.") + mTier2 + mBody, keptOpen);
   }
   if (state.view === "#workflows") renderWorkflowsInto(document.getElementById("view-workflows"));
   mountSwarmOverview();

@@ -43,7 +43,7 @@ html.soft .mm-head { border-bottom: 1px solid var(--border-subtle); }
   .model-suggest tbody td:not(.ms-check)::before { content: attr(data-label); display: block; color: var(--dim); font-size: 12px; font-weight: 600; margin-bottom: 2px; }
   .ms-foot { justify-content: flex-start; }
 }
-.member-matrix { overflow-x: auto; max-width: 100%; background: var(--tile); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 28%, transparent) transparent; }
+.member-matrix { overflow: auto; max-width: 100%; max-height: min(70vh, 40rem); scroll-padding-block-start: 2.5rem; background: var(--tile); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 28%, transparent) transparent; }
 .member-matrix table { width: 100%; border-spacing: 0; font-size: 13px; text-align: left; }
 .member-matrix :is(td,th) { min-width: 7.5rem; max-width: 16rem; padding: 11px 12px; vertical-align: middle; overflow-wrap: anywhere; border-bottom: 1px solid color-mix(in srgb, var(--ink) 7%, transparent); transition: background 0.12s; }
 .member-matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--tile2); color: var(--dim); font-size: 12px; font-weight: 700; white-space: nowrap; border-bottom: 1px solid var(--border-strong); padding: 10px 12px; }
@@ -78,8 +78,7 @@ html.soft .mm-head { border-bottom: 1px solid var(--border-subtle); }
 .mm-model-chip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 8%, var(--bg2)); border: 1px solid var(--border-subtle); color: var(--ink); white-space: nowrap; }
 .mm-sub { display: block; font-size: 12px; color: var(--dim); }
 .mm-pills { display: flex; flex-wrap: wrap; gap: 4px; }
-.mm-chip { display: inline-flex; align-items: center; max-width: 14rem; padding: 2px 7px; font-size: 12px; font-weight: 500; color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mm-chip.mm-more { color: var(--dim); font-weight: 700; }
+.mm-chip { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 7px; font-size: 12px; font-weight: 500; color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow-wrap: anywhere; }
 .mm-card-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 #view-select .member-matrix td summary { padding: 0; margin: 0; min-height: 0; font: inherit; line-height: inherit; text-align: left; cursor: pointer; list-style: none; }
 #view-select .member-matrix td summary::-webkit-details-marker { display: none; }

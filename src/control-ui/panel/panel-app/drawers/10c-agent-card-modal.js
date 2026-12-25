@@ -73,7 +73,8 @@ function agentCardRawProfile(card) {
 
 function agentCardOvrEmblem(statsState) {
   var life = statsState && statsState.stats && statsState.stats.lifetime;
-  if (!life || !life.runs) {
+  if (!life) return "";
+  if (!life.runs) {
     return '<div class="tc-ovr tc-ovr-rookie"><b>NEW</b><span>Rookie</span></div>';
   }
   var score = typeof life.successRatePct === "number" && isFinite(life.successRatePct) ? Math.round(life.successRatePct) : 0;
@@ -82,7 +83,8 @@ function agentCardOvrEmblem(statsState) {
 }
 
 function agentCardMeter(val) {
-  var pct = typeof val === "number" && isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : 0;
+  if (typeof val !== "number" || !isFinite(val)) return "";
+  var pct = Math.max(0, Math.min(100, Math.round(val)));
   var tone = pct >= 85 ? "good" : pct >= 60 ? "warn" : "bad";
   return '<div class="tc-meter tc-meter-' + tone + '"><i style="width:' + pct + '%"></i></div>';
 }
@@ -142,17 +144,15 @@ function agentCardToolSectionMarkup(card) {
 
 function agentCardCurrentSeasonStrip(statsState) {
   var stats = statsState && statsState.stats;
-  var seasons = (stats && stats.seasons) || [];
-  var cur = null;
-  for (var i = 0; i < seasons.length; i++) {
-    if (seasons[i].id === stats.currentSeasonId) { cur = seasons[i]; break; }
-  }
-  if (!cur && seasons.length) cur = seasons[0];
+  var message = !statsState || statsState.loading ? "Loading current season…"
+    : statsState.error || statsState.ledgerUnavailable || !stats ? "Current season stats unavailable."
+    : "";
+  var cur = !message && (stats.seasons || []).find(function (season) { return season.id === stats.currentSeasonId; });
   if (!cur) {
     return (
       '<section class="tc-section tc-season-front" data-card-stats="current-season" aria-label="Current season">' +
-        '<div class="tc-section-head"><span class="tc-label">Current Season</span><span class="tc-chip">Rookie</span></div>' +
-        '<p class="tc-dim">No recorded card runs yet — stats populate automatically after the first run.</p>' +
+        '<div class="tc-section-head"><span class="tc-label">Current Season</span></div>' +
+        '<p class="tc-dim">' + (message || "No recorded activity this season.") + "</p>" +
       "</section>"
     );
   }
@@ -182,7 +182,7 @@ function agentCardQuickStripMarkup(statsState) {
     '<div><b>' + val(life ? String(life.runs) : "—") + "</b><span>Runs</span></div>" +
     '<div><b>' + val(life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Win %</span>" + (life && life.runs ? agentCardMeter(life.successRatePct) : "") + "</div>" +
     '<div><b>' + val(life ? agentCardFmtTokens(life.totalTokens) : "—") + "</b><span>Tokens</span></div>" +
-    '<div><b>' + val(life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Approved</span>" + (life && life.runs ? agentCardMeter(life.approvalRatePct) : "") + "</div>" +
+    '<div><b>' + val(life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Approved</span>" + (life && !loading ? agentCardMeter(life.approvalRatePct) : "") + "</div>" +
     '</div>'
   );
 }
@@ -306,7 +306,7 @@ function agentCardModalMarkup(card, statsState, flipped) {
       '<div class="tc-life-grid">' +
         '<div><b>' + (life ? life.runs : "—") + "</b><span>Total runs</span></div>" +
         '<div><b>' + (life ? agentCardFmtPct(life.successRatePct) : "—") + "</b><span>Completion</span>" + (life && life.runs ? agentCardMeter(life.successRatePct) : "") + "</div>" +
-        '<div><b>' + (life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Review pass</span>" + (life && life.runs ? agentCardMeter(life.approvalRatePct) : "") + "</div>" +
+        '<div><b>' + (life ? agentCardFmtPct(life.approvalRatePct) : "—") + "</b><span>Review pass</span>" + (life ? agentCardMeter(life.approvalRatePct) : "") + "</div>" +
         '<div><b>' + (life ? agentCardFmtTokens(life.totalTokens) : "—") + "</b><span>Tokens</span></div>" +
         '<div><b>' + (life ? agentCardFmtDuration(life.medianDurationMs) : "—") + "</b><span>Median time</span></div>" +
         '<div><b>' + (life && life.totalToolCalls != null ? life.totalToolCalls : "—") + "</b><span>Tool calls</span></div>" +
@@ -393,7 +393,7 @@ function fetchMemberCardStats(memberId) {
       if (!body || !body.ok) {
         state.memberStatsCache[cacheKey] = { loading: false, at: Date.now(), error: (body && body.errors && body.errors[0]) || "unavailable", stats: null };
       } else {
-        state.memberStatsCache[cacheKey] = { loading: false, at: Date.now(), stats: body.stats, ledgerUnavailable: body.ledgerUnavailable || "" };
+        state.memberStatsCache[cacheKey] = { loading: false, at: Date.now(), stats: body.ledgerUnavailable ? null : body.stats, ledgerUnavailable: body.ledgerUnavailable || "" };
       }
       if (state.agentCardId === memberId) renderAgentCardDialog();
     })
@@ -478,28 +478,28 @@ function openAgentCardModal(memberId) {
   });
 
   document.body.appendChild(dialog);
-  if (!window.matchMedia || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    dialog.addEventListener("pointermove", function (ev) {
-      var scene = dialog.querySelector(".tc-scene");
-      if (!scene || state.agentCardFlipped) return;
-      var r = scene.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      var px = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
-      var py = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
-      scene.style.setProperty("--mx", Math.round(px * 100) + "%");
-      scene.style.setProperty("--my", Math.round(py * 100) + "%");
-      scene.style.setProperty("--rx", ((0.5 - py) * 7).toFixed(2) + "deg");
-      scene.style.setProperty("--ry", ((px - 0.5) * 9).toFixed(2) + "deg");
-    });
-    dialog.addEventListener("pointerleave", function () {
-      var scene = dialog.querySelector(".tc-scene");
-      if (!scene) return;
-      scene.style.removeProperty("--mx");
-      scene.style.removeProperty("--my");
-      scene.style.removeProperty("--rx");
-      scene.style.removeProperty("--ry");
-    });
-  }
+  var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+  dialog.addEventListener("pointermove", function (ev) {
+    if ((reducedMotion && reducedMotion.matches) || state.agentCardFlipped) return;
+    var scene = dialog.querySelector(".tc-scene");
+    if (!scene) return;
+    var r = scene.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var px = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+    var py = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+    scene.style.setProperty("--mx", Math.round(px * 100) + "%");
+    scene.style.setProperty("--my", Math.round(py * 100) + "%");
+    scene.style.setProperty("--rx", ((0.5 - py) * 7).toFixed(2) + "deg");
+    scene.style.setProperty("--ry", ((px - 0.5) * 9).toFixed(2) + "deg");
+  });
+  dialog.addEventListener("pointerleave", function () {
+    var scene = dialog.querySelector(".tc-scene");
+    if (!scene) return;
+    scene.style.removeProperty("--mx");
+    scene.style.removeProperty("--my");
+    scene.style.removeProperty("--rx");
+    scene.style.removeProperty("--ry");
+  });
   fetchMemberCardStats(memberId);
   renderAgentCardDialog();
   try {

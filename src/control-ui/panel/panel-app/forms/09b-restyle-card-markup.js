@@ -344,22 +344,23 @@ function memoryScopesMarkup() {
   var withModels = 0;
   for (var mi = 0; mi < members.length; mi++) if (members[mi] && members[mi].model) withModels++;
   var ephModels = 0, ephTools = 0, ephSkills = 0, ephTimeouts = 0, ephCovered = 0;
-  var wfRefs = {};
+  var doctor = new Set((SNAPSHOT.doctor || []).map(function (finding) { return finding.code + ":" + finding.path; }));
+  var wfRefs = new Set();
   for (var wi = 0; wi < workflows.length; wi++) {
     var steps = (workflows[wi] && workflows[wi].steps) || [];
     for (var si = 0; si < steps.length; si++) {
-      if (steps[si] && steps[si].ephemeral) wfRefs[steps[si].ephemeral] = true;
-      if (steps[si] && steps[si].runner) wfRefs[steps[si].runner] = true;
+      if (steps[si] && steps[si].ephemeral) wfRefs.add(steps[si].ephemeral);
+      if (steps[si] && steps[si].runner) wfRefs.add(steps[si].runner);
     }
   }
   for (var ei = 0; ei < ephs.length; ei++) {
     var ep = ephs[ei] || {};
-    if (ep.model || (ep.applied && ep.applied.model)) ephModels++;
-    if (ep.tools && ((ep.tools.allow && ep.tools.allow.length) || (ep.tools.deny && ep.tools.deny.length) || (ep.tools.rules && ep.tools.rules.length))) ephTools++;
-    else if (ep.runtimeTools && ((ep.runtimeTools.allow && ep.runtimeTools.allow.length) || (ep.runtimeTools.deny && ep.runtimeTools.deny.length))) ephTools++;
-    if (ep.skills && ep.skills.length) ephSkills++;
+    var scope = ":ephemerals." + ei + ".";
+    if (ep.model && !doctor.has("ephemeral-missing-model" + scope + "model")) ephModels++;
+    if (!doctor.has("ephemeral-missing-tools" + scope + "tools")) ephTools++;
+    if (ep.skills && ep.skills.length && !doctor.has("ephemeral-skill-missing" + scope + "skills")) ephSkills++;
     if ((ep.runTimeoutSeconds != null && ep.runTimeoutSeconds > 0) || (ep.applied && ep.applied.runTimeoutSeconds > 0)) ephTimeouts++;
-    if (ep.id && wfRefs[ep.id]) ephCovered++;
+    if (wfRefs.has(ep.id)) ephCovered++;
   }
   withModels += ephModels;
 
@@ -391,7 +392,7 @@ function memoryScopesMarkup() {
       kpiTile("Models assigned", withModels, totalRoster, withModels === totalRoster ? "All assigned" : "Needs model keys", true) +
       (ephs.length
         ? kpiTile("Tool policies", ephTools, ephs.length, ephTools === ephs.length ? "All scoped" : "Unscoped lanes", true) +
-          kpiTile("Bound skills", ephSkills, ephs.length, ephSkills === ephs.length ? "All bound" : "Bind SKILL.md", false) +
+          kpiTile("Bound skills", ephSkills, ephs.length, ephSkills === ephs.length ? "All bound" : "Check SKILL.md bindings", false) +
           kpiTile("Timeouts", ephTimeouts, ephs.length, ephTimeouts === ephs.length ? "All bounded" : "Add runTimeoutSeconds", false) +
           kpiTile("In workflows", ephCovered, ephs.length, workflows.length + (workflows.length === 1 ? " saved workflow" : " saved workflows"), false)
         : '') +
@@ -425,8 +426,7 @@ function memoryScopesMarkup() {
 
   return (
     '<section class="panel roster-summary">' +
-      '<div class="rs-head"><h2>Roster readiness &amp; memory</h2>' +
-      '<span class="dim">Capabilities verified on disk · Full facts live in Library</span></div>' +
+      '<div class="rs-head"><h2>Roster readiness &amp; memory</h2></div>' +
       covHtml +
       libBar +
     '</section>'

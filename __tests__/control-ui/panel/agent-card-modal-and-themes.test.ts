@@ -13,7 +13,7 @@ import { buildPanelSnapshot } from "../../../src/control-ui/panel/panel-data.js"
 import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, registerControlUiPanel } from "../../../src/control-ui/register.js";
 import { openLedger, type Ledger } from "../../../src/ledger/store.js";
 import { manifestReadDigest } from "../../../src/manifest/squad-manifest-file-sync.js";
-import { parseSquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../../src/profiles/ephemeral/ephemeral-backing.js";
 import { renderMemberNote } from "../../../src/profiles/member/member-note.js";
 import type { ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
@@ -145,6 +145,18 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
     expect(PANEL_APP_SOURCE).toContain("!cached.error && cached.at && now - cached.at < AGENT_CARD_STATS_TTL_MS");
     expect(vi.isMockFunction).toBeTypeOf("function");
   });
+
+  it("distinguishes unavailable season stats and missing review rates from zero activity", () => {
+    const source = ["agentCardCurrentSeasonStrip", "agentCardMeter"]
+      .map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
+    const { agentCardCurrentSeasonStrip: season, agentCardMeter: meter } = new Function(
+      source + "\nreturn { agentCardCurrentSeasonStrip, agentCardMeter };",
+    )();
+    expect(season({ error: "offline" })).toContain("Current season stats unavailable.");
+    expect(season({ ledgerUnavailable: "offline", stats: { seasons: [] } })).toContain("Current season stats unavailable.");
+    expect(meter(null)).toBe("");
+    expect(meter(0)).toContain('style="width:0%"');
+  });
 });
 
 const tempDirs: string[] = [];
@@ -173,7 +185,7 @@ async function callRoute(route: TestRoute, req: ReturnType<typeof makeReq>) {
   return { status: res.status, text: res.body, json: () => (res.body ? JSON.parse(res.body) : undefined) };
 }
 
-function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collision" }) {
+function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collision"; extraProfiles?: SquadManifest["ephemerals"] }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-card-routes-"));
   tempDirs.push(dir);
   const sharedDir = path.join(dir, "shared");
@@ -201,7 +213,7 @@ function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collisi
       owner: "pac",
       domain: "music",
       ...(opts?.backing ? { isolation: "backing", tools: { allow: ["read"] } } : { tools: { deny: ["exec"] } }),
-    }],
+    }, ...(opts?.extraProfiles ?? [])],
   });
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
   const manifestPath = path.join(dir, "squad.json");
@@ -426,7 +438,7 @@ describe("agent card routes & rename synchronization", () => {
 
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps card controls and setup naming choices across real browser updates", async ({ onTestFinished }) => {
     const { chromium } = await import("playwright-core");
-    const { getRoute } = setupPanelRoutes();
+    const { getRoute, ledger } = setupPanelRoutes();
     const stats = Promise.withResolvers<void>();
     const server = createServer((req, res) => {
       const send = () => getRoute.handler(req, res);
@@ -450,6 +462,7 @@ describe("agent card routes & rename synchronization", () => {
     const card = modal.locator(".tc-card");
     const front = modal.locator(".tc-front");
     const back = modal.locator(".tc-back");
+    await front.getByText("Loading current season…").waitFor();
     const tools = front.getByText("Inspect denied tools (1)");
     await tools.click();
     const root = await card.elementHandle();
@@ -466,12 +479,36 @@ describe("agent card routes & rename synchronization", () => {
     await modal.getByText("Rookie season", { exact: false }).waitFor({ state: "attached" });
     expect(await tools.evaluate((node) => (node.parentElement as HTMLDetailsElement).open)).toBe(true);
     expect(await front.getByRole("button", { name: "Flip for Stats" }).evaluate((node) => node === document.activeElement)).toBe(true);
+    const scene = modal.locator(".tc-scene");
+    await front.dispatchEvent("pointermove", { clientX: 0, clientY: 0 });
+    expect(await scene.evaluate((node) => node.style.getPropertyValue("--mx"))).toBe("0%");
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await front.dispatchEvent("pointermove", { clientX: 1500, clientY: 1500 });
+    expect(await scene.evaluate((node) => node.style.getPropertyValue("--mx"))).toBe("0%");
+    expect(await front.evaluate((node) => getComputedStyle(node, "::before").getPropertyValue("--mx").trim())).toBe("28%");
     await page.keyboard.press("f");
     expect(await card.evaluate((node) => node.getAnimations().length)).toBe(0);
     await page.keyboard.press("Escape");
     await modal.waitFor({ state: "detached" });
     expect(await trigger.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    const now = new Date();
+    const lastMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15);
+    ledger.recordAgentRun({
+      runId: "last-month", member: "machine", sessionKey: "agent:machine:main",
+      startedAt: lastMonth - 1_000, endedAt: lastMonth, success: true,
+      inputTokens: 2, outputTokens: 1, tokens: 3, calls: 1,
+    });
+    await page.locator('#view-select .tile[data-id="machine"] button[aria-haspopup="dialog"]').press("Enter");
+    const career = page.getByRole("dialog");
+    await career.getByText("No recorded activity this season.").waitFor();
+    expect(await career.locator(".tc-front .tc-now").count()).toBe(0);
+    expect(await career.locator(".tc-front .tc-quick-stats .tc-meter").count()).toBe(1);
+    await page.keyboard.press("f");
+    await career.locator(".tc-back .tc-seasons tbody tr").waitFor();
+    expect(await career.locator(".tc-back .tc-now").count()).toBe(0);
+    expect(await career.locator(".tc-life-grid .tc-meter").count()).toBe(1);
+    await page.keyboard.press("Escape");
 
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#create`);
     const setup = page.locator("#view-create");
@@ -487,5 +524,52 @@ describe("agent card routes & rename synchronization", () => {
     expect(await setup.locator("[data-member-name]").first().inputValue()).not.toBe("");
     await look.selectOption({ index: 0 });
     expect(await theme.inputValue()).toBe(NAMING_THEMES[0]!.id);
+  }, 20_000);
+
+  it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps long member matrices scrollable and renders checked roster coverage", async ({ onTestFinished }) => {
+    const { chromium } = await import("playwright-core");
+    const { getRoute } = setupPanelRoutes({
+      extraProfiles: [
+        {
+          id: "constructor", purpose: "Prepare reports", model: "sonnet",
+          tools: { rules: [{ tool: "read", params: { path: { required: true } } }] },
+          skills: ["./review/SKILL.md", "./write/SKILL.md", "./verify/SKILL.md"],
+        },
+        ...Array.from({ length: 20 }, (_, i) => ({ id: "reader-" + i, purpose: "Read reports" })),
+      ],
+    });
+    const server = createServer((req, res) => { void getRoute.handler(req, res); });
+    server.listen(0, "127.0.0.1");
+    onTestFinished(() => { server.closeAllConnections(); server.close(); });
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Panel test server has no TCP address");
+    const browser = await chromium.launch({ headless: true, channel: "chrome" });
+    onTestFinished(() => browser.close());
+    const page = await browser.newPage({ hasTouch: true, viewport: { width: 768, height: 700 } });
+    page.setDefaultTimeout(5_000);
+    await page.clock.install();
+    await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#select`);
+    const matrix = page.getByRole("region", { name: "Member matrix" });
+    await matrix.getByText("./verify/SKILL.md", { exact: true }).waitFor();
+    const coverage = page.locator(".rs-kpi");
+    for (const [label, value] of [["Models assigned", "0/24"], ["Tool policies", "1/22"], ["Bound skills", "0/22"], ["In workflows", "0/22"]]) {
+      expect(await coverage.filter({ hasText: label }).locator(".rs-kpi-val").textContent()).toBe(value);
+    }
+    await matrix.focus();
+    const oldMatrix = await matrix.elementHandle();
+    const scrolled = await matrix.evaluate((node) => {
+      node.scrollTo(140, 240);
+      const header = node.querySelector("thead th")!;
+      return { left: node.scrollLeft, top: node.scrollTop, headerTop: header.getBoundingClientRect().top - node.getBoundingClientRect().top };
+    });
+    expect(scrolled.left).toBe(140);
+    expect(scrolled.top).toBe(240);
+    expect(scrolled.headerTop).toBeLessThanOrEqual(1);
+    const update = page.waitForResponse((candidate) => candidate.url().includes("?live=1"));
+    await page.clock.fastForward(30_000);
+    expect((await update).ok()).toBe(true);
+    await expect.poll(() => oldMatrix!.evaluate((node) => node.isConnected)).toBe(false);
+    expect(await matrix.evaluate((node) => [node.scrollLeft, node.scrollTop, node === document.activeElement])).toEqual([140, 240, true]);
   }, 20_000);
 });

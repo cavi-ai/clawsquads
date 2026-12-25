@@ -552,10 +552,14 @@ function mmIsEmpty(value) {
 function mmToneClass(value, kind) {
   var v = String(value || "").toLowerCase();
   if (kind === "iso") {
-    if (v.indexOf("openshell") >= 0) return v.indexOf("ready") >= 0 || v.indexOf("non-main") < 0 ? "teal" : "warn";
-    if (v.indexOf("caller sandbox") >= 0) return "cyan";
-    if (v.indexOf("dedicated") >= 0) return "violet";
-    if (v.indexOf("missing") >= 0 || v.indexOf("off") >= 0 || v.indexOf("refused") >= 0) return "ko";
+    var tokens = v.split(" · ");
+    var isolation = tokens[0];
+    var probe = tokens[tokens.length - 1];
+    if (isolation === "openshell" && probe === "gateway ready") return "teal";
+    if (isolation === "caller sandbox") return "cyan";
+    if (isolation === "dedicated agent") return "violet";
+    if (probe === "outdated") return "warn";
+    if (["disabled", "unreachable", "not-installed", "bind refused", "image missing", "missing agent", "off"].includes(probe)) return "ko";
     return "dim";
   }
   if (kind === "handoff") {
@@ -565,22 +569,19 @@ function mmToneClass(value, kind) {
     return "dim";
   }
   if (kind === "card") {
-    if (v.indexOf("approval") >= 0) return "warn";
-    if (v.indexOf("done") >= 0 || v.indexOf("review") >= 0) return "ok";
-    if (v.indexOf("blocked") >= 0 || v.indexOf("failed") >= 0) return "ko";
-    if (v.indexOf("running") >= 0 || v.indexOf("progress") >= 0) return "cyan";
+    if (v === "approval") return "warn";
+    if (v === "done" || v === "review" || v.indexOf("review for ") === 0) return "ok";
+    if (v === "blocked" || v === "failed") return "ko";
+    if (v === "running" || v === "in-progress" || v === "in_progress" || v === "in progress") return "cyan";
     return "dim";
   }
   return "dim";
 }
-function mmPillListMarkup(value, maxShown) {
+function mmPillListMarkup(value) {
   if (mmIsEmpty(value)) return '<span class="mm-empty">—</span>';
   var parts = String(value).split(",").map(function (p) { return p.trim(); }).filter(Boolean);
   if (!parts.length) return '<span class="mm-empty">—</span>';
-  var shown = parts.slice(0, maxShown || 2);
-  var extra = parts.length - shown.length;
-  var html = shown.map(function (p) { return '<span class="mm-chip" title="' + esc(p) + '">' + esc(p) + "</span>"; }).join("");
-  if (extra > 0) html += '<span class="mm-chip mm-more" title="' + esc(parts.join(", ")) + '">+' + extra + "</span>";
+  var html = parts.map(function (p) { return '<span class="mm-chip">' + esc(p) + "</span>"; }).join("");
   return '<div class="mm-pills">' + html + "</div>";
 }
 function mmModelCellMarkup(value) {
@@ -616,12 +617,12 @@ function renderMemberMatrix() {
   var standingCount = ((SNAPSHOT && SNAPSHOT.members) || []).length;
   var ephCount = Math.max(0, matrix.rows.length - standingCount);
   var sub = standingCount + " standing" + (ephCount ? " · " + ephCount + " on-demand" : "");
-  return '<section class="panel mm-panel"><div class="mm-head"><div class="mm-head-title"><h2>Member matrix</h2><span class="mm-head-sub">' + esc(sub) + '</span></div>' +
+  return '<section class="panel mm-panel"><div class="mm-head"><div class="mm-head-title"><h2 id="member-matrix-title">Member matrix</h2><span class="mm-head-sub">' + esc(sub) + '</span></div>' +
     '<button type="button" class="btn ghost sm" data-model-suggest="1"' + (busy ? " disabled" : "") + ">" +
     (loading ? "Checking models…" : "Ask for model suggestions") + "</button></div>" +
     renderModelSuggestPanel() +
     (matrix.readiness ? readinessMarkup(matrix.readiness) : "") +
-    '<div class="member-matrix" tabindex="0">' +
+    '<div class="member-matrix" tabindex="0" role="region" aria-labelledby="member-matrix-title">' +
     '<table aria-label="Member matrix"><thead><tr>' + matrix.columns.map(function (label) {
       return '<th scope="col">' + esc(label) + '</th>';
     }).join("") + '</tr></thead><tbody>' + matrix.rows.map(function (row, i) {
@@ -633,10 +634,13 @@ function renderMemberMatrix() {
         return '<button type="button" class="btn sm ghost" data-card="' + esc(card.id) + '">' + esc(card.title || card.id) + '</button>';
       })).join("<br>");
       var latestRaw = row[row.length - 1];
+      var latestParts = String(latestRaw).split(" · ");
+      var latestStatus = latestParts[0];
+      var latestTitle = latestParts.slice(1).join(" · ");
       var latestCell = mmIsEmpty(latestRaw)
         ? '<span class="mm-empty">—</span>'
-        : '<span class="mm-pill ' + mmToneClass(latestRaw, "card") + '"><i></i>' + esc(String(latestRaw).split(" · ")[0]) + '</span>' +
-          (String(latestRaw).indexOf(" · ") >= 0 ? '<span class="mm-sub">' + esc(String(latestRaw).split(" · ").slice(1).join(" · ")) + "</span>" : "");
+        : '<span class="mm-pill ' + mmToneClass(latestStatus, "card") + '"><i></i>' + esc(latestStatus) + '</span>' +
+          (latestTitle ? '<span class="mm-sub">' + esc(latestTitle) + "</span>" : "");
       var memberParts = evidence.memberLabel || [evidence.member];
       var memberName = memberParts[0];
       var memberDetails = memberParts.slice(1);
@@ -650,7 +654,7 @@ function renderMemberMatrix() {
           return '<td><div class="mm-card-cell"><span class="mm-pill ' + mmToneClass(value, "iso") + '"><i></i>' + esc(isoHead) + "</span>" + (isoSub ? '<span class="mm-sub">' + esc(isoSub) + "</span>" : "") + "</div></td>";
         }
         if (colIndex === 2) {
-          return "<td>" + mmPillListMarkup(value, 2) + "</td>";
+          return "<td>" + mmPillListMarkup(value) + "</td>";
         }
         if (colIndex === 3) {
           return mmIsEmpty(value) ? '<td><span class="mm-empty">—</span></td>' : '<td><span class="mm-pill ' + mmToneClass(value, "handoff") + '">' + esc(value) + "</span></td>";
@@ -659,7 +663,7 @@ function renderMemberMatrix() {
           return "<td>" + mmModelCellMarkup(value) + "</td>";
         }
         if (colIndex === 6 || colIndex === 7) {
-          return "<td>" + mmPillListMarkup(value, 2) + "</td>";
+          return "<td>" + mmPillListMarkup(value) + "</td>";
         }
         return "<td>" + (mmIsEmpty(value) ? '<span class="mm-empty">—</span>' : esc(value)) + "</td>";
       }).join("");

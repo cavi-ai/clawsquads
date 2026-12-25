@@ -106,6 +106,7 @@ dialog.agent-card-modal[data-tier="ephemeral"] .tc-scene {
 }
 @media (prefers-reduced-motion: reduce) {
   .tc-card { transition: none; }
+  .tc-face::before { --mx: 28%; --my: 18%; }
   .tc-holo { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
