@@ -8,8 +8,9 @@ import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
 import { isCodeModeControlCall } from "../../host/code-mode.js";
 import { agentEntry } from "../../host/host-sandbox.js";
-import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type ToolArgRule } from "../../manifest/squad-manifest.js";
+import type { SquadEphemeral, SquadFirstClassMember, SquadManifest, ToolArgRule } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
+import { findNativeAgentClaim } from "../../squad/squad-registry.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
 import { asRecord } from "../../values.js";
 import { DIRECTOR_ORCHESTRATOR_TOOLS, isDirectorRole } from "../director-profiles.js";
@@ -312,6 +313,20 @@ function usesLaneOnlyTool(
   return laneOnly(toolName) || Boolean(target && laneOnly(target));
 }
 
+// Sessions with host-managed tool lists still need rules for both the wrapper and its target.
+function evaluateHostToolArgRules(
+  scopeLabel: string,
+  rules: readonly ToolArgRule[] | undefined,
+  toolName: string,
+  params?: Record<string, unknown>,
+): ToolGateDecision {
+  const decision = evaluateToolArgRules(scopeLabel, rules, toolName, params);
+  if (!decision.allowed || !rules?.length || normalizeRuntimeToolName(toolName) !== "dispatch_action") return decision;
+  const target = extractProxiedToolName(params);
+  if (!target) return { allowed: false, reason: `${scopeLabel} blocked dispatch_action without a target tool id/name.` };
+  return evaluateHostToolArgRules(scopeLabel, rules, target, extractProxiedToolArgs(params));
+}
+
 export function evaluateLaneToolCall(
   profile: SquadEphemeral,
   toolName: string,
@@ -323,6 +338,8 @@ export function evaluateLaneToolCall(
   if (matchesAny(toolName, deny)) {
     return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
   }
+  const args = evaluateToolArgRules(`Lane "${profile.id}"`, profile.tools?.rules, toolName, params);
+  if (!args.allowed) return args;
   if (lowered === "dispatch_action") {
     const target = extractProxiedToolName(params);
     if (!target) {
@@ -339,7 +356,7 @@ export function evaluateLaneToolCall(
   if (allow?.length && !matchesAny(toolName, allow)) {
     return { allowed: false, reason: `Lane "${profile.id}" restricts tools to [${allow.join(", ")}]; "${toolName}" is not permitted.` };
   }
-  return evaluateToolArgRules(`Lane "${profile.id}"`, profile.tools?.rules, toolName, params);
+  return args;
 }
 
 /** Prompt-level `toolsAllow` list for a spawned ephemeral lane (physically removes unlisted tools). */
@@ -403,9 +420,11 @@ export function evaluateDirectorToolCall(
 ): ToolGateDecision {
   const isSpecDir = member.tier === "specialist" && (isDirectorRole(member.role) || Boolean(member.domain));
   const { scoped, lanes, strictSpecialistDirector } = isScopedDirector(manifest, member);
-  if (!scoped && !(isSpecDir && lanes.length > 0)) return { allowed: true };
-
   const role = member.role ?? member.id;
+  if (!scoped && !(isSpecDir && lanes.length > 0)) {
+    return evaluateHostToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
+  }
+
   const laneRefs = lanes.map((l) => `eph:${l.id}`).join(", ");
   const lowered = normalizeRuntimeToolName(toolName);
   if (matchesAny(toolName, member.tools?.deny)) {
@@ -441,6 +460,8 @@ export function evaluateDirectorToolCall(
 
   // Coordinator / non-specialist with explicit tools.allow + runtime-scoped lanes.
   if (lowered === "dispatch_action") {
+    const args = evaluateToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
+    if (!args.allowed) return args;
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `As ${role}, blocked ${lowered} without a target tool id/name.` };
@@ -475,7 +496,7 @@ export type LaneRuntimeEnforcementDeps = {
   registry: LaneSessionRegistry;
   readHostConfig?: () => unknown;
   squadForId: (squadId: string) => SquadManifest | undefined;
-  squadForMember: (agentId: string) => SquadManifest | undefined;
+  listManifests: () => readonly SquadManifest[];
 };
 
 export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: LaneRuntimeEnforcementDeps): void {
@@ -501,12 +522,19 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       if (codeModeControl) return undefined;
       const decision = evaluateLaneToolCall(profile, event.toolName, event.params);
       if (!decision.allowed) return { block: true, blockReason: decision.reason };
-      if (profile.tools?.allow?.length || profile.tools?.rules?.length) return undefined;
+      if (profile.tools?.allow?.length) return undefined;
     }
     if (ctx?.agentId) {
-      const manifest = deps.squadForMember(ctx.agentId);
-      const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
-      if (!manifest || !member) return undefined;
+      const claim = findNativeAgentClaim(deps.listManifests(), ctx.agentId);
+      if (claim === "ambiguous") return { block: true, blockReason: "The agent's squad policy could not be verified." };
+      if (!claim) return undefined;
+      const { manifest, member } = claim;
+      // Direct backing launches carry the host's backing agent identity without a lane binding.
+      if (!("tier" in member)) {
+        if (codeModeControl) return undefined;
+        const decision = evaluateHostToolArgRules(`Lane "${member.id}"`, member.tools?.rules, event.toolName, event.params);
+        return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
+      }
       const profiles = profilesForCaller(manifest, member.id);
       const spawned = isSpawnedSession(ctx.sessionKey);
       if (!activeLane && spawned && profiles.some(hasRuntimeToolPolicy)) {
@@ -517,8 +545,10 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       if (usesLaneOnlyTool(member, profiles, event.toolName, event.params, deps.readHostConfig)) {
         return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
       }
-      if (activeLane || spawned) return undefined;
-      const decision = evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
+      if (activeLane) return undefined;
+      const decision = spawned
+        ? evaluateHostToolArgRules(`As ${member.role ?? member.id}`, member.tools?.rules, event.toolName, event.params)
+        : evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
     return undefined;
@@ -533,9 +563,10 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       return toolsAllow ? { toolsAllow } : undefined;
     }
     if (ctx?.agentId) {
-      const manifest = deps.squadForMember(ctx.agentId);
-      const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
-      if (!manifest || !member) return undefined;
+      const claim = findNativeAgentClaim(deps.listManifests(), ctx.agentId);
+      if (claim === "ambiguous") return { toolsAllow: [] };
+      if (!claim || !("tier" in claim.member)) return undefined;
+      const { manifest, member } = claim;
       if (isSpawnedSession(ctx.sessionKey)) {
         return profilesForCaller(manifest, member.id).some(hasRuntimeToolPolicy) ? { toolsAllow: [] } : undefined;
       }

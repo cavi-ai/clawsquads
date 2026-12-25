@@ -240,7 +240,7 @@ function needsSetupModels(manifest: SquadManifest): boolean {
 export async function buildDoctorContext(
   run: ClawCommandRunner,
   params: BuildDoctorContextParams = {},
-  setup?: { manifest: SquadManifest; force?: boolean; roster?: HostAgent[] },
+  setup?: { manifest: SquadManifest; manifestDir?: string; force?: boolean; roster?: HostAgent[] },
 ): Promise<DoctorContext> {
   const { callGateway, agentId, preparedOnly, ...facts } = params;
   const ctx: DoctorContext = { ...doctorFactsFromConfig(facts.hostConfig), ...facts };
@@ -285,7 +285,10 @@ export async function buildDoctorContext(
     hostErrors.push(`config get plugins.entries.clawsquads.hooks: ${formatErrorMessage(error)}`);
   }
   if (setup && ctx.ephemeralSkills === undefined && setup.manifest.ephemerals.some((e) => e.skills?.length)) {
-    ctx.ephemeralSkills = await probeEphemeralSkills(setup.manifest, { hostAgents: ctx.hostAgents });
+    ctx.ephemeralSkills = await probeEphemeralSkills(setup.manifest, {
+      manifestDir: setup.manifestDir,
+      hostAgents: ctx.hostAgents,
+    });
   }
   return ctx;
 }

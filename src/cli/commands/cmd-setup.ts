@@ -110,7 +110,7 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
           throw new Error(`init produced an invalid manifest:\n  ${parsed.errors.join("\n  ")}`);
         }
         const ctx = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, squadId), hostConfig: api.config }, {
-          manifest: parsed.manifest, force: opts.force,
+          manifest: parsed.manifest, manifestDir: path.dirname(manifestPath), force: opts.force,
         });
         const doctor = runSquadDoctor(parsed.manifest, ctx);
         const errors = doctor.findings.filter((finding) => finding.severity === "error");

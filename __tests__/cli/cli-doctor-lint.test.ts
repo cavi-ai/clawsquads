@@ -74,6 +74,37 @@ describe("clawsquads doctor --lint", () => {
     ]);
   });
 
+  it.each(["single", "lint", "all"])("checks bound skills relative to the manifest in %s mode", async (mode) => {
+    const squadsDir = await squadsHome({
+      "squad-alpha": {
+        ...alpha,
+        ephemerals: [
+          { id: "scout", purpose: "Survey", skills: ["skills/local/SKILL.md", "skills/missing/SKILL.md"] },
+        ],
+      },
+    });
+    const manifest = path.join(squadsDir, "squad-alpha", "squad.json");
+    const localSkill = path.join(path.dirname(manifest), "skills", "local");
+    await fs.mkdir(localSkill, { recursive: true });
+    await fs.writeFile(path.join(localSkill, "SKILL.md"), "Inspect the workspace.");
+    const out: unknown[] = [];
+    const cli = cliHarness({ writeJson: (value) => out.push(value), runClawCommand: host }, { squadsDir });
+    if (mode === "single") {
+      await expect(cli.run("clawsquads doctor", { manifest, json: true })).rejects.toThrow(/doctor: \d+ error/);
+    } else {
+      await cli.run("clawsquads doctor", {
+        [mode]: true, json: true, only: ["clawsquads/ephemeral-skill-missing"],
+        ...(mode === "lint" ? { manifest } : {}),
+      });
+    }
+    const result = out[0] as { findings: { code?: string; checkId?: string; message: string }[] };
+    const missing = result.findings.filter((finding) =>
+      finding.code === "ephemeral-skill-missing" || finding.checkId === "clawsquads/ephemeral-skill-missing",
+    );
+    expect(missing.map((finding) => finding.message)).toEqual([expect.stringContaining("skills/missing/SKILL.md")]);
+    expect(missing[0]!.message).not.toContain("skills/local/SKILL.md");
+  });
+
   it("a warning fails the run at the default threshold and passes at --severity-min error", async () => {
     const squadsDir = await squadsHome({ "squad-solo": solo });
     const out: unknown[] = [];

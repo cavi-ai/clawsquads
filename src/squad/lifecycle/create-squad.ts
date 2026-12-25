@@ -199,7 +199,7 @@ async function writeNewSquad(
     return { ok: false, errors: parsed.errors, findings: [] };
   }
   const ctx = await buildDoctorContext(deps.run, { ...doctorContextFrom(deps.registry, target.id), hostConfig: deps.hostConfig }, {
-    manifest: parsed.manifest, roster: options.roster,
+    manifest: parsed.manifest, manifestDir: path.dirname(target.manifestPath), roster: options.roster,
   });
   const finalManifest = parsed.manifest;
   const doctor = runSquadDoctor(finalManifest, ctx);

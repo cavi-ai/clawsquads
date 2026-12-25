@@ -225,6 +225,14 @@ async function readSafeSkillFile(
   return folder.readText(relPath);
 }
 
+function truncateSkillContent(content: string, budget: number): string {
+  if (content.length <= budget) return content;
+  const marker = "\n[truncated]";
+  return budget > marker.length
+    ? content.slice(0, budget - marker.length).trimEnd() + marker
+    : content.slice(0, budget);
+}
+
 /**
  * Resolves and reads declared profile `skills[]` safely without creating a backing workspace.
  * - Explicit paths (absolute, containing `/`, or ending in `SKILL.md`) are checked directly
@@ -318,15 +326,10 @@ export async function resolveRuntimeProfileSkills(
     const slug = frontmatterSlug ? frontmatterSlug.trim() : normalizeSlug(path.basename(path.dirname(skillFile)));
     const driftedTools = options.allowedTools?.length ? findSkillToolDrift(contents, options.allowedTools) : [];
     const budget = Math.max(0, Math.min(maxPer, remainingTotal));
-    let truncated = false;
-    let body = contents.trimEnd();
-    if (body.length > budget) {
-      const marker = "\n[truncated]";
-      body = budget > marker.length ? body.slice(0, budget - marker.length).trimEnd() + marker : marker.trimStart();
-      truncated = true;
-    }
-    remainingTotal = Math.max(0, remainingTotal - body.length);
-    resolved.push({ ref, slug: slug || ref, filePath: skillFile, content: body, truncated, driftedTools });
+    const body = contents.trimEnd();
+    const content = truncateSkillContent(body, budget);
+    remainingTotal -= content.length;
+    resolved.push({ ref, slug: slug || ref, filePath: skillFile, content, truncated: body.length > budget, driftedTools });
   }
 
   return { resolved, missing };
@@ -334,11 +337,20 @@ export async function resolveRuntimeProfileSkills(
 
 /** Formats verified runtime skills for bounded inlining inside a spawned lane task prompt. */
 export function formatInlineRuntimeSkills(resolved: readonly ResolvedRuntimeSkill[]): string {
-  if (!resolved.length) return "";
-  const sections = resolved.map(
-    (skill) => `### Skill: ${skill.slug}\nSource: ${skill.ref}${skill.truncated ? " (truncated)" : ""}\n\n${skill.content}`,
-  );
-  return `## Bound Skills\n\n${sections.join("\n\n")}`;
+  const heading = "## Bound Skills";
+  const sections: string[] = [];
+  let remaining = RUNTIME_SKILL_DEFAULT_MAX_TOTAL_CHARS - heading.length;
+  for (const skill of resolved) {
+    if (remaining <= 0) break;
+    const source = `\n\n### Skill: ${skill.slug}\nSource: ${skill.ref}`;
+    const truncated = skill.truncated || source.length + 2 + skill.content.length > remaining;
+    const header = `${source}${truncated ? " (truncated)" : ""}\n\n`;
+    if (header.length > remaining) continue;
+    const section = header + truncateSkillContent(skill.content, remaining - header.length);
+    sections.push(section);
+    remaining -= section.length;
+  }
+  return sections.length ? heading + sections.join("") : "";
 }
 
 /**

@@ -277,7 +277,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       registry: laneRegistry,
       readHostConfig,
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
-      squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
+      listManifests,
     });
     // Share the tool-completion subscription between guard enforcement and the ledger.
     let observeToolCompletion: ((ctx: { agentId?: string; sessionKey?: string }) => void) | undefined;

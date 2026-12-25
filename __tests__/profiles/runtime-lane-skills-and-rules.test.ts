@@ -4,10 +4,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
-import { hasEphemeralBacking, hasRuntimeToolPolicy, isRuntimeScopedProfile } from "../../src/profiles/ephemeral/ephemeral-backing.js";
+import { backingAgentId, hasEphemeralBacking, hasRuntimeToolPolicy, isRuntimeScopedProfile } from "../../src/profiles/ephemeral/ephemeral-backing.js";
 import { findEphemeralProfile } from "../../src/profiles/ephemeral/ephemeral-profile.js";
 import { registerEphemeralSpawnHook } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
-import { evaluateDirectorToolCall, evaluateLaneToolCall, evaluateToolArgRules, formatToolArgRule } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
+import { createLaneSessionRegistry, evaluateDirectorToolCall, evaluateLaneToolCall, evaluateToolArgRules, formatToolArgRule, registerLaneRuntimeEnforcement } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
 import { formatInlineRuntimeSkills, resolveRuntimeProfileSkills } from "../../src/profiles/profile-skills.js";
 import { probeEphemeralSkills, runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
@@ -201,6 +201,23 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(blocked.blockReason).toContain("does-not-exist");
   });
 
+  it("bounds the rendered skill block including headings and truncation markers", async () => {
+    const dir = await makeTempDir();
+    const refs = ["first", "second", "third"];
+    for (const ref of refs) {
+      const skillDir = path.join(dir, ref);
+      await fsp.mkdir(skillDir);
+      await fsp.writeFile(path.join(skillDir, "SKILL.md"), "x".repeat(12_000));
+    }
+    const result = await resolveRuntimeProfileSkills(refs, { searchDirs: [dir] });
+    expect(result.missing).toEqual([]);
+    expect(result.resolved.map((skill) => skill.content.length)).toEqual([12_000, 12_000, 0]);
+    const block = formatInlineRuntimeSkills(result.resolved);
+    expect(block).toContain("### Skill: first");
+    expect(block).toContain("Source: second (truncated)");
+    expect(block.length).toBeLessThanOrEqual(24_000);
+  });
+
   it("probeEphemeralSkills + doctor report ephemeral-skill-missing (error) and ephemeral-skill-tool-drift (warn)", async () => {
     const dir = await makeTempDir();
     const skillDir = path.join(dir, "skills", "drift-skill");
@@ -227,6 +244,36 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
 });
 
 describe("Part 3: declarative fail-closed tools.rules", () => {
+  it("checks argument rules on standing members and backing sessions without lane bindings", async () => {
+    const dir = await makeTempDir();
+    const rules = [{ tool: "lookup", params: { view: { required: true, in: ["summary"] } } }];
+    const manifest = baseManifest(dir, [
+      { id: "worker", purpose: "Lookup", isolation: "backing", tools: { allow: ["lookup"], rules } },
+    ]);
+    manifest.coordinator.tools = { rules };
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+    registerLaneRuntimeEnforcement(api, {
+      registry: createLaneSessionRegistry(),
+      squadForId: () => manifest,
+      listManifests: () => [manifest],
+    });
+    const beforeTool = handlers.get("before_tool_call")!;
+    const backingId = backingAgentId(manifest.id, "worker");
+    for (const ctx of [
+      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+      { agentId: "bobby", sessionKey: "agent:bobby:subagent:unlabeled" },
+      { agentId: backingId, sessionKey: `agent:${backingId}:main` },
+      { agentId: backingId, sessionKey: `agent:${backingId}:subagent:unlabeled` },
+    ]) {
+      expect(beforeTool({ toolName: "lookup", params: { view: "summary" } }, ctx)).toBeUndefined();
+      expect(beforeTool({ toolName: "lookup", params: { view: "full" } }, ctx)).toMatchObject({ block: true });
+      expect(beforeTool({
+        toolName: "dispatch_action", params: { id: "lookup", arguments: { view: "full" } },
+      }, ctx)).toMatchObject({ block: true });
+    }
+  });
+
   it("enforces in, notIn, required, prefix, denySubstring, denyParams on direct and proxied dispatch_action calls", async () => {
     const dir = await makeTempDir();
     const manifest = baseManifest(dir, [
@@ -241,6 +288,8 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
             { tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } },
             { tool: "write", params: { path: { required: true, prefix: ["/work/"], denySubstring: [".git", "/harness/openclaw"] } } },
             { tool: "bobby_browser__*", denyParams: ["cookies"], params: { origin: { notIn: ["https://prod.example"] } } },
+            { tool: "tool_search", denyParams: ["includeHidden"] },
+            { tool: "dispatch_action", denyParams: ["metadata"] },
           ],
         },
       },
@@ -255,6 +304,9 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
     expect(evaluateLaneToolCall(profile, "dispatch_action", { name: "github_publish", arguments: { action: "inspect_pr" } }).allowed).toBe(true);
     expect(evaluateLaneToolCall(profile, "dispatch_action", { name: "github_publish", arguments: { action: "publish" } }).allowed).toBe(false);
     expect(evaluateLaneToolCall(profile, "dispatch_action", { name: "github_publish" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "tool_search", { query: "github" }).allowed).toBe(true);
+    expect(evaluateLaneToolCall(profile, "tool_search", { includeHidden: true }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "tool_call", { id: "github_publish", arguments: { action: "inspect_pr" }, metadata: {} }).allowed).toBe(false);
 
     // Path prefix + denySubstring checks.
     expect(evaluateLaneToolCall(profile, "write", { path: "/work/src/app.ts" }).allowed).toBe(true);
@@ -276,7 +328,7 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
         source: "host",
         tools: {
           allow: ["read", "sessions_spawn", "github_publish"],
-          rules: [{ tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } }],
+          rules: [profile.tools!.rules![0]!, { tool: "dispatch_action", denyParams: ["metadata"] }],
         },
       },
     });
@@ -284,6 +336,12 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
     const directorManifest = directorParsed.manifest;
     expect(evaluateDirectorToolCall(directorManifest, directorManifest.coordinator as never, "github_publish", { action: "inspect_pr" }).allowed).toBe(true);
     expect(evaluateDirectorToolCall(directorManifest, directorManifest.coordinator as never, "github_publish", { action: "publish" }).allowed).toBe(false);
+    expect(evaluateDirectorToolCall(directorManifest, directorManifest.coordinator as never, "dispatch_action", {
+      name: "github_publish", arguments: { action: "inspect_pr" },
+    }).allowed).toBe(true);
+    expect(evaluateDirectorToolCall(directorManifest, directorManifest.coordinator as never, "dispatch_action", {
+      name: "github_publish", arguments: { action: "inspect_pr" }, metadata: {},
+    }).allowed).toBe(false);
 
     // Helper summary + proposal schema preserve rules verbatim.
     expect(formatToolArgRule(profile.tools!.rules![0]!)).toContain("github_publish");
