@@ -161,7 +161,7 @@ openclaw clawsquads doctor --all --fix      # repairs unset hook consent
 
 ## Budgets
 
-`budget` on the squad (`day`, `week` or `month`, optional `warnAt` percent) and on a member (`day` or `week`) makes `squad_assign` refuse new cards once the token limit is reached. A budget limits spend; it does not stop a card already running.
+`budget` on the squad (`day`, `week` or `month`, optional `warnAt` percent) and on a member (`day` or `week`) pauses new assignments at the token limit. This applies to `squad_assign`, CLI and panel assignments, library guide cards and new Workboard workflow cards. Existing cards can continue. Usage reflects completed runs.
 
 ## Non-goals
 

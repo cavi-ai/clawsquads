@@ -13,13 +13,14 @@ export type MemberBudgetState = { member: string; tokens: number; period: Member
 export type SquadBudgetState = { tokens: number; period: SquadBudgetPeriod; used: number; warnAt?: number; warning: boolean; paused: boolean };
 
 /** Read all requested periods from a single roster-bound SQLite snapshot. The live view
- * always includes 30 days. An assignment needs only the target and squad budgets. */
+ * always includes 30 days. Assignments need only the targets and squad budgets. */
 export function readBudgetUsage(
-  manifest: SquadManifest, ledger: AgentRunPort, now: number, request: { live: true } | { member?: string },
+  manifest: SquadManifest, ledger: AgentRunPort, now: number, request: { live: true } | { member?: string } | { members: ReadonlySet<string> },
 ): { usage: AgentUsageByMember; members: MemberBudgetState[]; squad?: SquadBudgetState } {
   const roster = listFirstClassMembers(manifest);
   const live = "live" in request;
-  const budgeted = roster.filter((member) => member.budget && (live || member.id === request.member));
+  const budgeted = roster.filter((member) => member.budget &&
+    (live || ("members" in request ? request.members.has(member.id) : member.id === request.member)));
   const windows = budgeted.map((member) => now - PERIOD_MS[member.budget!.period]);
   if (manifest.budget) windows.push(now - PERIOD_MS[manifest.budget.period]);
   if (live) windows.push(now - PERIOD_MS.month);
@@ -56,10 +57,11 @@ export function squadBudgetPauseMessage(squadId: string, state: SquadBudgetState
 }
 
 /** Check at approval time and again before creating a card, including direct tool calls. */
-export function squadBudgetRefusal(manifest: SquadManifest, ledger: (AgentRunPort & LedgerStatus) | undefined, now: number, member: string): string | undefined {
-  if (!manifest.budget && !listFirstClassMembers(manifest).some((entry) => entry.id === member && entry.budget)) return undefined;
+export function squadBudgetRefusal(manifest: SquadManifest, ledger: (AgentRunPort & LedgerStatus) | undefined, now: number, target: string | ReadonlySet<string>): string | undefined {
+  const targets = typeof target === "string" ? new Set([target]) : target;
+  if (!targets.size || (!manifest.budget && !listFirstClassMembers(manifest).some(entry => entry.budget && targets.has(entry.id)))) return undefined;
   if (!ledger || ledger.unavailable) return `The token usage ledger for squad ${manifest.id} is unavailable.`;
-  const { members, squad: state } = readBudgetUsage(manifest, ledger, now, { member });
+  const { members, squad: state } = readBudgetUsage(manifest, ledger, now, { members: targets });
   const spent = members.find((entry) => entry.paused);
   if (spent) return budgetPauseMessage(spent);
   return state?.paused ? squadBudgetPauseMessage(manifest.id, state) : undefined;

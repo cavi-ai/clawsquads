@@ -4,6 +4,7 @@ import { str } from "../actions/helpers.js";
 import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
+import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
@@ -130,6 +131,13 @@ async function startVerifiedWorkflow(deps: PanelActionDeps, manifest: SquadManif
   const byCardId = new Map(board.cards.map((card) => [card.id, card]));
   const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
   const manualSteps = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));
+
+  // Check the entire batch before the first write so a later refusal cannot strand earlier cards.
+  const newRunners = new Set(workflow.steps
+    .filter(step => !manualSteps.has(step.id) && !state.cards.has(step.id))
+    .map(step => step.runner));
+  const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), newRunners);
+  if (refusal) return fail(refusal);
 
   // Held steps are not started this pass. A held step Workboard can run gets its card now, blocked until
   // its approval is recorded; its descendants get theirs too and wait on it as parents.

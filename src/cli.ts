@@ -73,6 +73,7 @@ export function registerClawsquadsCli(
 
     registerHostCommands(command, ctx);
     registerLibraryCommands(command, {
+      ledger,
       hostConfig: api.config,
       logger: api.logger,
       writeJson,

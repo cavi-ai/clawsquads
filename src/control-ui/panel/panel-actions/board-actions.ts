@@ -1,6 +1,7 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
+import { squadBudgetRefusal } from "../../../ledger/member-budget.js";
 import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRoute, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
@@ -94,6 +95,8 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
         : { ok: false, errors: ["Workboard returned a clip card without an id."] };
     }
   }
+  const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), built.spec.agentId);
+  if (refusal) return fail(refusal);
   const issue = await acpDispatchIssue(manifest, [built.spec.agentId], deps.readHostConfig?.());
   if (issue) return { ok: false, errors: [issue] };
   const created = usePort

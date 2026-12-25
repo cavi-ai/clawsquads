@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyLibraryChanges } from "../../src/library/knowledge-setup.js";
+import { openLedger } from "../../src/ledger/store.js";
 import { hostLibraryConfigFromConfig, LIBRARY_CARD_TITLE, pingMembers, readHostLibraryConfig, runLibrarySetup } from "../../src/library/library-run.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { hostFixture } from "../helpers/host-fixture.js";
@@ -31,6 +32,25 @@ function manifest() {
 }
 
 describe("runLibrarySetup", () => {
+  it("reuses an existing guide but refuses a new one after the budget is spent", async () => {
+    const host = hostFixture();
+    const squad = manifest();
+    const ledger = openLedger(path.join(dir, "ledger.sqlite"));
+    try {
+      const first = await pingMembers({ ...squad, specialists: [] }, host.run);
+      expect(first.created).toHaveLength(1);
+      const now = Date.now();
+      ledger.recordAgentRun({ runId: "spent", member: "lead", squadId: squad.id, startedAt: now - 1000,
+        endedAt: now, success: true, inputTokens: 100, outputTokens: 0, tokens: 100, calls: 1 });
+      const result = await pingMembers({ ...squad, budget: { tokens: 100, period: "day" } }, host.run, {}, { ledger });
+      expect(result.reused).toEqual(first.created);
+      expect(result.failed).toEqual([{ member: "builder", error: expect.stringContaining("budget") }]);
+      expect(host.cards).toHaveLength(1);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("refuses a missing board adapter before changing Knowledge or sending cards to another board", async () => {
     const host = hostFixture();
     const input = { manifest: { ...manifest(), board: { adapter: "missing" } }, mode: "team" as const, run: host.run, mutateConfig: host.mutateConfig };

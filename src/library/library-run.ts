@@ -7,6 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import { squadBudgetRefusal } from "../ledger/member-budget.js";
+import type { Ledger } from "../ledger/store.js";
 import { configGet } from "../host/catalog/host-catalog.js";
 import type { WorkboardPort } from "../host/host-port.js";
 import { hasSharedBind } from "../host/host-sandbox.js";
@@ -145,6 +147,7 @@ export type LibraryCards = {
 };
 
 export type PingMembersOptions = {
+  ledger?: Ledger;
   callGateway?: GatewayRpcCaller;
   workboard?: WorkboardPort;
   boardRegistry?: BoardAdapterRegistry;
@@ -188,7 +191,8 @@ export async function pingMembers(
       else out.failed.push({ member, error: "Workboard returned a guide card without an ID." });
       continue;
     }
-    const issue = await acpDispatchIssue(manifest, [member], hostConfig, "config");
+    const issue = squadBudgetRefusal(manifest, options?.ledger, Date.now(), member)
+      ?? await acpDispatchIssue(manifest, [member], hostConfig, "config");
     if (issue) {
       out.failed.push({ member, error: issue });
       continue;

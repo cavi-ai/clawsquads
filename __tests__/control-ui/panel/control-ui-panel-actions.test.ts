@@ -1,4 +1,9 @@
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { openLedger } from "../../../src/ledger/store.js";
+import { createInternalBoardPort } from "../../../src/workboard/adapters/index.js";
+import { drainInternalBoardRuns } from "../../../src/workboard/internal-board-store.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ClawCommandResult } from "../../../src/runners/claws-add-runner.js";
@@ -15,6 +20,33 @@ afterEach(async () => {
 });
 
 describe("runPanelAction: assign", () => {
+  it.each(["squad", "member"])("preflights new assignments and the whole workflow against the %s budget", async (scope) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "panel-budget-"));
+    ledgerRoots.push(root);
+    const ledger = openLedger(path.join(root, "ledger.sqlite"));
+    const now = Date.now();
+    const team = manifest();
+    const budget = { tokens: 100, period: "day" as const };
+    if (scope === "squad") team.budget = budget;
+    else team.coordinator.budget = budget;
+    const workboard = createInternalBoardPort({ stateDir: root });
+    const { deps } = harness({ ledger, workboard, now: () => now }, team);
+    try {
+      ledger.recordAgentRun({ runId: "spent", member: "member-one", squadId: team.id, startedAt: now - 2000,
+        endedAt: now - 1000, success: true, inputTokens: 100, outputTokens: 0, tokens: 100, calls: 1 });
+      const assign = () => runPanelAction(deps, "assign", { member: "member-one", task: "Deliver" });
+      expect(await assign()).toMatchObject({ ok: false, errors: [expect.stringContaining("budget")] });
+      expect(await runPanelAction(deps, "workflow-start", { workflowId: "wf1" }))
+        .toMatchObject({ ok: false, errors: [expect.stringContaining("budget")] });
+      expect(await workboard.listCards(team.id)).toMatchObject({ ok: true, value: [] });
+      budget.tokens++;
+      expect(await assign()).toMatchObject({ ok: true });
+    } finally {
+      await drainInternalBoardRuns(team.id);
+      ledger.close();
+    }
+  });
+
   it("creates the card and best-effort upserts the board", async () => {
     const { deps, createCard, upsertBoard } = harness();
     const result = await runPanelAction(deps, "assign", { member: "member-two", task: "triage inbox" });
