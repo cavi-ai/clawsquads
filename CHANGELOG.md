@@ -10,6 +10,8 @@
   Use `workflow engines` and `workflow compare` to inspect their capabilities.
 - Doctor flags ephemerals with missing model keys, tool policies, timeouts or
   skill bindings, and surfaces staffing findings under **Members → Staffing & Health**.
+- Runtime lanes inline verified skill content and support `tools.rules` for tool
+  argument restrictions.
 - Library readers can remove squad memory facts with **Forget fact**.
 - [Profile resets](docs/profile-model-reset.md): `profile import` can now clear
   an existing profile's model override with `--reset-model`, its skill list
