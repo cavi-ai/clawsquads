@@ -252,7 +252,7 @@ export function runWorkflowEngineExport(
     return { ok: false, errors: [`workflow engine ${JSON.stringify(engineId)} does not support export`] };
   }
   const format = str(args.format)?.trim() || undefined;
-  const exported = adapter.exportSpec(manifest, workflow, format ? { format } : undefined);
+  const exported = adapter.exportSpec(manifest, workflow, { format, hostConfig: deps.readHostConfig?.() });
   if (!exported.ok) return { ok: false, errors: exported.errors };
   return { ok: true, workflowId, ...exported.spec };
 }

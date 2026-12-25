@@ -2,6 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { listWorkflows } from "../../manifest/squad-manifest.js";
+import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { validateSquadPipeline } from "../../workflow/lobster/lobster-pipeline.js";
 import { loadLobsterRuntime } from "../../workflow/lobster/lobster-runner.js";
 import { removeSquadWorkflow } from "../../workflow/workflow-apply.js";
@@ -210,7 +211,8 @@ function registerValidateCommand(scope: WorkflowCommandScope): void {
         lobsterParse = undefined;
       }
       const results = targets.map((wf) => {
-        const checked = validateSquadPipeline(manifest, wf);
+        const { bypass: direct } = shouldBypassWorkboardForWorkflow(manifest, wf, api.config);
+        const checked = validateSquadPipeline(manifest, wf, { direct });
         if (!checked.ok) return { workflowId: wf.id, ok: false as const, errors: checked.errors };
         if (lobsterParse) {
           const parseErrors: string[] = [];

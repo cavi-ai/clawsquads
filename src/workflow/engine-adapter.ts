@@ -133,7 +133,7 @@ export interface WorkflowEngineAdapter {
   exportSpec?(
     manifest: SquadManifest,
     workflow: SquadWorkflow,
-    options?: { format?: string },
+    options?: { format?: string; hostConfig?: unknown },
   ): { ok: true; spec: WorkflowEngineExport } | { ok: false; errors: string[] };
   run(ctx: WorkflowEngineRunContext): Promise<WorkflowEngineRunResult>;
   resume?(ctx: WorkflowEngineResumeContext): Promise<WorkflowEngineRunResult>;

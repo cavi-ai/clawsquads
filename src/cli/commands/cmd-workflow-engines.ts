@@ -58,7 +58,7 @@ function registerExportCommand(scope: WorkflowCommandScope): void {
       if (!adapter || !adapter.exportSpec) {
         return workflowFail(opts, [`workflow engine ${JSON.stringify(engineId)} does not support export`]);
       }
-      const exported = adapter.exportSpec(manifest, workflow, { format: opts.format });
+      const exported = adapter.exportSpec(manifest, workflow, { format: opts.format, hostConfig: api.config });
       if (!exported.ok) return workflowFail(opts, exported.errors);
       if (opts.out?.trim()) {
         const target = path.resolve(opts.out.trim());

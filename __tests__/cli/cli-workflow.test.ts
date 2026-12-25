@@ -170,7 +170,19 @@ describe("list with a host that never answers", () => {
 });
 
 describe("workflow validate / run --dry-run / resume", () => {
-  it("validates declared workflows with the real Lobster parser and writes pipeline on --dry-run", async () => {
+  it.each([
+    { route: "Workboard", hostConfig: {}, parentRef: "$pull.json.details.card.cardId" },
+    {
+      route: "OpenShell",
+      hostConfig: { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } },
+      parentRef: "$pull.json.details.step.text",
+    },
+    {
+      route: "Workboard disabled",
+      hostConfig: { plugins: { entries: { workboard: { enabled: false } } } },
+      parentRef: "$pull.json.details.step.text",
+    },
+  ])("validates and exports the Lobster pipeline used for $route", async ({ hostConfig, parentRef }) => {
     const tmp = mkdtempSync(path.join(os.tmpdir(), "cli-wf-lobster-"));
     const withWf = parseSquadManifest({
       schemaVersion: 1,
@@ -187,7 +199,7 @@ describe("workflow validate / run --dry-run / resume", () => {
       writeJson: (v) => out.push(v),
       registry: createStaticRegistry([{ id: "ds-squad", path: path.join(tmp, "squad.json"), manifest: withWf.manifest }]),
       runClawCommand: async () => ({ code: 1, stdout: "", stderr: "no host" }),
-    });
+    }, {}, hostConfig);
 
     await cli.run("clawsquads workflow validate", { squad: "ds-squad", json: true });
     expect(out[0]).toMatchObject({
@@ -202,7 +214,18 @@ describe("workflow validate / run --dry-run / resume", () => {
     expect(out[0]).toMatchObject({ ok: true, dryRun: true, engine: "lobster", workflowId: "weekly-report" });
     const written = await fs.readFile((out[0] as { pipelinePath: string }).pipelinePath, "utf8");
     expect(written).toContain("pipeline: >");
-    expect(written).toContain("$pull.json.details.card.cardId");
+    expect(written).toContain(parentRef);
+
+    out.length = 0;
+    await cli.run("clawsquads workflow export", { squad: "ds-squad", workflow: "weekly-report", engine: "lobster", json: true });
+    expect(out[0]).toMatchObject({ ok: true, engine: "lobster", content: written });
+
+    out.length = 0;
+    await cli.run("clawsquads workflow compare", { squad: "ds-squad", workflow: "weekly-report", json: true });
+    expect(out[0]).toMatchObject({
+      ok: true,
+      engines: expect.arrayContaining([expect.objectContaining({ id: "lobster", artifactBytes: Buffer.byteLength(written) })]),
+    });
 
     out.length = 0;
     await cli.run("clawsquads workflow resume", { json: true });
