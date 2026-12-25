@@ -139,13 +139,26 @@ function homeHeaderMarkup(entries) {
 }
 /** SQUAD view, top to bottom: header, start prompts, the camp scene, the command bar, the review that
  * waits on the operator, what is in flight right now, proposals, the crew, and the quiet actions. */
+/** Lightweight Squad Home link to Workshop when skill changes exist, keeping Squad Home uncluttered. */
+function renderSkillChangesHomeLink() {
+  var changes = (SNAPSHOT && SNAPSHOT.skillChanges) || [];
+  if (!changes.length) return "";
+  var seen = Object.create(null);
+  var count = 0;
+  for (var i = 0; i < changes.length; i++) {
+    var key = changes[i].member + "/" + changes[i].skillName;
+    if (!seen[key]) { seen[key] = 1; count++; }
+  }
+  var label = count === 1 ? "1 skill changed" : count + " skills changed";
+  return '<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">' + esc(label) + " · Review in Workshop →</a></div>";
+}
 function renderSquad() {
   var entries = campEntries();
   return (
     homeHeaderMarkup(entries) + degradedNote([[state.live && state.live.gateway, "Gateway"], [state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + squadBudgetMarkup() +
     squadTopMarkup() + awayRecapMarkup() + campSceneMarkup(entries, state.baton, campTrophiesMarkup(state.live && state.live.trophies, trophiesSeen())) +
     renderWorkForm() + needsYouMarkup() + reviewQueueMarkup() + renderNextSteps() + renderInFlight() +
-    renderWorkflowProposalsStrip() + renderSkillChangesStrip() + renderOnCall() + '<div class="quiet-row">' + renderSquadStrip() + renderTeamCheck() + "</div>"
+    renderWorkflowProposalsStrip() + renderSkillChangesHomeLink() + renderOnCall() + '<div class="quiet-row">' + renderSquadStrip() + renderTeamCheck() + "</div>"
   );
 }
 /** WORKFLOW PROPOSALS strip: one row per SNAPSHOT.workflowProposals entry, a workflow an agent submitted that waits for the operator.

@@ -47,10 +47,14 @@ function workshopViewMarkup() {
 var WORKSHOP_DRAWN = "";
 /** Writes the view only when its markup changed, so a poll's render leaves a diff's scroll position alone. */
 function renderWorkshopInto(el) {
-  var html = viewHead("Workshop", "Workflow suggestions and proposals, each with its reason and step changes.") + workshopViewMarkup();
+  var tier2 = typeof renderTier2Bar === "function" ? renderTier2Bar("workflows") : "";
+  var skills = typeof renderSkillChangesStrip === "function" ? renderSkillChangesStrip() : "";
+  var html = viewHead("Workshop", "Workflow suggestions, proposals, and skill changes.") + tier2 + workshopViewMarkup() + (skills ? '<div class="ws-skill-changes">' + skills + "</div>" : "");
   if (html === WORKSHOP_DRAWN && el.firstChild) return;
+  var kept = typeof skillBlockKept === "function" ? skillBlockKept() : null;
   WORKSHOP_DRAWN = html;
   el.innerHTML = html;
+  if (kept && typeof restoreSkillBlock === "function") restoreSkillBlock(kept);
 }
 /** What the danger dialog asks before a workshop item is discarded. */
 function workshopDiscardAsk(title) {

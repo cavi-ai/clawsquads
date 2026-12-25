@@ -85,7 +85,7 @@ function findResolvedDashboard(id) {
   return null;
 }
 
-function renderDashboards(designerHtml) {
+function renderDashboards(designerHtml, expanded) {
   // Only the manifest's enabled dashboards: those are the ones the live poll resolves tiles for.
   var defs = SNAPSHOT.dashboardsEnabled || [];
   var designer = designerHtml || "";
@@ -119,11 +119,17 @@ function renderDashboards(designerHtml) {
     }
     tilesHtml = (stats ? '<div class="bstats dstats">' + stats + "</div>" : "") + notes + (rest ? '<div class="dtiles">' + rest + "</div>" : "");
   }
-  // One dashboard repeats what the board above already shows, so it waits closed; with a second there is a choice to make.
-  if (defs.length === 1) {
+  // On the dedicated Dashboards sub-tab, always show the panel expanded; otherwise keep single-dashboard disclosure behavior.
+  if (defs.length === 1 && !expanded) {
     return (
       '<details class="panel dashboards" data-keep="dashboards"><summary><span class="dsum">Dashboards</span><span class="dim">' + esc(defs[0].label) + "</span></summary>" +
       tilesHtml + designer + "</details>"
+    );
+  }
+  if (defs.length === 1) {
+    return (
+      '<section class="panel dashboards"><h2>Dashboards · <span class="dim">' + esc(defs[0].label) + "</span></h2>" +
+      tilesHtml + designer + "</section>"
     );
   }
   return (

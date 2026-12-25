@@ -120,7 +120,15 @@ function refreshRosterView(view, html) {
 function renderWorkflowsInto(view) {
   var previous = view.querySelector("[data-grade-rate-form]");
   var focused = document.activeElement;
-  view.innerHTML = viewHead("Workflows", "The steps the squad runs, who does each one, and where you approve.") + renderWorkflowsView();
+  var tier2 = typeof renderTier2Bar === "function" ? renderTier2Bar("workflows") : "";
+  var wfTab = (state && state.workflowsSubtab) || "dag";
+  if (wfTab === "swarm") {
+    if (view.graphObserver) view.graphObserver.disconnect();
+    view.innerHTML = viewHead("Workflows", "Live swarm runs, outcome threads, worker roster, and screenshots.") + tier2 +
+      '<section id="swarm-overview-root" class="panel sw-panel" aria-label="Swarm overview"></section>';
+    return;
+  }
+  view.innerHTML = viewHead("Workflows", "The steps the squad runs, who does each one, and where you approve.") + tier2 + renderWorkflowsView();
   if (view.graphObserver) view.graphObserver.disconnect();
   var graph = view.querySelector(".wf-graph");
   if (graph && typeof ResizeObserver === "function") {
@@ -212,9 +220,13 @@ function render(discardDrawerDraft) {
   }
   state._renderedSquad = squadKey;
   document.documentElement.classList.toggle("home", state.view === "#fight");
+  var activeNav = typeof primaryNavView === "function" ? primaryNavView(state.view) : state.view;
   var links = document.querySelectorAll(".views a");
   for (var li = 0; li < links.length; li++) {
-    links[li].classList.toggle("on", links[li].getAttribute("href") === state.view);
+    var isOn = links[li].getAttribute("href") === activeNav;
+    links[li].classList.toggle("on", isOn);
+    if (isOn) links[li].setAttribute("aria-current", "page");
+    else links[li].removeAttribute("aria-current");
   }
   var keptOpen = keptDetailsOpen();
   if (state.view === "#create" || SNAPSHOT.configured === false) {
@@ -241,21 +253,33 @@ function render(discardDrawerDraft) {
   needsBadgeSync();
   pulseSync();
   planRevealSettle();
-  if (state.view === "#select") refreshRosterView(document.getElementById("view-select"), viewHead("Members", "Who is on the squad and what it remembers.") + renderSelect());
+  if (state.view === "#select") {
+    var mTab = state.membersSubtab || "roster";
+    var mTier2 = typeof renderTier2Bar === "function" ? renderTier2Bar("members") : "";
+    var mBody = mTab === "shared"
+      ? (typeof renderSharedServicesView === "function" ? renderSharedServicesView() : renderSelect())
+      : mTab === "staffing"
+        ? (typeof renderStaffingHealthView === "function" ? renderStaffingHealthView() : renderSelect())
+        : ((typeof sharedServicesCount === "function" && sharedServicesCount() > 0
+            ? '<div class="members-shared-note"><span>This squad uses or exposes ' + sharedServicesCount() + (sharedServicesCount() === 1 ? " shared service." : " shared services.") + '</span><button type="button" class="btn ghost sm" data-subtab="members:shared">Open Shared Services</button></div>'
+            : "") + renderSelect());
+    refreshRosterView(document.getElementById("view-select"), viewHead("Members", "Who is on the squad, shared services, and roster health.") + mTier2 + mBody);
+  }
   if (state.view === "#workflows") renderWorkflowsInto(document.getElementById("view-workflows"));
   mountSwarmOverview();
   if (state.view === "#workshop") renderWorkshopInto(document.getElementById("view-workshop"));
   if (state.view === "#cabinet") document.getElementById("view-cabinet").innerHTML =
-    viewHead("Board", "Every card the squad has, by status.") +
+    viewHead("Board", (state.boardSubtab === "dashboards" ? "Live metrics and custom dashboards for the squad." : "Every card the squad has, by status.")) +
+    (typeof renderTier2Bar === "function" ? renderTier2Bar("board") : "") +
     degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"], [state.live && state.live.usage, "Usage"]]) + renderCabinet();
-  if (state.view === "#results") document.getElementById("view-results").innerHTML = viewHead("Results", "What the squad finished, and what it took.") + renderResults();
-  if (state.view === "#records") document.getElementById("view-records").innerHTML = viewHead("Records", "Every finished task: how it ended, its review, its time and its tokens.") + recordsViewMarkup();
+  if (state.view === "#results") document.getElementById("view-results").innerHTML = viewHead("Results", "What the squad finished, and what it took.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + renderResults();
+  if (state.view === "#records") document.getElementById("view-records").innerHTML = viewHead("Records", "Every finished task: how it ended, its review, its time and its tokens.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + recordsViewMarkup();
   if (state.view !== "#journey") {
     state.journeyReplay = null;
     if (state.journeyBattle) journeyCutClear();
   } else if (!state.journeyReplay) {
     var journeyCtx = journeyBeforeRender();
-    document.getElementById("view-journey").innerHTML = viewHead("Journey", "Every card as a step on the road.") + degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + renderJourney();
+    document.getElementById("view-journey").innerHTML = viewHead("Journey", "Every card as a step on the road.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("board") : "") + degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + renderJourney();
     journeyAfterRender(journeyCtx);
     if (state.replaySince && state.view === "#journey") {
       var replayFrom = state.replaySince;
