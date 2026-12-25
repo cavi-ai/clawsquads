@@ -77,7 +77,9 @@ function registerRemoveCommand(scope: WorkflowCommandScope): void {
       const workflowId = (opts.workflow as string).trim();
       if (!workflowSquad(squadId)) return workflowFail(opts, [unknownSquad(squadId)]);
       if (!opts.yes) return workflowFail(opts, [`workflow remove deletes ${workflowId} from squad ${squadId}; pass --yes to confirm`]);
-      const removed = await removeSquadWorkflow({ registry, workboard: cliWorkboardPort(scope.runClawCommand) }, squadId, workflowId);
+      const removed = await removeSquadWorkflow({
+        registry, run: scope.runClawCommand, workboard: cliWorkboardPort(scope.runClawCommand),
+      }, squadId, workflowId);
       if (!removed.ok) return workflowFail(opts, removed.errors);
       if (opts.json) {
         writeJson({ ok: true, squad: squadId, workflowId, removed: true, remaining: removed.remaining });
@@ -270,5 +272,12 @@ export function registerWorkflowCommands(command: CliCommand, ctx: CliContext): 
   registerValidateCommand(scope);
   registerWorkflowRunCommands(scope);
   registerWorkflowEngineCommands(scope);
-  registerWorkflowScheduleCommands(workflowCommand, ctx, { fail: workflowFail, squad: workflowSquad, unknownSquad });
+  registerWorkflowScheduleCommands(workflowCommand, ctx, {
+    fail: workflowFail,
+    squad: (id) => {
+      registry.invalidate();
+      return workflowSquad(id);
+    },
+    unknownSquad,
+  });
 }

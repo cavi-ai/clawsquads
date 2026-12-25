@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { listManifestHistory } from "../../src/manifest/squad-history.js";
+import { cliWorkboardPort } from "../../src/host/host-port.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { removeSquadWorkflow } from "../../src/workflow/workflow-apply.js";
 import { cliHarness } from "../helpers/cli-harness.js";
@@ -39,10 +40,25 @@ async function setup(workflows: unknown[] | undefined) {
   );
   const registry = createSquadRegistry({ squadsDir });
   const out: unknown[] = [];
-  const cli = cliHarness({ writeJson: (value) => out.push(value), registry, runClawCommand: workshopRun }, { squadsDir });
+  const jobs = [
+    { id: "scheduled-v1", declarationKey: "clawsquads:workflow:ds-squad:weekly-v1" },
+    { id: "scheduled-v2", declarationKey: "clawsquads:workflow:ds-squad:weekly-v2" },
+    { id: "other-squad", declarationKey: "clawsquads:workflow:another-squad:weekly-v1" },
+  ];
+  const run: typeof workshopRun = async (args) => {
+    if (args[0] === "automations" && args[1] === "list") return { code: 0, stdout: JSON.stringify({ jobs }), stderr: "" };
+    if (args[0] === "automations" && args[1] === "rm") {
+      const index = jobs.findIndex((job) => job.id === args[2]);
+      if (index < 0) return { code: 1, stdout: "", stderr: "automation not found" };
+      jobs.splice(index, 1);
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    return workshopRun(args);
+  };
+  const cli = cliHarness({ writeJson: (value) => out.push(value), registry, runClawCommand: run }, { squadsDir });
   const saved = async () => ((JSON.parse(await fs.readFile(manifestPath, "utf8")) as { workflows?: { id: string }[] }).workflows ?? []).map((wf) => wf.id);
   const hasKey = async () => "workflows" in (JSON.parse(await fs.readFile(manifestPath, "utf8")) as object);
-  return { cli, out, registry, manifestPath, saved, hasKey };
+  return { cli, out, registry, manifestPath, saved, hasKey, jobs, run };
 }
 
 const OLD = { id: "weekly-v1", name: "Weekly report", steps: [step("pull"), step("write", { needs: ["pull"], approval: { prompt: "Send it?" } })] };
@@ -84,10 +100,11 @@ describe("workflow remove", () => {
   });
 
   it("deletes the superseded workflow, keeps the other, and records the change in the squad's history", async () => {
-    const { cli, out, saved, manifestPath } = await setup([OLD, NEW]);
+    const { cli, out, saved, manifestPath, jobs } = await setup([OLD, NEW]);
     await cli.run("clawsquads workflow remove", { squad: "ds-squad", workflow: "weekly-v1", yes: true, json: true });
     expect(out).toEqual([{ ok: true, squad: "ds-squad", workflowId: "weekly-v1", removed: true, remaining: ["weekly-v2"] }]);
     expect(await saved()).toEqual(["weekly-v2"]);
+    expect(jobs.map((job) => job.id)).toEqual(["scheduled-v2", "other-squad"]);
     const history = await listManifestHistory(manifestPath);
     expect(history.current).toMatchObject({ actor: "operator", summary: "Removed workflow weekly-v1" });
   });
@@ -104,10 +121,24 @@ describe("workflow remove", () => {
 });
 
 describe("removeSquadWorkflow", () => {
+  it("keeps the workflow when its automation cannot be removed", async () => {
+    const { registry, saved, run, jobs } = await setup([OLD, NEW]);
+    const blockedRun: typeof run = async (args) => args[0] === "automations" && args[1] === "rm"
+      ? { code: 1, stderr: "automation removal refused", stdout: "" }
+      : run(args);
+    const result = await removeSquadWorkflow({
+      registry, run: blockedRun, workboard: cliWorkboardPort(blockedRun),
+    }, "ds-squad", "weekly-v1");
+    expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("automation removal refused")] });
+    expect(await saved()).toEqual(["weekly-v1", "weekly-v2"]);
+    expect(jobs.map((job) => job.id)).toEqual(["scheduled-v1", "scheduled-v2", "other-squad"]);
+  });
+
   it("refuses a write made from a manifest that changed underneath it", async () => {
-    const { registry, saved } = await setup([OLD, NEW]);
-    const result = await removeSquadWorkflow({ registry }, "ds-squad", "weekly-v1", { baseDigest: "not-the-current-digest" });
+    const { registry, saved, run, jobs } = await setup([OLD, NEW]);
+    const result = await removeSquadWorkflow({ registry, run }, "ds-squad", "weekly-v1", { baseDigest: "not-the-current-digest" });
     expect(result.ok).toBe(false);
     expect(await saved()).toEqual(["weekly-v1", "weekly-v2"]);
+    expect(jobs.map((job) => job.id)).toEqual(["scheduled-v1", "scheduled-v2", "other-squad"]);
   });
 });

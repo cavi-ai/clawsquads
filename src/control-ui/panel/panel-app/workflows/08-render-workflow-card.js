@@ -21,6 +21,7 @@ function renderWorkflowCard(workflow, index) {
   var lobPaused = lob.result && lob.result.status === "needs_approval";
   var lg = typeof workflowLangGraphEntry === "function" ? workflowLangGraphEntry(workflow.id) : { busy: false, result: null, error: "" };
   var lgPaused = lg.result && lg.result.status === "needs_approval";
+  var lgRecovering = lgPaused && !lg.result.approvals?.length;
   var project = workflowProjectOf(workflow);
   var execMode = (SNAPSHOT && SNAPSHOT.workflowExecution && SNAPSHOT.workflowExecution[workflow.id]) || null;
   var boardAdapter = SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter;
@@ -45,8 +46,9 @@ function renderWorkflowCard(workflow, index) {
     (execMode && execMode.effectiveEngine === "direct"
       ? '<button type="button" data-wf-workboard-run="' + esc(workflow.id) + '"' + (entry.busy ? " disabled" : "") + "><b>Run via Workboard</b><span>Creates board cards (restricted cards require Docker or Podman).</span></button>"
       : "") +
-    '<button type="button" data-wf-langgraph-run="' + esc(workflow.id) + '"' + (entry.busy || lg.busy || lgPaused ? " disabled" : "") + "><b>" +
-    (lg.busy ? "Running LangGraph…" : "Run via LangGraph") + "</b><span>Dispatches to LangGraph Server, or exports runnable JSON/Python offline.</span></button>" +
+    '<button type="button" data-wf-langgraph-run="' + esc(workflow.id) + '"' + (entry.busy || lg.busy || (lgPaused && !lgRecovering) ? " disabled" : "") + "><b>" +
+    (lg.busy && !lgRecovering ? "Running LangGraph…" : lgRecovering ? "Check LangGraph approval" : "Run via LangGraph") + "</b><span>" +
+    (lgRecovering ? "Reads the pending approval from the existing thread." : "Dispatches to LangGraph Server, or exports runnable JSON/Python offline.") + "</span></button>" +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="json"><b>Export LangGraph JSON</b></button>' +
     '<button type="button" data-wf-export-langgraph="' + esc(workflow.id) + '" data-format="python"><b>Export LangGraph Python (.py)</b></button>' +
     (function () {
@@ -385,24 +387,31 @@ function workflowLangGraphEntry(workflowId) {
   var entry = state.workflowLangGraph[workflowId];
   var saved = state.live?.langGraphApprovals?.find(function (run) { return run.workflowId === workflowId; });
   if (!entry.result && saved) entry.result = Object.assign({ status: "needs_approval" }, saved);
-  if (entry.result?.threadId === saved?.threadId && saved) entry.result.stale = saved.stale;
+  if (entry.result?.threadId === saved?.threadId && saved) {
+    entry.result.stale = saved.stale;
+    if (entry.result.status === "needs_approval" && !entry.result.approvals?.length && saved.approvals?.length) {
+      entry.result.approvals = saved.approvals;
+    }
+  }
   return entry;
 }
 async function runWorkflowLangGraph(workflowId) {
   var entry = workflowLangGraphEntry(workflowId);
-  if (state.workflowStart?.[workflowId]?.busy || entry.busy || entry.result?.status === "needs_approval") return;
+  var pending = entry.result?.status === "needs_approval";
+  if (state.workflowStart?.[workflowId]?.busy || entry.busy || (pending && entry.result.approvals?.length)) return;
   entry.busy = true;
   entry.error = "";
   render();
   var body = await post("/plugins/clawsquads/panel/action", {
     nonce: SNAPSHOT.nonce,
     action: "workflow-engine-run",
-    args: { workflowId: workflowId, engine: "langgraph" },
+    args: Object.assign({ workflowId: workflowId, engine: "langgraph" },
+      pending && entry.result.assistantId ? { assistantId: entry.result.assistantId } : {}),
   }, "work");
   if (entry !== workflowLangGraphEntry(workflowId)) return;
   entry.busy = false;
   if (!body || !body.ok) {
-    entry.result = null;
+    if (!pending) entry.result = null;
     entry.error = (body && body.errors && body.errors.join("; ")) || "LangGraph run failed.";
   } else {
     entry.result = body;

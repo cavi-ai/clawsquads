@@ -26,6 +26,7 @@ function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
     run: deps.run,
     callGateway: deps.callGateway,
     hostConfig,
+    readHostConfig: deps.readHostConfig,
     workboard: deps.workboard,
     boardRegistry: deps.boardAdapters,
     stateDir: deps.boardStateDir,
