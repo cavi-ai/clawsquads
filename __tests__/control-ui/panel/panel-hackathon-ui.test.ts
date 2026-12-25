@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { extractFunction } from "../../helpers/runtime-source.js";
 
@@ -16,7 +16,7 @@ function esc(value: string): string {
 
 function load(names: string[], ctx: Record<string, unknown>) {
   const body =
-    names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
+    names.map((n) => (PANEL_APP_SOURCE.includes("async function " + n + "(") ? "async " : "") + extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
     "\nreturn {" +
     names.map((n) => n + ": " + n).join(",") +
     "};";
@@ -414,8 +414,9 @@ describe("renderMcpProfilerDrawer", () => {
         mcpServers: [
           { name: "bobby-browser", enabled: true, transport: "stdio", agents: ["bobby-digital"], inSquadAgents: ["bobby-digital"], filterCount: 0, excludeCount: 0, canProbe: true },
           { name: "gmail", enabled: true, transport: "stdio", agents: ["margaret"], inSquadAgents: [], filterCount: 8, excludeCount: 0, canProbe: true },
+          { name: "paused", enabled: false, transport: "stdio", canProbe: true },
         ],
-        mcpSelectedServers: { "bobby-browser": true },
+        mcpSelectedServers: { "bobby-browser": true, paused: true },
         mcpPluginGroups: [{ id: "plugin:workboard", label: "workboard", toolCount: 39, tools: ["workboard_list"] }],
       },
     });
@@ -424,8 +425,67 @@ describe("renderMcpProfilerDrawer", () => {
     expect(html).toContain("This squad");
     expect(html).toContain("Inspect &amp; split (1)");
     expect(html).toContain('data-mcp-inspect="bobby-browser"');
+    expect(html).toContain('data-mcp-server="paused" disabled');
+    expect(html).toContain('data-mcp-inspect="paused" disabled');
     expect(html).toContain("Gateway plugin toolsets (1)");
     expect(html).toContain('<details class="mcp-manual"><summary>Paste custom tool list (JSON or text)</summary>');
+  });
+
+  it("previews the clicked plugin toolset even when the paste field contains another catalog", () => {
+    const post = vi.fn(async () => ({ ok: false }));
+    const state = { mcpPluginGroups: [{ id: "plugin:board", tools: ["board_list", "board_get"] }] };
+    const f = load(["mcpDraft", "clearMcpPreview", "runMcpProfilePreviewAction", "handleMcpProfilerClick"], {
+      SNAPSHOT: { nonce: "nonce" },
+      state,
+      post,
+      document: { querySelector: (selector: string) => selector.includes("[data-mcp-input]") ? { value: "old_catalog" } : null },
+      render: () => {},
+    });
+    const target = {
+      closest: (selector: string) => selector === "[data-mcp-plugin-group]" ? target : null,
+      getAttribute: () => "plugin:board",
+    };
+    expect(f.handleMcpProfilerClick!(target)).toBe(true);
+    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", expect.objectContaining({
+      action: "mcp-profile-preview", args: { rawTools: "board_list\nboard_get", maxPerProfile: 20 },
+    }), "drawer");
+  });
+
+  it("drops squad-specific selections and ignores a prior squad's pending catalog request", async () => {
+    const previous = Promise.withResolvers<unknown>();
+    const current = Promise.withResolvers<unknown>();
+    const post = vi.fn().mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise);
+    const state = {
+      mcpServers: [{ name: "old" }],
+      mcpPluginGroups: [{ id: "plugin:old" }],
+      mcpSelectedServers: { old: true },
+      mcpProbeResults: [{ name: "old" }],
+      mcpServersBusy: false,
+    };
+    const f = load(["enterSquad", "fetchMcpServers"], {
+      state, SNAPSHOT: { nonce: "nonce" }, post, CATALOG_GEN: 0, CATALOG_LOADING: false,
+      newDashboardDesigner: vi.fn(), clearErrors: vi.fn(), applySkin: vi.fn(), refreshTitle: vi.fn(),
+      go: vi.fn(), poll: vi.fn(), render: vi.fn(),
+    });
+    const oldRequest = f.fetchMcpServers!();
+    f.enterSquad!();
+    expect(state).toMatchObject({
+      mcpServers: null, mcpPluginGroups: null, mcpSelectedServers: null, mcpProbeResults: null,
+    });
+    const newRequest = f.fetchMcpServers!();
+    expect(post.mock.calls[0]?.[3]()).toBe(true);
+    previous.resolve(null);
+    await oldRequest;
+    expect(state.mcpServersBusy).toBeTruthy();
+    current.resolve({
+      ok: true, pluginGroups: [{ id: "plugin:new" }],
+      servers: [{ name: "new", enabled: true, canProbe: true, inSquadAgents: ["lead"] }],
+    });
+    await newRequest;
+    expect(state).toMatchObject({
+      mcpServersBusy: false, mcpServersError: "", mcpPluginGroups: [{ id: "plugin:new" }],
+      mcpSelectedServers: { new: true },
+    });
   });
 });
 

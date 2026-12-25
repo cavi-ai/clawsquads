@@ -525,67 +525,7 @@ document.addEventListener("click", function (ev) {
     moveWorkflowDraftStep(Number(mvParts[0]), Number(mvParts[1]));
     return;
   }
-  if (ev.target.closest("[data-mcp-refresh]")) {
-    state.mcpServers = null;
-    state.mcpServersError = "";
-    fetchMcpServers();
-    return;
-  }
-  if (ev.target.closest("[data-mcp-probe]")) {
-    runMcpServerProbeAction();
-    return;
-  }
-  var mcpInspect = ev.target.closest("[data-mcp-inspect]");
-  if (mcpInspect) {
-    runMcpServerProbeAction(mcpInspect.getAttribute("data-mcp-inspect"));
-    return;
-  }
-  var mcpPlug = ev.target.closest("[data-mcp-plugin-group]");
-  if (mcpPlug) {
-    var grpId = mcpPlug.getAttribute("data-mcp-plugin-group");
-    var grps = state.mcpPluginGroups || [];
-    for (var pg = 0; pg < grps.length; pg++) {
-      if (grps[pg].id === grpId && Array.isArray(grps[pg].tools)) {
-        mcpDraft().rawTools = grps[pg].tools.join("\n");
-        state.mcpBusyLabel = "Clustering " + (grps[pg].label || grpId);
-        runMcpProfilePreviewAction();
-        break;
-      }
-    }
-    return;
-  }
-  if (ev.target.closest("[data-mcp-pick-all]")) {
-    mcpPickAllProfiles(true);
-    return;
-  }
-  if (ev.target.closest("[data-mcp-pick-none]")) {
-    mcpPickAllProfiles(false);
-    return;
-  }
-  if (ev.target.closest("[data-mcp-sample]")) {
-    mcpDraft().rawTools = buildSampleMcpCatalog350();
-    clearMcpPreview();
-    clearErrors();
-    render();
-    var manualEl = document.querySelector("#drawer details.mcp-manual");
-    if (manualEl) manualEl.open = true;
-    return;
-  }
-  if (ev.target.closest("[data-mcp-clear]")) {
-    state.mcpDraft = { rawTools: "", maxPerProfile: "20", prefix: "" };
-    clearMcpPreview();
-    clearErrors();
-    render();
-    return;
-  }
-  if (ev.target.closest("[data-mcp-analyze]")) {
-    runMcpProfilePreviewAction();
-    return;
-  }
-  if (ev.target.closest("[data-mcp-save]")) {
-    saveMcpProfiles();
-    return;
-  }
+  if (handleMcpProfilerClick(ev.target)) return;
   var wfpat = ev.target.closest("[data-wf-use-pattern]");
   if (wfpat) {
     addWorkflowPattern(wfpat.dataset.wfUsePattern);

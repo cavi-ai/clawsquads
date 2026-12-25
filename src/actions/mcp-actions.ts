@@ -104,7 +104,7 @@ export function listConfiguredMcpServers(
     const filterCount = readStringArray(toolFilter?.include).length;
     const excludeCount = readStringArray(toolFilter?.exclude).length;
     const hasCommand = typeof entry.command === "string" && entry.command.trim().length > 0;
-    const canProbe = filterCount > 0 || (transport === "stdio" && hasCommand);
+    const canProbe = enabled && (filterCount > 0 || (transport === "stdio" && hasCommand));
     list.push({
       name,
       enabled,
@@ -255,8 +255,16 @@ export async function probeStdioMcpServer(
       }, timeoutMs);
       timer.unref?.();
 
+      child.stdin.on("error", (err) => {
+        finish(new Error(`Could not write to MCP server stdin: ${formatErrorMessage(err)}`));
+      });
+
       const writeMsg = (payload: Record<string, unknown>) => {
-        if (settled || !child.stdin.writable) return;
+        if (settled) return;
+        if (!child.stdin.writable) {
+          finish(new Error("MCP server closed stdin before returning tools"));
+          return;
+        }
         child.stdin.write(`${JSON.stringify(payload)}\n`);
       };
 
@@ -302,12 +310,15 @@ export async function probeStdioMcpServer(
             const names = extractToolNamesFromValue(result?.tools);
             collected.push(...names);
             const nextCursor = typeof result?.nextCursor === "string" && result.nextCursor ? result.nextCursor : undefined;
-            if (nextCursor && pages < MAX_PROBE_PAGES) {
-              requestToolsPage(nextCursor);
-            } else {
+            if (!nextCursor) {
               finish(null, [...new Set(collected)]);
               return;
             }
+            if (pages >= MAX_PROBE_PAGES) {
+              finish(new Error(`MCP tool catalog exceeds the ${MAX_PROBE_PAGES}-page probe limit`));
+              return;
+            }
+            requestToolsPage(nextCursor);
           }
         }
       });
@@ -400,6 +411,9 @@ export async function runMcpServerProbe(
   const entries = await Promise.all(
     requested.map(async (name): Promise<McpServerProbeEntry> => {
       const entry = mcpServers[name]!;
+      if (entry.enabled === false) {
+        return { name, ok: false, source: "error", toolCount: 0, tools: [], error: "MCP server is disabled." };
+      }
       const toolFilter = asPlainObject(entry.toolFilter);
       const include = readStringArray(toolFilter?.include);
       const excludeSet = new Set(readStringArray(toolFilter?.exclude));

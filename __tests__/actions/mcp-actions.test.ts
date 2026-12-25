@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
 import {
   listConfiguredMcpServers,
   probeStdioMcpServer,
@@ -78,6 +79,22 @@ describe("listConfiguredMcpServers", () => {
 });
 
 describe("runMcpServerProbe", () => {
+  it("skips disabled servers in a mixed selection and still reports enabled tools", async () => {
+    const probeStdio = vi.fn(async () => ["list"]);
+    const result = await runMcpServerProbe(
+      { servers: ["disabled-srv", "bobby-browser"] },
+      SAMPLE_CONFIG,
+      { probeStdio },
+    );
+    expect(result.ok).toBe(true);
+    expect(probeStdio).toHaveBeenCalledTimes(1);
+    expect(probeStdio).toHaveBeenCalledWith(expect.objectContaining({ command: "/usr/local/bin/bobby" }));
+    expect(result.servers).toMatchObject([
+      { name: "disabled-srv", ok: false, tools: [], error: "MCP server is disabled." },
+      { name: "bobby-browser", ok: true, tools: ["mcp__bobby-browser__list"] },
+    ]);
+  });
+
   it("uses toolFilter.include directly without spawning stdio and prefixes mcp__<server>__", async () => {
     const probeStdio = vi.fn(async () => ["should_not_run"]);
     const result = await runMcpServerProbe(
@@ -148,6 +165,22 @@ describe("runMcpServerProbe", () => {
 });
 
 describe("probeStdioMcpServer", () => {
+  it("rejects a probe when the server closes its input during initialization", async () => {
+    const closedInputServer = fileURLToPath(new URL("../fixtures/mcp-stdio-closed-input.sh", import.meta.url));
+    await expect(probeStdioMcpServer(
+      { command: "/bin/sh", args: [closedInputServer] },
+      { timeoutMs: 4000 },
+    )).rejects.toThrow(/Could not write to MCP server stdin|MCP server closed stdin/);
+  });
+
+  it("rejects a partial catalog if the final allowed page has a continuation", async () => {
+    const incompleteServer = fileURLToPath(new URL("../fixtures/mcp-stdio-incomplete.cjs", import.meta.url));
+    await expect(probeStdioMcpServer(
+      { command: process.execPath, args: [incompleteServer] },
+      { timeoutMs: 4000 },
+    )).rejects.toThrow("MCP tool catalog exceeds the 5-page probe limit");
+  });
+
   it("completes initialize and paginated tools/list over real stdio JSON-RPC (newline framing)", async () => {
     const serverScript = [
       'const rl = require("readline").createInterface({ input: process.stdin });',
