@@ -34,7 +34,8 @@ export function denyRead(req: IncomingMessage, res: ServerResponse): true {
   return true;
 }
 
-/** The refusal for a POST whose nonce is missing, spent or expired. */
+/** The refusal for a POST whose nonce is missing, spent or expired. Fresh nonces are only minted
+ * by a gateway-authenticated GET (`?snapshot=1&token=...`), which `post()` triggers once on 401. */
 export function denyNonce(res: ServerResponse, cors: Record<string, string>): true {
   json(res, 401, cors, { ...fail(SESSION_EXPIRED), code: "nonce" });
   return true;

@@ -346,6 +346,10 @@ document.addEventListener("click", function (ev) {
     runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || "");
     return;
   }
+  if (ev.target.closest("[data-reload-session]")) {
+    reloadPanelSession();
+    return;
+  }
   var wfLgRun = ev.target.closest("[data-wf-langgraph-run]");
   if (wfLgRun) {
     runWorkflowLangGraph(wfLgRun.getAttribute("data-wf-langgraph-run") || "");

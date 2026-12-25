@@ -39,38 +39,43 @@ function renderRoiStrip() {
   if (!hasRouting && !scopedCount && !latestGrade) return "";
   var items = "";
   if (hasRouting) {
+    var rTone = routing.localSharePct >= 50 ? "roi-good" : "roi-neutral";
     items +=
-      '<div class="roi-item"><b class="roi-val">' + esc(String(routing.localSharePct)) + '%</b>' +
+      '<div class="roi-item"><div class="roi-top"><b class="roi-val ' + rTone + '">' + esc(String(routing.localSharePct)) + '%</b></div>' +
       '<span class="dim">local runs (' + routing.localRuns + " local / " + routing.cloudRuns + " cloud)</span></div>";
   }
   if (scopedCount) {
     items +=
-      '<div class="roi-item"><b class="roi-val">' + scopedCount + '</b>' +
+      '<div class="roi-item"><div class="roi-top"><b class="roi-val roi-neutral">' + scopedCount + '</b></div>' +
       '<span class="dim">tool-scoped ' + (scopedCount === 1 ? "profile" : "profiles") + (scopedTools ? " · " + scopedTools + " tools isolated" : " keeping prompts lean") + "</span></div>";
   }
   if (estReductionPct > 0) {
     items +=
-      '<div class="roi-item"><b class="roi-val">-' + esc(String(estReductionPct)) + '%</b>' +
+      '<div class="roi-item"><div class="roi-top"><b class="roi-val roi-good">-' + esc(String(estReductionPct)) + '%</b>' +
+      '<span class="roi-badge good">' + esc(String(estReductionPct)) + '% fewer tool schema tokens</span></div>' +
       '<span class="dim">estimated tool tokens per turn, combined allowlists vs. largest ephemeral allowlist (~' + esc(fmtTokens(savedPerTurn)) + "/turn saved: " +
       esc(fmtTokens(unionCount * tokensPerTool)) + " → " + esc(fmtTokens(peakProfileTools * tokensPerTool)) + ")</span></div>";
   }
   var fanout = SNAPSHOT.fanoutEstimate;
   if (fanout && fanout.reductionPct > 0) {
     items +=
-      '<div class="roi-item"><b class="roi-val">-' + esc(fanout.reductionPct) + '%</b>' +
+      '<div class="roi-item"><div class="roi-top"><b class="roi-val roi-good">-' + esc(fanout.reductionPct) + '%</b>' +
+      '<span class="roi-badge good">' + esc(fanout.reductionPct) + '% fewer estimated turn tokens</span></div>' +
       '<span class="dim">Estimated tokens for ' + esc(fanout.fanoutAgents) + ' agents over ' + esc(fanout.turnsPerAgent) + ' turns each (' +
       esc(fmtTokens(fanout.withoutClawSquadsTokens)) + ' with the full tool list · ' + esc(fmtTokens(fanout.withClawSquadsTokens)) + ' with scoped tools)</span></div>';
   }
   if (latestGrade) {
     var gm = latestGrade.metrics || {};
     var fpPct = gm.completed > 0 ? Math.round(((gm.firstPass || 0) / gm.completed) * 100) : null;
+    var gTone = latestGrade.overallScore >= 80 ? "roi-good" : latestGrade.overallScore >= 60 ? "roi-warn" : "roi-bad";
     items +=
-      '<div class="roi-item"><b class="roi-val">' + esc(String(latestGrade.overallScore)) + '/100</b>' +
+      '<div class="roi-item"><div class="roi-top"><b class="roi-val ' + gTone + '">' + esc(String(latestGrade.overallScore)) + '/100</b></div>' +
       '<span class="dim">' + esc(latestGrade.workflow) + ' · run ' + esc(latestGrade.runNumber) + ' · ' + esc(latestGrade.auditorModel) +
       (latestGrade.userScore !== undefined ? " · You " + esc(String(latestGrade.userScore)) + "/100" : "") + "</span></div>";
     if (fpPct !== null) {
+      var fpTone = fpPct >= 80 ? "roi-good" : fpPct >= 50 ? "roi-warn" : "roi-bad";
       items +=
-        '<div class="roi-item"><b class="roi-val">' + esc(String(fpPct)) + '%</b>' +
+        '<div class="roi-item"><div class="roi-top"><b class="roi-val ' + fpTone + '">' + esc(String(fpPct)) + '%</b></div>' +
         '<span class="dim">first-pass quality (' + esc(String(gm.firstPass || 0)) + "/" + esc(String(gm.completed)) + " completed)</span></div>";
     }
   }
@@ -87,7 +92,7 @@ function renderResults() {
       '<section class="panel"><h2>' + esc(displayNameOf(m.id)) + " · stamp timeline</h2>" +
       renderStampTimeline(stamps) + renderStampCompare(stamps) + "</section>";
   }
-  return note + resultsHeroMarkup(resultsTotals()) + resultsFinishedMarkup() + renderResultsTable() + renderRoiStrip() + membersHtml;
+  return note + resultsHeroMarkup(resultsTotals()) + (typeof resultsChartsMarkup === "function" ? resultsChartsMarkup() : "") + resultsFinishedMarkup() + renderResultsTable() + renderRoiStrip() + membersHtml;
 }
 // ---------------------------------------------------------------------------------------------
 

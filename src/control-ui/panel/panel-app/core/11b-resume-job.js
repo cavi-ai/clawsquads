@@ -428,7 +428,13 @@ function applySkin(skin) {
   root.style.removeProperty("--font-content");
   root.style.removeProperty("--font-mono");
   root.style.removeProperty("--on-accent");
+  root.style.removeProperty("--accent");
   root.style.removeProperty("--accent-fill");
+  root.style.removeProperty("--metric-good");
+  root.style.removeProperty("--metric-warn");
+  root.style.removeProperty("--metric-bad");
+  root.style.removeProperty("--metric-neutral");
+  root.style.removeProperty("--link");
   root.style.removeProperty("--border-subtle");
   root.style.removeProperty("--border-strong");
   root.style.removeProperty("--ink-body");
@@ -438,8 +444,8 @@ function applySkin(skin) {
   root.classList.toggle("host-light", isHostLight);
   if (isOpenClawNative) {
     if (skin.font) root.style.setProperty("--font-content", skin.font);
-    if (typeof state !== "undefined" && state && state.hostTheme && state.hostTheme.tokens) {
-      var ht = state.hostTheme.tokens;
+    var ht = (typeof state !== "undefined" && state && state.hostTheme && state.hostTheme.tokens) ? state.hostTheme.tokens : null;
+    if (ht) {
       if (ht.elevated || ht.card) root.style.setProperty("--tile2", ht.elevated || ht.card);
       var map = {
         surface: "--bg",
@@ -465,9 +471,19 @@ function applySkin(skin) {
         if (ht[hk]) root.style.setProperty(map[hk], ht[hk]);
       }
       if (!ht["text-strong"] && ht.text) root.style.setProperty("--ink", ht.text);
-      // The host sends no hover accent; --hot follows its accent the way OpenClaw's own hover does.
-      if (ht.accent) root.style.setProperty("--hot", "color-mix(in srgb, " + ht.accent + " 85%, " + (isHostLight ? "black" : "white") + ")");
+      // Primary brand/CTA accent decoupled from semantic metric tokens.
+      if (ht.accent) {
+        root.style.setProperty("--accent", ht.accent);
+        // The host sends no hover accent; --hot follows its accent the way OpenClaw's own hover does.
+        root.style.setProperty("--hot", "color-mix(in srgb, " + ht.accent + " 85%, " + (isHostLight ? "black" : "white") + ")");
+      }
     }
+    // Readable semantic metric and disclosure link tokens in both dark and light OpenClaw Native themes.
+    root.style.setProperty("--metric-good", isHostLight ? (ht && ht.ok ? "color-mix(in srgb, " + ht.ok + " 70%, black)" : "#15803d") : ((ht && ht.ok) || "#22c55e"));
+    root.style.setProperty("--metric-warn", isHostLight ? (ht && ht.warn ? "color-mix(in srgb, " + ht.warn + " 72%, black)" : "#b45309") : ((ht && ht.warn) || "#f59e0b"));
+    root.style.setProperty("--metric-bad", isHostLight ? (ht && ht.danger ? "color-mix(in srgb, " + ht.danger + " 76%, black)" : "#b91c1c") : ((ht && ht.danger) || "#f87171"));
+    root.style.setProperty("--metric-neutral", "var(--ink)");
+    root.style.setProperty("--link", isHostLight ? "color-mix(in srgb, var(--ink) 86%, #0f766e)" : "color-mix(in srgb, var(--ink) 82%, var(--cyan))");
   }
 }
 

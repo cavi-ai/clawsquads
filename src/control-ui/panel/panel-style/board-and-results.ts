@@ -11,27 +11,33 @@ export const STYLE_BOARD_AND_RESULTS = `/* BOARD — stat tiles, kanban. The wor
 #view-cabinet .kface img { padding: 0; }
 #view-results .tbar { height: 10px; overflow: hidden; background: var(--tile2); border-radius: min(999px, calc(var(--radius) * 100)); }
 #view-results .tbar i { display: block; height: 100%; border-radius: inherit; }
-#view-results .tbar i.gold { background: var(--gold); }
+#view-results .tbar i.gold { background: var(--viz-s1, var(--accent)); }
 #view-results .tbar i.cyan { background: var(--cyan); }
 #view-cabinet svg text, #view-workflows svg text { font-family: var(--font-content); font-weight: 700; text-transform: none; letter-spacing: 0; }
-#view-workflows .node rect { fill: var(--tile2); stroke: color-mix(in srgb, var(--dim) 60%, transparent); stroke-width: 1.5; rx: min(var(--radius), 14px); }
+#view-workflows .node rect { fill: var(--tile2); stroke: color-mix(in srgb, var(--dim) 55%, transparent); stroke-width: 1.5; rx: min(var(--radius), 14px); }
+#view-workflows .node .wf-accent { stroke: none; pointer-events: none; fill: var(--viz-s1, var(--cyan)); }
+#view-workflows .node .wf-accent.wf-lane-coord { fill: var(--viz-s7, #9887ef); }
+#view-workflows .node .wf-accent.wf-lane-spec { fill: var(--viz-s1, #338ced); }
+#view-workflows .node .wf-accent.wf-lane-eph { fill: var(--dim); opacity: 0.85; }
+#view-workflows .node .wf-accent.wf-lane-gate { fill: var(--metric-warn); }
 #view-workflows .node .nm { fill: var(--ink); }
-#view-workflows .node.coordinator .nm { fill: var(--gold); }
+#view-workflows .node.coordinator .nm { fill: var(--accent); }
 #view-workflows .node.eph .nm { fill: var(--cyan); }
 #view-workflows .domain-label { fill: var(--cyan); }
 #view-workflows .domain rect { fill: none; stroke: var(--dim); stroke-width: 1; stroke-dasharray: 4 4; }
-#view-workflows .node.coordinator rect { stroke: var(--gold); }
-#view-workflows .node.eph rect { stroke: var(--cyan); stroke-dasharray: 6 4; fill: var(--bg2); }
-#view-workflows .node.wf-running rect { stroke: var(--cyan); stroke-width: 2.5; }
-#view-workflows .node.wf-done rect { stroke: var(--lime); }
-#view-workflows .node.wf-review rect { stroke: var(--gold); }
-#view-workflows .node.wf-blocked rect { stroke: var(--hot); }
-#view-workflows .node.wf-gate rect { stroke: var(--orange); stroke-dasharray: 6 4; }
+#view-workflows .node.coordinator rect:not(.wf-accent) { stroke: var(--accent); }
+#view-workflows .node.eph rect:not(.wf-accent) { stroke: var(--cyan); stroke-dasharray: 6 4; fill: var(--bg2); }
+#view-workflows .node.wf-running rect:not(.wf-accent) { stroke: var(--viz-s1, var(--cyan)); stroke-width: 2.25; }
+#view-workflows .node.wf-review rect:not(.wf-accent) { stroke: var(--viz-s7, #9887ef); stroke-width: 1.75; fill: color-mix(in srgb, var(--viz-s7, #9887ef) 10%, var(--tile2)); }
+#view-workflows .node.wf-done rect:not(.wf-accent) { stroke: var(--metric-good); stroke-width: 1.75; }
+#view-workflows .node.wf-blocked rect:not(.wf-accent) { stroke: var(--metric-bad); stroke-width: 2; }
+#view-workflows .node.wf-gate rect:not(.wf-accent) { stroke: var(--metric-warn); stroke-dasharray: 6 4; stroke-width: 1.75; fill: color-mix(in srgb, var(--metric-warn) 8%, var(--tile2)); }
 #view-workflows .node.wf-click { cursor: pointer; }
-#view-workflows .node.wf-click:hover rect, #view-workflows .node.wf-click:focus rect { stroke: var(--gold); stroke-width: 3; }
+#view-workflows .node.wf-click:hover rect:not(.wf-accent), #view-workflows .node.wf-click:focus rect:not(.wf-accent) { stroke: var(--ink); stroke-width: 2.5; }
 #view-workflows .node.wf-click:focus { outline: none; }
 #view-workflows .edge { stroke: color-mix(in srgb, var(--dim) 70%, var(--ink)); stroke-width: 2; fill: none; }
 #view-workflows .edge.spawn { stroke: var(--cyan); stroke-dasharray: 8 6; }
+#view-workflows .edge.edge-gate { stroke: var(--metric-warn); stroke-dasharray: 6 4; stroke-width: 2; }
 #view-workflows .badge { font-size: 12px; fill: var(--dim); }
 .wf-none p { margin: 0 0 12px; max-width: 60ch; color: var(--dim); }
 .wfv .panel-head h2 { display: none; }
@@ -59,19 +65,40 @@ export const STYLE_BOARD_AND_RESULTS = `/* BOARD — stat tiles, kanban. The wor
 .wf-graph { overflow-x: auto; margin: 0 0 14px; padding: 2px 0 6px; }
 .wf-graph svg { display: block; max-width: none; }
 .wf-graph > svg { margin-inline: auto; }
+#view-workflows .wf-face-wrap { display: block; width: 20px; height: 20px; margin: 0; padding: 0; }
 #view-workflows .wf-face { display: grid; place-items: center; width: 20px; height: 20px; overflow: hidden; border-radius: 50%; background: var(--bg2); font-size: 12px; line-height: 1; }
 #view-workflows .wf-face svg, #view-workflows .wf-face img { width: 100%; height: 100%; object-fit: cover; }
-#view-workflows .wf-arrow { fill: var(--dim); fill: context-stroke; }
-#view-workflows .edge.lit { stroke: var(--lime); }
+#view-workflows .wf-arrow { fill: color-mix(in srgb, var(--dim) 72%, var(--ink)); fill: context-stroke; }
+#view-workflows .wf-arrow-lit { fill: var(--metric-good); }
+#view-workflows .wf-arrow-gate { fill: var(--metric-warn); }
+#view-workflows .edge.lit { stroke: var(--metric-good); }
 #view-workflows .wf-st { font-weight: 800; }
-#view-workflows .node.wf-done .wf-st { fill: var(--lime); }
-#view-workflows .node.wf-running .wf-st { fill: var(--cyan); }
-#view-workflows .node.wf-review .wf-st { fill: var(--gold); }
-#view-workflows .node.wf-blocked .wf-st { fill: var(--hot); }
-#view-workflows .node.wf-gate .wf-st { fill: var(--orange); }
-#view-workflows .node.wf-done rect { fill: color-mix(in srgb, var(--lime) 10%, var(--tile2)); }
-#view-workflows .node.wf-running rect { fill: color-mix(in srgb, var(--cyan) 12%, var(--tile2)); }
-#view-workflows .node.wf-blocked rect { fill: color-mix(in srgb, var(--hot) 10%, var(--tile2)); }
+#view-workflows .wf-glyph { font-size: 12px; font-weight: 800; pointer-events: none; fill: var(--dim); }
+#view-workflows .node.wf-done .wf-st, #view-workflows .node.wf-done .wf-glyph { fill: var(--metric-good); }
+#view-workflows .node.wf-running .wf-st, #view-workflows .node.wf-running .wf-glyph { fill: var(--viz-s1, var(--cyan)); }
+#view-workflows .node.wf-review .wf-st, #view-workflows .node.wf-review .wf-glyph { fill: var(--viz-s7, #9887ef); }
+#view-workflows .node.wf-blocked .wf-st, #view-workflows .node.wf-blocked .wf-glyph { fill: var(--metric-bad); }
+#view-workflows .node.wf-gate .wf-st, #view-workflows .node.wf-gate .wf-glyph { fill: var(--metric-warn); }
+#view-workflows .node.wf-done rect:not(.wf-accent) { fill: color-mix(in srgb, var(--metric-good) 10%, var(--tile2)); }
+#view-workflows .node.wf-running rect:not(.wf-accent) { fill: color-mix(in srgb, var(--viz-s1, var(--cyan)) 12%, var(--tile2)); }
+#view-workflows .node.wf-blocked rect:not(.wf-accent) { fill: color-mix(in srgb, var(--metric-bad) 10%, var(--tile2)); }
+.wf-picker-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.wf-picker-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.wf-picker-meta .wf-st-done { color: var(--metric-good); border-color: color-mix(in srgb, var(--metric-good) 40%, transparent); }
+.wf-picker-meta .wf-st-run { color: var(--viz-s1, var(--cyan)); border-color: color-mix(in srgb, var(--viz-s1, var(--cyan)) 40%, transparent); }
+.wf-picker-meta .wf-st-warn { color: var(--metric-warn); border-color: color-mix(in srgb, var(--metric-warn) 40%, transparent); }
+.wf-picker-meta .wf-st-bad { color: var(--metric-bad); border-color: color-mix(in srgb, var(--metric-bad) 40%, transparent); }
+.wf-dag-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 12px; padding: 6px 10px; font-size: 12px; color: var(--dim); background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); }
+.wf-leg-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.wf-leg-bar { display: inline-block; width: 4px; height: 11px; border-radius: 2px; background: var(--dim); }
+.wf-leg-bar.coord { background: var(--viz-s7, #9887ef); }
+.wf-leg-bar.spec { background: var(--viz-s1, #338ced); }
+.wf-leg-bar.gate { background: var(--metric-warn); }
+.wf-leg-bar.eph { background: var(--dim); }
+.wf-compare-card { margin: 8px 0 12px; padding: 12px 14px; background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow-x: auto; }
+.wf-compare-card h4 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.wf-compare-err { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0 12px; }
+.wf-compare-err-msg { flex: 1 1 220px; min-width: 0; }
 #view-cabinet .rank { color: var(--gold); }
 #view-cabinet .status.ready { color: var(--orange); } #view-cabinet .status.done { color: var(--lime); } #view-cabinet .status.prog { color: var(--cyan); }
 #view-cabinet .ctl { display: flex; gap: 8px; margin-top: 10px; }
@@ -90,6 +117,14 @@ export const STYLE_BOARD_AND_RESULTS = `/* BOARD — stat tiles, kanban. The wor
 #view-results .res-facts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 14px; font-size: 14px; color: var(--dim); }
 #view-results .res-facts b { margin-right: 4px; font-size: 20px; font-weight: 900; color: var(--ink); }
 #view-results .res-cap { margin: 12px 0 0; font-size: 13px; color: var(--dim); }
+#view-results .res-dual { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 16px; }
+#view-results .res-scope { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 16px 18px; background: var(--tile); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.875); }
+#view-results .res-scope-label { font-size: 12px; font-weight: 700; color: var(--dim); text-transform: none; }
+#view-results .res-scope-val { font-size: 24px; font-weight: 900; line-height: 1.15; color: var(--metric-neutral); font-variant-numeric: tabular-nums; }
+#view-results .res-scope-val.muted { color: var(--dim); }
+#view-results .res-scope-note { margin: 0; font-size: 13px; color: var(--dim); line-height: 1.4; }
+#view-results .res-charts { margin-bottom: 16px; }
+#view-results .res-charts .viz:last-child { margin-bottom: 0; }
 #view-results .fin h2 .count { margin-left: 6px; font-weight: 700; color: var(--dim); }
 #view-results .fin-rows { display: flex; flex-direction: column; gap: 6px; }
 #view-results .fin-row { appearance: none; -webkit-appearance: none; display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(64px, 120px) 104px 104px; align-items: center; gap: 12px; min-height: 48px; padding: 6px 14px; background: var(--tile2); border: 1px solid transparent; border-radius: calc(var(--radius) * 0.75); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
@@ -171,9 +206,9 @@ html.openclaw-native #view-cabinet .dbar-track { background: color-mix(in srgb, 
 #view-results .dbar-value { text-align: right; }
 #view-results .compare { border: calc(3px * var(--border-scale)) solid var(--ink); padding: calc(8px * var(--density-scale)); margin-top: 10px; box-shadow: calc(3px * var(--shadow-hard-scale)) calc(3px * var(--shadow-hard-scale)) 0 var(--shadow), var(--shadow-soft); background: var(--tile); border-radius: var(--radius); }
 #view-results .compare h3 { margin: 0; font-size: 12px; }
-#view-results .verdict-better { color: var(--lime); }
-#view-results .verdict-worse { color: var(--red); }
-#view-results .verdict-mixed { color: var(--gold); }
+#view-results .verdict-better { color: var(--metric-good); }
+#view-results .verdict-worse { color: var(--metric-bad); }
+#view-results .verdict-mixed { color: var(--metric-warn); }
 #view-results .verdict-insufficient { color: var(--dim); }
 
 /* Workflow grading panel */
