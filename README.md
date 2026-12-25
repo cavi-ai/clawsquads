@@ -24,8 +24,9 @@ With the **Guarded Delivery** preset, a researcher pulls in source material from
 | Tools dropped | 0 | **0** |
 
 **94.3% fewer tool tokens per turn**, with every tool still reachable. Estimates use
-180 tokens per tool schema. Run it yourself from **Members → Profile MCP tools →
-Load 350-tool sample**, or profile your own catalog with
+180 tokens per tool schema. Inspect connected Gateway MCP servers directly from
+**Members → Profile MCP tools**, load the built-in 350-tool sample inside the
+collapsed paste section, or profile your own catalog with
 `openclaw clawsquads profile-mcp --file tools.json`.
 
 ### Multi-turn encapsulation benchmarks (350-tool catalog)
@@ -76,7 +77,9 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## See it work
 
-![Workflow DAG, Workshop, Results Overview and Member Roster for the example crew.](.github/assets/clawsquads-screens.jpg)
+![Workflow DAG, Members matrix, holographic collector card, and live MCP tool profiler.](.github/assets/clawsquads-screens.jpg)
+
+[Watch the 30-second product walkthrough](.github/assets/clawsquads-demo.mp4)
 
 **Board → Kanban** shows cards, while **Board → Journey** maps the run as a road.
 **Workflows → Workflow DAG** shows the steps and their runners. **Results → Overview**
@@ -114,7 +117,7 @@ For a custom team, ask your agent, “Set up a ClawSquad to write and review our
 
 ## Give each member the tools it needs
 
-A large MCP catalog can crowd the prompt before an agent starts work. The profiler groups tools by job and creates scoped profiles that the team can call on demand, keeping all 350 bundled sample tools reachable across 30 profiles with at most 20 schemas per prompt (see the tables above and [docs/benchmarks.md](docs/benchmarks.md)). Try **Members → Profile MCP tools → Load 350-tool sample**, or profile your own catalog with `openclaw clawsquads profile-mcp --file tools.json`.
+A large MCP catalog can crowd the prompt before an agent starts work. The profiler inspects connected Gateway MCP servers (or any pasted catalog), groups tools by job, and creates scoped profiles that the team can call on demand, keeping all 350 bundled sample tools reachable across 30 profiles with at most 20 schemas per prompt (see the tables above and [docs/benchmarks.md](docs/benchmarks.md)). Open **Members → Profile MCP tools** to inspect live servers or try the built-in 350-tool sample under the collapsed paste section, or run `openclaw clawsquads profile-mcp --file tools.json`.
 
 ## Choose a preset
 

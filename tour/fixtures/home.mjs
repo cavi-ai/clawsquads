@@ -53,7 +53,7 @@ function usageRuns(now) {
     runId: id,
     member,
     ...(sessionKey ? { sessionKey } : {}),
-    model: BUNDLED[member]?.model ?? "anthropic/claude-opus-5-5",
+    model: (BUNDLED[member]?.model ?? "anthropic/claude-opus-5-5").replace(/^[^/]+\//, ""),
     provider: "anthropic",
     startedAt: now - ago,
     endedAt: now - ago + minutes * MIN,
