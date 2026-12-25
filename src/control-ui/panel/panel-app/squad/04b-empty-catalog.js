@@ -247,7 +247,7 @@ function wireCardLines(node) {
     var model = (eph && eph.applied && eph.applied.model) || (route && (route.model || route.source)) || "unknown";
     var modelName = model.split("/").pop();
     return {
-      role: eph && eph.purpose ? eph.purpose : "Spawns on demand",
+      role: eph && (eph.role || eph.purpose) ? (eph.role || eph.purpose) : "On-demand specialist",
       shortRole: eph && eph.memory === "private" ? "Private memory" : "",
       status: "Model " + modelName,
       shortStatus: modelName,

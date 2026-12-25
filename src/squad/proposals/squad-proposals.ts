@@ -66,6 +66,9 @@ const memberSchema = z
 export const proposalEphemeralSchema = z
   .object({
     id: short(48),
+    name: short(80).optional(),
+    emoji: short(16).optional(),
+    role: short(120).optional(),
     purpose: short(280),
     owner: short(48).optional(),
     memory: z.literal("private").optional(),
@@ -241,9 +244,15 @@ function manifestMember(member: ProposalMember, theme: string | undefined, speci
 export type ProposalInstall = { sharedDir: string; privateRoot: string };
 
 function manifestEphemeral(ephemeral: ProposalEphemeral): Record<string, unknown> {
+  const identity = {
+    ...(ephemeral.name ? { name: ephemeral.name } : {}),
+    ...(ephemeral.emoji ? { emoji: ephemeral.emoji } : {}),
+  };
   return {
     id: ephemeral.id,
+    ...(ephemeral.role ? { role: ephemeral.role } : {}),
     purpose: ephemeral.purpose,
+    ...(Object.keys(identity).length ? { identity } : {}),
     ...(ephemeral.owner ? { owner: ephemeral.owner } : {}),
     ...(ephemeral.memory ? { memory: ephemeral.memory } : {}),
     ...(ephemeral.model ? { model: ephemeral.model } : {}),

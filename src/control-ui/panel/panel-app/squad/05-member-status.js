@@ -18,7 +18,21 @@ function memberStatus(card) {
 }
 /** The one plain role line under a member's name: "Coordinator", "Builder · delivery". */
 function cardRoleLine(card) {
-  if (card.kind === "ephemeral") return (card.hybrid ? "Private memory" : "Spawns on demand") + (card.owner ? " · " + card.owner : "");
+  if (card.kind === "ephemeral") {
+    var label = "";
+    if (card.role) label = capitalize(card.role);
+    else if (card.purpose) {
+      var raw = String(card.purpose).replace(/\s*Skill reference:.*$/i, "").trim();
+      var colon = /^([^:.!?]{2,42}):\s/.exec(raw);
+      label = colon ? capitalize(colon[1].trim()) : (raw.length > 44 ? raw.slice(0, 43).trim() + "…" : raw);
+    }
+    if (!label) label = card.hybrid ? "Private memory" : "On-demand specialist";
+    var extras = [];
+    if (card.domain && card.domain.toLowerCase() !== label.toLowerCase()) extras.push(card.domain);
+    else if (card.owner) extras.push(card.owner);
+    if (card.hybrid && label !== "Private memory") extras.push("Private memory");
+    return extras.length ? label + " · " + extras.join(" · ") : label;
+  }
   if (card.kind === "coordinator") return "Coordinator";
   var role = card.role ? capitalize(card.role) : "Specialist";
   return card.domain ? role + " · " + card.domain : role;

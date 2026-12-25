@@ -41,7 +41,7 @@ import type { PendingWorkflowView } from "../../workflow/workflow-proposals.js";
 import type { VoiceData } from "../voice/voice-data.js";
 
 export type PanelMemberIdentity = { name?: string; emoji?: string; theme?: string };
-export type PanelEphemeralIdentity = { emoji?: string };
+export type PanelEphemeralIdentity = { name?: string; emoji?: string };
 export type PanelEphemeral = ResolvedEphemeralProfile & { identity?: PanelEphemeralIdentity; hasAvatar?: boolean };
 
 export type PanelMember = {
@@ -352,8 +352,11 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
         { manifest, manifestPath, memberId: profile.id },
         { stat: statFile, hostIdentity },
       );
-      const emoji = ephemeralsById.get(profile.id)?.identity?.emoji ?? (hasAvatar ? undefined : hostIdentity(profile.id)?.emoji);
-      return { ...profile, ...(emoji ? { identity: { emoji } } : {}), ...(hasAvatar ? { hasAvatar } : {}) };
+      const raw = ephemeralsById.get(profile.id);
+      const name = raw?.identity?.name;
+      const emoji = raw?.identity?.emoji ?? (hasAvatar ? undefined : hostIdentity(profile.id)?.emoji);
+      const identity = name || emoji ? { ...(name ? { name } : {}), ...(emoji ? { emoji } : {}) } : undefined;
+      return { ...profile, ...(identity ? { identity } : {}), ...(hasAvatar ? { hasAvatar } : {}) };
     }),
   );
   const domains: Array<{ id: string; specialists: string[] }> = [];

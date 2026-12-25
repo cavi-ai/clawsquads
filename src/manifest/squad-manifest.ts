@@ -148,6 +148,7 @@ export const memberIdentitySchema = z
 /** Profile identity is cosmetic. Its tool policy determines whether it has a backing workspace. */
 const ephemeralIdentitySchema = z
   .object({
+    name: z.string().min(1).max(80).optional(),
     emoji: z.string().min(1).max(16).optional(),
     avatar: z.string().refine(isBundledPortrait, "expected a bundled portrait").optional(),
   })
@@ -220,6 +221,7 @@ export const squadSpecialistSchema = squadMemberBaseSchema
 export const squadEphemeralSchema = z
   .object({
     id: squadIdSchema,
+    role: roleSchema.optional(),
     /** What this profile is for. Surfaced to the spawning agent so it can pick the right one. */
     purpose: z.string().min(1).max(280),
     /** The standing member permitted to spawn this profile. */

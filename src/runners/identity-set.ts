@@ -77,8 +77,8 @@ export async function setMemberIdentity(
       errors: [`${JSON.stringify(memberId)} is not a member of squad ${manifest.id}. Members: ${known}.`],
     };
   }
-  if (tier === "ephemeral" && (input.name !== undefined || input.avatar !== undefined || input.theme !== undefined)) {
-    return { ok: false, errors: ["ephemeral profiles accept only --emoji."] };
+  if (tier === "ephemeral" && (input.avatar !== undefined || input.theme !== undefined)) {
+    return { ok: false, errors: ["ephemeral profiles accept only --name and --emoji."] };
   }
 
   const readStatus = deps.readStatus ?? readSquadStatus;
@@ -118,7 +118,7 @@ export async function setMemberIdentity(
     });
   } else {
     const ephemeral = next.ephemerals.find((entry) => entry.id === memberId)!;
-    ephemeral.identity = mergeIdentity(ephemeral.identity, { emoji: input.emoji });
+    ephemeral.identity = mergeIdentity(ephemeral.identity, { name: input.name, emoji: input.emoji });
   }
 
   const parsed = parseSquadManifest(next);

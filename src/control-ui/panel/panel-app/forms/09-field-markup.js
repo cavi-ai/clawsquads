@@ -392,11 +392,14 @@ function drawerSections(form) {
     return { simple: simple, advanced: advanced };
   }
   if (form.kind === "ephemeral") {
-    // Keep identity and model visible. Owner and memory stay next to the explicit tool list.
+    // Keep personal identity, role, purpose and model visible. Owner and memory stay next to the explicit tool list.
     var esimple = [];
     if (form.isNew) esimple.push("id");
+    if (Object.prototype.hasOwnProperty.call(fields, "name")) esimple.push("name");
+    if (Object.prototype.hasOwnProperty.call(fields, "emoji")) esimple.push("emoji");
+    if (Object.prototype.hasOwnProperty.call(fields, "role")) esimple.push("role");
     esimple.push("purpose", "model");
-    return { simple: esimple, advanced: ["thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"] };
+    return { simple: esimple, advanced: ["domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"] };
   }
   if (form.kind === "squad") {
     // Name, Look, Where work runs, and Memory adapter stay inline; Docker image/network, dashboards and victory move to Advanced.
@@ -621,7 +624,7 @@ function renderDispatchConfirm() {
  * node the operator opened it from decides the target, same as an ephemeral only ever gets an
  * emoji (the server's set-identity route refuses name/avatar for a spawn-only profile). */
 function identityFactsHtml(id) {
-  var text = id + (findEphemeral(id) ? " · ephemeral, emoji only" : "");
+  var text = id + (findEphemeral(id) ? " · ephemeral, name & emoji" : "");
   return '<div class="kv"><span>Member</span><span>' + esc(text) + "</span></div>";
 }
 

@@ -92,6 +92,11 @@ null model as an open capability check. Input support alone does not establish g
   explicitly asks for them. An `in-squad` agent cannot be attached: name its squad to the operator, as above.
 - **Name every new member:** every standing member with `source !== "host"` must include a clear
   display `name` (plus `emoji` when helpful).
+- **Personal names vs. roles (members and ephemerals):** `id` and `identity.name` are personal
+  names or handles (for example `method-man` / `"Method Man"`, `gza` / `"GZA"` — never
+  `method-man-frontend`). Put what the agent does in `role` (short title such as `"Frontend"`,
+  `"DevOps"`, `"Security Review"`) and full scope in `purpose`. Never concatenate role titles onto
+  personal names.
 
 When the squad produces audio, video, or visual deliverables, prefer a **multimodal model with
 native audio, video, and image understanding** for the coordinator. Explain verified model

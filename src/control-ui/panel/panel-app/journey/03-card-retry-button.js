@@ -508,7 +508,16 @@ function journeyNodeMarkup(node, fresh, aura, standing, world) {
 function displayNameOf(id) {
   var g = state.live && state.live.gateway && state.live.gateway.ok ? state.live.gateway.data[id] : null;
   var m = SNAPSHOT.members ? findMember(id) : null;
-  var name = (g && g.identity && g.identity.name) || (m && (m.displayName || (m.identity && m.identity.name))) || "";
+  var e = null;
+  var ephs = (SNAPSHOT && SNAPSHOT.ephemerals) || [];
+  for (var i = 0; i < ephs.length; i++) {
+    if (ephs[i].id === id) { e = ephs[i]; break; }
+  }
+  var name =
+    (g && g.identity && g.identity.name) ||
+    (m && (m.displayName || (m.identity && m.identity.name))) ||
+    (e && e.identity && e.identity.name) ||
+    "";
   return name && name !== id ? name : humanizeId(id);
 }
 function journeyFromLive(live) {

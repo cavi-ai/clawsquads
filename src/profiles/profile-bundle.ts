@@ -142,6 +142,7 @@ export function portableProfileToEphemeral(profile: PortableProfile): SquadEphem
       : undefined;
   return {
     id: profile.id,
+    ...(profile.role ? { role: profile.role } : {}),
     purpose: (profile.brief ?? profile.role ?? `Scoped ${profile.id} profile`).slice(0, 280),
     ...(profile.model ? { model: profile.model } : {}),
     ...(profile.thinking ? { thinking: profile.thinking } : {}),
@@ -225,6 +226,7 @@ export function ephemeralToPortableProfile(
     version: 1,
     id: ephemeral.id,
     brief: ephemeral.purpose,
+    ...(ephemeral.role ? { role: ephemeral.role } : {}),
     ...(ephemeral.model ? { model: ephemeral.model } : {}),
     ...(ephemeral.thinking ? { thinking: ephemeral.thinking } : {}),
     ...(effort ? { effort } : {}),
