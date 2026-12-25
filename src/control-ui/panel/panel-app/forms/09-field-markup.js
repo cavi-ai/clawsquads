@@ -621,8 +621,7 @@ function renderDispatchConfirm() {
 }
 
 /** The read-only "who this targets" line for the CHANGE FACE drawer — there is no picker here, the
- * node the operator opened it from decides the target, same as an ephemeral only ever gets an
- * emoji (the server's set-identity route refuses name/avatar for a spawn-only profile). */
+ * node the operator opened it from decides the target. Ephemeral identity supports name and emoji. */
 function identityFactsHtml(id) {
   var text = id + (findEphemeral(id) ? " · ephemeral, name & emoji" : "");
   return '<div class="kv"><span>Member</span><span>' + esc(text) + "</span></div>";

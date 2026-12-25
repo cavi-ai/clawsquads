@@ -301,6 +301,7 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
               const merged = {
                 ...existing,
                 ...entry,
+                ...(entry.identity ? { identity: { ...existing?.identity, ...entry.identity } } : {}),
                 ...(profile.effort ? { thinking: profile.thinking } : {}),
                 ...(opts.owner ? { owner: opts.owner } : {}),
                 ...(opts.domain ? { domain: opts.domain } : {}),

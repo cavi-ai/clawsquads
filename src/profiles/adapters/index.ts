@@ -244,7 +244,7 @@ export const capabilityV1ProfileAdapter: ProfileAdapter = {
       ? obj.skills.filter((s): s is string => typeof s === "string" && s.length > 0)
       : [];
     return parsePortableProfile({
-      version: 1, id: slugId(obj.id), brief: obj.brief, role: obj.role, model: obj.model,
+      version: 1, id: slugId(obj.id), identity: obj.identity, brief: obj.brief, role: obj.role, model: obj.model,
       domain: obj.domain, thinking: obj.thinking, effort: obj.effort, persona: obj.persona,
       tools: obj.tools, sandbox: obj.sandbox, runTimeoutSeconds: obj.runTimeoutSeconds,
       ...(Object.keys(servers).length ? { servers } : {}),

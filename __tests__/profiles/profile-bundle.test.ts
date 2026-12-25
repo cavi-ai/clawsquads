@@ -9,6 +9,7 @@ import {
   splitAllowlistToProviders,
 } from "../../src/profiles/profile-bundle.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { exportProfileViaAdapter, importProfileViaAdapter } from "../../src/profiles/adapters/index.js";
 
 describe("profile-bundle", () => {
   it("parses capability-style profiles with providers map, host_tools, model, and skills", () => {
@@ -101,6 +102,15 @@ describe("profile-bundle", () => {
       skills: source.skills,
       runTimeoutSeconds: source.runTimeoutSeconds,
     });
+  });
+
+  it.each(["clawsquads", "capability-v1"])("round-trips an ephemeral name separately from its role in %s", (format) => {
+    const source = { id: "scout", identity: { name: "Sky" }, role: "Reviewer", purpose: "Check changes" };
+    const exported = exportProfileViaAdapter(ephemeralToPortableProfile(source), format);
+    if (!exported.ok) throw new Error(exported.errors.join("; "));
+    const imported = importProfileViaAdapter(exported.output, format);
+    if (!imported.ok) throw new Error(imported.errors.join("; "));
+    expect(portableProfileToEphemeral(imported.profile)).toEqual(source);
   });
 
   it("round-trips persona and extended effort levels cleanly across ephemerals and specialists", () => {

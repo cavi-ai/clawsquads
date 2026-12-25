@@ -72,6 +72,7 @@ describe("ephemeral personal names and roles", () => {
     expect(eph.identity).toEqual({ name: "Method Man", emoji: "🧐" });
     expect(eph.role).toBe("Frontend");
     expect(resolveEphemeralProfile(parsed.manifest, eph).role).toBe("Frontend");
+    expect(resolveEphemeralProfile(parsed.manifest, eph).identity).toEqual({ name: "Method Man" });
 
     const portable = ephemeralToPortableProfile(eph);
     expect(portable.role).toBe("Frontend");

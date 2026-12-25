@@ -325,7 +325,11 @@ export function formForArchetype(archetype: ArchetypeSeed): NodeForm {
       kind: "ephemeral",
       id: "",
       isNew: true,
-      fields: { purpose: archetype.purpose || "", owner: "", memory: "", model: "", thinking: "", toolsAllow: "", toolsDeny: "", skills: "", sharedRoots: "", runTimeoutSeconds: "" },
+      fields: {
+        name: "", emoji: "", role: archetype.role || "", domain: archetype.domain || "",
+        purpose: archetype.purpose || "", owner: "", memory: "", model: "", thinking: "",
+        toolsAllow: "", toolsDeny: "", skills: "", sharedRoots: "", runTimeoutSeconds: "",
+      },
     };
   }
   return {

@@ -353,7 +353,7 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
         { stat: statFile, hostIdentity },
       );
       const raw = ephemeralsById.get(profile.id);
-      const name = raw?.identity?.name;
+      const name = profile.identity?.name;
       const emoji = raw?.identity?.emoji ?? (hasAvatar ? undefined : hostIdentity(profile.id)?.emoji);
       const identity = name || emoji ? { ...(name ? { name } : {}), ...(emoji ? { emoji } : {}) } : undefined;
       return { ...profile, ...(identity ? { identity } : {}), ...(hasAvatar ? { hasAvatar } : {}) };

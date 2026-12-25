@@ -30,9 +30,11 @@ function formForAssign() {
 
 /** CHANGE FACE's form: memberId names the member the drawer was opened from, so id alone carries it through actionBody(). */
 function formForIdentity(memberId) {
+  var fields = { name: "", emoji: "" };
+  if (!findEphemeral(memberId)) fields.avatar = "";
   return {
     kind: "identity", id: memberId || "", isNew: false,
-    fields: { name: "", emoji: "", avatar: "" },
+    fields: fields,
   };
 }
 

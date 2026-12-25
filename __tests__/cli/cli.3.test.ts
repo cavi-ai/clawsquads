@@ -246,6 +246,19 @@ describe("clawsquads profile-mcp and profile export/import", () => {
     });
   });
 
+  it("imports the ephemeral name without replacing its emoji", async () => {
+    const root = await tempRoot();
+    const manifestPath = await writeManifest(root, {
+      ephemerals: [{ id: "scout", purpose: "Check changes", identity: { emoji: "🔍" } }],
+    });
+    const file = path.join(root, "scout.json");
+    await fs.writeFile(file, JSON.stringify({ version: 1, id: "scout", identity: { name: "Sky" }, role: "Reviewer" }));
+    await buildCli().run("clawsquads profile import", { file, manifest: manifestPath, tier: "ephemeral", write: true });
+    const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as SquadManifest;
+    expect(manifest.ephemerals[0]?.identity).toEqual({ name: "Sky", emoji: "🔍" });
+    expect(manifest.ephemerals[0]?.role).toBe("Reviewer");
+  });
+
   it("imports a selected bundle profile while keeping the existing member's template and restrictions", async () => {
     const root = await tempRoot();
     const manifestPath = await writeManifest(root);
