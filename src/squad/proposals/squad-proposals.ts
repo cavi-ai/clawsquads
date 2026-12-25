@@ -27,6 +27,7 @@ import {
   profileThinkingSchema,
   squadHostBoundary,
   squadWorkflowSchema,
+  toolArgRuleSchema,
   type SquadManifest,
 } from "../../manifest/squad-manifest.js";
 import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
@@ -53,7 +54,11 @@ const memberSchema = z
     persona: profilePersonaSchema.optional(),
     template: short(500).optional(),
     tools: z
-      .object({ allow: z.array(short(120)).max(100).optional(), deny: z.array(short(120)).max(100).optional() })
+      .object({
+        allow: z.array(short(120)).max(100).optional(),
+        deny: z.array(short(120)).max(100).optional(),
+        rules: z.array(toolArgRuleSchema).max(64).optional(),
+      })
       .strict()
       .optional(),
     skills: z.array(short(300)).max(32).optional(),
@@ -78,7 +83,11 @@ export const proposalEphemeralSchema = z
     effort: profileEffortSchema.optional(),
     persona: profilePersonaSchema.optional(),
     tools: z
-      .object({ allow: z.array(short(120)).max(100).optional(), deny: z.array(short(120)).max(100).optional() })
+      .object({
+        allow: z.array(short(120)).max(100).optional(),
+        deny: z.array(short(120)).max(100).optional(),
+        rules: z.array(toolArgRuleSchema).max(64).optional(),
+      })
       .strict()
       .optional(),
     skills: z.array(short(300)).max(32).optional(),

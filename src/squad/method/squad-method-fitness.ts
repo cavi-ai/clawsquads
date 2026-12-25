@@ -221,6 +221,36 @@ export const FITNESS_RULES: readonly MethodRule[] = [
     },
   },
   {
+    code: "ephemeral-skill-missing",
+    severity: "error",
+    summary: "every declared ephemeral skill resolves to a readable SKILL.md",
+    check: (m, ctx) => {
+      if (!ctx.ephemeralSkills) return [];
+      return m.ephemerals.flatMap((e, i) =>
+        (ctx.ephemeralSkills?.[e.id]?.missing ?? []).map((miss) => ({
+          path: `ephemerals.${i}.skills`,
+          message: `${e.id} declares skill ${JSON.stringify(miss.ref)}, which could not be resolved: ${miss.reason}`,
+          fix: "point to an existing SKILL.md path or slug under the owner workspace, squad skills/specialists dir, or sharedDir",
+        })),
+      );
+    },
+  },
+  {
+    code: "ephemeral-skill-tool-drift",
+    severity: "warn",
+    summary: "bound ephemeral SKILL.md files do not reference tools outside tools.allow",
+    check: (m, ctx) => {
+      if (!ctx.ephemeralSkills) return [];
+      return m.ephemerals.flatMap((e, i) =>
+        (ctx.ephemeralSkills?.[e.id]?.driftedTools ?? []).map((drift) => ({
+          path: `ephemerals.${i}.skills`,
+          message: `${e.id} skill ${JSON.stringify(drift.ref)} references tool(s) not covered by tools.allow: ${drift.tools.join(", ")}`,
+          fix: "add only the required tools to tools.allow or trim the skill instructions to match the lane's least-privilege policy",
+        })),
+      );
+    },
+  },
+  {
     code: "prompt-brief-blocked",
     severity: "warn",
     summary: "the host lets this plugin add the squad brief to a member's prompt",

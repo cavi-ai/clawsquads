@@ -75,6 +75,17 @@ const member = (specialist: boolean) =>
       Type.Object({
         allow: Type.Optional(Type.Array(Type.String(), { description: "The narrowest tool list that does the job." })),
         deny: Type.Optional(Type.Array(Type.String())),
+        rules: Type.Optional(Type.Array(Type.Object({
+          tool: Type.String(),
+          params: Type.Optional(Type.Record(Type.String(), Type.Object({
+            required: Type.Optional(Type.Boolean()),
+            in: Type.Optional(Type.Array(Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
+            notIn: Type.Optional(Type.Array(Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
+            prefix: Type.Optional(Type.Array(Type.String())),
+            denySubstring: Type.Optional(Type.Array(Type.String())),
+          }))),
+          denyParams: Type.Optional(Type.Array(Type.String())),
+        }), { description: "Optional fail-closed argument-level policy rules enforced at runtime." })),
       }),
     ),
     skills: Type.Optional(Type.Array(Type.String(), { description: "Optional SKILL.md paths or directories materialized into the member workspace on up." })),
@@ -108,12 +119,23 @@ const ephemeral = Type.Object({
     Type.Object({
       allow: Type.Optional(Type.Array(Type.String(), { description: "Focused tool names or MCP globs (<=20 tools recommended)." })),
       deny: Type.Optional(Type.Array(Type.String())),
+      rules: Type.Optional(Type.Array(Type.Object({
+        tool: Type.String(),
+        params: Type.Optional(Type.Record(Type.String(), Type.Object({
+          required: Type.Optional(Type.Boolean()),
+          in: Type.Optional(Type.Array(Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
+          notIn: Type.Optional(Type.Array(Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
+          prefix: Type.Optional(Type.Array(Type.String())),
+          denySubstring: Type.Optional(Type.Array(Type.String())),
+        }))),
+        denyParams: Type.Optional(Type.Array(Type.String())),
+      }), { description: "Optional fail-closed argument-level policy rules enforced at runtime." })),
     }),
   ),
   skills: Type.Optional(Type.Array(Type.String())),
   openshellPolicy: openshellPolicyParam,
   why: Type.Optional(Type.String({ description: "One line explaining why this profile exists." })),
-  backingWhy: Type.Optional(Type.String({ description: "Required with tools.allow: why reusing an existing agent or a prompt-only lane cannot meet this need. This requests a persistent agent, workspace and separate operator approval." })),
+  backingWhy: Type.Optional(Type.String({ description: "Required only when requesting isolation: \"backing\", memory: \"private\", or per-profile openshellPolicy. Runtime-scoped tools.allow/deny/rules create zero backing agents." })),
 });
 
 const workflowStep = Type.Object({

@@ -1,0 +1,297 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OpenClawPluginApi } from "../../api.js";
+import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { hasEphemeralBacking, hasRuntimeToolPolicy, isRuntimeScopedProfile } from "../../src/profiles/ephemeral/ephemeral-backing.js";
+import { findEphemeralProfile } from "../../src/profiles/ephemeral/ephemeral-profile.js";
+import { registerEphemeralSpawnHook } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
+import { evaluateDirectorToolCall, evaluateLaneToolCall, evaluateToolArgRules, formatToolArgRule } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
+import { formatInlineRuntimeSkills, resolveRuntimeProfileSkills } from "../../src/profiles/profile-skills.js";
+import { probeEphemeralSkills, runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
+import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
+import { registerSquadPlanContextTool } from "../../src/squad/lifecycle/squad-plan-context.js";
+import { proposalEphemeralSchema } from "../../src/squad/proposals/squad-proposals.js";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(): Promise<string> {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "clawsquads-runtime-lane-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => fsp.rm(dir, { recursive: true, force: true })));
+});
+
+function baseManifest(dir: string, ephemerals: SquadManifest["ephemerals"]): SquadManifest {
+  const parsed = parseSquadManifest({
+    schemaVersion: 1,
+    id: "dev",
+    name: "Dev",
+    sharedDir: path.join(dir, "shared"),
+    privateRoot: path.join(dir, "private"),
+    coordinator: { id: "bobby", role: "coordinator", source: "host" },
+    specialists: [],
+    ephemerals,
+    sandbox: { enabled: true, backend: "openshell" },
+  });
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+  return parsed.manifest;
+}
+
+describe("Part 1: accurate runtime-lane vs backing messaging", () => {
+  it("reports zero backing agents for tools.allow + tools.deny + tools.rules + skills", async () => {
+    const dir = await makeTempDir();
+    const manifest = baseManifest(dir, [
+      {
+        id: "masta-killa",
+        purpose: "Independent read-only security reviewer",
+        owner: "bobby",
+        model: "openai/gpt-6.2-sol",
+        runTimeoutSeconds: 600,
+        tools: {
+          allow: ["read", "github_publish"],
+          deny: ["exec"],
+          rules: [{ tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } }],
+        },
+        skills: ["masta-killa-security"],
+      },
+    ]);
+    const profile = manifest.ephemerals[0]!;
+    expect(hasEphemeralBacking(profile)).toBe(false);
+    expect(hasRuntimeToolPolicy(profile)).toBe(true);
+    expect(isRuntimeScopedProfile(profile)).toBe(true);
+
+    const resolved = findEphemeralProfile(manifest, "masta-killa")!;
+    expect(resolved.applied.agentId).toBeUndefined();
+    expect(resolved.runtimeTools?.rules).toHaveLength(1);
+
+    const plan = buildSquadPlan(manifest);
+    const charter = plan.actions.find((action) => action.kind === "file" && action.target.endsWith("SQUAD.md"));
+    expect(charter?.kind === "file" && "contents" in charter ? charter.contents : "").toContain("zero backing agents");
+    expect(charter?.kind === "file" && "contents" in charter ? charter.contents : "").not.toContain("an explicit tool allowlist uses a backing agent");
+  });
+
+  it("squad_plan_context clarifies tools.allow does not create a persistent backing agent", async () => {
+    const dir = await makeTempDir();
+    let capturedTool: { execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }> } | undefined;
+    const api = {
+      registerTool: (factory: (ctx: { agentId?: string }) => typeof capturedTool) => {
+        capturedTool = factory({ agentId: "bobby" });
+      },
+    } as unknown as OpenClawPluginApi;
+
+    registerSquadPlanContextTool(api, {
+      run: vi.fn(async (args: string[]) => {
+        if (args[0] === "agents") return { code: 0, stdout: JSON.stringify([{ id: "bobby", workspace: dir }]), stderr: "" };
+        if (args[0] === "models") return { code: 0, stdout: JSON.stringify({ models: [{ key: "openai/gpt-6.2-sol", available: true, local: false }] }), stderr: "" };
+        return { code: 0, stdout: "{}", stderr: "" };
+      }),
+      readHostConfig: () => ({ agents: { entries: { bobby: { workspace: dir } } } }),
+      registry: { list: () => [] } as never,
+    });
+
+    const out = await capturedTool!.execute("call-1", { modelRouting: "current" });
+    const text = out.content[0]!.text;
+    expect(text).toContain("ZERO persistent backing agents");
+    expect(text).toContain('Only isolation: "backing", memory: "private" (persistent cross-session memory), or per-profile openshellPolicy');
+    expect(text).not.toContain("A nonempty tools.allow creates a persistent backing agent");
+  });
+});
+
+describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks", () => {
+  it("resolves slugs from searchDirs, rejects traversal/symlinks, truncates, and detects tool drift", async () => {
+    const dir = await makeTempDir();
+    const skillDir = path.join(dir, "skills", "masta-killa-security");
+    await fsp.mkdir(skillDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: masta-killa-security\n---\nReview diffs using `read` and never run `github_delete_repo`.\n" + "x".repeat(200),
+      "utf8",
+    );
+    const outsideDir = await makeTempDir();
+    await fsp.writeFile(path.join(outsideDir, "SKILL.md"), "secret", "utf8");
+    const linkDir = path.join(dir, "skills", "symlinked");
+    await fsp.symlink(outsideDir, linkDir);
+
+    const ok = await resolveRuntimeProfileSkills(["masta-killa-security"], {
+      baseDir: dir,
+      searchDirs: [path.join(dir, "skills")],
+      allowedTools: ["read"],
+      maxPerSkillChars: 120,
+    });
+    expect(ok.missing).toEqual([]);
+    expect(ok.resolved).toHaveLength(1);
+    expect(ok.resolved[0]!.slug).toBe("masta-killa-security");
+    expect(ok.resolved[0]!.truncated).toBe(true);
+    expect(ok.resolved[0]!.content).toContain("[truncated]");
+    expect(ok.resolved[0]!.driftedTools).toEqual(["github_delete_repo"]);
+    expect(formatInlineRuntimeSkills(ok.resolved)).toContain("## Bound Skills");
+
+    const bad = await resolveRuntimeProfileSkills(["../outside/SKILL.md", "symlinked"], {
+      baseDir: dir,
+      searchDirs: [path.join(dir, "skills")],
+    });
+    expect(bad.resolved).toEqual([]);
+    expect(bad.missing).toHaveLength(2);
+    expect(bad.missing[0]!.reason).toMatch(/escapes/i);
+  });
+
+  it("spawn hook fails closed on missing skill and inlines verified SKILL.md on valid runtime lane", async () => {
+    const dir = await makeTempDir();
+    const skillDir = path.join(dir, "skills", "sec-review");
+    await fsp.mkdir(skillDir, { recursive: true });
+    await fsp.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: sec-review\n---\nCheck exact SHA and permissions.\n", "utf8");
+
+    const manifest = baseManifest(dir, [
+      {
+        id: "masta-killa",
+        purpose: "Security reviewer",
+        owner: "bobby",
+        model: "openai/gpt-6.2-sol",
+        tools: { allow: ["read"] },
+        skills: ["sec-review"],
+      },
+      {
+        id: "broken-lane",
+        purpose: "Missing skill lane",
+        owner: "bobby",
+        model: "openai/gpt-6.2-sol",
+        tools: { allow: ["read"] },
+        skills: ["does-not-exist"],
+      },
+    ]);
+
+    let handler: ((event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string; sessionKey?: string }) => unknown) | undefined;
+    const api = {
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      on: (name: string, fn: typeof handler) => {
+        if (name === "before_tool_call") handler = fn;
+      },
+    } as unknown as OpenClawPluginApi;
+
+    registerEphemeralSpawnHook(api, {
+      router: {
+        squadFor: (id?: string) => (id === "bobby" ? manifest : null),
+        squadIds: () => ["dev"],
+      },
+      listManifests: () => [manifest],
+      squadsForProfile: () => [manifest],
+      readHostConfig: () => ({ agents: { entries: { bobby: { workspace: dir, model: "openai/gpt-6.2-sol" } } } }),
+      onLaneSpawn: vi.fn(),
+      skillSearchDirs: () => ({ baseDir: dir, searchDirs: [path.join(dir, "skills")] }),
+    });
+
+    const valid = await handler!(
+      { toolName: "sessions_spawn", params: { label: "eph:masta-killa", task: "Review diff A" } },
+      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+    ) as { params?: Record<string, unknown> };
+    expect(String(valid.params?.task)).toContain("## Bound Skills");
+    expect(String(valid.params?.task)).toContain("Check exact SHA and permissions.");
+    expect(valid.params?.agentId).toBeUndefined();
+
+    const blocked = await handler!(
+      { toolName: "sessions_spawn", params: { label: "eph:broken-lane", task: "Review diff B" } },
+      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+    ) as { block?: boolean; blockReason?: string };
+    expect(blocked.block).toBe(true);
+    expect(blocked.blockReason).toContain("does-not-exist");
+  });
+
+  it("probeEphemeralSkills + doctor report ephemeral-skill-missing (error) and ephemeral-skill-tool-drift (warn)", async () => {
+    const dir = await makeTempDir();
+    const skillDir = path.join(dir, "skills", "drift-skill");
+    await fsp.mkdir(skillDir, { recursive: true });
+    await fsp.writeFile(path.join(skillDir, "SKILL.md"), "Call `github_publish` and `exec_shell`.\n", "utf8");
+
+    const badManifest = baseManifest(dir, [
+      {
+        id: "reviewer",
+        purpose: "Reviewer",
+        owner: "bobby",
+        model: "openai/gpt-6.2-sol",
+        runTimeoutSeconds: 300,
+        tools: { allow: ["read"] },
+        skills: ["drift-skill", "missing-skill"],
+      },
+    ]);
+    const probed = await probeEphemeralSkills(badManifest, { manifestDir: dir });
+    const result = runSquadDoctor(badManifest, { ephemeralSkills: probed });
+    expect(result.ok).toBe(false);
+    expect(result.findings.some((f) => f.code === "ephemeral-skill-missing" && f.severity === "error")).toBe(true);
+    expect(result.findings.some((f) => f.code === "ephemeral-skill-tool-drift" && f.severity === "warn" && f.message.includes("github_publish"))).toBe(true);
+  });
+});
+
+describe("Part 3: declarative fail-closed tools.rules", () => {
+  it("enforces in, notIn, required, prefix, denySubstring, denyParams on direct and proxied dispatch_action calls", async () => {
+    const dir = await makeTempDir();
+    const manifest = baseManifest(dir, [
+      {
+        id: "ci-reader",
+        purpose: "Read-only CI inspection",
+        owner: "bobby",
+        model: "openai/gpt-6.2-sol",
+        tools: {
+          allow: ["github_publish", "read", "write", "bobby_browser__session_create"],
+          rules: [
+            { tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } },
+            { tool: "write", params: { path: { required: true, prefix: ["/work/"], denySubstring: [".git", "/harness/openclaw"] } } },
+            { tool: "bobby_browser__*", denyParams: ["cookies"], params: { origin: { notIn: ["https://prod.example"] } } },
+          ],
+        },
+      },
+    ]);
+    const profile = manifest.ephemerals[0]!;
+
+    expect(evaluateLaneToolCall(profile, "github_publish", { action: "inspect_pr" }).allowed).toBe(true);
+    expect(evaluateLaneToolCall(profile, "github_publish", { action: "publish" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "github_publish", undefined).allowed).toBe(false);
+
+    // Proxied dispatch_action enforces inner arguments and fails closed when omitted.
+    expect(evaluateLaneToolCall(profile, "dispatch_action", { name: "github_publish", arguments: { action: "inspect_pr" } }).allowed).toBe(true);
+    expect(evaluateLaneToolCall(profile, "dispatch_action", { name: "github_publish", arguments: { action: "publish" } }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "dispatch_action", { name: "github_publish" }).allowed).toBe(false);
+
+    // Path prefix + denySubstring checks.
+    expect(evaluateLaneToolCall(profile, "write", { path: "/work/src/app.ts" }).allowed).toBe(true);
+    expect(evaluateLaneToolCall(profile, "write", { path: "/etc/passwd" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "write", { path: "/work/.git/config" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "write", { path: "/work/harness/openclaw" }).allowed).toBe(false);
+
+    // denyParams + notIn checks.
+    expect(evaluateLaneToolCall(profile, "bobby_browser__session_create", { origin: "http://127.0.0.1:4173" }).allowed).toBe(true);
+    expect(evaluateLaneToolCall(profile, "bobby_browser__session_create", { cookies: true }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "bobby_browser__session_create", { origin: "https://prod.example" }).allowed).toBe(false);
+
+    // Director-level rules also enforce cleanly.
+    const directorParsed = parseSquadManifest({
+      ...manifest,
+      coordinator: {
+        id: "bobby",
+        role: "coordinator",
+        source: "host",
+        tools: {
+          allow: ["read", "sessions_spawn", "github_publish"],
+          rules: [{ tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } }],
+        },
+      },
+    });
+    if (!directorParsed.ok) throw new Error(JSON.stringify(directorParsed));
+    const directorManifest = directorParsed.manifest;
+    expect(evaluateDirectorToolCall(directorManifest, directorManifest.coordinator as never, "github_publish", { action: "inspect_pr" }).allowed).toBe(true);
+    expect(evaluateDirectorToolCall(directorManifest, directorManifest.coordinator as never, "github_publish", { action: "publish" }).allowed).toBe(false);
+
+    // Helper summary + proposal schema preserve rules verbatim.
+    expect(formatToolArgRule(profile.tools!.rules![0]!)).toContain("github_publish");
+    expect(proposalEphemeralSchema.safeParse({
+      id: "ci-reader",
+      purpose: "Inspect CI",
+      tools: { allow: ["github_publish"], rules: [{ tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } }] },
+    }).success).toBe(true);
+    expect(evaluateToolArgRules("Test", undefined, "anything", {}).allowed).toBe(true);
+  });
+});

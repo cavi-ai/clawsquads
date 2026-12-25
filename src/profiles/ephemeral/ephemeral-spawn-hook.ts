@@ -18,9 +18,10 @@ import type { OpenClawPluginApi } from "../../../api.js";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { configuredAgentModel, configuredChildModel } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
-import { appliedBackingIssue, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
+import { appliedBackingIssue, hasEphemeralBacking, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
-import type { LaneSpawnRequest } from "./lane-runtime-enforce.js";
+import { formatToolArgRule, type LaneSpawnRequest } from "./lane-runtime-enforce.js";
+import { formatInlineRuntimeSkills, isExplicitSkillPath, resolveRuntimeProfileSkills } from "../profile-skills.js";
 import { ephemeralSpawnIssue, listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim, isAuthorizedSharedRef, type SquadRouter } from "../../squad/squad-registry.js";
 import { localSpawnTarget, verifyModelRoutes } from "../../squad/routing/model-routing.js";
@@ -50,6 +51,8 @@ export type EphemeralSpawnHookDeps = {
   squadsForProfile: (profileId: string) => SquadManifest[];
   /** Records a pending lane spawn so subagent_spawned binds its child session for runtime enforcement. */
   onLaneSpawn?: (entry: LaneSpawnRequest) => void;
+  /** Resolves safe directories used to read and inline declared runtime `skills[]` on spawn. */
+  skillSearchDirs?: (manifest: SquadManifest, callerId?: string, ownerId?: string) => { baseDir?: string; searchDirs: string[] };
 };
 
 /**
@@ -198,6 +201,7 @@ export function decideSpawn(
     const toolBounds = [
       rawProfile.tools?.allow?.length ? `Allowed tools: ${rawProfile.tools.allow.join(", ")}.` : undefined,
       rawProfile.tools?.deny?.length ? `Denied tools: ${rawProfile.tools.deny.join(", ")}.` : undefined,
+      rawProfile.tools?.rules?.length ? `Enforced tool rules: ${rawProfile.tools.rules.map(formatToolArgRule).join(" | ")}.` : undefined,
     ].filter(Boolean).join(" ");
     const guidance = [persona, skills, toolBounds || undefined];
     if (profile.memory === "private") {
@@ -409,8 +413,45 @@ export function registerEphemeralSpawnHook(
       `clawsquads: applied ephemeral profile ${decision.profileId} of squad ${squad.manifest.id}` +
         (decision.applied.length ? ` (${decision.applied.join(", ")})` : " (no overrides declared)"),
     );
-    return squad.manifest.modelRouting === "local-only"
-      ? checkLocalSpawn(squad.manifest, ctx?.agentId, decision.params).then((result) => result.params ? finish(result.params) : result)
-      : finish(decision.params);
+    const runFinal = (next: Record<string, unknown>) =>
+      squad.manifest.modelRouting === "local-only"
+        ? checkLocalSpawn(squad.manifest, ctx?.agentId, next).then((result) => result.params ? finish(result.params) : result)
+        : finish(next);
+
+    // Runtime-scoped lanes inline verified SKILL.md content so sandboxed children never depend on host paths.
+    if (!hasEphemeralBacking(profile) && profile.skills?.length) {
+      const hostConfig = deps.readHostConfig?.();
+      const ownerWs = profile.owner ? agentEntry(hostConfig, profile.owner)?.workspace : undefined;
+      const callerWs = ctx?.agentId ? agentEntry(hostConfig, ctx.agentId)?.workspace : undefined;
+      const explicitDirs = deps.skillSearchDirs?.(squad.manifest, ctx?.agentId, profile.owner);
+      const shouldResolveSkills =
+        Boolean(explicitDirs) ||
+        profile.skills.some(isExplicitSkillPath) ||
+        typeof ownerWs === "string" ||
+        typeof callerWs === "string";
+      if (shouldResolveSkills) {
+        const searchDirs = [
+          ...(explicitDirs?.searchDirs ?? []),
+          ...(typeof ownerWs === "string" && ownerWs.trim() ? [ownerWs] : []),
+          ...(typeof callerWs === "string" && callerWs.trim() ? [callerWs] : []),
+        ];
+        return resolveRuntimeProfileSkills(profile.skills, {
+          baseDir: explicitDirs?.baseDir ?? (typeof ownerWs === "string" ? ownerWs : typeof callerWs === "string" ? callerWs : undefined),
+          searchDirs: [...new Set(searchDirs)],
+          ...(profile.tools?.allow?.length ? { allowedTools: profile.tools.allow } : {}),
+        }).then((skillsResult) => {
+          if (skillsResult.missing.length) {
+            const detail = skillsResult.missing.map((m) => `${m.ref} (${m.reason})`).join("; ");
+            return { block: true, blockReason: `Lane "${profile.id}" cannot start — missing bound skill(s): ${detail}.` };
+          }
+          const inlineBlock = formatInlineRuntimeSkills(skillsResult.resolved);
+          const next = inlineBlock && typeof decision.params.task === "string"
+            ? { ...decision.params, task: `${decision.params.task}\n\n${inlineBlock}` }
+            : decision.params;
+          return runFinal(next);
+        });
+      }
+    }
+    return runFinal(decision.params);
   });
 }

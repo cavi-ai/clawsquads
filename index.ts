@@ -40,7 +40,7 @@ import { defaultExec, dockerImageProbe, openshellProbe } from "./src/host/run-re
 import { registerOpenShellVerification, resolveOpenShellRuntime } from "./src/host/openshell/openshell-runtime.js";
 import { readGuard } from "./src/host/openshell/openshell-guard.js";
 import { createRecordingGuard } from "./src/host/openshell/guard-record.js";
-import { agentSandboxScope, openshellPlugin } from "./src/host/host-sandbox.js";
+import { agentEntry, agentSandboxScope, openshellPlugin } from "./src/host/host-sandbox.js";
 import { hostPort } from "./src/host/host.js";
 import { createBindAllowlistProbe } from "./src/host/host-config-schema.js";
 import { registerOpenShellAsk } from "./src/host/openshell/openshell-ask.js";
@@ -258,6 +258,20 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       listManifests,
       squadsForProfile: (profileId) => registry.byEphemeral(profileId).map((entry) => entry.manifest!),
       onLaneSpawn: (entry) => laneRegistry.recordPendingSpawn(entry),
+      skillSearchDirs: (manifest, callerId, ownerId) => {
+        const manifestPath = registry.get(manifest.id)?.path;
+        const manifestDir = manifestPath ? path.dirname(manifestPath) : undefined;
+        const hostConfig = readHostConfig();
+        const ownerWs = ownerId ? agentEntry(hostConfig, ownerId)?.workspace : undefined;
+        const callerWs = callerId ? agentEntry(hostConfig, callerId)?.workspace : undefined;
+        const searchDirs = [
+          ...(typeof ownerWs === "string" && ownerWs.trim() ? [ownerWs] : []),
+          ...(typeof callerWs === "string" && callerWs.trim() ? [callerWs] : []),
+          ...(manifestDir ? [path.join(manifestDir, "skills"), path.join(manifestDir, "specialists"), manifestDir] : []),
+          manifest.sharedDir,
+        ];
+        return { baseDir: manifestDir, searchDirs: [...new Set(searchDirs)] };
+      },
     });
     registerLaneRuntimeEnforcement(api, {
       registry: laneRegistry,
