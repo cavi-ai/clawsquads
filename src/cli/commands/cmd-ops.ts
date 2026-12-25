@@ -21,7 +21,7 @@ import {
   type HostConfigDraft,
 } from "../../squad/squad-config-patch.js";
 import { disbandSquad, managedSquadDir } from "../../squad/lifecycle/squad-disband.js";
-import { buildDoctorContext, buildSyncContext, formatDoctorFindings, probeOpenShellPolicy, probeProjectDirs, runSquadDoctor, syncDoctorFields } from "../../squad/health/squad-doctor.js";
+import { buildDoctorContext, buildSyncContext, formatDoctorFindings, probeEphemeralSkills, probeOpenShellPolicy, probeProjectDirs, runSquadDoctor, syncDoctorFields } from "../../squad/health/squad-doctor.js";
 import type { SquadHealthTarget } from "../../squad/health/squad-health.js";
 import type { DoctorContext } from "../../squad/squad-method.js";
 import { buildSquadPlan } from "../../squad/lifecycle/squad-plan.js";
@@ -56,9 +56,13 @@ import { failureText } from "../../values.js";
 export function registerOpsCommands(command: CliCommand, ctx: CliContext): void {
   const { api, pluginConfig, deps, writeJson, mutateConfig, runClawCommand, registry, ledger, canWriteBindAllowlist } = ctx;
   /** Everything the method may know about the host for one squad. */
-  const doctorContextFor = async (manifest: SquadManifest, sync: boolean): Promise<DoctorContext> => {
+  const doctorContextFor = async (manifest: SquadManifest, manifestPath: string, sync: boolean): Promise<DoctorContext> => {
     const context = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, manifest.id), hostConfig: api.config });
     context.projectDirs = await probeProjectDirs(manifest);
+    context.ephemeralSkills = await probeEphemeralSkills(manifest, {
+      manifestDir: path.dirname(manifestPath),
+      hostAgents: context.hostAgents,
+    });
     if (usesOpenShell(manifest, api.config)) {
       Object.assign(context, await probeOpenShellPolicy(api.config), { openshellBaselinePath: baselinePolicyPath() });
     }
@@ -380,7 +384,7 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
             { api, writeJson, mutateConfig },
             {
               squads,
-              contextFor: (manifest) => doctorContextFor(manifest, opts.sync === true),
+              contextFor: (manifest, manifestPath) => doctorContextFor(manifest, manifestPath, opts.sync === true),
               install: {
                 listManifests: () => squads.flatMap((squad) => (squad.manifest ? [squad.manifest] : [])),
                 ledgerUnavailable: () => ledger.unavailable,
@@ -404,11 +408,11 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           } else {
             squads.push(...everySquad());
           }
-          await runSquadDoctorLint({ api, writeJson }, squads, (manifest) => doctorContextFor(manifest, opts.sync === true), opts);
+          await runSquadDoctorLint({ api, writeJson }, squads, (manifest, manifestPath) => doctorContextFor(manifest, manifestPath, opts.sync === true), opts);
           return;
         }
         const { manifestPath, manifest } = await loadManifest(opts, registry);
-        const ctx = await doctorContextFor(manifest, opts.sync === true);
+        const ctx = await doctorContextFor(manifest, manifestPath, opts.sync === true);
         const result = runSquadDoctor(manifest, ctx);
         if (opts.json) {
           writeJson({ ok: result.ok, manifestPath, findings: result.findings, build: currentBuildInfo() });

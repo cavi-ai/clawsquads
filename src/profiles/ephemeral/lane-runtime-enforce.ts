@@ -8,8 +8,9 @@ import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
 import { isCodeModeControlCall } from "../../host/code-mode.js";
 import { agentEntry } from "../../host/host-sandbox.js";
-import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
+import type { SquadEphemeral, SquadFirstClassMember, SquadManifest, ToolArgRule } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
+import { findNativeAgentClaim } from "../../squad/squad-registry.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
 import { asRecord } from "../../values.js";
 import { DIRECTOR_ORCHESTRATOR_TOOLS, isDirectorRole } from "../director-profiles.js";
@@ -171,6 +172,127 @@ function extractProxiedToolName(params: Record<string, unknown> | undefined): st
   return undefined;
 }
 
+function extractProxiedToolArgs(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  for (const key of ["arguments", "args", "input", "params"]) {
+    const value = params?.[key];
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return value as Record<string, unknown>;
+    }
+  }
+  return undefined;
+}
+
+/** Human-readable summary of one declarative argument-level rule for prompts and context. */
+export function formatToolArgRule(rule: ToolArgRule): string {
+  const parts: string[] = [];
+  if (rule.denyParams?.length) parts.push(`denyParams=[${rule.denyParams.join(", ")}]`);
+  if (rule.params) {
+    for (const [key, c] of Object.entries(rule.params)) {
+      const checks: string[] = [];
+      if (c.required) checks.push("required");
+      if (c.in?.length) checks.push(`in=${JSON.stringify(c.in)}`);
+      if (c.notIn?.length) checks.push(`notIn=${JSON.stringify(c.notIn)}`);
+      if (c.prefix?.length) checks.push(`prefix=${JSON.stringify(c.prefix)}`);
+      if (c.denySubstring?.length) checks.push(`denySub=${JSON.stringify(c.denySubstring)}`);
+      parts.push(`${key}(${checks.join("; ")})`);
+    }
+  }
+  return `${rule.tool}: ${parts.join(", ") || "restricted"}`;
+}
+
+/** Evaluates declarative, fail-closed argument-level rules matching `toolName`. */
+export function evaluateToolArgRules(
+  scopeLabel: string,
+  rules: readonly ToolArgRule[] | undefined,
+  toolName: string,
+  params?: Record<string, unknown>,
+): ToolGateDecision {
+  if (!rules?.length) return { allowed: true };
+  const matched = rules.filter((rule) => matchesToolPattern(toolName, rule.tool));
+  if (!matched.length) return { allowed: true };
+
+  for (const rule of matched) {
+    const needsArgs =
+      Boolean(rule.denyParams?.length) ||
+      Object.values(rule.params ?? {}).some(
+        (c) => c.required || c.in?.length || c.prefix?.length,
+      );
+    if (!params || typeof params !== "object" || Array.isArray(params)) {
+      if (needsArgs) {
+        return {
+          allowed: false,
+          reason: `${scopeLabel} requires verified arguments for "${toolName}" (rule "${rule.tool}").`,
+        };
+      }
+      continue;
+    }
+    for (const deniedKey of rule.denyParams ?? []) {
+      if (Object.prototype.hasOwnProperty.call(params, deniedKey) && params[deniedKey] !== undefined) {
+        return {
+          allowed: false,
+          reason: `${scopeLabel} forbids parameter "${deniedKey}" on "${toolName}" (rule "${rule.tool}").`,
+        };
+      }
+    }
+    for (const [key, constraint] of Object.entries(rule.params ?? {})) {
+      const present = Object.prototype.hasOwnProperty.call(params, key) && params[key] !== undefined && params[key] !== null;
+      const value = params[key];
+      if (!present) {
+        if (constraint.required) {
+          return {
+            allowed: false,
+            reason: `${scopeLabel} requires parameter "${key}" on "${toolName}" (rule "${rule.tool}").`,
+          };
+        }
+        continue;
+      }
+      if (constraint.required && typeof value === "string" && !value.trim()) {
+        return {
+          allowed: false,
+          reason: `${scopeLabel} requires non-empty parameter "${key}" on "${toolName}" (rule "${rule.tool}").`,
+        };
+      }
+      if (constraint.in?.length) {
+        if ((typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") ||
+            !constraint.in.includes(value)) {
+          return {
+            allowed: false,
+            reason: `${scopeLabel} restricts "${key}" on "${toolName}" to ${JSON.stringify(constraint.in)}.`,
+          };
+        }
+      }
+      if (constraint.notIn?.length) {
+        if ((typeof value === "string" || typeof value === "number" || typeof value === "boolean") &&
+            constraint.notIn.includes(value)) {
+          return {
+            allowed: false,
+            reason: `${scopeLabel} forbids value ${JSON.stringify(value)} for "${key}" on "${toolName}".`,
+          };
+        }
+      }
+      if (constraint.prefix?.length) {
+        if (typeof value !== "string" || !constraint.prefix.some((p) => value.startsWith(p))) {
+          return {
+            allowed: false,
+            reason: `${scopeLabel} requires "${key}" on "${toolName}" to start with one of ${JSON.stringify(constraint.prefix)}.`,
+          };
+        }
+      }
+      if (constraint.denySubstring?.length) {
+        const text = typeof value === "string" ? value : JSON.stringify(value);
+        const hit = constraint.denySubstring.find((sub) => text.includes(sub));
+        if (hit !== undefined) {
+          return {
+            allowed: false,
+            reason: `${scopeLabel} blocks "${key}" containing ${JSON.stringify(hit)} on "${toolName}".`,
+          };
+        }
+      }
+    }
+  }
+  return { allowed: true };
+}
+
 function usesLaneOnlyTool(
   member: SquadFirstClassMember,
   profiles: readonly SquadEphemeral[],
@@ -191,6 +313,20 @@ function usesLaneOnlyTool(
   return laneOnly(toolName) || Boolean(target && laneOnly(target));
 }
 
+// Sessions with host-managed tool lists still need rules for both the wrapper and its target.
+function evaluateHostToolArgRules(
+  scopeLabel: string,
+  rules: readonly ToolArgRule[] | undefined,
+  toolName: string,
+  params?: Record<string, unknown>,
+): ToolGateDecision {
+  const decision = evaluateToolArgRules(scopeLabel, rules, toolName, params);
+  if (!decision.allowed || !rules?.length || normalizeRuntimeToolName(toolName) !== "dispatch_action") return decision;
+  const target = extractProxiedToolName(params);
+  if (!target) return { allowed: false, reason: `${scopeLabel} blocked dispatch_action without a target tool id/name.` };
+  return evaluateHostToolArgRules(scopeLabel, rules, target, extractProxiedToolArgs(params));
+}
+
 export function evaluateLaneToolCall(
   profile: SquadEphemeral,
   toolName: string,
@@ -202,12 +338,14 @@ export function evaluateLaneToolCall(
   if (matchesAny(toolName, deny)) {
     return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
   }
+  const args = evaluateToolArgRules(`Lane "${profile.id}"`, profile.tools?.rules, toolName, params);
+  if (!args.allowed) return args;
   if (lowered === "dispatch_action") {
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `Lane "${profile.id}" blocked ${lowered} without a target tool id/name.` };
     }
-    return evaluateLaneToolCall(profile, target);
+    return evaluateLaneToolCall(profile, target, extractProxiedToolArgs(params));
   }
   if (lowered === "tool_search" || lowered === "tool_describe") {
     if (!allow?.length || allowsMcp(allow) || matchesAny(lowered, allow)) {
@@ -218,7 +356,7 @@ export function evaluateLaneToolCall(
   if (allow?.length && !matchesAny(toolName, allow)) {
     return { allowed: false, reason: `Lane "${profile.id}" restricts tools to [${allow.join(", ")}]; "${toolName}" is not permitted.` };
   }
-  return { allowed: true };
+  return args;
 }
 
 /** Prompt-level `toolsAllow` list for a spawned ephemeral lane (physically removes unlisted tools). */
@@ -282,9 +420,11 @@ export function evaluateDirectorToolCall(
 ): ToolGateDecision {
   const isSpecDir = member.tier === "specialist" && (isDirectorRole(member.role) || Boolean(member.domain));
   const { scoped, lanes, strictSpecialistDirector } = isScopedDirector(manifest, member);
-  if (!scoped && !(isSpecDir && lanes.length > 0)) return { allowed: true };
-
   const role = member.role ?? member.id;
+  if (!scoped && !(isSpecDir && lanes.length > 0)) {
+    return evaluateHostToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
+  }
+
   const laneRefs = lanes.map((l) => `eph:${l.id}`).join(", ");
   const lowered = normalizeRuntimeToolName(toolName);
   if (matchesAny(toolName, member.tools?.deny)) {
@@ -297,7 +437,9 @@ export function evaluateDirectorToolCall(
         reason: `As ${role}, you do not have access to MCP tools or MCP tool search — your role is strictly planning and routing. Spawn a scoped lane via sessions_spawn(label="eph:<id>"): ${laneRefs}.`,
       };
     }
-    if (matchesAny(toolName, DIRECTOR_ALWAYS_ALLOWED_PATTERNS)) return { allowed: true };
+    if (matchesAny(toolName, DIRECTOR_ALWAYS_ALLOWED_PATTERNS)) {
+      return evaluateToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
+    }
     const matching = lanes.filter(
       (l) => matchesAny(toolName, l.tools?.allow) && !matchesAny(toolName, l.tools?.deny),
     );
@@ -313,11 +455,13 @@ export function evaluateDirectorToolCall(
         reason: `As ${role}, "${toolName}" is outside your director allowlist. Route execution through your lanes via sessions_spawn(label="eph:<id>"): ${laneRefs}.`,
       };
     }
-    return { allowed: true };
+    return evaluateToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
   }
 
   // Coordinator / non-specialist with explicit tools.allow + runtime-scoped lanes.
   if (lowered === "dispatch_action") {
+    const args = evaluateToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
+    if (!args.allowed) return args;
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `As ${role}, blocked ${lowered} without a target tool id/name.` };
@@ -328,10 +472,10 @@ export function evaluateDirectorToolCall(
         reason: `As ${role}, "${target}" is not in your allowlist. Delegate via sessions_spawn(label="eph:<id>"): ${laneRefs}.`,
       };
     }
-    return evaluateDirectorToolCall(manifest, member, target);
+    return evaluateDirectorToolCall(manifest, member, target, extractProxiedToolArgs(params));
   }
   if (matchesAny(toolName, resolveMemberToolsAllow(member))) {
-    return { allowed: true };
+    return evaluateToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
   }
   const matching = lanes.filter(
     (l) => matchesAny(toolName, l.tools?.allow) && !matchesAny(toolName, l.tools?.deny),
@@ -352,7 +496,7 @@ export type LaneRuntimeEnforcementDeps = {
   registry: LaneSessionRegistry;
   readHostConfig?: () => unknown;
   squadForId: (squadId: string) => SquadManifest | undefined;
-  squadForMember: (agentId: string) => SquadManifest | undefined;
+  listManifests: () => readonly SquadManifest[];
 };
 
 export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: LaneRuntimeEnforcementDeps): void {
@@ -381,9 +525,16 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       if (profile.tools?.allow?.length) return undefined;
     }
     if (ctx?.agentId) {
-      const manifest = deps.squadForMember(ctx.agentId);
-      const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
-      if (!manifest || !member) return undefined;
+      const claim = findNativeAgentClaim(deps.listManifests(), ctx.agentId);
+      if (claim === "ambiguous") return { block: true, blockReason: "The agent's squad policy could not be verified." };
+      if (!claim) return undefined;
+      const { manifest, member } = claim;
+      // Direct backing launches carry the host's backing agent identity without a lane binding.
+      if (!("tier" in member)) {
+        if (codeModeControl) return undefined;
+        const decision = evaluateHostToolArgRules(`Lane "${member.id}"`, member.tools?.rules, event.toolName, event.params);
+        return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
+      }
       const profiles = profilesForCaller(manifest, member.id);
       const spawned = isSpawnedSession(ctx.sessionKey);
       if (!activeLane && spawned && profiles.some(hasRuntimeToolPolicy)) {
@@ -394,8 +545,10 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       if (usesLaneOnlyTool(member, profiles, event.toolName, event.params, deps.readHostConfig)) {
         return { block: true, blockReason: "This tool is available only in a verified lane that allows it." };
       }
-      if (activeLane || spawned) return undefined;
-      const decision = evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
+      if (activeLane) return undefined;
+      const decision = spawned
+        ? evaluateHostToolArgRules(`As ${member.role ?? member.id}`, member.tools?.rules, event.toolName, event.params)
+        : evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
     return undefined;
@@ -410,9 +563,10 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       return toolsAllow ? { toolsAllow } : undefined;
     }
     if (ctx?.agentId) {
-      const manifest = deps.squadForMember(ctx.agentId);
-      const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === ctx.agentId) : undefined;
-      if (!manifest || !member) return undefined;
+      const claim = findNativeAgentClaim(deps.listManifests(), ctx.agentId);
+      if (claim === "ambiguous") return { toolsAllow: [] };
+      if (!claim || !("tier" in claim.member)) return undefined;
+      const { manifest, member } = claim;
       if (isSpawnedSession(ctx.sessionKey)) {
         return profilesForCaller(manifest, member.id).some(hasRuntimeToolPolicy) ? { toolsAllow: [] } : undefined;
       }

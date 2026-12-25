@@ -20,6 +20,7 @@ import { agentEntry, openshellPlugin } from "../../host/host-sandbox.js";
 import { baselinePolicyPath, creationPolicyError, lintOpenShellPolicyFile, requiredLandlock } from "../../host/openshell/openshell-policy.js";
 import type { ProbeExec } from "../../host/run-readiness.js";
 import { listFirstClassMembers, listProjects, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
 import { resolveSquadMemoryDir } from "../squad-memory.js";
 import { SQUAD_METHOD, type DoctorContext, type DoctorFinding } from "../squad-method.js";
 import { failureText } from "../../values.js";
@@ -239,7 +240,7 @@ function needsSetupModels(manifest: SquadManifest): boolean {
 export async function buildDoctorContext(
   run: ClawCommandRunner,
   params: BuildDoctorContextParams = {},
-  setup?: { manifest: SquadManifest; force?: boolean; roster?: HostAgent[] },
+  setup?: { manifest: SquadManifest; manifestDir?: string; force?: boolean; roster?: HostAgent[] },
 ): Promise<DoctorContext> {
   const { callGateway, agentId, preparedOnly, ...facts } = params;
   const ctx: DoctorContext = { ...doctorFactsFromConfig(facts.hostConfig), ...facts };
@@ -283,7 +284,45 @@ export async function buildDoctorContext(
   } catch (error) {
     hostErrors.push(`config get plugins.entries.clawsquads.hooks: ${formatErrorMessage(error)}`);
   }
+  if (setup && ctx.ephemeralSkills === undefined && setup.manifest.ephemerals.some((e) => e.skills?.length)) {
+    ctx.ephemeralSkills = await probeEphemeralSkills(setup.manifest, {
+      manifestDir: setup.manifestDir,
+      hostAgents: ctx.hostAgents,
+    });
+  }
   return ctx;
+}
+
+/** Resolves declared `ephemerals[i].skills` into `DoctorContext["ephemeralSkills"]`. Never throws. */
+export async function probeEphemeralSkills(
+  manifest: SquadManifest,
+  options: { manifestDir?: string; hostAgents?: readonly HostAgent[] } = {},
+): Promise<NonNullable<DoctorContext["ephemeralSkills"]>> {
+  const out: NonNullable<DoctorContext["ephemeralSkills"]> = {};
+  const byId = new Map((options.hostAgents ?? []).map((a) => [a.id, a.workspace] as const));
+  for (const profile of manifest.ephemerals) {
+    if (!profile.skills?.length) continue;
+    const ownerWs = profile.owner ? byId.get(profile.owner) : undefined;
+    const coordWs = byId.get(manifest.coordinator.id);
+    const searchDirs = [
+      ...(ownerWs ? [ownerWs] : []),
+      ...(coordWs ? [coordWs] : []),
+      ...(options.manifestDir
+        ? [path.join(options.manifestDir, "skills"), path.join(options.manifestDir, "specialists"), options.manifestDir]
+        : []),
+      manifest.sharedDir,
+    ];
+    const result = await resolveRuntimeProfileSkills(profile.skills, {
+      baseDir: options.manifestDir ?? ownerWs ?? coordWs,
+      searchDirs: [...new Set(searchDirs)],
+      ...(profile.tools?.allow?.length ? { allowedTools: profile.tools.allow } : {}),
+    });
+    const driftedTools = result.resolved
+      .filter((skill) => skill.driftedTools.length > 0)
+      .map((skill) => ({ ref: skill.ref, tools: skill.driftedTools }));
+    out[profile.id] = { missing: result.missing, driftedTools };
+  }
+  return out;
 }
 
 /** Checks whether the host's configured OpenShell policy file exists and passes offline lint. */

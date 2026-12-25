@@ -179,7 +179,178 @@ export async function materializeProfileSkills(
     }
   }
 
-  return { written, unchanged, skipped };
+  return {
+    written,
+    unchanged,
+    skipped,
+  };
+}
+
+export const RUNTIME_SKILL_DEFAULT_MAX_PER_CHARS = 12_000;
+export const RUNTIME_SKILL_DEFAULT_MAX_TOTAL_CHARS = 24_000;
+
+export type ResolvedRuntimeSkill = {
+  ref: string;
+  slug: string;
+  filePath: string;
+  content: string;
+  truncated: boolean;
+  driftedTools: string[];
+};
+
+export type ResolveRuntimeSkillsResult = {
+  resolved: ResolvedRuntimeSkill[];
+  missing: Array<{ ref: string; reason: string }>;
+};
+
+export type ResolveRuntimeSkillsOptions = {
+  baseDir?: string;
+  searchDirs?: readonly string[];
+  allowedTools?: readonly string[];
+  maxPerSkillChars?: number;
+  maxTotalChars?: number;
+};
+
+/** True when a skill ref names an explicit path rather than a bare slug. */
+export function isExplicitSkillPath(ref: string): boolean {
+  const trimmed = ref.trim();
+  return path.isAbsolute(trimmed) || trimmed.includes("/") || trimmed.includes("\\") || trimmed.endsWith("SKILL.md");
+}
+
+async function readSafeSkillFile(
+  rootDir: string,
+  relPath: string,
+): Promise<string> {
+  const folder = await memberFolder(rootDir, { maxBytes: SKILL_MAX_BYTES });
+  return folder.readText(relPath);
+}
+
+function truncateSkillContent(content: string, budget: number): string {
+  if (content.length <= budget) return content;
+  const marker = "\n[truncated]";
+  return budget > marker.length
+    ? content.slice(0, budget - marker.length).trimEnd() + marker
+    : content.slice(0, budget);
+}
+
+/**
+ * Resolves and reads declared profile `skills[]` safely without creating a backing workspace.
+ * - Explicit paths (absolute, containing `/`, or ending in `SKILL.md`) are checked directly
+ *   (relative paths cannot escape `options.baseDir`).
+ * - Bare slugs search `options.searchDirs` (`<dir>/<slug>/SKILL.md` or `<dir>/skills/<slug>/SKILL.md`).
+ * Computes tool drift against `options.allowedTools` and enforces per-skill and total char budgets.
+ */
+export async function resolveRuntimeProfileSkills(
+  skills: readonly string[],
+  options: ResolveRuntimeSkillsOptions = {},
+): Promise<ResolveRuntimeSkillsResult> {
+  const maxPer = options.maxPerSkillChars ?? RUNTIME_SKILL_DEFAULT_MAX_PER_CHARS;
+  const maxTotal = options.maxTotalChars ?? RUNTIME_SKILL_DEFAULT_MAX_TOTAL_CHARS;
+  const resolved: ResolvedRuntimeSkill[] = [];
+  const missing: Array<{ ref: string; reason: string }> = [];
+  let remainingTotal = maxTotal;
+
+  for (const rawRef of skills) {
+    const ref = rawRef.trim();
+    if (!ref) continue;
+
+    let skillFile: string | undefined;
+    let contents: string | undefined;
+    let failure: string | undefined;
+
+    if (isExplicitSkillPath(ref)) {
+      if (!path.isAbsolute(ref) && !options.baseDir) {
+        missing.push({ ref, reason: "relative skill path requires baseDir" });
+        continue;
+      }
+      const absoluteRef = path.isAbsolute(ref);
+      const target = absoluteRef ? path.resolve(ref) : path.resolve(options.baseDir!, ref);
+      if (!absoluteRef) {
+        const rel = path.relative(options.baseDir!, target);
+        if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+          missing.push({ ref, reason: "relative skill path escapes its base directory" });
+          continue;
+        }
+      }
+      try {
+        const st = await fs.lstat(target);
+        if (st.isDirectory()) {
+          skillFile = path.join(target, "SKILL.md");
+        } else if (st.isFile()) {
+          if (path.basename(target) !== "SKILL.md") {
+            missing.push({ ref, reason: "skill file must be named SKILL.md" });
+            continue;
+          }
+          skillFile = target;
+        } else {
+          missing.push({ ref, reason: "skill path is not a regular file or directory" });
+          continue;
+        }
+        const sourceDir = absoluteRef ? path.dirname(skillFile) : options.baseDir!;
+        contents = await readSafeSkillFile(sourceDir, path.relative(sourceDir, skillFile));
+      } catch (error) {
+        failure = `skill path not found or unreadable (${formatErrorMessage(error)})`;
+      }
+    } else if (VALID_SLUG_RE.test(ref)) {
+      const dirs = options.searchDirs ?? [];
+      for (const dir of dirs) {
+        if (!dir) continue;
+        const candidates = [
+          { root: dir, rel: path.join(ref, "SKILL.md") },
+          { root: dir, rel: path.join("skills", ref, "SKILL.md") },
+        ];
+        for (const candidate of candidates) {
+          try {
+            contents = await readSafeSkillFile(candidate.root, candidate.rel);
+            skillFile = path.join(candidate.root, candidate.rel);
+            break;
+          } catch {
+            // Keep searching remaining dirs.
+          }
+        }
+        if (contents !== undefined) break;
+      }
+      if (contents === undefined) {
+        failure = `no SKILL.md found for slug "${ref}" in configured skill directories`;
+      }
+    } else {
+      failure = `invalid skill reference ${JSON.stringify(ref)}`;
+    }
+
+    if (contents === undefined || !skillFile) {
+      missing.push({ ref, reason: failure ?? "skill not found" });
+      continue;
+    }
+
+    const frontmatterSlug = skillFrontmatterName(contents);
+    const slug = frontmatterSlug ? frontmatterSlug.trim() : normalizeSlug(path.basename(path.dirname(skillFile)));
+    const driftedTools = options.allowedTools?.length ? findSkillToolDrift(contents, options.allowedTools) : [];
+    const budget = Math.max(0, Math.min(maxPer, remainingTotal));
+    const body = contents.trimEnd();
+    const content = truncateSkillContent(body, budget);
+    remainingTotal -= content.length;
+    resolved.push({ ref, slug: slug || ref, filePath: skillFile, content, truncated: body.length > budget, driftedTools });
+  }
+
+  return { resolved, missing };
+}
+
+/** Formats verified runtime skills for bounded inlining inside a spawned lane task prompt. */
+export function formatInlineRuntimeSkills(resolved: readonly ResolvedRuntimeSkill[]): string {
+  const heading = "## Bound Skills";
+  const sections: string[] = [];
+  let remaining = RUNTIME_SKILL_DEFAULT_MAX_TOTAL_CHARS - heading.length;
+  for (const skill of resolved) {
+    if (remaining <= 0) break;
+    const source = `\n\n### Skill: ${skill.slug}\nSource: ${skill.ref}`;
+    const truncated = skill.truncated || source.length + 2 + skill.content.length > remaining;
+    const header = `${source}${truncated ? " (truncated)" : ""}\n\n`;
+    if (header.length > remaining) continue;
+    const section = header + truncateSkillContent(skill.content, remaining - header.length);
+    sections.push(section);
+    remaining -= section.length;
+  }
+  return sections.length ? heading + sections.join("") : "";
 }
 
 /**

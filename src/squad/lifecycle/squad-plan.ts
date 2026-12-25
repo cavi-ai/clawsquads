@@ -207,7 +207,7 @@ function squadCharter(manifest: SquadManifest): string {
           profile.memory && "private workspace memory",
         ].filter(Boolean).join(" · ")),
         "",
-        "Ephemerals run on demand. A profile with an explicit tool allowlist uses a backing agent.",
+        "Ephemerals run on demand. Tool policies (tools.allow, tools.deny, tools.rules) are enforced at runtime with zero backing agents unless isolation: \"backing\", memory: \"private\", or openshellPolicy is set.",
         "",
       ]
     : [];

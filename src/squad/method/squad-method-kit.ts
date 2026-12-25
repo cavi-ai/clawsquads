@@ -76,6 +76,11 @@ export type DoctorContext = {
   /** Project path → whether it exists as a directory, or the error code when it cannot be read, probed by
    * `probeProjectDirs`. Absent skips `workflow-project-missing`. */
   projectDirs?: Record<string, boolean | { unreadable: string }>;
+  /** Resolved skill status per ephemeral id (`ephemerals[i].id`), probed by `probeEphemeralSkills`. */
+  ephemeralSkills?: Record<string, {
+    missing: Array<{ ref: string; reason: string }>;
+    driftedTools: Array<{ ref: string; tools: string[] }>;
+  }>;
   /** What the doctor could learn about this squad's on-disk memory tree. Absent skips `memory-sync`. */
   memoryTree?: {
     /** Whether the resolved memory directory (`resolveSquadMemoryDir`) exists at all. */

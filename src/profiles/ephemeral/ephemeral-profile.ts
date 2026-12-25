@@ -1,9 +1,9 @@
 // Ephemeral spawn profiles: config without identity.
 //
-// A profile is a named bundle of subagent settings — model, thinking, tool policy, skills, mount
-// roots, timeout. A backed profile can keep private workspace notes for its owner. A profile with
-// `tools.allow` runs as a backing agent (ephemeral-backing.ts), the one host surface that narrows a
-// spawned run's tools.
+// A profile is a named bundle of subagent settings — model, thinking, tool policy (allow/deny/rules),
+// skills, mount roots, timeout. Runtime-scoped profiles enforce tool policies and inline verified
+// skills directly on the child session with zero backing agents. Only `isolation: "backing"`,
+// `memory: "private"`, or per-profile `openshellPolicy` creates a persistent backing agent.
 //
 // The spawn seam accepts `agentId`, `model`, `thinking` and `runTimeoutSeconds` per call; skills and
 // mount roots have no per-spawn surface at all (see PROFILE_SUPPORT_NOTE). Splitting `applied`
@@ -14,7 +14,7 @@
 // so a run gets them whether or not the model remembered to pass them.
 import path from "node:path";
 import { backingAgentId, hasEphemeralBacking } from "./ephemeral-backing.js";
-import { ephemeralSpawnIssue, effortToThinking, listFirstClassMembers, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { ephemeralSpawnIssue, effortToThinking, listFirstClassMembers, type SquadEphemeral, type SquadManifest, type ToolArgRule } from "../../manifest/squad-manifest.js";
 
 export const PROFILE_SUPPORT_NOTE =
   "Managed members with an explicit tool allowlist provide runtime lane tools to their spawned sessions. ClawSquads enforces the lane's policy in the verified child session and includes skill references and persona guidance in its task. Private memory and OpenShell policies use a backing agent. Shared roots are declared only.";
@@ -26,7 +26,7 @@ export const PROFILE_SUPPORT_NOTE =
  * parameter all along, and reporting it as unenforceable was simply wrong.
  */
 export type EphemeralSpawnOverrides = {
-  /** The backing agent the spawn runs as; set only for a profile that declares `tools.allow`. */
+  /** The backing agent the spawn runs as; set only for profiles requiring backing isolation. */
   agentId?: string;
   model?: string;
   thinking?: string;
@@ -53,7 +53,7 @@ export type ResolvedEphemeralProfile = {
   /** Applied by the current runtime through documented spawn overrides. */
   applied: EphemeralSpawnOverrides;
   /** Runtime-enforced tool policy when running without a persistent backing agent. */
-  runtimeTools?: { allow?: string[]; deny?: string[] };
+  runtimeTools?: { allow?: string[]; deny?: string[]; rules?: ToolArgRule[] };
   /** Skill references included in the spawned lane's task. */
   runtimeSkills?: string[];
   /** True when persona markdown is injected at runtime without a backing agent. */
@@ -82,12 +82,17 @@ export function resolveEphemeralProfile(
   const skills = nonEmpty(ephemeral.skills);
   const allow = nonEmpty(ephemeral.tools?.allow);
   const deny = nonEmpty(ephemeral.tools?.deny);
+  const rules = nonEmpty(ephemeral.tools?.rules);
   const thinking = ephemeral.thinking ?? (ephemeral.effort ? effortToThinking(ephemeral.effort) : undefined);
   const pending: EphemeralUnenforcedFields = {
     ...(sharedRoots ? { sharedRoots } : {}),
   };
-  const runtimeTools = !backed && (allow || deny)
-    ? { ...(allow ? { allow: [...allow] } : {}), ...(deny ? { deny: [...deny] } : {}) }
+  const runtimeTools = !backed && (allow || deny || rules)
+    ? {
+        ...(allow ? { allow: [...allow] } : {}),
+        ...(deny ? { deny: [...deny] } : {}),
+        ...(rules ? { rules: structuredClone(rules) } : {}),
+      }
     : undefined;
   return {
     id: ephemeral.id,

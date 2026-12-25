@@ -1,10 +1,9 @@
-// Backing agents: the host boundary for an ephemeral that declares `tools.allow`.
+// Backing agents: persistent host boundary created ONLY for ephemerals that opt into
+// `isolation: "backing"`, `memory: "private"`, or per-profile `openshellPolicy`.
 //
-// The spawn seam has no per-call tool list and native spawn profiles can only remove tools, but a
-// host agent's `agents.entries.<id>.tools.allow` is an exact allowlist (MCP globs included). So `up`
-// creates one agent per tool-scoped ephemeral, the spawn hook routes a labelled spawn to it, and
-// the host offers that run only the listed tools. An ephemeral without `tools.allow` has no backing
-// agent and spawns as before.
+// Runtime-scoped ephemerals (`isolation: "runtime"` or omitted) enforce `tools.allow`,
+// `tools.deny`, `tools.rules`, and bounded `skills` directly on the verified child session
+// via `lane-runtime-enforce.ts` and `ephemeral-spawn-hook.ts` — creating zero backing agents.
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -64,7 +63,9 @@ export function hasEphemeralBacking(profile: SquadManifest["ephemerals"][number]
 }
 
 export function hasRuntimeToolPolicy(profile: SquadManifest["ephemerals"][number]): boolean {
-  return !hasEphemeralBacking(profile) && Boolean(profile.tools?.allow?.length || profile.tools?.deny?.length);
+  return !hasEphemeralBacking(profile) && Boolean(
+    profile.tools?.allow?.length || profile.tools?.deny?.length || profile.tools?.rules?.length,
+  );
 }
 
 export function isRuntimeScopedProfile(profile: SquadManifest["ephemerals"][number]): boolean {
@@ -72,6 +73,7 @@ export function isRuntimeScopedProfile(profile: SquadManifest["ephemerals"][numb
     Boolean(
       profile.tools?.allow?.length ||
         profile.tools?.deny?.length ||
+        profile.tools?.rules?.length ||
         profile.skills?.length ||
         profile.persona,
     ) && !hasEphemeralBacking(profile)
@@ -99,7 +101,7 @@ export function backingCollision(backing: EphemeralBacking, workspace: unknown):
   return `Backing agent ${backing.agentId} does not own the expected workspace ${backing.workspace}. Choose another profile id.`;
 }
 
-/** One backing per ephemeral that declares a non-empty `tools.allow`, in manifest order. */
+/** One backing per ephemeral that requires backing isolation, in manifest order. */
 export function listEphemeralBackings(manifest: SquadManifest): EphemeralBacking[] {
   const backings: EphemeralBacking[] = [];
   const hostAttached = squadHostBoundary(manifest) === "host-attached";

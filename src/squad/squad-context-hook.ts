@@ -8,6 +8,7 @@ import { hasSharedBind, hostSandboxFacts, openshellPlugin } from "../host/host-s
 import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-policy.js";
 import { isDirectorRole } from "../profiles/director-profiles.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
+import { formatToolArgRule } from "../profiles/ephemeral/lane-runtime-enforce.js";
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
 import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
@@ -93,6 +94,7 @@ function activeLaneContext(manifest: SquadManifest, profile: SquadEphemeral, bud
     ...(profile.skills?.length ? [`Skills (read each SKILL.md before executing): ${profile.skills.join(", ")}.`] : []),
     ...(profile.tools?.allow?.length ? [`Enforced tools.allow: ${profile.tools.allow.join(", ")}.`] : []),
     ...(profile.tools?.deny?.length ? [`Enforced tools.deny: ${profile.tools.deny.join(", ")}.`] : []),
+    ...(profile.tools?.rules?.length ? [`Enforced tools.rules: ${profile.tools.rules.map(formatToolArgRule).join(" | ")}.`] : []),
   ];
   const base = lines.join("\n");
   if (!profile.persona?.trim()) return base.slice(0, budget);

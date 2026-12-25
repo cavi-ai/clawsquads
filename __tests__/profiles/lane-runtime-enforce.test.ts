@@ -196,7 +196,7 @@ describe("lane-runtime-enforce", () => {
     registerLaneRuntimeEnforcement(api, {
       registry,
       squadForId: (id) => (id === manifest.id ? manifest : undefined),
-      squadForMember: (id) => (["lead", "arranger", "illustrator"].includes(id) ? manifest : undefined),
+      listManifests: () => [manifest],
     });
 
     const beforeTool = handlers.get("before_tool_call")!;
@@ -230,12 +230,15 @@ describe("lane-runtime-enforce", () => {
     expect(beforeTool(tool, context)).toMatchObject({ block: true });
   });
 
-  it("keeps inherited lane-only tools out of managed coordinator sessions and other lanes", () => {
+  it.each([false, true])("keeps inherited lane-only tools out of coordinator sessions and other lanes (argument rules: %s)", (withRules) => {
     let manifest = mediaManifest({
       coordinator: { id: "lead", source: "agent", tools: { allow: ["read", "sessions_spawn", "tool_call"] } },
       ephemerals: [
         { id: "render", purpose: "Render", owner: "lead", tools: { allow: ["example-tools__render", "apply-patch", "group:fs"] } },
-        { id: "review", purpose: "Review", owner: "lead", tools: { deny: ["edit"] } },
+        {
+          id: "review", purpose: "Review", owner: "lead",
+          tools: { deny: ["edit"], ...(withRules ? { rules: [{ tool: "read", denyParams: ["offset"] }] } : {}) },
+        },
       ],
     });
     const hostConfig = resolveSquadPolicy(manifest, {}).patch;
@@ -243,7 +246,7 @@ describe("lane-runtime-enforce", () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
     registerLaneRuntimeEnforcement(api, {
-      registry, readHostConfig: () => hostConfig, squadForId: () => manifest, squadForMember: () => manifest,
+      registry, readHostConfig: () => hostConfig, squadForId: () => manifest, listManifests: () => [manifest],
     });
 
     const agentId = "lead";
@@ -264,9 +267,13 @@ describe("lane-runtime-enforce", () => {
       const childSessionKey = `agent:lead:subagent:${profileId}`;
       registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: agentId, squadId: manifest.id, profileId, label: profileId });
       handlers.get("subagent_spawned")!({ childSessionKey, agentId, label: profileId }, { requesterSessionKey });
-      const result = beforeTool(tool, { agentId, sessionKey: childSessionKey });
-      if (profileId === "render") expect(result).toBeUndefined();
-      else expect(result).toMatchObject({ block: true });
+      const context = { agentId, sessionKey: childSessionKey };
+      if (profileId === "render") {
+        expect(beforeTool(tool, context)).toBeUndefined();
+      } else {
+        expect(beforeTool(tool, context)).toMatchObject({ block: true });
+        expect(beforeTool(proxiedTool, context)).toMatchObject({ block: true });
+      }
     }
 
     // A profile edit removes the lane before the next provisioning pass updates the host.
@@ -579,7 +586,7 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     registerLaneRuntimeEnforcement(api, {
       registry,
       squadForId: (id) => (id === manifest.id ? manifest : undefined),
-      squadForMember: (id) => (["lead", "arranger", "illustrator"].includes(id) ? manifest : undefined),
+      listManifests: () => [manifest],
     });
 
     const beforePromptBuild = handlers.get("before_prompt_build")!;
@@ -637,7 +644,7 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     registerLaneRuntimeEnforcement(api, {
       registry,
       squadForId: (id) => (id === manifest.id ? manifest : undefined),
-      squadForMember: (id) => (["lead", "arranger", "illustrator"].includes(id) ? manifest : undefined),
+      listManifests: () => [manifest],
     });
 
     const beforeTool = handlers.get("before_tool_call")!;

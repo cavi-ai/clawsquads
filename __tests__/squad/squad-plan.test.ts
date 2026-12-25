@@ -241,7 +241,7 @@ describe("squad plan", () => {
       expect(charter.contents).toContain("planner");
       expect(charter.contents).toContain("Ephemeral profiles");
       expect(charter.contents).toContain("scout");
-      expect(charter.contents).toContain("an explicit tool allowlist uses a backing agent");
+      expect(charter.contents).toContain("enforced at runtime with zero backing agents");
       expect(charter.contents).not.toContain("mounted at");
     }
   });
