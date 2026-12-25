@@ -11,7 +11,12 @@ import path from "node:path";
 
 import { createManifestReader, type ManifestReader, type ManifestStat } from "../manifest/squad-manifest-cache.js";
 import type { SquadManifestLogger, SquadManifestProblem } from "../manifest/squad-manifest-file-sync.js";
-import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import {
+  isSharedWithSquad,
+  listFirstClassMembers,
+  listSharedMembers,
+  type SquadManifest,
+} from "../manifest/squad-manifest.js";
 import { backingAgentId, hasEphemeralBacking } from "../profiles/ephemeral/ephemeral-backing.js";
 import type { DoctorContext } from "./squad-method.js";
 import { fail, type Failure } from "../values.js";
@@ -43,6 +48,8 @@ export type SquadRegistry = {
   byMember(agentId: string): SquadEntry | undefined;
   /** Every squad declaring an ephemeral profile with this id. */
   byEphemeral(profileId: string): SquadEntry[];
+  /** Home squad plus every authorized consumer squad referencing this agent via `sharedMembers`. */
+  servingSquads(agentId: string): string[];
   /** Drop every cache; the next call re-reads the home and every manifest. */
   invalidate(): void;
 };
@@ -51,6 +58,16 @@ export type SquadRegistry = {
 export type SquadRouter = {
   squadFor(agentId: string | undefined): SquadManifest | null;
   squadIds(): string[];
+  /** Optional lookups for cross-squad shared service authorization and session resolution. */
+  squadForId?(squadId: string): SquadManifest | null;
+  isAuthorizedConsumer?(targetAgentId: string, consumerSquadId: string): boolean;
+  servingSquads?(agentId: string): string[];
+};
+
+/** Cross-squad member catalog entry passed to doctor rules alongside `DoctorContext`. */
+export type SharedMemberCatalogEntry = { homeSquad: string; sharedWith?: string[] };
+export type SharedMemberDoctorContext = {
+  sharedMemberCatalog?: Record<string, SharedMemberCatalogEntry>;
 };
 
 export type SquadRegistryDeps = {
@@ -191,6 +208,7 @@ export function createSquadRegistry(deps: SquadRegistryDeps): SquadRegistry {
     },
     byEphemeral: (profileId) =>
       parsed().filter((entry) => entry.manifest!.ephemerals.some((ephemeral) => ephemeral.id === profileId)),
+    servingSquads: (agentId) => servingSquadsFor(parsed().map((entry) => entry.manifest!), agentId),
     invalidate: () => {
       listing = undefined;
       for (const slot of readers.values()) slot.reader.invalidate();
@@ -202,7 +220,129 @@ export function routerFor(registry: SquadRegistry): SquadRouter {
   return {
     squadFor: (agentId) => (agentId ? (registry.byMember(agentId)?.manifest ?? null) : null),
     squadIds: () => registry.list().filter((entry) => entry.manifest !== null).map((entry) => entry.id),
+    squadForId: (squadId) => registry.get(squadId)?.manifest ?? null,
+    isAuthorizedConsumer: (targetAgentId, consumerSquadId) => isAuthorizedConsumer(registry, targetAgentId, consumerSquadId),
+    servingSquads: (agentId) => registry.servingSquads(agentId),
   };
+}
+
+const INTERNAL_CARD_SESSION_RE = /(?:^|:)clawsquads:([a-z0-9][a-z0-9-]*):card:/i;
+const WORKBOARD_CARD_SESSION_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9._-]*)$/i;
+
+/**
+ * Parses the active squad/board id from a card session key or active ephemeral lane:
+ * - active ephemeral lane (`activeLane.squadId`)
+ * - internal board card (`agent:<id>:clawsquads:<squadId>:card:<cardId>`)
+ * - OpenClaw Workboard card (`agent:<id>:subagent:workboard-<boardId>-<cardId>`)
+ *
+ * When `knownSquadIds` is provided, Workboard keys match the longest known `<squadId>-` prefix so
+ * hyphenated squad ids (`studio-squad`) resolve unambiguously.
+ */
+export function sessionSquadId(
+  sessionKey: string | undefined,
+  knownSquadIds?: readonly string[],
+  activeLane?: { squadId: string },
+): string | undefined {
+  if (activeLane?.squadId) return activeLane.squadId;
+  if (!sessionKey) return undefined;
+  const internal = INTERNAL_CARD_SESSION_RE.exec(sessionKey);
+  if (internal) return internal[1]!.toLowerCase();
+  const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
+  if (!wb) return undefined;
+  const rest = wb[1]!.toLowerCase();
+  if (knownSquadIds?.length) {
+    let best: string | undefined;
+    for (const id of knownSquadIds) {
+      const lower = id.toLowerCase();
+      if (rest.startsWith(`${lower}-`) && (!best || lower.length > best.length)) best = id;
+    }
+    return best;
+  }
+  const cardMarker = /^([a-z0-9][a-z0-9._-]*?)-card-[a-z0-9._-]+$/.exec(rest);
+  if (cardMarker) return cardMarker[1];
+  const firstDash = rest.indexOf("-");
+  return firstDash > 0 ? rest.slice(0, firstDash) : undefined;
+}
+
+/**
+ * Resolves the active squad id from a session key, probing hyphen boundaries from longest to
+ * shortest against `squadForId` when `knownSquadIds` is omitted.
+ */
+export function resolveSessionSquadId(
+  sessionKey: string | undefined,
+  squadForId?: (squadId: string) => SquadManifest | null | undefined,
+  knownSquadIds?: readonly string[],
+  activeLane?: { squadId: string },
+): string | undefined {
+  if (activeLane?.squadId) return activeLane.squadId;
+  if (!sessionKey) return undefined;
+  const internal = INTERNAL_CARD_SESSION_RE.exec(sessionKey);
+  if (internal) return internal[1]!.toLowerCase();
+  if (knownSquadIds?.length) return sessionSquadId(sessionKey, knownSquadIds);
+  const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
+  if (!wb) return undefined;
+  const rest = wb[1]!.toLowerCase();
+  if (squadForId) {
+    for (let i = rest.length - 1; i > 0; i -= 1) {
+      if (rest[i] !== "-") continue;
+      const candidate = rest.slice(0, i);
+      if (squadForId(candidate)) return candidate;
+    }
+    return undefined;
+  }
+  return sessionSquadId(sessionKey);
+}
+
+/** True when `consumerSquadId` is the agent's home squad or is authorized by its home `sharedWith` list. */
+export function isAuthorizedConsumerInManifests(
+  manifests: readonly SquadManifest[],
+  targetAgentId: string,
+  consumerSquadId: string,
+): boolean {
+  const claim = findNativeAgentClaim(manifests, targetAgentId);
+  if (!claim || claim === "ambiguous" || !("tier" in claim.member)) return false;
+  if (claim.manifest.id === consumerSquadId) return true;
+  return isSharedWithSquad(claim.member, consumerSquadId);
+}
+
+/** True when `consumerSquadId` is the agent's home squad or is authorized by its home `sharedWith` list. */
+export function isAuthorizedConsumer(
+  registry: SquadRegistry,
+  targetAgentId: string,
+  consumerSquadId: string,
+): boolean {
+  const home = registry.byMember(targetAgentId)?.manifest;
+  if (!home) return false;
+  if (home.id === consumerSquadId) return true;
+  const member = listFirstClassMembers(home).find((entry) => entry.id === targetAgentId);
+  return isSharedWithSquad(member, consumerSquadId);
+}
+
+/** True when `consumer` declares a `sharedMembers` ref to `agentId` matching `home` AND `home` authorizes it. */
+export function isAuthorizedSharedRef(
+  home: SquadManifest | null | undefined,
+  consumer: SquadManifest | null | undefined,
+  agentId: string,
+): boolean {
+  if (!home || !consumer || home.id === consumer.id) return false;
+  const ref = listSharedMembers(consumer).find((entry) => entry.id === agentId);
+  if (!ref || ref.homeSquad !== home.id) return false;
+  const member = listFirstClassMembers(home).find((entry) => entry.id === agentId);
+  return isSharedWithSquad(member, consumer.id);
+}
+
+/** Home squad id plus every consumer squad id authorized to reference `agentId` via `sharedMembers`. */
+export function servingSquadsFor(manifests: readonly SquadManifest[], agentId: string): string[] {
+  const claim = findNativeAgentClaim(manifests, agentId);
+  const home = claim && claim !== "ambiguous" && "tier" in claim.member ? claim.manifest : undefined;
+  const ids = new Set<string>();
+  if (home) ids.add(home.id);
+  for (const manifest of manifests) {
+    if (home && manifest.id !== home.id && isAuthorizedSharedRef(home, manifest, agentId)) {
+      ids.add(manifest.id);
+    }
+  }
+  return [...ids];
 }
 
 /** The one sentence every caller-routed tool says to an agent that belongs to no squad. */
@@ -264,17 +404,24 @@ export function assertUniqueAgentClaims(manifest: SquadManifest, registry: Squad
 export function doctorContextFrom(
   registry: SquadRegistry,
   squadId: string,
-): Pick<DoctorContext, "squadsDir" | "otherSquadIds" | "otherSquadMembers" | "registeredTemplates"> {
+): Pick<DoctorContext, "squadsDir" | "otherSquadIds" | "otherSquadMembers" | "registeredTemplates"> & SharedMemberDoctorContext {
   const entries = registry.list();
   const current = entries.find((entry) => entry.id === squadId && entry.manifest)?.manifest;
   const others = entries.filter((entry) => entry.manifest !== null && entry.id !== squadId);
   const otherSquadMembers: Record<string, string> = Object.create(null);
+  const sharedMemberCatalog: Record<string, SharedMemberCatalogEntry> = Object.create(null);
   for (const entry of others) {
     for (const id of nativeAgentIds(entry.manifest!)) otherSquadMembers[id] = entry.id;
+    for (const member of listFirstClassMembers(entry.manifest!)) {
+      sharedMemberCatalog[member.id] = {
+        homeSquad: entry.id,
+        ...(member.sharedWith ? { sharedWith: [...member.sharedWith] } : {}),
+      };
+    }
   }
   const registeredTemplates = Object.fromEntries(current ? listFirstClassMembers(current)
     .flatMap((member) => member.source === "template" && member.template ? [[member.id, member.template]] : []) : []);
-  return { squadsDir: registry.squadsDir, otherSquadIds: others.map((entry) => entry.id), otherSquadMembers, registeredTemplates };
+  return { squadsDir: registry.squadsDir, otherSquadIds: others.map((entry) => entry.id), otherSquadMembers, registeredTemplates, sharedMemberCatalog };
 }
 
 /** The caller of a tool that acts for it: the host must name it, and a claimed id may only agree. */

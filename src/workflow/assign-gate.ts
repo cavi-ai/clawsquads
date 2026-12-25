@@ -50,7 +50,8 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       if (event.toolName !== "squad_assign") return undefined;
       const { member, workflow: workflowId, step: stepId } = (event.params ?? {}) as Record<string, unknown>;
       if (typeof member !== "string") return undefined;
-      const manifest = deps.squadForMember(member);
+      // Resolve from the caller's squad (the board creating the card), falling back to target's home squad.
+      const manifest = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);
       if (manifest) {
         const now = (deps.now ?? Date.now)();
         const refusal = squadBudgetRefusal(manifest, deps.ledger, now, member);
@@ -89,7 +90,7 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
           allowedDecisions: ["allow-once", "deny"],
           onResolution: (decision) => {
             if (decision !== "allow-once" && decision !== "deny") return;
-            const current = deps.squadForMember(member);
+            const current = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);
             const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflowId);
             if (!latest || workflowRevision(latest) !== binding.revision) return;
             if (deps.ledger.listWorkflowApprovals(filter).filter((row) => row.step === step.id).at(-1)?.id !== previous) return;

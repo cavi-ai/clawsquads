@@ -6,15 +6,26 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { boardPortFor } from "./adapters/index.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
-import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { findNativeAgentClaim, isAuthorizedSharedRef } from "../squad/squad-registry.js";
 import { dispatchDiagnostic } from "./dispatch-confinement.js";
 import { verifyBoardDispatch } from "../squad/routing/model-routing.js";
 import { failureText } from "../values.js";
 
-/** The ids of the squads whose coordinator or specialists include `agentId`. */
+/** The ids of the squads whose owned members or authorized `sharedMembers` include `agentId`. */
 export function squadIdsForMember(manifests: readonly SquadManifest[], agentId: string | undefined): string[] {
   if (!agentId) return [];
-  return manifests.filter((manifest) => listFirstClassMembers(manifest).some((member) => member.id === agentId)).map((manifest) => manifest.id);
+  const claim = findNativeAgentClaim(manifests, agentId);
+  const home = claim && claim !== "ambiguous" && "tier" in claim.member ? claim.manifest : undefined;
+  const ids = new Set<string>();
+  for (const manifest of manifests) {
+    if (listFirstClassMembers(manifest).some((member) => member.id === agentId)) {
+      ids.add(manifest.id);
+    } else if (home && listSharedMembers(manifest).some((ref) => ref.id === agentId) && isAuthorizedSharedRef(home, manifest, agentId)) {
+      ids.add(manifest.id);
+    }
+  }
+  return [...ids];
 }
 
 export type FlightState = { running: boolean; again: boolean };

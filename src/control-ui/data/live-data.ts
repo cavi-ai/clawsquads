@@ -12,7 +12,7 @@ import type { RunActivity } from "../../ledger/hooks.js";
 import { readBudgetUsage, type MemberBudgetState, type SquadBudgetState } from "../../ledger/member-budget.js";
 import type { FinishedCard, LedgerSampler, SampleCardsResult } from "../../ledger/sampler.js";
 import type { Ledger, LedgerWorkflowApproval } from "../../ledger/store.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/ephemeral/ephemeral-promotions.js";
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
@@ -37,12 +37,12 @@ export type KnowledgeLive =
   | { enabled: boolean; memorySlot: string | null; store: { key: string; label: string; members: string[] } | null; missing: string[] }
   | { error: string; errorSummary: string };
 export type GatewayMemberIdentity = { name?: string; emoji?: string; avatarUrl?: string };
-export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: boolean; model?: string; workspace?: string; identity?: GatewayMemberIdentity }>;
+export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: boolean; model?: string; workspace?: string; identity?: GatewayMemberIdentity; shared?: true; homeSquad?: string }>;
 export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
 /** One live (not archived) card on the squad's board, for the BOARD kanban. */
 export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** This held card mirrors a current Direct approval checkpoint. */ awaitingDirectApproval?: true; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
 export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary?: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
-export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member"> }>;
+export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member">; shared?: true; homeSquad?: string }>;
 /** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
  * history — both computed on the server from the same pure functions `clawsquads ledger
  * report`/`compare` use, so the panel's RESULTS view and the CLI never disagree. */
@@ -196,7 +196,13 @@ async function readKnowledge(manifest: SquadManifest, deps: LiveDataDeps): Promi
 }
 
 export async function buildLiveData(manifest: SquadManifest, workspaces: Record<string, string>, deps: LiveDataDeps): Promise<LiveData> {
-  const members = listFirstClassMembers(manifest).map((m) => m.id);
+  const owned = listFirstClassMembers(manifest);
+  const ownedMembers = owned.map((m) => m.id);
+  const sharedRefs = listSharedMembers(manifest);
+  const sharedById = new Map(sharedRefs.map((ref) => [ref.id, ref]));
+  const sharedIds = sharedRefs.map((ref) => ref.id);
+  const sharedOutIds = new Set(owned.filter((m) => m.sharedWith?.length).map((m) => m.id));
+  const members = [...ownedMembers, ...sharedIds];
   // OpenShell sees the native execution identity. Guard actions address the manifest role.
   const roles = new Map(nativeAgentClaims(manifest).map(({ agentId, member }) => [agentId, member.id]));
   const agents = [...roles.keys()];
@@ -205,9 +211,11 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const list = await (deps.readHostAgents ? deps.readHostAgents() : listHostAgents(deps.run));
     const roster: GatewayRoster = {};
     for (const id of members) {
+      const sharedRef = sharedById.get(id);
+      const sharedTag = sharedRef ? { shared: true as const, homeSquad: sharedRef.homeSquad } : {};
       const hit = list.find((a) => a.id === id);
       if (!hit) {
-        roster[id] = { known: false, workspaceMatches: false };
+        roster[id] = { known: false, workspaceMatches: false, ...sharedTag };
         continue;
       }
       const identity: GatewayMemberIdentity = {
@@ -217,10 +225,11 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       };
       roster[id] = {
         known: true,
-        workspaceMatches: typeof hit.workspace === "string" && hit.workspace === workspaces[id],
+        workspaceMatches: sharedRef ? true : typeof hit.workspace === "string" && hit.workspace === workspaces[id],
         ...(typeof hit.model === "string" ? { model: hit.model } : {}),
         ...(typeof hit.workspace === "string" ? { workspace: hit.workspace } : {}),
         ...(Object.keys(identity).length ? { identity } : {}),
+        ...sharedTag,
       };
     }
     return roster;
@@ -374,12 +383,30 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       throw new Error("ledger unavailable");
     }
     const now = (deps.now ?? Date.now)();
+    const since30d = now - SUMMARY_WINDOW_MS;
     const { usage: byMember, members: states, squad } = readBudgetUsage(manifest, deps.ledger.store, now, { live: true });
     squadBudget = squad;
     const budgets = new Map(states.map(({ member, ...budget }) => [member, budget]));
     const result: UsageByMember = {};
-    for (const id of members) {
-      const entry = byMember[id];
+    const scopedUsage = (id: string, includeUnscoped: boolean) => {
+      const runs = deps.ledger!.store
+        .listAgentRuns({ member: id, since: since30d })
+        .filter((run) => run.squadId === manifest.id || (includeUnscoped && run.squadId === undefined));
+      let tokens = 0;
+      let lastActivityAt: number | undefined;
+      let model: string | undefined;
+      for (const run of runs) {
+        tokens += run.tokens;
+        if (lastActivityAt === undefined || run.endedAt > lastActivityAt) {
+          lastActivityAt = run.endedAt;
+          if (run.model) model = run.model;
+        }
+      }
+      return { tokens, runs: runs.length, lastActivityAt, model };
+    };
+    for (const id of ownedMembers) {
+      const scoped = sharedOutIds.has(id) ? scopedUsage(id, true) : undefined;
+      const entry = scoped ?? byMember[id];
       const budget = budgets.get(id);
       result[id] = {
         tokens30d: entry?.tokens ?? 0,
@@ -389,6 +416,19 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
         ...(entry?.model !== undefined ? { model: entry.model } : {}),
         source: "ledger",
         ...(budget ? { budget } : {}),
+      };
+    }
+    for (const ref of sharedRefs) {
+      const scoped = scopedUsage(ref.id, false);
+      result[ref.id] = {
+        tokens30d: scoped.tokens,
+        cost30d: null,
+        missingCostEntries: scoped.runs,
+        ...(scoped.lastActivityAt !== undefined ? { lastActivityAt: scoped.lastActivityAt } : {}),
+        ...(scoped.model !== undefined ? { model: scoped.model } : {}),
+        source: "ledger",
+        shared: true,
+        homeSquad: ref.homeSquad,
       };
     }
     return result;
@@ -454,7 +494,14 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       }
       const nowMs = (deps.now ?? Date.now)();
       const since = nowMs - SUMMARY_WINDOW_MS;
-      const allStamps = members.flatMap((member) => ledgerStore.listStamps(member, MAX_STAMPS_PER_MEMBER));
+      const ownedStamps = ownedMembers.flatMap((member) => ledgerStore.listStamps(member, MAX_STAMPS_PER_MEMBER));
+      // Shared members' stamps only appear on this squad's board if they actually ran on this board.
+      const sharedBoardRuns = sharedIds.length
+        ? ledgerStore.listRuns({ panel: { members: sharedIds, boardId: manifest.id, since, stampIds: [] } })
+        : [];
+      const sharedStampIds = [...new Set(sharedBoardRuns.flatMap((run) => (run.stampId ? [run.stampId] : [])))];
+      const sharedStamps = sharedStampIds.length ? ledgerStore.listStamps({ ids: sharedStampIds }) : [];
+      const allStamps = [...ownedStamps, ...sharedStamps];
       // The summary has a time window, but comparisons need the full history of each visible stamp.
       const allRuns = ledgerStore.listRuns({
         panel: { members, boardId: manifest.id, since, stampIds: allStamps.map((s) => s.id) },

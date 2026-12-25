@@ -7,6 +7,7 @@
 import { handoffGuidance } from "../workflow/artifacts.js";
 import {
   listFirstClassMembers,
+  listSharedMembers,
   type SquadManifest,
 } from "../manifest/squad-manifest.js";
 import {
@@ -22,6 +23,8 @@ export type SquadRosterEntry = {
   role?: string;
   domain?: string;
   delegates?: string[];
+  shared?: true;
+  homeSquad?: string;
   isSelf: boolean;
 };
 
@@ -42,37 +45,51 @@ export type SquadRoster = {
 export function buildSquadRoster(manifest: SquadManifest, selfId?: string): SquadRoster {
   const normalizedSelf = selfId?.trim() || undefined;
   const members = listFirstClassMembers(manifest);
-  const knowsSelf = members.some((member) => member.id === normalizedSelf);
+  const shared = listSharedMembers(manifest);
+  const knowsSelf = members.some((member) => member.id === normalizedSelf) || shared.some((ref) => ref.id === normalizedSelf);
   return {
     squadId: manifest.id,
     ...(manifest.name ? { squadName: manifest.name } : {}),
     ...(manifest.sandbox.enabled && manifest.sandbox.backend === "docker" ? { sharedMount: manifest.sharedMount } : {}),
     handoff: handoffGuidance(manifest),
     ...(knowsSelf && normalizedSelf ? { self: normalizedSelf } : {}),
-    members: members.map((member) => ({
-      id: member.id,
-      tier: member.tier,
-      ...(member.role ? { role: member.role } : {}),
-      ...(member.domain ? { domain: member.domain } : {}),
-      ...(member.delegates ? { delegates: member.delegates } : {}),
-      isSelf: member.id === normalizedSelf,
-    })),
+    members: [
+      ...members.map((member) => ({
+        id: member.id,
+        tier: member.tier,
+        ...(member.role ? { role: member.role } : {}),
+        ...(member.domain ? { domain: member.domain } : {}),
+        ...(member.delegates ? { delegates: member.delegates } : {}),
+        isSelf: member.id === normalizedSelf,
+      })),
+      ...shared.map((ref) => ({
+        id: ref.id,
+        tier: "specialist" as const,
+        ...(ref.role ? { role: ref.role } : {}),
+        ...(ref.domain ? { domain: ref.domain } : {}),
+        shared: true as const,
+        homeSquad: ref.homeSquad,
+        isSelf: ref.id === normalizedSelf,
+      })),
+    ],
     ephemerals: profilesForCaller(manifest, normalizedSelf).map((profile) => resolveEphemeralProfile(manifest, profile)),
   };
 }
 
 /** Compact text for the tool result body; details carry the structured roster. */
 export function formatSquadRoster(roster: SquadRoster): string {
-  const lines = [
-    `Squad ${roster.squadName ?? roster.squadId} — ${roster.members.length} standing member(s).`,
-    roster.handoff,
-    "",
-  ];
+  const sharedCount = roster.members.filter((m) => m.shared).length;
+  const ownedCount = roster.members.length - sharedCount;
+  const header = sharedCount
+    ? `Squad ${roster.squadName ?? roster.squadId} — ${ownedCount} standing member(s), ${sharedCount} shared service(s).`
+    : `Squad ${roster.squadName ?? roster.squadId} — ${roster.members.length} standing member(s).`;
+  const lines = [header, roster.handoff, ""];
   for (const member of roster.members) {
     const marker = member.isSelf ? " (you)" : "";
+    const sharedBadge = member.shared && member.homeSquad ? ` [Shared · from ${member.homeSquad}]` : "";
     const domain = member.domain ? ` [domain: ${member.domain}]` : "";
     lines.push(
-      `- ${member.id}${marker} — ${member.tier}${member.role ? `, ${member.role}` : ""}${domain}` +
+      `- ${member.id}${marker} — ${member.tier}${member.role ? `, ${member.role}` : ""}${sharedBadge}${domain}` +
         (member.delegates ? ` · may spawn ${member.delegates.join(", ")}` : ""),
     );
   }

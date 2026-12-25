@@ -1,11 +1,11 @@
 // Server-side layout for "How the squad is wired". Positions are a pure function of the manifest: the
 // coordinator on top, specialists in domain order, scoped profiles under their owner and a shared pool
 // last. Rows wrap inside a fixed width, and the page only draws what it is given.
-import { type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 
-export type GraphNode = { id: string; kind: "coordinator" | "specialist" | "ephemeral"; x: number; y: number; w: number; h: number };
+export type GraphNode = { id: string; kind: "coordinator" | "specialist" | "shared" | "ephemeral"; x: number; y: number; w: number; h: number };
 /** Shared profiles have no single caller. A scoped spawn always names its owner. */
-export type GraphEdge = { kind: "assign" | "delegate" | "spawn"; from?: string; to: string[]; d: string };
+export type GraphEdge = { kind: "assign" | "delegate" | "spawn" | "shared"; from?: string; to: string[]; d: string };
 /** One run of same-domain specialists inside a row; its label sits in the band above the cards. */
 export type GraphDomain = { id: string; x: number; y: number; w: number; h: number };
 export type GraphCaption = { x: number; y: number; text: string; anchor: "start" | "middle" | "end" };
@@ -18,7 +18,7 @@ const COMPACT: Sizes = { maxWidth: 380, side: 20, coordW: 220, nodeW: 164, ephW:
 const NODE_H = 84, EPH_H = 66, TOP = 12, TRUNK = 40, DROP = 18, LABEL_BAND = 22, ROW_GAP = 14, POOL_GAP = 12, TIER_GAP = 34, BRACKET = 10, BOTTOM = 12, CORNER = 8;
 
 type Point = [number, number];
-type Member = { id: string; domain?: string };
+type Member = { id: string; domain?: string; isShared?: true };
 
 /** An orthogonal polyline as an SVG path with rounded corners. */
 function route(points: Point[]): string {
@@ -58,6 +58,11 @@ export function layoutSquadGraph(manifest: SquadManifest, opts: { compact?: bool
   for (const specialist of manifest.specialists) {
     if (!specialist.domain) loose.push({ id: specialist.id });
     else byDomain.set(specialist.domain, [...(byDomain.get(specialist.domain) ?? []), { id: specialist.id, domain: specialist.domain }]);
+  }
+  for (const shared of listSharedMembers(manifest)) {
+    const entry: Member = { id: shared.id, ...(shared.domain ? { domain: shared.domain } : {}), isShared: true };
+    if (!shared.domain) loose.push(entry);
+    else byDomain.set(shared.domain, [...(byDomain.get(shared.domain) ?? []), entry]);
   }
   const standing = [...[...byDomain.values()].flat(), ...loose];
   const columns = (w: number) => Math.max(1, Math.floor((s.maxWidth - 2 * s.side + s.gap) / (w + s.gap)));
@@ -103,6 +108,9 @@ export function layoutSquadGraph(manifest: SquadManifest, opts: { compact?: bool
     const x0 = Math.round(cx - blockW(standingRows, s.nodeW) / 2);
     const railL = x0 - Math.round(s.side / 2);
     const routes: string[] = [];
+    const sharedRoutes: string[] = [];
+    const ownedIds: string[] = [];
+    const sharedIds: string[] = [];
     const positions = new Map(standingRows.flatMap((row, r) => row.map((m, i) => [m.id, { r, i, x: x0 + i * (s.nodeW + s.gap) + s.nodeW / 2 }] as const)));
     const delegates = manifest.specialists.flatMap((m) => (m.delegates ?? []).map((id) => {
       const a = positions.get(m.id)!;
@@ -117,9 +125,17 @@ export function layoutSquadGraph(manifest: SquadManifest, opts: { compact?: bool
       for (const [i, member] of row.entries()) {
         const x = x0 + i * (s.nodeW + s.gap);
         const c = x + s.nodeW / 2;
-        nodes.push({ id: member.id, kind: "specialist", x, y: cardY, w: s.nodeW, h: NODE_H });
-        if (r === 0) routes.push(route([[cx, coordBottom], [cx, firstBus], [c, firstBus], [c, cardY]]));
-        else routes.push(route([[cx, coordBottom], [cx, firstBus], [railL, firstBus], [railL, busY], [c, busY], [c, cardY]]));
+        nodes.push({ id: member.id, kind: member.isShared ? "shared" : "specialist", x, y: cardY, w: s.nodeW, h: NODE_H });
+        const d = r === 0
+          ? route([[cx, coordBottom], [cx, firstBus], [c, firstBus], [c, cardY]])
+          : route([[cx, coordBottom], [cx, firstBus], [railL, firstBus], [railL, busY], [c, busY], [c, cardY]]);
+        if (member.isShared) {
+          sharedRoutes.push(d);
+          sharedIds.push(member.id);
+        } else {
+          routes.push(d);
+          ownedIds.push(member.id);
+        }
         const run = domains[domains.length - 1];
         if (member.domain && i > 0 && row[i - 1]!.domain === member.domain && run) run.w = x + s.nodeW - run.x;
         else if (member.domain) domains.push({ id: member.domain, x, y: cardY - band, w: s.nodeW, h: band + NODE_H });
@@ -142,7 +158,12 @@ export function layoutSquadGraph(manifest: SquadManifest, opts: { compact?: bool
       }
       busY = bottom + ROW_GAP;
     }
-    edges.unshift({ kind: "assign", from: coordId, to: standing.map((member) => member.id), d: routes.join(" ") });
+    if (sharedIds.length) {
+      edges.unshift({ kind: "shared", from: coordId, to: sharedIds, d: sharedRoutes.join(" ") });
+    }
+    if (ownedIds.length) {
+      edges.unshift({ kind: "assign", from: coordId, to: ownedIds, d: routes.join(" ") });
+    }
     // Local pairs share a short, labelled U below their cards. Wrapped links run around the
     // outside of the grid so they cannot cut through a specialist or its profiles.
     for (const { from, to, a, b, adjacent } of delegates) {

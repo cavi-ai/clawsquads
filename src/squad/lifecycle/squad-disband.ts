@@ -6,7 +6,7 @@ import path from "node:path";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { memberFolder } from "../../host/member/member-folder.js";
 import { removeManifestHistory, SQUAD_HISTORY_DIR } from "../../manifest/squad-history.js";
-import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { removeMemberNotes, removeMemberSkill } from "../../profiles/member/member-note.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
@@ -26,6 +26,11 @@ export type DisbandDeps = {
   /** Unwrites the per-member config `up` wrote. Without it the config is left and reported. */
   mutateConfig?: DisbandConfigWriter;
   listAgents?: (run: ClawCommandRunner) => Promise<HostAgent[]>;
+  /** Optional registry or sibling manifests checked to guard against breaking cross-squad sharedMembers refs. */
+  registry?: SquadRegistry;
+  otherManifests?: readonly SquadManifest[];
+  /** Override the home-squad disband guard when other squads still reference its members. */
+  allowSharedConsumers?: boolean;
 };
 
 export type DisbandResult = {
@@ -37,7 +42,29 @@ export type DisbandResult = {
   /** Folders inside the squad folder that were left in place. */
   kept: string[];
   config: "removed" | "left";
+  /** Present when disbanding proceeded despite consumer squads still referencing a member. */
+  warnings?: string[];
 };
+
+export type SharedConsumerRef = { memberId: string; consumerSquadId: string };
+
+/** Lists every other squad's `sharedMembers` reference pointing at a standing member owned by `manifest`. */
+export function sharedConsumersOf(
+  manifest: SquadManifest,
+  otherManifests: readonly SquadManifest[],
+): SharedConsumerRef[] {
+  const owned = new Set(listFirstClassMembers(manifest).map((member) => member.id));
+  const refs: SharedConsumerRef[] = [];
+  for (const other of otherManifests) {
+    if (other.id === manifest.id) continue;
+    for (const ref of listSharedMembers(other)) {
+      if (ref.homeSquad === manifest.id && owned.has(ref.id)) {
+        refs.push({ memberId: ref.id, consumerSquadId: other.id });
+      }
+    }
+  }
+  return refs;
+}
 
 const realOrUndefined = (target: string) => fs.realpath(target).catch(() => undefined);
 const isInside = (root: string, target: string) => target !== root && target.startsWith(root + path.sep);
@@ -70,10 +97,24 @@ async function removeEmptyDir(dir: string): Promise<void> {
  * managed one; nothing outside it is deleted, and a member workspace is only ever edited.
  */
 export async function disbandSquad(deps: DisbandDeps, manifest: SquadManifest, squadDir: string): Promise<DisbandResult> {
+  const siblings =
+    deps.otherManifests ??
+    deps.registry?.list().flatMap((entry) => (entry.manifest && entry.id !== manifest.id ? [entry.manifest] : [])) ??
+    [];
+  const consumers = sharedConsumersOf(manifest, siblings);
+  const warnings = consumers.map(
+    (ref) => `squad ${JSON.stringify(ref.consumerSquadId)} still references shared member ${JSON.stringify(ref.memberId)} from ${JSON.stringify(manifest.id)}`,
+  );
+  if (consumers.length && !deps.allowSharedConsumers) {
+    throw new Error(
+      `Cannot disband squad ${JSON.stringify(manifest.id)} while other squads still reference its shared members: ${warnings.join("; ")}. Remove those sharedMembers entries first or pass allowSharedConsumers: true.`,
+    );
+  }
   return withWorkflowScheduleLock(manifest.id, async () => {
     const schedules = await removeWorkflowSchedules(deps.run, manifest.id);
     if (!schedules.ok) throw new Error(schedules.errors.join("\n"));
-    return disbandAfterUnscheduling(deps, manifest, squadDir);
+    const result = await disbandAfterUnscheduling(deps, manifest, squadDir);
+    return warnings.length ? { ...result, warnings } : result;
   });
 }
 

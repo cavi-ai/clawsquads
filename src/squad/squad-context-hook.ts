@@ -10,7 +10,8 @@ import { isDirectorRole } from "../profiles/director-profiles.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
-import { listFirstClassMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
+import { isAuthorizedSharedRef, resolveSessionSquadId } from "./squad-registry.js";
 import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
 
 /** Longest block added to a specialist's prompt: it is paid on every turn. */
@@ -27,6 +28,8 @@ export type SquadContextDeps = {
   readHostConfig: () => unknown;
   /** Optional lookup for resolving an active spawned lane's squad manifest. */
   squadForId?: (squadId: string) => SquadManifest | undefined;
+  /** Optional list of known squad ids for disambiguating hyphenated Workboard session keys. */
+  squadIds?: () => string[];
   /** Optional lookup mapping a spawned sessionKey to its active ephemeral lane. */
   activeLaneForSession?: (sessionKey: string | undefined) => { squadId: string; profileId: string } | undefined;
   /** Text for the start of this agent's turn, such as what became of a proposal it wrote in chat. */
@@ -129,6 +132,28 @@ function directorRouting(lanes: readonly SquadEphemeral[], budget: number): stri
   return lines.join("\n");
 }
 
+/** Concise service-card context injected when a shared specialist executes a card on a consumer squad's board. */
+function serviceCardContext(
+  homeManifest: SquadManifest,
+  consumerManifest: SquadManifest,
+  ref: SquadSharedRef,
+  hostConfig: unknown,
+): string {
+  const role = ref.role?.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+  const rolePart = role ? ` (${JSON.stringify(role)})` : "";
+  const domainPart = ref.domain ? `, domain ${ref.domain}` : "";
+  const handoffLine = usesInternalHandoff(consumerManifest, hostConfig) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : HANDOFF_INSTRUCTION;
+  const lines = [
+    `## Squad service-card context`,
+    `You are \`${ref.id}\`${rolePart}, home squad \`${homeManifest.id}\`, serving a card on consumer squad \`${consumerManifest.id}\`${domainPart}.`,
+    `Your home workspace SKILL.md stays owned by \`${homeManifest.id}\`.`,
+    `Memory scope in this session is strictly limited to \`${consumerManifest.id}\`'s squad-shared scope (\`shared: true\`); private home and consumer member notes are isolated.`,
+    handoffLine,
+  ];
+  const text = lines.join("\n");
+  return text.length <= SQUAD_CONTEXT_MAX_CHARS ? text : `${text.slice(0, SQUAD_CONTEXT_MAX_CHARS - 1).trimEnd()}…`;
+}
+
 /** A run a member started with sessions_spawn. A Workboard card's own session is keyed `subagent:workboard-<board>-<card>`. */
 export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
@@ -148,6 +173,16 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   if (!member) return undefined;
   if (isSpawnedRun(sessionKey)) {
     return `## Squad context\nThis run was started with sessions_spawn under the agent id \`${member.id}\`, a member of squad \`${manifest.id}\`. In this run you are not that member and you hold no Workboard card: do the one task you were given and reply with what you made, giving the full path of each file.`;
+  }
+  if (deps.squadForId && sessionKey) {
+    const sid = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
+    if (sid && sid !== manifest.id) {
+      const consumerManifest = deps.squadForId(sid);
+      if (consumerManifest && isAuthorizedSharedRef(manifest, consumerManifest, agentId)) {
+        const ref = listSharedMembers(consumerManifest).find((entry) => entry.id === agentId);
+        if (ref) return serviceCardContext(manifest, consumerManifest, ref, deps.readHostConfig());
+      }
+    }
   }
 
   const hostConfig = deps.readHostConfig();
