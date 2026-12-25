@@ -402,6 +402,31 @@ describe("renderMcpProfilerDrawer", () => {
     expect(html).toContain('data-mcp-pick="studio-video" checked');
     expect(html).toContain("Add selected (1)");
   });
+
+  it("renders connected gateway MCP servers with This squad badge, Inspect & split, and collapsed paste fallback", () => {
+    const f = load(["mcpDraft", "buildSampleMcpCatalog350", "mcpUsedProfileIds", "renderMcpProfilerDrawer"], {
+      esc,
+      errorsMarkup: () => "",
+      progressMarkup: () => "",
+      SNAPSHOT: { manifest: { coordinator: { id: "bobby-digital" }, ephemerals: [] } },
+      state: {
+        mcpDraft: { rawTools: "", maxPerProfile: "20", prefix: "" },
+        mcpServers: [
+          { name: "bobby-browser", enabled: true, transport: "stdio", agents: ["bobby-digital"], inSquadAgents: ["bobby-digital"], filterCount: 0, excludeCount: 0, canProbe: true },
+          { name: "gmail", enabled: true, transport: "stdio", agents: ["margaret"], inSquadAgents: [], filterCount: 8, excludeCount: 0, canProbe: true },
+        ],
+        mcpSelectedServers: { "bobby-browser": true },
+        mcpPluginGroups: [{ id: "plugin:workboard", label: "workboard", toolCount: 39, tools: ["workboard_list"] }],
+      },
+    });
+    const html = f.renderMcpProfilerDrawer!() as string;
+    expect(html).toContain("Connected MCP servers");
+    expect(html).toContain("This squad");
+    expect(html).toContain("Inspect &amp; split (1)");
+    expect(html).toContain('data-mcp-inspect="bobby-browser"');
+    expect(html).toContain("Gateway plugin toolsets (1)");
+    expect(html).toContain('<details class="mcp-manual"><summary>Paste custom tool list (JSON or text)</summary>');
+  });
 });
 
 describe("member and ephemeral facts profile parity", () => {

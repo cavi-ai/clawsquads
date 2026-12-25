@@ -298,7 +298,7 @@ function render(discardDrawerDraft) {
   restoreDetailsOpen(keptOpen);
   state.draft = draft;
   ensureCatalog();
-  document.getElementById("drawer").classList.toggle("wf-wide", state.add === "workflow");
+  document.getElementById("drawer").classList.toggle("wf-wide", state.add === "workflow" || state.add === "mcp");
   document.getElementById("drawer").innerHTML = renderDrawer();
   applyDraft();
   var skinPick = document.querySelector('#drawer select[data-f="skin"]');
@@ -308,6 +308,7 @@ function render(discardDrawerDraft) {
   ensureHostScan(drawerHostAgent());
   ensureFullDoctor();
   if (state.add && state.add.indexOf("scan:") === 0 && !state.discover && !state.discoverBusy) fetchDiscoverEphemerals();
+  if (state.add === "mcp" && !state.mcpServers && !state.mcpServersBusy && !state.mcpServersError) fetchMcpServers();
   // A freshly opened form takes keyboard focus on its first field, so the tab is usable without a
   // mouse and a keyboard-driven operator lands where typing makes sense. The Who step and the shape
   // picker have tiles instead of fields — a disabled tile (the Existing-agent tile while the
