@@ -42,6 +42,8 @@ export type RecallQuery = {
 
 export type RecallHit = {
   fact: MemoryFact;
+  /** An external search result with no writable squad record. */
+  readOnly?: true;
   /** Lower is a better match (FTS5 rank). Compare hits, do not read it as a percentage. */
   score: number;
 };

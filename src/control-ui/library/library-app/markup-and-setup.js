@@ -39,16 +39,16 @@ function libraryReaderMarkup(item, snapshot, doc, send) {
   var meta = esc(item.kind) + " · " + esc(item.owner) + (item.updatedAt ? " · " + esc(agoIso(item.updatedAt)) : "");
   var html = '<div class="lib-reader-head">' + crumb + '<h3>' + esc(item.kind === "fact" ? "Fact" : item.title) + '</h3><div class="dim">' + meta + "</div></div>";
   if (item.kind === "fact") {
-    var scopes = (snapshot && snapshot.memory && snapshot.memory.scopes) || [];
-    var fact = null;
-    for (var s2 = 0; s2 < scopes.length; s2++) if (scopes[s2].label === item.ref.scope) fact = (scopes[s2].facts || [])[item.ref.index];
-    if (!fact) return html + '<div class="dim">This fact is no longer in the squad memory.</div>';
+    var fact = item.ref;
     html += '<div class="lib-doc"><p>' + esc(fact.text) + "</p>";
     if (fact.tags && fact.tags.length) {
       html += '<div class="lib-meta-bar">' + fact.tags.map(function (t) { return '<button type="button" class="lib-tag-pill" data-lib-tag="' + esc(t) + '">#' + esc(t) + "</button>"; }).join("") + "</div>";
     }
     if (fact.source) html += '<p class="dim">Source: ' + esc(fact.source) + "</p>";
     if (fact.createdAt) html += '<p class="dim">Created ' + esc(agoIso(fact.createdAt)) + "</p>";
+    if (fact.id) {
+      html += '<div class="lib-meta-bar"><button type="button" class="btn ghost sm" data-lib-forget="' + esc(fact.id) + '">Forget fact</button></div>';
+    }
     return html + "</div>";
   }
   if (!doc || doc.key !== item.key || doc.loading) return html + '<div class="dim">Opening…</div>';

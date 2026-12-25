@@ -98,6 +98,26 @@ describe("libraryCounters", () => {
     const { libraryCounters } = loadCountersHelper();
     expect(libraryCounters(null)).toEqual({ facts: 0, factsByScope: [], pagesByKind: {}, shown: 0, total: 0, files: 0 });
   });
+
+  it("renders a Forget fact button with the fact id in the library reader", () => {
+    const { libraryItems, libraryReaderMarkup } = loadListHelpers();
+    const snap = {
+      memory: {
+        dir: "/m",
+        scopes: [
+          { label: "squad", scope: {}, facts: [{ id: "deadbeef1234", text: "Durable note", tags: [], adopted: false }] },
+          { label: "squad", scope: { domain: "squad" }, facts: [{ id: "domain-note", text: "Domain note", tags: ["domain"], adopted: false }] },
+        ],
+      },
+    };
+    const [item, domainItem] = libraryItems(snap);
+    const html = libraryReaderMarkup(item, snap, null);
+    expect(html).toContain('data-lib-forget="deadbeef1234"');
+    expect(html).toContain("Forget fact");
+    expect(html).toContain("Durable note");
+    expect(html).not.toContain("Domain note");
+    expect(libraryReaderMarkup(domainItem, snap, null)).toContain('data-lib-forget="domain-note"');
+  });
 });
 
 describe("bodyPosition", () => {

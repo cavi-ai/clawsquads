@@ -231,7 +231,7 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
   }
   // The action changed the squad (cards, members, config): the next live read must be built after it.
   if (!boardWrite) expireLive(current);
-  if (parsed.action === "clip-create" || parsed.action === "library-setup") expireLibrary(current);
+  if (parsed.action === "clip-create" || parsed.action === "library-setup" || parsed.action === "memory-forget") expireLibrary(current);
   const guardEdit = parsed.action === "openshell-allow" || parsed.action === "openshell-revoke";
   if (guardEdit && deps.readGuard) expireGuard(deps.readGuard, current.id);
   if ((parsed.action === "openshell-allow" && result.scope === "always") || parsed.action === "openshell-revoke" || parsed.action === "openshell-policies-apply") {

@@ -18,7 +18,7 @@ import { syncSquadMemberDocs } from "./src/profiles/member/member-sync.js";
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "./src/memory/memory-tools.js";
 import { createSquadMemoryCorpusSupplement } from "./src/memory/corpus-supplement.js";
 import { searchNativeCanonicalMemory } from "./src/memory/adapters/native-canonical-recall.js";
-import { openclawCanonicalMemoryAdapter } from "./src/memory/adapters/openclaw-canonical-adapter.js";
+import { knowledgeMemoryAdapter, openclawCanonicalMemoryAdapter } from "./src/memory/adapters/index.js";
 import { registerSquadTools } from "./src/tools.js";
 import { registerSquadWorkflowTool } from "./src/workflow/workflow-proposal-tool.js";
 import { registerSquadPlanContextTool } from "./src/squad/lifecycle/squad-plan-context.js";
@@ -225,7 +225,11 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     registerSquadMemoryTools(api, {
       router,
       storeFor: memoryStoreFor,
-      canonicalRecall: { adapterId: openclawCanonicalMemoryAdapter.id, search: searchNativeCanonicalMemory },
+      canonicalRecall: {
+        adapterId: openclawCanonicalMemoryAdapter.id,
+        adapterIds: [knowledgeMemoryAdapter.id, openclawCanonicalMemoryAdapter.id],
+        search: searchNativeCanonicalMemory,
+      },
     });
     // Serves the same squad facts to the host's own memory_search/memory_get, next to its other
     // memory sources, rather than only through squad_memory_recall.

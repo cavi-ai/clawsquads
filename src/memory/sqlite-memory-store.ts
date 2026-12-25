@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import { factId, atomicWrite, withWriteLock } from "./fact-file.js";
 import { withImmediateTx } from "../ledger/sqlite-tx.js";
-import { parseFacts, serializeFacts, detectDrift, type SquadFact } from "./fact-format.js";
+import { parseFacts, serializeFacts, detectDrift, normalizeFactText, type SquadFact } from "./fact-format.js";
 import { factsFilePath, indexPath } from "./paths.js";
 import type {
   ForgetOptions,
@@ -82,7 +82,7 @@ export class SquadMemoryStore implements MemoryStore {
   }
 
   async remember(input: RememberInput): Promise<MemoryFact> {
-    const text = input.text.trim();
+    const text = normalizeFactText(input.text);
     if (!text) {
       throw new Error("remember(): text is empty");
     }

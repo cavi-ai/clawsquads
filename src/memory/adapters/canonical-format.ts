@@ -13,6 +13,7 @@ export function mergeCanonicalRecall(localHits: readonly RecallHit[], remoteHits
     const now = hit.updatedAt ?? new Date().toISOString();
     merged.push({
       fact: { id, text: hit.snippet, scope, source: hit.source ?? hit.sourcePath ?? hit.corpus, createdAt: now, updatedAt: now },
+      readOnly: true,
       score: -hit.score,
     });
   }

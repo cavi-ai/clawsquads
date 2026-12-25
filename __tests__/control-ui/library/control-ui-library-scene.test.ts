@@ -96,6 +96,7 @@ function load(opts: { state?: Record<string, unknown>; motion?: boolean; dpr?: n
   const names2 = Object.keys({} as Record<string, never>);
   const body =
     extractFunction(PANEL_APP_SOURCE, "esc") +
+    "\n" + extractFunction(PANEL_APP_SOURCE, "errorsMarkup") +
     "\n" + LIBRARY_APP_SOURCE +
     "\nreturn { " + ["libraryOrbitRadii", "libraryMoonSlots", "librarySceneBuild", "libraryItems", "libraryPlanets", "libraryPlace", "libraryFitCamera", "libraryLabelPlan", "libraryPlaceLabels", "libraryMatchMap", "libraryNodeListMarkup", "libraryCanvasLabel", "librarySunLabel", "libraryBackingSize", "libraryPlanetDiameter", "renderLibrary", "libraryScene", "drawSpace"].join(", ") + " };";
   void names2;

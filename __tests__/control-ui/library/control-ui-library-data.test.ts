@@ -3,9 +3,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, type TestContext } from "vitest";
 
 import type { OpenClawPluginApi } from "../../../api.js";
+import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { SquadMemoryStore } from "../../../src/memory/sqlite-memory-store.js";
+import { resolveSquadMemoryDir } from "../../../src/squad/squad-memory.js";
 import {
   buildLibrarySnapshot,
   createLibraryCache,
@@ -18,6 +21,8 @@ import {
 import type { LiveSource } from "../../../src/control-ui/data/live-data.js";
 import { PANEL_PATH, registerControlUiPanel } from "../../../src/control-ui/register.js";
 import { readPageFor, readWikiFor } from "../../../src/control-ui/register/wiki-reader.js";
+import { registerMemoryAdapter } from "../../../src/memory/adapters/index.js";
+import { factId } from "../../../src/memory/fact-file.js";
 import { factsFilePath } from "../../../src/memory/paths.js";
 import { serializeFacts, type SquadFact } from "../../../src/memory/fact-format.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
@@ -116,9 +121,8 @@ it("opens each agent's own wiki page even when a third vault is missing", async 
   expect(await readWikiFor(config)(["rue"])).toMatchObject({ ok: false, reason: expect.stringContaining("vault not found") });
 });
 
-it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("opens same-named wiki pages and follows a link in the selected vault in Chrome", async ({ onTestFinished }) => {
+async function openLibraryInChrome(dir: string, manifest: SquadManifest, onTestFinished: TestContext["onTestFinished"], config?: () => unknown) {
   const { chromium } = await import("playwright-core");
-  const { dir, config, manifest } = await agentWikiFixture();
   type Route = Parameters<OpenClawPluginApi["registerHttpRoute"]>[0];
   const routes = new Map<string, Route["handler"]>();
   const api = {
@@ -148,6 +152,12 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("opens same-named wiki pages an
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=${manifest.id}#library`);
+  return page;
+}
+
+it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("opens same-named wiki pages and follows a link in the selected vault in Chrome", async ({ onTestFinished }) => {
+  const { dir, config, manifest } = await agentWikiFixture();
+  const page = await openLibraryInChrome(dir, manifest, onTestFinished, config);
   const reader = page.locator("#lib-rail");
   await page.locator('[data-lib-item="page:atlas/concepts/roadmap.md"]').click();
   await reader.getByText("atlas roadmap", { exact: true }).waitFor();
@@ -155,6 +165,42 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("opens same-named wiki pages an
   await reader.getByRole("button", { name: "concepts/roadmap", exact: true }).click();
   await reader.getByText("vale roadmap", { exact: true }).waitFor();
   expect(await page.locator('[data-lib-item="page:vale/concepts/roadmap.md"]').getAttribute("aria-current")).toBe("true");
+}, 30_000);
+
+it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("forgets the selected fact across same-named scopes and shows stale deletion errors in Chrome", async ({ onTestFinished }) => {
+  const dir = await tempRoot("library-forget-");
+  const manifest = twoDomainManifest(path.join(dir, "private"), path.join(dir, "shared"));
+  manifest.specialists[0]!.domain = "squad";
+  const baseDir = resolveSquadMemoryDir(manifest);
+  const sharedText = "Handwritten squad fact";
+  const domainText = "Domain fact to keep";
+  await fs.mkdir(baseDir, { recursive: true });
+  await fs.writeFile(factsFilePath(baseDir, {}), `# Memory: squad\n\n- ${sharedText}\n`);
+  const store = new SquadMemoryStore({ baseDir });
+  onTestFinished(() => store.close());
+  const domainFact = await store.remember({ text: domainText, scope: { domain: "squad" }, tags: ["domain-only"] });
+
+  const page = await openLibraryInChrome(dir, manifest, onTestFinished);
+  const reader = page.locator("#lib-rail");
+  const squadRow = page.getByRole("button", { name: `fact ${sharedText}` });
+  const domainRow = page.getByRole("button", { name: `fact ${domainText}` });
+  await page.getByRole("button", { name: "#domain-only 1" }).click();
+  await domainRow.waitFor();
+  await squadRow.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Clear tag" }).click();
+  await squadRow.click();
+  await reader.getByText(sharedText, { exact: true }).waitFor();
+  expect(await reader.getByRole("button", { name: "Forget fact" }).getAttribute("data-lib-forget")).toBe(factId(sharedText));
+  await reader.getByRole("button", { name: "Forget fact" }).click();
+  await squadRow.waitFor({ state: "hidden" });
+  expect(await store.get(factId(sharedText))).toBeUndefined();
+  expect(await store.get(domainFact.id)).toMatchObject({ text: domainText });
+
+  await domainRow.click();
+  await reader.getByText(domainText, { exact: true }).waitFor();
+  expect(await store.forget(domainFact.id)).toBe(true);
+  await reader.getByRole("button", { name: "Forget fact" }).click();
+  await reader.getByText(`Fact ${domainFact.id} was not found in squad memory.`, { exact: true }).waitFor();
 }, 30_000);
 
 describe("buildLibrarySnapshot: memory scopes", () => {
@@ -363,5 +409,47 @@ describe("readSharedFile", () => {
     const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
     expect(snapshot.shared.files).toEqual([]);
     expect((await readSharedFile(dir, "clips/private.md")).ok).toBe(false);
+  });
+
+  it("removes a fact through the memory-forget panel action and clears it from the library snapshot", async () => {
+    const dir = await shared();
+    const privateRoot = await shared();
+    const manifest = twoDomainManifest(privateRoot, dir);
+    const store = new SquadMemoryStore({ baseDir: resolveSquadMemoryDir(manifest) });
+    let id = "";
+    try {
+      id = (await store.remember({ text: "Noise fact to remove", scope: {} })).id;
+    } finally {
+      store.close();
+    }
+    const deps = {
+      getManifest: () => manifest,
+      manifestPath: path.join(dir, "squad.json"),
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      identitySet: async () => ({ ok: true as const }),
+      upsertBoard: async () => ({ ok: true as const, boardId: manifest.id }),
+      createCard: async () => ({ ok: true as const, cardId: "c1" }),
+      createLinkedCard: async () => ({ ok: true as const, cardId: "c2" }),
+      mkdir: async () => undefined,
+      writeNewFile: async () => {},
+      getLiveCards: async () => [],
+    };
+    expect(await runPanelAction(deps, "memory-forget", {})).toMatchObject({ ok: false });
+    const readOnlyAdapter = "test-read-only-memory";
+    registerMemoryAdapter({
+      id: readOnlyAdapter,
+      label: "Read-only test adapter",
+      description: "Read-only memory",
+      capabilities: { writable: false, scoped: true, fts: false, canonicalCorpus: false, knowledgeVault: false },
+      createStore: ({ baseDir }) => new SquadMemoryStore({ baseDir }),
+    });
+    const readOnlyDeps = { ...deps, getManifest: () => ({ ...manifest, memory: { ...manifest.memory, adapter: readOnlyAdapter } }) };
+    expect(await runPanelAction(readOnlyDeps, "memory-forget", { id })).toMatchObject({ ok: false, errors: [expect.stringContaining("read-only")] });
+
+    expect(await runPanelAction(deps, "memory-forget", { id })).toEqual({ ok: true, id, removed: true });
+    expect(await runPanelAction(deps, "memory-forget", { id })).toMatchObject({ ok: false });
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: wikiReader(okWiki()).read });
+    const squadFacts = snapshot.memory.scopes.find((s) => s.label === "squad")?.facts ?? [];
+    expect(squadFacts).toEqual([]);
   });
 });

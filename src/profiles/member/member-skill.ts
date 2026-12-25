@@ -74,7 +74,7 @@ export function renderMemberSkill(manifest: SquadManifest, member: SquadFirstCla
     "## Shared knowledge",
     "",
     "- How files are shared is decided each turn: read the `## Squad context` block in your system prompt. A `Shared folder:` line names the folder for team references, decisions and the handoff files a card places there. A `Workboard handoff:` line means there is no shared folder: follow that line (`workboard_attachment_add`, `squad_handoff`). With neither line, put the result in your card's completion summary. Keep drafts in your own workspace.",
-    "- `squad_memory_store` saves a fact for the squad (`shared: true`) or for yourself, `squad_memory_recall` finds one, and `squad_memory_forget` removes one by the id recall shows in square brackets.",
+    "- `squad_memory_store` saves a durable fact, decision, preference, or convention for the squad (`shared: true`) or for yourself (never transient blockers, `BLOCKER_V1` escalations, card status, or turn logs — put those on the Workboard card). `squad_memory_recall` finds squad facts and read-only external memory. `squad_memory_forget` removes a squad fact by the id recall shows in square brackets.",
     '- `memory_search` with `corpus: "all"` searches the squad\'s shared memory along with your own.',
     ...(projects.length
       ? [

@@ -13,6 +13,7 @@ import { clipSummary, readClipNote, type ClipSummary } from "../../clip/note.js"
 import { CLIP_READER_MAX_BYTES } from "../../clip/storage.js";
 import { outputNames } from "../../workflow/artifacts.js";
 import { memberFolder } from "../../host/member/member-folder.js";
+import { factId } from "../../memory/fact-file.js";
 import { parseFacts } from "../../memory/fact-format.js";
 import { factsFilePath } from "../../memory/paths.js";
 import type { MemoryScope } from "../../memory/types.js";
@@ -51,7 +52,7 @@ export type LibraryWiki = {
   skipped: number;
   agents: Record<string, number>;
 };
-export type LibraryFact = { id?: string; text: string; tags: string[]; source?: string; createdAt?: string; updatedAt?: string; adopted: boolean };
+export type LibraryFact = { id: string; text: string; tags: string[]; source?: string; createdAt?: string; updatedAt?: string; adopted: boolean };
 export type LibraryScope = { label: string; scope: MemoryScope; facts: LibraryFact[]; error?: string };
 export type LibrarySharedFile = { name: string; path: string; kind: "file" | "dir"; bytes: number; mtime: string; hidden: boolean; clip?: ClipSummary };
 /** The newest clip notes one snapshot lists. */
@@ -102,7 +103,7 @@ async function readScopeFacts(memoryDir: string, scope: MemoryScope, readFileFn:
     return { facts: [], error: formatErrorMessage(error) };
   }
   const facts: LibraryFact[] = parseFacts(raw).map((f) => ({
-    ...(f.id !== undefined ? { id: f.id } : {}),
+    id: f.id ?? factId(f.text, scope),
     text: f.text,
     tags: f.tags ? [...f.tags] : [],
     ...(f.source !== undefined ? { source: f.source } : {}),

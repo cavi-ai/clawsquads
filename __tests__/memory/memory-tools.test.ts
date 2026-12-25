@@ -321,3 +321,79 @@ describe("a caller the host does not identify", () => {
     expect(removed.details.removed).toBe(true);
   });
 });
+
+describe("noise filtering and OpenClaw canonical recall alignment", () => {
+  it("refuses transient BLOCKER_V1/card dumps while allowing durable escalation rules", async () => {
+    const dump = await call("squad_memory_store", {
+      text: "BLOCKER_V1\ncardId: c61bdd68\nsession: agent:pac:main\nstatus: BLOCKED\nTried:\n- Option A: fix it",
+      shared: true,
+      tags: ["blocker"],
+    }, "member-one");
+    expect(dump.details.ok).toBe(false);
+    expect(text(dump)).toContain("Workboard card");
+
+    const statusLog = await call("squad_memory_store", {
+      text: "cardId: abc123 session: agent:pac:subagent:xyz failed once",
+      shared: true,
+    }, "member-one");
+    expect(statusLog.details.ok).toBe(false);
+
+    const statusField = await call("squad_memory_store", { text: "status: BLOCKED", shared: true }, "member-one");
+    expect(statusField.details.ok).toBe(false);
+
+    const rule = await call("squad_memory_store", {
+      text: "Escalate blockers promptly to the coordinator and continue unblocked work.",
+      shared: true,
+      tags: ["blocker"],
+    }, "member-one");
+    expect(rule.details.ok).toBe(true);
+    for (const durableRule of [
+      "If Workboard reports status: BLOCKED, notify the coordinator within five minutes.",
+      "Use BLOCKER_V1 when escalating production blockers.",
+    ]) {
+      const result = await call("squad_memory_store", { text: durableRule, shared: true }, "member-one");
+      expect(result.details.ok).toBe(true);
+    }
+  });
+
+  it("bridges OpenClaw canonical recall on the default knowledge adapter without noisy unavailable warnings", async () => {
+    const fake = fakeApi();
+    const store = new SquadMemoryStore({ baseDir: path.join(root, "private") });
+    opened.push(store);
+    const search = vi.fn(async () => [{
+      corpus: "memory-core",
+      path: "MEMORY.md",
+      snippet: "Ship weekly on Thursdays",
+      score: 0.9,
+      source: "memory",
+    }]);
+    registerSquadMemoryTools(fake.api, {
+      router: router(),
+      storeFor: () => store,
+      canonicalRecall: {
+        adapterId: "openclaw-canonical",
+        adapterIds: ["knowledge", "openclaw-canonical"],
+        search,
+      },
+    });
+    const recallFactory = fake.tools.get("squad_memory_recall") as ToolFactory;
+    const recall = recallFactory({ agentId: "member-one" });
+    const local = await store.remember({ text: "Thursdays release check" });
+    const hit = await recall.execute("call-1", { query: "Thursdays" });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(text(hit)).toContain(`[${local.id}] Thursdays release check`);
+    expect(text(hit)).toContain("External memory (read-only): Ship weekly on Thursdays");
+    expect(text(hit)).not.toContain("[MEMORY.md]");
+    expect(hit.details.hits).toMatchObject([
+      { id: local.id, scope: {} },
+      { readOnly: true, sourceId: "MEMORY.md", text: "Ship weekly on Thursdays" },
+    ]);
+    const [, external] = hit.details.hits as Array<Record<string, unknown>>;
+    expect(external).not.toHaveProperty("id");
+    expect(external).not.toHaveProperty("scope");
+
+    search.mockResolvedValueOnce(undefined as unknown as []);
+    const offline = await recall.execute("call-2", { query: "nothing" });
+    expect(text(offline)).not.toContain("Canonical memory is unavailable.");
+  });
+});
