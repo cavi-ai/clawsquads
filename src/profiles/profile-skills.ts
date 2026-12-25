@@ -376,13 +376,9 @@ async function readSafeSkillFile(
   return folder.readText(relPath);
 }
 
-async function findSlugSkillByScan(
-  dir: string,
-  targetSlug: string,
-): Promise<{ filePath: string; content: string } | undefined> {
-  const lowerTarget = targetSlug.toLowerCase();
+async function* scanSkillRoot(dir: string) {
   const folder = await memberFolder(dir, { maxBytes: SKILL_MAX_BYTES }).catch(() => undefined);
-  if (!folder) return undefined;
+  if (!folder) return;
   for (const subdir of [".", "skills"]) {
     const entries = await folder.list(subdir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
@@ -395,12 +391,29 @@ async function findSlugSkillByScan(
         continue;
       }
       const frontmatter = skillFrontmatterName(content)?.trim().toLowerCase();
-      if (entry.name.toLowerCase() === lowerTarget || frontmatter === lowerTarget) {
-        return { filePath: path.join(dir, rel), content };
-      }
+      yield { names: [entry.name.toLowerCase(), frontmatter], filePath: path.join(dir, rel), content };
     }
   }
-  return undefined;
+}
+
+/** Resume a single ordered scan on each miss. Keep only requested aliases for this call. */
+function fallbackSkillLookup(skills: readonly string[], dirs: readonly string[]) {
+  const wanted = new Set(skills.map(ref => ref.trim()).filter(ref => VALID_SLUG_RE.test(ref)));
+  const matches = new Map<string, { filePath: string; content: string }>();
+  async function* candidates() {
+    for (const dir of new Set(dirs)) if (dir) yield* scanSkillRoot(dir);
+  }
+  const scan = candidates();
+  return async (slug: string) => {
+    while (!matches.has(slug)) {
+      const next = await scan.next();
+      if (next.done) break;
+      for (const name of next.value.names) {
+        if (name && wanted.delete(name)) matches.set(name, next.value);
+      }
+    }
+    return matches.get(slug);
+  };
 }
 
 function truncateSkillContent(content: string, budget: number): string {
@@ -427,6 +440,7 @@ export async function resolveRuntimeProfileSkills(
   const resolved: ResolvedRuntimeSkill[] = [];
   const missing: Array<{ ref: string; reason: string }> = [];
   let remainingTotal = maxTotal;
+  const fallback = fallbackSkillLookup(skills, options.searchDirs ?? []);
 
   for (const rawRef of skills) {
     const ref = rawRef.trim();
@@ -489,15 +503,9 @@ export async function resolveRuntimeProfileSkills(
         if (contents !== undefined) break;
       }
       if (contents === undefined) {
-        for (const dir of dirs) {
-          if (!dir) continue;
-          const found = await findSlugSkillByScan(dir, ref);
-          if (found) {
-            contents = found.content;
-            skillFile = found.filePath;
-            break;
-          }
-        }
+        const found = await fallback(ref);
+        contents = found?.content;
+        skillFile = found?.filePath;
       }
       if (contents === undefined) {
         failure = `no SKILL.md found for slug "${ref}" in configured skill directories`;

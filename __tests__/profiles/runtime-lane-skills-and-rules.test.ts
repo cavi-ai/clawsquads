@@ -348,6 +348,30 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
       .toContain(personalSkills);
   });
 
+  it("scans a skill root once across unresolved names and refreshes on the next call", async () => {
+    const dir = await makeTempDir();
+    const nested = path.join(dir, "skills");
+    await fsp.mkdir(nested);
+    for (let i = 0; i < 100; i++) {
+      const folder = path.join(nested, `folder-${i}`);
+      await fsp.mkdir(folder);
+      await fsp.writeFile(path.join(folder, "SKILL.md"), `---\nname: alias-${i}\n---\nOriginal`);
+    }
+    const refs = Array.from({ length: 10 }, (_, i) => `missing-${i}`);
+    const listing = vi.spyOn(fsp, "readdir");
+    try {
+      const result = await resolveRuntimeProfileSkills([...refs, "alias-2", "alias-3"], { searchDirs: [dir] });
+      expect(result.missing.map(m => m.ref)).toEqual(refs);
+      expect(result.resolved.map(s => s.slug)).toEqual(["alias-2", "alias-3"]);
+      expect(listing).toHaveBeenCalledTimes(2);
+    } finally {
+      listing.mockRestore();
+    }
+    await fsp.writeFile(path.join(nested, "folder-2", "SKILL.md"), "---\nname: alias-2\n---\nUpdated");
+    const fresh = await resolveRuntimeProfileSkills(["alias-2"], { searchDirs: [dir] });
+    expect(fresh.resolved[0]?.content).toContain("Updated");
+  });
+
   it("matches bare slugs via case-insensitive directory or frontmatter name while still rejecting symlinks", async () => {
     const dir = await makeTempDir();
     const renamedDir = path.join(dir, "skills", "ReleaseDir");
