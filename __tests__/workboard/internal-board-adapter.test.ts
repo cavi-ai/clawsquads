@@ -320,8 +320,8 @@ describe("board adapter resolution & Control UI integration", () => {
     })).toBe(customPort);
   });
 
-  it("wires assign + card-start + buildLiveData + cardDetail end-to-end on OpenShell with zero OpenClaw Workboard calls", async () => {
-    const dir = await makeTempDir("cs-ib-e2e-");
+  it("wires assign + card-start + buildLiveData + cardDetail through the internal board adapter on OpenShell with zero OpenClaw Workboard calls", async () => {
+    const dir = await makeTempDir("cs-ib-flow-");
     const manifest = makeManifest(dir);
     const osCfg = { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } };
     const run = vi.fn(async (argv: string[]): Promise<ClawCommandResult> => {
