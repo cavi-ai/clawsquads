@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
 ### Added
 
+- `pnpm eval` runs 9 end-to-end scenario evals covering roster visibility, proposal checks, card assignment, approval gates, scoped memory, and caller identity.
+- `scripts/check-tab.mjs` type-checks the ES-module Control UI tab runtime inside `pnpm typecheck` and `pnpm lint`.
+- `scripts/verify-package.mjs` (`prepack`) checks build provenance and required plugin entries, with `openclaw.compat` and `openclaw.build` metadata declared in `package.json`.
 - Live gateway MCP server discovery and read-only stdio/`toolFilter.include` probing in **Members → Profile MCP tools**, with 4-tile token-savings KPIs, plugin toolset splitting, and collapsed manual paste fallback.
 - Holographic collector trading card modal on Members with tier-coded skin-token foil, 3D hover tilt, capability badges, and Career Record flip.
 - **Roster readiness & memory** strip on Members replacing the redundant raw memory dump, with 6 capability KPI bars and a direct link to Library.
@@ -34,11 +39,14 @@
 
 ### Fixed
 
+- Workflow step approval and assignment now fail closed when the run ledger is unavailable instead of treating gates as open.
+- Member token budgets now enforce across every squad, including a shared member's home budget across consumer squads, and check budgets before new card assignments.
+- Squad memory writes and forget require a host-identified caller, and shared sessions are scoped to the consumer squad.
+- Member doc sync failures are now surfaced in the CLI and Control UI, and Direct workflow validation and approval binding stay aligned with reviewed work.
 - Runtime skill resolution now searches OpenClaw host skill directories (`skills.load.extraDirs` plus standard host skill roots) with case-insensitive/frontmatter slug fallback, matching live Gateway setups across both `doctor` and runtime spawns.
 - Skill tool-drift detection ignores data/config code fences and prose field identifiers (such as `selected_character`) while still catching unpermitted tool references.
 - Loading the member skill before the template module no longer causes a
   startup error in Node.js.
-
 - Setup now skips missing host workspaces instead of creating them. It respects
   inherited tool restrictions and wildcard rules, and `doctor` distinguishes
   denied worker tools from missing sandbox grants.

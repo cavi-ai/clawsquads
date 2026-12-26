@@ -1,6 +1,6 @@
 {
   "name": "@clawsquads/openclaw-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Provision squads of OpenClaw agents with one shared workspace and private per-member workspaces",
   "type": "module",
   "main": "./dist/index.js",
