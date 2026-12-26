@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers, type WorkflowFixture } from "../../helpers/workflow-runtime.js";
 import { workflowStep, workflowFixture, workflowSnapshot, baseWorkflowState, fakeWorkflowDrawerDocument } from "../../helpers/panel-app-runtime.js";
 
@@ -316,9 +315,7 @@ describe("workflowProposalFromForm", () => {
       { dataset: { f: "wfNeeds1" }, value: "plan", type: "checkbox", checked: true },
     ] });
     const { workflowProposalFromForm } = loadWorkflowHelpers(snapshot, state, vi.fn(), render, vi.fn(), vi.fn(), doc);
-    new Function("state", "SNAPSHOT", "render", "workflowProposalFromForm",
-      extractFunction(PANEL_APP_SOURCE, "addWorkflowDraftStep") + "\naddWorkflowDraftStep();",
-    )(state, snapshot, render, workflowProposalFromForm);
+    tabFn("state", "SNAPSHOT", "render", "workflowProposalFromForm", "addWorkflowDraftStep();")(state, snapshot, render, workflowProposalFromForm);
     const draft = state.workflowProposal as WorkflowFixture;
     expect(draft.steps).toHaveLength(3);
     expect(draft.steps[1].needs).toEqual(["spec"]);

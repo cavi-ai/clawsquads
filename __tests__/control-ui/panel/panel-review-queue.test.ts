@@ -2,12 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
-const names = ["esc", "inFlightModel", "reviewQueueModel", "reviewMetaWords", "reviewPillMarkup", "diffLines", "reviewNoteMarkup", "reviewDiffFileMarkup", "reviewDiffMarkup", "reviewQueueMarkup"];
-const body = names.map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + "\nreturn { reviewQueueModel: reviewQueueModel, reviewQueueMarkup: reviewQueueMarkup, diffLines: diffLines };";
+const body = "return { reviewQueueModel: reviewQueueModel, reviewQueueMarkup: reviewQueueMarkup, diffLines: diffLines };";
 const load = (state: unknown) =>
-  new Function("state", "displayNameOf", "clipTitle", body)(state, (id: string) => id.toUpperCase(), (title: string) => title) as {
+  tabFn("state", "displayNameOf", "clipTitle", body)(state, (id: string) => id.toUpperCase(), (title: string) => title) as {
     reviewQueueModel: (live: unknown) => { cardId: string }[];
     reviewQueueMarkup: () => string;
     diffLines: (patch: string) => { kind: string; text: string; line?: number }[];
@@ -67,11 +66,11 @@ describe("the review queue in the tab", () => {
     expect(busy).toContain('<button type="button" class="btn danger sm" data-review-discard="c1" disabled>Discarding…</button>');
     expect(busy).not.toContain("data-card-approve");
 
-    const askBody = names.map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + extractFunction(PANEL_APP_SOURCE, "discardAsk") + extractFunction(PANEL_APP_SOURCE, "askDiscardReview") + "\nreturn askDiscardReview;";
+    const askBody = "return askDiscardReview;";
     for (const answer of [false, true]) {
       const asked: unknown[] = [];
       const discarded: string[] = [];
-      const ask = new Function("state", "displayNameOf", "clipTitle", "confirmDanger", "discardReview", askBody)(
+      const ask = tabFn("state", "displayNameOf", "clipTitle", "confirmDanger", "discardReview", askBody)(
         base, (id: string) => id, (title: string) => title,
         async (opts: unknown) => { asked.push(opts); return answer; },
         async (id: string) => { discarded.push(id); },
@@ -93,9 +92,9 @@ describe("the review queue in the tab", () => {
   });
 
   it("lets a project be switched to a branch per card in the squad form", () => {
-    const helpers = new Function(
+    const helpers = tabFn(
       "dirBarMarkup", "DIR_HINTS",
-      ["esc", "projectRowsFromFields", "projectsEditorMarkup"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + "\nreturn { projectRowsFromFields: projectRowsFromFields, projectsEditorMarkup: projectsEditorMarkup };",
+      "return { projectRowsFromFields: projectRowsFromFields, projectsEditorMarkup: projectsEditorMarkup };",
     )(() => "", {}) as { projectRowsFromFields: (fields: Record<string, string>) => unknown[]; projectsEditorMarkup: (form: unknown) => string };
     const fields = { projId_r0: "web", projName_r0: "", projPath_r0: "/work/web", projIsolate_r0: "worktree", projId_r1: "api", projName_r1: "", projPath_r1: "/work/api" };
     expect(helpers.projectRowsFromFields(fields)).toEqual([

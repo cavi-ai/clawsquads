@@ -1,3 +1,4 @@
+import { esc } from "../../panel/panel-app/core/01-squad-query.js";
 function inlineMarkdown(escaped) {
   var tick = String.fromCharCode(96);
   var out = escaped.split(tick);
@@ -18,7 +19,7 @@ function inlineMarkdown(escaped) {
 /** A page body rendered for reading: frontmatter dropped, fenced code kept verbatim, headings,
  * bullet and numbered lists, block quotes, paragraphs. An image shows as its text and address. Every character is escaped before any tag is added, so a
  * page can never inject markup. Pure. */
-function renderMarkdown(text) {
+export function renderMarkdown(text) {
   var fence = String.fromCharCode(96, 96, 96);
   // HTML comments are the wiki's own markers (openclaw:human:start and friends), never content.
   var lines = String(text || "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");

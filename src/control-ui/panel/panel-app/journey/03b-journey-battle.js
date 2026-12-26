@@ -1,14 +1,21 @@
+import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { JOURNEY_CONFETTI_TOKENS, JOURNEY_GLYPHS, JOURNEY_HERO_H, JOURNEY_HERO_STEP, JOURNEY_WALK_MS, displayNameOf, journeyCurrentWorld, journeyGlyph, journeyMotionOn, journeyStarPath, playSfx } from "./03-card-retry-button.js";
+import { journeyTimedClass, journeyTimedRemove, journeyWalk } from "./03a-journey-who-card.js";
+import { journeyCameraStep, journeyCutClear, journeyCutNews, journeyCutQueue } from "./03c-journey-theater.js";
+import { journeyFightInView } from "./03d-journey-edges.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { ageWords } from "../squad/05b-away-recap-markup.js";
 // ---------------------------------------------------------------------------------------------
 // JOURNEY battle: each hero is a fighter beside the card it holds. Its stance is the card's status, it strikes while
 // the card runs, and the boss bar, the party stats and the battle log read the same live data as the road.
 var JOURNEY_ROLE_CLASS = { coordinator: "staff", builder: "hammer", reviewer: "blade", researcher: "bow" };
 var JOURNEY_CLASSES = ["blade", "staff", "bow", "hammer"];
-var JOURNEY_CLASS_WORD = { blade: "Blade", staff: "Staff", bow: "Bow", hammer: "Hammer" };
+export var JOURNEY_CLASS_WORD = { blade: "Blade", staff: "Staff", bow: "Bow", hammer: "Hammer" };
 var JOURNEY_LOG_ROWS = 8;
 var JOURNEY_BEAT_MS = 300;
 var JOURNEY_BOSS_SEGMENTS = 8;
 var JOURNEY_CHEER_MS = 520;
-var JOURNEY_SLASH_ART = '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M8 52 C18 16 46 6 58 10 C40 14 24 28 20 56 Z"/></svg>';
+export var JOURNEY_SLASH_ART = '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M8 52 C18 16 46 6 58 10 C40 14 24 28 20 56 Z"/></svg>';
 JOURNEY_GLYPHS.blade = '<path class="a-main" d="M12.4 1.5 H14.5 V3.6 L7.2 10.9 L5.1 8.8 Z"/><path class="a-line" d="M3.4 7.6 L8.4 12.6 M2 14 L5 11"/>';
 JOURNEY_GLYPHS.staff = '<rect class="a-main" x="7.2" y="5" width="1.6" height="10" rx="0.8"/><circle class="a-main" cx="8" cy="3.6" r="2.6"/>';
 JOURNEY_GLYPHS.bow = '<path class="a-line" d="M4.5 1.8 Q13.5 8 4.5 14.2"/><path class="a-thin" d="M4.5 1.8 V14.2 M4.5 8 H12"/>';
@@ -18,26 +25,26 @@ JOURNEY_GLYPHS.shield = '<path class="a-main" d="M8 1.4 L13.6 3.4 V8 C13.6 11.3 
 JOURNEY_GLYPHS.star = '<path class="a-main" d="' + journeyStarPath(8, 8, 7) + '"/>';
 
 /** A stable number for a text: the same member always draws the same weapon. */
-function journeyHash(text) {
+export function journeyHash(text) {
   var s = String(text == null ? "" : text);
   var h = 0;
   for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return h;
 }
 /** A member's weapon: the stock roles carry their own, any other role keeps one by its id. */
-function journeyHeroClass(member) {
+export function journeyHeroClass(member) {
   var role = member && member.role ? String(member.role) : "";
   if (JOURNEY_ROLE_CLASS[role]) return JOURNEY_ROLE_CLASS[role];
   return JOURNEY_CLASSES[journeyHash(member && member.id) % JOURNEY_CLASSES.length];
 }
 /** A member's colour token: its place in the roster. */
-function journeyHeroTone(memberId) {
+export function journeyHeroTone(memberId) {
   var members = SNAPSHOT.members || [];
   for (var i = 0; i < members.length; i++) if (members[i].id === memberId) return JOURNEY_CONFETTI_TOKENS[i % JOURNEY_CONFETTI_TOKENS.length];
   return JOURNEY_CONFETTI_TOKENS[2];
 }
 /** What a hero does at its node: fights a running card, presents one in review, is stunned by a blocked one, stands by a cleared one, rests at the camp. */
-function journeyStance(mode, status) {
+export function journeyStance(mode, status) {
   if (mode === "active") return status === "review" ? "present" : "fight";
   if (mode === "blocked") return "stunned";
   if (mode === "cleared") return "victor";
@@ -48,7 +55,7 @@ function journeyFlank(slot, size) {
   return (slot % 2 === 0 ? -1 : 1) * (size / 2 + 38 + Math.floor(slot / 2) * JOURNEY_HERO_STEP);
 }
 /** Where the hero in a slot stands beside a node: its centre, its top with its feet on the road there, and whether it faces left. */
-function journeyStand(anchor, slot, pts, start) {
+export function journeyStand(anchor, slot, pts, start) {
   var off = journeyFlank(slot, anchor.size);
   var centre = anchor.x + off;
   var left = off > 0;
@@ -57,7 +64,7 @@ function journeyStand(anchor, slot, pts, start) {
   return { centre: centre, top: journeyStandTop(roadY), left: left };
 }
 /** Top of a hero whose feet are on the road at height roadY. */
-function journeyStandTop(roadY) {
+export function journeyStandTop(roadY) {
   return Math.max(2, roadY + 8 - JOURNEY_HERO_H);
 }
 /** The road's height at x between two stops; the stretch is the curve journeySegment draws. */
@@ -74,23 +81,23 @@ function journeyRoadY(p, q, x) {
   var u = (lo + hi) / 2;
   return Math.round(p.y + (q.y - p.y) * (3 * u * u - 2 * u * u * u));
 }
-function journeyCompact(n) {
+export function journeyCompact(n) {
   if (n >= 1000000) return Math.round(n / 100000) / 10 + "M";
   if (n >= 1000) return Math.round(n / 1000) + "k";
   return String(Math.round(n));
 }
 /** A length of time in the words ageWords uses. */
-function journeyDuration(ms) {
+export function journeyDuration(ms) {
   var min = Math.max(1, Math.round(ms / 60000));
   return min < 60 ? min + " min" : Math.round(min / 6) / 10 + " h";
 }
-function journeyLiveCard(cardId) {
+export function journeyLiveCard(cardId) {
   var list = state.live && state.live.cards && state.live.cards.ok ? state.live.cards.data.list || [] : [];
   for (var i = 0; i < list.length; i++) if (list[i].id === cardId) return list[i];
   return null;
 }
 /** The ledger's run numbers for a member, or null before the ledger has any. */
-function journeyMemberRun(memberId) {
+export function journeyMemberRun(memberId) {
   var ledger = state.live && state.live.ledger && state.live.ledger.ok ? state.live.ledger.data : null;
   var list = ledger && ledger.summary && ledger.summary.members ? ledger.summary.members : [];
   for (var i = 0; i < list.length; i++) if (list[i].member === memberId) return list[i];
@@ -107,7 +114,7 @@ function journeyFoeHealth(startedAt, usualMs, now) {
     text: over ? age + ", past the usual " + journeyDuration(usualMs) : age === "now" ? "Just started, usually " + journeyDuration(usualMs) : age + " of about " + journeyDuration(usualMs),
   };
 }
-function journeyFoeBar(node) {
+export function journeyFoeBar(node) {
   if (node.status !== "running" || node.kind === "boss" || !node.agentId) return "";
   var card = journeyLiveCard(node.id);
   var run = journeyMemberRun(node.agentId);
@@ -116,7 +123,7 @@ function journeyFoeBar(node) {
   return '<span class="jhp jfoehp"><span class="jhp-bar"><i style="width:' + hp.pct + '%"></i></span>' + esc(hp.text) + "</span>";
 }
 /** A running level: a stone golem guarding its pennant. */
-function journeyGolemArt() {
+export function journeyGolemArt() {
   return (
     '<ellipse class="a-shade" cx="32" cy="58" rx="23" ry="5"/>' +
     '<rect class="a-post" x="44" y="5" width="3" height="30" rx="1.5"/><g class="jwave"><path class="a-ink" d="M47 6 L60 11.5 L47 17 Z"/></g>' +
@@ -129,7 +136,7 @@ function journeyGolemArt() {
   );
 }
 /** A level waiting for review: a locked chest only the visitor can open. */
-function journeyChestArt() {
+export function journeyChestArt() {
   return (
     '<ellipse class="a-shade" cx="32" cy="58" rx="24" ry="5"/>' +
     '<g class="jfoe"><path class="a-deep" d="M11 37 H53 V55 a3 3 0 0 1 -3 3 H14 a3 3 0 0 1 -3 -3 Z"/>' +
@@ -160,21 +167,21 @@ function journeyHeroBody(cls, lead) {
     '<g class="jh-arm">' + journeyWeaponArt(cls) + '<rect class="h-arm" x="39" y="34" width="6" height="17" rx="3"/></g></svg>'
   );
 }
-function journeyEmote(stance) {
+export function journeyEmote(stance) {
   if (stance === "stunned") return '<span class="jh-emote e-stars"><i>✦</i><i>✦</i><i>✦</i></span>';
   if (stance === "present") return '<span class="jh-emote e-bang">!</span>';
   if (stance === "rest") return '<span class="jh-emote e-zz"><i>z</i><i>z</i></span>';
   return "";
 }
 /** Whether a member leads the squad: a coordinator wears the cape. */
-function journeyHeroLead(member) {
+export function journeyHeroLead(member) {
   return !!member && (member.tier === "coordinator" || member.role === "coordinator");
 }
 /** The fighter itself: its body with the weapon arm, and its face for a head. */
-function journeyHeroFigure(face, cls, lead) {
+export function journeyHeroFigure(face, cls, lead) {
   return '<span class="jh-flip"><span class="jh-rig">' + journeyHeroBody(cls, lead) + '<span class="jh-head face">' + face + "</span></span></span>";
 }
-function journeyHeroMarkup(at) {
+export function journeyHeroMarkup(at) {
   var m = findMember(at.memberId) || { id: at.memberId };
   var prev = state.journeyHeroPos[at.memberId];
   var from = prev && typeof prev.k === "number" && prev.k !== at.k ? prev.k : "";
@@ -190,7 +197,7 @@ function journeyHeroMarkup(at) {
   );
 }
 /** The cards of a boss's world besides the boss: how many there are and how many are still open. */
-function journeyBossParts(node, world) {
+export function journeyBossParts(node, world) {
   var parts = 0;
   var open = 0;
   for (var i = 0; i < world.nodes.length; i++) {
@@ -215,7 +222,7 @@ function journeyBossInPlay(journey) {
   return waiting;
 }
 /** A bounded segmented bar and the exact number of open parts. */
-function journeyBossHudMarkup(journey) {
+export function journeyBossHudMarkup(journey) {
   var play = journeyBossInPlay(journey);
   if (!play) return "";
   var boss = play.node;
@@ -231,7 +238,7 @@ function journeyBossHudMarkup(journey) {
   );
 }
 /** A member's standing in the party: its weapon, its level (one more than the cards it cleared) and the ledger's tools a run and tokens. */
-function journeyHeroStats(memberId, journey) {
+export function journeyHeroStats(memberId, journey) {
   var cleared = 0;
   for (var w = 0; w < journey.worlds.length; w++) {
     for (var n = 0; n < journey.worlds[w].nodes.length; n++) {
@@ -251,7 +258,7 @@ function journeyProgram(binary) {
   return parts[parts.length - 1] || "a program";
 }
 /** The battle log: what each card's member last did and every action the Guard stopped, newest first. */
-function journeyLogRows(journey, live, now) {
+export function journeyLogRows(journey, live, now) {
   /** @type {any[]} */
   var rows = [];
   var list = live && live.cards && live.cards.ok ? live.cards.data.list || [] : [];
@@ -288,7 +295,7 @@ function journeyLogRows(journey, live, now) {
   return rows;
 }
 var JOURNEY_LOG_TONE = { run: "cyan", review: "gold", stop: "red", done: "lime", guard: "orange" };
-function journeyLogItems(rows) {
+export function journeyLogItems(rows) {
   var items = "";
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
@@ -298,18 +305,18 @@ function journeyLogItems(rows) {
   }
   return items;
 }
-function journeyLogMarkup(journey) {
+export function journeyLogMarkup(journey) {
   var rows = journeyLogRows(journey, state.live, Date.now());
   if (!rows.length) return "";
   return '<section class="panel jlogp" aria-label="Battle log"><div class="phead"><h2>Battle log</h2></div><ol class="jlog">' + journeyLogItems(rows) + "</ol></section>";
 }
 
-function journeyBattleState() {
+export function journeyBattleState() {
   if (!state.journeyBattle) state.journeyBattle = { timer: null, squad: "", next: {}, count: {}, guardSeen: null, tokens: null, running: null, cuts: [], cutTimer: null, cam: null };
   return state.journeyBattle;
 }
 /** The move a hero makes on its nth beat in a stance and the wait before its next; every fourth strike of a fight lands heavy. */
-function journeyBattleBeat(stance, n, seed) {
+export function journeyBattleBeat(stance, n, seed) {
   var jitter = seed % 1200;
   if (stance === "fight") return { move: n % 4 === 0 ? "heavy" : "strike", wait: 2100 + jitter };
   if (stance === "stunned") return { move: "taunt", wait: 3600 + jitter };
@@ -343,7 +350,7 @@ function journeyBattleNews(marks, live) {
   }
   return out;
 }
-function journeyNodeEl(view, cardId) {
+export function journeyNodeEl(view, cardId) {
   var nodes = view.querySelectorAll(".jnode");
   for (var i = 0; i < nodes.length; i++) if (nodes[i].getAttribute("data-card") === cardId) return nodes[i];
   return null;
@@ -432,7 +439,7 @@ function journeyBolt(track, hero, node, cls, dir, tone, heavy) {
   setTimeout(function () { journeyImpact(track, node, dir, tone, heavy, cls === "staff" ? "ring" : "slash", cls === "staff" ? "orb" : "arrow"); }, 280);
 }
 /** The weapon arm's move for a blow: blade and hammer lunge and swing, bow and staff draw and loose. Returns the wait until the blow leaves the weapon. */
-function journeySwing(rig, arm, cls, heavy) {
+export function journeySwing(rig, arm, cls, heavy) {
   var ms = heavy ? 640 : 480;
   if (cls === "bow" || cls === "staff") {
     arm.animate(
@@ -501,12 +508,12 @@ function journeyCheer(hero) {
   if (arm && arm.animate && hero.getAttribute("data-class") !== "staff") arm.animate([{ transform: "rotate(-24deg)" }, { transform: "rotate(-150deg)", offset: 0.4 }, { transform: "rotate(-24deg)" }], { duration: JOURNEY_CHEER_MS, easing: "ease-in-out" });
 }
 /** Every hero standing on a card that was just cleared jumps for it. */
-function journeyCheerAt(view, cardId) {
+export function journeyCheerAt(view, cardId) {
   var heroes = view.querySelectorAll(".jhero");
   for (var i = 0; i < heroes.length; i++) if (heroes[i].getAttribute("data-node") === cardId) journeyCheer(heroes[i]);
 }
 /** A walking hero swings its legs and faces the way it goes, then turns back to its foe. */
-function journeyWalkPose(el, back, restLeft) {
+export function journeyWalkPose(el, back, restLeft) {
   el.classList.add("walking");
   el.classList.toggle("left", back);
   setTimeout(function () {
@@ -515,7 +522,7 @@ function journeyWalkPose(el, back, restLeft) {
   }, JOURNEY_WALK_MS);
 }
 /** A replayed hero stands plain: no stance of the present, no emote; how it faced is kept for its way home. */
-function journeyReplayPose(hero) {
+export function journeyReplayPose(hero) {
   hero.setAttribute("data-face", hero.classList.contains("left") ? "left" : "");
   hero.classList.remove("s-fight", "s-present", "s-stunned", "s-rest", "left");
   hero.classList.add("s-victor");
@@ -523,7 +530,7 @@ function journeyReplayPose(hero) {
   if (emote) emote.parentNode.removeChild(emote);
 }
 /** A replayed hero walks with its legs moving, facing the way it goes: to a card it won, where it jumps for it, or home, where it turns back to how it stood. */
-function journeyReplayWalk(hero, from, to, home) {
+export function journeyReplayWalk(hero, from, to, home) {
   journeyWalk(hero, [from, to]);
   journeyWalkPose(hero, from.x > to.x, home ? hero.getAttribute("data-face") === "left" : false);
   if (home) return JOURNEY_WALK_MS;
@@ -562,7 +569,7 @@ function journeyBattleTick() {
   }
 }
 /** After every render: show what the read brought (a Guard block flares on its hero, a token gain floats off it, a taken card or a fallen boss plays its cut-in), put the theater camera back on its card and keep the fight's beat running while motion is on. */
-function journeyBattleAfterRender(view, events) {
+export function journeyBattleAfterRender(view, events) {
   var b = journeyBattleState();
   var squad = SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
   if (b.squad !== squad) {

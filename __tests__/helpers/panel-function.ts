@@ -1,13 +1,10 @@
-// Pieces of the panel runtime by name.
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
-import { extractFunction, extractFunctions, extractVarDecl } from "./runtime-source.js";
+// Functions of the panel's tab script by name.
+import { loadTab } from "./tab-script.js";
 
 export const esc = (value: string): string => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function load(name: string, ctx: Record<string, unknown>, prefix = "") {
-  return new Function(...Object.keys(ctx), prefix + extractFunction(PANEL_APP_SOURCE, name) + "\nreturn " + name + ";")(...Object.values(ctx)) as (...args: any[]) => any;
+/** The tab script's function `name`, with every key of `ctx` replacing the script's name of that key. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function load(name: string, ctx: Record<string, unknown>): (...args: any[]) => any {
+  return loadTab(ctx)[name];
 }
-
-export const fns = (names: string[]) => extractFunctions(PANEL_APP_SOURCE, names);
-
-export const varDecl = (name: string) => extractVarDecl(PANEL_APP_SOURCE, name);

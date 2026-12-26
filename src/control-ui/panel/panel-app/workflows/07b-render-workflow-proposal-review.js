@@ -1,3 +1,14 @@
+import { splitList } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, ago, coordinatorSessionKey, esc, sessionKeyLine, state } from "../core/01-squad-query.js";
+import { kebab } from "../journey/04-journey-after-render.js";
+import { pendingWorkflowById } from "../squad/05b-away-recap-markup.js";
+import { renderWorkflowStepRow } from "./07-render-scan-skills.js";
+import { workflowProjectOf } from "./08-render-workflow-card.js";
+import { clearErrors, errorsMarkup, setErrors } from "../forms/09-field-markup.js";
+import { post, postJob, progressMarkup, readForm, setJobRef, toast } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { go, syncWfHash } from "../core/13b-on-browse-click.js";
 /** The proposal review: state.workflowProposal's steps, each an editable renderWorkflowStepRow, plus a phase stepper bar
  * (one phase focused by default, with a Show all toggle) and inline agent refinement controls. Approve/Discard fire only on an explicit click. */
 function renderWorkflowProposalReview() {
@@ -72,7 +83,7 @@ function workflowProjectSelectMarkup(disabled) {
   }
   return '<div class="field"><span class="lbl">Project</span><select data-f="wfProject"' + (disabled ? " disabled" : "") + ">" + options + "</select></div>";
 }
-function renderWorkflowDesign() {
+export function renderWorkflowDesign() {
   var coordinatorId = (SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.coordinator && SNAPSHOT.manifest.coordinator.id) || (SNAPSHOT && SNAPSHOT.members && SNAPSHOT.members[0] && SNAPSHOT.members[0].id) || "coordinator";
   var header = '<button type="button" class="x" data-close="1" aria-label="Close">✕</button><h2>' +
     (state.workflowEditing ? "Edit workflow" : "Design a workflow") + "</h2>";
@@ -95,7 +106,7 @@ function renderWorkflowDesign() {
   );
 }
 /** The same drawer and step IDs can belong to unrelated workflow drafts. */
-function resetWorkflowDraft(keepDrawer) {
+export function resetWorkflowDraft(keepDrawer) {
   if (/[.](workflow-propose|workflow-refine)$/.test(state.jobRef || "")) setJobRef("");
   if (!keepDrawer) state._drawerKey = "";
   state.workflowAskDraft = null;
@@ -111,17 +122,17 @@ function resetWorkflowDraft(keepDrawer) {
   state.workflowEditing = false;
   state.workflowSourceRevision = null;
 }
-function finishWorkflowReview() {
+export function finishWorkflowReview() {
   var otherDrawer = state.node || state.move || (state.add && state.add !== "workflow");
   resetWorkflowDraft(otherDrawer);
   if (otherDrawer) render();
   else go(state.view);
 }
-function savedWorkflowRevision(id) {
+export function savedWorkflowRevision(id) {
   var revision = SNAPSHOT.workflowRevisions?.[id];
   return typeof revision === "string" ? revision : null;
 }
-function openWorkflowEditor(workflowId, focusStepId) {
+export function openWorkflowEditor(workflowId, focusStepId) {
   var list = (SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || [];
   var target = null;
   for (var i = 0; i < list.length; i++) {
@@ -137,7 +148,7 @@ function openWorkflowEditor(workflowId, focusStepId) {
   go(state.view + "/add=workflow");
 }
 /** Only edits and pending revisions may replace a saved workflow. Keep suffixes inside the manifest limit. */
-function newWorkflowId(baseId) {
+export function newWorkflowId(baseId) {
   var existing = (SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || [];
   var used = Object.create(null);
   for (var i = 0; i < existing.length; i++) used[existing[i].id] = true;
@@ -149,7 +160,7 @@ function newWorkflowId(baseId) {
   }
   return id;
 }
-function buildManualWorkflowDraft() {
+export function buildManualWorkflowDraft() {
   var goal = workflowGoalValue();
   var project = workflowProjectValue();
   var baseId = (goal ? kebab(goal).slice(0, 32) : "") || "new-workflow";
@@ -168,7 +179,7 @@ function buildManualWorkflowDraft() {
   clearErrors();
   render();
 }
-function addWorkflowDraftStep() {
+export function addWorkflowDraftStep() {
   var synced = workflowProposalFromForm();
   if (state.workflowSaveBusy || !synced || synced.steps.length >= 32) return;
   var used = Object.create(null);
@@ -186,7 +197,7 @@ function addWorkflowDraftStep() {
   // The synced dependency IDs may have changed since the checkboxes were drawn.
   render(true);
 }
-function removeWorkflowDraftStep(index) {
+export function removeWorkflowDraftStep(index) {
   if (state.workflowSaveBusy) return;
   var synced = workflowProposalFromForm();
   if (!synced || synced.steps.length <= 1) return;
@@ -210,7 +221,7 @@ function removeWorkflowDraftStep(index) {
   // The remaining rows have shifted. Their values are already saved in the draft above.
   render(true);
 }
-function moveWorkflowDraftStep(index, delta) {
+export function moveWorkflowDraftStep(index, delta) {
   if (state.workflowSaveBusy) return;
   var synced = workflowProposalFromForm();
   var target = index + delta;
@@ -241,7 +252,7 @@ function workflowGoalValue() {
 }
 /** "Ask <coordinator>": posts workflow-propose for the typed goal, busy-guarded, and lands the reply in state.workflowProposal for renderWorkflowProposalReview.
  * A failed or non-JSON reply leaves it null (post() sets state.errors), so the goal box stays up and shows the error. */
-async function askWorkflowPropose() {
+export async function askWorkflowPropose() {
   if (state.workflowAskBusy || state.workflowProposal) return;
   var goal = workflowGoalValue();
   if (!goal) return;
@@ -267,7 +278,7 @@ async function askWorkflowPropose() {
   state.workflowProposal = body.proposal;
   render();
 }
-async function refineWorkflowWithAgent(stepId) {
+export async function refineWorkflowWithAgent(stepId) {
   if (state.workflowRefineBusy || state.workflowSaveBusy) return;
   var key = stepId || "__all__";
   var inputEl = document.querySelector('#drawer [data-wf-refine-input="' + key.replace(/"/g, '\\"') + '"]');
@@ -307,7 +318,7 @@ async function refineWorkflowWithAgent(stepId) {
   if (args.stepId) state.workflowFocusStep = args.stepId;
   render(true);
 }
-function discardWorkflowProposal() {
+export function discardWorkflowProposal() {
   var close = state.workflowPendingId || state.workflowEditing;
   resetWorkflowDraft();
   if (close) { go(state.view); return; }
@@ -378,7 +389,7 @@ function workflowProposalFromForm() {
 }
 /** Approve: builds the edited workflow from the live form and posts it as one manifest edit (clone SNAPSHOT.manifest,
  * upsert manifest.workflows by id) through the nonce-gated route. Only an explicit click reaches here. */
-async function approveWorkflowProposal() {
+export async function approveWorkflowProposal() {
   if (state.workflowSaveBusy || state.workflowRefineBusy) return;
   var workflow = workflowProposalFromForm();
   if (!workflow) return;
@@ -426,18 +437,18 @@ async function approveWorkflowProposal() {
     state.workflowPendingId = null;
     state.workflowPendingRevision = null;
     render(true);
-    poll();
+    void poll();
     return;
   }
   finishWorkflowReview();
-  poll();
+  void poll();
 }
 /** What the danger dialog asks before a workflow is deleted. */
 function workflowDeleteAsk(workflow) {
   return { title: "Delete " + (workflow.name || workflow.id) + "?", message: "The workflow and its steps are removed from this squad.", confirmLabel: "Delete workflow" };
 }
 /** Asks in the danger dialog before deleting a saved workflow; only its red button deletes it. */
-function askDeleteWorkflow(workflowId) {
+export function askDeleteWorkflow(workflowId) {
   var workflow = ((SNAPSHOT.manifest && SNAPSHOT.manifest.workflows) || []).filter(function (w) { return w.id === workflowId; })[0];
   if (state.workflowSaveBusy || !workflow) return Promise.resolve();
   var baseDigest = SNAPSHOT.manifestDigest || "";
@@ -473,7 +484,7 @@ async function deleteWorkflow(workflowId, baseDigest) {
     if (typeof syncWfHash === "function") syncWfHash();
   }
   render();
-  poll();
+  void poll();
 }
 // ---------------------------------------------------------------------------------------------
 
@@ -481,7 +492,7 @@ async function deleteWorkflow(workflowId, baseDigest) {
 // WORKFLOWS (BOARD view): every manifest.workflows entry as an SVG graph plus its steps, laid out from SNAPSHOT.manifest.workflows by
 // computeWaves (src/tab-rules/workflow-waves.ts) and workflowLayoutGraph (src/tab-rules/graph-layout.ts). Renders "" for a squad with no
 // workflows; nothing here writes manifest.workflows.
-function workflowFindStep(steps, id) {
+export function workflowFindStep(steps, id) {
   for (var i = 0; i < steps.length; i++) if (steps[i].id === id) return steps[i];
   return null;
 }

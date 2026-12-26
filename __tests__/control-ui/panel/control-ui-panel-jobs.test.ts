@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
 import { fakeWorkflowDrawerDocument, workflowFixture, workflowSnapshot } from "../../helpers/panel-app-runtime.js";
 
@@ -24,7 +23,10 @@ type Api = {
   timers: { set: number; cleared: number };
 };
 
-const JOB_LABELS_SOURCE = /var JOB_LABELS = \{[\s\S]*?\};/.exec(PANEL_APP_SOURCE)![0];
+/** Microtask turns until `ready()` holds, at most 50: a reply crossing into the tab's realm takes more than one. */
+async function until(ready: () => boolean): Promise<void> {
+  for (let i = 0; i < 50 && !ready(); i++) await Promise.resolve();
+}
 
 function load(opts: { fetchJobs?: Array<Job | { status: number } | Error>; post?: (path: string, body: unknown) => Promise<unknown>; elements?: unknown[] } = {}): Api {
   const queue = [...(opts.fetchJobs ?? [])];
@@ -34,17 +36,9 @@ function load(opts: { fetchJobs?: Array<Job | { status: number } | Error>; post?
   const timers = { set: 0, cleared: 0 };
   const body =
     "var PROG = {}; var PROG_TIMER = 0;\n" +
-    ["esc", "progressText", "progressWidth", "progressMarkup", "tickProgress", "jobPollDelay", "waitJob", "jobOutcome", "jobNotice", "hashWithWf", "setErrors", "clearErrors", "workflowStartResult"]
-      .map((n) => (n === "waitJob" ? "async " : "") + extractFunction(PANEL_APP_SOURCE, n))
-      .join("\n") +
-    "\n" + JOB_LABELS_SOURCE + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "postJob") + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "resumeJob") + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "fetchDiscoverEphemerals") + "\n" +
     "function setJobRef(ref) { state.jobRef = ref || ''; refs.push(state.jobRef); }\n" +
     "function sleepMs(ms) { delays.push(ms); return Promise.resolve(); }\n" +
     "function squadQuery() { return '&squad=s'; }\n" +
-    extractFunction(PANEL_APP_SOURCE, "workflowStartEntry") + "\n" +
     "function scanCandidates() { return state.cands || []; }\n" +
     "return { progressMarkup, tickProgress, jobPollDelay, waitJob, postJob, resumeJob, fetchDiscoverEphemerals, hashWithWf, PROG, state, SNAPSHOT, delays, toasts, refs, timers };";
   const fakeFetch = async () => {
@@ -54,7 +48,7 @@ function load(opts: { fetchJobs?: Array<Job | { status: number } | Error>; post?
     return { status: 200, json: async () => next ?? { state: "running" } };
   };
   const document = { querySelectorAll: () => opts.elements ?? [] };
-  const factory = new Function(
+  const factory = tabFn(
     "SNAPSHOT", "state", "document", "fetch", "location", "post", "render", "poll", "go", "applySkin", "toast", "setInterval", "clearInterval", "delays", "toasts", "refs", "timers",
     body,
   ) as (...args: unknown[]) => Api;
@@ -199,7 +193,7 @@ describe("postJob and resume", () => {
   it("does not clear a newer job's reload reference when an older poll completes", async () => {
     const api = load({ post: async () => ({ ok: true, jobId: "job-old" }), fetchJobs: [{ state: "done" }] });
     const pending = api.postJob("workflow-start", {}, "wfstart");
-    await Promise.resolve();
+    await until(() => api.state.jobRef === "job-old.workflow-start");
     expect(api.state.jobRef).toBe("job-old.workflow-start");
     api.state.jobRef = "job-next.workflow-propose";
     await pending;
@@ -213,7 +207,7 @@ describe("postJob and resume", () => {
     });
     api.state.workflowRefineBusy = {};
     const old = api.postJob("workflow-refine", {}, "workflow-ask", "drawer");
-    await Promise.resolve();
+    await until(() => api.state.jobRef === "shared-job.workflow-refine");
     api.state.workflowRefineBusy = {};
     expect(await old).toBeNull();
     expect(api.state.jobRef).toBe("shared-job.workflow-refine");
@@ -239,9 +233,7 @@ describe("postJob and resume", () => {
   ])("keeps the current squad on reload with query %s and job %s", (query, jobRef) => {
     const location = { hash: "#fight&wf=old", href: "https://example.org/panel" + query + "#fight&wf=old" };
     const history = { replaceState: vi.fn() };
-    new Function("state", "SNAPSHOT", "location", "history",
-      extractFunction(PANEL_APP_SOURCE, "hashWithWf") + "\n" + extractFunction(PANEL_APP_SOURCE, "syncWfHash") + "\nsyncWfHash();",
-    )({ jobRef }, { squad: { id: "current" } }, location, history);
+    tabFn("state", "SNAPSHOT", "location", "history", "syncWfHash();")({ jobRef }, { squad: { id: "current" } }, location, history);
     const url = new URL(history.replaceState.mock.calls[0]![2], location.href);
     expect(url.searchParams.get("squad")).toBe("current");
     expect(url.searchParams.get("keep")).toBe("1");
@@ -283,8 +275,7 @@ describe("postJob and resume", () => {
     api.SNAPSHOT.manifestDigest = "fresh";
     api.state.jobRef = "job." + action;
     const pending = api.resumeJob();
-    await Promise.resolve();
-    await Promise.resolve();
+    await until(() => (api.state.workflowStart as { media?: { busy?: boolean } } | undefined)?.media?.busy === true);
     expect(api.state.workflowStart).toMatchObject({ media: { busy: true } });
     await pending;
     expect(api.state.workflowStart).toMatchObject({ media: { busy: false } });
@@ -358,9 +349,8 @@ describe("postJob and resume", () => {
       if (first && mode === "pending") editor.reviewPendingWorkflow(workflow.id);
       const postJob = vi.fn().mockResolvedValue({ ok: false, sessionKey: "agent:lead:retry" });
       const doc = { querySelector: () => ({ value: "Add a check" }) };
-      const run = new Function("state", "SNAPSHOT", "document", "workflowProposalFromForm", "postJob", "clearErrors", "render", "go",
-        extractFunction(PANEL_APP_SOURCE, "openWorkflowEditor") + "\nasync " + extractFunction(PANEL_APP_SOURCE, "refineWorkflowWithAgent") +
-        "\nreturn function (open) { if (open) openWorkflowEditor('dev-team', 'plan'); return refineWorkflowWithAgent('plan'); };",
+      const run = tabFn("state", "SNAPSHOT", "document", "workflowProposalFromForm", "postJob", "clearErrors", "render", "go",
+        "return function (open) { if (open) openWorkflowEditor('dev-team', 'plan'); return refineWorkflowWithAgent('plan'); };",
       )(state, snapshot, doc, editor.workflowProposalFromForm, postJob, vi.fn(), vi.fn(), vi.fn());
       await run(first && mode === "saved");
       expect(postJob.mock.calls[0][1]).toEqual(args);

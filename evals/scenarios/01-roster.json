@@ -1,0 +1,25 @@
+{
+  "name": "the roster names every member, workflow and approval wait",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_roster",
+      "agent": "studio-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "studio-lead (you) — coordinator, planner",
+          "studio-dev — specialist, builder [domain: delivery]",
+          "2. release, run by studio-lead: Release it (needs build; waits for approval)",
+          "1. patch, run by studio-dev: Patch production (waits for approval)"
+        ],
+        "details": {
+          "squadId": "studio",
+          "self": "studio-lead"
+        }
+      }
+    }
+  ]
+}

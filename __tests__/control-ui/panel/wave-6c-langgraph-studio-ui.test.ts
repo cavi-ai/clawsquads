@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
 import type { SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 function productionManifest(): SquadManifest {
   return {
@@ -100,12 +99,7 @@ describe("Wave 6C — server-side LangGraph UI & 1-click studio discovery", () =
   });
 
   it("renders LangGraph exported and interrupt-resume cards cleanly", () => {
-    const body =
-      [
-        extractFunction(PANEL_APP_SOURCE, "esc"),
-        extractFunction(PANEL_APP_SOURCE, "workflowLangGraphEntry"),
-        extractFunction(PANEL_APP_SOURCE, "renderWorkflowLangGraphResult"),
-      ].join("\n") + "\nreturn renderWorkflowLangGraphResult;";
+    const body = "return renderWorkflowLangGraphResult;";
 
     const stateExported = {
       workflowLangGraph: {
@@ -123,7 +117,7 @@ describe("Wave 6C — server-side LangGraph UI & 1-click studio discovery", () =
         },
       },
     };
-    const renderExp = new Function("state", body)(stateExported) as (id: string) => string;
+    const renderExp = tabFn("state", body)(stateExported) as (id: string) => string;
     const expHtml = renderExp("short-production");
     expect(expHtml).toContain("LangGraph exported");
     expect(expHtml).toContain("6 nodes · 8 edges · 4 waves · 1 gates");
@@ -136,7 +130,7 @@ describe("Wave 6C — server-side LangGraph UI & 1-click studio discovery", () =
       assistantId: "short-production",
       approvals: [{ stepId: "approve", approvalId: "approval-99", prompt: "Approve the final release packet?" }],
     }] } };
-    const renderPaused = new Function("state", body)(statePaused) as (id: string) => string;
+    const renderPaused = tabFn("state", body)(statePaused) as (id: string) => string;
     const pausedHtml = renderPaused("short-production");
     expect(pausedHtml).toContain("LangGraph interrupt");
     expect(pausedHtml).toContain("thr-99");
@@ -148,10 +142,9 @@ describe("Wave 6C — server-side LangGraph UI & 1-click studio discovery", () =
 
   it("opens the Team art-style & avatar studio section when state.studioAutoOpen is true", () => {
     const body =
-      extractFunction(PANEL_APP_SOURCE, "artStyleStudioSectionMarkup") +
-      "\nfunction artStyleStudioMarkup() { return '<div data-art-studio=\"1\"></div>'; }\nreturn artStyleStudioSectionMarkup;";
-    const closed = (new Function("state", body)({ studioAutoOpen: false }) as () => string)();
-    const opened = (new Function("state", body)({ studioAutoOpen: true }) as () => string)();
+      "function artStyleStudioMarkup() { return '<div data-art-studio=\"1\"></div>'; }\nreturn artStyleStudioSectionMarkup;";
+    const closed = (tabFn("state", body)({ studioAutoOpen: false }) as () => string)();
+    const opened = (tabFn("state", body)({ studioAutoOpen: true }) as () => string)();
     expect(closed).toContain('data-studio-section="1"><summary>');
     expect(opened).toContain('data-studio-section="1" open><summary>');
   });

@@ -1,16 +1,22 @@
-var RUNS_IN_HELP = {
+import { SKIN_SHAPE_DEFAULTS, SKIN_SHAPE_FIELDS, SKIN_TOKEN_KEYS, capitalize } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
+import { CUSTOM_SENTINEL, avatarSizeWarning } from "../core/01b-creature-face.js";
+import { kebab } from "../journey/04-journey-after-render.js";
+import { teamCheckLine } from "../forms/09-field-markup.js";
+import { progressMarkup } from "../core/11-read-form.js";
+export var RUNS_IN_HELP = {
   openshell: "Each member works in its own OpenShell sandbox. It can only reach what the OpenShell policy allows.",
   docker: "Each member works in its own Docker container.",
   off: "Members work directly on this computer.",
   "": "Members run the way this gateway runs every agent.",
 };
-var TEMPLATE_ROLE_REFS = ["role:coordinator", "role:researcher", "role:writer", "role:reviewer"];
+export var TEMPLATE_ROLE_REFS = ["role:coordinator", "role:researcher", "role:writer", "role:reviewer"];
 
 // TEAM CHECK — the doctor's findings for the current snapshot, rendered as a strip on FIGHT and as
 // per-field lines in the drawer's forms. SNAPSHOT.doctor carries rules-without-host-context findings
 // on every GET, and the host-context findings from the last save right after one.
 /** Splits the doctor's findings into errors and warnings; pure, no closure over SNAPSHOT. */
-function teamCheckModel(findings) {
+export function teamCheckModel(findings) {
   var list = findings || [];
   var errors = [];
   var warns = [];
@@ -71,7 +77,7 @@ function renderSyncBlock() {
 }
 /** Squad staffing & health checks relocated from Workshop into Team Check (broad-lead-tools,
  * model-assignment, idle-member). Pure over the snapshot so it runs cleanly in tests too. */
-function staffingChecksModel(snapshot, idleMembers) {
+export function staffingChecksModel(snapshot, idleMembers) {
   var manifest = snapshot && snapshot.manifest;
   if (!manifest) return [];
   var out = [];
@@ -137,7 +143,7 @@ function renderStaffingChecks() {
   return '<div class="staffing-checks"><span class="lbl">Staffing &amp; health</span>' + rows + "</div>";
 }
 /** Dedicated Members → Staffing & Health view: expanded Team Check, staffing checks, and sync controls. */
-function renderStaffingHealthView() {
+export function renderStaffingHealthView() {
   var model = teamCheckModel(SNAPSHOT.doctor);
   var otherWarns = [];
   for (var k = 0; k < model.warns.length; k++) {
@@ -164,7 +170,7 @@ function renderStaffingHealthView() {
 }
 /** TEAM CHECK: errors render open; warnings collapse into "N notes", excluding board-sync/memory-sync (SYNC shows those).
  * The strip always renders for a configured squad: SYNC's lines and the Reconcile button are a standing status. */
-function renderTeamCheck() {
+export function renderTeamCheck() {
   var model = teamCheckModel(SNAPSHOT.doctor);
   var otherWarns = [];
   for (var k = 0; k < model.warns.length; k++) {
@@ -192,16 +198,16 @@ function renderTeamCheck() {
   return html + "</details>";
 }
 /** The squad's catalog sandbox backend ("docker", "openshell") or "" while the catalog is loading or silent. */
-function catalogSandboxBackend() {
+export function catalogSandboxBackend() {
   var src = state.catalog && state.catalog.sandbox;
   return src && src.ok && src.data && src.data.backend ? String(src.data.backend) : "";
 }
 /** Whether the Docker image and network fields apply to a "Where work runs" choice. */
-function runsInShowsDocker(choice, catalogBackend) {
+export function runsInShowsDocker(choice, catalogBackend) {
   return choice === "docker" || (choice === "" && catalogBackend === "docker");
 }
 /** The "Where work runs" select with its one-line help under it. */
-function runsInFieldMarkup(label, value, findingsHtml) {
+export function runsInFieldMarkup(label, value, findingsHtml) {
   var backend = catalogSandboxBackend();
   var names = { openshell: "OpenShell", docker: "Docker" };
   var rows = [
@@ -222,7 +228,7 @@ function runsInFieldMarkup(label, value, findingsHtml) {
   );
 }
 /** Findings that point at one field of one form: member forms map to coordinator / specialists.<index>. */
-function fieldFindings(kind, id, key) {
+export function fieldFindings(kind, id, key) {
   var f = SNAPSHOT.doctor || [];
   var prefix = null;
   if (kind === "member") {
@@ -241,7 +247,7 @@ function fieldFindings(kind, id, key) {
 /** The <option>s for a choice list (already sorted by the caller): rows without other:true first, then
  * one <optgroup label="Other models"> holding the rows flagged other:true. value picks the selected
  * row. Pure. */
-function optionsMarkup(list, value) {
+export function optionsMarkup(list, value) {
   var main = "";
   var other = "";
   for (var j = 0; j < list.length; j++) {
@@ -252,7 +258,7 @@ function optionsMarkup(list, value) {
   return main + (other ? '<optgroup label="Other models">' + other + "</optgroup>" : "");
 }
 /** Keep existing model choices visible, but only offer verified routes for a new assignment. */
-function modelChoiceRows(models, routing) {
+export function modelChoiceRows(models, routing) {
   var rows = [];
   for (var i = 0; i < models.length; i++) {
     var m = models[i];
@@ -270,7 +276,7 @@ function modelChoiceRows(models, routing) {
  * then Custom…; a sibling <input data-f-custom=key> holds a value not in list, shown and preselected as Custom… so a manifest value with no catalog match is never dropped.
  * !ok falls back to a plain text input plus the reason, except model, which stays a <select> (Inherit, Custom…) with the reason under it.
  * Pure; the caller resolves the catalog source first. */
-function choiceMarkup(key, value, list, ok, reason, defaultModel) {
+export function choiceMarkup(key, value, list, ok, reason, defaultModel) {
   if (!ok && key !== "model") {
     return '<input data-f="' + key + '" value="' + esc(value) + '"><p class="dim">' + esc(reason || "") + "</p>";
   }
@@ -292,7 +298,7 @@ function choiceMarkup(key, value, list, ok, reason, defaultModel) {
 }
 
 /** The paired hex field's value coerced to the 6-digit #rrggbb a native color input requires: 3-digit expands, 8-digit drops alpha, anything else falls back to black. */
-function normalizeColorInputHex(hex) {
+export function normalizeColorInputHex(hex) {
   var v = String(hex || "").trim();
   if (/^#[0-9a-fA-F]{3}$/.test(v)) return "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
   if (/^#[0-9a-fA-F]{6}$/.test(v)) return v;
@@ -302,7 +308,7 @@ function normalizeColorInputHex(hex) {
 
 /** Turns the customize editor's flat field values (readForm()'s shape: skinName, skinColor<Token>, skinShape<Key>, skinFlag<Flag>, skinFont) into the
  * Skin-shaped object (tokens/font/flags/shape) applySkin() and save() need. Pure, so the preview listener, resolveSkinSave and tests drive it from a plain object. */
-function skinDraftFromFields(fields) {
+export function skinDraftFromFields(fields) {
   var tokens = {};
   for (var i = 0; i < SKIN_TOKEN_KEYS.length; i++) {
     var tk = SKIN_TOKEN_KEYS[i];
@@ -324,7 +330,7 @@ function skinDraftFromFields(fields) {
 
 /** "" when no listed skin (SNAPSHOT.skins, shipped and user) carries id, else that skin's label, shown under the Name field so a save
  * that replaces an existing skin is reported, never silent. */
-function skinDraftCollision(id, skins) {
+export function skinDraftCollision(id, skins) {
   var list = skins || [];
   for (var i = 0; i < list.length; i++) {
     if (list[i].id === id) return list[i].label;
@@ -332,11 +338,11 @@ function skinDraftCollision(id, skins) {
   return "";
 }
 
-var SKIN_IMPORT_MAX_BYTES = 32768;
+export var SKIN_IMPORT_MAX_BYTES = 32768;
 /** Validates and normalizes an uploaded skin JSON string into the customizer editor's draft shape.
  * Pure helper (no DOM) so unit tests can verify rejection of invalid JSON, bad hex colors, missing
  * tokens, oversized files, and forbidden CSS font patterns directly. */
-function parseImportedSkin(rawText) {
+export function parseImportedSkin(rawText) {
   var text = String(rawText || "");
   if (new TextEncoder().encode(text).length > SKIN_IMPORT_MAX_BYTES) return { ok: false, errors: ["Skin file is too large (max 32 KB)."] };
   var parsed;
@@ -404,7 +410,7 @@ function parseImportedSkin(rawText) {
 }
 
 /** The customizer is rendered once per drawer update and revealed by the skin selector. */
-function skinEditorMarkup(fields, isCustomizing, skinImport) {
+export function skinEditorMarkup(fields, isCustomizing, skinImport) {
   var name = fields.skinName || "";
   var id = kebab(name).slice(0, 32) || "custom";
   var collisionLabel = skinDraftCollision(id, SNAPSHOT.skins);
@@ -458,7 +464,7 @@ function skinEditorMarkup(fields, isCustomizing, skinImport) {
 
 /** Reads a picked CHANGE FACE avatar file into the sibling avatar text input as a data: URI, refusing (and saying why through warnEl) a result
  * over avatarSizeWarning's limit. Takes its three elements as arguments so a test can drive it without a fake DOM. */
-function handleAvatarFileChange(fileInput, avatarInput, warnEl) {
+export function handleAvatarFileChange(fileInput, avatarInput, warnEl) {
   var file = fileInput.files && fileInput.files[0];
   if (!file || !avatarInput) return;
   var reader = new FileReader();

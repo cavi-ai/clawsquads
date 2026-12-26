@@ -2,10 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction, extractVarDecl } from "../../helpers/runtime-source.js";
-
-const fn = (name: string) => extractFunction(PANEL_APP_SOURCE, name);
-const asyncFn = (name: string) => `async ${extractFunction(PANEL_APP_SOURCE, name)}`;
+import { tabFn } from "../../helpers/tab-script.js";
 
 type Entry = { name: string; path: string; hidden?: boolean };
 type BrowseState = {
@@ -28,10 +25,8 @@ type Pure = {
 };
 
 function loadPure(): Pure {
-  const body =
-    [fn("esc"), fn("splitList"), fn("dirFieldSpec"), fn("isAbsolutePath"), fn("dirBarMarkup"), fn("dirHintFor"), fn("browseStartPath"), fn("browseParentPath"), fn("browseApplyPick"), fn("browseNextFocus"), fn("browseMarkup")].join("\n") +
-    "\nreturn { dirFieldSpec, isAbsolutePath, dirBarMarkup, dirHintFor, browseStartPath, browseParentPath, browseApplyPick, browseNextFocus, browseMarkup };";
-  return new Function(body)() as Pure;
+  const body = "return { dirFieldSpec, isAbsolutePath, dirBarMarkup, dirHintFor, browseStartPath, browseParentPath, browseApplyPick, browseNextFocus, browseMarkup };";
+  return tabFn(body)() as Pure;
 }
 const pure = loadPure();
 
@@ -189,11 +184,9 @@ describe("dir hints", () => {
 
 describe("Browse buttons are on every directory input", () => {
   it("the Projects editor row, the CREATE form, and the member/ephemeral shared-roots fields carry one", () => {
-    const body =
-      [fn("esc"), extractVarDecl(PANEL_APP_SOURCE, "DIR_HINTS"), fn("splitList"), fn("dirFieldSpec"), fn("dirBarMarkup"), fn("projectRowsFromFields"), fn("projectsEditorMarkup"), fn("fieldMarkup")].join("\n") +
-      "\nreturn { projectsEditorMarkup, fieldMarkup };";
+    const body = "return { projectsEditorMarkup, fieldMarkup };";
     const stubs = 'var FIELD_LABELS = { sharedRoots: "Shared roots", extraSharedRoots: "Extra shared roots" }; var CHOICES = {}; function fieldFindings() { return []; }';
-    const helpers = new Function(`${stubs}\n${body}`)() as {
+    const helpers = tabFn(`${stubs}\n${body}`)() as {
       projectsEditorMarkup: (form: { fields: Record<string, string> }) => string;
       fieldMarkup: (key: string, value: string, form: { kind: string; id: string }) => string;
     };
@@ -273,16 +266,9 @@ function makeRig(listings: Record<string, Reply>, opts: { timeoutMs?: number } =
     }
     return { status: reply.status ?? 200, json: async () => reply.json };
   });
-  const decls = [extractVarDecl(PANEL_APP_SOURCE, "BROWSE_TIMEOUT_MS"), extractVarDecl(PANEL_APP_SOURCE, "DIR_HINT_MAX_ENTRIES"), extractVarDecl(PANEL_APP_SOURCE, "DIR_HINTS"), extractVarDecl(PANEL_APP_SOURCE, "DIR_HINT_SEQ"), extractVarDecl(PANEL_APP_SOURCE, "BROWSE")]
-    .join("\n")
-    .replace("20000", String(opts.timeoutMs ?? 20000));
-  const fns = [
-    fn("esc"), fn("splitList"), fn("dirFieldSpec"), fn("isAbsolutePath"), fn("dirBarMarkup"), fn("dirHintFor"), fn("browseStartPath"), fn("browseParentPath"),
-    fn("browseApplyPick"), fn("browseNextFocus"), fn("browseMarkup"), fn("browseHost"), fn("browseInputFor"), asyncFn("browseCall"), fn("browseRender"), asyncFn("browseLoad"),
-    fn("browseOpen"), fn("browseClose"), fn("browseUse"), fn("setDirHint"), asyncFn("validateDirInput"), fn("onBrowseClick"), fn("onBrowseChange"), fn("onBrowseKeydown"),
-  ].join("\n");
-  const body = `${decls}\n${fns}\nfunction getBrowse() { return BROWSE; }\nfunction getHints() { return DIR_HINTS; }\nreturn { browseOpen, browseClose, browseUse, browseLoad, validateDirInput, getBrowse, getHints, onBrowseKeydown, onBrowseClick, onBrowseChange, browseRender };`;
-  const api = new Function("SNAPSHOT", "document", "fetch", "Event", body)({ nonce: "n".repeat(40) }, document, fetchFake, class { type: string; constructor(type: string) { this.type = type; } }) as Rig["api"];
+  const timeout = opts.timeoutMs === undefined ? "" : `var BROWSE_TIMEOUT_MS = ${opts.timeoutMs};\n`;
+  const body = `${timeout}function getBrowse() { return BROWSE; }\nfunction getHints() { return DIR_HINTS; }\nreturn { browseOpen, browseClose, browseUse, browseLoad, validateDirInput, getBrowse, getHints, onBrowseKeydown, onBrowseClick, onBrowseChange, browseRender };`;
+  const api = tabFn("SNAPSHOT", "document", "fetch", "Event", "setTimeout", "clearTimeout", body)({ nonce: "n".repeat(40) }, document, fetchFake, class { type: string; constructor(type: string) { this.type = type; } }, setTimeout, clearTimeout) as Rig["api"];
   return { host, inputs, hintEls, openers, calls, api };
 }
 

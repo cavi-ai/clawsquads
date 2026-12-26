@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { loadManifestFormHelpers } from "../../helpers/manifest-form-runtime.js";
-import { extractFunction, extractVarDecl, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
 import { workflowSnapshot, baseWorkflowState, fullResolvedSkin, fullSkinFields } from "../../helpers/panel-app-runtime.js";
 
@@ -34,30 +33,11 @@ type SkinEditorPureHelpers = {
 };
 
 /** Evaluates kebab, capitalize, normalizeColorInputHex, skinDraftCollision, skinDraftFromFields, and
- * resolveSkinSave exactly as they appear in PANEL_APP_SOURCE — every one is self-contained (no
- * closure over SNAPSHOT/state/document), so each runs standalone against plain objects. */
+ * resolveSkinSave as the tab script runs them — every one is self-contained (no closure over
+ * SNAPSHOT/state/document), so each runs against plain objects. */
 function loadSkinEditorPureHelpers(): SkinEditorPureHelpers {
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_CUSTOMIZE_SENTINEL") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_TOKEN_KEYS") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_SHAPE_FIELDS") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_SHAPE_DEFAULTS") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "kebab") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "capitalize") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "normalizeColorInputHex") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "skinDraftCollision") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "skinDraftFromFields") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "resolveSkinSave") +
-    "\nreturn { kebab: kebab, capitalize: capitalize, normalizeColorInputHex: normalizeColorInputHex, skinDraftCollision: skinDraftCollision, skinDraftFromFields: skinDraftFromFields, resolveSkinSave: resolveSkinSave };";
+    "return { kebab: kebab, capitalize: capitalize, normalizeColorInputHex: normalizeColorInputHex, skinDraftCollision: skinDraftCollision, skinDraftFromFields: skinDraftFromFields, resolveSkinSave: resolveSkinSave };";
   return makeFn(body)() as SkinEditorPureHelpers;
 }
 
@@ -173,26 +153,6 @@ describe("resolveSkinSave — the save body carries both skinDraft and ui.skin",
   });
 });
 
-/** Pulls the FIRST `document.addEventListener("change", function (ev) { ... })` statement out of
- * the runtime source (the drawer's big generic one — squad-switch, CREATE's member/coordinator radios,
- * the skin customize editor, every CHOICES select) by brace-counting, the same trick
- * extractInputListener uses for the "input" listener. */
-function extractChangeListener(source: string): string {
-  const marker = 'document.addEventListener("change", function (ev) {';
-  const start = source.indexOf(marker);
-  if (start === -1) throw new Error("change listener not found in runtime source");
-  const braceStart = start + marker.length - 1;
-  let depth = 0;
-  for (let i = braceStart; i < source.length; i++) {
-    if (source[i] === "{") depth++;
-    else if (source[i] === "}") {
-      depth--;
-      if (depth === 0) return "function changeListener(ev) {" + source.slice(braceStart + 1, i) + "}";
-    }
-  }
-  throw new Error("unterminated change listener in runtime source");
-}
-
 /** A fake `<select data-f="skin">` — `.closest` answers only the one selector the listener's skin
  * branch is reached through ("#drawer select[data-f]"), null for everything else (squad-switch,
  * CREATE's checklist, the skin editor's own descendants) so the listener falls through to exactly
@@ -225,14 +185,7 @@ function loadSkinSelectChangeListener(snapshot: Record<string, unknown>) {
   const applySkin = (skin: unknown) => { applySkinCalls.push(skin); };
   const previewSkinDraft = () => { previewCalls.push(1); };
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "CUSTOM_SENTINEL") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_CUSTOMIZE_SENTINEL") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "syncSkinEditor") +
-    "\n" +
-    extractChangeListener(PANEL_APP_SOURCE) +
-    "\nreturn { changeListener: changeListener };";
+    "return { changeListener: onDrawerChange };";
   const factory = makeFn("SNAPSHOT", "document", "applySkin", "previewSkinDraft", "state", body) as (
     s: unknown, d: unknown, a: typeof applySkin, p: typeof previewSkinDraft, state: object,
   ) => { changeListener: (ev: { target: unknown }) => void };
@@ -275,10 +228,7 @@ function loadReadFormWithInputs(inputs: FakeRadioInput[], customInputs: FakeRadi
   };
   const fakeDocument = { getElementById: (id: string) => (id === "drawer" ? drawer : null) };
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "CUSTOM_SENTINEL") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "readForm") +
-    "\nreturn { readForm: readForm };";
+    "return { readForm: readForm };";
   const factory = makeFn("document", body) as (d: unknown) => { readForm: () => Record<string, string> };
   return factory(fakeDocument);
 }
@@ -291,12 +241,10 @@ function loadApplyDraftWithInputs(draft: Record<string, string> | null, inputs: 
     },
     querySelector: () => null,
   };
-  const fakeDocument = { getElementById: (id: string) => (id === "drawer" ? drawer : null) };
+  const fakeDocument = { getElementById: (id: string) => (id === "drawer" ? drawer : null), querySelector: () => null, querySelectorAll: () => [] };
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "CUSTOM_SENTINEL") +
-    "\nvar state = { draft: DRAFT };\n" +
-    extractFunction(PANEL_APP_SOURCE, "applyDraft") +
-    "\nreturn { applyDraft: applyDraft };";
+    "var state = { draft: DRAFT };\n" +
+    "return { applyDraft: applyDraft };";
   const factory = makeFn("document", "DRAFT", body) as (d: unknown, draftArg: unknown) => { applyDraft: () => void };
   return factory(fakeDocument, draft);
 }

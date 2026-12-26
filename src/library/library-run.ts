@@ -191,7 +191,8 @@ export async function pingMembers(
       else out.failed.push({ member, error: "Workboard returned a guide card without an ID." });
       continue;
     }
-    const issue = squadBudgetRefusal(manifest, options?.ledger, Date.now(), member)
+    // Guide cards go to the squad's own members, so no home squad elsewhere sets their budget.
+    const issue = squadBudgetRefusal(manifest, options?.ledger, Date.now(), member, () => undefined)
       ?? await acpDispatchIssue(manifest, [member], hostConfig, "config");
     if (issue) {
       out.failed.push({ member, error: issue });

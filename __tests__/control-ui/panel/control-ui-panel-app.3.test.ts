@@ -5,7 +5,7 @@ import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-me
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { loadManifestFormHelpers, type SquadForm } from "../../helpers/manifest-form-runtime.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
+import { tabFn, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 
 
 
@@ -15,24 +15,19 @@ type VictoryDetectionHelpers = {
   victoryFired: (prev: VictoryMark | null, next: VictoryMark | null) => boolean;
 };
 
-/** Evaluates `victoryMark` and `victoryFired` exactly as they appear in PANEL_APP_SOURCE — both are
- * pure functions of their arguments alone (no closure over SNAPSHOT/state), so each runs standalone. */
+/** The tab script's `victoryMark` and `victoryFired`, pure functions of their arguments alone. */
 function loadVictoryDetectionHelpers(): VictoryDetectionHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "victoryMark") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "victoryFired") +
-    "\nreturn { victoryMark: victoryMark, victoryFired: victoryFired };";
+    "return { victoryMark: victoryMark, victoryFired: victoryFired };";
   return makeFn(body)() as VictoryDetectionHelpers;
 }
 
 type FanfareNote = { freq: number; at: number; dur: number; wave: "square" | "triangle" };
 type FanfareHelpers = { fanfareScore: () => FanfareNote[] };
 
-/** Evaluates `fanfareScore` exactly as it appears in PANEL_APP_SOURCE — a pure function with no
- * arguments and no closure over SNAPSHOT/state. */
+/** The tab script's `fanfareScore`, a pure function with no arguments. */
 function loadFanfareHelpers(): FanfareHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "fanfareScore") + "\nreturn { fanfareScore: fanfareScore };";
+  const body = "return { fanfareScore: fanfareScore };";
   return makeFn(body)() as FanfareHelpers;
 }
 
@@ -103,19 +98,14 @@ type BannerHelpers = {
   journeyBanner: (cut: boolean) => string;
 };
 
-/** Runs `newestDoneCardDetail` and `victory` as they appear in PANEL_APP_SOURCE against a minimal document. */
+/** The tab script's `newestDoneCardDetail` and `victory` against a minimal document. */
 function loadBannerHelpers(existing?: { remove: () => void }): BannerHelpers {
   const body =
     "var state = { victoryTimer: null }; var shown = '';" +
     "var document = { getElementById: function () { return existing; }, createElement: function () { return { setAttribute: function () {}, innerHTML: '' }; }," +
     " body: { appendChild: function (el) { shown = el.innerHTML; } } };" +
     "function displayNameOf(id) { return 'Atlas'; }\n" +
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "newestDoneCardDetail") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "victory") +
-    "\nreturn { newestDoneCardDetail: newestDoneCardDetail, renderBanner: function (d) { victory('banner', d); clearTimeout(state.victoryTimer); return shown; }," +
+    "return { newestDoneCardDetail: newestDoneCardDetail, renderBanner: function (d) { victory('banner', d); clearTimeout(state.victoryTimer); return shown; }," +
     " journeyBanner: function (cut) { shown = ''; victory('banner', null, { title: 'BOSS DEFEATED', sub: 'Ship it', quiet: false }, cut); clearTimeout(state.victoryTimer); return shown; } };";
   return makeFn("existing", body)(existing) as BannerHelpers;
 }
@@ -166,7 +156,7 @@ describe("victory banner naming", () => {
 
 describe("fight sounds", () => {
   type Osc = { type: string; frequency: { value: number; ramps: number[] }; started: number[] };
-  /** playSfx as it appears in PANEL_APP_SOURCE, on an AudioContext that records what it is asked to play. */
+  /** The tab script's playSfx, on an AudioContext that records what it is asked to play. */
   const loadSfx = (opts: { victory?: string; ctx?: string; hidden?: boolean; motion?: boolean; view?: string } = {}) => {
     const oscs: Osc[] = [];
     const peaks: number[] = [];
@@ -186,10 +176,9 @@ describe("fight sounds", () => {
     };
     const clock = { t: 1000 };
     const body =
-      "var SFX_GAP_MS = " + /var SFX_GAP_MS = (\d+);/.exec(PANEL_APP_SOURCE)![1] + "; var SFX_AT = 0;\n" +
-      ["victoryMode", "sfxScore", "fanfareScore", "playFanfare", "playSfx"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-      "\nreturn { playSfx: playSfx, sfxScore: sfxScore, fanfare: function () { playFanfare(audioCtx(), fanfareScore()); } };";
-    const api = new Function("SNAPSHOT", "document", "audioCtx", "Date", "state", "journeyMotionOn", body)(
+      "var SFX_AT = 0;\n" +
+      "return { playSfx: playSfx, sfxScore: sfxScore, fanfare: function () { playFanfare(audioCtx(), fanfareScore()); } };";
+    const api = tabFn("SNAPSHOT", "document", "audioCtx", "Date", "state", "journeyMotionOn", body)(
       { manifest: { ui: opts.victory === undefined ? {} : { victory: opts.victory } } }, { hidden: !!opts.hidden }, () => ctx, { now: () => clock.t },
       { view: opts.view ?? "#journey" }, () => opts.motion !== false,
     ) as { playSfx: (kind: string) => boolean; sfxScore: (kind: string) => FanfareNote[]; fanfare: () => void };
@@ -430,10 +419,7 @@ describe("runtime manifest edit model", () => {
   });
 
   describe("exportTemplatesMarkup", () => {
-    const markup = makeFn(
-      extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "exportTemplatesMarkup") + "\nreturn exportTemplatesMarkup;",
-    )() as (busy: boolean, result: unknown) => string;
+    const markup = makeFn("return exportTemplatesMarkup;")() as (busy: boolean, result: unknown) => string;
 
     it("lists built artifacts, package dirs and skipped members", () => {
       const html = markup(false, {
@@ -524,10 +510,7 @@ describe("runtime manifest edit model", () => {
     it("saving a voice label preserves the automatic-speech setting when the manifest leaves it unset", async () => {
       const post = vi.fn(async () => ({ ok: true }));
       const snapshot = { nonce: "nonce", members: [{ id: "lead", voice: { voiceId: "alloy", provider: "openai" } }] };
-      const source = ["declaredVoiceOf", "voiceProvidersList", "initVoiceDraft", "resolveVoiceDraftProvider"]
-        .map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
-      const save = makeFn("SNAPSHOT", "state", "post", "render", source + "\nasync " +
-        extractFunction(PANEL_APP_SOURCE, "saveVoice") + '\nstate.voiceDraft = initVoiceDraft("lead"); state.voiceDraft.label = "Narrator"; return saveVoice;');
+      const save = makeFn("SNAPSHOT", "state", "post", "render", 'state.voiceDraft = initVoiceDraft("lead"); state.voiceDraft.label = "Narrator"; return saveVoice;');
       await save(snapshot, { faceFor: "lead" }, post, () => {})(false);
       expect(post).toHaveBeenCalledWith(expect.any(String), {
         nonce: "nonce", action: "voice-set", args: { memberId: "lead", voiceId: "alloy", provider: "openai", label: "Narrator" },

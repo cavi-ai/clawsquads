@@ -1,6 +1,5 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginToolContext } from "../../api.js";
@@ -28,6 +27,7 @@ import { verifyBoardDispatch } from "../../src/squad/routing/model-routing.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildMemberConfigPatch, removeMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { registerSquadContextHook, squadContextFor } from "../../src/squad/squad-context-hook.js";
+import { loadTab } from "../helpers/tab-script.js";
 import {
   doctorContextFrom,
   isAuthorizedConsumer,
@@ -670,8 +670,7 @@ describe("Option B multi-team shared specialists", () => {
     expect(graph.edges.find((e) => e.kind === "shared")?.to).toEqual(["scout"]);
     expect(graph.edges.find((e) => e.kind === "assign")?.to).toEqual(["alpha-dev"]);
 
-    const script = await fs.readFile(path.resolve("src/control-ui/panel/panel-app/squad/04b-empty-catalog.js"), "utf8");
-    const sandbox = {
+    const tab = loadTab({
       SNAPSHOT: {
         manifest: alpha,
         members: listFirstClassMembers(alpha),
@@ -688,9 +687,8 @@ describe("Option B multi-team shared specialists", () => {
       fitRow: (s: string) => s,
       manifestSpecialist: () => null,
       location: { pathname: "/", hash: "" },
-    };
-    vm.runInNewContext(script, sandbox);
-    const svg = (sandbox as unknown as { graphMarkup: (g: typeof graph) => string }).graphMarkup(graph);
+    });
+    const svg = (tab.graphMarkup as (g: typeof graph) => string)(graph);
     expect(svg).toContain("Shared · from shared-services");
     expect(svg).toContain('stroke-dasharray="5 4"');
     expect(svg).toContain('class="wire-edge shared"');

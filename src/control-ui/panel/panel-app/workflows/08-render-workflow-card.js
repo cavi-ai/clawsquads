@@ -1,3 +1,14 @@
+import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
+import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
+import { SNAPSHOT, esc, fmtTokens, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { renderInterruptedDirectRuns, renderSavedDirectApprovals, renderWorkflowApprovalGates, renderWorkflowInspect, renderWorkflowStartResult, renderWorkflowStepsTable, workflowCardIdMap, workflowCardStatusMap, workflowEngineOccupied, workflowFindingsMarkup, workflowGraphSvg, workflowStartEntry } from "./07c-workflow-width-for-chars.js";
+import { renderWorkflowEngineCompareResult } from "./08a-workflow-engine-compare.js";
+import { errorsMarkup } from "../forms/09-field-markup.js";
+import { durationWords } from "../results/10-dash-task-rows.js";
+import { post, progressMarkup } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { syncWfHash } from "../core/13b-on-browse-click.js";
 function renderWorkflowCard(workflow, index) {
   var waves = null;
   try {
@@ -116,7 +127,7 @@ function workflowGradeEntry(workflowId) {
   }
   return state.workflowGradeUi[workflowId];
 }
-async function runWorkflowGrade(workflowId) {
+export async function runWorkflowGrade(workflowId) {
   var entry = workflowGradeEntry(workflowId);
   if (entry.busy) return;
   entry.busy = true;
@@ -134,7 +145,7 @@ async function runWorkflowGrade(workflowId) {
   }
   render();
 }
-async function saveWorkflowGradeRating(button) {
+export async function saveWorkflowGradeRating(button) {
   var form = button.closest("[data-grade-rate-form]");
   var workflowId = form.getAttribute("data-wf-id");
   var entry = workflowGradeEntry(workflowId);
@@ -162,7 +173,7 @@ async function saveWorkflowGradeRating(button) {
   }
   render();
 }
-async function decideGradeSuggestion(button) {
+export async function decideGradeSuggestion(button) {
   var gradeId = button.getAttribute("data-grade-id");
   var suggestionId = button.getAttribute("data-grade-suggestion");
   var decision = button.getAttribute("data-grade-decision");
@@ -323,14 +334,14 @@ function renderWorkflowGradePanel(workflowId) {
     "</div>"
   );
 }
-function workflowLobsterEntry(workflowId) {
+export function workflowLobsterEntry(workflowId) {
   if (!state.workflowLobster) state.workflowLobster = {};
   if (!Object.prototype.hasOwnProperty.call(state.workflowLobster, workflowId)) {
     state.workflowLobster[workflowId] = { busy: false, result: null, error: "" };
   }
   return state.workflowLobster[workflowId];
 }
-async function runWorkflowLobster(workflowId) {
+export async function runWorkflowLobster(workflowId) {
   var entry = workflowLobsterEntry(workflowId);
   if (state.workflowStart?.[workflowId]?.busy || entry.busy || entry.result?.status === "needs_approval") return;
   entry.busy = true;
@@ -347,9 +358,9 @@ async function runWorkflowLobster(workflowId) {
     entry.error = "";
   }
   render();
-  poll();
+  void poll();
 }
-async function resumeWorkflowLobster(workflowId, mode) {
+export async function resumeWorkflowLobster(workflowId, mode) {
   var entry = workflowLobsterEntry(workflowId);
   if (entry.busy || entry.result?.status !== "needs_approval" || !entry.result.requiresApproval) return;
   if (mode !== "approve" && mode !== "reject" && mode !== "cancel") return;
@@ -372,9 +383,9 @@ async function resumeWorkflowLobster(workflowId, mode) {
     entry.error = "";
   }
   render();
-  poll();
+  void poll();
 }
-function renderWorkflowLobsterResult(workflowId) {
+export function renderWorkflowLobsterResult(workflowId) {
   var entry = workflowLobsterEntry(workflowId);
   var error = entry.error ? '<div class="finding error" role="alert" style="margin-top:8px">Lobster: ' + esc(entry.error) + "</div>" : "";
   var res = entry.result;
@@ -395,7 +406,7 @@ function renderWorkflowLobsterResult(workflowId) {
   var label = res.status === "ok" ? "Completed" : res.status === "cancelled" ? "Cancelled" : String(res.status || "Done");
   return '<p class="dim" role="status" style="margin-top:8px"><span class="chip' + (res.status === "ok" ? " lo" : "") + '">Lobster: ' + esc(label) + "</span></p>";
 }
-function workflowLangGraphEntry(workflowId) {
+export function workflowLangGraphEntry(workflowId) {
   if (!state.workflowLangGraph) state.workflowLangGraph = Object.create(null);
   if (!Object.prototype.hasOwnProperty.call(state.workflowLangGraph, workflowId)) {
     state.workflowLangGraph[workflowId] = { busy: false, result: null, error: "" };
@@ -411,7 +422,7 @@ function workflowLangGraphEntry(workflowId) {
   }
   return entry;
 }
-async function runWorkflowLangGraph(workflowId) {
+export async function runWorkflowLangGraph(workflowId) {
   var entry = workflowLangGraphEntry(workflowId);
   var pending = entry.result?.status === "needs_approval";
   if (state.workflowStart?.[workflowId]?.busy || entry.busy || (pending && entry.result.approvals?.length)) return;
@@ -434,9 +445,9 @@ async function runWorkflowLangGraph(workflowId) {
     entry.error = "";
   }
   render();
-  poll();
+  void poll();
 }
-async function resumeWorkflowLangGraph(workflowId, approvalIndex, mode) {
+export async function resumeWorkflowLangGraph(workflowId, approvalIndex, mode) {
   var entry = workflowLangGraphEntry(workflowId);
   var result = entry.result;
   if (entry.busy || !result || result.status !== "needs_approval" || !result.threadId) return;
@@ -467,9 +478,9 @@ async function resumeWorkflowLangGraph(workflowId, approvalIndex, mode) {
     entry.error = "";
   }
   render();
-  poll();
+  void poll();
 }
-function renderWorkflowLangGraphResult(workflowId) {
+export function renderWorkflowLangGraphResult(workflowId) {
   var entry = workflowLangGraphEntry(workflowId);
   var error = entry.error ? '<div class="finding error" role="alert" style="margin-top:8px">LangGraph: ' + esc(entry.error) + "</div>" : "";
   var res = entry.result;
@@ -513,14 +524,14 @@ function renderWorkflowLangGraphResult(workflowId) {
   return error + '<p class="dim" role="status" style="margin-top:8px"><span class="chip' + (res.status === "ok" ? " lo" : "") + '">LangGraph: ' + esc(lgLabel) + "</span>" + threadChip + "</p>";
 }
 /** The manifest project a workflow is scoped to, or null (squad-wide, or a project id not in manifest.projects; the doctor owns that finding). */
-function workflowProjectOf(workflow) {
+export function workflowProjectOf(workflow) {
   if (!workflow.project) return null;
   var projects = SNAPSHOT.manifest.projects || [];
   for (var i = 0; i < projects.length; i++) if (projects[i].id === workflow.project) return projects[i];
   return null;
 }
 /** Index into workflows of the one the WORKFLOWS view shows: the workflow state.wf names, else the first. */
-function workflowPickedIndex(workflows) {
+export function workflowPickedIndex(workflows) {
   for (var i = 0; i < workflows.length; i++) if (workflows[i].id === state.wf) return i;
   return 0;
 }
@@ -578,7 +589,7 @@ function renderWorkflowPick(workflows, picked) {
     (metaHtml ? '<div class="wf-picker-meta">' + metaHtml + "</div>" : "") + "</div>";
 }
 /** A pick: kept in state.wf and the hash, then a full render (the card below the select changes). */
-function pickWorkflow(id) {
+export function pickWorkflow(id) {
   if (state.wfDeleteFor && state.wfDeleteFor !== id) state.wfDeleteFor = "";
   state.wf = id;
   syncWfHash();
@@ -604,7 +615,7 @@ function renderWorkflowPatternsStrip(existing) {
   if (!rows) return "";
   return '<details class="wf-patterns"><summary>Recommended workflow patterns<span class="wf-sum-badge">Suggestions</span></summary>' + rows + "</details>";
 }
-function renderWorkflowsBlock() {
+export function renderWorkflowsBlock() {
   var workflows = SNAPSHOT.manifest.workflows || [];
   var patternsHtml = renderWorkflowPatternsStrip(workflows);
   if (!workflows.length) {
@@ -623,19 +634,19 @@ function renderWorkflowsBlock() {
 
 // Field keys rendered under the "declared, not enforced" caption: the host has no per-spawn
 // surface for these yet, so they are stored but not applied.
-var DECLARED_NOT_ENFORCED = { toolsAllow: 1, toolsDeny: 1, skills: 1, sharedRoots: 1 };
+export var DECLARED_NOT_ENFORCED = { toolsAllow: 1, toolsDeny: 1, skills: 1, sharedRoots: 1 };
 // Field keys renderFormFields() gives no fieldMarkup widget: "source" is a fixed marker ("agent" or "host") the Who step already decided.
-var HIDDEN_FIELDS = { source: 1 };
+export var HIDDEN_FIELDS = { source: 1 };
 // model/role/domain: field key -> which catalog source feeds its <select>, and how to read that
 // source's entries. "model" entries are CatalogModel objects (key/name/isDefault); "list" entries
 // are plain strings (Catalog.roles, Catalog.domains) — both normalize to { value, label } for
 // choiceMarkup so it never has to know which catalog shape it came from.
-var CHOICES = {
+export var CHOICES = {
   model: { source: "models", mode: "model" },
   role: { source: "roles", mode: "list" },
   domain: { source: "domains", mode: "list" },
 };
-var FIELD_LABELS = {
+export var FIELD_LABELS = {
   role: "Role", model: "Model", domain: "Domain", extraSharedRoots: "Extra shared roots (comma-separated)",
   purpose: "Purpose", thinking: "Thinking", toolsAllow: "Tools allow (comma-separated)",
   toolsDeny: "Tools deny (comma-separated)", skills: "Skills",

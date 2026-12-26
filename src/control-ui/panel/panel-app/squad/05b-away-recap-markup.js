@@ -1,3 +1,21 @@
+import { capitalize, manifestSpecialist, nextStepsModel } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, squadTitle, state, switcherOptions } from "../core/01-squad-query.js";
+import { memberCard, stripFor } from "../forms/02-form-for-host-agent.js";
+import { bindRefusedText, bindSettingName, boardList, cardBeat, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
+import { displayNameOf, journeyMotionOn } from "../journey/03-card-retry-button.js";
+import { journeyHeroClass, journeyHeroLead, journeyHeroTone } from "../journey/03b-journey-battle.js";
+import { degradedNote, findMember, hostWorkspaceFor, isHostMember, memberLive } from "./04b-empty-catalog.js";
+import { awayNote, awayRecap, campSceneMarkup, cardRoleLine, memberActivity, memberStatus, needsYouMarkup, needsYouModel, squadSentence } from "./05-member-status.js";
+import { reviewQueueMarkup } from "./05c-review-queue.js";
+import { finishWorkflowReview, resetWorkflowDraft, savedWorkflowRevision } from "../workflows/07b-render-workflow-proposal-review.js";
+import { renderWorkflowStartResult, workflowEngineOccupied, workflowStartEntry } from "../workflows/07c-workflow-width-for-chars.js";
+import { renderTeamCheck } from "./08b-team-check-model.js";
+import { errorsMarkup } from "../forms/09-field-markup.js";
+import { agoSaid } from "../results/10a-render-roi-strip.js";
+import { post, progressMarkup } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { squadTopMarkup } from "../drawers/12b-create-starter.js";
+import { go } from "../core/13b-on-browse-click.js";
 /** The recap above the camp after an absence: what moved, with a replay of the cards cleared since. */
 function awayRecapMarkup() {
   var away = awayNote();
@@ -45,7 +63,7 @@ function trophiesSeen() {
   return state.trophySeen && SNAPSHOT.squad && state.trophySeen.squad === SNAPSHOT.squad.id ? state.trophySeen.ids : null;
 }
 /** After a render: remembers which trophies the shelf has shown. */
-function trophySettle() {
+export function trophySettle() {
   var list = state.live && state.live.trophies;
   if (!list || !SNAPSHOT.squad) return;
   var ids = {};
@@ -58,7 +76,7 @@ var POLL_STALE_MS = 2000;
 var LIVE_STALE_MS = 20000;
 var POLL_STALE_READS = 8;
 /** True when the gateway answered with board data it is refreshing behind that answer. */
-function liveIsStale(live) {
+export function liveIsStale(live) {
   return !!(live && live.servedAt && live.at && live.servedAt - live.at > LIVE_STALE_MS);
 }
 /** How long until the next live read: two seconds while the gateway refreshes what it just served,
@@ -70,10 +88,16 @@ function pollDelay(live, hidden, staleReads) {
   for (var i = 0; i < rows.length; i++) if (rows[i].status === "running") return POLL_FAST_MS;
   return POLL_IDLE_MS;
 }
-var POLL_TIMER = 0;
+/** @type {ReturnType<typeof setTimeout> | 0} */
+export var POLL_TIMER = 0;
 var POLL_IN_FLIGHT = false;
+/** Cancels the pending live refresh, if any. */
+export function stopPollTimer() {
+  clearTimeout(POLL_TIMER);
+  POLL_TIMER = 0;
+}
 /** Bootstrap live data once, then refresh only outside the Library and while visible. */
-async function pollTick() {
+export async function pollTick() {
   if (POLL_IN_FLIGHT) return;
   clearTimeout(POLL_TIMER);
   POLL_TIMER = 0;
@@ -88,7 +112,7 @@ async function pollTick() {
   POLL_TIMER = setTimeout(pollTick, pollDelay(state.live, false, state.staleReads));
 }
 /** Navigation to the Library pauses the live timer. Other views resume the normal cadence. */
-function syncLibraryLivePoll() {
+export function syncLibraryLivePoll() {
   if (state.view === "#library") {
     clearTimeout(POLL_TIMER);
     POLL_TIMER = 0;
@@ -97,7 +121,7 @@ function syncLibraryLivePoll() {
   }
 }
 /** After a render: the freshness line shows a pulse while the board is read every few seconds. */
-function pulseSync() {
+export function pulseSync() {
   var el = document.getElementById("upd");
   if (!el || !el.setAttribute) return;
   if (state.view !== "#library" && pollDelay(state.live, false) === POLL_FAST_MS) el.setAttribute("data-live", "1");
@@ -118,7 +142,7 @@ function campEntries() {
   return out;
 }
 /** The coordinator's id, then every specialist's, in the snapshot's order. */
-function firstClassIds() {
+export function firstClassIds() {
   var coordinatorId = SNAPSHOT.manifest.coordinator.id;
   var ids = [coordinatorId];
   for (var i = 0; i < SNAPSHOT.members.length; i++) if (SNAPSHOT.members[i].id !== coordinatorId) ids.push(SNAPSHOT.members[i].id);
@@ -126,7 +150,7 @@ function firstClassIds() {
 }
 /** The header every view opens with: the squad name on the left (the page h1 on SQUAD), an optional
  * status line under it, and the compact squad switcher on the right. */
-function squadHeadMarkup(line, asTitle) {
+export function squadHeadMarkup(line, asTitle) {
   var tag = asTitle ? "h1" : "p";
   return (
     '<header class="home-head"><div class="hh-text"><' + tag + ' class="hh-name">' + esc(squadTitle(SNAPSHOT)) + "</" + tag + ">" +
@@ -155,7 +179,7 @@ function renderSkillChangesHomeLink() {
   var label = count === 1 ? "1 skill changed" : count + " skills changed";
   return '<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">' + esc(label) + " · Review in Workshop →</a></div>";
 }
-function renderSquad() {
+export function renderSquad() {
   var entries = campEntries();
   return (
     homeHeaderMarkup(entries) + degradedNote([[state.live && state.live.gateway, "Gateway"], [state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + squadBudgetMarkup() +
@@ -188,13 +212,13 @@ function renderWorkflowProposalsStrip() {
   }
   return '<section class="panel wfproposals"><h2>Workflow proposals</h2>' + rows + errorsMarkup("proposals") + "</section>";
 }
-function pendingWorkflowById(id) {
+export function pendingWorkflowById(id) {
   var pending = SNAPSHOT.workflowProposals || [];
   for (var i = 0; i < pending.length; i++) if (pending[i].workflow.id === id) return pending[i];
   return null;
 }
 /** Review: the pending workflow becomes the editable draft of the approval form. */
-function reviewPendingWorkflow(id) {
+export function reviewPendingWorkflow(id) {
   var entry = pendingWorkflowById(id);
   if (!entry) return;
   resetWorkflowDraft();
@@ -205,7 +229,7 @@ function reviewPendingWorkflow(id) {
   go(state.view + "/add=workflow");
 }
 /** Reject: the pending entry leaves the server's store; the manifest is not touched. */
-async function rejectPendingWorkflow(id, rowRevision) {
+export async function rejectPendingWorkflow(id, rowRevision) {
   if (state.workflowSaveBusy) return;
   var reviewing = !rowRevision && state.workflowPendingId === id;
   var revision = reviewing ? state.workflowPendingRevision : rowRevision || pendingWorkflowById(id)?.proposalId;
@@ -262,7 +286,7 @@ function workMemberToRestore(previous, options, coordinatorId) {
   return coordinatorId;
 }
 /** The member the command bar sends to: the stored pick while that member is still first-class, else the coordinator. */
-function currentWorkMember() {
+export function currentWorkMember() {
   return workMemberToRestore(state.workMember, firstClassIds(), SNAPSHOT.manifest.coordinator.id);
 }
 /** The command bar: one task field, the member picker as face chips (coordinator preselected) and Send,
@@ -321,7 +345,7 @@ function renderWorkForm() {
 }
 /** The squad's open cards (everything not done), newest first, from live.cards alone; [] while the
  * Workboard is unavailable. Pure over live. */
-function inFlightModel(live) {
+export function inFlightModel(live) {
   if (!live || !live.cards || !live.cards.ok) return [];
   var list = live.cards.data.list || [];
   var out = [];
@@ -329,17 +353,17 @@ function inFlightModel(live) {
   return out;
 }
 /** A card status in the words the rows use. */
-function cardStatusWord(status) {
+export function cardStatusWord(status) {
   var words = { todo: "To do", backlog: "Backlog", ready: "Ready", running: "Running", review: "Review", blocked: "Blocked" };
   return Object.prototype.hasOwnProperty.call(words, status) ? words[status] : capitalize(String(status || "open"));
 }
 /** A card status as a dot and a word: label and colour class. */
-function cardPill(status) {
+export function cardPill(status) {
   var cls = status === "blocked" ? "ko" : status === "running" ? "cyan" : status === "review" ? "gold" : status === "ready" ? "ok" : "dim";
   return '<span class="pill ' + cls + '"><i></i>' + esc(cardStatusWord(status)) + "</span>";
 }
 /** How long ago a card started, as "now", "6 min", "2 h" or "3 d". */
-function ageWords(ms, now) {
+export function ageWords(ms, now) {
   if (!ms) return "";
   var s = Math.max(0, Math.floor((now - ms) / 1000));
   if (s < 60) return "now";
@@ -349,7 +373,7 @@ function ageWords(ms, now) {
 }
 /** The moment a card's age counts from: a running card from startedAt, a review or blocked one from
  * its last update, a waiting one from its creation. */
-function cardAgeSource(card) {
+export function cardAgeSource(card) {
   if (card.status === "running") return card.startedAt || card.createdAt || card.updatedAt;
   if (card.status === "review" || card.status === "blocked") return card.updatedAt;
   return card.createdAt || card.updatedAt;
@@ -407,7 +431,7 @@ function renderSquadStrip() {
 }
 
 
-function upCommand() {
+export function upCommand() {
   return "openclaw clawsquads up --squad " + SNAPSHOT.squad.id;
 }
 
@@ -433,7 +457,7 @@ function budgetLine(budget) {
   return budget.paused ? "Paused, over budget: " + text : text;
 }
 
-function renderMemberFacts(m) {
+export function renderMemberFacts(m) {
   var live = memberLive(m.id);
   var g = live.g;
   var c = live.c;

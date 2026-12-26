@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "declaration": false,
+    "declarationMap": false,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": []
+  },
+  "include": [
+    "src/control-ui/panel/panel-app/**/*.js",
+    "src/control-ui/library/library-app/**/*.js",
+    "src/control-ui/inference/inference-app/**/*.js",
+    "src/control-ui/tab-dom.d.ts"
+  ],
+  "exclude": []
+}

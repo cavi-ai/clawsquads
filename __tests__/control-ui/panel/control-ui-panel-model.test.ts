@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { Archetype } from "../../../src/control-ui/data/archetypes.js";
 import type { Catalog } from "../../../src/control-ui/data/catalog.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import {
   formForArchetype,
   formForEphemeral,
@@ -13,15 +12,14 @@ import {
   type NextStep,
 } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { snapshot, manifestWithUi, catalogWithAgents } from "../../helpers/panel-model-fixtures.js";
 
 /** Evaluates `nextStepsModel` exactly as it appears in PANEL_APP_SOURCE — pure, no closure over
- * SNAPSHOT/state (see its own doc comment there), so it extracts and runs standalone against the
- * same `(manifest, catalog)` arguments as the TS original. */
+ * SNAPSHOT/state (see its own doc comment there), so it runs against the same `(manifest, catalog)`
+ * arguments as the TS original. */
 function loadRuntimeNextStepsModel(): (manifest: SquadManifest, catalog: Catalog | null) => NextStep[] | null {
-  const body = extractFunction(PANEL_APP_SOURCE, "nextStepsModel") + "\nreturn nextStepsModel;";
-  return new Function(body)() as (manifest: SquadManifest, catalog: Catalog | null) => NextStep[] | null;
+  return tabFn("return nextStepsModel;")() as (manifest: SquadManifest, catalog: Catalog | null) => NextStep[] | null;
 }
 
 describe("formForMember", () => {
@@ -292,7 +290,7 @@ describe("nextStepsModel", () => {
   // no imports), so the two copies can drift silently — they did, for exactly two rows, before this
   // pass. A prior version of this test only asserted that a couple of literal substrings appeared
   // somewhere in PANEL_APP_SOURCE, which never actually invoked the runtime's copy at all and so
-  // could not have caught that drift. This extracts and runs the runtime's actual function instead,
+  // could not have caught that drift. This runs the runtime's actual function instead,
   // across the thin squad, a squad with a specialist, one with an ephemeral, and with/without a resolved
   // scan catalog, and compares full deep equality of the result rather than a couple of fields.
   it("agrees with the hand-ported runtime copy by real execution, not a string search", () => {

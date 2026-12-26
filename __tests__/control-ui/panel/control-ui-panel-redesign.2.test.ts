@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction, extractFunctions as fns } from "../../helpers/runtime-source.js";
+import { tabFn, tabSource } from "../../helpers/tab-script.js";
 
-const run = (params: string[], values: unknown[], body: string) => new Function(...params, body)(...values);
+const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
 
 describe("camp scene", () => {
-  const journeyVars = ["JOURNEY_ROLE_CLASS", "JOURNEY_CLASSES", "JOURNEY_CONFETTI_TOKENS"].map((name) => new RegExp("var " + name + " = [^\\n]+").exec(PANEL_APP_SOURCE)![0]).join("\n");
   const mk = (count: number, ephemerals: string[], live: unknown, unprovisioned: string[] = [], roles: string[] = []) => {
     const ids = Array.from({ length: count }, (_, n) => "m" + n);
     const snapshot = {
@@ -19,11 +16,7 @@ describe("camp scene", () => {
     return run(
       ["state", "SNAPSHOT"],
       [{ live, catalog: null }, snapshot],
-      journeyVars + "\n" + fns(PANEL_APP_SOURCE, [
-        "findMember", "journeyHash", "journeyHeroClass", "journeyHeroTone", "journeyHeroLead", "journeyWeaponArt", "journeyHeroBody", "journeyHeroFigure", "journeyEmote", "journeyMotionOn", "campStance",
-        "esc", "faceMarkup", "manifestSpecialist", "workspaceBasename", "memberCard", "memberStatus", "cardRoleLine", "capitalize", "firstCardOf",
-        "memberActivity", "campBubbleRows", "campSlots", "campStars", "skyBackdropMarkup", "skyGroundColour", "flamePath", "campFireMarkup", "campTreesMarkup", "campTentsMarkup", "campEmbersMarkup", "campmateMarkup", "batonHolder", "campBatonMarkup", "campSceneMarkup", "campEntries", "firstClassIds",
-      ]) + "\nreturn { scene: function () { return campSceneMarkup(campEntries()); }, stars: campStars };",
+      "return { scene: function () { return campSceneMarkup(campEntries()); }, stars: campStars };",
     ) as { scene: () => string; stars: () => string };
   };
   const board = (list: unknown[], gateway: unknown = { ok: false }) => ({ gateway, cards: { ok: true, data: { list, byMember: {} } } });
@@ -86,7 +79,7 @@ describe("camp scene", () => {
     const api = run(
       ["state", "document", "journeyMotionOn", "journeySwing", "journeyTimedRemove", "JOURNEY_SLASH_ART", "setTimeout", "setInterval", "clearInterval", "Date"],
       [state, document, () => true, (...args: unknown[]) => { swings.push(args); return 240; }, () => {}, "<svg></svg>", (fn: () => void) => { later.push(fn); }, (...args: unknown[]) => { timers.push(args); return 7; }, (id: unknown) => { cleared.push(id); }, { now: () => clock.t }],
-      "var CAMP_BEAT_MS = 300;\n" + fns(PANEL_APP_SOURCE, ["journeyHash", "journeyBattleBeat", "campSwing", "campTick", "campSettle"]) + "\nreturn { tick: campTick, settle: campSettle };",
+      "var CAMP_BEAT_MS = 300;\nreturn { tick: campTick, settle: campSettle };",
     ) as { tick: () => void; settle: () => void };
     api.settle();
     api.settle();
@@ -157,7 +150,7 @@ describe("camp scene", () => {
   });
 
   it("draws the same sky in the camp and in a JOURNEY world strip: one gradient, two hills, 48 stars, the camp's ground colour", () => {
-    const strip = (run([], [], "var JOURNEY_H = 300; var JOURNEY_GROUND = 48;\n" + fns(PANEL_APP_SOURCE, ["campStars", "skyBackdropMarkup", "skyGroundColour", "journeyRidge", "journeyPines", "journeyFlies", "journeyScene"]) + "\nreturn journeyScene;") as (w: number, uid: string) => string)(900, "w0");
+    const strip = (run([], [], "var JOURNEY_H = 300; var JOURNEY_GROUND = 48;\nreturn journeyScene;") as (w: number, uid: string) => string)(900, "w0");
     const camp = mk(2, [], board([])).scene();
     for (const html of [strip, camp]) {
       expect(html.match(/class="star/g)).toHaveLength(48);
@@ -189,7 +182,7 @@ describe("the crew", () => {
       members: [{ id: "atlas", displayName: "Atlas", tier: "coordinator" }],
       ephemerals: state.none ? [] : eph,
     };
-    return run(["state", "SNAPSHOT"], [{ live: null, catalog: null }, snapshot], fns(PANEL_APP_SOURCE, ["esc", "faceMarkup", "renderOnCall"]) + "\nreturn renderOnCall;") as () => string;
+    return run(["state", "SNAPSHOT"], [{ live: null, catalog: null }, snapshot], "return renderOnCall;") as () => string;
   };
 
   it("folds on-demand profiles into one row that leads to Members, and draws no member cards on Squad", () => {
@@ -199,7 +192,7 @@ describe("the crew", () => {
     expect(row).toContain('<a class="quiet" href="#select">See them</a>');
     expect(row).not.toContain('class="card');
     expect(load({ none: true })()).toBe("");
-    expect(extractFunction(PANEL_APP_SOURCE, "renderSquad")).not.toContain("cardMarkup");
+    expect(tabSource("renderSquad")).not.toContain("cardMarkup");
   });
 });
 
@@ -208,7 +201,7 @@ describe("squad switcher", () => {
     const html = run(
       ["SNAPSHOT"],
       [{ configured: false, squads: [{ id: "alpha", name: "Alpha" }, { id: "media", problem: { summary: "Its file is missing." } }] }],
-      fns(PANEL_APP_SOURCE, ["esc", "switcherOptions"]) + "\nreturn switcherOptions();",
+      "return switcherOptions();",
     ) as string;
     expect(html).toContain('<option value="alpha">Alpha</option>');
     expect(html).toContain('<option value="media" disabled>media (can\'t open)</option>');
@@ -220,7 +213,7 @@ describe("home header", () => {
     const html = run(
       ["state", "SNAPSHOT", "squadTitle", "switcherOptions"],
       [{ live: null }, { team: { name: "Night Crew" } }, (s: { team: { name: string } }) => s.team.name, () => '<option value="a">A</option>'],
-      fns(PANEL_APP_SOURCE, ["esc", "clipTitle", "firstCardOf", "squadSentence", "squadHeadMarkup", "homeHeaderMarkup"]) + "\nreturn homeHeaderMarkup([{ id: 'atlas', name: 'Atlas' }]);",
+      "return homeHeaderMarkup([{ id: 'atlas', name: 'Atlas' }]);",
     ) as string;
     expect(html).toContain('<h1 class="hh-name">Night Crew</h1>');
     expect(html).toContain("Everyone is at camp. Give them something to do.");
@@ -231,7 +224,7 @@ describe("home header", () => {
     const html = run(
       ["state", "SNAPSHOT", "squadTitle", "switcherOptions"],
       [{ live: null }, { team: { name: "Night Crew" } }, (s: { team: { name: string } }) => s.team.name, () => '<option value="a">A</option>'],
-      fns(PANEL_APP_SOURCE, ["esc", "squadHeadMarkup", "viewHead"]) + "\nreturn viewHead('Members', 'Who is on the squad.');",
+      "return viewHead('Members', 'Who is on the squad.');",
     ) as string;
     expect(html).toContain('<header class="home-head"><div class="hh-text"><p class="hh-name">Night Crew</p></div><select class="hh-switch"');
     expect(html.match(/<h1/g)).toHaveLength(1);
@@ -245,9 +238,8 @@ describe("RESULTS", () => {
     members: [{ id: "atlas", displayName: "Atlas", tier: "coordinator" }, { id: "vale", displayName: "Vale" }, { id: "juno", displayName: "Juno" }],
     ephemerals: [],
   };
-  const names = ["esc", "faceMarkup", "manifestSpecialist", "workspaceBasename", "memberCard", "memberStatus", "cardRoleLine", "capitalize", "firstClassIds", "ageWords", "ago", "fmtTokens", "findMember", "displayNameOf", "durationWords", "compareStamps", "renderStampCompare", "ledgerMemberSummary", "ledgerStampsFor", "resultsTotals", "resultsHeroMarkup", "resultsFinishedMarkup", "renderResultsTable", "memberLive", "roleLineOf", "agoSaid", "renderStampTimeline", "stampsWithRuns", "renderRoiStrip", "renderResults"];
   const load = (ledger: unknown, extra: Record<string, unknown> = {}) =>
-    run(["state", "SNAPSHOT", "degradedNote"], [{ live: { ledger, gateway: { ok: false }, usage: { ok: false }, cards: { ok: false }, ...extra }, catalog: null }, SNAP, () => ""], fns(PANEL_APP_SOURCE, names) + "\nreturn renderResults;") as () => string;
+    run(["state", "SNAPSHOT", "degradedNote"], [{ live: { ledger, gateway: { ok: false }, usage: { ok: false }, cards: { ok: false }, ...extra }, catalog: null }, SNAP, () => ""], "return renderResults;") as () => string;
   const stamp = (at: number, runs: number) => ({ at, runs, successRate: 100, tokensPerRun: 1000, costPerRun: null, medianDurationMs: 10 });
   const summary = (member: string, runs: number) => ({ member, runs, completed: runs, failed: 0, tokensPerRun: 1000, costPerRun: null, medianDurationMs: 10, toolCallsPerRun: 1, latestStamp: { skills: 2 } });
 
@@ -295,9 +287,7 @@ describe("RESULTS", () => {
 });
 
 describe("LIBRARY setup", () => {
-  const names = ["libSetupState", "libSetupApplies", "libSetupChangeText", "libSetupRefusalText", "libSetupNeedsMemory", "libSetupPlanMarkup", "libSetupSubmitMarkup", "libSetupPanelMarkup", "libClipState", "clipTargetMemberName", "libClipPanelMarkup", "libraryStoreLine", "libraryHeaderMarkup"];
   const reloads = { count: 0 };
-  const asyncFns = (source: string, list: string[]) => list.map((n) => "async " + extractFunction(source, n)).join("\n");
   const load = (state: Record<string, unknown>, post: (path: string, body: Record<string, unknown>) => Promise<unknown>) => {
     const calls: unknown[] = [];
     reloads.count = 0;
@@ -316,9 +306,7 @@ describe("LIBRARY setup", () => {
         (v: string) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"),
         () => { reloads.count++; },
       ],
-      fns(PANEL_APP_SOURCE, ["errorsMarkup"]) + "\n" +
-      fns(LIBRARY_APP_SOURCE, [...names, "postLibrarySetup"]) + "\n" + asyncFns(LIBRARY_APP_SOURCE, ["libSetupPlan", "libSetupRun"]) + "\n" +
-        "return { libSetupPlan: libSetupPlan, libSetupRun: libSetupRun, libSetupState: libSetupState, libraryHeaderMarkup: libraryHeaderMarkup, libSetupPlanMarkup: libSetupPlanMarkup, libraryStoreLine: libraryStoreLine };",
+      "return { libSetupPlan: libSetupPlan, libSetupRun: libSetupRun, libSetupState: libSetupState, libraryHeaderMarkup: libraryHeaderMarkup, libSetupPlanMarkup: libSetupPlanMarkup, libraryStoreLine: libraryStoreLine };",
     ) as {
       libSetupPlan: () => Promise<void>;
       libSetupRun: () => Promise<void>;
@@ -483,7 +471,7 @@ describe("SQUAD start call to action", () => {
     run(
       ["state", "SNAPSHOT", "upCommand"],
       [{ up: null }, { configured: true, members, manifest }, () => "clawsquads up"],
-      fns(PANEL_APP_SOURCE, ["esc", "manifestSpecialist", "isHostMember", "unprovisionedCount", "startSquadBlock"]) + "\nreturn startSquadBlock;",
+      "return startSquadBlock;",
     ) as () => string;
   const manifestOf = (source: string) => ({ coordinator: { id: "lead", source: "managed" }, specialists: [{ id: "atlas", source }], ephemerals: [] });
 

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction, extractVarDecl, makeFn } from "../../helpers/runtime-source.js";
+import { tabFn, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
 import { workflowSnapshot, baseWorkflowState } from "../../helpers/panel-app-runtime.js";
 
@@ -14,7 +13,6 @@ import { workflowSnapshot, baseWorkflowState } from "../../helpers/panel-app-run
 
 
 describe("MEMBERS and BOARD wording, layout and display names", () => {
-  const fns = (names: string[]) => names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n");
   const members = [
     { id: "m-atlas", displayName: "Atlas", tier: "coordinator" },
     { id: "m-brick", displayName: "Brick", tier: "specialist" },
@@ -33,7 +31,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   it("colors matrix pills by the probe and card status while showing every assignment", () => {
     const source = [
       "function modelSuggestFor() { return null; } function renderModelSuggestPanel() { return ''; }",
-      fns(["esc", "mmIsEmpty", "mmToneClass", "mmPillListMarkup", "mmModelCellMarkup", "mmMemberTier", "renderMemberMatrix"]),
       "return renderMemberMatrix();",
     ].join("\n");
     const matrix = {
@@ -55,7 +52,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   function loadSelect(snapshot: unknown, state: Record<string, unknown>) {
     const body =
       "function memberCard() { return {}; } function memberTileMarkup() { return ''; } function renderWiring() { return '<wiring></wiring>'; } function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }\n" +
-      fns(["esc", "ageWords", "ago", "updatedFooter", "displayNameOf", "findMember", "totalFacts", "gatewayKnownCount", "scopeRowLabel", "memoryScopesMarkup", "renderSelect"]) +
       "\nreturn renderSelect;";
     return makeFn("state", "SNAPSHOT", body)(state, snapshot) as () => string;
   }
@@ -66,7 +62,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
       "function renderKanban() { return '<kanban></kanban>'; }\n" +
       "function renderWorkflowsBlock() { return WORKFLOWS_BLOCK; } function renderDashboards(designer) { return '<dashboards>' + designer + '</dashboards>'; }\n" +
       "function memberLive(id) { return MEMBER_LIVE[id] || { u: null, c: null }; }\n" +
-      fns(["esc", "ageWords", "boardList", "inFlightModel", "needsGate", "needsYouModel", "statTileMarkup", "boardStats", "renderDashboardDesigner", "renderCabinet", "renderWorkflowsView"]) +
       "\nreturn " + (view === "workflows" ? "renderWorkflowsView" : "renderCabinet") + ";";
     return makeFn("state", "SNAPSHOT", "MEMBER_LIVE", "WORKFLOWS_BLOCK", body)({
       dashboardDesigner: { prompt: "", busy: false, status: "", error: "" },
@@ -79,7 +74,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     const body =
       "function memberLive(id) { return MEMBER_LIVE[id] || { u: null, c: null }; } function faceMarkup(m) { return 'F:' + m.id; } function roleLineOf(id) { return id === 'm-atlas' ? 'Coordinator' : 'Builder'; }\n" +
       "function firstClassIds() { return ['m-atlas', 'm-brick']; }\n" +
-      fns(["esc", "displayNameOf", "findMember", "fmtTokens", "durationWords", "ledgerMemberSummary", "renderResultsTable"]) +
       "\nreturn renderResultsTable;";
     return makeFn("state", "SNAPSHOT", "MEMBER_LIVE", body)(state, baseSnapshot(), live) as () => string;
   }
@@ -88,10 +82,9 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
 
   function loadWiring(opts: { gw?: boolean | null; compact?: boolean } = {}) {
     const body =
-      PANEL_APP_SOURCE.match(/var WIRE_PAD_X = \d+;/)![0] + " var CHAR_WIDTH_EM = 0.7; var ROW_INSET_PX = 24;\n" +
+      "var CHAR_WIDTH_EM = 0.7; var ROW_INSET_PX = 24;\n" +
       "function memberLive() { return { c: { counts: { todo: 1, done: 1 } } }; } function gwStatus() { return " + JSON.stringify(opts.gw === undefined ? true : opts.gw) + "; } function isHostMember() { return false; } function loadoutChipText() { return '24 tools'; }\n" +
       "function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }\n" +
-      fns(["esc", "maxRowChars", "fitRow", "displayNameOf", "findMember", "findEphemeral", "wireFit", "wireCardLines", "graphMarkup", "renderMemberMatrix", "renderWiring"]) +
       "\nreturn renderWiring;";
     const graph = {
       width: 600, height: 350,
@@ -117,9 +110,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   function loadKanban(cards: { id: string; title: string; status: string; agentId?: string; updatedAt: number }[]) {
     const body =
       "function faceMarkup(m) { return 'F:' + (m.displayName || '?'); }\n" +
-      fns(["esc", "ago", "displayNameOf", "findMember", "capitalize", "ageWords", "cardAgeSource", "kanbanLabel", "kanbanModel", "kanbanCardMarkup", "renderKanban"]) +
-      extractVarDecl(PANEL_APP_SOURCE, "KANBAN_STATUSES") + extractVarDecl(PANEL_APP_SOURCE, "KANBAN_DONE_SHOWN") + extractVarDecl(PANEL_APP_SOURCE, "KANBAN_ALWAYS_SHOWN") +
-      extractVarDecl(PANEL_APP_SOURCE, "KANBAN_LABELS") + extractVarDecl(PANEL_APP_SOURCE, "KANBAN_DOTS") +
       "\nreturn renderKanban;";
     const live = { cards: { ok: true, data: { list: cards } } };
     return (makeFn("state", "SNAPSHOT", body)({ live }, baseSnapshot()) as () => string)();
@@ -127,11 +117,7 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   const headsOf = (html: string) => [...html.matchAll(/<span class="kname">([^<]+)<\/span><span class="kcount"> · (\d+)<\/span>/g)].map((m) => m[1] + " · " + m[2]);
 
   it("loadAvatars shares a fetch across matching slots and ignores responses from a previous squad", async () => {
-    const start = PANEL_APP_SOURCE.indexOf("var avatarLoaded = new Map();");
-    const end = PANEL_APP_SOURCE.indexOf("/** Applies a resolved skin", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const body = PANEL_APP_SOURCE.slice(start, end) + "\nreturn { loadAvatars };";
+    const body = "return { loadAvatars };";
 
     const imgA = { dataset: { avatar: "coord" }, src: "" };
     const imgB = { dataset: { avatar: "coord" }, src: "" };
@@ -150,7 +136,7 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
       return Promise.resolve(toResponse(url.includes("coord") ? "https://example.test/coord.png" : "https://example.test/spec.png"));
     });
 
-    const { loadAvatars } = new Function(
+    const { loadAvatars } = tabFn(
       "document",
       "location",
       "squadQuery",
@@ -285,9 +271,8 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   });
 
   it("posts a suggestion decision with the complete ledger grade id", async () => {
-    const body = extractFunction(PANEL_APP_SOURCE, "workflowGradeEntry") + "\nasync " + extractFunction(PANEL_APP_SOURCE, "decideGradeSuggestion");
     const post = vi.fn(async () => ({ ok: true }));
-    const decide = new Function("state", "SNAPSHOT", "post", "render", body + "\nreturn decideGradeSuggestion;")({}, { nonce: "n" }, post, vi.fn());
+    const decide = tabFn("state", "SNAPSHOT", "post", "render", "return decideGradeSuggestion;")({}, { nonce: "n" }, post, vi.fn());
     const gradeId = "demo:ship:r2:7f2d9956-ab50-4d92-a1ad-a878ba868f1c";
     const attrs: Record<string, string> = {
       "data-grade-id": gradeId,
@@ -304,14 +289,7 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   });
 
   it("renderRoiStrip computes deterministic tool-surface token savings without fabricating numbers when empty", () => {
-    const start = PANEL_APP_SOURCE.indexOf("function renderRoiStrip()");
-    const end = PANEL_APP_SOURCE.indexOf("function renderResults()", start);
-    const body =
-      extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "fmtTokens") + "\n" +
-      PANEL_APP_SOURCE.slice(start, end) + "\nreturn renderRoiStrip();";
-
-    const renderRoi = new Function("state", "SNAPSHOT", body);
+    const renderRoi = tabFn("state", "SNAPSHOT", "return renderRoiStrip();");
     const emptyHtml = renderRoi(
       { live: null },
       { manifest: { ephemerals: [] }, members: [], ephemerals: [] },

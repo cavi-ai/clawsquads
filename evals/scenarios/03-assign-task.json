@@ -1,0 +1,46 @@
+{
+  "name": "a plain task becomes a card on the squad board",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-dev",
+        "task": "Write the changelog"
+      },
+      "expect": {
+        "text": [
+          "for studio-dev on board studio: Write the changelog",
+          "read it in a later turn with squad_card_status"
+        ],
+        "details": {
+          "card": {
+            "agentId": "studio-dev",
+            "boardId": "studio",
+            "title": "Write the changelog"
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_board",
+      "agent": "studio-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "Squad studio board: 1 card (1 todo).",
+          "[todo] studio-dev: Write the changelog"
+        ],
+        "details": {
+          "squad": "studio",
+          "counts": {
+            "todo": 1
+          }
+        }
+      }
+    }
+  ]
+}

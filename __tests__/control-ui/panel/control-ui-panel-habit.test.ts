@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fns } from "../../helpers/panel-function.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
-
-const run = (params: string[], values: unknown[], body: string) => new Function(...params, body)(...values);
+const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
 const esc = (s: unknown) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
 type Item = { id: string; kind: string; gate: { workflowId: string; stepId: string; run: number } | null };
@@ -31,8 +30,7 @@ describe("the queue of what waits on the operator", () => {
   const api = run(
     ["state", "SNAPSHOT", "esc", "findMember", "faceMarkup", "displayNameOf", "clipTitle", "render"],
     [state, SNAPSHOT, esc, () => null, () => "", (id: string) => id.toUpperCase(), (t: string) => t, () => undefined],
-    fns(["inFlightModel", "cardStatusWord", "cardPill", "capitalize", "ageWords", "needsGate", "needsYouModel", "needsActMarkup", "needsYouMarkup", "needsSkip"]) +
-      "\nreturn { model: needsYouModel, markup: needsYouMarkup, skip: needsSkip };",
+    "return { model: needsYouModel, markup: needsYouMarkup, skip: needsSkip };",
   ) as { model: (live: unknown, parked?: Record<string, boolean>) => Item[]; markup: () => string; skip: (id: string) => void };
 
   it("puts a ready gate first, then reviews by the longest wait, then stopped cards, and leaves out a gate whose earlier step is open", () => {
@@ -74,7 +72,7 @@ describe("the queue of what waits on the operator", () => {
     let clicks = 0;
     const document = { getElementById: () => null, querySelector: () => ({ click: () => clicks++ }) };
     const keydown = run(["state", "document"], [{ view: "#fight" }, document],
-      fns(["onNeedsKeydown"]) + "\nreturn onNeedsKeydown;") as (event: Record<string, unknown>) => void;
+      "return onNeedsKeydown;") as (event: Record<string, unknown>) => void;
     const event = { key: "a", preventDefault() {} };
     keydown(event);
     keydown({ ...event, repeat: true });
@@ -90,8 +88,8 @@ describe("the recap after an absence", () => {
   const api = run(
     ["state", "SNAPSHOT", "esc", "displayNameOf", "journeyMotionOn", "Date"],
     [state, snapshot, esc, (id: string) => id.toUpperCase(), () => true, { now: () => clock.now }],
-    "var AWAY_MIN_MS = 1800000;\n" + fns(["inFlightModel", "ageWords", "needsGate", "needsYouModel", "awayNote", "awayReturn", "awayRecap", "awayRecapMarkup"]) +
-      "\nreturn { recap: awayRecap, note: awayNote, back: awayReturn, markup: awayRecapMarkup };",
+    "var AWAY_MIN_MS = 1800000;\n" +
+      "return { recap: awayRecap, note: awayNote, back: awayReturn, markup: awayRecapMarkup };",
   ) as { recap: (live: unknown, since: number) => Record<string, unknown> | null; note: () => unknown; back: (gone: number, now: number) => void; markup: () => string };
   const moved = board([
     { id: "a", title: "A", status: "done", agentId: "scout", updatedAt: 700 },
@@ -139,7 +137,7 @@ describe("the trophy shelf and the live pulse", () => {
     ["esc", "displayNameOf", "agoSaid"],
     [esc, (id: string) => id.toUpperCase(), () => "3 d ago"],
     "var POLL_FAST_MS = 5000; var POLL_IDLE_MS = 30000; var POLL_STALE_MS = 2000; var LIVE_STALE_MS = 20000; var POLL_STALE_READS = 8;\n" +
-      fns(["inFlightModel", "campTrophiesMarkup", "liveIsStale", "pollDelay"]) + "\nreturn { shelf: campTrophiesMarkup, delay: pollDelay };",
+      "return { shelf: campTrophiesMarkup, delay: pollDelay };",
   ) as { shelf: (trophies: unknown[] | null, seen: Record<string, boolean> | null) => string; delay: (live: unknown, hidden: boolean, staleReads?: number) => number };
   const won = Array.from({ length: 8 }, (_, i) => ({ id: "t" + i, title: "Boss " + i, at: i + 1, agentId: "atlas" }));
 
@@ -191,7 +189,7 @@ describe("live reads in flight", () => {
     const poll = run(
       ["state", "SNAPSHOT", "location", "fetch", "squadQuery", "parseHash", "journeyFromLive", "journeyBanner", "victoryMark", "render", "refreshOpenCard"],
       [state, snapshot, { pathname: "/panel" }, async () => responses.shift(), () => "", () => {}, () => null, () => null, () => null, () => {}, () => {}],
-      "var LIVE_STALE_MS = 20000;\n" + fns(["victoryMode", "applyCardPatches", "boardList", "keepLastGood", "markCampSeen", "liveIsStale"]) + "\nasync " + fns(["poll"]) + "\nreturn poll;",
+      "var LIVE_STALE_MS = 20000;\nreturn poll;",
     ) as () => Promise<void>;
     const earlier = poll();
     snapshot.squad = { id: "another-squad" };

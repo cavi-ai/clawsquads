@@ -1,3 +1,17 @@
+import { MEMORY_ADAPTER_HELP, MEMORY_ADAPTER_OPTIONS, PRIVATE_MEMORY_TOOLS, THINKING_VALUES, capitalize, splitList } from "../../../../tab-rules/edit-model.js";
+import { PANEL_NAMING_THEMES, SNAPSHOT, esc, state } from "../core/01-squad-query.js";
+import { SKIN_CUSTOMIZE_SENTINEL, humanizeId, projectsEditorMarkup } from "../core/01b-creature-face.js";
+import { readyCardCount } from "./02-form-for-host-agent.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { catalogOrLoading, findEphemeral } from "../squad/04b-empty-catalog.js";
+import { hostScanMarkup } from "../squad/06-render-ephemeral-facts.js";
+import { CHOICES, DECLARED_NOT_ENFORCED, FIELD_LABELS, HIDDEN_FIELDS } from "../workflows/08-render-workflow-card.js";
+import { TEMPLATE_ROLE_REFS, catalogSandboxBackend, choiceMarkup, fieldFindings, modelChoiceRows, runsInFieldMarkup, runsInShowsDocker, skinEditorMarkup } from "../squad/08b-team-check-model.js";
+import { artStyleStudioSectionMarkup, restyleCardMarkup, squadSettingsExtra } from "./09b-restyle-card-markup.js";
+import { progressMarkup } from "../core/11-read-form.js";
+import { catalogStock } from "../drawers/12a-welcome-view.js";
+import { loadoutFieldMarkup } from "../drawers/12b-create-starter.js";
+import { DIR_HINTS, dirBarMarkup, stockPickerMarkup } from "../core/13-loadout-set.js";
 function fieldMarkup(key, value, form) {
   var label = FIELD_LABELS[key] || key;
   var findings = fieldFindings(form.kind, form.id, key);
@@ -474,11 +488,11 @@ function renderFormFields(form) {
 
 /** Errors carry the surface that started the request ("work", "skills", "proposals", "drawer",
  * "create", "welcome", "discover"); errorsMarkup(at) renders them only there. */
-function setErrors(list, at) {
+export function setErrors(list, at) {
   state.errors = list;
   state.errorsAt = at || "";
 }
-function clearErrors() {
+export function clearErrors() {
   state.errors = null;
   state.errorsAt = "";
 }
@@ -491,7 +505,7 @@ function openshellFindingParts(finding) {
   return { text: text, fix: String(finding.fix || "").trim(), tail: finding.code === "sandbox-worker-tools" ? ' Press "Start squad" to grant them.' : "" };
 }
 /** One team-check line: OpenShell findings as a sentence with the fix beside it, any other finding in its code form. */
-function teamCheckLine(cls, f) {
+export function teamCheckLine(cls, f) {
   var os = openshellFindingParts(f);
   if (os) return '<div class="' + cls + '">' + esc(os.text) + (os.fix ? ' <span class="fix">' + esc(os.fix) + "</span>" : "") + esc(os.tail) + "</div>";
   return '<div class="' + cls + '">' + esc(f.severity + " " + f.code + (f.path ? " " + f.path : "") + ": " + f.message) + "</div>";
@@ -514,7 +528,7 @@ function findingSentence(finding, manifest) {
 /** The lines a refused request shows: "Not saved." and one sentence per error finding when the
  * reply carries findings for the proposed manifest, else the reply's own errors. A refused removal
  * names who stays and each workflow step that still uses them. */
-function refusalLines(parsed, manifest) {
+export function refusalLines(parsed, manifest) {
   if (manifest && parsed.findings && parsed.findings.length) {
     var removed = "";
     var current = SNAPSHOT && SNAPSHOT.manifest;
@@ -548,7 +562,7 @@ function refusalLines(parsed, manifest) {
   }
   return parsed.errors || ["the gateway gave no reason"];
 }
-function errorsMarkup(at, lines) {
+export function errorsMarkup(at, lines) {
   if (!lines && state.errorsAt === at) lines = state.errors;
   if (!lines || !lines.length) return "";
   var html = '<ul class="errs">';
@@ -556,7 +570,7 @@ function errorsMarkup(at, lines) {
   return html + "</ul>";
 }
 
-function renderForm(form, factsHtml, faceHtml) {
+export function renderForm(form, factsHtml, faceHtml) {
   var errsHtml = errorsMarkup("drawer");
   var title;
   if (form.kind === "squad") title = "Squad settings";
@@ -620,7 +634,7 @@ function renderForm(form, factsHtml, faceHtml) {
 /** The dispatch confirm strip: states what would run and waits for an explicit click on
  * [DISPATCH] — it never fires on its own, not even on Enter (there is no [data-f] field here for
  * the drawer's open-takes-focus/Enter-saves keyboard rule to reach). */
-function renderDispatchConfirm() {
+export function renderDispatchConfirm() {
   var ready = readyCardCount(state.live);
   var readyText = ready === null ? "unknown" : String(ready);
   var resultHtml = state.moveResult ? '<p class="dim" style="margin-top:8px">' + esc(state.moveResult) + "</p>" : "";
@@ -641,7 +655,7 @@ function renderDispatchConfirm() {
 
 /** The read-only "who this targets" line for the CHANGE FACE drawer — there is no picker here, the
  * node the operator opened it from decides the target. Ephemeral identity supports name and emoji. */
-function identityFactsHtml(id) {
+export function identityFactsHtml(id) {
   var text = id + (findEphemeral(id) ? " · ephemeral, name & emoji" : "");
   return '<div class="kv"><span>Member</span><span>' + esc(text) + "</span></div>";
 }

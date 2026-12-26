@@ -1,14 +1,33 @@
+import { splitList } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, state } from "./01-squad-query.js";
+import { activeOpenShellPresets } from "../forms/02b-preserved-work-task.js";
+import { parseHash } from "../squad/04b-empty-catalog.js";
+import { awayReturn, commandFill, commandSync, onNeedsKeydown } from "../squad/05-member-status.js";
+import { pollTick, stopPollTimer } from "../squad/05b-away-recap-markup.js";
+import { openWorkflowEditor } from "../workflows/07b-render-workflow-proposal-review.js";
+import { clearMcpPreview, mcpDraft, mcpSelectedServerNames, mcpUsedProfileIds } from "../workflows/07d-mcp-profiler.js";
+import { clearErrors } from "../forms/09-field-markup.js";
+import { initVoiceDraft } from "../forms/09b-restyle-card-markup.js";
+import { submitDashboardDesign } from "../results/10-dash-task-rows.js";
+import { openCard } from "../drawers/10b-card-drawer.js";
+import { applySkin, resumeJob } from "./11b-resume-job.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { catalogProposals, welcomeDraft } from "../drawers/12a-welcome-view.js";
+import { askDisband, askRejectProposal, createStarter, csvAdd, csvPop, csvRemove, loadoutHidden, openStartStep, saveProposalEdit, startUp, upCanStart, updateProposalDraftField } from "../drawers/12b-create-starter.js";
+import { loadoutFill, loadoutSet, pickStockTemplate } from "./13-loadout-set.js";
+import { go } from "./13b-on-browse-click.js";
+import { previewSkinDraft } from "../workflows/14-remember-scan-model.js";
 document.addEventListener("click", function (ev) {
   var t = ev.target && ev.target.closest ? ev.target : null;
   if (!t) return;
   var hit;
-  if (t.closest("[data-w-create]")) { createStarter(); return; }
+  if (t.closest("[data-w-create]")) { void createStarter(); return; }
   if (t.closest("[data-w-custom]")) { state.welcomeMode = "custom"; render(); return; }
   if (t.closest("[data-w-back]")) { state.welcomeMode = ""; clearErrors(); render(); return; }
-  if (t.closest("[data-up-open]")) { go("#fight"); openStartStep(""); return; }
-  if (t.closest("[data-up-start]")) { startUp(); return; }
+  if (t.closest("[data-up-open]")) { go("#fight"); void openStartStep(""); return; }
+  if (t.closest("[data-up-start]")) { void startUp(); return; }
   if (t.closest("[data-up-close]")) { state.up = null; render(); return; }
-  if ((hit = t.closest("[data-prop-approve]"))) { openStartStep(hit.getAttribute("data-prop-approve")); return; }
+  if ((hit = t.closest("[data-prop-approve]"))) { void openStartStep(hit.getAttribute("data-prop-approve")); return; }
   if ((hit = t.closest("[data-prop-edit]"))) {
     var editId = hit.getAttribute("data-prop-edit");
     var found = catalogProposals().filter(function (p) { return p.id === editId; })[0];
@@ -16,15 +35,15 @@ document.addEventListener("click", function (ev) {
     render();
     return;
   }
-  if ((hit = t.closest("[data-prop-save]"))) { saveProposalEdit(hit.getAttribute("data-prop-save")); return; }
+  if ((hit = t.closest("[data-prop-save]"))) { void saveProposalEdit(hit.getAttribute("data-prop-save")); return; }
   if (t.closest("[data-prop-cancel]")) { state.propEdit = null; render(); return; }
   if ((hit = t.closest("[data-prop-rm]"))) {
     if (state.propEdit) state.propEdit.squad.specialists.splice(Number(hit.getAttribute("data-prop-rm")), 1);
     render();
     return;
   }
-  if (t.closest("[data-remove-squad]")) { askDisband(); return; }
-  if ((hit = t.closest("[data-prop-reject]"))) { askRejectProposal(hit.getAttribute("data-prop-reject")); return; }
+  if (t.closest("[data-remove-squad]")) { void askDisband(); return; }
+  if ((hit = t.closest("[data-prop-reject]"))) { void askRejectProposal(hit.getAttribute("data-prop-reject")); return; }
   if (t.closest("[data-proposal-chip]")) { state.proposalOpen = true; go("#fight"); return; }
   if ((hit = t.closest("[data-stock-pick]"))) { pickStockTemplate(hit.getAttribute("data-stock-pick")); return; }
   if ((hit = t.closest("[data-tok-remove]"))) {
@@ -41,7 +60,7 @@ document.addEventListener("click", function (ev) {
     return;
   }
   if (t.closest("[data-loadout-fill]")) { loadoutFill(); return; }
-  if ((hit = t.closest("[data-dashboard-design]"))) { submitDashboardDesign(hit); return; }
+  if ((hit = t.closest("[data-dashboard-design]"))) { void submitDashboardDesign(hit); return; }
 });
 document.addEventListener("change", function (ev) {
   if (ev.target && ev.target.matches && ev.target.matches("[data-up-backing-ack]") && state.up) {
@@ -206,7 +225,7 @@ document.addEventListener("keydown", function (ev) {
   if (!el || !el.matches) return;
   if (ev.key === "Enter" && el.matches("[data-dashboard-prompt]")) {
     ev.preventDefault();
-    submitDashboardDesign(el);
+    void submitDashboardDesign(el);
     return;
   }
   if (el.matches('g.wf-click[data-card][role="button"]')) {
@@ -221,22 +240,21 @@ document.addEventListener("keydown", function (ev) {
 applySkin(SNAPSHOT.skin);
 parseHash();
 render();
-pollTick();
+void pollTick();
 document.addEventListener("keydown", onNeedsKeydown);
 document.addEventListener("visibilitychange", function () {
   if (document.hidden) {
-    clearTimeout(POLL_TIMER);
-    POLL_TIMER = 0;
+    stopPollTimer();
     state.hiddenAt = Date.now();
     return;
   }
   awayReturn(state.hiddenAt, Date.now());
   state.hiddenAt = 0;
-  pollTick();
+  void pollTick();
 });
-resumeJob();
+void resumeJob();
 if (state.openStartOnLoad) {
   state.openStartOnLoad = false;
   try { history.replaceState(null, "", "#fight"); } catch (e) { /* an opaque-origin preview keeps the hash */ }
-  openStartStep("");
+  void openStartStep("");
 }

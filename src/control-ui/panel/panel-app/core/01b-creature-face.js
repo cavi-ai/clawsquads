@@ -1,5 +1,10 @@
+import { AVATAR_MAX_CHARS, projectRowsFromFields } from "../../../../tab-rules/edit-model.js";
+import { creatureCells, esc, state } from "./01-squad-query.js";
+import { currentForm } from "./11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { DIR_HINTS, dirBarMarkup } from "./13-loadout-set.js";
 /** The creature as an inline SVG string (pure; same id, same string). */
-function creatureFace(id) {
+export function creatureFace(id) {
   var cells = creatureCells(id);
   var rects = "";
   for (var i = 0; i < cells.length; i++) {
@@ -10,7 +15,7 @@ function creatureFace(id) {
 
 /** "frontend-lead" -> "Frontend Lead": words split on "-" and "_", each capitalised; a 2-4 letter
  * token with no vowel, or one of the known acronyms, stays upper case. */
-function humanizeId(id) {
+export function humanizeId(id) {
   var acronyms = { api: 1, ui: 1, ux: 1, qa: 1, ai: 1 };
   var parts = String(id == null ? "" : id).split(/[-_]+/);
   var out = [];
@@ -30,7 +35,7 @@ function quantizeChannel(value) {
 }
 
 /** Quantizes an ImageData's RGB channels in place (alpha untouched) for the 16-bit avatar filter. */
-function quantizePixels(imageData) {
+export function quantizePixels(imageData) {
   var data = imageData.data;
   for (var i = 0; i < data.length; i += 4) {
     data[i] = quantizeChannel(data[i]);
@@ -46,14 +51,14 @@ function quantizePixels(imageData) {
 
 // The sentinel a CHOICES <select> carries when the operator picked "Custom…"; readForm() resolves
 // it to the sibling [data-f-custom] input's actual value before it ever reaches buildProposedManifest.
-var CUSTOM_SENTINEL = "__custom__";
+export var CUSTOM_SENTINEL = "__custom__";
 // The skin <select>'s option for building a skin from scratch. It starts with "_", so it never collides with a real skin id;
 // save()/resolveSkinSave rewrite it to the draft's derived id before the POST.
-var SKIN_CUSTOMIZE_SENTINEL = "__customize__";
+export var SKIN_CUSTOMIZE_SENTINEL = "__customize__";
 
 /** "" when a data URI of the given length fits AVATAR_MAX_CHARS, else the message handleAvatarFileChange shows
  * instead of filling the avatar input. */
-function avatarSizeWarning(dataUrlLength) {
+export function avatarSizeWarning(dataUrlLength) {
   if (dataUrlLength <= AVATAR_MAX_CHARS) return "";
   return "That image is " + dataUrlLength + " characters — over the " + AVATAR_MAX_CHARS + "-character limit the squad file accepts. Pick a smaller image, or paste a URL instead.";
 }
@@ -61,7 +66,7 @@ function avatarSizeWarning(dataUrlLength) {
 var PROJECT_FIELD = /^proj(Id|Name|Path|Isolate)_/;
 /** The squad form with state.projectRows (after an add/remove) standing in for the manifest's own
  * project rows; state.projectRows null leaves the form as formForSquad built it. */
-function squadFormWithProjects(form) {
+export function squadFormWithProjects(form) {
   if (!state.projectRows) return form;
   var fields = {};
   for (var key in form.fields) if (!PROJECT_FIELD.test(key)) fields[key] = form.fields[key];
@@ -75,8 +80,8 @@ function squadFormWithProjects(form) {
   return { kind: form.kind, id: form.id, isNew: form.isNew, fields: fields };
 }
 /** The Projects list inside the squad drawer's Advanced group: one row of inputs per project plus Add. */
-function projectsEditorMarkup(form) {
-  var rows = projectRowsFromFields(form.fields);
+export function projectsEditorMarkup(form) {
+  var rows = projectRowsFromFields(/** @type {Record<string, string>} */ (form.fields));
   var html = "";
   for (var i = 0; i < rows.length; i++) {
     var uid = esc(rows[i].uid);
@@ -99,19 +104,19 @@ function projectsEditorMarkup(form) {
   );
 }
 /** Add project: keeps every row's live text, appends a blank row under a fresh uid. */
-function addProjectRow() {
+export function addProjectRow() {
   var form = currentForm();
   if (!form) return;
-  var rows = projectRowsFromFields(form.fields);
+  var rows = projectRowsFromFields(/** @type {Record<string, string>} */ (form.fields));
   rows.push({ uid: "n" + state.projectUid, id: "", name: "", path: "", isolate: "" });
   state.projectUid = state.projectUid + 1;
   state.projectRows = rows;
   render();
 }
-function removeProjectRow(uid) {
+export function removeProjectRow(uid) {
   var form = currentForm();
   if (!form) return;
-  var rows = projectRowsFromFields(form.fields);
+  var rows = projectRowsFromFields(/** @type {Record<string, string>} */ (form.fields));
   var kept = [];
   for (var i = 0; i < rows.length; i++) if (rows[i].uid !== uid) kept.push(rows[i]);
   state.projectRows = kept;
@@ -120,7 +125,7 @@ function removeProjectRow(uid) {
 
 /** Domains already claimed by a specialist: the fallback set when deriveDomain's guess collides,
  * matching deriveHostMember server-side. */
-function existingLeadDomains(manifest) {
+export function existingLeadDomains(manifest) {
   var set = new Set();
   if (manifest && manifest.specialists) {
     for (var i = 0; i < manifest.specialists.length; i++) {

@@ -1,10 +1,25 @@
+import { buildJourney } from "../../../../tab-rules/journey.js";
+import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { humanizeId } from "../core/01b-creature-face.js";
+import { actionBody } from "../forms/02-form-for-host-agent.js";
+import { clearSentTimers, guardBadgeMarkup, patchLiveCard, trackSentCard } from "../forms/02b-preserved-work-task.js";
+import { journeyBossParts, journeyChestArt, journeyFoeBar, journeyGolemArt } from "./03b-journey-battle.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { commandRead } from "../squad/05-member-status.js";
+import { currentWorkMember } from "../squad/05b-away-recap-markup.js";
+import { runWorkflowStart } from "../workflows/07c-workflow-width-for-chars.js";
+import { setErrors } from "../forms/09-field-markup.js";
+import { openCard } from "../drawers/10b-card-drawer.js";
+import { post, toast } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { go } from "../core/13b-on-browse-click.js";
 /** The Try again button for a blocked card; small in a Right now row. */
-function cardRetryButton(id, small) {
+export function cardRetryButton(id, small) {
   var busy = !!(state.cardRetryBusy && state.cardRetryBusy[id]);
   return '<button type="button" class="' + (small ? "btn ghost sm" : "btn") + '" data-card-retry="' + esc(id) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "Starting…" : "Try again") + "</button>";
 }
 /** Moves a card that waits for review to done; on success the drawer closes. */
-async function approveCard(id) {
+export async function approveCard(id) {
   if (state.cardApproveBusy[id]) return;
   state.cardApproveBusy[id] = true;
   var at = state.cardView === id ? "drawer" : "work";
@@ -14,10 +29,10 @@ async function approveCard(id) {
   if (body && body.ok) patchLiveCard(id, "done");
   if (body && body.ok && state.cardView === id) go(state.view);
   else render();
-  poll();
+  void poll();
 }
 /** Sends a card that waits for review back to its member with the typed note; on success the drawer reloads the card. */
-async function returnCard(id) {
+export async function returnCard(id) {
   if (state.returnBusy) return;
   var note = String(state.returnNote || "").trim();
   if (!note) {
@@ -38,10 +53,10 @@ async function returnCard(id) {
   }
   if (body && body.ok && state.cardView === id) openCard(id);
   else render();
-  poll();
+  void poll();
 }
 /** Puts a stopped card back in To do and starts it; an open drawer reloads the card. */
-async function retryCard(id) {
+export async function retryCard(id) {
   if (state.cardRetryBusy[id]) return;
   state.cardRetryBusy[id] = true;
   render();
@@ -52,9 +67,9 @@ async function retryCard(id) {
   if (body && body.ok) patchLiveCard(id, body.started === false ? "todo" : "running");
   if (body && body.ok && state.cardView === id) openCard(id);
   else render();
-  poll();
+  void poll();
 }
-async function giveWork() {
+export async function giveWork() {
   if (state.workBusy) return;
   var input = document.querySelector('[data-work="task"]');
   var cmd = commandRead(input ? input.value : "");
@@ -70,7 +85,7 @@ async function giveWork() {
       return;
     }
     state.workJustSent = true;
-    runWorkflowStart(cmd.pick.id);
+    void runWorkflowStart(cmd.pick.id);
     return;
   }
   var named = cmd.kind === "member" ? cmd.pick.id : "";
@@ -96,14 +111,14 @@ async function giveWork() {
   // The captured element may be detached (a poll re-rendered the form mid-request): clear through the render's own preservation.
   state.workJustSent = true;
   render();
-  poll();
+  void poll();
 }
 // ---------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------
 // VICTORY: an optional banner plus 8-bit fanfare when a card reaches done. victoryMark() and victoryFired() are pure over
 // the live poll data; poll() seeds state.victoryMark from the first ok read without firing, so a reload never fires.
-function victoryMark(live) {
+export function victoryMark(live) {
   if (!live || !live.cards || !live.cards.ok) return null;
   var byMember = live.cards.data.byMember || {};
   var done = 0;
@@ -120,14 +135,14 @@ function victoryMark(live) {
   }
   return { done: done, latest: latest };
 }
-function victoryFired(prev, next) {
+export function victoryFired(prev, next) {
   if (!prev || !next) return false;
   if (next.done > prev.done) return true;
   return prev.latest !== null && next.latest !== null && next.latest > prev.latest;
 }
 /** The newest finished card with status "done" (finished already arrives newest-updated first), as
  * the { member, cardId, title } the banner's subline names — title from the card or the board list, "" when unknown. */
-function newestDoneCardDetail(live) {
+export function newestDoneCardDetail(live) {
   if (!live || !live.cards || !live.cards.ok) return null;
   var finished = live.cards.data.finished || [];
   for (var i = 0; i < finished.length; i++) {
@@ -162,7 +177,7 @@ function fanfareScore() {
 // it, so this AudioContext is created lazily and resumed from a capturing keydown/click listener
 // below rather than at boot.
 var AUDIO_CTX = null;
-function audioCtx() {
+export function audioCtx() {
   if (!AUDIO_CTX) {
     var Ctor = window.AudioContext || window.webkitAudioContext;
     AUDIO_CTX = new Ctor();
@@ -196,7 +211,7 @@ function playFanfare(ctx, score) {
   }
 }
 /** The squad's victory setting: banner, chiptune or silent. */
-function victoryMode() {
+export function victoryMode() {
   return (SNAPSHOT.manifest && SNAPSHOT.manifest.ui && SNAPSHOT.manifest.ui.victory) || "banner";
 }
 /** The fight's sounds, each an original figure under half a second and quieter than the fanfare: a blade or hammer blow, a heavy
@@ -215,7 +230,7 @@ var SFX_GAP_MS = 70;
 var SFX_AT = 0;
 /** Plays a fight sound in chiptune mode once a gesture has started the audio and while the tab shows. Blows closer together
  * than SFX_GAP_MS are dropped; a cut-in's sting always plays. True when it played. */
-function playSfx(kind) {
+export function playSfx(kind) {
   if (victoryMode() !== "chiptune" || document.hidden || state.view !== "#journey" || !journeyMotionOn()) return false;
   var score = sfxScore(kind);
   if (!score.length) return false;
@@ -237,7 +252,7 @@ function playSfx(kind) {
 /** Shows (unless silent) the #victory banner: VICTORY plus a subline naming the newest done card, or GOAL COMPLETE when none is known.
  * A journey event passes banner ({ title, sub, quiet }) to replace both texts; quiet skips the fanfare, cut plays only the fanfare.
  * A second call within 2.5s replaces the banner and restarts its timer. In chiptune mode before the AudioContext runs, no sound plays and the subline says so. */
-function victory(mode, detail, banner, cut) {
+export function victory(mode, detail, banner, cut) {
   if (mode === "silent") return;
   if (banner && banner.quiet) mode = mode === "chiptune" ? "banner" : mode;
   var muted = mode === "chiptune" && audioCtx().state !== "running";
@@ -269,35 +284,35 @@ function victory(mode, detail, banner, cut) {
 // ---------------------------------------------------------------------------------------------
 // JOURNEY view: the Workboard as one road (camp, a gate per world, a landmark per card, a hero per member, the summit).
 // The model is src/tab-rules/journey.ts; geometry is pure and journeyPlace applies it after every render and resize.
-var JOURNEY_H = 440;
+export var JOURNEY_H = 440;
 // Room a node's label stack needs below its road point: two-line title, status, boss bar, member chip and gaps.
 var JOURNEY_LABEL_STACK = 124;
-var JOURNEY_GROUND = 48;
+export var JOURNEY_GROUND = 48;
 var JOURNEY_MIN_GAP = 180;
 var JOURNEY_LABEL_CHARS = 21;
-var JOURNEY_HERO_W = 64;
-var JOURNEY_HERO_H = 96;
-var JOURNEY_HERO_STEP = 62;
-var JOURNEY_WALK_MS = 900;
-var JOURNEY_REPLAY_MS = 800;
-var JOURNEY_SIZE = { level: 64, enemy: 64, boss: 96 };
+export var JOURNEY_HERO_W = 64;
+export var JOURNEY_HERO_H = 96;
+export var JOURNEY_HERO_STEP = 62;
+export var JOURNEY_WALK_MS = 900;
+export var JOURNEY_REPLAY_MS = 800;
+export var JOURNEY_SIZE = { level: 64, enemy: 64, boss: 96 };
 // Gate and summit boxes; sink is how far the box reaches below its road point.
-var JOURNEY_BOX = { gate: { w: 84, h: 96, sink: 8 }, summit: { w: 96, h: 112, sink: 30 } };
-var JOURNEY_KIND_WORD = { level: "Level", boss: "Boss", enemy: "Enemy" };
-var JOURNEY_BANNER_RANK = ["boss-defeated", "level-clear", "enemy-defeated", "enemy-appeared"];
-var JOURNEY_CONFETTI_TOKENS = ["gold", "hot", "cyan", "lime", "orange"];
-var JOURNEY_GLYPHS = {
+export var JOURNEY_BOX = { gate: { w: 84, h: 96, sink: 8 }, summit: { w: 96, h: 112, sink: 30 } };
+export var JOURNEY_KIND_WORD = { level: "Level", boss: "Boss", enemy: "Enemy" };
+export var JOURNEY_BANNER_RANK = ["boss-defeated", "level-clear", "enemy-defeated", "enemy-appeared"];
+export var JOURNEY_CONFETTI_TOKENS = ["gold", "hot", "cyan", "lime", "orange"];
+export var JOURNEY_GLYPHS = {
   flag: '<rect class="a-post" x="3" y="1" width="2" height="14" rx="1"/><path class="a-main" d="M5 2 L14 5.5 L5 9 Z"/>',
   castle: '<path class="a-main" d="M2 15 V4 h3 v2 h2 V4 h2 v2 h2 V4 h3 v11 Z"/><path class="a-dark" d="M7 15 v-4 a1 1 0 0 1 2 0 v4 Z"/>',
   bug: '<path class="a-line" d="M4 7 L1.5 5.5 M4 10.5 H1.5 M12 7 L14.5 5.5 M12 10.5 H14.5"/><ellipse class="a-main" cx="8" cy="9.5" rx="4.5" ry="5"/><circle class="a-main" cx="8" cy="4" r="2.5"/>',
 };
 
 /** A 16px HUD icon in one tone. */
-function journeyGlyph(name, tone) {
+export function journeyGlyph(name, tone) {
   return '<svg class="jico t-' + tone + '" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">' + JOURNEY_GLYPHS[name] + "</svg>";
 }
 /** A five-point star path of radius r centred on (cx, cy). */
-function journeyStarPath(cx, cy, r) {
+export function journeyStarPath(cx, cy, r) {
   var d = "";
   for (var i = 0; i < 10; i++) {
     var a = -Math.PI / 2 + (i * Math.PI) / 5;
@@ -358,13 +373,13 @@ function journeyKeepArt(state) {
   );
 }
 /** A node's landmark as inline SVG; its colour comes from the node's state class. A level in play is a golem while it runs and a locked chest while it waits for review. */
-function journeyArt(kind, state, status) {
+export function journeyArt(kind, state, status) {
   var size = JOURNEY_SIZE[kind];
   var body = kind === "boss" ? journeyKeepArt(state) : kind === "enemy" ? journeyBugArt(state) : state !== "active" ? journeyFlagArt() : status === "review" ? journeyChestArt() : journeyGolemArt();
   return '<svg class="jart" viewBox="0 0 ' + size + " " + size + '" aria-hidden="true" focusable="false">' + body + "</svg>";
 }
 /** A world's gate: two posts, a banner with the world number, lanterns lit once the squad reaches it. */
-function journeyGateArt(n, lit) {
+export function journeyGateArt(n, lit) {
   var lamp = lit ? "a-glow" : "a-post";
   return (
     '<svg class="jart" viewBox="0 0 84 96" aria-hidden="true" focusable="false">' +
@@ -377,7 +392,7 @@ function journeyGateArt(n, lit) {
   );
 }
 /** The summit: a brazier on a hill, lit once every card is cleared. */
-function journeySummitArt(won) {
+export function journeySummitArt(won) {
   return (
     '<svg class="jart" viewBox="0 0 96 112" aria-hidden="true" focusable="false">' +
     (won ? '<path class="a-ray" d="M48 20 V-8 M48 20 H78 M48 20 H18 M48 20 L69 -1 M48 20 L27 -1"/>' : "") +
@@ -389,7 +404,7 @@ function journeySummitArt(won) {
   );
 }
 /** The start of the road: a tent and a fire. */
-function journeyCampMarkup() {
+export function journeyCampMarkup() {
   return (
     '<div class="jcamp" aria-hidden="true"><span class="jtent"><svg viewBox="0 0 68 56" width="68" height="56" focusable="false">' +
     '<path class="c-tent" d="M2 56 L34 6 L66 56 Z"/><path class="c-tent2" d="M34 6 L66 56 H46 Z"/><path class="a-dark" d="M34 28 L26 56 H42 Z"/><rect class="a-post" x="33" y="1" width="2" height="8"/></svg></span>' +
@@ -402,7 +417,7 @@ function journeyCampMarkup() {
 /** Stop x positions for a strip width: spread evenly from 8% to 92% (never closer than 90px to an
  * edge, so a label fits), at least JOURNEY_MIN_GAP apart; when they do not fit the track grows
  * and the strip scrolls. floor keeps the first stop clear of the camp. */
-function journeyNodeXs(width, count, floor) {
+export function journeyNodeXs(width, count, floor) {
   var edge = Math.max(Math.round(width * 0.08), 90);
   var first = Math.max(edge, floor || 0);
   var last = Math.max(first, width - edge);
@@ -416,19 +431,19 @@ function journeyNodeXs(width, count, floor) {
   return { xs: xs, trackWidth: track, overflow: track > width };
 }
 /** Left edge of a hero standing at centre, kept 20px inside the track so the nameplate is never clipped. */
-function journeyHeroLeft(centre, trackWidth) {
+export function journeyHeroLeft(centre, trackWidth) {
   return Math.max(20, Math.min(trackWidth - JOURNEY_HERO_W - 20, centre - JOURNEY_HERO_W / 2));
 }
 /** Road height at stop k: a sine between 45% and 70% of the strip height, never so low that the label stack under the stop leaves the strip. */
-function journeyNodeY(k, height) {
+export function journeyNodeY(k, height) {
   return Math.min(Math.round(height * (0.575 + 0.125 * Math.sin(k * 1.3))), height - JOURNEY_LABEL_STACK);
 }
-function journeyCampWidth(count) {
+export function journeyCampWidth(count) {
   if (!count) return 110;
   return 2 * (52 + JOURNEY_HERO_STEP * (Math.ceil(count / 2) - 1) + JOURNEY_HERO_W / 2) + 8;
 }
 /** Camp heroes sit left and right of the fire, alternating outward. */
-function journeyCampSlot(slot, centre) {
+export function journeyCampSlot(slot, centre) {
   return centre + (slot % 2 === 0 ? -1 : 1) * (52 + JOURNEY_HERO_STEP * Math.floor(slot / 2));
 }
 /** A title cut into at most two lines of whole words; a third line becomes an ellipsis on the second. */
@@ -463,13 +478,13 @@ function journeyPill(node) {
   var p = journeyPillFor(node);
   return '<span class="pill ' + p.cls + '"><i></i>' + p.label + "</span>";
 }
-function journeyWorldProgress(world) {
+export function journeyWorldProgress(world) {
   var cleared = 0;
   for (var i = 0; i < world.nodes.length; i++) if (world.nodes[i].state === "cleared") cleared++;
   return { cleared: cleared, total: world.nodes.length, text: cleared + " of " + world.nodes.length + " cleared" };
 }
 /** Motion is on unless the visitor prefers reduced motion or the skin turns its animation off. */
-function journeyMotionOn() {
+export function journeyMotionOn() {
   if (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
   if (typeof getComputedStyle === "function" && document.documentElement) return getComputedStyle(document.documentElement).getPropertyValue("--anim-pulse").trim() !== "none";
   return true;
@@ -487,7 +502,7 @@ function journeyBossBar(node, world) {
   if (!p.parts) return "";
   return '<span class="jhp"><span class="jhp-bar"><i style="width:' + Math.round((p.open / p.parts) * 100) + '%"></i></span>' + (p.open ? p.open + " of " + p.parts + " parts left" : "Ready to finish") + "</span>";
 }
-function journeyNodeMarkup(node, fresh, aura, standing, world) {
+export function journeyNodeMarkup(node, fresh, aura, standing, world) {
   var size = JOURNEY_SIZE[node.kind];
   var lines = journeyWrapLabel(node.title);
   var text = "";
@@ -505,7 +520,7 @@ function journeyNodeMarkup(node, fresh, aura, standing, world) {
 }
 /** Ephemerals use their configured name. Standing members prefer the gateway name, then their
  * snapshot name. Humanise the id when there is no display name. */
-function displayNameOf(id) {
+export function displayNameOf(id) {
   var ephs = (SNAPSHOT && SNAPSHOT.ephemerals) || [];
   for (var i = 0; i < ephs.length; i++) {
     var eph = ephs[i];
@@ -519,7 +534,7 @@ function displayNameOf(id) {
     "";
   return name && name !== id ? name : humanizeId(id);
 }
-function journeyFromLive(live) {
+export function journeyFromLive(live) {
   if (!live || !live.cards || !live.cards.ok) return null;
   return buildJourney({ cards: live.cards.data.list || [], members: SNAPSHOT.members });
 }
@@ -529,7 +544,7 @@ function journeyNodeLabel(node) {
     (node.agentId ? "assigned to " + displayNameOf(node.agentId) : "unassigned");
 }
 /** The world the tabs mark: the first with a running node, else the first not yet cleared, else the last. */
-function journeyCurrentWorld(journey) {
+export function journeyCurrentWorld(journey) {
   var worlds = journey.worlds;
   var open = -1;
   for (var w = 0; w < worlds.length; w++) {
@@ -541,7 +556,7 @@ function journeyCurrentWorld(journey) {
   return worlds[open === -1 ? worlds.length - 1 : open];
 }
 /** Where each hero stands: its node's place along the whole road (-1 at camp), that card's status, and its slot among the heroes on that node. */
-function journeyHeroTargets(journey) {
+export function journeyHeroTargets(journey) {
   var where = {};
   var statusOf = {};
   var k = 0;
@@ -564,7 +579,7 @@ function journeyHeroTargets(journey) {
   return out;
 }
 /** The word a card's status gets in the party list. */
-function journeyWhoWord(status) {
+export function journeyWhoWord(status) {
   if (status === "running") return "On it";
   if (status === "review") return "Waiting for your review";
   if (status === "blocked") return "Stopped";

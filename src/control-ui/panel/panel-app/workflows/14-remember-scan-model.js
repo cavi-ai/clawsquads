@@ -1,3 +1,15 @@
+import { SKIN_SHAPE_DEFAULTS, SKIN_SHAPE_FIELDS, SKIN_TOKEN_KEYS, capitalize } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, state } from "../core/01-squad-query.js";
+import { createDraft, deriveCreateDirs, kebab } from "../journey/04-journey-after-render.js";
+import { refreshCatalog } from "../squad/04b-empty-catalog.js";
+import { scanDraft } from "../squad/06-render-ephemeral-facts.js";
+import { pickWorkflow } from "./08-render-workflow-card.js";
+import { SKIN_IMPORT_MAX_BYTES, handleAvatarFileChange, normalizeColorInputHex, parseImportedSkin, skinDraftCollision, skinDraftFromFields } from "../squad/08b-team-check-model.js";
+import { readForm } from "../core/11-read-form.js";
+import { applySkin } from "../core/11b-resume-job.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { welcomeDraft } from "../drawers/12a-welcome-view.js";
+import { inferenceCall } from "../../../inference/inference-app/inference.js";
 /** The model <select> on a scan preview row (scanModelSelectMarkup) changed: remember the pick in the
  * scan draft with no render(), so a poll's re-render reads it back and Confirm/Approve posts it. */
 function rememberScanModel(el) {
@@ -194,10 +206,11 @@ function decapitalize(text) {
 }
 /** Re-derives the customize editor's Skin-shaped draft from the DOM (readForm() + skinDraftFromFields) and previews it immediately.
  * Called by every editor control's change/input handler; never a full render(), which would drop keyboard focus/caret. */
-function previewSkinDraft() {
+export function previewSkinDraft() {
   applySkin(skinDraftFromFields(readForm()));
 }
-document.addEventListener("input", function (ev) {
+/** The panel's typing: keeps drafts that survive a poll and previews in place, never a full render(). */
+export function onPanelInput(ev) {
   var el = ev.target;
   if (!el.matches) return;
   if (el.matches('[data-teach="newSkillName"]')) {
@@ -286,4 +299,5 @@ document.addEventListener("input", function (ev) {
     state.artStyleCustom = el.value;
     return;
   }
-});
+}
+document.addEventListener("input", onPanelInput);

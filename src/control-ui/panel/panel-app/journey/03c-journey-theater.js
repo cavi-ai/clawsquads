@@ -1,12 +1,19 @@
+import { esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { JOURNEY_H, JOURNEY_KIND_WORD, displayNameOf, journeyArt, journeyHeroTargets, journeyMotionOn, playSfx } from "./03-card-retry-button.js";
+import { journeyParallax, journeyTimedRemove, journeyWhoItems } from "./03a-journey-who-card.js";
+import { JOURNEY_CLASS_WORD, journeyBattleState, journeyBossParts, journeyDuration, journeyHeroStats, journeyHeroTone, journeyLogItems, journeyLogRows, journeyMemberRun, journeyNodeEl, journeyStance } from "./03b-journey-battle.js";
+import { journeyLeadLeft } from "./04-journey-after-render.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { render } from "../drawers/12-first-drawer-control.js";
 // ---------------------------------------------------------------------------------------------
 // JOURNEY theater and cut-ins: the theater puts the road alone on the whole tab between two bars while a camera frames
 // the fight in play; a cut-in crosses the road when a member takes a card (VS) and when a boss falls (K.O.).
 var JOURNEY_THEATER_LOG_ROWS = 3;
-var JOURNEY_CAM_DWELL_MS = 7000;
-var JOURNEY_CUT_MS = 2600;
+export var JOURNEY_CAM_DWELL_MS = 7000;
+export var JOURNEY_CUT_MS = 2600;
 var JOURNEY_CUT_MAX = 3;
 
-function journeyTheaterOn() {
+export function journeyTheaterOn() {
   return !!state.journeyTheater && state.view === "#journey";
 }
 /** Fit the road inside the arena, including when the controls leave little vertical space. */
@@ -14,16 +21,16 @@ function journeyTheaterScale(height) {
   return Math.min(3, height / JOURNEY_H);
 }
 /** Sets the arena's zoom before the road is measured, so the road is laid out for the zoomed width. */
-function journeyTheaterFit(view) {
+export function journeyTheaterFit(view) {
   var arena = view.querySelector(".jarena");
   if (arena && journeyTheaterOn() && arena.clientHeight) arena.style.setProperty("--jk", String(journeyTheaterScale(arena.clientHeight)));
 }
-function journeyTheaterButton() {
+export function journeyTheaterButton() {
   var on = journeyTheaterOn();
   return '<button type="button" class="btn ghost sm jtheaterbtn" data-jtheater="1" aria-pressed="' + on + '">' + (on ? "Exit theater" : "Theater") + "</button>";
 }
 /** The theater's lower bar: the party in one row and the newest lines of the battle log. */
-function journeyTheaterBarMarkup(journey) {
+export function journeyTheaterBarMarkup(journey) {
   var log = journeyLogItems(journeyLogRows(journey, state.live, Date.now()).slice(0, JOURNEY_THEATER_LOG_ROWS));
   return '<div class="jth"><ul class="jwho jth-party" aria-label="Who is doing what">' + journeyWhoItems(journey, false) + "</ul>" + (log ? '<ol class="jlog jth-log" aria-label="Battle log">' + log + "</ol>" : "") + "</div>";
 }
@@ -46,7 +53,7 @@ function journeyCameraPick(targets, turn) {
   return "";
 }
 /** Centres the road on a card. */
-function journeyCameraLook(view, cardId, smooth) {
+export function journeyCameraLook(view, cardId, smooth) {
   var node = journeyNodeEl(view, cardId);
   var strip = view.querySelector(".jstrip");
   if (!node || !strip) return;
@@ -55,7 +62,7 @@ function journeyCameraLook(view, cardId, smooth) {
   else strip.scrollLeft = left;
 }
 /** The theater camera: it frames its pick when the theater opens and moves on after each dwell; settle puts a rebuilt road back on its card. A cut-in's hold keeps it there. */
-function journeyCameraStep(view, now, settle) {
+export function journeyCameraStep(view, now, settle) {
   var b = journeyBattleState();
   if (!journeyTheaterOn()) {
     b.cam = null;
@@ -72,7 +79,7 @@ function journeyCameraStep(view, now, settle) {
   if (now >= b.cam.hold) b.cam.node = journeyCameraPick(state.journey ? journeyHeroTargets(state.journey) : [], b.cam.turn) || b.cam.node;
   if (b.cam.node) journeyCameraLook(view, b.cam.node, !fresh && !settle);
 }
-function journeyCameraHold(view, cardId, ms) {
+export function journeyCameraHold(view, cardId, ms) {
   var cam = journeyBattleState().cam;
   if (!cam || !journeyNodeEl(view, cardId)) return;
   cam.node = cardId;
@@ -80,7 +87,7 @@ function journeyCameraHold(view, cardId, ms) {
   journeyCameraLook(view, cardId, true);
 }
 /** Opens or closes the theater and keeps focus on its button. Opening slides the bars in and plays the fight in play as a VS cut-in. */
-function journeyTheaterSet(on) {
+export function journeyTheaterSet(on) {
   state.journeyTheater = on;
   state.journeyReplay = null;
   journeyCutClear();
@@ -108,7 +115,7 @@ function journeyTheaterSet(on) {
   if (state.journey) journeyCutQueue(journeyCutIntro(state.journey));
 }
 
-function journeyNodeAt(journey, cardId) {
+export function journeyNodeAt(journey, cardId) {
   for (var w = 0; w < journey.worlds.length; w++) {
     for (var n = 0; n < journey.worlds[w].nodes.length; n++) if (journey.worlds[w].nodes[n].id === cardId) return { node: journey.worlds[w].nodes[n], world: journey.worlds[w] };
   }
@@ -123,13 +130,13 @@ function journeyCutVs(node) {
   return { kind: "vs", cardId: node.id, memberId: node.agentId, title: node.title, foe: node.kind, sub: journeyKindSeq(node) + (run && run.medianDurationMs > 0 ? " · usually " + journeyDuration(run.medianDurationMs) : "") };
 }
 /** The K.O. a fallen boss earns: who it belonged to and how many of its parts were cleared. */
-function journeyCutKo(journey, node) {
+export function journeyCutKo(journey, node) {
   var at = journeyNodeAt(journey, node.id);
   var p = at ? journeyBossParts(node, at.world) : { parts: 0, open: 0 };
   return { kind: "ko", cardId: node.id, memberId: node.agentId || "", title: node.title, foe: "boss", sub: journeyKindSeq(node) + (p.parts ? " · " + (p.parts - p.open) + " of " + p.parts + (p.parts === 1 ? " part" : " parts") + " cleared" : "") };
 }
 /** The cut-ins a read earns, three at most: a K.O. for each boss that fell, then a VS for each card a member took since the read before. */
-function journeyCutNews(marks, journey, events) {
+export function journeyCutNews(marks, journey, events) {
   var out = [];
   var taken = [];
   var running = Object.create(null);
@@ -155,7 +162,7 @@ function journeyCutIntro(journey) {
   return at && at.node.status === "running" && at.node.agentId ? [journeyCutVs(at.node)] : [];
 }
 /** Whether the Journey plays a read's boss fall as its K.O. cut-in, which then stands in for the banner. */
-function journeyCutTakes(events) {
+export function journeyCutTakes(events) {
   if (state.view !== "#journey" || state.journeyReplay || !journeyMotionOn()) return false;
   for (var i = 0; i < events.length; i++) if (events[i].type === "boss-defeated") return true;
   return false;
@@ -173,7 +180,7 @@ function journeyCutMarkup(cut, journey) {
   );
 }
 /** Plays one cut-in across the road with its sting and returns how long it stays; none while motion is off. In the theater the camera goes to its card. */
-function journeyCutShow(view, cut) {
+export function journeyCutShow(view, cut) {
   var arena = view.querySelector(".jarena");
   if (!arena || !cut || !state.journey || !journeyMotionOn()) return 0;
   var old = arena.querySelector(".jcut");
@@ -202,12 +209,12 @@ function journeyCutNext() {
   }
   b.cutTimer = setTimeout(journeyCutNext, journeyCutShow(view, b.cuts.shift()) + 240);
 }
-function journeyCutQueue(cuts) {
+export function journeyCutQueue(cuts) {
   var b = journeyBattleState();
   b.cuts = b.cuts.concat(cuts);
   if (b.cuts.length && b.cutTimer === null) journeyCutNext();
 }
-function journeyCutClear(view) {
+export function journeyCutClear(view) {
   var b = journeyBattleState();
   if (b.cutTimer !== null) clearTimeout(b.cutTimer);
   b.cutTimer = null;

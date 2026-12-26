@@ -35,7 +35,7 @@ const WORKFLOW_GAP_X = 40;
 const WORKFLOW_GAP_Y = 16;
 const WORKFLOW_PAD = 16;
 const WORKFLOW_TITLE_FONT = 14;
-const WORKFLOW_RUNNER_FONT = 12;
+export const WORKFLOW_RUNNER_FONT = 12;
 const WORKFLOW_TITLE_LINE_H = 18;
 const WORKFLOW_RUNNER_LINE_H = 24;
 /** The runner row also holds the runner's face and the step's state: their width, and that width in title characters. */

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { loadRuntime, okCards } from "../../helpers/journey-runtime.js";
 
 describe("JOURNEY motion", () => {
@@ -29,11 +29,11 @@ describe("JOURNEY motion", () => {
     const schedule = vi.fn();
     const show = vi.fn();
     const ko = vi.fn(() => ({ kind: "ko" }));
-    const replay = new Function(
+    const replay = tabFn(
       "document", "state", "journeyMotionOn", "journeyReplayOrder", "journeyReplayPose",
       "journeyHudSet", "journeyTimedClass", "journeyPlayMoments", "journeyReplayWalk", "setTimeout",
       "JOURNEY_H", "JOURNEY_HERO_H", "JOURNEY_HERO_W", "JOURNEY_REPLAY_MS", "journeyCutShow", "journeyCutKo", "JOURNEY_CUT_MS", "journeyCutClear", "journeyEdgesSync",
-      extractFunction(PANEL_APP_SOURCE, "journeyReplayStart") + "\nreturn journeyReplayStart;",
+      "return journeyReplayStart;",
     )(
       { getElementById: () => view }, state, () => true, () => run, vi.fn(),
       vi.fn(), vi.fn(), vi.fn(), walker, schedule, 440, 96, 64, 800, show, ko, 2600, vi.fn(), vi.fn(),
@@ -106,9 +106,8 @@ describe("JOURNEY motion", () => {
 });
 
 describe("stale session guard", () => {
-  const src = PANEL_APP_SOURCE.slice(PANEL_APP_SOURCE.indexOf("// STALE SESSION"), PANEL_APP_SOURCE.indexOf("var STALE = null;"));
   const load = (state: Record<string, unknown> = {}, document: Record<string, unknown> = {}) =>
-    new Function("SESSION_EXPIRED", "state", "document", src + "\nreturn { staleGuard: staleGuard, staleInstallFetch: staleInstallFetch, staleIsRead: staleIsRead, staleShowNote: staleShowNote, STALE_NOTE: STALE_NOTE, STALE_MARK: STALE_MARK };")("session expired, reload the tab", state, document) as Record<string, any>;
+    tabFn("SESSION_EXPIRED", "state", "document", "return { staleGuard: staleGuard, staleInstallFetch: staleInstallFetch, staleIsRead: staleIsRead, staleShowNote: staleShowNote, STALE_NOTE: STALE_NOTE, STALE_MARK: STALE_MARK };")("session expired, reload the tab", state, document) as Record<string, any>;
   const env = (name = "") => {
     const e = { name, reload: vi.fn(), onStale: vi.fn(), getName: () => e.name, setName: (v: string) => { e.name = v; } };
     return e;

@@ -9,8 +9,8 @@ import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
-import { latestDirectRunNumber } from "./direct/direct-runner.js";
-import { approvalBinding, approvalKey, approvalTitle, approvedSteps, heldApproval, readBoardCards, workflowRevision, workflowRunState, workflowStepGate, type PendingWorkflowApproval } from "./workflow-run.js";
+import { loadWorkflowRun } from "./workflow-gates.js";
+import { approvalBinding, approvalKey, approvalTitle, heldApproval, readBoardCards, workflowRevision, type PendingWorkflowApproval } from "./workflow-run.js";
 
 /** Kept under the host's 15 second limit on an awaited before_tool_call hook. */
 const BOARD_READ_LIMIT_MS = 10_000;
@@ -54,24 +54,23 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       const manifest = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);
       if (manifest) {
         const now = (deps.now ?? Date.now)();
-        const refusal = squadBudgetRefusal(manifest, deps.ledger, now, member);
+        const refusal = squadBudgetRefusal(manifest, deps.ledger, now, member, deps.squadForMember);
         if (refusal) return block(refusal);
       }
       if (typeof workflowId !== "string" || typeof stepId !== "string") return undefined;
       const workflow = manifest ? listWorkflows(manifest).find((entry) => entry.id === workflowId) : undefined;
       const step = workflow?.steps.find((entry) => entry.id === stepId);
       if (!manifest || !workflow || !step?.approval) return undefined;
-      if (deps.ledger.unavailable) return block(`The approval record is unavailable: ${deps.ledger.unavailable}`);
       const cards = await readBoard(manifest);
       // Without the board there is no prompt to offer; squad_assign still creates the card blocked until approved.
       if (!cards) return undefined;
-      const state = workflowRunState(manifest, workflow, cards, await latestDirectRunNumber(manifest.id, workflow.id));
+      const run = await loadWorkflowRun(manifest, workflow, cards);
+      const { state } = run;
       const filter = { squad: manifest.id, workflow: workflow.id, run: state.run };
-      const rows = deps.ledger.listWorkflowApprovals(filter);
-      const approved = approvedSteps(rows, workflow, state);
-      const gate = workflowStepGate({ manifest, workflow, step, state, approved });
+      const { rows, gateFor } = run.gates(deps.ledger);
+      const gate = gateFor(step);
       if (gate.state === "open") return undefined;
-      if (gate.state === "stale") return block(gate.error);
+      if (gate.state === "stale" || gate.state === "unavailable") return block(gate.error);
       if (gate.state === "waiting") {
         return block(`${step.title} waits on: ${gate.waitingOn.join(", ")}. It can be approved when they are done.`);
       }

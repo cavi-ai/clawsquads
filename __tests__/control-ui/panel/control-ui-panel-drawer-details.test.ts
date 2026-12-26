@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn, tabSource } from "../../helpers/tab-script.js";
 
 type Details = { open: boolean };
 type Api = { drawerOpenDetails: () => number[]; reopenDrawerDetails: (open: number[]) => void };
 
 function load(blocks: Details[]): Api {
-  const body = `${extractFunction(PANEL_APP_SOURCE, "drawerOpenDetails")}\n${extractFunction(PANEL_APP_SOURCE, "reopenDrawerDetails")}\nreturn { drawerOpenDetails, reopenDrawerDetails };`;
+  const body = "return { drawerOpenDetails, reopenDrawerDetails };";
   const document = { querySelectorAll: (selector: string) => (selector === "#drawer details" ? blocks : []) };
-  return new Function("document", body)(document) as Api;
+  return tabFn("document", body)(document) as Api;
 }
 
 describe("drawer <details> across a same-drawer re-render", () => {
@@ -29,7 +28,7 @@ describe("drawer <details> across a same-drawer re-render", () => {
   });
 
   it("render() reads the open blocks before it rebuilds the drawer and restores them after", () => {
-    const render = extractFunction(PANEL_APP_SOURCE, "render");
+    const render = tabSource("render");
     const read = render.indexOf("drawerOpenDetails()");
     const rebuild = render.indexOf('document.getElementById("drawer").innerHTML = renderDrawer()');
     const restore = render.indexOf("reopenDrawerDetails(openDetails)");

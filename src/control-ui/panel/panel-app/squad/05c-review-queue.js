@@ -1,3 +1,11 @@
+import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { clipTitle } from "./05-member-status.js";
+import { inFlightModel } from "./05b-away-recap-markup.js";
+import { reviewDiffMarkup } from "./05d-review-diff.js";
+import { post, postJob, toast } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 /** The branch reviews that wait on a person: the ones whose card sits in review, in the order the server ranked them. */
 function reviewQueueModel(live) {
   var reviews = (live && live.reviews) || [];
@@ -18,7 +26,7 @@ function reviewPillMarkup(priority) {
   return '<span class="pill ' + tone + '"><i></i>' + esc(priority || "New") + "</span>";
 }
 /** The queue under Waiting on you: each change in one or two sentences with its priority, then Merge, Send back, Review now, its diff or Discard. */
-function reviewQueueMarkup() {
+export function reviewQueueMarkup() {
   var items = reviewQueueModel(state.live);
   if (!items.length) return "";
   var rows = "";
@@ -58,21 +66,21 @@ function reviewQueueMarkup() {
   );
 }
 /** Asks for the isolated review of one card's branch, then reloads the queue. */
-async function runReview(cardId) {
+export async function runReview(cardId) {
   if (state.reviewBusy[cardId]) return;
   state.reviewBusy[cardId] = true;
   render();
   await postJob("review-run", { cardId: cardId }, "review:" + cardId, "work");
   delete state.reviewBusy[cardId];
   render();
-  poll();
+  void poll();
 }
 /** What the danger dialog asks before a card's branch is thrown away. */
 function discardAsk(branch) {
   return { title: "Discard " + branch + "?", message: "Its worktree and its commits are deleted.", confirmLabel: "Discard branch" };
 }
 /** Asks in the danger dialog before discarding a card's branch; only its red button discards it. */
-function askDiscardReview(cardId) {
+export function askDiscardReview(cardId) {
   var item = reviewQueueModel(state.live).filter(function (it) { return it.cardId === cardId; })[0];
   if (!item || state.discardBusy[cardId]) return Promise.resolve();
   return confirmDanger(discardAsk(item.branch)).then(function (ok) {
@@ -88,5 +96,5 @@ async function discardReview(cardId) {
   delete state.discardBusy[cardId];
   if (body && body.ok) toast("Branch discarded.", "ok");
   render();
-  poll();
+  void poll();
 }

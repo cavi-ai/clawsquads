@@ -1,5 +1,15 @@
+import { capitalize } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { memberCard } from "../forms/02-form-for-host-agent.js";
+import { displayNameOf, journeyMotionOn } from "../journey/03-card-retry-button.js";
+import { journeyTimedRemove } from "../journey/03a-journey-who-card.js";
+import { JOURNEY_SLASH_ART, journeyBattleBeat, journeyEmote, journeyHash, journeyHeroFigure, journeySwing } from "../journey/03b-journey-battle.js";
+import { findMember } from "./04b-empty-catalog.js";
+import { ageWords, cardPill, currentWorkMember, firstClassIds, inFlightModel } from "./05b-away-recap-markup.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { toolsWord } from "../drawers/12a-welcome-view.js";
 /** Keep registration separate from the policy comparison. */
-function memberStatus(card) {
+export function memberStatus(card) {
   if (card.gateway === "ko") return card.installed ? { cls: "warn", label: "Missing" } : { cls: "dim", label: "Not started" };
   if (card.readiness === "Review") return { cls: "warn", label: "Check setup" };
   if (card.readiness === "Pending") return { cls: "dim", label: "Setup pending" };
@@ -17,7 +27,7 @@ function memberStatus(card) {
     ? { cls: "ok", label: "Ready" } : { cls: "dim", label: "Registered" };
 }
 /** The one plain role line under a member's name: "Coordinator", "Builder · delivery". */
-function cardRoleLine(card) {
+export function cardRoleLine(card) {
   if (card.kind === "ephemeral") {
     var label = "";
     if (card.role) label = capitalize(card.role);
@@ -38,13 +48,13 @@ function cardRoleLine(card) {
   return card.domain ? role + " · " + card.domain : role;
 }
 /** The role line for a member id, as on the crew cards; "" for an id the squad does not know. */
-function roleLineOf(id) {
+export function roleLineOf(id) {
   var catalog = state.catalog && state.catalog.agents && state.catalog.agents.ok ? state.catalog.agents.data : [];
   var card = memberCard(SNAPSHOT, state.live, catalog, id);
   return card ? cardRoleLine(card) : "";
 }
 /** The loadout chip text: the narrowed tool count, owner inheritance, or every tool. */
-function loadoutChipText(loadout) {
+export function loadoutChipText(loadout) {
   if (loadout && loadout.mode === "narrow") return toolsWord(loadout.count);
   if (loadout && loadout.mode === "inherited") {
     return loadout.deny && loadout.deny.length ? "Inherits owner · " + loadout.deny.length + " denied" : "Inherits owner";
@@ -52,12 +62,12 @@ function loadoutChipText(loadout) {
   return "All tools";
 }
 /** True when the member's declared voice data has a custom voiceId. */
-function cardHasVoice(card) {
+export function cardHasVoice(card) {
   return !!(card.voice && card.voice.voiceId);
 }
 /** Inner content shared by a SQUAD card and a MEMBERS tile: avatar, display name, role line, model and
  * loadout chips, a voice line only when one exists, and the status pill. The id lives in the drawer. */
-function memberCardInner(card, opensCard) {
+export function memberCardInner(card, opensCard) {
   var st = memberStatus(card);
   var fullModel = String(card.model || "Unknown");
   var chips = '<span class="chip" title="' + esc([fullModel, card.modelSource].filter(Boolean).join(" · ")) + '">' + esc(fullModel.split("/").pop()) + "</span>";
@@ -91,13 +101,13 @@ function firstCardOf(list, id, status) {
   return null;
 }
 /** A card title cut to 40 characters: the first 39 plus an ellipsis. */
-function clipTitle(title) {
+export function clipTitle(title) {
   var text = String(title == null ? "" : title);
   return text.length > 40 ? text.slice(0, 39) + "…" : text;
 }
 /** The one sentence under the squad name, built from the live cards. members is [{ id, name }],
  * coordinator first; at most two members at work and always the done count. What waits on the operator is the queue's to say. */
-function squadSentence(live, members) {
+export function squadSentence(live, members) {
   var list = live && live.cards && live.cards.ok ? live.cards.data.list || [] : [];
   if (!list.length) return "Everyone is at camp. Give them something to do.";
   var counts = { running: 0, review: 0, blocked: 0, waiting: 0, done: 0 };
@@ -119,7 +129,7 @@ function squadSentence(live, members) {
   return parts.join(" ");
 }
 /** What a member is doing now, from the live cards: { state: running|review|blocked|idle, title, cardId }. */
-function memberActivity(live, id) {
+export function memberActivity(live, id) {
   var list = live && live.cards && live.cards.ok ? live.cards.data.list || [] : [];
   var order = ["running", "review", "blocked"];
   for (var k = 0; k < order.length; k++) {
@@ -160,7 +170,7 @@ function campStars() {
 }
 /** The camp's sky as one SVG (gradient, far and near hills) followed by its 48 stars, coloured from the
  * skin's --sky-* and --hill-* properties. The camp and the JOURNEY road draw it; uid keeps each gradient id unique. */
-function skyBackdropMarkup(uid) {
+export function skyBackdropMarkup(uid) {
   var stretch = "preserve" + "Asp" + "ectRatio";
   var stops = [0, 0.38, 0.58, 0.7, 0.74];
   var stopsSvg = "";
@@ -175,7 +185,7 @@ function skyBackdropMarkup(uid) {
   );
 }
 /** The ground colour under the camp and under every JOURNEY strip. */
-function skyGroundColour() {
+export function skyGroundColour() {
   return "var(--sky-ground)";
 }
 /** A teardrop flame path of height h standing on (cx, by). */
@@ -275,7 +285,7 @@ function campmateMarkup(entry, left, high) {
   );
 }
 /** The camp scene: sky, stars, moon, hills, pines, ground, tents, firelight, fire, embers and every first-class member standing in it. */
-function campSceneMarkup(entries, prevBaton, trophies) {
+export function campSceneMarkup(entries, prevBaton, trophies) {
   var slots = campSlots();
   var shown = entries.slice(0, slots.length);
   var high = campBubbleRows(shown, slots);
@@ -313,7 +323,7 @@ function campBatonMarkup(holder, left, prev) {
   );
 }
 /** After a render: flies a passed baton to its holder and remembers where it rests. */
-function batonSettle() {
+export function batonSettle() {
   var el = document.querySelector(".camp-baton");
   if (!el) { state.baton = null; return; }
   var left = Number(el.getAttribute("data-left"));
@@ -368,7 +378,7 @@ function campTick() {
   }
 }
 /** After a render: keeps the camp's beat running. */
-function campSettle() {
+export function campSettle() {
   if (!state.campTimer && state.view === "#fight" && journeyMotionOn()) state.campTimer = setInterval(campTick, CAMP_BEAT_MS);
 }
 /** A name as the command bar matches it: lower case, every other run of characters a dash. */
@@ -412,7 +422,7 @@ function commandWorkflows() {
   return out;
 }
 /** What the command bar holds right now, parsed against this squad's members and workflows. */
-function commandRead(text) {
+export function commandRead(text) {
   return commandParse(text, commandMembers(), commandWorkflows());
 }
 /** The suggestions under the command bar while a "@" or "/" token is still being typed. Pure. */
@@ -431,7 +441,7 @@ function commandSuggestMarkup(cmd) {
   return html;
 }
 /** Shows what the typed command will do: the suggestions, the member chip it lands on and the note. */
-function commandSync(el) {
+export function commandSync(el) {
   var box = document.querySelector("[data-cmd-suggest]");
   if (!el || !box) return;
   var cmd = commandRead(el.value);
@@ -449,7 +459,7 @@ function commandSync(el) {
   else note.textContent = cmd.settled ? "Goes straight to " + cmd.pick.name + "." : "Pick who gets it.";
 }
 /** Completes the typed "@" or "/" token with a suggestion, keeping the task typed after it. */
-function commandFill(word) {
+export function commandFill(word) {
   var el = document.querySelector('[data-work="task"]');
   if (!el) return;
   var cmd = commandRead(el.value);
@@ -464,7 +474,7 @@ function needsGate(cards, cardId) {
 }
 /** Everything that waits on the operator: approval gates whose earlier steps are done, then cards in review, then stopped
  * cards; the longest wait first within each, parked ones last. Pure over live. */
-function needsYouModel(live, parked) {
+export function needsYouModel(live, parked) {
   var rows = inFlightModel(live);
   var skip = parked || {};
   var rank = { gate: 0, review: 1, blocked: 2 };
@@ -492,7 +502,7 @@ function needsActMarkup(item) {
   return '<button type="button" class="btn sm" data-needs-act="1" data-card-retry="' + esc(item.id) + '"' + (state.cardRetryBusy && state.cardRetryBusy[item.id] ? " disabled" : "") + ">Try again</button>";
 }
 /** The queue under the command bar: the next thing that waits on the operator with its action, the rest as rows that open their card. */
-function needsYouMarkup() {
+export function needsYouMarkup() {
   var items = needsYouModel(state.live, state.needsSkip);
   if (!items.length) return "";
   var top = items[0];
@@ -527,7 +537,7 @@ function needsYouMarkup() {
   );
 }
 /** Parks the head of the queue behind the others; once every item is parked the queue starts over. */
-function needsSkip(id) {
+export function needsSkip(id) {
   if (!state.needsSkip) state.needsSkip = Object.create(null);
   state.needsSkip[id] = true;
   var items = needsYouModel(state.live, {});
@@ -537,7 +547,7 @@ function needsSkip(id) {
   render();
 }
 /** After a render: the Squad tab carries how many things wait on the operator. */
-function needsBadgeSync() {
+export function needsBadgeSync() {
   var link = document.querySelector('.views a[href="#fight"]');
   if (!link) return;
   var n = needsYouModel(state.live, {}).length;
@@ -550,7 +560,7 @@ function needsBadgeSync() {
   }
 }
 /** A, O and S act on the head of the queue while the Squad page has the keyboard: not while typing, not under a drawer. */
-function onNeedsKeydown(ev) {
+export function onNeedsKeydown(ev) {
   if (ev.defaultPrevented || ev.repeat || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey || state.view !== "#fight") return;
   var t = ev.target;
   if (t && t.closest && t.closest("input, textarea, select, [contenteditable], #drawer")) return;
@@ -566,7 +576,7 @@ function onNeedsKeydown(ev) {
 var AWAY_MIN_MS = 1800000;
 /** The absence the recap covers for the squad on screen, noted once when the squad is first shown: from when its tab was
  * last in view until now. null for one under half an hour. */
-function awayNote() {
+export function awayNote() {
   var squad = SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
   if (!squad) return null;
   if (!state.away || state.away.squad !== squad) {
@@ -577,13 +587,13 @@ function awayNote() {
   return state.away.since ? state.away : null;
 }
 /** The tab came back into view after leaving it at gone: half an hour or more starts a new recap from then. */
-function awayReturn(gone, now) {
+export function awayReturn(gone, now) {
   if (!gone || now - gone < AWAY_MIN_MS || !SNAPSHOT.squad) return;
   state.away = { squad: SNAPSHOT.squad.id, since: gone, back: now, closed: false };
 }
 /** What moved on the board since the operator left: cards cleared and by whom, cards started, cards stopped, and how many
  * things wait. null when nothing moved. Pure over live. */
-function awayRecap(live, since) {
+export function awayRecap(live, since) {
   if (!since || !live || !live.cards || !live.cards.ok) return null;
   var list = live.cards.data.list || [];
   var cleared = 0;

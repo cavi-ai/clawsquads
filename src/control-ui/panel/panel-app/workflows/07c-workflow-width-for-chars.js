@@ -1,6 +1,15 @@
+import { WORKFLOW_RUNNER_FONT, fitRow, maxRowChars } from "../../../../tab-rules/graph-layout.js";
+import { computeWaves, workboardDependencyErrors } from "../../../../tab-rules/workflow-waves.js";
+import { SNAPSHOT, ago, esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { workflowFindStep } from "./07b-render-workflow-proposal-review.js";
+import { renderWorkflowLangGraphResult, renderWorkflowLobsterResult, workflowLangGraphEntry, workflowLobsterEntry } from "./08-render-workflow-card.js";
+import { post, postJob, toast } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 /** The SVG fragment for one workflow's graph is workflowGraphSvg below: arrows between steps (lit once the step
  * before is done) and one node per step with its title, its runner's face and name, and its state. */
-function workflowCardStatusMap(workflow) {
+export function workflowCardStatusMap(workflow) {
   var out = Object.create(null);
   var squadId = SNAPSHOT && SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
   if (!squadId || !workflow) return out;
@@ -15,7 +24,7 @@ function workflowCardStatusMap(workflow) {
   }
   return out;
 }
-function workflowCardIdMap(workflow) {
+export function workflowCardIdMap(workflow) {
   var out = Object.create(null);
   var squadId = SNAPSHOT && SNAPSHOT.squad ? SNAPSHOT.squad.id : "";
   if (!squadId || !workflow) return out;
@@ -30,7 +39,7 @@ function workflowCardIdMap(workflow) {
   }
   return out;
 }
-function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
+export function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
   var statuses = stepStatuses || {};
   var cardIds = stepCardIds || {};
   var stepMap = {};
@@ -123,7 +132,7 @@ function workflowFindingsFor(index) {
   }
   return out;
 }
-function workflowFindingsMarkup(index) {
+export function workflowFindingsMarkup(index) {
   var findings = workflowFindingsFor(index);
   var html = "";
   for (var i = 0; i < findings.length; i++) {
@@ -135,14 +144,14 @@ function workflowFindingsMarkup(index) {
 /** state.workflowStart's entry for one workflow id, created on first read — { busy, result },
  * result null until a Start workflow click resolves. Ids are validated lower-kebab everywhere they
  * are authored, but this still guards with hasOwnProperty since the object is keyed by them. */
-function workflowStartEntry(workflowId) {
+export function workflowStartEntry(workflowId) {
   if (!state.workflowStart) state.workflowStart = {};
   if (!Object.prototype.hasOwnProperty.call(state.workflowStart, workflowId)) {
     state.workflowStart[workflowId] = { busy: false, result: null };
   }
   return state.workflowStart[workflowId];
 }
-function workflowEngineOccupied(workflowId, engine) {
+export function workflowEngineOccupied(workflowId, engine) {
   var selected = engine || SNAPSHOT.workflowExecution?.[workflowId]?.effectiveEngine;
   var entry = selected === "lobster" ? state.workflowLobster?.[workflowId]
     : selected === "langgraph" ? state.workflowLangGraph?.[workflowId] : null;
@@ -151,7 +160,7 @@ function workflowEngineOccupied(workflowId, engine) {
 /** Start workflow: posts workflow-start for one workflow id and renders every part of the answer: created cards (with parents), reused steps
  * (card already existed), and guidance (an ephemeral-runner step this process cannot start), so a run that creates nothing still says why
  * (renderWorkflowStartResult). Busy-guarded like runDispatchAction/runSyncBoardAction; a successful start polls so BOARD shows the new cards. */
-async function runWorkflowStart(workflowId, extraArgs) {
+export async function runWorkflowStart(workflowId, extraArgs) {
   var entry = workflowStartEntry(workflowId);
   if (entry.busy || workflowEngineOccupied(workflowId, extraArgs?.engine)) return;
   entry.busy = true;
@@ -164,9 +173,9 @@ async function runWorkflowStart(workflowId, extraArgs) {
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
   render();
-  poll();
+  void poll();
 }
-async function resumeDirectWorkflowAction(button) {
+export async function resumeDirectWorkflowAction(button) {
   var workflowId = button.getAttribute("data-wf-id");
   var mode = button.getAttribute("data-wf-direct-resume");
   if (mode !== "approve" && mode !== "cancel") return;
@@ -186,10 +195,10 @@ async function resumeDirectWorkflowAction(button) {
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
   render();
-  poll();
+  void poll();
 }
 /** Approve one gated step: the server records the approval, then starts the workflow. */
-async function approveWorkflowGate(button) {
+export async function approveWorkflowGate(button) {
   var workflowId = button.getAttribute("data-wf-id");
   var cardId = button.getAttribute("data-wf-card") || null;
   var target = {
@@ -211,9 +220,9 @@ async function approveWorkflowGate(button) {
   if (!body || !body.ok) { render(); return; }
   entry.result = workflowStartResult(workflowId, body);
   render();
-  poll();
+  void poll();
 }
-function workflowStartResult(workflowId, body) {
+export function workflowStartResult(workflowId, body) {
   // Start workflow and the engine menu must share one resumable checkpoint.
   if (body.engine === "lobster" || body.engine === "langgraph") {
     var engineEntry = body.engine === "lobster" ? workflowLobsterEntry(workflowId) : workflowLangGraphEntry(workflowId);
@@ -274,13 +283,13 @@ function renderDirectApproval(workflowId, runId, gate, busy, showRun) {
     '<button type="button" class="btn primary" data-wf-direct-resume="approve" data-wf-id="' + esc(workflowId) + '" data-wf-run-id="' + esc(runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (busy || gate.stale ? " disabled" : "") + '>Approve &amp; continue</button>' +
     '<button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' + esc(workflowId) + '" data-wf-run-id="' + esc(runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (busy ? " disabled" : "") + ">Cancel</button></div></div>";
 }
-function renderSavedDirectApprovals(workflowId, entry) {
+export function renderSavedDirectApprovals(workflowId, entry) {
   var shownRunId = entry.result && entry.result.engine === "direct" ? entry.result.runId : "";
   return ((state.live && state.live.directApprovals) || []).filter(function (gate) {
     return gate.workflowId === workflowId && gate.runId !== shownRunId;
   }).map(function (gate) { return renderDirectApproval(workflowId, gate.runId, gate, entry.busy, true); }).join("");
 }
-function renderInterruptedDirectRuns(workflowId, entry) {
+export function renderInterruptedDirectRuns(workflowId, entry) {
   var runs = (state.live && state.live.interruptedDirectRuns) || [];
   return runs.filter(function (run) {
     return run.workflowId === workflowId &&
@@ -291,7 +300,7 @@ function renderInterruptedDirectRuns(workflowId, entry) {
       esc(workflowId) + '" data-wf-run-id="' + esc(run.runId) + '"' + (entry.busy ? " disabled" : "") + '>Cancel run</button></div></div>';
   }).join("");
 }
-function renderWorkflowStartResult(entry, inCard) {
+export function renderWorkflowStartResult(entry, inCard) {
   var r = entry.result;
   if (!r) return "";
   // The workflow card already renders both adapter panels separately.
@@ -360,7 +369,7 @@ function renderWorkflowStartResult(entry, inCard) {
   }
   return html;
 }
-function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
+export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   var waves;
   try {
     waves = computeWaves(workflow.steps || []);
@@ -476,7 +485,7 @@ function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   }
   return cardsHtml ? '<div class="wf-gates">' + cardsHtml + "</div>" : "";
 }
-async function addWorkflowPattern(patternId) {
+export async function addWorkflowPattern(patternId) {
   var pats = (SNAPSHOT && SNAPSHOT.workflowPatterns) || [];
   var chosen = null;
   for (var i = 0; i < pats.length; i++) if (pats[i].patternId === patternId) chosen = pats[i];
@@ -489,7 +498,7 @@ async function addWorkflowPattern(patternId) {
   toast("Added workflow pattern: " + (chosen.name || chosen.patternId), "ok");
   render();
 }
-function workflowStepDetailsMarkup(step) {
+export function workflowStepDetailsMarkup(step) {
   var lines = [];
   if (step.ephemeral) lines.push((step.ephemeralMode === "context" ? "Private notes: " : "Profile: ") + step.ephemeral);
   if (step.inputs && step.inputs.length) lines.push("Inputs: " + step.inputs.join(", "));
@@ -497,7 +506,7 @@ function workflowStepDetailsMarkup(step) {
   if (step.check) lines.push("Verify: " + step.check);
   return lines.map(function (line) { return '<div class="dim why-model">' + esc(line) + "</div>"; }).join("");
 }
-function renderWorkflowStepsTable(workflow) {
+export function renderWorkflowStepsTable(workflow) {
   var rows = "";
   for (var i = 0; i < workflow.steps.length; i++) {
     var step = workflow.steps[i];
@@ -513,7 +522,7 @@ function renderWorkflowStepsTable(workflow) {
   }
   return '<table class="hs"><thead><tr><th>#</th><th>Step</th><th>Member</th><th>After</th></tr></thead><tbody>' + rows + "</tbody></table>";
 }
-function renderWorkflowInspect(workflowId) {
+export function renderWorkflowInspect(workflowId) {
   var pipes = (SNAPSHOT && SNAPSHOT.workflowPipelines) || {};
   var p = Object.prototype.hasOwnProperty.call(pipes, workflowId) ? pipes[workflowId] : null;
   if (!p) return "";

@@ -1,3 +1,11 @@
+import { SNAPSHOT, esc, renderTier2Bar, state } from "../core/01-squad-query.js";
+import { viewHead } from "../squad/04b-empty-catalog.js";
+import { errorsMarkup } from "../forms/09-field-markup.js";
+import { JOB_LABELS, PROG, postJob, progressMarkup } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { recordsUrl } from "./15-records.js";
+import { renderSkillChangesStrip, restoreSkillBlock, skillBlockKept } from "./18-skill-changes.js";
 // ---------------------------------------------------------------------------------------------
 // WORKSHOP: workflow suggestions and pending workflow proposals in one list. The host renders the markup
 // (workshop-view.ts); the page fetches it when the view opens and posts Apply and Discard.
@@ -6,7 +14,7 @@ function workshopFor() {
   return state.workshop && SNAPSHOT.configured !== false && state.workshop.squad === SNAPSHOT.squad.id ? state.workshop : null;
 }
 /** Reads the list. A forced read keeps the list on screen until the new one arrives. */
-function ensureWorkshop(refresh, reload) {
+export function ensureWorkshop(refresh, reload) {
   if (SNAPSHOT.configured === false) return;
   var shown = workshopFor();
   if (!refresh && !reload && shown) return;
@@ -45,7 +53,7 @@ function workshopViewMarkup() {
   return renderWorkshop();
 }
 /** Each section updates independently so skill activity leaves an open proposal diff in place. */
-function renderWorkshopInto(el) {
+export function renderWorkshopInto(el) {
   var tier2 = typeof renderTier2Bar === "function" ? renderTier2Bar("workflows") : "";
   var skills = typeof renderSkillChangesStrip === "function" ? renderSkillChangesStrip() : "";
   if (!el.firstChild) el.innerHTML = '<div class="ws-header"></div><div class="ws-content"></div><div class="ws-skill-changes" hidden></div>';
@@ -97,14 +105,14 @@ document.addEventListener("click", function (ev) {
   if (!ev.target || !ev.target.closest) return;
   var apply = ev.target.closest("[data-ws-apply]");
   if (apply) {
-    workshopAct("workshop-item-apply", apply.getAttribute("data-ws-apply"), apply.getAttribute("data-ws-digest"));
+    void workshopAct("workshop-item-apply", apply.getAttribute("data-ws-apply"), apply.getAttribute("data-ws-digest"));
     return;
   }
   var discard = ev.target.closest("[data-ws-discard]");
   if (discard) {
     var item = discard.closest("[data-ws-item]");
     var head = item && item.querySelector("h2");
-    askWorkshopDiscard(discard.getAttribute("data-ws-discard"), head ? head.textContent : "", discard.getAttribute("data-ws-digest"));
+    void askWorkshopDiscard(discard.getAttribute("data-ws-discard"), head ? head.textContent : "", discard.getAttribute("data-ws-digest"));
     return;
   }
   if (ev.target.closest("[data-ws-refresh]")) {

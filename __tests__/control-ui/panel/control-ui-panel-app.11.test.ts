@@ -2,25 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import { fitRow as tsFitRow, maxRowChars as tsMaxRowChars } from "../../../src/control-ui/graph/graph-layout.js";
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
-import { tabChunk } from "../../helpers/tab-chunk.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { laneLine } from "../../../src/squad/squad-workflow.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
-
-const DRAWER_FNS = ["capitalize", "cardStatusWord", "errorsMarkup", "agoSaid", "cardStory", "cardEventWords", "cardHistoryMarkup", "cardApproveButton", "cardRetryButton", "cardStartButton", "cardDrawerButtons", "cardReturnMarkup", "cardBeat", "bindRefusedText", "bindSettingName", "readinessOf", "journeyLiveCard", "journeyCompact", "kanbanLabel", "cardStatusPill", "cardFactsMarkup", "cardOwnerMarkup", "cardFilesMarkup", "cardBriefMarkup"];
-/** The board's status words and colours and the page's Markdown renderer, as the drawer finds them on the page. */
-const DRAWER_PRELUDE = PANEL_APP_SOURCE.match(/var KANBAN_LABELS = [^\n]*;/)![0] + "\n" + PANEL_APP_SOURCE.match(/var KANBAN_DOTS = [^\n]*;/)![0] + "\n" + tabChunk("library/library-app/markdown") + "\n";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 
 describe("BOARD kanban", () => {
-  const body =
-    "var KANBAN_STATUSES = " + JSON.stringify(["triage", "backlog", "todo", "scheduled", "ready", "running", "review", "blocked", "done"]) + ";\nvar KANBAN_DONE_SHOWN = 10;\n" +
-    "function faceMarkup(m) { return 'F:' + m.id; }\n" + DRAWER_PRELUDE +
-    ["esc", "ago", "displayNameOf", "findMember", "ageWords", "cardAgeSource", "kanbanModel", "kanbanCardMarkup", ...DRAWER_FNS, "renderCardDrawer"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { kanbanModel: kanbanModel, kanbanCardMarkup: kanbanCardMarkup, renderCardDrawer: renderCardDrawer, cardStory: cardStory };";
+  const body = "return { kanbanModel: kanbanModel, kanbanCardMarkup: kanbanCardMarkup, renderCardDrawer: renderCardDrawer, cardStory: cardStory };";
+  const statuses = ["triage", "backlog", "todo", "scheduled", "ready", "running", "review", "blocked", "done"];
   type Card = { id: string; title: string; status: string; agentId?: string; updatedAt: number; stranded: boolean; sessionKey?: string };
   const load = (state: unknown) =>
-    makeFn("state", "SNAPSHOT", body)(state, { members: [{ id: "vale", displayName: "Vale" }] }) as {
+    makeFn("state", "SNAPSHOT", "KANBAN_STATUSES", "KANBAN_DONE_SHOWN", "faceMarkup", body)(state, { members: [{ id: "vale", displayName: "Vale" }] }, statuses, 10, (m: { id: string }) => "F:" + m.id) as {
       kanbanModel: (list: Card[]) => Array<{ status: string; total: number; cards: Card[] }>;
       kanbanCardMarkup: (c: Card) => string;
       renderCardDrawer: () => string;
@@ -74,8 +65,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
   const NOW = 1_700_000_000_000;
   const MIN = 60_000;
   const body =
-    DRAWER_PRELUDE + ["esc", "faceMarkup", "displayNameOf", "findMember", "ageWords", ...DRAWER_FNS, "renderCardDrawer"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { cardStory: cardStory, cardEventWords: cardEventWords, renderCardDrawer: renderCardDrawer };";
+    "return { cardStory: cardStory, cardEventWords: cardEventWords, renderCardDrawer: renderCardDrawer };";
   type Api = { cardStory: (c: Record<string, unknown>, now: number) => string; renderCardDrawer: () => string };
   const load = (state: unknown) => makeFn("state", "SNAPSHOT", body)(state, { members: [{ id: "vale", displayName: "Vale" }], ephemerals: [{ id: "scout", purpose: "Reads the repo" }] }) as Api;
   const detail = (status: string, over: Record<string, unknown> = {}) => ({ id: "c1", title: "Write the brief", status, agentId: "vale", priority: "normal", attempts: 1, events: [], updatedAt: Date.now() - 6 * MIN, ...over });
@@ -223,9 +213,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
 
 describe("card drawer: opening a card, the detail it keeps and the reload after a board read", () => {
   const body =
-    PANEL_APP_SOURCE.match(/var CARD_DETAILS = [^\n]*;/)![0] + "\n" + PANEL_APP_SOURCE.match(/var CARD_DETAIL_LOADING = [^\n]*;/)![0] + "\n" +
-    ["journeyLiveCard", "cardDetailKey", "loadCardDetail", "openCard", "refreshOpenCard"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { openCard: openCard, refreshOpenCard: refreshOpenCard };";
+    "return { openCard: openCard, refreshOpenCard: refreshOpenCard };";
   type Row = { id: string; title: string; status: string; agentId: string; updatedAt: number };
   const row = (over: Partial<Row> = {}): Row => ({ id: "c1", title: "Write the brief", status: "review", agentId: "vale", updatedAt: 100, ...over });
   const detailOf = (r: Row) => ({ ...r, priority: "normal", attempts: 1, events: [] });
@@ -380,8 +368,7 @@ describe("card drawer: opening a card, the detail it keeps and the reload after 
 
 describe("card drawer: Approve and Try again", () => {
   const body =
-    ["setErrors", "cardApproveButton", "cardRetryButton", "approveCard", "retryCard", "patchLiveCard", "applyCardPatches", "boardList"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n").replace(/function (approveCard|retryCard)\b/g, "async function $1") +
-    "\nreturn { approveCard: approveCard, retryCard: retryCard };";
+    "return { approveCard: approveCard, retryCard: retryCard };";
   const make = (reply: unknown, state: Record<string, unknown> = {}) => {
     const calls: unknown[][] = [];
     const log: string[] = [];
@@ -433,8 +420,7 @@ describe("card drawer: Approve and Try again", () => {
 describe("Teach (card drawer, a done card)", () => {
   type DoneCard = { id: string; title: string; status: string; agentId?: string; notes?: string; events?: Array<{ kind?: string; at: number; fromStatus?: string; toStatus?: string }>; usage?: unknown };
   const body =
-    DRAWER_PRELUDE + ["esc", "faceMarkup", "ageWords", "ago", "displayNameOf", "findMember", "coordinatorSessionKey", "sessionKeyLine", "teachEvidenceDraft", "renderTeachForm", ...DRAWER_FNS, "renderCardDrawer"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { teachEvidenceDraft: teachEvidenceDraft, renderTeachForm: renderTeachForm, renderCardDrawer: renderCardDrawer };";
+    "return { teachEvidenceDraft: teachEvidenceDraft, renderTeachForm: renderTeachForm, renderCardDrawer: renderCardDrawer };";
   const load = (state: unknown) =>
     makeFn("state", "SNAPSHOT", body)(state, { manifest: { id: "dev" }, members: [{ id: "vale", displayName: "Vale" }] }) as {
       teachEvidenceDraft: (c: DoneCard) => string;
@@ -523,8 +509,7 @@ describe("Teach (card drawer, a done card)", () => {
 describe("Skill changes block (SQUAD view)", () => {
   type SkillChange = { id: string; member: string; skillName: string; action: string; source: string; updatedAt: string };
   const body =
-    ["esc", "ageWords", "ago", "displayNameOf", "findMember", "errorsMarkup", "renderSkillChangesStrip"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { renderSkillChangesStrip: renderSkillChangesStrip };";
+    "return { renderSkillChangesStrip: renderSkillChangesStrip };";
   const load = (state: unknown, snapshot: { skillChanges?: SkillChange[] }) =>
     makeFn("state", "SNAPSHOT", body)(state, snapshot) as { renderSkillChangesStrip: () => string };
   const change = (id: string, member: string, skillName: string): SkillChange => ({ id, member, skillName, action: "updated", source: "workshop", updatedAt: new Date().toISOString() });

@@ -3,12 +3,13 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { INFERENCE_APP_SOURCE } from "../../src/control-ui/inference/inference-app.js";
 import { LIBRARY_APP_SOURCE } from "../../src/control-ui/library/library-app.js";
 import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
-import { readTabChunks } from "../../src/control-ui/tab-chunks.js";
+import { readTabModules } from "../../src/control-ui/tab-chunks.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const dirs: string[] = [];
@@ -22,28 +23,32 @@ afterEach(async () => {
   while (dirs.length) await fs.rm(dirs.pop()!, { recursive: true, force: true });
 });
 
-describe("readTabChunks", () => {
-  it("joins the chunks in the order named and writes each server value as JSON, in strings too", async () => {
-    const tick = String.fromCharCode(96);
-    const first = "var first = " + tick + "kept $" + "{as} written" + tick + ";\n";
+describe("readTabModules", () => {
+  it("joins the modules in the order named, without their imports and export keywords", async () => {
     const dir = await chunkDir({
-      "b.js": 'var names = __TAB_NAMES__;\nvar text = "at most __TAB_LIMIT__";\n',
-      "a.js": first,
+      "a.js": 'import { b, c } from "./b.js";\nexport function a() {\n  return b + c();\n}\n',
+      "b.js": 'export var b = "export var kept";\nexport async function c() {}\nvar local = 1;\n',
     });
-    expect(readTabChunks(dir, ["a", "b"], { NAMES: ["x", 'y"z'], LIMIT: 40 })).toBe(
-      first + 'var names = ["x","y\\"z"];\nvar text = "at most 40";\n',
-    );
+    expect(readTabModules(dir, ["b", "a"])).toBe('var b = "export var kept";\nasync function c() {}\nvar local = 1;\nfunction a() {\n  return b + c();\n}\n');
   });
 
-  it("refuses a token the server gives no value for, and a value no chunk names", async () => {
-    const dir = await chunkDir({ "a.js": "var a = __TAB_MISSING__;\n", "b.js": "var b = 1;\n" });
-    expect(() => readTabChunks(dir, ["a"], {})).toThrow("__TAB_MISSING__");
-    expect(() => readTabChunks(dir, ["b"], { EXTRA: 1 })).toThrow("__TAB_EXTRA__");
-    expect(() => readTabChunks(dir, ["absent"])).toThrow(/ENOENT/);
+  it("refuses an import after the first statement, an export it cannot drop, and a missing module", async () => {
+    const dir = await chunkDir({
+      "late.js": 'export var a = 1;\nimport { b } from "./b.js";\n',
+      "const.js": "export const a = 1;\n",
+      "list.js": "var a = 1;\nexport { a };\n",
+    });
+    expect(() => readTabModules(dir, ["late"])).toThrow("late.js:2: a tab module's imports come first, one per line");
+    expect(() => readTabModules(dir, ["const"])).toThrow("const.js:1: a tab module exports only function and var declarations");
+    expect(() => readTabModules(dir, ["list"])).toThrow("list.js:2: a tab module exports only function and var declarations");
+    expect(() => readTabModules(dir, ["absent"])).toThrow(/ENOENT/);
   });
 
-  it("leaves no token in what the tab is served", () => {
-    expect(PANEL_APP_SOURCE + LIBRARY_APP_SOURCE + INFERENCE_APP_SOURCE).not.toMatch(/__TAB_[A-Z0-9_]+__/);
+  it("serves one classic script with no module syntax or server token left", () => {
+    const served = PANEL_APP_SOURCE + LIBRARY_APP_SOURCE + INFERENCE_APP_SOURCE;
+    expect(served).not.toMatch(/^(?:import|export)\b/m);
+    expect(served).not.toMatch(/__TAB_[A-Z0-9_]+__/);
+    expect(() => new vm.Script(served)).not.toThrow();
   });
 });
 

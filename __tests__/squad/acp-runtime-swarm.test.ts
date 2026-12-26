@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
 import { buildProposedManifest, formForMember } from "../../src/tab-rules/edit-model.js";
-import { TAB_RULES_SOURCE } from "../../src/tab-rules/index.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { applyBackingConfig, listEphemeralBackings } from "../../src/profiles/ephemeral/ephemeral-backing.js";
 import { backingOwnerIssue, decideSpawn } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
@@ -18,7 +16,7 @@ import { squadReadiness } from "../../src/squad/health/squad-readiness.js";
 import { verifyWorkflowRoutes } from "../../src/squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../src/squad/member-runtime.js";
 import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
-import { extractFunction } from "../helpers/runtime-source.js";
+import { tabFn } from "../helpers/tab-script.js";
 
 function baseManifest(over: Record<string, unknown> = {}): SquadManifest {
   const parsed = parseSquadManifest({
@@ -321,20 +319,16 @@ describe("squad-doctor ACP host checks", () => {
 describe("Member Settings ACP runtime form round-trip", () => {
   function loadRuntimeMemberHelpers() {
     const src = `
-      ${TAB_RULES_SOURCE}
       var FIELD_LABELS = {};
       var CHOICES = {};
       var HIDDEN_FIELDS = {};
       var DECLARED_NOT_ENFORCED = {};
       var SNAPSHOT = { manifest: {} };
       var state = { draft: null, live: null, catalog: null };
-      function esc(v) { return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
       function fieldFindings() { return []; }
-      ${extractFunction(PANEL_APP_SOURCE, "fieldMarkup")}
-      ${extractFunction(PANEL_APP_SOURCE, "drawerSections")}
       return { formForMember, buildProposedManifest, fieldMarkup, drawerSections, state };
     `;
-    return new Function(src)() as {
+    return tabFn(src)() as {
       formForMember: (snap: unknown, id: string) => { kind: string; id: string; isNew: boolean; fields: Record<string, string> };
       buildProposedManifest: (snap: unknown, form: unknown) => { manifest?: SquadManifest; errors?: string[] };
       fieldMarkup: (key: string, value: string, form: unknown) => string;

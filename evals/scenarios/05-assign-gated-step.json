@@ -1,0 +1,55 @@
+{
+  "name": "a step that needs approval asks the operator, and the card waits for the answer",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "hook": "before_tool_call",
+      "tool": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-dev",
+        "task": "Patch production",
+        "workflow": "hotfix",
+        "step": "patch"
+      },
+      "expect": {
+        "requireApproval": {
+          "title": "Approve: patch"
+        }
+      }
+    },
+    {
+      "call": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-dev",
+        "task": "Patch production",
+        "workflow": "hotfix",
+        "step": "patch"
+      },
+      "expect": {
+        "text": [
+          "It is held for the operator's approval and starts once they approve it"
+        ],
+        "details": {
+          "card": {
+            "status": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_board",
+      "agent": "studio-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "Squad studio board: 1 card (1 blocked; 1 awaiting the operator's approval).",
+          "[blocked, awaiting approval] studio-dev: Patch production"
+        ]
+      }
+    }
+  ]
+}

@@ -1,9 +1,10 @@
+import { esc } from "./01-squad-query.js";
 // ---------------------------------------------------------------------------------------------
 // DANGER CONFIRM: a destructive action asks in a native modal <dialog> first, as OpenClaw's own confirm
 // does: the question, what the action destroys, a red button that runs it, and Cancel holding the
 // keyboard. The tab's frame has no allow-modals, so window.confirm() never shows; showModal() does.
 var DANGER_CONFIRM_FINISH = null;
-function cancelDangerConfirm() {
+export function cancelDangerConfirm() {
   if (DANGER_CONFIRM_FINISH) DANGER_CONFIRM_FINISH(false);
 }
 /** The dialog's content: the question, what the action destroys, the red button and Cancel. */
@@ -16,7 +17,7 @@ function dangerConfirmMarkup(opts) {
   );
 }
 /** Resolves true only when the red button is pressed; Cancel, Escape and a click on the backdrop resolve false. A second ask while one dialog is open resolves false. */
-function confirmDanger(opts) {
+export function confirmDanger(opts) {
   if (DANGER_CONFIRM_FINISH) return Promise.resolve(false);
   var opener = document.activeElement;
   var dialog = document.createElement("dialog");

@@ -1,11 +1,14 @@
+import { SNAPSHOT, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { saveFile, toast } from "../core/11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
 // ---------------------------------------------------------------------------------------------
 // RECORDS: the squad's task records and their charts. The host renders the markup (records-data.ts); the page fetches
 // it when the view opens, shows one record on request, and carries the charts' hover line.
-function recordsUrl(query) {
+export function recordsUrl(query) {
   return location.pathname + query + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || "");
 }
 /** The records state of the squad in view; null once another squad is picked. */
-function recordsFor() {
+export function recordsFor() {
   return state.records && SNAPSHOT.configured !== false && state.records.squad === SNAPSHOT.squad.id ? state.records : null;
 }
 function recordsFetch(query, records, done) {
@@ -22,7 +25,7 @@ function recordsFetch(query, records, done) {
       render();
     });
 }
-function ensureRecords(force, revision) {
+export function ensureRecords(force, revision) {
   if (SNAPSHOT.configured === false) return;
   var current = recordsFor();
   if (!force && current && (current.pending || revision === undefined || revision === current.revision)) return;
@@ -78,11 +81,12 @@ function renderRecords() {
   return top + (rec.error ? '<p class="dim">' + esc(rec.error) + "</p>" : rec.html);
 }
 /** The view's markup; opening the view is what reads the records. */
-function recordsViewMarkup() {
+export function recordsViewMarkup() {
   if (state.view === "#records") ensureRecords(false);
   return renderRecords();
 }
-document.addEventListener("click", function (ev) {
+/** Records view clicks: a run report, a record, back and refresh; any click drops the hover line. */
+export function onRecordsClick(ev) {
   if (!ev.target || !ev.target.closest) return;
   vizTipHide();
   var report = ev.target.closest("[data-run-report]");
@@ -105,7 +109,8 @@ document.addEventListener("click", function (ev) {
     ensureRecords(true);
     render();
   }
-});
+}
+document.addEventListener("click", onRecordsClick);
 /** Where the hover line sits for a pointer at x, y: beside the pointer, kept inside the window. */
 function vizTipPlace(x, y, width, height, winWidth, winHeight) {
   var left = Math.min(Math.max(8, x + 12), Math.max(8, winWidth - width - 8));

@@ -116,18 +116,17 @@ describe("squad_memory_store", () => {
     expect(await fs.readFile(file, "utf8")).toContain("member-two prefers small diffs");
   });
 
-  it("tells a caller the host did not name which parameter carries its id", async () => {
+  it("refuses a write when the host does not name the caller", async () => {
     const result = await call("squad_memory_store", { text: "anything" });
     expect(result.details.ok).toBe(false);
-    expect(text(result)).toContain("If the tool takes an agentId parameter, call it again with your own agent id.");
+    expect(text(result)).toContain("the host did not identify you");
   });
 
   it("writes squad-wide when asked", async () => {
     const result = await call("squad_memory_store", {
       text: "the release train leaves Thursday",
-      agentId: "member-two",
       shared: true,
-    });
+    }, "member-two");
     expect(result.details.scope).toEqual({});
     expect(await fs.readFile(path.join(root, "private", ".memory", "shared.md"), "utf8")).toContain(
       "release train",
@@ -135,7 +134,7 @@ describe("squad_memory_store", () => {
   });
 
   it("refuses an ephemeral (no squad has it as a standing member) and writes nothing", async () => {
-    const result = await call("squad_memory_store", { text: "fleeting", agentId: "scout" });
+    const result = await call("squad_memory_store", { text: "fleeting" }, "scout");
     expect(result.details.ok).toBe(false);
     expect(text(result)).toContain("not a member of any squad");
     await expect(fs.readdir(path.join(root, "private", ".memory"))).rejects.toThrow();
@@ -149,7 +148,7 @@ describe("squad_memory_store", () => {
 
   it("says so plainly when no squad is configured", async () => {
     squad = null;
-    const result = await call("squad_memory_store", { text: "anything", agentId: "member-one" });
+    const result = await call("squad_memory_store", { text: "anything" }, "member-one");
     expect(result.details.ok).toBe(false);
     expect(text(result)).toContain("not a member of any squad");
   });
@@ -176,7 +175,7 @@ describe("squad_memory_recall", () => {
   });
 
   it("returns squad and own facts, but not a teammate's", async () => {
-    await call("squad_memory_store", { text: "squad ships on Thursday", agentId: "member-one", shared: true });
+    await call("squad_memory_store", { text: "squad ships on Thursday", shared: true }, "member-one");
     await call("squad_memory_store", { text: "member-two private habit" }, "member-two");
     await call("squad_memory_store", { text: "member-one private habit" }, "member-one");
 
@@ -207,11 +206,10 @@ describe("parameter plumbing", () => {
   it("carries tags and source through to the stored fact", async () => {
     await call("squad_memory_store", {
       text: "rollback takes four minutes",
-      agentId: "member-one",
       shared: true,
       tags: ["ops", "timing"],
       source: "incident-7",
-    });
+    }, "member-one");
     const result = await call("squad_memory_recall", { query: "rollback" }, "member-one");
     const [hit] = result.details.hits as Array<{ tags?: string[]; source?: string }>;
     expect(hit?.tags).toEqual(["ops", "timing"]);
@@ -222,9 +220,8 @@ describe("parameter plumbing", () => {
     for (const word of ["alpha", "beta", "gamma"]) {
       await call("squad_memory_store", {
         text: `shared marker ${word}`,
-        agentId: "member-one",
         shared: true,
-      });
+      }, "member-one");
     }
     const result = await call("squad_memory_recall", { query: "marker", limit: 2 }, "member-one");
     expect((result.details.hits as unknown[]).length).toBe(2);
@@ -238,12 +235,11 @@ describe("default store", () => {
     const fake = fakeApi();
     registerSquadMemoryTools(fake.api, { router: router() });
     const def = fake.tools.get("squad_memory_store")!;
-    const store = typeof def === "function" ? def({ agentId: undefined }) : def;
+    const store = typeof def === "function" ? def({ agentId: "member-one" }) : def;
     const file = path.join(root, "private", ".memory", "shared.md");
 
     const first = await store.execute("test-call", {
       text: "written by the default store",
-      agentId: "member-one",
       shared: true,
     });
     expect(first.details.ok).toBe(true);
@@ -252,7 +248,6 @@ describe("default store", () => {
     // A second call exercises the cached-store branch rather than reopening the index.
     const second = await store.execute("test-call", {
       text: "second fact",
-      agentId: "member-one",
       shared: true,
     });
     expect(second.details.ok).toBe(true);
@@ -277,10 +272,10 @@ describe("squad_memory_forget", () => {
     expect(text(result)).toContain("another member's memory");
   });
 
-  it("requires the caller to name itself", async () => {
+  it("requires the host to name the caller", async () => {
     const result = await call("squad_memory_forget", { id: "0123456789abcdef" });
     expect(result.details.removed).toBe(false);
-    expect(text(result)).toContain("not a member of any squad");
+    expect(text(result)).toContain("the host did not identify you");
   });
 });
 
@@ -298,26 +293,25 @@ describe("routing by caller", () => {
 });
 
 describe("a caller the host does not identify", () => {
-  it("reaches squad-wide memory only, whatever member id it claims", async () => {
+  it("writes nothing and reads squad-wide memory only, whatever member id it claims", async () => {
     await call("squad_memory_store", { text: "member-two private habit" }, "member-two");
-    const write = await call("squad_memory_store", { text: "planted", agentId: "member-two" });
-    expect(write.details.ok).toBe(false);
-    expect(text(write)).toContain("did not identify you");
-    const domain = await call("squad_memory_store", { text: "planted", agentId: "member-two", domainShared: true });
-    expect(domain.details.ok).toBe(false);
+    for (const scope of [{}, { domainShared: true }, { shared: true }]) {
+      const write = await call("squad_memory_store", { text: "planted", agentId: "member-two", ...scope });
+      expect(write.details.ok).toBe(false);
+      expect(text(write)).toContain("did not identify you");
+    }
     const read = await call("squad_memory_recall", { query: "habit", agentId: "member-two" });
     expect(read.details).toMatchObject({ ok: false, hits: [] });
-    const shared = await call("squad_memory_recall", { query: "habit", agentId: "member-two", shared: true });
+    const shared = await call("squad_memory_recall", { query: "planted", agentId: "member-two", shared: true });
     expect(shared.details).toMatchObject({ ok: true, hits: [] });
   });
 
-  it("removes a squad-wide fact but never a member's own", async () => {
-    const own = await call("squad_memory_store", { text: "mine alone" }, "member-two");
-    const denied = await call("squad_memory_forget", { id: own.details.id as string, agentId: "member-two" });
-    expect(denied.details.removed).toBe(false);
-    expect(text(denied)).toContain("did not identify you");
-    const wide = await call("squad_memory_store", { text: "for everyone", agentId: "member-two", shared: true });
-    const removed = await call("squad_memory_forget", { id: wide.details.id as string, agentId: "member-two" });
+  it("removes no fact, not even a squad-wide one", async () => {
+    const wide = await call("squad_memory_store", { text: "for everyone", shared: true }, "member-two");
+    const kept = await call("squad_memory_forget", { id: wide.details.id as string, agentId: "member-two" });
+    expect(kept.details.removed).toBe(false);
+    expect(text(kept)).toContain("did not identify you");
+    const removed = await call("squad_memory_forget", { id: wide.details.id as string }, "member-two");
     expect(removed.details.removed).toBe(true);
   });
 });

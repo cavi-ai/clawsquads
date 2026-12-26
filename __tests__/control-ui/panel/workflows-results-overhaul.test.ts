@@ -4,11 +4,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { createActionPostHandler } from "../../../src/control-ui/register/action-handler.js";
 import { createNonceStore } from "../../../src/control-ui/data/stores/nonce-store.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { SEMANTIC_TOKEN_DEFAULTS } from "../../../src/manifest/skins.js";
 import type { PanelRouteContext } from "../../../src/control-ui/register/types.js";
-import { extractFunction, extractFunctions } from "../../helpers/runtime-source.js";
+import { tabFn, tabSource } from "../../helpers/tab-script.js";
 
 const esc = (v: unknown) =>
   String(v == null ? "" : v).replace(/[&<>"']/g, (c) =>
@@ -87,11 +86,7 @@ describe("semantic color tokens", () => {
           },
         },
       };
-      const fn = new Function(
-        "document",
-        "state",
-        extractFunction(PANEL_APP_SOURCE, "resolveSkinShape") + "\n" + extractFunction(PANEL_APP_SOURCE, "applySkin") + "\nreturn applySkin;",
-      )(fakeDoc, { hostTheme }) as (s: unknown) => void;
+      const fn = tabFn("document", "state", "return applySkin;")(fakeDoc, { hostTheme }) as (s: unknown) => void;
       fn(skin);
       return { props, classes };
     };
@@ -206,9 +201,9 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
       }
       return { ok: true, status: 200, json: async () => ({ ok: true, engines: [{ id: "workboard" }] }) };
     });
-    const postFn = new Function(
+    const postFn = tabFn(
       "SNAPSHOT", "state", "fetch", "location", "squadQuery", "setErrors", "clearErrors", "refusalLines", "applySkin", "render", "toast",
-      ["refreshSessionNonce", "reloadPanelSession", "post"].map((n) => "async " + extractFunction(PANEL_APP_SOURCE, n)).join("\n") + "\nreturn post;",
+      "return post;",
     )(
       SNAPSHOT,
       state,
@@ -239,9 +234,9 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
       if (url.includes("?snapshot=1")) return { ok: false, status: 401, json: async () => ({ ok: false }) };
       return { ok: false, status: 401, json: async () => ({ ok: false, code: "nonce", errors: ["session expired, reload the tab"] }) };
     });
-    const postFn = new Function(
+    const postFn = tabFn(
       "SNAPSHOT", "state", "fetch", "location", "squadQuery", "setErrors", "clearErrors", "refusalLines", "applySkin", "render", "toast",
-      ["refreshSessionNonce", "reloadPanelSession", "post"].map((n) => "async " + extractFunction(PANEL_APP_SOURCE, n)).join("\n") + "\nreturn post;",
+      "return post;",
     )(
       SNAPSHOT, state, fetchMock, { pathname: "/panel", reload: vi.fn() }, () => "",
       (errs: string[], at: string) => { state.errors = errs; state.errorsAt = at; },
@@ -257,10 +252,7 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
 
   it("jobOutcome does not overwrite SNAPSHOT.nonce when a newer nonce has already replaced expectedNonce", () => {
     const SNAPSHOT = { nonce: "newer-nonce", readToken: "newer-read-token" };
-    const jobOutcome = new Function(
-      "SNAPSHOT", "applySkin", "clearErrors", "setErrors", "render",
-      extractFunction(PANEL_APP_SOURCE, "jobOutcome") + "\nreturn jobOutcome;",
-    )(SNAPSHOT, () => {}, () => {}, () => {}, () => {}) as (job: Record<string, unknown>, at: string, keep: boolean, expected?: string) => Record<string, unknown>;
+    const jobOutcome = tabFn("SNAPSHOT", "applySkin", "clearErrors", "setErrors", "render", "return jobOutcome;")(SNAPSHOT, () => {}, () => {}, () => {}, () => {}) as (job: Record<string, unknown>, at: string, keep: boolean, expected?: string) => Record<string, unknown>;
 
     jobOutcome({ state: "done", result: { nonce: "older-job-nonce" } }, "work", false, "stale-expected");
     expect(SNAPSHOT.nonce).toBe("newer-nonce");
@@ -277,11 +269,9 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
   it("runWorkflowEngineCompareAction routes errors to wf-compare:<id> and renders Retry + Reload session", async () => {
     const state: Record<string, unknown> = {};
     const post = vi.fn(async () => ({ ok: false, code: "nonce", errors: ["session expired, reload the tab"] }));
-    const api = new Function(
+    const api = tabFn(
       "state", "SNAPSHOT", "post", "render", "esc",
-      extractFunctions(PANEL_APP_SOURCE, ["workflowEngineCompareEntry", "renderWorkflowEngineCompareResult"]) +
-        "\nasync " + extractFunction(PANEL_APP_SOURCE, "runWorkflowEngineCompareAction") +
-        "\nreturn { run: runWorkflowEngineCompareAction, render: renderWorkflowEngineCompareResult };",
+      "return { run: runWorkflowEngineCompareAction, render: renderWorkflowEngineCompareResult };",
     )(state, { nonce: "n1" }, post, () => {}, esc) as {
       run: (id: string) => Promise<void>;
       render: (id: string) => string;
@@ -302,7 +292,7 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
 
 describe("workflows DAG, avatars, approval gate, disclosures, and picker", () => {
   it("re-invokes loadAvatars(svg) inside ResizeObserver after rewriting svg.innerHTML", () => {
-    const body = extractFunction(PANEL_APP_SOURCE, "renderWorkflowsInto");
+    const body = tabSource("renderWorkflowsInto");
     expect(body).toMatch(/svg\.innerHTML = workflowGraphSvg\([\s\S]*?\);\s*if \(typeof loadAvatars === "function"\) loadAvatars\(svg\);/);
   });
 
@@ -315,9 +305,9 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
         { id: "approve", title: "Final approval", runner: "pac", needs: ["cut"], approval: { prompt: "Ship it?" } },
       ],
     };
-    const svg = new Function(
+    const svg = tabFn(
       "esc", "findMember", "faceMarkup", "displayNameOf", "maxRowChars", "fitRow", "WORKFLOW_RUNNER_FONT",
-      extractFunction(PANEL_APP_SOURCE, "workflowGraphSvg") + "\nreturn workflowGraphSvg;",
+      "return workflowGraphSvg;",
     )(
       esc,
       (id: string) => ({ id, tier: id === "pac" ? "coordinator" : "specialist", hasAvatar: id === "machine" }),
@@ -360,10 +350,9 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
         { id: "gate", title: "Final approval", runner: "pac", needs: ["brief", "release-packet"], approval: { prompt: "Publish video?" } },
       ],
     };
-    const html = new Function(
+    const html = tabFn(
       "esc", "displayNameOf", "ago", "SNAPSHOT", "state",
-      extractFunctions(PANEL_APP_SOURCE, ["computeWaves", "workboardDependencyErrors", "renderWorkflowApprovalGates"]) +
-        "\nreturn renderWorkflowApprovalGates;",
+      "return renderWorkflowApprovalGates;",
     )(
       esc,
       (id: string) => id,
@@ -381,10 +370,7 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
   });
 
   it("renders disclosure format/count badges and workflow picker metadata pills", () => {
-    const pickHtml = new Function(
-      "esc", "SNAPSHOT", "workflowCardStatusMap",
-      extractFunction(PANEL_APP_SOURCE, "renderWorkflowPick") + "\nreturn renderWorkflowPick;",
-    )(
+    const pickHtml = tabFn("esc", "SNAPSHOT", "workflowCardStatusMap", "return renderWorkflowPick;")(
       esc,
       { manifest: { projects: [] } },
       () => ({ brief: "done", cut: "running" }),
@@ -406,10 +392,7 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
     expect(pickHtml).toContain("● 1 running");
     expect(pickHtml).toContain("test flow");
 
-    const inspectHtml = new Function(
-      "esc", "SNAPSHOT",
-      extractFunction(PANEL_APP_SOURCE, "renderWorkflowInspect") + "\nreturn renderWorkflowInspect;",
-    )(esc, { workflowPipelines: { sf: { mermaid: "flowchart LR", lobster: "name: sf" } } })("sf") as string;
+    const inspectHtml = tabFn("esc", "SNAPSHOT", "return renderWorkflowInspect;")(esc, { workflowPipelines: { sf: { mermaid: "flowchart LR", lobster: "name: sf" } } })("sf") as string;
     expect(inspectHtml).toContain("Lobster YAML &amp; Mermaid graph");
     expect(inspectHtml).toContain('<span class="wf-sum-badge">YAML · Mermaid</span>');
   });
@@ -417,13 +400,7 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
 
 describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts", () => {
   it("renders neutral count for profiles and green badges for tool/turn token savings", () => {
-    const start = PANEL_APP_SOURCE.indexOf("function renderRoiStrip()");
-    const end = PANEL_APP_SOURCE.indexOf("function renderResults()", start);
-    const renderRoi = new Function(
-      "state", "SNAPSHOT",
-      extractFunction(PANEL_APP_SOURCE, "esc") + "\n" + extractFunction(PANEL_APP_SOURCE, "fmtTokens") + "\n" +
-        PANEL_APP_SOURCE.slice(start, end) + "\nreturn renderRoiStrip();",
-    );
+    const renderRoi = tabFn("state", "SNAPSHOT", "return renderRoiStrip();");
     const tools = Array.from({ length: 10 }, (_, i) => `t${i}`);
     const html = renderRoi(
       { live: null },
@@ -453,21 +430,14 @@ describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts",
       pac: { tokens30d: 5_800_000, cost30d: null },
       machine: { tokens30d: 1_450_000, cost30d: null },
     };
-    const names = [
-      "esc", "faceMarkup", "manifestSpecialist", "workspaceBasename", "memberCard", "memberStatus", "cardRoleLine",
-      "capitalize", "roleLineOf", "firstClassIds", "ageWords", "ago", "fmtTokens", "findMember", "displayNameOf",
-      "durationWords", "ledgerMemberSummary", "resultsTotals", "guardEvents", "resultsSessionSummary",
-      "extractRecordsVizFigure", "resultsSessionTokensChart", "resultsRoutingFallbackChart", "resultsChartsMarkup",
-      "resultsHeroMarkup", "memberLive", "renderResultsTable",
-    ];
-    const api = new Function(
-      "state", "SNAPSHOT", "recordsFor",
-      extractFunctions(PANEL_APP_SOURCE, names) +
-        "\nreturn { hero: function () { return resultsHeroMarkup(resultsTotals()); }, table: renderResultsTable, charts: resultsChartsMarkup };",
+    const api = tabFn(
+      "state", "SNAPSHOT", "recordsFor", "ensureRecords",
+      "return { hero: function () { return resultsHeroMarkup(resultsTotals()); }, table: renderResultsTable, charts: resultsChartsMarkup };",
     )(
       { view: "#results", live: { gateway: { ok: false }, ledger: { ok: true, data: { summary: { members: [], routing: { localTokens: 300, cloudTokens: 100, unknownTokens: 0 } } } }, usage: { ok: true, data: usageData }, cards: { ok: true, data: { list: [], byMember: {} } } } },
       SNAP,
       () => null,
+      () => {},
     ) as { hero: () => string; table: () => string; charts: () => string };
 
     const hero = api.hero();
@@ -491,10 +461,7 @@ describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts",
   it("refreshes Results records as their revision changes and keeps the current charts until the refresh lands", () => {
     const state = { records: null };
     const waiting: Array<(body: { html: string }) => void> = [];
-    const { ensureRecords, recordsFor } = new Function(
-      "state", "SNAPSHOT", "recordsFetch",
-      extractFunctions(PANEL_APP_SOURCE, ["recordsFor", "ensureRecords"]) + "\nreturn { recordsFor, ensureRecords };",
-    )(state, { configured: true, squad: { id: "crew" } }, (_query: string, _records: unknown, done: (body: { html: string }) => void) => waiting.push(done)) as {
+    const { ensureRecords, recordsFor } = tabFn("state", "SNAPSHOT", "recordsFetch", "return { recordsFor, ensureRecords };")(state, { configured: true, squad: { id: "crew" } }, (_query: string, _records: unknown, done: (body: { html: string }) => void) => waiting.push(done)) as {
       ensureRecords(force: boolean, revision: string): void;
       recordsFor(): { html?: string; loading: boolean };
     };
@@ -519,13 +486,7 @@ describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts",
       '<figure class="viz" data-viz="tokens-by-member"><svg class="viz-svg">member-chart</svg></figure>' +
       '<figure class="viz" data-viz="tokens-by-day"><svg class="viz-svg">day-chart</svg></figure>';
 
-    const charts = new Function(
-      "state", "SNAPSHOT", "recordsFor", "ensureRecords",
-      extractFunctions(PANEL_APP_SOURCE, [
-        "esc", "findMember", "displayNameOf", "fmtTokens", "firstClassIds", "memberLive",
-        "extractRecordsVizFigure", "resultsSessionTokensChart", "resultsRoutingFallbackChart", "resultsChartsMarkup",
-      ]) + "\nreturn resultsChartsMarkup();",
-    )(
+    const charts = tabFn("state", "SNAPSHOT", "recordsFor", "ensureRecords", "return resultsChartsMarkup();")(
       { view: "#results", live: { gateway: { ok: false }, usage: { ok: false }, cards: { ok: false }, ledger: { ok: true, data: { summary: {} } } } },
       { manifest: { coordinator: { id: "pac" }, specialists: [] }, members: [] },
       () => ({ loading: false, error: "", html: recHtml }),

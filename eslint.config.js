@@ -4,11 +4,11 @@ import tseslint from "typescript-eslint";
 export default defineConfig(
   { ignores: ["dist/**"] },
   {
-    files: ["**/*.ts"],
+    files: ["**/*.ts", "src/control-ui/*/*-app/**/*.js"],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
-        project: ["./tsconfig.json", "./tsconfig.control-ui.json"],
+        project: ["./tsconfig.json", "./tsconfig.control-ui.json", "./tsconfig.tab.json"],
         tsconfigRootDir: import.meta.dirname,
       },
     },

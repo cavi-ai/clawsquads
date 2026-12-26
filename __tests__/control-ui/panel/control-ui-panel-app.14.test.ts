@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction, extractVarDecl, makeFn } from "../../helpers/runtime-source.js";
+import { tabFn, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
 import { workflowStep, baseWorkflowState } from "../../helpers/panel-app-runtime.js";
 
@@ -15,7 +15,6 @@ import { workflowStep, baseWorkflowState } from "../../helpers/panel-app-runtime
 
 
 describe("MEMBERS and BOARD wording, layout and display names", () => {
-  const fns = (names: string[]) => names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n");
   const members = [
     { id: "m-atlas", displayName: "Atlas", tier: "coordinator" },
     { id: "m-brick", displayName: "Brick", tier: "specialist" },
@@ -34,7 +33,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   function loadSelect(snapshot: unknown, state: Record<string, unknown>) {
     const body =
       "function memberCard() { return {}; } function memberTileMarkup() { return ''; } function renderWiring() { return '<wiring></wiring>'; } function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }\n" +
-      fns(["esc", "ageWords", "ago", "updatedFooter", "displayNameOf", "findMember", "totalFacts", "gatewayKnownCount", "scopeRowLabel", "memoryScopesMarkup", "renderSelect"]) +
       "\nreturn renderSelect;";
     return makeFn("state", "SNAPSHOT", body)(state, snapshot) as () => string;
   }
@@ -118,7 +116,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
       "function renderKanban() { return '<kanban></kanban>'; }\n" +
       "function renderWorkflowsBlock() { return WORKFLOWS_BLOCK; } function renderDashboards(designer) { return '<dashboards>' + designer + '</dashboards>'; }\n" +
       "function memberLive(id) { return MEMBER_LIVE[id] || { u: null, c: null }; }\n" +
-      fns(["esc", "ageWords", "boardList", "inFlightModel", "needsGate", "needsYouModel", "statTileMarkup", "boardStats", "renderDashboardDesigner", "renderCabinet", "renderWorkflowsView"]) +
       "\nreturn " + (view === "workflows" ? "renderWorkflowsView" : "renderCabinet") + ";";
     return makeFn("state", "SNAPSHOT", "MEMBER_LIVE", "WORKFLOWS_BLOCK", body)({
       dashboardDesigner: { prompt: "", busy: false, status: "", error: "" },
@@ -184,7 +181,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     const body =
       "function memberLive(id) { return MEMBER_LIVE[id] || { u: null, c: null }; } function faceMarkup(m) { return 'F:' + m.id; } function roleLineOf(id) { return id === 'm-atlas' ? 'Coordinator' : 'Builder'; }\n" +
       "function firstClassIds() { return ['m-atlas', 'm-brick']; }\n" +
-      fns(["esc", "displayNameOf", "findMember", "fmtTokens", "durationWords", "ledgerMemberSummary", "renderResultsTable"]) +
       "\nreturn renderResultsTable;";
     return makeFn("state", "SNAPSHOT", "MEMBER_LIVE", body)(state, baseSnapshot(), live) as () => string;
   }
@@ -213,10 +209,9 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
 
   function loadWiring(opts: { gw?: boolean | null; compact?: boolean } = {}) {
     const body =
-      PANEL_APP_SOURCE.match(/var WIRE_PAD_X = \d+;/)![0] + " var CHAR_WIDTH_EM = 0.7; var ROW_INSET_PX = 24;\n" +
+      "var CHAR_WIDTH_EM = 0.7; var ROW_INSET_PX = 24;\n" +
       "function memberLive() { return { c: { counts: { todo: 1, done: 1 } } }; } function gwStatus() { return " + JSON.stringify(opts.gw === undefined ? true : opts.gw) + "; } function isHostMember() { return false; } function loadoutChipText() { return '24 tools'; }\n" +
       "function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }\n" +
-      fns(["esc", "maxRowChars", "fitRow", "displayNameOf", "findMember", "findEphemeral", "wireFit", "wireCardLines", "graphMarkup", "renderMemberMatrix", "renderWiring"]) +
       "\nreturn renderWiring;";
     const graph = {
       width: 600, height: 350,
@@ -300,7 +295,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     it("the member drawer copies the Workboard link and shows no board path text", () => {
     const body =
       "function memberLive() { return {}; } function isHostMember() { return false; } function hostWorkspaceFor() { return ''; } function memberTemplateRef() { return ''; } function upCommand() { return 'up'; } function fmtTokens(n) { return String(n); }\n" +
-      fns(["esc", "renderMemberFacts"]) +
       "\nreturn renderMemberFacts;";
     const html = (makeFn("state", "SNAPSHOT", body)({ live: null }, baseSnapshot()) as (m: unknown) => string)({
       id: "m-atlas", tier: "coordinator", source: "own", workspaceState: "present",
@@ -314,9 +308,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
   function loadKanban(cards: { id: string; title: string; status: string; agentId?: string; updatedAt: number }[]) {
     const body =
       "function faceMarkup(m) { return 'F:' + (m.displayName || '?'); }\n" +
-      fns(["esc", "ago", "displayNameOf", "findMember", "capitalize", "ageWords", "cardAgeSource", "kanbanLabel", "kanbanModel", "kanbanCardMarkup", "renderKanban"]) +
-      extractVarDecl(PANEL_APP_SOURCE, "KANBAN_STATUSES") + extractVarDecl(PANEL_APP_SOURCE, "KANBAN_DONE_SHOWN") + extractVarDecl(PANEL_APP_SOURCE, "KANBAN_ALWAYS_SHOWN") +
-      extractVarDecl(PANEL_APP_SOURCE, "KANBAN_LABELS") + extractVarDecl(PANEL_APP_SOURCE, "KANBAN_DOTS") +
       "\nreturn renderKanban;";
     const live = { cards: { ok: true, data: { list: cards } } };
     return (makeFn("state", "SNAPSHOT", body)({ live }, baseSnapshot()) as () => string)();
@@ -378,8 +369,7 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(row).toContain('<option value="m-atlas">Atlas</option>');
     expect(row).toContain('<option value="rue">Rue</option>');
     expect(row).not.toContain(">m-brick<");
-    const body =
-      fns(["esc", "ageWords", "ago", "displayNameOf", "findMember", "errorsMarkup", "renderSkillChangesStrip"]) + "\nreturn renderSkillChangesStrip;";
+    const body = "return renderSkillChangesStrip;";
     const change = { id: "c1", member: "m-atlas", skillName: "debugging", action: "updated", source: "workshop", updatedAt: new Date().toISOString() };
     const strip = (makeFn("state", "SNAPSHOT", body)({}, baseSnapshot({ skillChanges: [change] })) as () => string)();
     expect(strip).toContain('<span class="sc-member">Atlas</span>');
@@ -395,10 +385,8 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     const state = { stale: false, live: null, liveRequest: 1, view: "#fight" };
     const body =
       "var POLL_TIMER = 0; var POLL_IN_FLIGHT = false;\n" +
-      "async " + extractFunction(PANEL_APP_SOURCE, "pollTick") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "syncLibraryLivePoll") +
-      "\nreturn { pollTick, syncLibraryLivePoll, getTimer: function() { return POLL_TIMER; } };";
-    const ctx = new Function(
+      "return { pollTick, syncLibraryLivePoll, getTimer: function() { return POLL_TIMER; } };";
+    const ctx = tabFn(
       "poll",
       "pollDelay",
       "state",

@@ -302,9 +302,8 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       ctx.expireLive(edit.manifest);
       ctx.expireLibrary(edit.manifest);
       ctx.expireCatalog();
-      if (!cleanupOnly) {
-        await syncSquadMemberDocs(edit.manifest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig).catch(() => undefined);
-      }
+      const docFailures = cleanupOnly ? [] : (await syncSquadMemberDocs(edit.manifest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig)).failures;
+      for (const failure of docFailures) ctx.warn(`clawsquads: member docs not updated: ${failure}`);
       if (workflowId && proposalId && edited) {
         const onDisk = await readSquadManifest(manifestPath).catch(() => undefined);
         if (cleanupOnly && (!onDisk || !isDeepStrictEqual(current, onDisk) ||
@@ -316,7 +315,10 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           return true;
         }
       }
-      const identityErrors = cleanupOnly ? [] : await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
+      const identityErrors = cleanupOnly ? [] : [
+        ...await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember),
+        ...docFailures.map((failure) => `Member docs not updated: ${failure}`),
+      ];
       if (!cleanupOnly) {
         const previous = new Map(current.ephemerals.map((profile) => [profile.id, profile.identity]));
         for (const profile of edit.manifest.ephemerals) {

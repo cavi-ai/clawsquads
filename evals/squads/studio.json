@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "studio",
+  "name": "Studio",
+  "coordinator": {
+    "id": "studio-lead",
+    "role": "planner",
+    "source": "host"
+  },
+  "specialists": [
+    {
+      "id": "studio-dev",
+      "role": "builder",
+      "domain": "delivery",
+      "source": "host"
+    },
+    {
+      "id": "studio-qa",
+      "role": "tester",
+      "domain": "quality",
+      "source": "host"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "ship",
+      "steps": [
+        {
+          "id": "build",
+          "title": "Build it",
+          "runner": "studio-dev"
+        },
+        {
+          "id": "release",
+          "title": "Release it",
+          "runner": "studio-lead",
+          "needs": [
+            "build"
+          ],
+          "approval": {
+            "prompt": "Release to users?"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hotfix",
+      "steps": [
+        {
+          "id": "patch",
+          "title": "Patch production",
+          "runner": "studio-dev",
+          "approval": {
+            "prompt": "Patch production now?"
+          }
+        }
+      ]
+    }
+  ]
+}

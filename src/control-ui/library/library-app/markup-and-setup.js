@@ -1,4 +1,15 @@
-function librarySelectedItem(items) {
+import { SNAPSHOT, esc, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { displayNameOf } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { degradedNote } from "../../panel/panel-app/squad/04b-empty-catalog.js";
+import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
+import { post, progressMarkup } from "../../panel/panel-app/core/11-read-form.js";
+import { poll, render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
+import { libraryItems } from "./camera-and-data.js";
+import { renderMarkdown } from "./markdown.js";
+import { libraryReloadNow, openLibraryItem } from "./reader-and-render.js";
+import { agoIso } from "./events-and-boot.js";
+import { inferenceMarkupFor } from "../../inference/inference-app/inference.js";
+export function librarySelectedItem(items) {
   if (!state.librarySel) return null;
   for (var i = 0; i < items.length; i++) if (items[i].key === state.librarySel) return items[i];
   // The clip can be opened before the refreshed snapshot arrives or after it ages out of the list.
@@ -30,7 +41,7 @@ function libraryClipBar(clip, send) {
 /** The reader pane for the selected row: a page's rendered body (or its loading/error line), a
  * fact's full text and details, a clip or Markdown file rendered under its clip meta bar, or plain
  * text for other shared files. Every string goes through esc(). */
-function libraryReaderMarkup(item, snapshot, doc, send) {
+export function libraryReaderMarkup(item, snapshot, doc, send) {
   if (!item) return '<div class="dim lib-empty">Pick a page, fact, or file on the left to read it.</div>';
   var scopeLabel = item.owner === "squad" || item.owner === "shared" ? "Shared context" : displayNameOf(item.owner);
   var relPath = typeof item.ref === "string" ? item.ref : "";
@@ -69,7 +80,7 @@ function libraryReaderMarkup(item, snapshot, doc, send) {
   return html + libraryClipBar(doc.clip, send) + '<div class="lib-doc">' + renderMarkdown(doc.body) + "</div>" + backHtml;
 }
 /** One list row: a real button, so Tab/Enter/Space work and arrows move between rows. */
-function libraryRowMarkup(item, selectedKey) {
+export function libraryRowMarkup(item, selectedKey) {
   var sel = item.key === selectedKey;
   return (
     '<button type="button" class="lib-row' + (item.raw ? " raw" : "") + (sel ? " sel" : "") + '" data-lib-item="' + esc(item.key) + '" data-kind="' + esc(item.kind) + '"' + (sel ? ' aria-current="true"' : "") + ">" +
@@ -243,13 +254,13 @@ function libClipPanelMarkup() {
   );
 }
 /** The library the squad reads and how many members share it ("Crew library · 4 members"), "" while knowledge is off. */
-function libraryStoreLine() {
+export function libraryStoreLine() {
   var k = state.live && state.live.knowledge;
   if (!k || k.error || !k.enabled || libSetupApplies()) return "";
   return k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on";
 }
 /** What the LIBRARY view opens with: the setup panel when there is no library, else who is missing from it and a closed Details. */
-function libraryHeaderMarkup(snapshot) {
+export function libraryHeaderMarkup(snapshot) {
   if (snapshot && snapshot.memoryAdapter === "obsidian-vault") {
     var problem = snapshot.wiki && !snapshot.wiki.ok ? '<p class="warn" role="alert">' + esc(snapshot.wiki.reason) + "</p>" : "";
     return problem + libClipPanelMarkup();
@@ -286,7 +297,7 @@ async function submitQuickClip() {
   await sendClip({ url: String(c.url).trim(), title: String(c.title).trim(), tags: tags, markdown: String(c.markdown || ""), ingest: !!c.ingest }, "");
 }
 /** What the reader shows for sending the open note to the squad's clips: who gets it and how the last send of this note went. */
-function libraryClipSendState(key) {
+export function libraryClipSendState(key) {
   var c = state.libClip;
   var mine = !!c && c.sentKey === key;
   return { to: clipTargetMemberName(), busy: !!(c && c.busy), sending: mine && !!c.busy, error: mine ? c.error : "", result: mine ? c.result : null };
@@ -317,7 +328,7 @@ async function sendClip(args, sentKey) {
   }
   c.result = out;
   libraryReloadNow();
-  poll();
+  void poll();
 }
 // Keep the request open through the config write. Replying early closes the host's work scope.
 function postLibrarySetup(u, confirm) {
@@ -363,7 +374,7 @@ async function libSetupRun() {
     u.plan = null;
     u.choice = null;
     libraryReloadNow();
-    poll();
+    void poll();
     return;
   }
   if (out && out.reviewRequired) {
@@ -381,7 +392,7 @@ document.addEventListener("click", function (ev) {
     return;
   }
   var run = ev.target.closest && ev.target.closest("[data-libsetup-run]");
-  if (run) { libSetupRun(); return; }
+  if (run) { void libSetupRun(); return; }
   if (ev.target.closest && ev.target.closest("[data-clip-sample]")) {
     var sc = libClipState();
     sc.url = "https://docs.openclaw.ai/guides/team-libraries";
@@ -393,16 +404,16 @@ document.addEventListener("click", function (ev) {
     return;
   }
   if (ev.target.closest && ev.target.closest("[data-clip-submit]")) {
-    submitQuickClip();
+    void submitQuickClip();
     return;
   }
   if (ev.target.closest && ev.target.closest("[data-clip-send]")) {
-    sendOpenNoteAsClip();
+    void sendOpenNoteAsClip();
     return;
   }
   var openClip = ev.target.closest && ev.target.closest("[data-clip-open]");
   if (openClip) {
-    openLibraryItem(openClip.getAttribute("data-clip-open"));
+    void openLibraryItem(openClip.getAttribute("data-clip-open"));
     return;
   }
 });
@@ -418,10 +429,10 @@ document.addEventListener("change", function (ev) {
   if (!t || !t.matches) return;
   if (t.matches("[data-libsetup-mode]")) {
     libSetupState().mode = t.getAttribute("data-libsetup-mode");
-    libSetupPlan();
+    void libSetupPlan();
   } else if (t.matches("[data-libsetup-switch]")) {
     libSetupState().switchMemory = !!t.checked;
-    libSetupPlan();
+    void libSetupPlan();
   } else if (t.matches('[data-clip-field="ingest"]')) {
     libClipState().ingest = !!t.checked;
   }

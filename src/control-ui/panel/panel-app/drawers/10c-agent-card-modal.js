@@ -1,3 +1,8 @@
+import { SNAPSHOT, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { memberCard } from "../forms/02-form-for-host-agent.js";
+import { cardHasVoice, cardRoleLine, loadoutChipText, memberStatus } from "../squad/05-member-status.js";
+import { openAgentChat } from "./12b-create-starter.js";
+import { go } from "../core/13b-on-browse-click.js";
 // Futuristic baseball/trading card modal for inspecting any squad member or on-demand profile.
 // Native <dialog closedby="any"> via showModal(): browser handles top layer, focus containment,
 // inert background, and Escape dismissal. Hidden reverse face is marked `inert` while flipped.
@@ -415,7 +420,7 @@ function closeAgentCardModal() {
   }
 }
 
-function openAgentCardModal(memberId) {
+export function openAgentCardModal(memberId) {
   if (!memberId) return;
   closeAgentCardModal();
   state.agentCardId = memberId;

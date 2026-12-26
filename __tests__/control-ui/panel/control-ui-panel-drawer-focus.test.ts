@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 type El = { focus: () => void };
 type Doc = { activeElement: El | null; querySelector: (selector: string) => El | null };
@@ -14,8 +13,8 @@ function load(build: (focusable: () => El, disabled: () => El) => Record<string,
   const disabled = (): El => ({ focus: () => {} });
   const found = build(focusable, disabled);
   doc.querySelector = (selector) => found[selector] ?? null;
-  const body = `${["restoreDrawerFocus", "firstDrawerControl"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n")}\nreturn { restoreDrawerFocus, firstDrawerControl };`;
-  const api = new Function("document", "drawerFocusSelector", body)(doc, (key: string) => `[${key}]`) as Api;
+  const body = "return { restoreDrawerFocus, firstDrawerControl };";
+  const api = tabFn("document", "drawerFocusSelector", body)(doc, (key: string) => `[${key}]`) as Api;
   return { doc, api, found };
 }
 

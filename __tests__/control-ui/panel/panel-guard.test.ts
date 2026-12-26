@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { buildJourney, diffJourney } from "../../../src/tab-rules/journey.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { buildProposedManifest, formForSquad } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -35,8 +34,8 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 type Fns = Record<string, (...a: any[]) => any>;
 const load = (names: string[], state: Record<string, unknown>, params: Record<string, unknown> = {}): Fns => {
-  const body = names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") + "\nreturn {" + names.map((n) => n + ": " + n).join(",") + "};";
-  return new Function("state", "SNAPSHOT", ...Object.keys(params), body)(state, SNAP, ...Object.values(params)) as Fns;
+  const body = "return {" + names.map((n) => n + ": " + n).join(",") + "};";
+  return tabFn("state", "SNAPSHOT", ...Object.keys(params), body)(state, SNAP, ...Object.values(params)) as Fns;
 };
 
 describe("guard words", () => {
@@ -96,14 +95,10 @@ describe("home view", () => {
 
 describe("home chips row", () => {
   it("puts Runs in, the blocked-actions button and Run: on one hint-chips row, in that order", () => {
-    const names = [
-      "esc", "faceMarkup", "findMember", "displayNameOf", "inFlightModel", "cardStatusWord", "cardPill", "ageWords", "cardAgeSource", "cardStartButton", "cardRetryButton", "boardList", "readinessOf", "sentCardNote", "bindRefusedText", "bindSettingName", "cardBeat",
-      "openshellBlockText", "runsInChip", "shieldGlyph", "guardEvents", "guardRecent", "guardCountWords", "guardLineMarkup", "workMemberToRestore", "firstClassIds", "currentWorkMember", "renderWorkForm",
-    ];
     const live = { guard: guardOf([event("brick", 5 * MIN)]), runs: { ok: true, data: { atlas: { backend: "openshell", openshell: { state: "ready" } } } } };
     const snap = { ...SNAP, manifest: { ...SNAP.manifest, workflows: [{ id: "wf", name: "Ship it" }] } };
-    const body = names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") + "\nreturn renderWorkForm;";
-    const render = new Function("state", "SNAPSHOT", "progressMarkup", "errorsMarkup", "capitalize", "workflowStartEntry", "renderWorkflowStartResult", body)(
+    const body = "return renderWorkForm;";
+    const render = tabFn("state", "SNAPSHOT", "progressMarkup", "errorsMarkup", "capitalize", "workflowStartEntry", "renderWorkflowStartResult", body)(
       { showAllFlight: false, workMember: "", sentCard: null, live }, snap, () => "", () => "", cap, () => ({ busy: false, result: null }), () => "",
     ) as () => string;
     const html = render();
@@ -232,17 +227,13 @@ describe("card drawer", () => {
 });
 
 function journeyPage(list: unknown[], events: unknown[] | null) {
-  const start = PANEL_APP_SOURCE.indexOf("// JOURNEY view");
-  const end = PANEL_APP_SOURCE.indexOf("// CREATE view");
-  const body =
-    ["humanizeId", "ageWords", "boardList", "guardEvents", "guardBadgeMarkup", "guardChipMarkup"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") + "\n" + PANEL_APP_SOURCE.slice(start, end);
   const state = {
     live: { cards: { ok: true, data: { list } }, gateway: { ok: false, reason: "x" }, ...(events ? { guard: guardOf(events) } : {}) },
     journeyHeroPos: {}, journeySeenBlocked: {}, journeyScroll: {}, view: "#journey",
   };
   const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   const document = { addEventListener: () => {}, querySelectorAll: () => [] };
-  const factory = new Function("state", "SNAPSHOT", "document", "buildJourney", "diffJourney", "esc", "faceMarkup", "findMember", "progressMarkup", "window", body + "\nreturn renderJourney;");
+  const factory = tabFn("state", "SNAPSHOT", "document", "buildJourney", "diffJourney", "esc", "faceMarkup", "findMember", "progressMarkup", "window", "return renderJourney;");
   const snapshot = { members: [{ id: "brick" }, { id: "scout" }] };
   return (factory(state, snapshot, document, buildJourney, diffJourney, esc, (m: { id: string }) => m.id.slice(0, 1), (id: string) => snapshot.members.find((m) => m.id === id) ?? null, () => "", undefined) as () => string)();
 }
@@ -289,7 +280,7 @@ describe("JOURNEY", () => {
 });
 
 describe("RESULTS hero", () => {
-  const hero = (events: unknown[] | null) => load(["esc", "fmtTokens", "resultsHeroMarkup", "guardEvents"], { live: events ? { guard: guardOf(events) } : {} }).resultsHeroMarkup!({ runs: 3, done: 2, tokens: 1200 }) as string;
+  const hero = (events: unknown[] | null) => load(["esc", "fmtTokens", "resultsHeroMarkup", "guardEvents"], { live: { gateway: { ok: false }, cards: { ok: false }, usage: { ok: false }, ...(events ? { guard: guardOf(events) } : {}) } }).resultsHeroMarkup!({ runs: 3, done: 2, tokens: 1200 }) as string;
 
   it("counts the blocked actions among the facts only when there are some", () => {
     expect(hero([event("brick", 4 * MIN), event("scout", 2 * HOUR)])).toContain("<span><b>2</b> blocked by OpenShell</span>");

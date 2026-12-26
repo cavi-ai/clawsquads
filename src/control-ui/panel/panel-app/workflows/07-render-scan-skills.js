@@ -1,6 +1,15 @@
+import { appendEphemerals } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { applyScanModels, buildScanEphemerals, pairScanProposal, renderScanChecklist, renderScanConfirm, renderScanProposal, scanCandidates, scanDraft, scanLead } from "../squad/06-render-ephemeral-facts.js";
+import { workflowStepDetailsMarkup } from "./07c-workflow-width-for-chars.js";
+import { errorsMarkup, setErrors } from "../forms/09-field-markup.js";
+import { finishJobRef, jobNotice, post, postJob, setJobRef, toast, waitJob } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { go } from "../core/13b-on-browse-click.js";
 /** The whole /add=scan drawer: a constant header over the confirm, proposal or checklist state. The proposal takes priority:
  * it is only reachable from the checklist, so a stale draft.confirming falls back safely. */
-function renderScanSkills() {
+export function renderScanSkills() {
   var coordinatorId = scanLead();
   var header = '<button type="button" class="x" data-close="1" aria-label="Close">✕</button><h2>Scan ' + esc(coordinatorId) + "'s workspace skills</h2>";
   if (state.scanAskResult) return header + renderScanProposal();
@@ -24,7 +33,7 @@ async function postScanEphemerals(ephemerals) {
   state.discover = null;
   return true;
 }
-async function fetchDiscoverEphemerals() {
+export async function fetchDiscoverEphemerals() {
   if (state.discoverBusy) return;
   state.discoverBusy = true;
   state.discover = null;
@@ -57,10 +66,11 @@ async function fetchDiscoverEphemerals() {
   state.discoverBusy = false;
   render();
 }
-async function addDiscoverEphemeral(candidate) {
+export async function addDiscoverEphemeral(candidate) {
   if (state.scanAddBusy) return;
   state.scanAddBusy = true;
   render();
+  /** @type {{ manifest?: any, errors?: string[] }} */
   var appended = appendEphemerals(SNAPSHOT.manifest, [candidate.proposedEphemeral]);
   if (appended.errors) {
     state.scanAddBusy = false;
@@ -78,26 +88,26 @@ async function addDiscoverEphemeral(candidate) {
     state.discover = state.discover.filter(function (c) { return c.name !== candidate.name; });
   }
   go(state.view);
-  poll();
+  void poll();
 }
-function dismissDiscoverCandidate(name) {
+export function dismissDiscoverCandidate(name) {
   state.discoverDismissed.push(name);
   render();
 }
 /** "Add checked": opens the confirm step (renderScanConfirm) — never posts anything itself. */
-function beginScanConfirm() {
+export function beginScanConfirm() {
   var ephemerals = buildScanEphemerals(scanCandidates(), scanDraft().checked);
   if (!ephemerals.length) return;
   scanDraft().confirming = true;
   render();
 }
-function cancelScanConfirm() {
+export function cancelScanConfirm() {
   scanDraft().confirming = false;
   render();
 }
 /** The confirm step's own Confirm button: posts exactly what renderScanConfirm() just showed, then
  * drops the whole scan draft and returns to the squad view on success. */
-async function confirmScanAdd() {
+export async function confirmScanAdd() {
   var draft = scanDraft();
   var ephemerals = buildScanEphemerals(scanCandidates(), draft.checked);
   if (!ephemerals.length) return;
@@ -105,11 +115,11 @@ async function confirmScanAdd() {
   if (!ok) return;
   state.scan = null;
   go(state.view);
-  poll();
+  void poll();
 }
 /** "Ask <coordinator> to set these up": posts scan-propose for the checked candidates, busy-guarded, and lands the reply in state.scanAskResult for renderScanProposal.
  * A failed or non-JSON reply leaves it null (post() sets state.errors), so the checklist stays and shows the error. */
-async function runScanAsk() {
+export async function runScanAsk() {
   if (state.scanAskBusy) return;
   var draft = scanDraft();
   var candidates = scanCandidates();
@@ -134,13 +144,13 @@ async function runScanAsk() {
   state.scanAskResult = { candidates: asked, proposal: body.proposal || [], sessionKey: body.sessionKey || "" };
   render();
 }
-function discardScanProposal() {
+export function discardScanProposal() {
   state.scanAskResult = null;
   render();
 }
 /** The proposal review's Approve button: re-pairs via pairScanProposal() as displayed, falls back to each row's plain derivation
  * for uncovered candidates, then posts through postScanEphemerals(). */
-async function approveScanProposal() {
+export async function approveScanProposal() {
   var askResult = state.scanAskResult;
   if (!askResult) return;
   var rows = pairScanProposal(askResult.candidates, askResult.proposal).rows;
@@ -152,7 +162,7 @@ async function approveScanProposal() {
   state.scan = null;
   state.scanAskResult = null;
   go(state.view);
-  poll();
+  void poll();
 }
 // ---------------------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------------------
@@ -178,7 +188,7 @@ function workflowPriorityLabel(value) {
 /** One editable step row: title (text), runner (<select> of workflowRunnerOptions()), needs (a checkbox per earlier step, so a cycle cannot be authored;
  * a dependency already present may name a later row), priority (<select>), notes (text). Each data-f key is index-suffixed (wfTitle0, wfRunner0, wfNeeds0, ...)
  * so readForm()/applyDraft() carry edits through re-renders; workflowProposalFromForm() reads them back. */
-function renderWorkflowStepRow(step, index, steps, lockedIds) {
+export function renderWorkflowStepRow(step, index, steps, lockedIds) {
   var runnerIds = workflowRunnerOptions();
   var runnerKnown = false;
   var runnerOptions = "";

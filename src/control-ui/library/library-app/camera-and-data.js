@@ -1,17 +1,19 @@
+import { state } from "../../panel/panel-app/core/01-squad-query.js";
+import { displayNameOf } from "../../panel/panel-app/journey/03-card-retry-button.js";
 /** Lazily creates (and returns) the orbit camera state: yaw/pitch/zoom plus the canvas's last
  * known backing-store size in device pixels, used by projectPoint(). */
-function libraryCamera() {
+export function libraryCamera() {
   if (!state.libraryCam) state.libraryCam = { yaw: 0.5, pitch: 0.85, zoom: 1, w: 0, h: 0 };
   return state.libraryCam;
 }
 /** Zoom stays between 0.5 and 2.5, tilt between 0.25 and 1.35 rad. */
-function libraryClampZoom(z) {
+export function libraryClampZoom(z) {
   return Math.max(0.5, Math.min(2.5, z));
 }
-function libraryClampPitch(p) {
+export function libraryClampPitch(p) {
   return Math.max(0.25, Math.min(1.35, p));
 }
-function libraryResetCamera() {
+export function libraryResetCamera() {
   var cam = libraryCamera();
   cam.yaw = 0.5;
   cam.pitch = 0.85;
@@ -23,7 +25,7 @@ function libraryResetCamera() {
  * memory scope; a clip and a file belong to the shared dir. A clip row carries its title, and its
  * site and tags as the detail the search reads. A source page that names agents is a raw memory
  * note (the host's automatic import): raw is true and its title loses the "Memory Bridge (...): " lead. Pure. */
-function libraryItems(snapshot) {
+export function libraryItems(snapshot) {
   var items = [];
   if (!snapshot) return items;
   var pages = snapshot.wiki && snapshot.wiki.ok ? snapshot.wiki.data.pages : [];
@@ -92,14 +94,14 @@ function groupLibraryItems(items) {
   return groups;
 }
 /** The rows the list and map show: every row when showRaw, else only the saved ones. Pure. */
-function libraryShownItems(items, showRaw) {
+export function libraryShownItems(items, showRaw) {
   if (showRaw) return items;
   var out = [];
   for (var i = 0; i < items.length; i++) if (!items[i].raw) out.push(items[i]);
   return out;
 }
 /** The list's groups for a type and query: the saved groups, then (when showRaw) the raw memory groups headed "Raw memory · <name>". Pure. */
-function libraryListGroups(all, type, query, showRaw) {
+export function libraryListGroups(all, type, query, showRaw) {
   var kept = filterLibraryItems(all, type, query);
   var saved = [];
   var raw = [];

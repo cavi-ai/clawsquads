@@ -1,9 +1,15 @@
+import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
+import { post, progressMarkup, toast } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { go } from "../core/13b-on-browse-click.js";
 // ---------------------------------------------------------------------------------------------
 // MCP TOOL PROFILER (/add=mcp): discovers connected gateway MCP servers (plus oversized plugin
 // toolsets), probes selected servers via the read-only "mcp-server-probe" action, or clusters
 // pasted catalogs via "mcp-profile-preview", then appends checked profiles through the existing
 // nonce-gated manifest route.
-function mcpDraft() {
+export function mcpDraft() {
   if (!state.mcpDraft) state.mcpDraft = { rawTools: "", maxPerProfile: "20", prefix: "" };
   return state.mcpDraft;
 }
@@ -35,7 +41,7 @@ function buildSampleMcpCatalog350() {
   }
   return tools.join("\n");
 }
-function mcpUsedProfileIds() {
+export function mcpUsedProfileIds() {
   var out = Object.create(null);
   var manifest = SNAPSHOT.manifest || {};
   var list = (manifest.specialists || []).concat(manifest.ephemerals || []);
@@ -43,14 +49,14 @@ function mcpUsedProfileIds() {
   for (var i = 0; i < list.length; i++) out[list[i].id] = true;
   return out;
 }
-function clearMcpPreview() {
+export function clearMcpPreview() {
   state.mcpPlan = null;
   state.mcpPicked = {};
   state.mcpProbeResults = null;
   var results = document.querySelector("#drawer [data-mcp-results]");
   if (results) results.remove();
 }
-function mcpSelectedServerNames() {
+export function mcpSelectedServerNames() {
   var sel = state.mcpSelectedServers || {};
   var servers = state.mcpServers || [];
   var out = [];
@@ -87,7 +93,7 @@ function mcpPickAllProfiles(selectAll) {
     countEl.textContent = count + " of " + eligible + " selected";
   }
 }
-async function fetchMcpServers() {
+export async function fetchMcpServers() {
   if (state.mcpServersBusy) return;
   // enterSquad clears the request along with the cached catalog.
   var request = {};
@@ -123,7 +129,7 @@ async function fetchMcpServers() {
   }
   render();
 }
-function renderMcpProfilerDrawer() {
+export function renderMcpProfilerDrawer() {
   var draft = mcpDraft();
   var busy = !!state.mcpBusy;
   var saveBusy = !!state.mcpSaveBusy;
@@ -467,30 +473,30 @@ async function saveMcpProfiles() {
   state.mcpPicked = {};
   toast("Added " + additions.length + " MCP " + (additions.length === 1 ? "profile" : "profiles") + ".", "ok");
   go("#select");
-  poll();
+  void poll();
 }
 
-function handleMcpProfilerClick(target) {
+export function handleMcpProfilerClick(target) {
   if (target.closest("[data-mcp-refresh]")) {
     state.mcpServers = null;
     state.mcpServersError = "";
-    fetchMcpServers();
+    void fetchMcpServers();
     return true;
   }
   if (target.closest("[data-mcp-probe]")) {
-    runMcpServerProbeAction();
+    void runMcpServerProbeAction();
     return true;
   }
   var inspect = target.closest("[data-mcp-inspect]");
   if (inspect) {
-    runMcpServerProbeAction(inspect.getAttribute("data-mcp-inspect"));
+    void runMcpServerProbeAction(inspect.getAttribute("data-mcp-inspect"));
     return true;
   }
   var plugin = target.closest("[data-mcp-plugin-group]");
   if (plugin) {
     var pluginId = plugin.getAttribute("data-mcp-plugin-group");
     var group = (state.mcpPluginGroups || []).find(function (entry) { return entry.id === pluginId; });
-    if (group && Array.isArray(group.tools)) runMcpProfilePreviewAction(group.tools.join("\n"));
+    if (group && Array.isArray(group.tools)) void runMcpProfilePreviewAction(group.tools.join("\n"));
     return true;
   }
   if (target.closest("[data-mcp-pick-all]")) {
@@ -518,11 +524,11 @@ function handleMcpProfilerClick(target) {
     return true;
   }
   if (target.closest("[data-mcp-analyze]")) {
-    runMcpProfilePreviewAction();
+    void runMcpProfilePreviewAction();
     return true;
   }
   if (target.closest("[data-mcp-save]")) {
-    saveMcpProfiles();
+    void saveMcpProfiles();
     return true;
   }
   return false;

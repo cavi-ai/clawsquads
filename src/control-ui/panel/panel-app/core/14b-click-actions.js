@@ -1,7 +1,36 @@
-document.addEventListener("click", function (ev) {
+import { PANEL_VALUES } from "../../panel-values.js";
+import { PANEL_NAMING_THEMES, SNAPSHOT, activateSubtab, state, switchSquad } from "./01-squad-query.js";
+import { addProjectRow, removeProjectRow } from "./01b-creature-face.js";
+import { askGuardRevoke, runGuardAllow, runOpenShellAction, saveOpenShellPresets, startCard } from "../forms/02b-preserved-work-task.js";
+import { approveCard, giveWork, retryCard, returnCard, victory } from "../journey/03-card-retry-button.js";
+import { createDraft, submitCreate } from "../journey/04-journey-after-render.js";
+import { modelSuggestClick, refreshCatalog } from "../squad/04b-empty-catalog.js";
+import { commandFill, needsSkip } from "../squad/05-member-status.js";
+import { rejectPendingWorkflow, reviewPendingWorkflow } from "../squad/05b-away-recap-markup.js";
+import { askDiscardReview, runReview } from "../squad/05c-review-queue.js";
+import { reviewDiffClick } from "../squad/05d-review-diff.js";
+import { addDiscoverEphemeral, approveScanProposal, beginScanConfirm, cancelScanConfirm, confirmScanAdd, discardScanProposal, dismissDiscoverCandidate, fetchDiscoverEphemerals, runScanAsk } from "../workflows/07-render-scan-skills.js";
+import { addWorkflowDraftStep, approveWorkflowProposal, askDeleteWorkflow, askWorkflowPropose, buildManualWorkflowDraft, discardWorkflowProposal, moveWorkflowDraftStep, openWorkflowEditor, refineWorkflowWithAgent, removeWorkflowDraftStep, resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
+import { addWorkflowPattern, approveWorkflowGate, resumeDirectWorkflowAction, runWorkflowStart } from "../workflows/07c-workflow-width-for-chars.js";
+import { handleMcpProfilerClick } from "../workflows/07d-mcp-profiler.js";
+import { decideGradeSuggestion, resumeWorkflowLangGraph, resumeWorkflowLobster, runWorkflowGrade, runWorkflowLangGraph, runWorkflowLobster, saveWorkflowGradeRating } from "../workflows/08-render-workflow-card.js";
+import { runWorkflowEngineCompareAction } from "../workflows/08a-workflow-engine-compare.js";
+import { clearErrors } from "../forms/09-field-markup.js";
+import { askVoiceClear, initVoiceDraft, nativeVoiceAction, runExportTemplatesAction, saveVoice } from "../forms/09b-restyle-card-markup.js";
+import { beginTeach, cancelTeach, submitTeach } from "../results/10a-render-roi-strip.js";
+import { openCard } from "../drawers/10b-card-drawer.js";
+import { openAgentCardModal } from "../drawers/10c-agent-card-modal.js";
+import { copyText, post, reloadPanelSession, saveFile, toast } from "./11-read-form.js";
+import { removeClick, runDispatchAction, runMove, runReconcileAction, runSyncBoardAction, save } from "./11b-resume-job.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { grantAskAccess, setupSystemAgent } from "../drawers/12a-welcome-view.js";
+import { openAgentChat } from "../drawers/12b-create-starter.js";
+import { go } from "./13b-on-browse-click.js";
+/** The panel's click router: menus, subtabs, nav links and every data-* action button. */
+export function onPanelClick(ev) {
   var wfItem = ev.target.closest(".wf-menu button");
   var wfMenus = document.querySelectorAll("details.wf-more[open]");
-  for (var wm = 0; wm < wfMenus.length; wm++) if (wfItem || !wfMenus[wm].contains(ev.target)) wfMenus[wm].open = false;
+  for (var wm = 0; wm < wfMenus.length; wm++) if (wfItem || !wfMenus[wm].contains(/** @type {Node} */ (ev.target))) wfMenus[wm].open = false;
   var v = ev.target.closest(".views a");
   if (v) {
     ev.preventDefault();
@@ -18,27 +47,27 @@ document.addEventListener("click", function (ev) {
   }
   var cr = ev.target.closest("[data-create]");
   if (cr) {
-    submitCreate();
+    void submitCreate();
     return;
   }
   var sw2 = ev.target.closest("[data-switch]");
   if (sw2) {
-    switchSquad(sw2.dataset.switch);
+    void switchSquad(sw2.dataset.switch);
     return;
   }
   var sv = ev.target.closest("[data-save]");
   if (sv) {
-    save("save");
+    void save("save");
     return;
   }
   var gw = ev.target.closest("[data-give-work]");
   if (gw) {
-    giveWork();
+    void giveWork();
     return;
   }
   var cs = ev.target.closest("[data-card-start]");
   if (cs) {
-    startCard(cs.dataset.cardStart);
+    void startCard(cs.dataset.cardStart);
     return;
   }
   var skipTop = ev.target.closest("[data-needs-skip]");
@@ -59,23 +88,23 @@ document.addEventListener("click", function (ev) {
   }
   var ca = ev.target.closest("[data-card-approve]");
   if (ca) {
-    approveCard(ca.dataset.cardApprove);
+    void approveCard(ca.dataset.cardApprove);
     return;
   }
   if (reviewDiffClick(ev)) return;
   var rr = ev.target.closest("[data-review-run]");
   if (rr) {
-    runReview(rr.dataset.reviewRun);
+    void runReview(rr.dataset.reviewRun);
     return;
   }
   var rd = ev.target.closest("[data-review-discard]");
   if (rd) {
-    askDiscardReview(rd.dataset.reviewDiscard);
+    void askDiscardReview(rd.dataset.reviewDiscard);
     return;
   }
   var cr = ev.target.closest("[data-card-retry]");
   if (cr) {
-    retryCard(cr.dataset.cardRetry);
+    void retryCard(cr.dataset.cardRetry);
     return;
   }
   var retOpen = ev.target.closest("[data-return-open]");
@@ -97,7 +126,7 @@ document.addEventListener("click", function (ev) {
   }
   var retSend = ev.target.closest("[data-return-send]");
   if (retSend) {
-    returnCard(retSend.getAttribute("data-return-send"));
+    void returnCard(retSend.getAttribute("data-return-send"));
     return;
   }
   var ch = ev.target.closest("[data-card-history]");
@@ -137,22 +166,22 @@ document.addEventListener("click", function (ev) {
   if (removeClick(ev.target)) return;
   var dp = ev.target.closest("[data-dispatch]");
   if (dp) {
-    runDispatchAction();
+    void runDispatchAction();
     return;
   }
   var nsa = ev.target.closest("[data-next-action]");
   if (nsa) {
-    if (nsa.dataset.nextAction === "upsert-board") runSyncBoardAction();
+    if (nsa.dataset.nextAction === "upsert-board") void runSyncBoardAction();
     return;
   }
   var rec = ev.target.closest("[data-reconcile]");
   if (rec) {
-    runReconcileAction();
+    void runReconcileAction();
     return;
   }
   var exp = ev.target.closest("[data-export-templates]");
   if (exp) {
-    runExportTemplatesAction(exp.dataset.exportTemplates === "1");
+    void runExportTemplatesAction(exp.dataset.exportTemplates === "1");
     return;
   }
   var sadd = ev.target.closest("[data-scan-add]");
@@ -162,7 +191,7 @@ document.addEventListener("click", function (ev) {
   }
   var sconf = ev.target.closest("[data-scan-confirm-add]");
   if (sconf) {
-    confirmScanAdd();
+    void confirmScanAdd();
     return;
   }
   var scancl = ev.target.closest("[data-scan-cancel-add]");
@@ -172,12 +201,12 @@ document.addEventListener("click", function (ev) {
   }
   var sask = ev.target.closest("[data-scan-ask]");
   if (sask) {
-    runScanAsk();
+    void runScanAsk();
     return;
   }
   var sappr = ev.target.closest("[data-scan-approve]");
   if (sappr) {
-    approveScanProposal();
+    void approveScanProposal();
     return;
   }
   var sdisc = ev.target.closest("[data-scan-discard]");
@@ -187,7 +216,7 @@ document.addEventListener("click", function (ev) {
   }
   var discScan = ev.target.closest("[data-discover-scan]");
   if (discScan) {
-    fetchDiscoverEphemerals();
+    void fetchDiscoverEphemerals();
     return;
   }
   var discAdd = ev.target.closest("[data-discover-add]");
@@ -196,7 +225,7 @@ document.addEventListener("click", function (ev) {
     if (state.discover) {
       for (var di = 0; di < state.discover.length; di++) {
         if (state.discover[di].name === discName) {
-          addDiscoverEphemeral(state.discover[di]);
+          void addDiscoverEphemeral(state.discover[di]);
           break;
         }
       }
@@ -210,15 +239,15 @@ document.addEventListener("click", function (ev) {
   }
   var wfask = ev.target.closest("[data-workflow-ask]");
   if (wfask) {
-    askWorkflowPropose();
+    void askWorkflowPropose();
     return;
   }
   var wfappr = ev.target.closest("[data-workflow-approve]");
   if (wfappr) {
     if (wfappr.hasAttribute("data-wf-id") && wfappr.hasAttribute("data-wf-step")) {
-      approveWorkflowGate(wfappr);
+      void approveWorkflowGate(wfappr);
     } else {
-      approveWorkflowProposal();
+      void approveWorkflowProposal();
     }
     return;
   }
@@ -229,7 +258,7 @@ document.addEventListener("click", function (ev) {
   }
   var wfpReject = ev.target.closest("[data-wfpending-reject]");
   if (wfpReject) {
-    rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"), wfpReject.getAttribute("data-proposal-id"));
+    void rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"), wfpReject.getAttribute("data-proposal-id"));
     return;
   }
   var wfdisc = ev.target.closest("[data-workflow-discard]");
@@ -249,47 +278,47 @@ document.addEventListener("click", function (ev) {
   }
   var wfadv = ev.target.closest("[data-workflow-start]");
   if (wfadv) {
-    runWorkflowStart(wfadv.dataset.workflowStart);
+    void runWorkflowStart(wfadv.dataset.workflowStart);
     return;
   }
   var wfDirect = ev.target.closest("[data-wf-direct-run]");
   if (wfDirect) {
-    runWorkflowStart(wfDirect.getAttribute("data-wf-direct-run"), { engine: "direct" });
+    void runWorkflowStart(wfDirect.getAttribute("data-wf-direct-run"), { engine: "direct" });
     return;
   }
   var wfWb = ev.target.closest("[data-wf-workboard-run]");
   if (wfWb) {
-    runWorkflowStart(wfWb.getAttribute("data-wf-workboard-run"), { engine: "workboard" });
+    void runWorkflowStart(wfWb.getAttribute("data-wf-workboard-run"), { engine: "workboard" });
     return;
   }
   var wfDirectResume = ev.target.closest("[data-wf-direct-resume]");
   if (wfDirectResume) {
-    resumeDirectWorkflowAction(wfDirectResume);
+    void resumeDirectWorkflowAction(wfDirectResume);
     return;
   }
   var wfgrade = ev.target.closest("[data-workflow-grade]");
   if (wfgrade) {
-    runWorkflowGrade(wfgrade.getAttribute("data-workflow-grade"));
+    void runWorkflowGrade(wfgrade.getAttribute("data-workflow-grade"));
     return;
   }
   var wfrate = ev.target.closest("[data-grade-rate-save]");
   if (wfrate) {
-    saveWorkflowGradeRating(wfrate);
+    void saveWorkflowGradeRating(wfrate);
     return;
   }
   var suggestion = ev.target.closest("[data-grade-decision]");
   if (suggestion) {
-    decideGradeSuggestion(suggestion);
+    void decideGradeSuggestion(suggestion);
     return;
   }
   var wflob = ev.target.closest("[data-workflow-lobster-run]");
   if (wflob) {
-    runWorkflowLobster(wflob.getAttribute("data-workflow-lobster-run"));
+    void runWorkflowLobster(wflob.getAttribute("data-workflow-lobster-run"));
     return;
   }
   var wflobr = ev.target.closest("[data-workflow-lobster-resume]");
   if (wflobr) {
-    resumeWorkflowLobster(wflobr.getAttribute("data-wf-id"), wflobr.getAttribute("data-workflow-lobster-resume"));
+    void resumeWorkflowLobster(wflobr.getAttribute("data-wf-id"), wflobr.getAttribute("data-workflow-lobster-resume"));
     return;
   }
   var wfedit = ev.target.closest("[data-wf-edit]");
@@ -306,7 +335,7 @@ document.addEventListener("click", function (ev) {
   var wfDel = ev.target.closest("[data-wf-delete]");
   if (wfDel) {
     if (state.errorsAt === "workflow-delete") clearErrors();
-    askDeleteWorkflow(wfDel.getAttribute("data-wf-delete") || "");
+    void askDeleteWorkflow(wfDel.getAttribute("data-wf-delete") || "");
     return;
   }
   var wfeditStep = ev.target.closest("[data-wf-edit-step]");
@@ -337,35 +366,35 @@ document.addEventListener("click", function (ev) {
   }
   var wfRefStep = ev.target.closest("[data-wf-refine-step]");
   if (wfRefStep) {
-    refineWorkflowWithAgent(wfRefStep.getAttribute("data-wf-refine-step") || "");
+    void refineWorkflowWithAgent(wfRefStep.getAttribute("data-wf-refine-step") || "");
     return;
   }
   if (ev.target.closest("[data-wf-refine-all]")) {
-    refineWorkflowWithAgent("");
+    void refineWorkflowWithAgent("");
     return;
   }
   var wfEngineRun = ev.target.closest("[data-wf-engine-run]");
   if (wfEngineRun) {
-    runWorkflowStart(wfEngineRun.getAttribute("data-wf-engine-run"), { engine: wfEngineRun.getAttribute("data-engine") || "" });
+    void runWorkflowStart(wfEngineRun.getAttribute("data-wf-engine-run"), { engine: wfEngineRun.getAttribute("data-engine") || "" });
     return;
   }
   var wfCompare = ev.target.closest("[data-wf-engine-compare]");
   if (wfCompare) {
-    runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || "");
+    void runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || "");
     return;
   }
   if (ev.target.closest("[data-reload-session]")) {
-    reloadPanelSession();
+    void reloadPanelSession();
     return;
   }
   var wfLgRun = ev.target.closest("[data-wf-langgraph-run]");
   if (wfLgRun) {
-    runWorkflowLangGraph(wfLgRun.getAttribute("data-wf-langgraph-run") || "");
+    void runWorkflowLangGraph(wfLgRun.getAttribute("data-wf-langgraph-run") || "");
     return;
   }
   var wfLgResume = ev.target.closest("[data-wf-langgraph-resume]");
   if (wfLgResume) {
-    resumeWorkflowLangGraph(wfLgResume.getAttribute("data-wf-id"), wfLgResume.getAttribute("data-wf-lg-approval"), wfLgResume.getAttribute("data-wf-langgraph-resume"));
+    void resumeWorkflowLangGraph(wfLgResume.getAttribute("data-wf-id"), wfLgResume.getAttribute("data-wf-lg-approval"), wfLgResume.getAttribute("data-wf-langgraph-resume"));
     return;
   }
   var wfLangExport = ev.target.closest("[data-wf-export-langgraph]");
@@ -374,7 +403,7 @@ document.addEventListener("click", function (ev) {
     var wfExportFormat = wfLangExport.getAttribute("data-format") || "json";
     if (wfLangExport.disabled || !wfExportId) return;
     wfLangExport.disabled = true;
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-engine-export", args: { workflowId: wfExportId, engine: "langgraph", format: wfExportFormat } }, "work").then(function (reply) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-engine-export", args: { workflowId: wfExportId, engine: "langgraph", format: wfExportFormat } }, "work").then(function (reply) {
       wfLangExport.disabled = false;
       if (!reply || !reply.ok) {
         toast("Could not export the workflow: " + ((reply && reply.errors && reply.errors.join(", ")) || "the gateway did not return a specification"), "err");
@@ -426,7 +455,7 @@ document.addEventListener("click", function (ev) {
     var themesList = typeof PANEL_NAMING_THEMES !== "undefined" ? PANEL_NAMING_THEMES : [];
     var activeTheme = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.namingTheme) || "";
     var themeObj = themesList.find(function (t) { return t.id === activeTheme; });
-    var pool = themeObj && themeObj.names && themeObj.names.length ? themeObj.names : __TAB_FUN_NAMES__;
+    var pool = themeObj && themeObj.names && themeObj.names.length ? themeObj.names : PANEL_VALUES.FUN_NAMES;
     var used = {};
     var allRoster = ((SNAPSHOT && SNAPSHOT.members) || []).concat((SNAPSHOT && SNAPSHOT.ephemerals) || []);
     for (var ur = 0; ur < allRoster.length; ur++) {
@@ -464,7 +493,7 @@ document.addEventListener("click", function (ev) {
     var restyleSquad = SNAPSHOT.squad.id;
     state.restyleStatus = "Sending restyle brief to coordinator…";
     render();
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "skin-design", args: { vibe: vibeText } }, "drawer").then(function (res) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "skin-design", args: { vibe: vibeText } }, "drawer").then(function (res) {
       if (SNAPSHOT.squad?.id !== restyleSquad) return;
       state.restyleBusy = false;
       state.restyleStatus = res && res.ok ? (res.started === false ? "Restyle card queued. " + (res.startError || "") : "Restyle brief sent to " + res.coordinatorId + ".") : ((res && res.errors && res.errors.join(", ")) || "Could not send restyle brief.");
@@ -482,14 +511,14 @@ document.addEventListener("click", function (ev) {
   if (ev.target.closest("[data-avatar-pack-send]")) {
     var cInput = document.querySelector('#drawer [data-art-style-custom]');
     var customStyle = (cInput ? cInput.value : (state.artStyleCustom || "")).trim();
-    var styleId = state.artStyleId || __TAB_DEFAULT_ART_STYLE__;
+    var styleId = state.artStyleId || PANEL_VALUES.DEFAULT_ART_STYLE;
     if (state.artStyleBusy) return;
     state.artStyleCustom = customStyle;
     state.artStyleBusy = true;
     var artSquad = SNAPSHOT.squad.id;
     state.artStyleStatus = "Sending avatar pack brief to coordinator…";
     render();
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "avatar-pack-design", args: { styleId: styleId, customStyle: customStyle } }, "drawer").then(function (res) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "avatar-pack-design", args: { styleId: styleId, customStyle: customStyle } }, "drawer").then(function (res) {
       if (SNAPSHOT.squad?.id !== artSquad) return;
       state.artStyleBusy = false;
       state.artStyleStatus = res && res.ok ? (res.started === false ? "Avatar pack card queued. " + (res.startError || "") : "Avatar pack brief sent to " + res.coordinatorId + ".") : ((res && res.errors && res.errors.join(", ")) || "Could not send avatar pack brief.");
@@ -505,7 +534,7 @@ document.addEventListener("click", function (ev) {
       ? { vibe: state.restyleVibe || "", preview: true }
       : { styleId: state.artStyleId || undefined, customStyle: state.artStyleCustom || "", preview: true };
     copyBrief.disabled = true;
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: brief }, "drawer").then(function (res) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: brief }, "drawer").then(function (res) {
       copyBrief.disabled = false;
       if (!res || !res.ok) return;
       state.studioBrief = { action: action, prompt: res.prompt };
@@ -528,7 +557,7 @@ document.addEventListener("click", function (ev) {
   if (handleMcpProfilerClick(ev.target)) return;
   var wfpat = ev.target.closest("[data-wf-use-pattern]");
   if (wfpat) {
-    addWorkflowPattern(wfpat.dataset.wfUsePattern);
+    void addWorkflowPattern(wfpat.dataset.wfUsePattern);
     return;
   }
   var mv = ev.target.closest("[data-move]");
@@ -539,15 +568,15 @@ document.addEventListener("click", function (ev) {
   var fc = ev.target.closest("[data-face]");
   var vc = ev.target.closest("[data-voice]");
   if (vc) { state.faceFor = vc.dataset.voice; state.voiceDraft = initVoiceDraft(vc.dataset.voice); state.voiceDraftFor = vc.dataset.voice; state.nativeVoicePreview = null; runMove("voice"); return; }
-  if (ev.target.closest("[data-voice-save]")) { saveVoice(false); return; }
-  if (ev.target.closest("[data-voice-clear]")) { askVoiceClear(); return; }
-  if (ev.target.closest("[data-native-preview]")) { nativeVoiceAction("voice-tts-preview"); return; }
-  if (ev.target.closest("[data-native-apply]")) { nativeVoiceAction("voice-tts-apply"); return; }
-  if (ev.target.closest("[data-native-restore]")) { nativeVoiceAction("voice-tts-restore"); return; }
-  if (ev.target.closest("[data-openshell-write]")) { runOpenShellAction("openshell-policies-write"); return; }
-  if (ev.target.closest("[data-openshell-lint]")) { runOpenShellAction("openshell-policies-lint"); return; }
-  if (ev.target.closest("[data-openshell-apply]")) { runOpenShellAction("openshell-policies-apply"); return; }
-  if (ev.target.closest("[data-openshell-save-presets]")) { saveOpenShellPresets(); return; }
+  if (ev.target.closest("[data-voice-save]")) { void saveVoice(false); return; }
+  if (ev.target.closest("[data-voice-clear]")) { void askVoiceClear(); return; }
+  if (ev.target.closest("[data-native-preview]")) { void nativeVoiceAction("voice-tts-preview"); return; }
+  if (ev.target.closest("[data-native-apply]")) { void nativeVoiceAction("voice-tts-apply"); return; }
+  if (ev.target.closest("[data-native-restore]")) { void nativeVoiceAction("voice-tts-restore"); return; }
+  if (ev.target.closest("[data-openshell-write]")) { void runOpenShellAction("openshell-policies-write"); return; }
+  if (ev.target.closest("[data-openshell-lint]")) { void runOpenShellAction("openshell-policies-lint"); return; }
+  if (ev.target.closest("[data-openshell-apply]")) { void runOpenShellAction("openshell-policies-apply"); return; }
+  if (ev.target.closest("[data-openshell-save-presets]")) { void saveOpenShellPresets(); return; }
   if (fc) {
     state.faceFor = fc.dataset.face;
     runMove("identity");
@@ -589,11 +618,11 @@ document.addEventListener("click", function (ev) {
   }
   var ag = ev.target.closest("[data-ask-grant]");
   if (ag) {
-    grantAskAccess(ag.getAttribute("data-ask-grant"));
+    void grantAskAccess(ag.getAttribute("data-ask-grant"));
     return;
   }
   if (ev.target.closest("[data-system-setup]")) {
-    setupSystemAgent();
+    void setupSystemAgent();
     return;
   }
   var t = ev.target.closest("[data-id]");
@@ -634,12 +663,12 @@ document.addEventListener("click", function (ev) {
   }
   var guardAllow = ev.target.closest("[data-guard-allow]");
   if (guardAllow) {
-    runGuardAllow(guardAllow);
+    void runGuardAllow(guardAllow);
     return;
   }
   var guardRevoke = ev.target.closest("[data-guard-revoke]");
   if (guardRevoke) {
-    askGuardRevoke(guardRevoke);
+    void askGuardRevoke(guardRevoke);
     return;
   }
   var teachOpen = ev.target.closest("[data-teach-open]");
@@ -655,7 +684,8 @@ document.addEventListener("click", function (ev) {
   }
   var teachSubmit = ev.target.closest("[data-teach-submit]");
   if (teachSubmit) {
-    submitTeach();
+    void submitTeach();
     return;
   }
-});
+}
+document.addEventListener("click", onPanelClick);

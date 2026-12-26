@@ -1,10 +1,19 @@
-function librarySelectedNodeId() {
+import { SNAPSHOT, esc, squadQuery, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { findMember, viewHead } from "../../panel/panel-app/squad/04b-empty-catalog.js";
+import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
+import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
+import { libraryItems, libraryListGroups } from "./camera-and-data.js";
+import { libraryClipSendState, libraryHeaderMarkup, libraryReaderMarkup, libraryRowMarkup, librarySelectedItem, libraryStoreLine } from "./markup-and-setup.js";
+import { libraryScene } from "./scene-layout.js";
+import { libraryApplyMatrixStyle, libraryCounters, libraryMaybeDecrypt } from "./projection-and-matrix.js";
+import { drawSpace } from "./canvas-draw.js";
+export function librarySelectedNodeId() {
   if (state.librarySel) return state.librarySel;
   var n = state.node;
   return n === "sun" || (n && String(n).indexOf("member:") === 0) ? n : null;
 }
 /** Whether the map is shown: the view opens on it, until the visitor turns it off. */
-function libraryMapOn() {
+export function libraryMapOn() {
   return state.libraryMap !== false;
 }
 /** What a hidden button says about its node. */
@@ -187,7 +196,7 @@ function renderLibrary() {
 }
 
 /** Replaces the LIBRARY markup and restores focus to the equivalent control. */
-function renderLibraryInto(section) {
+export function renderLibraryInto(section) {
   var active = document.activeElement;
   var searchFocused = !!(active && active.matches && active.matches("[data-lib-search]"));
   var caret = searchFocused && typeof active.selectionStart === "number" ? active.selectionStart : 0;
@@ -242,7 +251,7 @@ function renderLibraryInto(section) {
 }
 
 /** Loads the snapshot on demand and draws the map while it is shown. */
-function libraryAfterRender() {
+export function libraryAfterRender() {
   var mapOn = state.view === "#library" && libraryMapOn();
   if (!mapOn && state.libraryRaf) {
     cancelAnimationFrame(state.libraryRaf);
@@ -253,13 +262,13 @@ function libraryAfterRender() {
     return;
   }
   if (!state.libraryRead && !state.libraryError && (!state.library || state.libraryStale)) {
-    loadLibrary();
+    void loadLibrary();
   }
   if (mapOn) libraryKick();
 }
 /** Schedules one frame when none is pending, and watches the canvas for resizes. A static scene
  * (reduced motion, or a skin with motion off) is redrawn only through this. */
-function libraryKick() {
+export function libraryKick() {
   if (state.view !== "#library" || !libraryMapOn()) return;
   var cv = document.getElementById("lib-space");
   if (cv && state.libraryObserved !== cv && typeof ResizeObserver === "function") {
@@ -291,7 +300,7 @@ async function loadLibrary() {
   if (state.view === "#library") render();
 }
 /** Invalidates the cached snapshot after a write. The visible view reloads once any pending read ends. */
-function libraryReloadNow() {
+export function libraryReloadNow() {
   state.libraryStale = true;
   state.libraryError = null;
   render();
@@ -299,7 +308,7 @@ function libraryReloadNow() {
 
 /** Opens a row in the reader: a fact renders from the snapshot at once; a page or file fetches its
  * body, and an answer that arrives after the operator opened something else is dropped. */
-async function openLibraryItem(key) {
+export async function openLibraryItem(key) {
   state.librarySel = key;
   if (state.libraryDecrypt && state.libraryDecrypt.raf) cancelAnimationFrame(state.libraryDecrypt.raf);
   state.libraryDecrypt = null;
@@ -326,12 +335,12 @@ async function openLibraryItem(key) {
   renderLibraryReader();
 }
 /** Kept for the map's Enter/OPEN path: opens a wiki page by its vault path. */
-function openLibraryPage(path) {
+export function openLibraryPage(path) {
   return openLibraryItem("page:" + path);
 }
 
 /** Re-renders the reader and the list's selection mark in place, leaving scroll and focus alone. */
-function renderLibraryReader() {
+export function renderLibraryReader() {
   var rail = document.getElementById("lib-rail");
   if (rail) rail.innerHTML = libraryReaderHtml(libraryItems(state.library));
   libraryMaybeDecrypt();
@@ -345,7 +354,7 @@ function renderLibraryReader() {
   }
 }
 /** Redraws the reader panel. */
-function renderLibraryRail() {
+export function renderLibraryRail() {
   renderLibraryReader();
 }
 

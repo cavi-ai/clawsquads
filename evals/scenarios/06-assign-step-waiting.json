@@ -1,0 +1,36 @@
+{
+  "name": "a gated step whose earlier step is not done is refused until it is",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "hook": "before_tool_call",
+      "tool": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-lead",
+        "task": "Release it",
+        "workflow": "ship",
+        "step": "release"
+      },
+      "expect": {
+        "block": "Release it waits on: build. It can be approved when they are done."
+      }
+    },
+    {
+      "hook": "before_tool_call",
+      "tool": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-dev",
+        "task": "Build it",
+        "workflow": "ship",
+        "step": "build"
+      },
+      "expect": {
+        "allowed": true
+      }
+    }
+  ]
+}

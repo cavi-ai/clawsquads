@@ -1,4 +1,14 @@
-function renderEphemeralFacts(e) {
+import { SNAPSHOT, coordinatorSessionKey, esc, faceMarkup, sessionKeyLine, squadQuery, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { modelChoiceRows, optionsMarkup } from "./08b-team-check-model.js";
+import { errorsMarkup } from "../forms/09-field-markup.js";
+import { progressMarkup } from "../core/11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+// Bumped per ?scan=ephemerals&agent= fetch; a response carrying an older gen is dropped.
+var HOST_SCAN_GEN = 0;
+// The squad whose ?doctor=1 (sync facts) fetch is in flight, "" when none.
+var FULL_DOCTOR_FOR = "";
+export function renderEphemeralFacts(e) {
   var rows = "";
   function row(label, value) {
     rows += "<span>" + esc(label) + "</span><span>" + value + "</span>";
@@ -48,7 +58,7 @@ function unscannedMarkup(unscanned) {
   }
   return html;
 }
-function renderDiscoverEphemerals() {
+export function renderDiscoverEphemerals() {
   if (!SNAPSHOT || !SNAPSHOT.manifest) return "";
   var btn = '<button type="button" class="btn ghost" data-discover-scan="1"' + (state.discoverBusy ? " disabled" : "") + ">" + (state.discoverBusy ? "Scanning…" : "Discover ephemerals") + "</button>";
   if (!state.discover) return '<section class="discover"><h3 class="lo-title">Discover ephemerals</h3><p class="dim">Scan all workspaces for skills that could be ephemerals.</p>' + btn + progressMarkup("discover", "Scanning workspaces", state.discoverBusy) + "</section>";
@@ -106,7 +116,7 @@ function renderDiscoverCard(c) {
 
 /** The checklist under the Existing-agent form's picker: that agent's workspace skills that could join as ephemerals in the same save.
  * Pure; nothing is pre-checked. Loading, other-agent, refused and empty scans each say so in words. */
-function hostScanMarkup(scan, agentId) {
+export function hostScanMarkup(scan, agentId) {
   if (!agentId) return "";
   var head = '<div class="field" data-hostscan-box="1"><span class="lbl">Their ephemerals</span>';
   if (!scan || scan.agent !== agentId || scan.busy) {
@@ -142,7 +152,7 @@ function hostScanAfterResponse(current, gen, body) {
   };
 }
 /** The proposedEphemeral of every checked candidate in scan, in list order. */
-function hostScanProposals(scan) {
+export function hostScanProposals(scan) {
   var out = [];
   if (!scan) return out;
   for (var i = 0; i < scan.candidates.length; i++) {
@@ -152,12 +162,12 @@ function hostScanProposals(scan) {
 }
 /** Pages and snapshots arrive without the Workboard sync facts (host CLI calls take seconds); this fetches the full doctor once per snapshot
  * and swaps it in. An answer for a squad the tab has left is dropped. */
-function ensureFullDoctor() {
+export function ensureFullDoctor() {
   if (!SNAPSHOT.syncPending || SNAPSHOT.configured === false) return;
   var squadId = SNAPSHOT.squad.id;
   if (FULL_DOCTOR_FOR === squadId) return;
   FULL_DOCTOR_FOR = squadId;
-  fetch(location.pathname + "?doctor=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
+  void fetch(location.pathname + "?doctor=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .catch(function () { return null; })
     .then(function (body) {
@@ -169,19 +179,19 @@ function ensureFullDoctor() {
     });
 }
 /** The agent the open Existing-agent form currently shows, "" when that form is not open. */
-function drawerHostAgent() {
+export function drawerHostAgent() {
   var sel = document.querySelector('#drawer select[data-f="hostAgent"]');
   return sel ? sel.value : "";
 }
 /** Starts a scan of agentId unless hostScan already holds (or is fetching) that agent. Never renders
  * synchronously — render() calls this — only once the response lands. */
-function ensureHostScan(agentId) {
+export function ensureHostScan(agentId) {
   if (!agentId || (state.hostScan && state.hostScan.agent === agentId)) return;
   HOST_SCAN_GEN = HOST_SCAN_GEN + 1;
   var gen = HOST_SCAN_GEN;
   state.hostScan = { agent: agentId, gen: gen, busy: true, candidates: [], unscanned: [], checked: {} };
   var url = location.pathname + "?scan=ephemerals&agent=" + encodeURIComponent(agentId) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || "");
-  fetch(url, { credentials: "include" })
+  void fetch(url, { credentials: "include" })
     .then(function (r) { return r.json(); })
     .catch(function () { return null; })
     .then(function (body) {
@@ -192,7 +202,7 @@ function ensureHostScan(agentId) {
     });
 }
 
-function findArchetype(key) {
+export function findArchetype(key) {
   for (var i = 0; i < SNAPSHOT.archetypes.length; i++) {
     if (SNAPSHOT.archetypes[i].key === key) return SNAPSHOT.archetypes[i];
   }
@@ -201,7 +211,7 @@ function findArchetype(key) {
 
 /** Whether the catalog reports at least one host agent this squad could still add; drives the Existing-agent tile's disabled state (addWhoMarkup)
  * and whether the drawer opens on the Existing-agent form (renderDrawer, currentForm). Loading and a failed agents source count as "no". */
-function hasUsableHostAgent(catalogState) {
+export function hasUsableHostAgent(catalogState) {
   var agentsSource = catalogState && catalogState.agents;
   return !!(agentsSource && agentsSource.ok && agentsSource.data.some(function (a) { return !a.inSquad; }));
 }
@@ -218,7 +228,7 @@ function templateTile() {
   );
 }
 
-function addWhoMarkup(catalogState) {
+export function addWhoMarkup(catalogState) {
   var loading = !catalogState;
   var usable = hasUsableHostAgent(catalogState);
   var agentsSource = catalogState && catalogState.agents;
@@ -265,7 +275,7 @@ function addWhoMarkup(catalogState) {
 
 /** The escape hatch from the Existing-agent form ("Advanced: create a new agent instead", /add=new): the New member / Ephemeral tiles
  * without the Existing-agent tile. */
-function addNewMarkup() {
+export function addNewMarkup() {
   return (
     '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>' +
     "<h2>Add to the squad</h2>" +
@@ -292,7 +302,7 @@ function addNewMarkup() {
 }
 
 /** The ADD wizard's second step for New member / Ephemeral: the archetype grid (every preset's shape, custom last), filtered to the tier the Who step picked. */
-function renderShapePicker(tier) {
+export function renderShapePicker(tier) {
   var archetypes = [];
   for (var i = 0; i < SNAPSHOT.archetypes.length; i++) {
     if (SNAPSHOT.archetypes[i].tier === tier) archetypes.push(SNAPSHOT.archetypes[i]);
@@ -331,7 +341,7 @@ function renderShapePicker(tier) {
 //      show collapsed under their own Advanced disclosure.
 /** Lazily creates state.scan like createDraft() does for state.create: checkbox selections only, never derived from the manifest;
  * committed only by a Confirm/Approve click via postScanEphemerals(). */
-function scanDraft() {
+export function scanDraft() {
   if (!state.scan) state.scan = { checked: {}, confirming: false };
   return state.scan;
 }
@@ -342,7 +352,7 @@ function scanSource() {
   return leadScanSource(lead, state.discover, state.discoverUnscanned);
 }
 /** Whose workspace /add=scan is showing: /add=scan:<id> names a lead, bare /add=scan the coordinator. */
-function scanLead() {
+export function scanLead() {
   var add = state.add || "";
   return add.indexOf("scan:") === 0 && add.length > 5 ? add.slice(5) : SNAPSHOT.manifest.coordinator.id;
 }
@@ -361,7 +371,7 @@ function leadScanSource(lead, discover, unscanned) {
   return { ok: true, data: data };
 }
 /** scanSource().data when ok, else []: the single read point for the candidate list. */
-function scanCandidates() {
+export function scanCandidates() {
   var src = scanSource();
   return src && src.ok ? src.data : [];
 }
@@ -414,7 +424,7 @@ function scanExcludedRowMarkup(candidate, checked, disabled) {
   );
 }
 /** One ephemeral per checked candidate, from its own proposedEphemeral; pure, so "Add checked"'s preview and confirmed POST use the same list. */
-function buildScanEphemerals(candidates, checked) {
+export function buildScanEphemerals(candidates, checked) {
   var out = [];
   for (var i = 0; i < candidates.length; i++) {
     if (checked[candidates[i].name]) out.push(candidates[i].proposedEphemeral);
@@ -455,7 +465,7 @@ function scanModelSelectMarkup(ephemeral) {
 /** The operator's picked models applied onto ephemerals about to be posted: a picked id gets that
  * model ("" = Inherit drops the field); an id nobody touched is posted as it came. Copies, never
  * mutates. */
-function applyScanModels(ephemerals) {
+export function applyScanModels(ephemerals) {
   var picked = (state.scan && state.scan.models) || {};
   var out = [];
   for (var i = 0; i < ephemerals.length; i++) {
@@ -487,7 +497,7 @@ function safeScanProposalEphemeral(ephemeral) {
  * unclaimed candidate whose name appears in its skills array; an uncovered candidate pairs with proposed: null and approveScanProposal() falls back
  * to the plain derivation. A claimed entry's proposed goes through safeScanProposalEphemeral(). Entries no candidate claims are returned under
  * "discarded" with the reason, so renderScanProposal can show them. */
-function pairScanProposal(candidates, proposal) {
+export function pairScanProposal(candidates, proposal) {
   var claimed = {};
   var rows = [];
   for (var i = 0; i < candidates.length; i++) {
@@ -516,7 +526,7 @@ function pairScanProposal(candidates, proposal) {
 }
 /** The default state: a checkbox per candidate (split by shape, nothing pre-checked) plus "Add checked" (opens the confirm step) and
  * "Ask <coordinator> to set these up" (posts scan-propose). Both disable while an ask is in flight so they cannot race the manifest read the reply compares against. */
-function renderScanChecklist() {
+export function renderScanChecklist() {
   var draft = scanDraft();
   var coordinatorId = scanLead();
   var src = scanSource();
@@ -567,7 +577,7 @@ function renderScanChecklist() {
   );
 }
 /** "Add checked"'s confirm step: exactly what buildScanEphemerals() would post, shown before sending; Cancel returns to the checklist with the checkboxes kept. */
-function renderScanConfirm() {
+export function renderScanConfirm() {
   var draft = scanDraft();
   var ephemerals = buildScanEphemerals(scanCandidates(), draft.checked);
   var rows = "";
@@ -585,7 +595,7 @@ function renderScanConfirm() {
 /** The "Ask <coordinator>" review: pairScanProposal()'s rows, the plain derivation beside the coordinator's profile for the same skill
  * (or a note that none came back, so Approve uses the plain one), plus a collapsed Advanced disclosure for coordinator entries that matched no candidate.
  * Never applied on its own: Approve calls approveScanProposal(), Discard drops state.scanAskResult. */
-function renderScanProposal() {
+export function renderScanProposal() {
   var askResult = state.scanAskResult;
   if (!askResult) return "";
   var coordinatorId = scanLead();

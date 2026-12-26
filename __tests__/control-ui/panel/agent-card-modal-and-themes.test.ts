@@ -17,7 +17,7 @@ import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/sq
 import { listEphemeralBackings } from "../../../src/profiles/ephemeral/ephemeral-backing.js";
 import { renderMemberNote } from "../../../src/profiles/member/member-note.js";
 import type { ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { createStaticRegistry } from "../../helpers/static-registry.js";
 
 function makeManifest() {
@@ -102,11 +102,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
   });
 
   it("renders coordinator explicit role, ephemeral loadout chips, and prefers manifest identity name", () => {
-    const load = new Function(
-      ["esc", "capitalize", "toolsWord", "memberStatus", "cardRoleLine", "loadoutChipText", "cardHasVoice", "memberCardInner"]
-        .map((n) => extractFunction(PANEL_APP_SOURCE, n))
-        .join("\n") + "\nreturn { cardRoleLine, memberCardInner, loadoutChipText };",
-    ) as () => {
+    const load = tabFn("return { cardRoleLine, memberCardInner, loadoutChipText };") as () => {
       cardRoleLine: (c: Record<string, unknown>) => string;
       memberCardInner: (c: Record<string, unknown>) => string;
       loadoutChipText: (l: Record<string, unknown> | null) => string;
@@ -147,11 +143,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
   });
 
   it("distinguishes unavailable season stats and missing review rates from zero activity", () => {
-    const source = ["agentCardCurrentSeasonStrip", "agentCardMeter"]
-      .map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
-    const { agentCardCurrentSeasonStrip: season, agentCardMeter: meter } = new Function(
-      source + "\nreturn { agentCardCurrentSeasonStrip, agentCardMeter };",
-    )();
+    const { agentCardCurrentSeasonStrip: season, agentCardMeter: meter } = tabFn("return { agentCardCurrentSeasonStrip, agentCardMeter };")();
     expect(season({ error: "offline" })).toContain("Current season stats unavailable.");
     expect(season({ ledgerUnavailable: "offline", stats: { seasons: [] } })).toContain("Current season stats unavailable.");
     expect(meter(null)).toBe("");

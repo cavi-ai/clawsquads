@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { workflowLayoutGraph } from "../../../src/tab-rules/graph-layout.js";
 import { computeWaves } from "../../../src/squad/squad-workflow.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import type { SquadWorkflow, SquadWorkflowStep } from "../../../src/manifest/squad-manifest.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 function step(id: string, title: string, runner: string, needs?: string[]): SquadWorkflowStep {
   return needs ? { id, title, runner, needs } : { id, title, runner };
@@ -112,9 +111,9 @@ describe("workflowLayoutGraph", () => {
   });
 });
 
-/** workflowLayoutGraph as the tab runs it: evaluated from the text PANEL_APP_SOURCE carries. */
+/** workflowLayoutGraph as the tab runs it. */
 function loadRuntimeLayoutWorkflowGraph(): typeof workflowLayoutGraph {
-  return new Function(extractFunction(PANEL_APP_SOURCE, "workflowLayoutGraph") + "\nreturn workflowLayoutGraph;")() as typeof workflowLayoutGraph;
+  return tabFn("return workflowLayoutGraph;")() as typeof workflowLayoutGraph;
 }
 
 describe("workflowLayoutGraph — the tab's source gives the same layout", () => {

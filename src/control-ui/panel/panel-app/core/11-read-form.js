@@ -1,7 +1,17 @@
+import { formForArchetype, formForEphemeral, formForHostAgent, formForMember, formForSquad, splitList } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, esc, squadQuery, state } from "./01-squad-query.js";
+import { CUSTOM_SENTINEL, existingLeadDomains, squadFormWithProjects } from "./01b-creature-face.js";
+import { formForAssign, formForIdentity, formForTemplate, hostAddPick } from "../forms/02-form-for-host-agent.js";
+import { catalogOrLoading, findEphemeral, findMember } from "../squad/04b-empty-catalog.js";
+import { findArchetype, hasUsableHostAgent } from "../squad/06-render-ephemeral-facts.js";
+import { clearErrors, refusalLines, setErrors } from "../forms/09-field-markup.js";
+import { applySkin } from "./11b-resume-job.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { syncMemoryAdapter, syncWfHash } from "./13b-on-browse-click.js";
 /** Every [data-f] input in the drawer, keyed by its data-f attribute. A checkbox group sharing one data-f (dashboards, skills) collapses to a
  * comma-joined list of the checked values. A CHOICES select's Custom… sentinel resolves to its sibling [data-f-custom] value, so only this function
  * ever sees the sentinel. skillsOther stays in place: currentForm() reads only base.fields' keys, and applyDraft() needs it to restore the Other input's text. */
-function readForm() {
+export function readForm() {
   var drawer = document.getElementById("drawer");
   var inputs = drawer.querySelectorAll("[data-f]");
   var out = {};
@@ -39,7 +49,7 @@ function readForm() {
 
 /** Restores state.draft (captured by render() before it rebuilds the drawer) into the fresh inputs, so a re-render never wipes what the operator typed.
  * A CHOICES select whose draft value is not among its rebuilt options selects Custom… and hands the value to its [data-f-custom], as readForm() would produce. */
-function applyDraft() {
+export function applyDraft() {
   if (!state.draft) return;
   var drawer = document.getElementById("drawer");
   var inputs = drawer.querySelectorAll("[data-f]");
@@ -78,7 +88,7 @@ function applyDraft() {
 }
 
 /** Shows ACP fields when the member Runtime select is set to ACP. */
-function syncMemberRuntime() {
+export function syncMemberRuntime() {
   if (typeof document === "undefined") return;
   var sel = document.querySelector('#drawer [data-f="runtimeType"]');
   if (!sel) return;
@@ -89,8 +99,9 @@ function syncMemberRuntime() {
 
 /** The NodeForm the drawer is currently showing, with live DOM values merged over the base
  * (state.node / state.add) form — including the operator-typed id for a new node, or (the
- * Existing-agent form) the currently chosen hostAgent standing in for one. */
-function currentForm() {
+ * Existing-agent form) the currently chosen hostAgent standing in for one.
+ * @returns {import("../../../../tab-rules/edit-model.js").NodeForm | null} */
+export function currentForm() {
   var base = null;
   var pick = state.add ? hostAddPick() : "";
   if (state.move === "assign") {
@@ -113,6 +124,7 @@ function currentForm() {
   }
   if (!base || (pick && !base.id)) return null;
   var live = readForm();
+  /** @type {Record<string, string>} */
   var fields = {};
   for (var key in base.fields) {
     fields[key] = live[key] !== undefined ? live[key] : base.fields[key];
@@ -124,7 +136,7 @@ function currentForm() {
 }
 
 /** Hands the browser a file to save. */
-function saveFile(name, content, mime) {
+export function saveFile(name, content, mime) {
   var url = URL.createObjectURL(new Blob([content], { type: mime }));
   var a = document.createElement("a");
   a.href = url;
@@ -137,7 +149,7 @@ function saveFile(name, content, mime) {
 
 /** navigator.clipboard is absent in the sandboxed control-UI frame; fall back to selecting the
  * matching <code> node's text so the operator can still copy it manually. Never throws. */
-function copyText(text) {
+export function copyText(text) {
   function selectCode() {
     try {
       var codes = document.querySelectorAll("code");
@@ -184,7 +196,7 @@ async function refreshSessionNonce() {
   }
 }
 /** Reloads the panel session: refreshes the nonce in place when possible, else reloads the tab. */
-async function reloadPanelSession() {
+export async function reloadPanelSession() {
   var ok = await refreshSessionNonce();
   if (ok) {
     clearErrors();
@@ -206,7 +218,7 @@ async function reloadPanelSession() {
  * on success, its refreshed snapshot. On `401 { code: "nonce" }`, refreshes the nonce once via GET `?snapshot=1` and retries.
  * Returns the parsed body (null on an unreachable gateway); on failure it has already set state.errors and rendered, so the caller need only bail out.
  */
-async function post(path, body, at, stale, _retried) {
+export async function post(path, body, at, stale, _retried) {
   body.squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad.id;
   // A manifest save names the manifest it was made from; the gateway refuses it when the squad has changed since.
   if (path === "/plugins/clawsquads/panel/manifest" && body.baseDigest === undefined) body.baseDigest = SNAPSHOT.manifestDigest;
@@ -254,7 +266,7 @@ async function post(path, body, at, stale, _retried) {
     if (parsed.code === "nonce") {
       state.sessionExpired = true;
       if (typeof toast === "function") {
-        toast("Session expired. Reload to continue.", "err", { label: "Reload session", run: function () { reloadPanelSession(); } });
+        toast("Session expired. Reload to continue.", "err", { label: "Reload session", run: function () { void reloadPanelSession(); } });
       }
     }
     var reasons = (parsed.errors || []).filter(function (line) { return line.trim(); });
@@ -288,7 +300,8 @@ async function post(path, body, at, stale, _retried) {
 // One progress component for every wait: an indeterminate bar (determinate once the server reports step/of) with a label and elapsed seconds.
 // Its slot is always in the markup (hidden when idle), so it never moves the layout. Long actions run as server jobs: the action route answers
 // { jobId } at once, the page polls ?job=<id> with backoff, and the id rides the hash (&job=) so a re-render or frame reload re-attaches.
-var PROG = {};
+export var PROG = {};
+/** @type {ReturnType<typeof setInterval> | 0} */
 var PROG_TIMER = 0;
 function progressText(p) {
   var secs = Math.max(0, Math.floor((Date.now() - p.startedAt) / 1000));
@@ -298,7 +311,7 @@ function progressWidth(p) {
   return p.of ? Math.max(4, Math.min(100, Math.round((p.step / p.of) * 100))) : 0;
 }
 /** The progress slot for one wait. busy=false renders the empty placeholder of the same height. */
-function progressMarkup(slot, label, busy) {
+export function progressMarkup(slot, label, busy) {
   if (!busy) {
     if (PROG[slot]) delete PROG[slot];
     return '<div class="prog" data-prog-idle="' + esc(slot) + '" aria-hidden="true"></div>';
@@ -341,7 +354,7 @@ function tickProgress() {
 }
 /** A transient notice in the fixed corner stack: it never takes layout space. kind is ok|err; err
  * stays until dismissed. action is { label, run } for a button inside it. */
-function toast(text, kind, action) {
+export function toast(text, kind, action) {
   var host = document.getElementById("toasts");
   if (!host) {
     host = document.createElement("div");
@@ -382,7 +395,7 @@ function jobPollDelay(n) {
 }
 /** Polls ?job=<id> until it leaves "running"; step/of land in the progress slot. Resolves with the
  * job, a resumable failure if the gateway stops answering, or null for a detached request. */
-async function waitJob(id, slot, onJob, squadId, action, stale) {
+export async function waitJob(id, slot, onJob, squadId, action, stale) {
   var n = 0;
   var bad = 0;
   for (;;) {
@@ -420,16 +433,16 @@ async function waitJob(id, slot, onJob, squadId, action, stale) {
     await sleepMs(jobPollDelay(n++));
   }
 }
-function setJobRef(ref) {
+export function setJobRef(ref) {
   state.jobRef = ref || "";
   syncWfHash();
 }
-function finishJobRef(ref, job) {
+export function finishJobRef(ref, job) {
   if (!job.resumable && state.jobRef === ref) setJobRef("");
 }
 /** Apply the finished job, keeping current credentials when the originating nonce has changed
  * or the job was resumed after a reload. */
-function jobOutcome(job, at, keepSnapshot, expectedNonce) {
+export function jobOutcome(job, at, keepSnapshot, expectedNonce) {
   var result = job.result && typeof job.result === "object" ? job.result : {};
   var acceptCredentials = !keepSnapshot && expectedNonce !== undefined && SNAPSHOT.nonce === expectedNonce;
   var snapshot = job.state === "done" && result.snapshot;
@@ -450,7 +463,7 @@ function jobOutcome(job, at, keepSnapshot, expectedNonce) {
   render();
   return Object.assign({}, result, { ok: false, errors: errors });
 }
-var JOB_LABELS = {
+export var JOB_LABELS = {
   "workflow-propose": "Workflow proposal",
   "workflow-refine": "Workflow refinement",
   "scan-propose": "Skill proposal",
@@ -461,14 +474,14 @@ var JOB_LABELS = {
   "workshop-item-apply": "Applying workflow",
   "workshop-item-discard": "Discarding item"
 };
-function jobNotice(action, outcome) {
+export function jobNotice(action, outcome) {
   var name = JOB_LABELS[action] || action;
   if (outcome.ok) toast(name + " finished.", "ok");
   else toast(name + " failed: " + ((outcome.errors && outcome.errors[0]) || "no reason given"), "err");
 }
 /** POSTs a long action. A { jobId } reply is waited on (progress in its slot, id in the hash) and
  * resolves exactly like post() does for a synchronous reply. */
-async function postJob(action, args, slot, at) {
+export async function postJob(action, args, slot, at) {
   var squadId = SNAPSHOT.squad?.id;
   var running = action === "workflow-start" || action === "workflow-approve";
   var start = running && state.workflowStart?.[args.workflowId];

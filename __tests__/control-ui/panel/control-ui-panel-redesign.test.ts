@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunctions as fns } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
-const sourceSummaryDecl = PANEL_APP_SOURCE.slice(PANEL_APP_SOURCE.indexOf("var SOURCE_SUMMARY = {"), PANEL_APP_SOURCE.indexOf("};", PANEL_APP_SOURCE.indexOf("var SOURCE_SUMMARY = {")) + 2);
-const run = (params: string[], values: unknown[], body: string) => new Function(...params, body)(...values);
+const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
 
 describe("degradedNote", () => {
-  const body = sourceSummaryDecl + "\n" + fns(PANEL_APP_SOURCE, ["esc", "degradedNote"]) + "\nreturn degradedNote;";
+  const body = "return degradedNote;";
   const note = run([], [], body) as (sources: unknown[]) => string;
 
   it("shows the errorSummary as the text and the raw host message once, inside a closed Details", () => {
@@ -37,7 +35,7 @@ describe("degradedNote", () => {
 describe("a running card's trail", () => {
   const NOW = 1_000_000;
   const beat = (activity: unknown) =>
-    run(["state"], [{ live: { activity } }], fns(PANEL_APP_SOURCE, ["ageWords", "agoSaid", "journeyCompact", "cardBeat"]) + "\nreturn cardBeat;") as (card: unknown, now: number) => string;
+    run(["state"], [{ live: { activity } }], "return cardBeat;") as (card: unknown, now: number) => string;
 
   it("counts the tool steps and names the last tool and when it began, with the tokens once known", () => {
     const say = beat({ c1: { calls: 0, tokens: 0, tools: 7, tool: "exec", lastAt: NOW - 5000, thinkingSince: NOW - 3 * 60_000 } });
@@ -61,7 +59,7 @@ describe("a running card's trail", () => {
 
 describe("a live read whose board failed", () => {
   const MIN = 60_000;
-  const keep = run([], [], fns(PANEL_APP_SOURCE, ["keepLastGood"]) + "\nreturn keepLastGood;") as (prev: unknown, next: Record<string, Record<string, unknown>>, now: number) => void;
+  const keep = run([], [], "return keepLastGood;") as (prev: unknown, next: Record<string, Record<string, unknown>>, now: number) => void;
   const good = { at: 1000, cards: { ok: true, data: { list: [{ id: "c1" }] } }, gateway: { ok: true, data: { m: 1 } } };
 
   it("keeps the last good cards and member list with the time they were read and the failure", () => {
@@ -84,7 +82,7 @@ describe("a live read whose board failed", () => {
   });
 
   it("says in the note that the cards shown are the last good ones and from when", () => {
-    const note = run(["Date"], [{ now: () => 1000 + 2 * MIN }], sourceSummaryDecl + "\n" + fns(PANEL_APP_SOURCE, ["esc", "ageWords", "agoSaid", "degradedNote"]) + "\nreturn degradedNote;") as (sources: unknown[]) => string;
+    const note = run(["Date"], [{ now: () => 1000 + 2 * MIN }], "return degradedNote;") as (sources: unknown[]) => string;
     const html = note([[{ ok: true, data: {}, staleSince: 1000, reason: "workboard timed out" }, "Workboard"], [{ ok: true, data: {}, staleSince: 1000 }, "Gateway"]]);
     expect(html).toContain("The Workboard did not answer just now. Showing what it said 2 min ago. The member list did not answer just now. Showing what it said 2 min ago.");
     expect(html).toContain("workboard timed out");
@@ -98,7 +96,7 @@ describe("a card's status right after an action", () => {
   it("shows the new status at once and keeps it until a live read built after the change arrives", () => {
     const state = { cardPatches: {} as Record<string, unknown>, live: board(1000, "blocked"), liveRequest: 1 };
     let clock = 5000;
-    const api = run(["state", "Date"], [state, { now: () => clock }], fns(PANEL_APP_SOURCE, ["boardList", "patchLiveCard", "applyCardPatches"]) + "\nreturn { patch: patchLiveCard, apply: applyCardPatches };") as { patch: (id: string, status: string) => void; apply: () => void };
+    const api = run(["state", "Date"], [state, { now: () => clock }], "return { patch: patchLiveCard, apply: applyCardPatches };") as { patch: (id: string, status: string) => void; apply: () => void };
     api.patch("c1", "running");
     expect(first(state)).toMatchObject({ status: "running", startedAt: 5000, updatedAt: 5000 });
     state.live = board(4000, "blocked");
@@ -118,7 +116,7 @@ describe("a card's status right after an action", () => {
 
   it("keeps a sent card visible when the next board read has not seen it", () => {
     const state = { cardPatches: {}, live: board(1000, "blocked"), liveRequest: 1 };
-    const api = run(["state", "Date"], [state, { now: () => 5000 }], fns(PANEL_APP_SOURCE, ["boardList", "patchLiveCard", "applyCardPatches"]) + "\nreturn { patch: patchLiveCard, apply: applyCardPatches };") as { patch: (id: string, status: string, draft: object) => void; apply: () => void };
+    const api = run(["state", "Date"], [state, { now: () => 5000 }], "return { patch: patchLiveCard, apply: applyCardPatches };") as { patch: (id: string, status: string, draft: object) => void; apply: () => void };
     api.patch("c2", "running", { id: "c2", title: "Draft the brief" });
     state.live = board(1200, "blocked");
     state.liveRequest++;
@@ -128,7 +126,7 @@ describe("a card's status right after an action", () => {
 });
 
 describe("member names", () => {
-  const body = fns(PANEL_APP_SOURCE, ["esc", "faceMarkup", "manifestSpecialist", "workspaceBasename", "memberCard"]) + "\nreturn memberCard;";
+  const body = "return memberCard;";
   const memberCard = run([], [], body) as (...a: unknown[]) => { name: string };
   const snapshot = {
     manifest: { coordinator: { id: "my-squad-atlas" }, specialists: [{ id: "my-squad-vale", domain: "delivery" }] },
@@ -146,8 +144,7 @@ describe("member names", () => {
 
   it("names a graph node by displayName, cuts a long name to its card with an ellipsis, keeps the whole name in the title and writes sentence-case card lines", () => {
     const graphBody =
-      PANEL_APP_SOURCE.match(/var WIRE_PAD_X = \d+;/)![0] + "\n" + fns(PANEL_APP_SOURCE, ["esc", "maxRowChars", "fitRow", "displayNameOf", "wireFit", "wireCardLines", "graphMarkup"]) +
-      "\nreturn graphMarkup;";
+      "return graphMarkup;";
     const graph = {
       width: 400, height: 200,
       domains: [{ id: "delivery", x: 190, y: 132, w: 220, h: 128 }],
@@ -197,10 +194,7 @@ describe("SQUAD view parts", () => {
     run(
       ["state", "SNAPSHOT", "progressMarkup", "errorsMarkup", "capitalize", "workflowStartEntry", "renderWorkflowStartResult"],
       [{ showAllFlight: false, workMember: "", ...state }, SNAP, () => "", () => "", capitalizeFn, () => ({ busy: false, result: null }), () => ""],
-      fns(PANEL_APP_SOURCE, [
-        "esc", "faceMarkup", "findMember", "displayNameOf", "inFlightModel", "cardStatusWord", "cardPill", "ageWords", "cardAgeSource", "cardStartButton", "cardRetryButton", "boardList", "readinessOf", "sentCardNote", "bindRefusedText", "bindSettingName", "cardBeat", "openshellBlockText", "runsInChip",
-        "workMemberToRestore", "firstClassIds", "currentWorkMember", "needsGate", "needsYouModel", "renderInFlight", "renderWorkForm",
-      ]) + "\nreturn { renderInFlight: renderInFlight, renderWorkForm: renderWorkForm, sentCardNote: sentCardNote, ageWords: ageWords, cardAgeSource: cardAgeSource };",
+      "return { renderInFlight: renderInFlight, renderWorkForm: renderWorkForm, sentCardNote: sentCardNote, ageWords: ageWords, cardAgeSource: cardAgeSource };",
     ) as { renderInFlight: () => string; renderWorkForm: () => string; cardAgeSource: (card: unknown) => number; sentCardNote: (sent: unknown, cards: unknown[], readiness: unknown, nowMs: number) => { text: string; tone: string }; ageWords: (ms: number, now: number) => string };
   const cardsOf = (list: unknown[]) => ({ live: { cards: { ok: true, data: { list } } } });
 
@@ -293,8 +287,7 @@ describe("SQUAD view parts", () => {
     type Parsed = { kind: string; task: string; pick: Named | null; settled: boolean; matches: Named[] };
     const members: Named[] = [{ id: "crew-atlas", name: "Atlas" }, { id: "crew-brick", name: "Brick" }, { id: "crew-bolt", name: "Bolt" }];
     const workflows: Named[] = [{ id: "web-release", name: "Web release" }];
-    const api = run([], [], fns(PANEL_APP_SOURCE, ["esc", "commandKey", "commandParse", "commandSuggestMarkup", "batonHolder", "campBatonMarkup"]) +
-      "\nreturn { commandParse: commandParse, commandSuggestMarkup: commandSuggestMarkup, batonHolder: batonHolder, campBatonMarkup: campBatonMarkup };") as {
+    const api = run([], [], "return { commandParse: commandParse, commandSuggestMarkup: commandSuggestMarkup, batonHolder: batonHolder, campBatonMarkup: campBatonMarkup };") as {
       commandParse: (text: string, members: Named[], workflows: Named[]) => Parsed;
       commandSuggestMarkup: (cmd: Parsed) => string;
       batonHolder: (entries: Array<{ id: string; activity: { state: string } }>) => string;
@@ -328,7 +321,7 @@ describe("SQUAD view parts", () => {
         ["state", "document", "currentWorkMember", "actionBody", "render", "post", "poll", "SNAPSHOT", "setTimeout", "clearTimeout", "commandMembers", "commandWorkflows", "runWorkflowStart", "setErrors"],
         [state, { querySelector: () => ({ value: typed }) }, () => "crew-atlas", (_kind: string, form: unknown) => { sent.push(form); return { action: "assign", args: {} }; },
           () => undefined, async () => ({ ok: true }), () => undefined, { nonce: "n" }, () => 1, () => undefined, () => members, () => workflows, (id: string) => started.push(id), (lines: string[]) => errors.push(lines)],
-        "async " + fns(PANEL_APP_SOURCE, ["giveWork", "trackSentCard", "patchLiveCard", "applyCardPatches", "boardList", "journeyLiveCard", "clearSentTimers", "commandKey", "commandParse", "commandRead"]) + "\nreturn giveWork;",
+        "return giveWork;",
       ) as () => Promise<void>;
       await make("@brick fix the nav")();
       expect(sent[0]).toEqual({ fields: { assignMember: "crew-brick", task: "fix the nav", priority: "normal", notes: "" } });
@@ -375,7 +368,7 @@ describe("SQUAD view parts", () => {
       const renders: Array<unknown> = [];
       const post = async () => answer;
       state.cardPatches = {};
-      const source = "async " + fns(PANEL_APP_SOURCE, ["giveWork", "trackSentCard", "patchLiveCard", "applyCardPatches", "boardList", "journeyLiveCard", "clearSentTimers", "commandKey", "commandParse", "commandRead"]) + "\nreturn giveWork;";
+      const source = "return giveWork;";
       const give = run(
         ["commandMembers", "commandWorkflows", "state", "document", "currentWorkMember", "actionBody", "render", "post", "poll", "SNAPSHOT", "setTimeout", "clearTimeout"],
         [() => [], () => [], state, { querySelector: () => ({ value: "write it" }) }, () => "vale", () => ({ action: "assign", args: {} }), () => renders.push(state.sentCard ?? null), post, () => polls.push(1), { nonce: "n" },
@@ -529,7 +522,7 @@ describe("SQUAD view parts", () => {
 });
 
 describe("top bar freshness line", () => {
-  const updatedLine = run([], [], fns(PANEL_APP_SOURCE, ["updatedLine"]) + "\nreturn updatedLine;") as (at: number) => string;
+  const updatedLine = run([], [], "return updatedLine;") as (at: number) => string;
 
   it("reads in sentence case with spaced units", () => {
     expect(updatedLine(Date.now() - 18_000)).toBe("Updated 18 s ago");
@@ -539,7 +532,7 @@ describe("top bar freshness line", () => {
 });
 
 describe("squadSentence", () => {
-  const sentence = run([], [], fns(PANEL_APP_SOURCE, ["clipTitle", "firstCardOf", "squadSentence"]) + "\nreturn squadSentence;") as (live: unknown, members: unknown[]) => string;
+  const sentence = run([], [], "return squadSentence;") as (live: unknown, members: unknown[]) => string;
   const members = [{ id: "atlas", name: "Atlas" }, { id: "vale", name: "Vale" }, { id: "juno", name: "Juno" }];
   const live = (list: unknown[]) => ({ cards: { ok: true, data: { list } } });
   const card = (id: string, agentId: string, status: string, title = "Task " + id) => ({ id, agentId, status, title });

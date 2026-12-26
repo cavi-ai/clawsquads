@@ -1,8 +1,14 @@
+import { esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { displayNameOf, journeyHeroTargets } from "./03-card-retry-button.js";
+import { journeyHeroTone, journeyNodeEl, journeyStance } from "./03b-journey-battle.js";
+import { JOURNEY_CAM_DWELL_MS, journeyCameraHold, journeyCameraLook, journeyNodeAt, journeyTheaterOn } from "./03c-journey-theater.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { loadAvatars } from "../core/11b-resume-job.js";
 // ---------------------------------------------------------------------------------------------
 // JOURNEY edge markers: a fight the road has scrolled out of view keeps a chip at that edge of the arena, and the chip
 // brings the road to it.
 var JOURNEY_EDGE_MAX = 3;
-var JOURNEY_FOCUS_QUIET = false;
+export var JOURNEY_FOCUS_QUIET = false;
 
 /** Which way a point on the road lies from the part of it in view: -1 left of it, 1 right of it, 0 in view. */
 function journeyEdgeSide(scrollLeft, width, centre) {
@@ -10,7 +16,7 @@ function journeyEdgeSide(scrollLeft, width, centre) {
   if (centre > scrollLeft + width) return 1;
   return 0;
 }
-function journeyFightInView(track, element) {
+export function journeyFightInView(track, element) {
   var strip = track.parentNode;
   return !!strip && strip.clientWidth > 0 &&
     journeyEdgeSide(strip.scrollLeft, strip.clientWidth, element.offsetLeft + element.offsetWidth / 2) === 0;
@@ -63,7 +69,7 @@ function journeyEdgesMarkup(marks, journey) {
   return html;
 }
 /** Redraws the chips when the fights out of view change: after a render, as the road scrolls and when the window resizes. A replay shows none. */
-function journeyEdgesSync(view) {
+export function journeyEdgesSync(view) {
   var strip = view.querySelector(".jstrip");
   var box = view.querySelector(".jmarks");
   if (!strip || !box) return;
@@ -84,7 +90,7 @@ function journeyEdgesSync(view) {
   loadAvatars(box);
 }
 /** A chip's click brings the road to its fight: the theater camera stays on it for a dwell; outside the theater the card takes focus. */
-function journeyEdgeGo(view, cardId) {
+export function journeyEdgeGo(view, cardId) {
   if (journeyTheaterOn()) {
     journeyCameraHold(view, cardId, JOURNEY_CAM_DWELL_MS);
     var button = view.querySelector("[data-jtheater]");

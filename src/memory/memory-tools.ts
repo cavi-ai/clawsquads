@@ -12,7 +12,7 @@ import type { CanonicalMemorySearchResult, MemoryAdapter } from "./memory-adapte
 import type { MemoryStore } from "./types.js";
 import { mergeCanonicalRecall } from "./adapters/canonical-format.js";
 import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
-import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveCaller, type SquadRouter } from "../squad/squad-registry.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveCaller, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import {
   resolveScopeRequest,
@@ -83,7 +83,7 @@ export function createSquadMemoryStoreResolver(deps: {
 const AGENT_FIELD = Type.Optional(
   Type.String({
     description:
-      "Your own agent id. It routes the call to your squad when the host does not identify you; such a call reaches squad-wide memory only.",
+      "Your own agent id. It routes a recall to your squad when the host does not identify you; such a recall reaches squad-wide memory only, and writes need the host to identify you.",
   }),
 );
 const SHARED_FIELD = Type.Optional(
@@ -133,8 +133,10 @@ async function bindSquadMemory(
   claimed: string | undefined,
   sessionKey?: string,
   workboardSessionBoard?: WorkboardSessionBoardLookup,
+  requireHost = false,
 ): Promise<Bound | { refused: string }> {
-  const caller = resolveCaller(ctxAgentId, claimed);
+  // A write needs the host's word for who is calling; a claimed id alone may only read squad-wide memory.
+  const caller = requireHost ? resolveNamedCaller(ctxAgentId, claimed) : resolveCaller(ctxAgentId, claimed);
   if (!caller.ok) {
     return { refused: failureText(caller) };
   }
@@ -183,15 +185,12 @@ export function registerSquadMemoryTools(
           tags?: string[];
           source?: string;
         };
-        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey, deps.workboardSessionBoard);
+        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, input.agentId, ctx.sessionKey, deps.workboardSessionBoard, true);
         if ("refused" in bound) {
           return textResult(`Nothing was written: ${bound.refused}`, fail(bound.refused));
         }
         if (bound.isGuest && (!input.shared || input.domainShared)) {
           return textResult(`Nothing was written: ${GUEST_SCOPE_ONLY}`, fail(GUEST_SCOPE_ONLY));
-        }
-        if (!bound.identified && !input.shared) {
-          return textResult(`Nothing was written: ${UNIDENTIFIED}`, fail(UNIDENTIFIED));
         }
         const resolved = bound.isGuest
           ? { ok: true as const, scope: {}, label: "squad" }
@@ -314,18 +313,17 @@ export function registerSquadMemoryTools(
       }),
       async execute(_toolCallId, params) {
         const { id, agentId: claimed } = params as { id: string; agentId?: string };
-        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, claimed, ctx.sessionKey, deps.workboardSessionBoard);
+        const bound = await bindSquadMemory(deps.router, storeFor, ctx.agentId, claimed, ctx.sessionKey, deps.workboardSessionBoard, true);
         const kept = (reason: string, code?: "scope-denied") =>
           textResult(`Nothing was removed: ${reason}`, { ...fail(reason), removed: false, ...(code ? { code } : {}) });
         if ("refused" in bound) return kept(bound.refused);
-        if (!bound.agent) return kept("the host did not identify you. Pass your own agent id as agentId.");
+        if (!bound.agent) return kept("the host did not identify you.");
         const memberScopes = bound.isGuest ? [{}] : writableScopes(bound.manifest, bound.agent);
         if (memberScopes.length === 0) {
           return kept(`${JSON.stringify(bound.agent)} is not a standing member of squad ${bound.manifest.id}.`);
         }
-        const allowedScopes = bound.identified && !bound.isGuest ? memberScopes : [{}];
         try {
-          const removed = await bound.store.forget(id, { allowedScopes });
+          const removed = await bound.store.forget(id, { allowedScopes: memberScopes });
           return textResult(
             removed ? `Forgot ${id}.` : `No fact ${id} in this squad's memory.`,
             { ok: true, removed },
@@ -333,9 +331,6 @@ export function registerSquadMemoryTools(
         } catch (error) {
           if (error instanceof MemoryScopeDeniedError && bound.isGuest) {
             return kept(`in a cross-squad service card session you can remove squad-wide facts only, and ${id} is not one.`, "scope-denied");
-          }
-          if (error instanceof MemoryScopeDeniedError && !bound.identified) {
-            return kept(`the host did not identify you, so you can remove squad-wide facts only, and ${id} is not one. Do not retry.`, "scope-denied");
           }
           if (error instanceof MemoryScopeDeniedError) return kept(`${id} belongs to another member's memory.`, "scope-denied");
           throw error;

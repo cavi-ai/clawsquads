@@ -1,6 +1,7 @@
 // Keeps every standing member's `skills/clawsquads-member/SKILL.md` and `AGENTS.md`/`IDENTITY.md`
 // squad section synchronized with the manifest — on gateway start, manifest saves, and member runs.
 import fs from "node:fs/promises";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
@@ -20,24 +21,40 @@ export async function syncMemberWorkspaceDocs(
   manifest: SquadManifest,
   member: SquadFirstClassMember,
 ): Promise<MemberSyncOutcome> {
+  return (await writeMemberDocs(workspace, manifest, member)).outcome;
+}
+
+/** `refusals`: why a doc of this member was left unwritten. */
+async function writeMemberDocs(
+  workspace: string,
+  manifest: SquadManifest,
+  member: SquadFirstClassMember,
+): Promise<{ outcome: MemberSyncOutcome; refusals: string[] }> {
   const skillOutcome = await writeMemberSkill(workspace, renderMemberSkill(manifest, member));
   const noteOutcomes = await writeMemberNotes(workspace, manifest, member);
+  const refusals = [skillOutcome, ...noteOutcomes].flatMap((outcome) => outcome.state === "refused" ? [outcome.reason ?? "refused"] : []);
   return {
-    id: member.id,
-    skillState: skillOutcome.state,
-    notesChanged: noteOutcomes.some((outcome) => outcome.state === "written"),
-    notesSettled: noteOutcomes.every((outcome) => outcome.state === "written" || outcome.state === "unchanged"),
+    outcome: {
+      id: member.id,
+      skillState: skillOutcome.state,
+      notesChanged: noteOutcomes.some((outcome) => outcome.state === "written"),
+      notesSettled: noteOutcomes.every((outcome) => outcome.state === "written" || outcome.state === "unchanged"),
+    },
+    refusals,
   };
 }
 
+/** `failures` names each doc left unwritten, as "member id: reason". */
+export type MemberDocsSync = { outcomes: MemberSyncOutcome[]; failures: string[] };
+
 /**
- * Best-effort sync of every standing member's workspace docs in `manifest`. Never throws: a
- * missing or inaccessible host workspace is skipped quietly.
+ * Syncs every standing member's workspace docs in `manifest`. Never throws: a missing or
+ * inaccessible host workspace is skipped, and a refused or failed write is reported in `failures`.
  */
 export async function syncSquadMemberDocs(
   manifest: SquadManifest,
   readHostConfig: () => unknown,
-): Promise<MemberSyncOutcome[]> {
+): Promise<MemberDocsSync> {
   let hostAgents: ReturnType<typeof listHostAgentsFromConfig> = null;
   try {
     hostAgents = listHostAgentsFromConfig(readHostConfig());
@@ -45,6 +62,7 @@ export async function syncSquadMemberDocs(
     hostAgents = null;
   }
   const outcomes: MemberSyncOutcome[] = [];
+  const failures: string[] = [];
   for (const member of listFirstClassMembers(manifest)) {
     const rosterWorkspace = hostAgents?.find((agent) => agent.id === member.id)?.workspace;
     const workspace =
@@ -55,10 +73,12 @@ export async function syncSquadMemberDocs(
     const isDir = await fs.stat(target).then((s) => s.isDirectory(), () => false);
     if (!isDir) continue;
     try {
-      outcomes.push(await syncMemberWorkspaceDocs(target, manifest, member));
-    } catch {
-      // Best-effort sync never blocks startup or manifest saves.
+      const written = await writeMemberDocs(target, manifest, member);
+      outcomes.push(written.outcome);
+      failures.push(...written.refusals.map((reason) => `${member.id}: ${reason}`));
+    } catch (error) {
+      failures.push(`${member.id}: ${formatErrorMessage(error)}`);
     }
   }
-  return outcomes;
+  return { outcomes, failures };
 }

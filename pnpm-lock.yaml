@@ -29,6 +29,9 @@ importers:
       eslint:
         specifier: 10.17.0
         version: 10.17.0(jiti@2.7.0)
+      linkedom:
+        specifier: 0.18.15
+        version: 0.18.15
       openclaw:
         specifier: 2026.12.15
         version: 2026.12.15(@opentelemetry/api@1.10.0)(google-auth-library@10.9.1)

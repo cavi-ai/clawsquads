@@ -21,6 +21,7 @@ it("checks shipped Markdown on pull requests without running ordinary documentat
   const ignored = workflow.on.pull_request["paths-ignore"] as string[];
   const runs = (files: string[]) => files.some((file) => !ignored.some((pattern) => path.matchesGlob(file, pattern)));
   expect(runs(["README.md", "CHANGELOG.md", "LICENSE"])).toBe(false);
+  expect(runs(["docs/guide.md", "docs/images/flow.png", "AGENTS.md"])).toBe(false);
   expect(runs(["skills/build-a-team/SKILL.md"])).toBe(true);
   expect(runs(["README.md", "templates/reviewer/SOUL.md"])).toBe(true);
 });

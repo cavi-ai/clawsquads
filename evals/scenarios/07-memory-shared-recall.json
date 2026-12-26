@@ -1,0 +1,39 @@
+{
+  "name": "a squad-wide fact one member stores is recalled by another",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_memory_store",
+      "agent": "studio-dev",
+      "params": {
+        "text": "The release branch is cut on Thursdays.",
+        "shared": true
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "Remembered in squad memory"
+        ],
+        "details": {
+          "scopeLabel": "squad"
+        }
+      }
+    },
+    {
+      "call": "squad_memory_recall",
+      "agent": "studio-qa",
+      "params": {
+        "query": "release branch Thursdays",
+        "shared": true
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "The release branch is cut on Thursdays."
+        ]
+      }
+    }
+  ]
+}

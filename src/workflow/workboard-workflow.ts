@@ -6,7 +6,7 @@ import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
-import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
 import { authorizedSharedHome } from "../squad/squad-registry.js";
 import { computeWaves, workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
@@ -16,23 +16,21 @@ import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
 import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
-import { latestDirectRunNumber } from "./direct/direct-runner.js";
+import { loadWorkflowRun } from "./workflow-gates.js";
 import {
   approvalBinding,
   approvalKey,
-  approvedSteps,
   heldApproval,
   workflowRevision,
   type WorkflowBoardCard,
   type WorkflowRunState,
+  type WorkflowStepGate,
   buildWorkflowStepCardSpec,
   holdWorkflowStepCard,
   isQueuedStatus,
   readBoardCards,
   releaseWorkflowStepCard,
   workflowHoldStatus,
-  workflowRunState,
-  workflowStepGate,
   withWorkflowRunLock,
 } from "./workflow-run.js";
 
@@ -71,15 +69,13 @@ export async function runWorkflowStart(deps: PanelActionDeps, manifest: SquadMan
 }
 
 function planWorkflowHolds(input: {
-  manifest: SquadManifest;
-  workflow: SquadWorkflow;
   orderedSteps: SquadWorkflow["steps"];
   state: WorkflowRunState;
-  approved: ReadonlySet<string>;
+  gateFor: (step: SquadWorkflowStep) => WorkflowStepGate;
   manualSteps: ReadonlySet<string>;
   pauseNewCards: boolean;
 }) {
-  const { manifest, workflow, orderedSteps, state, approved, manualSteps, pauseNewCards } = input;
+  const { orderedSteps, state, gateFor, manualSteps, pauseNewCards } = input;
   const heldSteps = new Set<string>();
   const awaitingApproval = new Set<string>();
   const pendingApprovals: Array<{ stepId: string; title: string; prompt: string; runner: string; waitingOn: string[] }> = [];
@@ -96,8 +92,8 @@ function planWorkflowHolds(input: {
       continue;
     }
     if (!step.approval) continue;
-    const gate = workflowStepGate({ manifest, workflow, step, state, approved });
-    if (gate.state === "stale") return fail(gate.error);
+    const gate = gateFor(step);
+    if (gate.state === "stale" || gate.state === "unavailable") return fail(gate.error);
     if (manualSteps.has(stepId) || gate.state !== "open") {
       heldSteps.add(stepId);
       if (!manualSteps.has(stepId)) awaitingApproval.add(stepId);
@@ -153,7 +149,8 @@ async function startVerifiedWorkflow(
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
-  const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
+  const workflowRun = await loadWorkflowRun(manifest, workflow, board.cards);
+  const { state } = workflowRun;
   if (state.stale) return { ok: false, errors: [state.stale] };
   if (manifest.modelRouting === "local-only") {
     const pending = new Set([...state.cards.values()].filter((card) => !card.archived && isQueuedStatus(card.status)).map((card) => card.id));
@@ -186,14 +183,14 @@ async function startVerifiedWorkflow(
   const newRunners = new Set(workflow.steps
     .filter(step => !manualSteps.has(step.id) && !state.cards.has(step.id))
     .map(step => step.runner));
-  const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), newRunners);
+  const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), newRunners, (id) => deps.registry?.byMember(id)?.manifest);
   if (refusal && (!state.cards.size || (decision && !state.cards.has(decision.stepId)))) return fail(refusal);
   decision?.record?.();
-  const approved = approvedSteps(deps.ledger?.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }) ?? [], workflow, state);
+  const { approved, gateFor } = workflowRun.gates(deps.ledger);
 
   // Held steps are not started this pass. A held step Workboard can run gets its card now, blocked until
   // its approval is recorded; its descendants get theirs too and wait on it as parents.
-  const holds = planWorkflowHolds({ manifest, workflow, orderedSteps, state, approved, manualSteps, pauseNewCards: Boolean(refusal) });
+  const holds = planWorkflowHolds({ orderedSteps, state, gateFor, manualSteps, pauseNewCards: Boolean(refusal) });
   if (!holds.ok) return holds;
   const { heldSteps, awaitingApproval, pendingApprovals } = holds;
 
@@ -339,10 +336,9 @@ async function decideWorkflowGate(
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
-  const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
-  const approved = approvedSteps(ledger?.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }) ?? [], workflow, state);
-  const gate = approve ? workflowStepGate({ manifest, workflow, step, state, approved }) : undefined;
-  if (gate?.state === "stale") return { ok: false, errors: [gate.error] };
+  const { state, gates } = await loadWorkflowRun(manifest, workflow, board.cards);
+  const gate = approve ? gates(ledger).gateFor(step) : undefined;
+  if (gate?.state === "stale" || gate?.state === "unavailable") return { ok: false, errors: [gate.error] };
   if (gate?.state === "waiting") {
     return { ok: false, errors: [`${step.title} waits on: ${gate.waitingOn.join(", ")}`] };
   }

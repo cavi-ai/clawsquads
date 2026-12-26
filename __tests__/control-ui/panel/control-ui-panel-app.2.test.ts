@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { parseSquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { setupModelIssue, withSetupRouting } from "../../../src/squad/routing/model-routing.js";
 import { instantiatePreset, loadPreset } from "../../../src/templates/presets.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadMoveHelpers, type FakeElement, loadTeamCheckHelpers } from "../../helpers/panel-app-runtime.js";
 import type { DoctorFindingLike } from "../../helpers/workflow-runtime.js";
 
@@ -15,17 +14,10 @@ type PureHelpers = {
   quantizeChannel: (value: number) => number;
 };
 
-/** Evaluates `esc`, `faceMarkup`, `humanizeId`, and `quantizeChannel` exactly as they appear in PANEL_APP_SOURCE. */
+/** The tab script's `faceMarkup`, `creatureFace`, `humanizeId`, and `quantizeChannel`. */
 function loadPureHelpers(): PureHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "faceMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "humanizeId") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "quantizeChannel") +
-    "\nreturn { faceMarkup: faceMarkup, creatureFace: creatureFace, humanizeId: humanizeId, quantizeChannel: quantizeChannel };";
+    "return { faceMarkup: faceMarkup, creatureFace: creatureFace, humanizeId: humanizeId, quantizeChannel: quantizeChannel };";
   return makeFn(body)() as PureHelpers;
 }
 
@@ -43,41 +35,12 @@ type CreateMemberHelpers = {
   workspaceBasename: (workspace?: string) => string;
 };
 
-/** Evaluates `workspaceBasename`, `toggleMember`, `setCoordinator`, `memberRows`, and `createArgs`
- * exactly as they appear in PANEL_APP_SOURCE — all five are self-contained pure functions (no
- * closure over SNAPSHOT/state), so each runs standalone against a plain draft/catalog object. */
+/** The tab script's `workspaceBasename`, `toggleMember`, `setCoordinator`, `memberRows`, and
+ * `createArgs`, run against a plain draft/catalog object. */
 function loadCreateMemberHelpers(): CreateMemberHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "workspaceBasename") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "toggleMember") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "setCoordinator") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "memberRows") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "createArgs") +
-    "\nreturn { toggleMember: toggleMember, setCoordinator: setCoordinator, memberRows: memberRows, createArgs: createArgs, workspaceBasename: workspaceBasename };";
+    "return { toggleMember: toggleMember, setCoordinator: setCoordinator, memberRows: memberRows, createArgs: createArgs, workspaceBasename: workspaceBasename };";
   return makeFn(body)() as CreateMemberHelpers;
-}
-
-/** Pulls the `document.addEventListener("input", function (ev) { ... })` statement out of the
- * runtime source by brace-counting from the listener function's first `{`, and rewraps it as a
- * standalone named function so a test can invoke it directly against a fake `ev.target`. */
-function extractInputListener(source: string): string {
-  const marker = 'document.addEventListener("input", function (ev) {';
-  const start = source.indexOf(marker);
-  if (start === -1) throw new Error("input listener not found in runtime source");
-  const braceStart = start + marker.length - 1;
-  let depth = 0;
-  for (let i = braceStart; i < source.length; i++) {
-    if (source[i] === "{") depth++;
-    else if (source[i] === "}") {
-      depth--;
-      if (depth === 0) return "function inputListener(ev) {" + source.slice(braceStart + 1, i) + "}";
-    }
-  }
-  throw new Error("unterminated input listener in runtime source");
 }
 
 type CreateDraftLike = { name: string; id: string; idEdited: boolean; sharedDir?: string; sharedDirEdited?: boolean; privateRoot?: string; privateRootEdited?: boolean };
@@ -91,13 +54,11 @@ type InputListenerHelpers = {
   getElementByIdCalls: string[];
 };
 
-/** Evaluates `kebab`, `squadHome`, `deriveCreateDirs`, `createDraft`, `refreshCreateDerived`, and
- * the CREATE view's `input` listener exactly as they appear in PANEL_APP_SOURCE, closed over a
- * fresh `state`/`SNAPSHOT` and a minimal fake `document` that only serves the four selectors the
- * listener queries. `render`/`renderCreate` are deliberately left undefined — if the listener
- * regressed to calling `render()` on a name keystroke (the original bug: it replaces
- * `#view-create`'s innerHTML and detaches the input mid-keystroke), invoking it would throw a
- * ReferenceError instead of silently passing. `document.getElementById` is a spy that records every
+/** The tab script's `input` listener (onPanelInput) on the CREATE view, closed over a fresh
+ * `state`/`SNAPSHOT` and a minimal fake `document` that only serves the four selectors the
+ * listener queries. `render`/`renderCreate` throw: if the listener regressed to calling
+ * `render()` on a name keystroke (the original bug: it replaces `#view-create`'s innerHTML and
+ * detaches the input mid-keystroke), invoking it would throw instead of silently passing. `document.getElementById` is a spy that records every
  * call, so a test can assert `#view-create`'s node was never looked up to have its innerHTML
  * replaced. */
 function loadInputListener(snapshot: Record<string, unknown>): InputListenerHelpers {
@@ -120,32 +81,27 @@ function loadInputListener(snapshot: Record<string, unknown>): InputListenerHelp
     },
   };
   const body =
-    extractFunction(PANEL_APP_SOURCE, "kebab") +
-    "\nvar state = {};\n" +
-    extractFunction(PANEL_APP_SOURCE, "createDraft") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "squadHome") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "deriveCreateDirs") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "refreshCreateDerived") +
-    "\n" +
-    extractInputListener(PANEL_APP_SOURCE) +
-    "\nreturn { inputListener: inputListener, getDraft: createDraft };";
-  const factory = makeFn("SNAPSHOT", "document", body) as (
+    "var state = {};\n" +
+    "return { inputListener: onPanelInput, getDraft: createDraft };";
+  const refuse = () => {
+    throw new Error("the input listener rendered");
+  };
+  const factory = makeFn("SNAPSHOT", "document", "render", "renderCreate", body) as (
     s: unknown,
     d: unknown,
+    r: unknown,
+    rc: unknown,
   ) => { inputListener: (ev: { target: FakeElement }) => void; getDraft: () => CreateDraftLike };
-  const helpers = factory(snapshot, fakeDocument);
+  const helpers = factory(snapshot, fakeDocument, refuse, refuse);
   return { ...helpers, idInput, filesPreview, sharedDirInput, privateRootInput, getElementByIdCalls };
 }
 
 type FieldFindingsHelpers = { fieldFindings: (kind: string, id: string, key: string) => DoctorFindingLike[] };
 
-/** Evaluates `fieldFindings` exactly as it appears in PANEL_APP_SOURCE, closed over the caller's
+/** The tab script's `fieldFindings`, closed over the caller's
  * `SNAPSHOT` (it reads `SNAPSHOT.doctor` and `SNAPSHOT.manifest`). */
 function loadFieldFindingsHelpers(snapshot: Record<string, unknown>): FieldFindingsHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "fieldFindings") + "\nreturn { fieldFindings: fieldFindings };";
+  const body = "return { fieldFindings: fieldFindings };";
   const factory = makeFn("SNAPSHOT", body) as (s: Record<string, unknown>) => FieldFindingsHelpers;
   return factory(snapshot);
 }

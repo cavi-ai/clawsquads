@@ -217,7 +217,9 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       );
       for (const entry of registry.list()) {
         if (!entry.manifest) continue;
-        void syncSquadMemberDocs(entry.manifest, readHostConfig).catch((error: unknown) => {
+        void syncSquadMemberDocs(entry.manifest, readHostConfig).then(({ failures }) => {
+          for (const failure of failures) api.logger?.warn?.(`clawsquads: member docs sync failed for ${entry.id}: ${failure}`);
+        }, (error: unknown) => {
           api.logger?.warn?.(`clawsquads: member docs sync failed for ${entry.id}: ${formatErrorMessage(error)}`);
         });
       }
