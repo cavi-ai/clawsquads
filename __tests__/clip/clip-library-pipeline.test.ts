@@ -82,8 +82,8 @@ async function seedWikiVault(vault: string): Promise<void> {
 }
 
 describe("ClawClip HTTP -> internal board -> library cache expiry -> reader & wiki vault pipeline", () => {
-  it("publishes one readable clip, creates one ingest card on disk, and refreshes the cache for concurrent saves", async () => {
-    const root = await makeTmp();
+  it("publishes one readable clip, creates one ingest card on disk, and refreshes the cache for concurrent saves", async ({ onTestFinished }) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clip-lib-pipeline-"));
     const manifest = makeManifest(root);
     const boardStateDir = path.join(root, "board");
     const vaultDir = path.join(root, "wiki");
@@ -92,6 +92,10 @@ describe("ClawClip HTTP -> internal board -> library cache expiry -> reader & wi
 
     const registry = createStaticRegistry([{ id: manifest.id, path: path.join(root, "squad.json"), manifest }]);
     const port = createInternalBoardPort({ stateDir: boardStateDir });
+    onTestFinished(async () => {
+      const cards = await port.listCards(manifest.id, { includeArchived: true });
+      expect(cards).toMatchObject({ ok: true, value: [expect.objectContaining({ title: "Ingest clip: Pipeline Test Clip" })] });
+    });
 
     const cache = createLibraryCache(60_000, (m) =>
       buildLibrarySnapshot({

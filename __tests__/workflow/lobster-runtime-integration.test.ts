@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import plugin from "../../index.js";
@@ -35,20 +35,17 @@ type Tool = {
 };
 type ToolEntry = Tool | ((ctx: { agentId?: string; sessionKey?: string }) => Tool);
 
-const dirs: string[] = [];
+const secretRefDirs: string[] = [];
 const servers: http.Server[] = [];
-let savedStateDir: string | undefined;
 
 afterEach(async () => {
   while (servers.length) {
     const s = servers.pop()!;
     await new Promise<void>((resolve) => s.close(() => resolve()));
   }
-  if (savedStateDir === undefined) delete process.env.OPENCLAW_STATE_DIR;
-  else process.env.OPENCLAW_STATE_DIR = savedStateDir;
-  savedStateDir = undefined;
-  while (dirs.length) {
-    const d = dirs.pop()!;
+  vi.unstubAllEnvs();
+  while (secretRefDirs.length) {
+    const d = secretRefDirs.pop()!;
     await fs.rm(d, { recursive: true, force: true });
   }
 });
@@ -83,9 +80,8 @@ async function startRealPluginInvokeServer(opts: {
 }): Promise<{ url: string; calls: RecordedInvoke[] }> {
   const { root, manifest } = opts;
   const omitted = new Set(opts.omitMembers ?? []);
-  savedStateDir = process.env.OPENCLAW_STATE_DIR;
   const stateDir = path.join(root, "state");
-  process.env.OPENCLAW_STATE_DIR = stateDir;
+  vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
 
   const squadsDir = path.join(root, "squads");
   const squadDir = path.join(squadsDir, manifest.id);
@@ -185,7 +181,6 @@ async function makeFixture(): Promise<{
   stateDir: string;
 }> {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-lobster-int-")));
-  dirs.push(root);
   const stateDir = path.join(root, "lobster-state");
   await fs.mkdir(stateDir, { recursive: true });
   const workflow: SquadWorkflow = {
@@ -220,9 +215,15 @@ async function makeFixture(): Promise<{
 }
 
 describe("Lobster runtime integration (real @clawdbot/lobster/core + real plugin tools over HTTP)", () => {
-  it("runs a 3-wave DAG with special chars, pauses at approval gate, and resumes with propagated parent ids", async () => {
+  it("runs a 3-wave DAG with special chars, pauses at approval gate, and resumes with propagated parent ids", async ({ onTestFinished }) => {
     const token = "test-lobster-token-123";
     const { root, manifest, workflow, stateDir } = await makeFixture();
+    const previousStateDir = process.env.OPENCLAW_STATE_DIR;
+    onTestFinished(async () => {
+      expect(process.env.OPENCLAW_STATE_DIR).toBe(previousStateDir);
+      expect(await listBoardCards(root, manifest.id)).toHaveLength(4);
+      await fs.access(stateDir);
+    });
     const { url, calls } = await startRealPluginInvokeServer({ expectedToken: token, root, manifest });
 
     const first = await runSquadLobsterWorkflow({
@@ -407,9 +408,13 @@ describe("Lobster runtime integration (real @clawdbot/lobster/core + real plugin
     expect(await listBoardCards(root, manifest.id)).toHaveLength(4);
   });
 
-  it("reports a failed SecretRef without publishing provider diagnostics", async () => {
+  it("reports a failed SecretRef without publishing provider diagnostics", async ({ onTestFinished }) => {
+    const previousStateDir = process.env.OPENCLAW_STATE_DIR;
+    onTestFinished(() => {
+      expect(process.env.OPENCLAW_STATE_DIR).toBe(previousStateDir);
+    });
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-secretref-error-"));
-    dirs.push(dir);
+    secretRefDirs.push(dir);
     const rejected = resolveGatewayInvokeConfigAsync({
       hostConfig: {
         gateway: { auth: { token: { source: "file", provider: "gateway_token", id: "value" } } },
@@ -422,7 +427,7 @@ describe("Lobster runtime integration (real @clawdbot/lobster/core + real plugin
 
   it("never resolves or forwards a local SecretRef token to a non-matching gateway origin", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-secretref-origin-"));
-    dirs.push(dir);
+    secretRefDirs.push(dir);
     const tokenFile = path.join(dir, "gateway-token.txt");
 
     const hostConfig = {
