@@ -1,9 +1,17 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveStateDir } from "../../../api.js";
-import { listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { atomicWrite } from "../../memory/fact-file.js";
-import { workflowRevision } from "../workflow-run.js";
+import { workflowRevision } from "../workflow-revision.js";
+
+export function langGraphRevision(manifest: SquadManifest, workflow: SquadWorkflow): string {
+  const revision = workflowRevision(workflow);
+  if (!workflow.project) return revision;
+  const project = listProjects(manifest).find((entry) => entry.id === workflow.project);
+  return createHash("sha256").update(JSON.stringify([revision, project?.path])).digest("hex").slice(0, 24);
+}
 
 export type LangGraphCheckpoint = {
   threadId: string;
@@ -37,7 +45,7 @@ export async function readLangGraphApprovals(manifest: SquadManifest) {
     if (!saved || saved.closed || !Array.isArray(saved.approvals) || typeof saved.threadId !== "string" || typeof saved.assistantId !== "string") return;
     return {
       workflowId: workflow.id, threadId: saved.threadId, assistantId: saved.assistantId, approvals: saved.approvals,
-      stale: saved.revision !== workflowRevision(workflow),
+      stale: saved.revision !== langGraphRevision(manifest, workflow),
     };
   }))).filter((entry) => entry !== undefined);
 }

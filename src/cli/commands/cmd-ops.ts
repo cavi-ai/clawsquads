@@ -4,6 +4,7 @@ import { gatewayActiveWork, liveSwapRefusalLine } from "../../host/gateway-activ
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { baselinePolicyPath } from "../../host/openshell/openshell-policy.js";
 import { resolveLedgerPath } from "../../ledger/store.js";
+import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "../../manifest/squad-manifest-file.js";
 import { usesOpenShell } from "../../host/host-sandbox.js";
@@ -245,6 +246,8 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         if (!built.ok) {
           throw new Error(failureText(built));
         }
+        const refusal = squadBudgetRefusal(manifest, ledger, Date.now(), built.spec.agentId);
+        if (refusal) throw new Error(refusal);
         const issue = await acpDispatchIssue(manifest, [built.spec.agentId], api.config, "config");
         if (issue) throw new Error(issue);
         const { adapterId, port } = resolveBoardPort(manifest, { run: runClawCommand, hostConfig: api.config });

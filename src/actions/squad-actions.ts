@@ -119,7 +119,7 @@ export async function runLibrarySetupAction(deps: PanelActionDeps, manifest: Squ
   }
   const review = asRecord(args.review);
   const result = await runLibrarySetup({
-    manifest, mode, switchMemory, noPing, run: deps.run, mutateConfig,
+    manifest, mode, switchMemory, noPing, run: deps.run, mutateConfig, ledger: deps.ledger,
     callGateway: deps.callGateway, workboard: deps.workboard, boardRegistry: deps.boardAdapters, boardStateDir: deps.boardStateDir,
     matchesPreview: plan => {
       const current = reviewFor(plan);

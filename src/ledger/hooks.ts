@@ -17,7 +17,7 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
-import { isAuthorizedSharedRef, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { memberSessionSquad } from "../squad/squad-registry.js";
 import type { Ledger, LedgerAgentRun } from "./store.js";
 import { UNKNOWN_MODEL, usageModelKey } from "./model-key.js";
 
@@ -101,18 +101,8 @@ function attributeRun(deps: LedgerHooksDeps, member: string, sessionKey: string 
   if (lane) return lane;
   const squad = deps.memberSquad(member);
   if (!squad) return undefined;
-  const cardSquadId = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
-  if (cardSquadId && cardSquadId !== squad.id) {
-    if (deps.squadForId) {
-      const consumer = deps.squadForId(cardSquadId);
-      if (consumer && isAuthorizedSharedRef(squad, consumer, member)) {
-        return { squadId: consumer.id };
-      }
-      return { squadId: squad.id };
-    }
-    return { squadId: cardSquadId };
-  }
-  return { squadId: squad.id };
+  const active = memberSessionSquad(squad, member, sessionKey, deps);
+  return { squadId: active?.id ?? squad.id };
 }
 
 /**

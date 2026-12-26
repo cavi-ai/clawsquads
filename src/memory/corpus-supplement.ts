@@ -8,7 +8,8 @@
 // nothing back.
 //
 import { resolveMemberScope, writableScopes } from "../squad/squad-memory.js";
-import { isAuthorizedSharedRef, resolveSessionSquadId, sessionSquadId } from "../squad/squad-registry.js";
+import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import { factHitToCanonicalSearchResult, factToCanonicalGetResult } from "./adapters/canonical-format.js";
 import { configuredObsidianVault, readObsidianNote, searchObsidianVault } from "./adapters/obsidian-vault-adapter.js";
@@ -20,6 +21,7 @@ const CORPUS = "clawsquads";
 export type SquadMemoryCorpusSupplementDeps = {
   /** The caller's squad, by the agent id the host reports for the tool call. */
   squadForMember: (agentId: string) => SquadManifest | null;
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   /** Optional lookup by squad id for cross-squad shared service card sessions. */
   squadForId?: (squadId: string) => SquadManifest | null;
   /** Optional list of known squad ids for disambiguating hyphenated Workboard session keys. */
@@ -56,20 +58,12 @@ function parseLookup(lookup: string, squadId: string): string | undefined {
 export function createSquadMemoryCorpusSupplement(
   deps: SquadMemoryCorpusSupplementDeps,
 ): CanonicalMemoryCorpusProvider {
-  const resolveActive = (agentId: string, sessionKey?: string): { manifest: SquadManifest; isGuest: boolean } | null => {
+  const resolveActive = async (agentId: string, sessionKey?: string): Promise<{ manifest: SquadManifest; isGuest: boolean } | null> => {
+    const nativeBoard = await lookupNativeWorkboardBoard(sessionKey, deps.workboardSessionBoard);
     const home = deps.squadForMember(agentId);
     if (!home) return null;
-    if (sessionKey && deps.squadForId) {
-      const sid = resolveSessionSquadId(sessionKey, deps.squadForId, deps.squadIds?.());
-      if (!sid && sessionSquadId(sessionKey)) return null;
-      if (sid && sid !== home.id) {
-        const consumer = deps.squadForId(sid);
-        if (!consumer || !isAuthorizedSharedRef(home, consumer, agentId) ||
-            (deps.isAuthorizedConsumer && !deps.isAuthorizedConsumer(agentId, consumer.id))) return null;
-        return { manifest: consumer, isGuest: true };
-      }
-    }
-    return { manifest: home, isGuest: false };
+    const manifest = memberSessionSquad(home, agentId, sessionKey, deps, nativeBoard);
+    return manifest ? { manifest, isGuest: manifest.id !== home.id } : null;
   };
   return {
     async search(params) {
@@ -77,7 +71,7 @@ export function createSquadMemoryCorpusSupplement(
       if (!agentId) {
         return [];
       }
-      const active = resolveActive(agentId, agentSessionKey);
+      const active = await resolveActive(agentId, agentSessionKey);
       if (!active) {
         return [];
       }
@@ -112,7 +106,7 @@ export function createSquadMemoryCorpusSupplement(
       if (!agentId) {
         return null;
       }
-      const active = resolveActive(agentId, agentSessionKey);
+      const active = await resolveActive(agentId, agentSessionKey);
       if (!active) {
         return null;
       }

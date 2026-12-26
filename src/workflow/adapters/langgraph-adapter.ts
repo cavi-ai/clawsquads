@@ -18,8 +18,7 @@ import type {
 } from "../engine-adapter.js";
 import { asRecord, fail, type Failure } from "../../values.js";
 import { withWriteLock } from "../../memory/fact-file.js";
-import { workflowRevision } from "../workflow-run.js";
-import { langGraphCheckpointPath, loadLangGraphCheckpoint, saveLangGraphCheckpoint } from "./langgraph-checkpoints.js";
+import { langGraphCheckpointPath, langGraphRevision, loadLangGraphCheckpoint, saveLangGraphCheckpoint } from "./langgraph-checkpoints.js";
 
 export type LangGraphNodeSpec = {
   id: string;
@@ -451,6 +450,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         const existing = await loadLangGraphCheckpoint(file);
         const options = requestOptions(ctx, env);
         const endpointKey = endpointIdentity(endpoint.url!);
+        const revision = langGraphRevision(ctx.manifest, ctx.workflow);
         if (existing && !existing.closed) {
           if (existing.approvals.length || existing.endpoint !== endpointKey || existing.assistantId !== assistantId ||
               !/^[a-zA-Z0-9_-]+$/.test(existing.threadId)) {
@@ -464,13 +464,16 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
           return {
             ok: true, engine: "langgraph", status: closed ? "ok" : "needs_approval",
             threadId: existing.threadId, assistantId, output: recovered.output, spec,
-            approvals: recovered.approvals, stale: existing.revision !== workflowRevision(ctx.workflow),
+            approvals: recovered.approvals, stale: existing.revision !== revision,
           };
         }
         const threadRes = await fetchFn(`${endpoint.url}/threads`, {
           ...options,
           method: "POST",
-          body: JSON.stringify({ metadata: { squad_id: ctx.manifest.id, workflow_id: ctx.workflow.id, assistant_id: assistantId } }),
+          body: JSON.stringify({ metadata: {
+            squad_id: ctx.manifest.id, workflow_id: ctx.workflow.id, assistant_id: assistantId,
+            workflow_revision: revision,
+          } }),
         });
         if (!threadRes.ok) {
           return { ok: false, engine: "langgraph", errors: [`LangGraph POST /threads failed (${threadRes.status})`] };
@@ -501,7 +504,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         const output = await runRes.json();
         const { interrupted, approvals } = await resolveLangGraphInterrupts(output, fetchFn, threadUrl, options, ctx.workflow);
         if (interrupted) {
-          await saveLangGraphCheckpoint(file, { threadId, assistantId, revision: workflowRevision(ctx.workflow), endpoint: endpointKey, approvals });
+          await saveLangGraphCheckpoint(file, { threadId, assistantId, revision, endpoint: endpointKey, approvals });
         }
         return {
           ok: true,
@@ -548,7 +551,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
       const file = langGraphCheckpointPath(ctx.manifest.id, ctx.workflow.id, ctx.stateDir);
       return await withWriteLock(file, async (): Promise<WorkflowEngineRunResult> => {
         const saved = await loadLangGraphCheckpoint(file);
-        const revision = workflowRevision(ctx.workflow);
+        const revision = langGraphRevision(ctx.manifest, ctx.workflow);
         if (saved?.closed && saved.threadId === threadId) {
           return { ok: false, engine: "langgraph", errors: ["This LangGraph approval has already been resolved."] };
         }
@@ -571,6 +574,19 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         if (metadata?.squad_id !== ctx.manifest.id || metadata.workflow_id !== ctx.workflow.id || metadata.assistant_id !== assistantId) {
           return { ok: false, engine: "langgraph", errors: ["The LangGraph thread belongs to a different squad, workflow, or assistant"] };
         }
+        // A rejection can itself return another gate. Never stamp that gate with the
+        // current workflow if the original thread predates it.
+        const originalRevision = saved && !saved.closed ? saved.revision
+          : typeof metadata.workflow_revision === "string" ? metadata.workflow_revision : "";
+        if (ctx.approved && (!saved || saved.closed)) {
+          if (originalRevision !== revision) {
+            return { ok: false, engine: "langgraph", errors: ["Cannot verify the original LangGraph workflow revision."] };
+          }
+          const pending = await readLangGraphInterrupts(fetchFn, threadUrl, options, ctx.workflow);
+          if (!pending.approvals.some(gate => gate.stepId === ctx.stepId && gate.approvalId === ctx.approvalId)) {
+            return { ok: false, engine: "langgraph", errors: ["This approval does not match a pending LangGraph interrupt."] };
+          }
+        }
         const decision = { approved: ctx.approved, stepId: ctx.stepId };
         const runRes = await fetchFn(`${threadUrl}/runs/wait`, {
           ...options,
@@ -588,7 +604,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         const output = await runRes.json();
         const { interrupted, approvals } = await resolveLangGraphInterrupts(output, fetchFn, threadUrl, options, ctx.workflow);
         await saveLangGraphCheckpoint(file, {
-          threadId, assistantId, revision: saved && !saved.closed ? saved.revision : revision,
+          threadId, assistantId, revision: originalRevision,
           endpoint: endpointIdentity(endpoint.url!), approvals,
           ...(!interrupted ? { closed: true as const } : {}),
         });

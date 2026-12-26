@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10.32.1
 
@@ -33,6 +33,11 @@ jobs:
       - run: pnpm install --frozen-lockfile --prefer-offline
 
       - run: pnpm build
+
+      - name: Check packaged plugin files
+        run: |
+          npm pack --dry-run --json > "$RUNNER_TEMP/package-files.json"
+          node scripts/verify-package.mjs "$RUNNER_TEMP/package-files.json"
 
       - run: pnpm exec eslint index.ts api.ts src
 

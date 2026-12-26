@@ -276,6 +276,23 @@ describe("clawsquads status", () => {
 const fail = (stdout: string, stderr = ""): ClawCommandResult => ({ code: 1, stdout, stderr });
 
 describe("clawsquads assign", () => {
+  it("refuses new CLI cards when the squad has reached its token limit", async () => {
+    const root = await tempRoot();
+    const ledger = await tempLedger(root);
+    const now = Date.now();
+    try {
+      ledger.recordAgentRun({ runId: "spent", member: "member-one", squadId: "squad-alpha", startedAt: now - 1000,
+        endedAt: now, success: true, inputTokens: 100, outputTokens: 0, tokens: 100, calls: 1 });
+      const cli = buildCli({}, { ledger });
+      await expect(cli.run("clawsquads assign", {
+        manifest: await writeManifest(root, { budget: { tokens: 100, period: "day" } }),
+        member: "member-two", task: "Review",
+      })).rejects.toThrow(/over its budget/);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("reports board.upserted true alongside the created card", async () => {
     const root = await tempRoot();
     const run = vi

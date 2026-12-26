@@ -9,7 +9,7 @@ import {
   planLibrary,
   type LibraryMode,
 } from "./knowledge-setup.js";
-import { readHostLibraryConfig, runLibrarySetup } from "./library-run.js";
+import { readHostLibraryConfig, runLibrarySetup, type PingMembersOptions } from "./library-run.js";
 
 type RegisterCliParams = Parameters<Parameters<OpenClawPluginApi["registerCli"]>[0]>[0];
 type CliCommand = ReturnType<RegisterCliParams["program"]["command"]>;
@@ -24,6 +24,7 @@ type LibraryOptions = {
 };
 
 export type LibraryCliContext = {
+  ledger?: PingMembersOptions["ledger"];
   hostConfig?: unknown;
   logger: { info: (line: string) => void };
   writeJson: (value: unknown) => void;
@@ -70,6 +71,7 @@ export function registerLibraryCommands(command: CliCommand, ctx: LibraryCliCont
       const { manifest } = await ctx.loadManifest(opts);
       const result = await runLibrarySetup({
         manifest,
+        ledger: ctx.ledger,
         hostConfig: ctx.hostConfig,
         mode,
         switchMemory: opts.switchMemory === true,
