@@ -79,6 +79,7 @@ function planWorkflowHolds(input: {
   const heldSteps = new Set<string>();
   const awaitingApproval = new Set<string>();
   const pendingApprovals: Array<{ stepId: string; title: string; prompt: string; runner: string; waitingOn: string[] }> = [];
+  let unavailableApproval: string | undefined;
   for (const step of orderedSteps) {
     const { id: stepId, needs = [] } = step;
     const card = state.cards.get(stepId);
@@ -93,7 +94,8 @@ function planWorkflowHolds(input: {
     }
     if (!step.approval) continue;
     const gate = gateFor(step);
-    if (gate.state === "stale" || gate.state === "unavailable") return fail(gate.error);
+    if (gate.state === "stale") return fail(gate.error);
+    if (gate.state === "unavailable") unavailableApproval ??= gate.error;
     if (manualSteps.has(stepId) || gate.state !== "open") {
       heldSteps.add(stepId);
       if (!manualSteps.has(stepId)) awaitingApproval.add(stepId);
@@ -106,7 +108,7 @@ function planWorkflowHolds(input: {
       });
     }
   }
-  return { ok: true as const, heldSteps, awaitingApproval, pendingApprovals };
+  return { ok: true as const, heldSteps, awaitingApproval, pendingApprovals, unavailableApproval };
 }
 
 async function startVerifiedWorkflow(
@@ -192,7 +194,16 @@ async function startVerifiedWorkflow(
   // its approval is recorded; its descendants get theirs too and wait on it as parents.
   const holds = planWorkflowHolds({ orderedSteps, state, gateFor, manualSteps, pauseNewCards: Boolean(refusal) });
   if (!holds.ok) return holds;
-  const { heldSteps, awaitingApproval, pendingApprovals } = holds;
+  const { heldSteps, awaitingApproval, pendingApprovals, unavailableApproval } = holds;
+
+  // Restore existing holds even when the approval record cannot be read.
+  for (const stepId of awaitingApproval) {
+    const card = state.cards.get(stepId);
+    if (!card || card.archived || (!isQueuedStatus(card.status) && card.status !== "triage")) continue;
+    const reheld = await holdWorkflowStepCard(deps.run, card, deps.callGateway, port);
+    if (!reheld.ok) return fail(`step ${stepId}: ${failureText(reheld)}`);
+  }
+  if (unavailableApproval) return fail(unavailableApproval);
 
   const cardIdByStep = new Map<string, string>();
   const created: { stepId: string; cardId: string; runner: string; parents: string[] }[] = [];
@@ -220,11 +231,6 @@ async function startVerifiedWorkflow(
       if (existing) {
         cardIdByStep.set(stepId, existing.id);
         reused.push(stepId);
-        // Restore the approval hold before starting any work on this board.
-        if (held && awaitingApproval.has(stepId) && !existing.archived && (isQueuedStatus(existing.status) || existing.status === "triage")) {
-          const reheld = await holdWorkflowStepCard(deps.run, existing, deps.callGateway, port);
-          if (!reheld.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(reheld)}`] };
-        }
         if (held || existing.archived) continue;
         if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
         const card = byCardId.get(existing.id);

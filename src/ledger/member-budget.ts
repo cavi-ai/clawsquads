@@ -1,4 +1,5 @@
 import { listFirstClassMembers, listSharedMembers, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
+import { isAuthorizedSharedRef } from "../squad/squad-registry.js";
 import type { AgentRunPort, AgentUsageByMember, LedgerStatus } from "./ledger-types.js";
 
 type MemberBudgetPeriod = "day" | "week";
@@ -75,7 +76,8 @@ export function squadBudgetRefusal(
   const targets = typeof target === "string" ? new Set([target]) : target;
   const homeBudgeted = listSharedMembers(manifest).flatMap((ref) => {
     const home = targets.has(ref.id) ? homeOf(ref.id) : undefined;
-    const entry = home && home.id !== manifest.id ? listFirstClassMembers(home).find((member) => member.id === ref.id && member.budget) : undefined;
+    if (!home || !isAuthorizedSharedRef(home, manifest, ref.id)) return [];
+    const entry = listFirstClassMembers(home).find((member) => member.id === ref.id && member.budget);
     return entry ? [entry] : [];
   });
   if (!targets.size || (!manifest.budget && !homeBudgeted.length && !listFirstClassMembers(manifest).some(entry => entry.budget && targets.has(entry.id)))) return undefined;

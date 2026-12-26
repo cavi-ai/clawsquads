@@ -221,7 +221,8 @@ export async function reloadPanelSession() {
 export async function post(path, body, at, stale, _retried) {
   body.squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad.id;
   // A manifest save names the manifest it was made from; the gateway refuses it when the squad has changed since.
-  if (path === "/plugins/clawsquads/panel/manifest" && body.baseDigest === undefined) body.baseDigest = SNAPSHOT.manifestDigest;
+  var manifestSave = path === "/plugins/clawsquads/panel/manifest";
+  if (manifestSave && body.baseDigest === undefined) body.baseDigest = SNAPSHOT.manifestDigest;
   var r;
   try {
     r = await fetch(path, {
@@ -293,6 +294,10 @@ export async function post(path, body, at, stale, _retried) {
     applySkin(SNAPSHOT.skin);
   }
   clearErrors();
+  if (manifestSave && Array.isArray(parsed.warnings)) {
+    var warnings = parsed.warnings.filter(function (line) { return typeof line === "string" && line.trim(); });
+    if (warnings.length) toast(warnings.join(" "), "err");
+  }
   return parsed;
 }
 

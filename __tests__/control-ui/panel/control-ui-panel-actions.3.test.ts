@@ -163,6 +163,26 @@ describe("workflow approval gates: holds Workboard accepts", () => {
     expect(createLinkedCard).not.toHaveBeenCalled();
     expect(run).toHaveBeenCalledWith(holdCall({ status: "blocked" }));
   });
+
+  it("restores a queued approval hold before refusing to start with an unavailable ledger", async () => {
+    const createLinkedCard = workboard();
+    const start = startCard();
+    const run = boardRun(
+      { id: "c-1", status: "done", metadata: key("draft") },
+      { id: "c-2", status: "todo", updatedAt: 42, labels: signoffLabels, metadata: key("signoff") },
+    );
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-approve-"));
+    ledgerRoots.push(root);
+    const ledger = openLedger(root, { logger: { error: () => {} } });
+    const { deps } = harness({ run, createLinkedCard, startCard: start, ledger }, gated());
+
+    const result = await runPanelAction(deps, "workflow-start", { workflowId: "song-wf" });
+
+    expect(result).toEqual({ ok: false, errors: [expect.stringMatching(/^The approval record is unavailable: ./)] });
+    expect(run).toHaveBeenCalledWith(holdCall({ status: "blocked" }));
+    expect(createLinkedCard).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
 });
 
 describe("workflow approval gates", () => {

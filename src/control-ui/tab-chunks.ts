@@ -16,7 +16,7 @@ export function readTabModules(dir: URL, names: readonly string[]): string {
 }
 
 function moduleScript(name: string, text: string): string {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   let body = 0;
   while (body < lines.length && IMPORT.test(lines[body]!)) body += 1;
   return lines

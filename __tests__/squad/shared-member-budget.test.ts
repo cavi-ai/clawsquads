@@ -46,6 +46,21 @@ describe("a shared member's own budget", () => {
       expect(String((decision as { blockReason: string }).blockReason)).toContain("scout is over budget: 150 of 100 tokens");
       const allowed = await emit("before_tool_call", { toolName: "squad_assign", params: { member: "alpha-dev" } }, { agentId: "alpha-lead" });
       expect(allowed).toBeUndefined();
+
+      byMember.set("scout", {
+        ...limitedHome,
+        specialists: limitedHome.specialists.map((member) => member.id === "scout" ? { ...member, sharedWith: [] } : member),
+      });
+      const revoked = await emit("before_tool_call", { toolName: "squad_assign", params: { member: "scout" } }, { agentId: "alpha-lead" });
+      expect(revoked).toBeUndefined();
+
+      byMember.set("scout", limitedHome);
+      byMember.set("alpha-lead", {
+        ...alpha,
+        sharedMembers: alpha.sharedMembers?.map((ref) => ({ ...ref, homeSquad: "old-home" })),
+      });
+      const mismatched = await emit("before_tool_call", { toolName: "squad_assign", params: { member: "scout" } }, { agentId: "alpha-lead" });
+      expect(mismatched).toBeUndefined();
     } finally {
       ledger.close();
       await fs.rm(ledgerDir, { recursive: true, force: true });

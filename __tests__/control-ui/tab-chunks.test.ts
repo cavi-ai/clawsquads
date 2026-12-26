@@ -32,6 +32,11 @@ describe("readTabModules", () => {
     expect(readTabModules(dir, ["b", "a"])).toBe('var b = "export var kept";\nasync function c() {}\nvar local = 1;\nfunction a() {\n  return b + c();\n}\n');
   });
 
+  it("loads tab modules with Windows line endings", async () => {
+    const dir = await chunkDir({ "a.js": 'import { b } from "./b.js";\r\nexport var a = b;\r\n' });
+    expect(readTabModules(dir, ["a"])).toBe("var a = b;\n");
+  });
+
   it("refuses an import after the first statement, an export it cannot drop, and a missing module", async () => {
     const dir = await chunkDir({
       "late.js": 'export var a = 1;\nimport { b } from "./b.js";\n',

@@ -315,10 +315,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           return true;
         }
       }
-      const identityErrors = cleanupOnly ? [] : [
-        ...await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember),
-        ...docFailures.map((failure) => `Member docs not updated: ${failure}`),
-      ];
+      const identityErrors = cleanupOnly ? [] : await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
       if (!cleanupOnly) {
         const previous = new Map(current.ephemerals.map((profile) => [profile.id, profile.identity]));
         for (const profile of edit.manifest.ephemerals) {
@@ -348,7 +345,8 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           errors: ["Squad saved. Retry the save to sync identities with OpenClaw.", ...identityErrors],
         });
       } else {
-        json(res, 200, cors, { ok: true, nonce, snapshot });
+        const warnings = docFailures.map((failure) => `Saved. Member docs not updated: ${failure}`);
+        json(res, 200, cors, { ok: true, nonce, snapshot, ...(warnings.length ? { warnings } : {}) });
       }
       return true;
       });

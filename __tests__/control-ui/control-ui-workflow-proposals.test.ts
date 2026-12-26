@@ -2,7 +2,7 @@
 // the squad's pending proposals, Approve (the manifest route with approvedWorkflow) retires the
 // pending entry only after the manifest write succeeds, and workflow-reject removes one.
 import { mkdtempSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -57,6 +57,7 @@ const flow = {
 function setup(overrides: {
   writeManifest?: (file: string, manifest: SquadManifest) => Promise<void>;
   boardCards?: WorkboardCardRecord[];
+  memberWorkspace?: string;
 } = {}) {
   const routes: RouteParams[] = [];
   const api = {
@@ -73,6 +74,7 @@ function setup(overrides: {
   registerControlUiPanel(api, {
     registry: createStaticRegistry([{ id: "squad-alpha", path: manifestPath, manifest: m }]),
     run: host,
+    ...(overrides.memberWorkspace ? { hostConfig: { agents: { entries: { [m.coordinator.id]: { workspace: overrides.memberWorkspace } } } } } : {}),
     ...(overrides.boardCards ? {
       host: { ...hostAdapter, workboard: { ...hostAdapter.workboard, listCards: async () => ({ ok: true, value: overrides.boardCards! }) } },
     } : {}),
@@ -154,6 +156,36 @@ describe("pending workflow proposals in the tab", () => {
     expect(r.out.statusCode).toBe(200);
     expect(await store.list(m.id)).toEqual([]);
     expect(JSON.parse(r.out.body).snapshot.workflowProposals).toEqual([]);
+  });
+
+  it("Approve saves and retires the proposal even when member docs cannot sync", async () => {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), "wf-member-"));
+    try {
+      await writeFile(path.join(workspace, "skills"), "");
+      const { get, store, manifestRoute, manifestPath, m, ledger } = setup({ memberWorkspace: workspace });
+      try {
+        await store.put(m.id, flow, "member-one");
+        const page = await loadPage(get);
+        const response = res();
+        await manifestRoute.handler(post(PANEL_MANIFEST_PATH, {
+          nonce: page.nonce, squad: m.id, manifest: { ...m, workflows: [flow] },
+          approvedWorkflow: flow.id, approvedProposalId: page.workflowProposals[0].proposalId,
+        }), response.io);
+
+        expect(response.out.statusCode).toBe(200);
+        expect(JSON.parse(response.out.body)).toMatchObject({
+          ok: true,
+          warnings: [expect.stringContaining("Member docs not updated: member-one: ")],
+          snapshot: { workflowProposals: [] },
+        });
+        expect(await store.list(m.id)).toEqual([]);
+        expect(JSON.parse(await readFile(manifestPath, "utf8")).workflows).toMatchObject([flow]);
+      } finally {
+        ledger.close();
+      }
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
   });
 
   it.each([
