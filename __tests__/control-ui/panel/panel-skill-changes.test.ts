@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { esc, load } from "../../helpers/panel-function.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
 
 const DAY = 86_400_000;
 const row = (id: string, member: string, skillName: string, action: string, daysAgo: number, source = "workshop") => ({
@@ -231,7 +230,7 @@ describe("reading and undoing from the Skill changes block", () => {
   });
 
   it("asks in the danger dialog what Undo does before it runs: back to the saved copy, or archived when nothing older exists", () => {
-    const ask = load("skillUndoAsk", { displayNameOf: (id: string) => id.charAt(0).toUpperCase() + id.slice(1) }, extractFunction(PANEL_APP_SOURCE, "skillUndoArchives") + "\n");
+    const ask = load("skillUndoAsk", { displayNameOf: (id: string) => id.charAt(0).toUpperCase() + id.slice(1) });
     expect(ask("vale", "debugging", feed[0])).toEqual({
       title: "Undo this change to debugging?",
       message: "Undo puts debugging back to the copy saved before this change. The host saves the current text first, so Skill workshop can bring it back.",
@@ -255,8 +254,9 @@ describe("reading and undoing from the Skill changes block", () => {
         clearErrors: () => {},
         confirmDanger: async (opts: unknown) => { asked.push(opts); return answer; },
         confirmSkillUndo: async (id: string) => { undone.push(id); },
+        skillUndoAsk: (_member: string, skill: string) => ({ title: skill + "?" }),
       };
-      await load("beginSkillUndo", ctx, "function skillUndoAsk(member, skill, change) { return { title: skill + '?' }; }\n")("h2");
+      await load("beginSkillUndo", ctx)("h2");
       expect(asked).toEqual([{ title: "debugging?" }]);
       expect(undone).toEqual(answer ? ["h2"] : []);
     }

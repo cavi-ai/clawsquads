@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { loadManifestFormHelpers } from "../../helpers/manifest-form-runtime.js";
-import { extractFunction, extractVarDecl, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers, type WorkflowFixture } from "../../helpers/workflow-runtime.js";
 import { workflowFixture, workflowSnapshot, baseWorkflowState, loadParseHash, fakeWorkflowDrawerDocument } from "../../helpers/panel-app-runtime.js";
 
@@ -229,17 +228,7 @@ describe("Projects editor rows — add/remove keep every other row's typed text"
   };
   function loadEditor(state: Record<string, unknown>, live: () => Record<string, string>, render: () => void): EditorHelpers {
     const body =
-      extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-      extractVarDecl(PANEL_APP_SOURCE, "PROJECT_FIELD") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "projectRowsFromFields") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "squadFormWithProjects") + "\n" +
-      extractVarDecl(PANEL_APP_SOURCE, "DIR_HINTS") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "dirFieldSpec") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "dirBarMarkup") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "projectsEditorMarkup") + "\n" +
       "function currentForm() { return { kind: 'squad', id: 'squad', isNew: false, fields: live() }; }\n" +
-      extractFunction(PANEL_APP_SOURCE, "addProjectRow") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "removeProjectRow") + "\n" +
       "return { addProjectRow: addProjectRow, removeProjectRow: removeProjectRow, squadFormWithProjects: squadFormWithProjects, projectsEditorMarkup: projectsEditorMarkup };";
     return makeFn("state", "live", "render", body)(state, live, render) as EditorHelpers;
   }

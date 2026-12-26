@@ -55,33 +55,48 @@ import {
 import { failureText } from "../../values.js";
 
 export function registerOpsCommands(command: CliCommand, ctx: CliContext): void {
-  const { api, pluginConfig, deps, writeJson, mutateConfig, runClawCommand, registry, ledger, canWriteBindAllowlist } = ctx;
-  /** Everything the method may know about the host for one squad. */
-  const doctorContextFor = async (manifest: SquadManifest, manifestPath: string, sync: boolean): Promise<DoctorContext> => {
-    const context = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, manifest.id), hostConfig: api.config });
-    context.projectDirs = await probeProjectDirs(manifest);
-    context.ephemeralSkills = await probeEphemeralSkills(manifest, {
-      manifestDir: path.dirname(manifestPath),
-      hostAgents: context.hostAgents,
-      hostConfig: api.config,
-    });
-    if (usesOpenShell(manifest, api.config)) {
-      Object.assign(context, await probeOpenShellPolicy(api.config), { openshellBaselinePath: baselinePolicyPath() });
-    }
-    if (sync) {
-      const synced = await buildSyncContext(runClawCommand, manifest, { memoryDir: pluginConfig.memoryDir, hostConfig: api.config });
-      // `syncDoctorFields` is the one place that decides which sync facts are worth surfacing
-      // (a board or memory tree that has simply never come into being yet reads as "nothing to
-      // sync", not a warning) — the control-UI tab reads the same helper, so the CLI and the tab
-      // never again disagree about the same squad at the same head.
-      Object.assign(context, syncDoctorFields(synced));
-      if (synced.hostErrors?.length) context.hostErrors = [...(context.hostErrors ?? []), ...synced.hostErrors];
-    }
-    return context;
-  };
-  /** Every squad in the squads home as a health target; one whose manifest did not parse keeps its error. */
-  const everySquad = (): SquadHealthTarget[] =>
-    registry.list().map((entry) => ({ id: entry.id, manifestPath: entry.path, manifest: entry.manifest, ...(entry.parseError ? { parseError: entry.parseError } : {}) }));
+  registerApply(command, ctx);
+  registerUp(command, ctx);
+  registerAssign(command, ctx);
+  registerStatus(command, ctx);
+  registerList(command, ctx);
+  registerDoctor(command, ctx);
+  registerRemove(command, ctx);
+  registerDisband(command, ctx);
+}
+
+/** Everything the method may know about the host for one squad. */
+async function doctorContextFor(ctx: CliContext, manifest: SquadManifest, manifestPath: string, sync: boolean): Promise<DoctorContext> {
+  const { api, pluginConfig, runClawCommand, registry } = ctx;
+  const context = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, manifest.id), hostConfig: api.config });
+  context.projectDirs = await probeProjectDirs(manifest);
+  context.ephemeralSkills = await probeEphemeralSkills(manifest, {
+    manifestDir: path.dirname(manifestPath),
+    hostAgents: context.hostAgents,
+    hostConfig: api.config,
+  });
+  if (usesOpenShell(manifest, api.config)) {
+    Object.assign(context, await probeOpenShellPolicy(api.config), { openshellBaselinePath: baselinePolicyPath() });
+  }
+  if (sync) {
+    const synced = await buildSyncContext(runClawCommand, manifest, { memoryDir: pluginConfig.memoryDir, hostConfig: api.config });
+    // `syncDoctorFields` is the one place that decides which sync facts are worth surfacing
+    // (a board or memory tree that has simply never come into being yet reads as "nothing to
+    // sync", not a warning) — the control-UI tab reads the same helper, so the CLI and the tab
+    // never again disagree about the same squad at the same head.
+    Object.assign(context, syncDoctorFields(synced));
+    if (synced.hostErrors?.length) context.hostErrors = [...(context.hostErrors ?? []), ...synced.hostErrors];
+  }
+  return context;
+}
+
+/** Every squad in the squads home as a health target; one whose manifest did not parse keeps its error. */
+function everySquad({ registry }: CliContext): SquadHealthTarget[] {
+  return registry.list().map((entry) => ({ id: entry.id, manifestPath: entry.path, manifest: entry.manifest, ...(entry.parseError ? { parseError: entry.parseError } : {}) }));
+}
+
+function registerApply(command: CliCommand, ctx: CliContext): void {
+  const { api, pluginConfig, writeJson, mutateConfig, runClawCommand, registry, canWriteBindAllowlist } = ctx;
     command
       .command("apply")
       .description("Create squad directories and seed files, then print or apply the agent config patch")
@@ -178,7 +193,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           api.logger.info(`Note: ${PROFILE_SUPPORT_NOTE}`);
         }
       });
+}
 
+function registerUp(command: CliCommand, ctx: CliContext): void {
+  const { api, pluginConfig, writeJson, mutateConfig, runClawCommand, registry, ledger, canWriteBindAllowlist } = ctx;
     command
       .command("up")
       .description(
@@ -211,7 +229,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         }
         throwOnUpFailure(result);
       });
+}
 
+function registerAssign(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, runClawCommand, registry, ledger } = ctx;
     command
       .command("assign")
       .description(
@@ -246,7 +267,7 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         if (!built.ok) {
           throw new Error(failureText(built));
         }
-        const refusal = squadBudgetRefusal(manifest, ledger, Date.now(), built.spec.agentId);
+        const refusal = squadBudgetRefusal(manifest, ledger, Date.now(), built.spec.agentId, (id) => registry.byMember(id)?.manifest);
         if (refusal) throw new Error(refusal);
         const issue = await acpDispatchIssue(manifest, [built.spec.agentId], api.config, "config");
         if (issue) throw new Error(issue);
@@ -280,7 +301,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           api.logger.info(`board name not updated: ${board.reason}`);
         }
       });
+}
 
+function registerStatus(command: CliCommand, ctx: CliContext): void {
+  const { api, deps, writeJson, runClawCommand, registry } = ctx;
     command
       .command("status")
       .description("Show whether each squad member's workspace and shared directory exist")
@@ -301,7 +325,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           api.logger.info(line);
         }
       });
+}
 
+function registerList(command: CliCommand, ctx: CliContext): void {
+  const { api, deps, writeJson, runClawCommand, registry } = ctx;
     command
       .command("list")
       .description("Every squad in the squads home (and the config manifest outside it), with install state")
@@ -365,7 +392,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           );
         }
       });
+}
 
+function registerDoctor(command: CliCommand, cli: CliContext): void {
+  const { api, pluginConfig, writeJson, mutateConfig, runClawCommand, registry, ledger } = cli;
     command
       .command("doctor")
       .description("Check the squad against the team method: errors block provisioning, warnings inform")
@@ -383,12 +413,12 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
         if (opts.fix && !opts.all) throw new Error("--fix needs --all");
         if (opts.all) {
           if (opts.manifest?.trim() || opts.squad?.trim()) throw new Error("--all checks every squad: leave out --squad and --manifest");
-          const squads = everySquad();
+          const squads = everySquad(cli);
           await runDoctorAll(
             { api, writeJson, mutateConfig },
             {
               squads,
-              contextFor: (manifest, manifestPath) => doctorContextFor(manifest, manifestPath, opts.sync === true),
+              contextFor: (manifest, manifestPath) => doctorContextFor(cli, manifest, manifestPath, opts.sync === true),
               install: {
                 listManifests: () => squads.flatMap((squad) => (squad.manifest ? [squad.manifest] : [])),
                 ledgerUnavailable: () => ledger.unavailable,
@@ -410,13 +440,13 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
             const manifestPath = requireManifestPath(opts, registry);
             squads.push(await readSquadHealthTarget(manifestPath, opts.manifest?.trim() ? undefined : opts.squad?.trim()));
           } else {
-            squads.push(...everySquad());
+            squads.push(...everySquad(cli));
           }
-          await runSquadDoctorLint({ api, writeJson }, squads, (manifest, manifestPath) => doctorContextFor(manifest, manifestPath, opts.sync === true), opts);
+          await runSquadDoctorLint({ api, writeJson }, squads, (manifest, manifestPath) => doctorContextFor(cli, manifest, manifestPath, opts.sync === true), opts);
           return;
         }
         const { manifestPath, manifest } = await loadManifest(opts, registry);
-        const ctx = await doctorContextFor(manifest, manifestPath, opts.sync === true);
+        const ctx = await doctorContextFor(cli, manifest, manifestPath, opts.sync === true);
         const result = runSquadDoctor(manifest, ctx);
         if (opts.json) {
           writeJson({ ok: result.ok, manifestPath, findings: result.findings, build: currentBuildInfo() });
@@ -433,7 +463,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           throw new Error(`doctor: ${errors} error(s) in ${manifestPath}`);
         }
       });
+}
 
+function registerRemove(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, mutateConfig, registry } = ctx;
     command
       .command("remove")
       .description("Remove the per-member config this plugin wrote: the tool grant and the shared mount")
@@ -467,7 +500,10 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
           api.logger.info(`Detached ${detached.length} host agent(s): ${detached.join(", ")}`);
         }
       });
+}
 
+function registerDisband(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, mutateConfig, runClawCommand, registry } = ctx;
     command
       .command("disband")
       .description("Disband a squad: its agents stay with their workspaces; the squad's manifest, history, member config and squad files are removed")

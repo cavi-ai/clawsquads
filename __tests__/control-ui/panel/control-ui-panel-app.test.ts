@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction, extractVarDecl, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadParseHash } from "../../helpers/panel-app-runtime.js";
 
 type CreateHelpers = { renderCreate: () => string; createDraft: () => Record<string, unknown>; state: Record<string, unknown> };
@@ -13,41 +13,8 @@ type CreateHelpers = { renderCreate: () => string; createDraft: () => Record<str
  * catalog fetch yet) and the caller's `SNAPSHOT`. */
 function loadCreateHelpers(snapshot: Record<string, unknown>, live: unknown = null, catalog: unknown = null): CreateHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\nvar state = { live: LIVE, catalog: CATALOG };\n" +
-    extractFunction(PANEL_APP_SOURCE, "errorsMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "kebab") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "squadHome") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "deriveCreateDirs") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "createDraft") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "isStrandedSquad") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "emptyCatalog") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "catalogOrLoading") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "workspaceBasename") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "memberRows") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "DIR_HINTS") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "dirFieldSpec") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "dirBarMarkup") +
-    "\n" +
-    ["upNeedsAck", "upCanStart", "upMemberState", "startStepMarkup"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "newSandboxField") +
-    extractFunction(PANEL_APP_SOURCE, "modelRoutingFields") +
-    extractFunction(PANEL_APP_SOURCE, "explicitSetupModelFields") +
-    extractFunction(PANEL_APP_SOURCE, "renderCreate") +
-    "\nreturn { renderCreate: renderCreate, createDraft: createDraft, state: state };";
+    "var state = { live: LIVE, catalog: CATALOG };\n" +
+    "return { renderCreate: renderCreate, createDraft: createDraft, state: state };";
   const factory = makeFn("SNAPSHOT", "LIVE", "CATALOG", body) as (s: unknown, live: unknown, catalog: unknown) => CreateHelpers;
   return factory(snapshot, live, catalog);
 }
@@ -65,12 +32,7 @@ type CreateDirsHelpers = {
 function loadCreateDirsHelpers(snapshot: Record<string, unknown>, state: Record<string, unknown> = {}): CreateDirsHelpers {
   const body =
     "var state = STATE;\n" +
-    extractFunction(PANEL_APP_SOURCE, "kebab") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "squadHome") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "deriveCreateDirs") +
-    "\nreturn { deriveCreateDirs: deriveCreateDirs };";
+    "return { deriveCreateDirs: deriveCreateDirs };";
   const factory = makeFn("SNAPSHOT", "STATE", body) as (s: unknown, st: unknown) => CreateDirsHelpers;
   return factory(snapshot, state);
 }
@@ -86,10 +48,7 @@ type SquadSwitchHelpers = {
  * closed over that same object, letting a test both read and mutate it. */
 function loadSquadSwitchHelpers(snapshot: Record<string, unknown>): SquadSwitchHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "squadQuery") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "replaceSnapshot") +
-    "\nreturn { squadQuery: squadQuery, replaceSnapshot: replaceSnapshot };";
+    "return { squadQuery: squadQuery, replaceSnapshot: replaceSnapshot };";
   const factory = makeFn("SNAPSHOT", body) as (s: Record<string, unknown>) => SquadSwitchHelpers;
   return factory(snapshot);
 }
@@ -104,32 +63,22 @@ type MemberCardHelpers = {
 
 /** Evaluates `esc`, `faceMarkup`, `manifestSpecialist`, `workspaceBasename`, and `memberCard` exactly as
  * they appear in PANEL_APP_SOURCE — memberCard is self-contained (no closure over SNAPSHOT/state),
- * so it runs standalone with every argument passed in. */
+ * so it runs with every argument passed in. */
 function loadMemberCardHelpers(): MemberCardHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "faceMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "manifestSpecialist") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "workspaceBasename") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "memberCard") +
-    "\nreturn { memberCard: memberCard };";
+    "return { memberCard: memberCard };";
   return makeFn(body)() as MemberCardHelpers;
 }
 
 type InFlightHelpers = { inFlightModel: (live: unknown) => Array<{ id: string; status: string }> };
 function loadInFlightHelpers(): InFlightHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "inFlightModel") + "\nreturn { inFlightModel: inFlightModel };";
+  const body = "return { inFlightModel: inFlightModel };";
   return makeFn(body)() as InFlightHelpers;
 }
 
 function loadCardInner(): (card: Record<string, unknown>) => string {
   const body =
-    ["esc", "capitalize", "toolsWord", "memberStatus", "cardRoleLine", "loadoutChipText", "cardHasVoice", "memberCardInner"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn memberCardInner;";
+    "return memberCardInner;";
   return makeFn(body)() as (card: Record<string, unknown>) => string;
 }
 
@@ -407,7 +356,7 @@ const STRANDED_LIVE = { gateway: { ok: true, data: { atlas: { known: false }, va
 const KNOWN_LIVE = { gateway: { ok: true, data: { atlas: { known: true }, vale: { known: false } } } };
 
 describe("first load with an empty hash", () => {
-  const drawerKeyOf = makeFn(extractFunction(PANEL_APP_SOURCE, "drawerKeyOf") + "\nreturn drawerKeyOf;")() as (s: Record<string, unknown>) => string;
+  const drawerKeyOf = makeFn("return drawerKeyOf;")() as (s: Record<string, unknown>) => string;
   const one = { configured: true, members: [{ id: "solo" }], manifest: { coordinator: { id: "solo" } } };
   const many = { configured: true, members: [{ id: "a" }, { id: "b" }, { id: "c" }], manifest: { coordinator: { id: "a" } } };
 

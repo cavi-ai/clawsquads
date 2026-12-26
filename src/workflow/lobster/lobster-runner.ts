@@ -23,10 +23,11 @@ import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confi
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
-import { directStepSessionKey, latestDirectRunNumber, runDirectWorkflowStep } from "../direct/direct-runner.js";
+import { directStepSessionKey, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, lobsterWorkflowCardKey, workflowHandoffLink } from "../workflow-card-link.js";
-import { approvalBinding, approvalKey, approvedSteps, buildWorkflowStepCardSpec, heldApproval, readBoardCards, workflowCardLabels, workflowRevision, workflowRunState, workflowStepGate } from "../workflow-run.js";
+import { loadWorkflowRun } from "../workflow-gates.js";
+import { approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, readBoardCards, workflowCardLabels, workflowRevision } from "../workflow-run.js";
 import { asRecord, fail, type Failure } from "../../values.js";
 
 const DEFAULT_GATEWAY_PORT = 18789;
@@ -492,7 +493,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
       const boardPort = boardPortFor(options.manifest, { run: options.approvals.run, callGateway: options.approvals.callGateway, hostConfig: options.hostConfig, workboard: options.board });
       const board = await readBoardCards(options.approvals.run, options.manifest.id, options.approvals.callGateway, { board: boardPort });
       if (!board.ok) return fail(...board.errors);
-      const state = workflowRunState(options.manifest, options.workflow, board.cards, await latestDirectRunNumber(options.manifest.id, options.workflow.id));
+      const { state } = await loadWorkflowRun(options.manifest, options.workflow, board.cards);
       if (state.stale) return fail(state.stale);
       runNumber = state.run;
       binding = approvalKey(approvalBinding(options.workflow, state, validated.approvalSteps[0]!));
@@ -611,16 +612,16 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       const boardPort = boardPortFor(options.manifest, { run: approvals.run, callGateway: approvals.callGateway, hostConfig: options.hostConfig, workboard: options.board });
       const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway, { board: boardPort });
       if (!board.ok) return fail(...board.errors);
-      const state = workflowRunState(options.manifest, workflow, board.cards, await latestDirectRunNumber(options.manifest.id, workflow.id));
+      const workflowRun = await loadWorkflowRun(options.manifest, workflow, board.cards);
+      const { state } = workflowRun;
       if (state.run !== checkpoint.runNumber) return fail("This workflow run has ended. Cancel its Lobster checkpoint.");
       const binding = approvalKey(approvalBinding(workflow, state, step.id));
       if (binding !== checkpoint.binding) return fail("The held card has changed. Cancel the checkpoint and review the current approval.");
       const nextStep = checkpoint.pendingSteps[1];
       if (nextStep) nextBinding = approvalKey(approvalBinding(workflow, state, nextStep));
       const filter = { squad: options.manifest.id, workflow: workflow.id, run: state.run };
-      const approved = approvedSteps(ledger.listWorkflowApprovals(filter), workflow, state);
-      const gate = workflowStepGate({ manifest: options.manifest, workflow, step, state, approved });
-      if (gate.state === "stale") return fail(gate.error);
+      const gate = workflowRun.gates(ledger).gateFor(step);
+      if (gate.state === "stale" || gate.state === "unavailable") return fail(gate.error);
       if (gate.state === "waiting") return fail(`${step.title} waits on: ${gate.waitingOn.join(", ")}`);
       if (gate.state === "needs-approval") {
         if (state.cards.has(step.id) && !heldApproval(workflow, state, step)) return fail("The held card no longer matches this workflow approval.");

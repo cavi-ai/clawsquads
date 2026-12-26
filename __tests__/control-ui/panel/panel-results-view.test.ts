@@ -1,15 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { fns } from "../../helpers/panel-function.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
-const run = (params: string[], values: unknown[], body: string) => new Function(...params, body)(...values);
-const varLine = (name: string) => {
-  const m = new RegExp("var " + name + " = [^;]+;").exec(PANEL_APP_SOURCE);
-  if (!m) throw new Error("no var " + name);
-  return m[0];
-};
+const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
 
 const summaryRow = (member: string, runs: number, completed: number, failed: number) => ({
   member, runs, completed, failed, tokens: runs * 230000, tokensPerRun: runs ? 230000 : 0, cost: null, costPerRun: null,
@@ -22,11 +16,7 @@ describe("RESULTS as one hero and one table", () => {
     members: [{ id: "atlas", displayName: "Atlas", tier: "coordinator" }, { id: "vale", displayName: "Vale", tier: "specialist", role: "builder" }],
     ephemerals: [],
   };
-  const body =
-    fns(["esc", "faceMarkup", "manifestSpecialist", "workspaceBasename", "memberCard", "memberStatus", "cardRoleLine", "capitalize", "roleLineOf", "firstClassIds",
-      "ageWords", "ago", "fmtTokens", "findMember", "displayNameOf", "durationWords", "compareStamps", "renderStampCompare", "ledgerMemberSummary", "ledgerStampsFor",
-      "resultsTotals", "guardEvents", "resultsHeroMarkup", "agoSaid", "memberLive", "resultsFinishedMarkup", "renderResultsTable", "renderRoiStrip", "renderStampTimeline", "stampsWithRuns", "renderResults"]) +
-    "\nreturn renderResults;";
+  const body = "return renderResults;";
   const load = (ledger: unknown) => run(["state", "SNAPSHOT", "degradedNote"], [{ live: { ledger, gateway: { ok: false }, usage: { ok: false }, cards: { ok: false } }, catalog: null }, SNAP, () => ""], body) as () => string;
 
   it("opens with the finished sentence, a proportional bar, the facts and what a run is, then one table row per member", () => {
@@ -60,7 +50,7 @@ describe("RESULTS as one hero and one table", () => {
 });
 
 describe("durationWords", () => {
-  const durationWords = run([], [], fns(["durationWords"]) + "\nreturn durationWords;") as (ms: number) => string;
+  const durationWords = run([], [], "return durationWords;") as (ms: number) => string;
   it("reads a duration in plain words", () => {
     expect(durationWords(500)).toBe("under a second");
     expect(durationWords(42000)).toBe("42 s");
@@ -71,12 +61,7 @@ describe("durationWords", () => {
 });
 
 describe("BOARD dashboards", () => {
-  const body =
-    varLine("KANBAN_STATUSES") + "\n" + varLine("KANBAN_DONE_SHOWN") + "\n" +
-    PANEL_APP_SOURCE.slice(PANEL_APP_SOURCE.indexOf("var KANBAN_LABELS"), PANEL_APP_SOURCE.indexOf("\n", PANEL_APP_SOURCE.indexOf("var KANBAN_DOTS"))) + "\n" +
-    fns(["esc", "capitalize", "kanbanLabel", "statTileMarkup", "faceMarkup", "findMember", "displayNameOf", "dashTileWords", "dashStatusPill", "dashIsStatusSeries", "dashStatusBar", "dashTaskRows",
-      "renderTile", "findResolvedDashboard", "renderDashboards"]) +
-    "\nreturn renderDashboards;";
+  const body = "return renderDashboards;";
   const tiles = [
     { kind: "number", title: "Standing", unit: "members", value: 3 },
     { kind: "number", title: "Spawnable", unit: "aspects", value: 2 },
@@ -109,7 +94,7 @@ describe("BOARD dashboards", () => {
 });
 
 describe("JOURNEY who is doing what", () => {
-  const body = fns(["humanizeId", "findMember", "displayNameOf", "ageWords", "journeyWhoWord", "journeyWhoCard", "journeyWhoRows"]) + "\nreturn journeyWhoRows;";
+  const body = "return journeyWhoRows;";
   const NOW = Date.now();
   const rows = (list: unknown[], heroes: string[]) =>
     run(["state", "SNAPSHOT"], [{ live: { cards: { ok: true, data: { list } } } }, { members: [] }], body)({
@@ -142,9 +127,9 @@ describe("JOURNEY who is doing what", () => {
 });
 
 describe("JOURNEY road layout", () => {
-  const H = Number(/var JOURNEY_H = (\d+);/.exec(PANEL_APP_SOURCE)![1]);
+  const H = run([], [], "return JOURNEY_H;") as number;
   const STACK = 110;
-  const nodeY = run([], [], varLine("JOURNEY_LABEL_STACK") + "\n" + fns(["journeyNodeY"]) + "\nreturn journeyNodeY;") as (k: number, h: number) => number;
+  const nodeY = run([], [], "return journeyNodeY;") as (k: number, h: number) => number;
 
   it("leaves room under the lowest node for its title, status and member chip", () => {
     for (let count = 1; count <= 12; count++) {

@@ -1,0 +1,50 @@
+{
+  "name": "a member's own fact stays out of another member's recall",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_memory_store",
+      "agent": "studio-dev",
+      "params": {
+        "text": "My notes on the flaky upload tests."
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "Remembered in delivery/studio-dev memory"
+        ]
+      }
+    },
+    {
+      "call": "squad_memory_recall",
+      "agent": "studio-qa",
+      "params": {
+        "query": "flaky upload tests"
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "Nothing in quality/studio-qa memory matches that."
+        ],
+        "details": {
+          "hits": []
+        }
+      }
+    },
+    {
+      "call": "squad_memory_recall",
+      "agent": "studio-dev",
+      "params": {
+        "query": "flaky upload tests"
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "My notes on the flaky upload tests."
+        ]
+      }
+    }
+  ]
+}

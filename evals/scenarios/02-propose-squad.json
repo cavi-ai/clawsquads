@@ -1,0 +1,95 @@
+{
+  "name": "a squad proposal is checked: a sound one waits for the operator, a broken one lists its errors",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_propose",
+      "agent": "studio-lead",
+      "params": {
+        "goal": "Ship a podcast",
+        "squad": {
+          "id": "podcast",
+          "name": "Podcast",
+          "sandbox": {
+            "enabled": false
+          },
+          "coordinator": {
+            "id": "pod-lead",
+            "name": "Producer",
+            "role": "producer",
+            "source": "agent",
+            "why": "Plans each episode."
+          },
+          "specialists": [
+            {
+              "id": "pod-editor",
+              "name": "Editor",
+              "role": "editor",
+              "domain": "audio",
+              "source": "agent",
+              "why": "Cuts the audio."
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "for squad podcast is pending. Open the ClawSquads tab to approve."
+        ],
+        "details": {
+          "doctor": {
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_propose",
+      "agent": "studio-lead",
+      "params": {
+        "goal": "Broken",
+        "squad": {
+          "id": "Bad Id",
+          "name": "Bad",
+          "coordinator": {
+            "id": "studio-lead",
+            "role": "planner",
+            "source": "host",
+            "why": "Plans."
+          },
+          "specialists": []
+        }
+      },
+      "expect": {
+        "ok": false,
+        "text": [
+          "cannot be approved until these errors are fixed",
+          "id: ids use lower-kebab"
+        ]
+      }
+    },
+    {
+      "call": "squad_propose",
+      "agent": "studio-lead",
+      "params": {
+        "goal": "No reasons",
+        "squad": {
+          "id": "quiet",
+          "name": "Quiet",
+          "coordinator": {
+            "id": "quiet-lead",
+            "role": "planner",
+            "source": "agent"
+          },
+          "specialists": []
+        }
+      },
+      "expect": {
+        "error": "squad.coordinator.why"
+      }
+    }
+  ]
+}

@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
 import { buildPanelSnapshot } from "../../src/control-ui/panel/panel-data.js";
 import { createSwrCache } from "../../src/control-ui/data/stores/swr-cache.js";
-import { extractFunction } from "../helpers/runtime-source.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { readSquadStatus } from "../../src/squad/health/squad-status.js";
 

@@ -1,5 +1,20 @@
+import { PANEL_VALUES } from "../../panel-values.js";
+import { PANEL_NAMING_THEMES, SNAPSHOT, enterSquad, esc, replaceSnapshot, state } from "../core/01-squad-query.js";
+import { humanizeId } from "../core/01b-creature-face.js";
+import { JOURNEY_BANNER_RANK, displayNameOf, journeyMotionOn } from "./03-card-retry-button.js";
+import { journeyDrawerOpen, journeyMoments, journeyParallax, journeyPlace, journeyPlayMoments, journeyReplayStart, journeyShowWorld } from "./03a-journey-who-card.js";
+import { journeyBattleAfterRender } from "./03b-journey-battle.js";
+import { journeyCameraStep, journeyTheaterOn, journeyTheaterSet } from "./03c-journey-theater.js";
+import { JOURNEY_FOCUS_QUIET, journeyEdgeGo, journeyEdgesSync } from "./03d-journey-edges.js";
+import { catalogOrLoading, isStrandedSquad } from "../squad/04b-empty-catalog.js";
+import { errorsMarkup, setErrors } from "../forms/09-field-markup.js";
+import { post, progressMarkup } from "../core/11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { askAgentMarkup } from "../drawers/12a-welcome-view.js";
+import { openStartStep, proposalsMarkup, startStepMarkup } from "../drawers/12b-create-starter.js";
+import { DIR_HINTS, dirBarMarkup } from "../core/13-loadout-set.js";
 /** After the rebuild: positions, scroll, the one-off moments, the fight's beat, the blocked-shake ledger, focus. */
-function journeyAfterRender(ctx) {
+export function journeyAfterRender(ctx) {
   var view = document.getElementById("view-journey");
   if (!view) return;
   if (state.view !== "#journey") return;
@@ -33,12 +48,12 @@ function journeyAfterRender(ctx) {
   }
 }
 /** Where the road starts scrolled: its card in play a third of the way in, else a stopped one, the next one up, the first. */
-function journeyLeadLeft(strip) {
+export function journeyLeadLeft(strip) {
   var lead = strip.querySelector(".jnode.active") || strip.querySelector(".jnode.blocked") || strip.querySelector(".jnode.ahead") || strip.querySelector(".jnode");
   return lead ? Math.max(0, lead.offsetLeft - strip.clientWidth / 3) : 0;
 }
 /** The one banner a poll's events earn: the highest-ranked event; an appearing enemy is quiet (no fanfare). */
-function journeyBanner(events) {
+export function journeyBanner(events) {
   for (var r = 0; r < JOURNEY_BANNER_RANK.length; r++) {
     for (var i = 0; i < events.length; i++) {
       if (events[i].type !== JOURNEY_BANNER_RANK[r]) continue;
@@ -132,7 +147,7 @@ if (typeof window !== "undefined" && window.addEventListener) window.addEventLis
 // ---------------------------------------------------------------------------------------------
 // CREATE view: the New squad form (preset, derived-or-typed id, advanced directories). Reuses post()/replaceSnapshot();
 // the server side is create-squad.ts behind the nonce-gated action route.
-function kebab(text) {
+export function kebab(text) {
   return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 }
 /** "<squadsDir>/<id or the placeholder>" — the CREATE view's Files-preview home directory. Only the
@@ -141,7 +156,7 @@ function kebab(text) {
 function squadHome(id) {
   return (SNAPSHOT.squadsDir || "") + "/" + (id || "<id>");
 }
-function createDraft() {
+export function createDraft() {
   // No preset preselected: the members checklist is the primary path; members/coordinator start empty
   // and fill in check order via toggleMember/setCoordinator.
   if (!state.create) {
@@ -157,7 +172,7 @@ function createDraft() {
 }
 /** The CREATE draft's derived id/home/sharedDir/privateRoot: id falls back to kebab(name) unless idEdited;
  * sharedDir/privateRoot fall back to <home>/shared and <home>/private unless edited. Pure; shared by renderCreate and the input-preview listener. */
-function deriveCreateDirs(draft) {
+export function deriveCreateDirs(draft) {
   var id = draft.idEdited ? draft.id : kebab(draft.name);
   var dirsBase = id ? (SNAPSHOT.squadsDir || "") + "/" + id : "";
   return {
@@ -169,14 +184,14 @@ function deriveCreateDirs(draft) {
 }
 /** The last path segment of a workspace dir, for the Members checklist's meta line — display only,
  * unrelated to deriveDomain()'s server-side domain derivation (host-member-derive.ts). */
-function workspaceBasename(workspace) {
+export function workspaceBasename(workspace) {
   if (!workspace) return "no workspace";
   var parts = String(workspace).split("/");
   return parts[parts.length - 1] || String(workspace);
 }
 /** New draft with id added to or removed from members per checked (check order). The coordinator becomes the first
  * remaining member when it is unchecked or unset. */
-function toggleMember(draft, id, checked) {
+export function toggleMember(draft, id, checked) {
   var members = (draft.members || []).slice();
   var idx = members.indexOf(id);
   if (checked && idx === -1) members.push(id);
@@ -188,7 +203,7 @@ function toggleMember(draft, id, checked) {
 }
 /** New draft with id as coordinator; id is added to members first when it was not already checked — the
  * coordinator radio doubles as a checkbox so picking a coordinator is never blocked on checking them first. */
-function setCoordinator(draft, id) {
+export function setCoordinator(draft, id) {
   var members = (draft.members || []).slice();
   if (members.indexOf(id) === -1) members.push(id);
   return Object.assign({}, draft, { members: members, coordinator: id });
@@ -231,7 +246,7 @@ function memberRows(catalog, draft) {
 /** The create-squad action args from a CREATE draft: supports pure host checklist, pure preset,
  * AND hybrid preset + hostOverrides/members without dropping roleModels/memberNames/skin/namingTheme.
  * Auto-selects the first verified local model from the catalog for prefer-local / local-only when available. */
-function createArgs(draft, suggestedLocal) {
+export function createArgs(draft, suggestedLocal) {
   var id = String(draft.id || "").trim();
   var preset = draft.preset || "";
   var members = draft.members || [];
@@ -307,7 +322,7 @@ function createArgs(draft, suggestedLocal) {
   if (draft.privateRoot) out.privateRoot = draft.privateRoot;
   return out;
 }
-function modelRoutingFields(attr, draft, managed) {
+export function modelRoutingFields(attr, draft, managed) {
   var mode = draft.modelRouting || "current";
   var html = '<label>Use local models?<select ' + attr + '="modelRouting">' +
     '<option value="current"' + (mode === "current" ? " selected" : "") + '>Keep current routing</option>' +
@@ -332,7 +347,7 @@ function modelRoutingFields(attr, draft, managed) {
   html += '<details data-keep="gguf"' + (lookup.family ? ' open' : '') + '><summary>Find a GGUF model</summary>' +
     '<p>Choose llama.cpp in <code>openclaw onboard</code> for a hardware recommendation.</p>' +
     '<div class="row"><select data-gguf-family aria-label="Model family">' +
-      __TAB_GGUF_FAMILIES__.map(function (family) {
+      PANEL_VALUES.GGUF_FAMILIES.map(function (family) {
         return '<option' + (lookup.family === family ? " selected" : "") + '>' + family + '</option>';
       }).join("") + '</select><button type="button" class="btn ghost sm" data-gguf-search' + (lookup.busy ? " disabled" : "") + '>' +
       (lookup.busy ? "Searching…" : "Search Hugging Face") + '</button></div>';
@@ -348,7 +363,7 @@ function modelRoutingFields(attr, draft, managed) {
   html += "</details>";
   return html;
 }
-function explicitSetupModelFields(draft, preset, attr) {
+export function explicitSetupModelFields(draft, preset, attr) {
   if (!preset || !preset.coordinator) return "";
   var mode = draft.modelRouting || "current";
   var modelsSrc = state.catalog && state.catalog.models;
@@ -437,14 +452,14 @@ function presetPersonalizationFields(draft, preset) {
     "</div></details>"
   );
 }
-function newSandboxField(attribute, selected, attached) {
+export function newSandboxField(attribute, selected, attached) {
   var options = [["openshell", "OpenShell"], ["docker", "Docker"], ["off", "Off"]];
   var label = attached ? "Sandbox for new agents" : "Sandbox";
   return '<label>' + label + '<select ' + attribute + '>' + options.map(function (option) {
     return '<option value="' + option[0] + '"' + ((selected || "openshell") === option[0] ? " selected" : "") + ">" + option[1] + "</option>";
   }).join("") + "</select></label>";
 }
-function renderCreate() {
+export function renderCreate() {
   var d = createDraft();
   var presets = SNAPSHOT.presets || [];
   var optHtml = '<option value=""' + (d.preset === "" ? " selected" : "") + ">Agents on this gateway</option>";
@@ -548,13 +563,13 @@ function renderCreate() {
   );
 }
 /** A squad created from the empty-install shell (CREATE only) needs the full shell: reopen the frame on it, carrying the given hash. */
-function reopenOnSquad(id, hash) {
+export function reopenOnSquad(id, hash) {
   var u = new URL(location.href);
   u.searchParams.set("squad", id);
   u.hash = hash;
   location.replace(u.toString());
 }
-async function submitCreate() {
+export async function submitCreate() {
   var d = createDraft();
   d.coordinatorModel = "";
   d.specialistModel = "";
@@ -600,5 +615,5 @@ async function submitCreate() {
   }
   replaceSnapshot(parsed.snapshot);
   enterSquad();
-  openStartStep("");
+  void openStartStep("");
 }

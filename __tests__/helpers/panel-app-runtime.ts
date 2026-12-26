@@ -1,6 +1,5 @@
-// Pieces of the panel's tab script evaluated on their own, and the fixtures the tab tests hand them.
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
-import { extractFunction, extractVarDecl, makeFn } from "./runtime-source.js";
+// The panel's tab script as tests drive it, and the fixtures the tab tests hand it.
+import { loadTab } from "./tab-script.js";
 import type { DoctorFindingLike, WorkflowFixture, WorkflowStepFixture } from "./workflow-runtime.js";
 
 // Scan skills (/add=scan): the checklist, "Add checked"'s confirm step and the "Ask <coordinator>"
@@ -38,9 +37,7 @@ export type ScanHelpers = {
   leadScanSource: (lead: string, discover: unknown[] | null, unscanned: { memberId: string; reason: string }[]) => { ok: boolean; data?: unknown[]; reason?: string } | null;
 };
 
-/** Evaluates the scan-skills code exactly as it appears in PANEL_APP_SOURCE, with
- * `post`/`render`/`poll`/`go` injected as free variables. postScanEphemerals/confirmScanAdd/
- * runScanAsk/approveScanProposal are async, so the `async` keyword extractFunction strips is put back. */
+/** The scan-skills feature of the tab script, with `post`/`render`/`poll`/`go` replaced. */
 export function loadScanHelpers(
   snapshot: Record<string, unknown>,
   state: Record<string, unknown>,
@@ -49,60 +46,7 @@ export function loadScanHelpers(
   poll: () => void,
   go: (hash: string) => void,
 ): ScanHelpers {
-  const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "errorsMarkup") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanDraft") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanSource") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanLead") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "leadScanSource") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanCandidates") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanSkillGroups") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanExcludedReason") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanEvidenceMarkup") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanCandidateRowMarkup") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanExcludedRowMarkup") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "buildScanEphemerals") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "optionsMarkup") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "modelChoiceRows") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanModelSelectMarkup") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "applyScanModels") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "rememberScanModel") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "scanEphemeralPreviewMarkup") + "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SCAN_PROPOSAL_SAFE_FIELDS") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "safeScanProposalEphemeral") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "pairScanProposal") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "coordinatorSessionKey") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "sessionKeyLine") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderScanChecklist") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderScanConfirm") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "coordinatorSessionKey") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "sessionKeyLine") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderScanProposal") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderScanSkills") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "beginScanConfirm") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "cancelScanConfirm") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "discardScanProposal") + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "postScanEphemerals") + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "confirmScanAdd") + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "runScanAsk") + "\n" +
-    "async " + extractFunction(PANEL_APP_SOURCE, "approveScanProposal") + "\n" +
-    "return { scanSkillGroups: scanSkillGroups, scanExcludedReason: scanExcludedReason, " +
-    "buildScanEphemerals: buildScanEphemerals, pairScanProposal: pairScanProposal, " +
-    "renderScanSkills: renderScanSkills, beginScanConfirm: beginScanConfirm, " +
-    "cancelScanConfirm: cancelScanConfirm, discardScanProposal: discardScanProposal, " +
-    "postScanEphemerals: postScanEphemerals, confirmScanAdd: confirmScanAdd, " +
-    "runScanAsk: runScanAsk, approveScanProposal: approveScanProposal, scanLead: scanLead, leadScanSource: leadScanSource, " +
-    "rememberScanModel: rememberScanModel };";
-  const factory = makeFn("SNAPSHOT", "state", "post", "render", "poll", "go", body) as (
-    snap: unknown,
-    st: unknown,
-    p: unknown,
-    r: unknown,
-    pl: unknown,
-    g: unknown,
-  ) => ScanHelpers;
-  return factory(snapshot, state, post, render, poll, go);
+  return loadTab({ SNAPSHOT: snapshot, state, post, render, poll, go }, { plainJobs: true }) as unknown as ScanHelpers;
 }
 
 export function workflowStep(id: string, title: string, runner: string, extra: Partial<WorkflowStepFixture> = {}): WorkflowStepFixture {
@@ -146,37 +90,19 @@ export function baseWorkflowState(overrides: Record<string, unknown> = {}): Reco
   };
 }
 
-/** Pulls the module-level `var VIEWS = [...]` declaration line out of the runtime source, so the
- * parseHash loader below stays in lockstep with the real array instead of a hand-copied one. */
-export function extractViewsDecl(source: string): string {
-  const marker = "var VIEWS = ";
-  const start = source.indexOf(marker);
-  if (start === -1) throw new Error("VIEWS declaration not found in runtime source");
-  const end = source.indexOf(";", start);
-  return source.slice(start, end + 1);
-}
-
 export type HashState = { view: string; node: string | null; add: string | null; move: string | null };
 
 export type ParseHashHelpers = { parseHash: () => void; getState: () => HashState };
 
-/** Evaluates `parseHash` (and the `isStrandedSquad`/`landingView` helpers it calls)
- * exactly as they appear in PANEL_APP_SOURCE, with its own `state`/`VIEWS` scaffolding and an
- * injected `location` (there is no DOM `location` global in this environment) closed over the
- * caller's `SNAPSHOT`. `live` seeds `state.live` — null (the default) matches a fresh page load
- * before the first poll() resolves. */
+/** The tab script's `parseHash` on a page at `hash`, closed over the caller's `SNAPSHOT`. `live` seeds
+ * `state.live`: null (the default) matches a fresh page load before the first poll() resolves. */
 export function loadParseHash(snapshot: Record<string, unknown>, hash: string, live: unknown = null): ParseHashHelpers {
-  const body =
-    extractViewsDecl(PANEL_APP_SOURCE) +
-    '\nvar state = { view: "#fight", node: null, add: null, move: null, live: LIVE };\n' +
-    extractFunction(PANEL_APP_SOURCE, "isStrandedSquad") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "landingView") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "parseHash") +
-    "\nreturn { parseHash: parseHash, getState: function () { return state; } };";
-  const factory = makeFn("SNAPSHOT", "location", "LIVE", body) as (s: unknown, l: unknown, live: unknown) => ParseHashHelpers;
-  return factory(snapshot, { hash: hash }, live);
+  const tab = loadTab({
+    SNAPSHOT: snapshot,
+    location: { hash, pathname: "/plugins/clawsquads/panel", search: "" },
+    state: { view: "#fight", node: null, add: null, move: null, live },
+  });
+  return { parseHash: tab.parseHash, getState: () => tab.state };
 }
 
 export type FakeInputLike = { dataset: { f?: string }; type?: string; checked?: boolean; value: string };
@@ -210,15 +136,9 @@ export type MoveHelpers = {
   actionBody: (move: string, form: { id?: string; fields: Record<string, unknown> } | null) => ActionBodyResult;
 };
 
-/** Evaluates `stripFor` and `actionBody` exactly as they appear in PANEL_APP_SOURCE — both are
- * self-contained (no closure over SNAPSHOT/state), so each is extracted and run standalone. */
+/** The tab script's `stripFor` and `actionBody`. */
 export function loadMoveHelpers(): MoveHelpers {
-  const body =
-    extractFunction(PANEL_APP_SOURCE, "stripFor") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "actionBody") +
-    "\nreturn { stripFor: stripFor, actionBody: actionBody };";
-  return makeFn(body)() as MoveHelpers;
+  return loadTab() as unknown as MoveHelpers;
 }
 
 export type FakeElement = { value: string; textContent: string; matches: (selector: string) => boolean };
@@ -231,97 +151,22 @@ export type TeamCheckHelpers = {
   syncFindings: (findings: DoctorFindingLike[] | undefined, code: string) => DoctorFindingLike[];
 };
 
-/** Evaluates `esc`, `teamCheckModel`, `syncFindings`, `renderSyncBlock`, and `renderTeamCheck`
- * exactly as they appear in PANEL_APP_SOURCE, closed over the caller's `SNAPSHOT` (the strip reads
+/** The tab script's Team check strip, closed over the caller's `SNAPSHOT` (the strip reads
  * `SNAPSHOT.doctor`) and a fresh `state` (renderSyncBlock reads state.reconcileBusy/reconcileResult;
  * both default false/null unless the caller's `state` overrides them). */
 export function loadTeamCheckHelpers(snapshot: Record<string, unknown>, state: Record<string, unknown> = {}): TeamCheckHelpers {
-  const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\nvar state = { reconcileBusy: false, reconcileResult: null };\nObject.assign(state, STATE);\n" +
-    extractFunction(PANEL_APP_SOURCE, "teamCheckModel") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "syncFindings") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderSyncBlock") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "capitalize") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "openshellFindingParts") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "teamCheckLine") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderTeamCheck") +
-    "\nreturn { renderTeamCheck: renderTeamCheck, teamCheckModel: teamCheckModel, syncFindings: syncFindings };";
-  const factory = makeFn("SNAPSHOT", "STATE", body) as (
-    s: Record<string, unknown>,
-    st: Record<string, unknown>,
-  ) => TeamCheckHelpers;
-  return factory(snapshot, state);
+  return loadTab({ SNAPSHOT: snapshot, state: { reconcileBusy: false, reconcileResult: null, ...state } }) as unknown as TeamCheckHelpers;
 }
 
 export type FieldMarkupHelpers = {
   fieldMarkup: (key: string, value: string, form: { kind: string; id: string; fields: Record<string, string> }) => string;
 };
 
-/** Evaluates `esc`, `splitList`, `CUSTOM_SENTINEL`, `CHOICES`, `FIELD_LABELS`, `fieldFindings`,
- * `choiceMarkup`, and `fieldMarkup` exactly as they appear in PANEL_APP_SOURCE, closed over a fresh
- * `state` (catalog seeded from the caller) and the caller's `SNAPSHOT` (fieldFindings reads
- * SNAPSHOT.doctor/manifest). The "skin" key's branch also
- * needs SKIN_CUSTOMIZE_SENTINEL/SKIN_TOKEN_KEYS/SKIN_SHAPE_FIELDS/SKIN_SHAPE_DEFAULTS/kebab/
- * capitalize/normalizeColorInputHex/skinDraftCollision/skinEditorMarkup in scope. */
+/** The tab script's `fieldMarkup`, closed over the caller's `SNAPSHOT` and a fresh `state` whose
+ * catalog is `catalog`. */
 export function loadFieldMarkupHelpers(snapshot: Record<string, unknown>, catalog: unknown = null): FieldMarkupHelpers {
-  const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "splitList") +
-    "\nvar state = { catalog: CATALOG, stock: CATALOG && CATALOG.stockTemplates };\n" +
-    extractFunction(PANEL_APP_SOURCE, "catalogStock") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "TEMPLATE_ROLE_REFS") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "CUSTOM_SENTINEL") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_CUSTOMIZE_SENTINEL") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_TOKEN_KEYS") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_SHAPE_FIELDS") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "SKIN_SHAPE_DEFAULTS") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "CHOICES") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "FIELD_LABELS") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "kebab") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "capitalize") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "normalizeColorInputHex") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "skinDraftCollision") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "skinEditorMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "fieldFindings") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "optionsMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "modelChoiceRows") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "choiceMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "catalogSandboxBackend") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "runsInShowsDocker") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "runsInFieldMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "fieldMarkup") +
-    "\nreturn { fieldMarkup: fieldMarkup };";
-  const factory = makeFn("SNAPSHOT", "CATALOG", body) as (s: unknown, c: unknown) => FieldMarkupHelpers;
-  return factory(snapshot, catalog);
+  const stock = catalog && (catalog as { stockTemplates?: unknown }).stockTemplates;
+  return loadTab({ SNAPSHOT: snapshot, state: { catalog, stock } }) as unknown as FieldMarkupHelpers;
 }
 
 export function scanSnapshot(coordinatorId = "orion-lead", ephemerals: Record<string, unknown>[] = []) {

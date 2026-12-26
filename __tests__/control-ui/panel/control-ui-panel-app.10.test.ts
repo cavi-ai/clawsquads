@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
+import { tabFn, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers, type DoctorFindingLike, type WorkflowStartEntry } from "../../helpers/workflow-runtime.js";
 import { loadScanHelpers, workflowStep, workflowFixture, workflowSnapshot, baseWorkflowState } from "../../helpers/panel-app-runtime.js";
 
@@ -100,10 +99,7 @@ describe("runWorkflowStart / renderWorkflowStartResult — created/reused/guidan
     await api.runWorkflowStart(gated.id);
     expect(post).toHaveBeenCalledTimes(1);
     const name = engine === "lobster" ? "resumeWorkflowLobster" : "resumeWorkflowLangGraph";
-    const entry = engine === "lobster" ? "workflowLobsterEntry" : "workflowLangGraphEntry";
-    const resume = new Function("SNAPSHOT", "state", "post", "render", "poll",
-      extractFunction(PANEL_APP_SOURCE, entry) + "\nasync " + extractFunction(PANEL_APP_SOURCE, name) + "\nreturn " + name,
-    )(snapshot, state, post, vi.fn(), vi.fn());
+    const resume = tabFn("SNAPSHOT", "state", "post", "render", "poll", "return " + name)(snapshot, state, post, vi.fn(), vi.fn());
     if (engine === "lobster") await resume(gated.id, "approve");
     else await resume(gated.id, "0", "approve");
     expect(post.mock.calls[1][1]).toMatchObject(engine === "lobster"
@@ -140,9 +136,7 @@ describe("runWorkflowStart / renderWorkflowStartResult — created/reused/guidan
     const poll = vi.fn();
     const api = loadWorkflowHelpers(snapshot, state, async () => ({ ok: true, engine: "direct", status: "ok" }), vi.fn(), poll, vi.fn());
     const pending = api.runWorkflowStart(gated.id);
-    new Function("state", "SNAPSHOT", "newDashboardDesigner", "clearErrors", "applySkin", "refreshTitle", "go", "poll",
-      "var CATALOG_GEN = 0, CATALOG_LOADING = false;\n" + extractFunction(PANEL_APP_SOURCE, "enterSquad") + "\nenterSquad();",
-    )(state, snapshot, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
+    tabFn("state", "SNAPSHOT", "newDashboardDesigner", "clearErrors", "applySkin", "refreshTitle", "go", "poll", "enterSquad();")(state, snapshot, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
     await pending;
     expect(state.workflowStart).toBeNull();
     expect(poll).not.toHaveBeenCalled();
@@ -271,14 +265,12 @@ describe("renderWorkflowsBlock / renderWorkflowCard — absent for a squad with 
   });
 
   it("asks in the danger dialog before deleting a workflow, and deletes only on its red button", async () => {
-    const body =
-      extractFunction(PANEL_APP_SOURCE, "workflowDeleteAsk") + "\n" +
-      extractFunction(PANEL_APP_SOURCE, "askDeleteWorkflow") + "\nreturn askDeleteWorkflow;";
+    const body = "return askDeleteWorkflow;";
     for (const answer of [false, true]) {
       const asked: unknown[] = [];
       const deleted: Array<[string, string]> = [];
       const snapshot = { manifestDigest: "shown", manifest: { workflows: [{ id: "dev-team", name: "Dev team" }] } };
-      const ask = new Function("state", "SNAPSHOT", "confirmDanger", "deleteWorkflow", body)(
+      const ask = tabFn("state", "SNAPSHOT", "confirmDanger", "deleteWorkflow", body)(
         { workflowSaveBusy: false },
         snapshot,
         async (opts: unknown) => { asked.push(opts); snapshot.manifestDigest = "changed"; return answer; },
@@ -339,12 +331,11 @@ type HostScanHelpers = {
   hostScanProposals: (scan: HostScan | null) => { id: string; purpose: string; skills: string[] }[];
 };
 
-/** Evaluates the ADD Existing-agent "Their ephemerals" helpers exactly as they appear in PANEL_APP_SOURCE. */
+/** The ADD Existing-agent "Their ephemerals" helpers of the tab script. */
 function loadHostScanHelpers(): HostScanHelpers {
   const body =
     'var state = {}; var SNAPSHOT = { members: [{ id: "vale", displayName: "Vale" }] };\n' +
-    ["esc", "displayNameOf", "findMember", "unscannedMarkup", "hostScanMarkup", "hostScanAfterResponse", "hostScanProposals"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { hostScanMarkup: hostScanMarkup, hostScanAfterResponse: hostScanAfterResponse, hostScanProposals: hostScanProposals };";
+    "return { hostScanMarkup: hostScanMarkup, hostScanAfterResponse: hostScanAfterResponse, hostScanProposals: hostScanProposals };";
   return makeFn(body)() as HostScanHelpers;
 }
 
@@ -443,8 +434,7 @@ describe("SCAN SKILLS for any lead (/add=scan:<id>)", () => {
 
 describe("SYNC while the sync facts are still loading", () => {
   it("says checking instead of claiming in sync", () => {
-    const body =
-      ["esc", "syncFindings", "renderSyncBlock"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") + "\nreturn renderSyncBlock;";
+    const body = "return renderSyncBlock;";
     const render = (snapshot: unknown) => makeFn("SNAPSHOT", "state", body)(snapshot, { reconcileBusy: false, reconcileResult: null })() as string;
     const pending = render({ syncPending: true, doctor: [] });
     expect(pending).toContain("Board: checking…");

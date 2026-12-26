@@ -1,5 +1,10 @@
+import { manifestSpecialist } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, faceMarkup, state } from "../core/01-squad-query.js";
+import { humanizeId } from "../core/01b-creature-face.js";
+import { workspaceBasename } from "../journey/04-journey-after-render.js";
+import { findEphemeral } from "../squad/04b-empty-catalog.js";
 /** The agent and optional role named by an /add=host:<id>?role=<role> link. */
-function hostAddPick(field) {
+export function hostAddPick(field) {
   if (!state.add || state.add.indexOf("host:") !== 0) return "";
   var target = state.add.slice(5);
   var query = target.indexOf("?");
@@ -8,7 +13,7 @@ function hostAddPick(field) {
 }
 
 /** The From-a-Template form: a specialist up creates with templates add; a host role by default. */
-function formForTemplate() {
+export function formForTemplate() {
   return {
     kind: "member",
     id: "",
@@ -22,7 +27,7 @@ function formForTemplate() {
 // ADD opens the wizard drawer; SQUAD SETTINGS opens the squad form.
 /** GIVE WORK form fields: assignMember defaults to the manifest coordinator, else the first member.
  * priority/notes are Advanced; task/assignMember are simple. */
-function formForAssign() {
+export function formForAssign() {
   var coordinatorId = SNAPSHOT.manifest && SNAPSHOT.manifest.coordinator ? SNAPSHOT.manifest.coordinator.id : "";
   var firstMember = SNAPSHOT.members[0];
   var assignMember = coordinatorId || (firstMember ? firstMember.id : "");
@@ -33,7 +38,7 @@ function formForAssign() {
 }
 
 /** CHANGE FACE's form: memberId names the member the drawer was opened from, so id alone carries it through actionBody(). */
-function formForIdentity(memberId) {
+export function formForIdentity(memberId) {
   var fields = { name: "", emoji: "" };
   if (!findEphemeral(memberId)) fields.avatar = "";
   return {
@@ -44,7 +49,7 @@ function formForIdentity(memberId) {
 
 /** The SQUAD stage's action strip, filtered to the snapshot and live data (DISPATCH BOARD needs live.cards.ok). Pure over
  * its two arguments. DESIGN WORKFLOW opens /add=workflow unconditionally so a populated squad can reach it too. */
-function stripFor(snapshot, live) {
+export function stripFor(snapshot, live) {
   var defs = [
     { key: "add", label: "ADD", attr: "goto", target: "/add=*" },
     { key: "squad", label: "SETTINGS", attr: "goto", target: "/node=squad" },
@@ -63,7 +68,7 @@ function stripFor(snapshot, live) {
 /** Builds the exact { action, args } POST body (the caller adds the nonce) for one MOVES action.
  * "form" is the NodeForm assign/identity currently shows (or null for dispatch, which carries no
  * fields) — pure so it is testable without a fetch. */
-function actionBody(move, form) {
+export function actionBody(move, form) {
   var fields = (form && form.fields) || {};
   if (move === "assign") {
     return {
@@ -95,7 +100,7 @@ function actionBody(move, form) {
 
 /** Sums "ready"-status cards across every member from the live Workboard read, or null while that
  * read is unavailable — the dispatch confirm strip's headline number. */
-function readyCardCount(live) {
+export function readyCardCount(live) {
   if (!live || !live.cards || !live.cards.ok) return null;
   var byMember = live.cards.data.byMember || {};
   var total = 0;
@@ -109,7 +114,7 @@ function readyCardCount(live) {
 /** One SQUAD/MEMBERS card's fields, pure over snapshot/live/catalogAgents. id names a member or ephemeral, null when neither has it.
  * name/model prefer live gateway data, then the catalog, then the manifest, then id/"Unknown"; workspace follows the same chain,
  * basenamed (an agent member's private workspace is <privateRoot>/<id>). */
-function memberCard(snapshot, live, catalogAgents, id) {
+export function memberCard(snapshot, live, catalogAgents, id) {
   var route = live && live.matrix && live.matrix.routes && live.matrix.routes[id];
   var readiness = live && live.matrix && live.matrix.readiness;
   var comparison = readiness && readiness.rows.find(function (row) { return row.id === id; });

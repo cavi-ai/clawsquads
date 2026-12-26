@@ -449,14 +449,16 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
           },
         ],
       });
-      const outcomes = await syncSquadMemberDocs(manifest, () => ({ agents: { entries: { arranger: { workspace: dir } } } }));
+      const { outcomes, failures } = await syncSquadMemberDocs(manifest, () => ({ agents: { entries: { arranger: { workspace: dir } } } }));
       expect(outcomes).toEqual([{ id: "arranger", skillState: "created", notesChanged: true, notesSettled: true }]);
+      expect(failures).toEqual([]);
       expect(await fs.readFile(path.join(dir, "skills/clawsquads-member/SKILL.md"), "utf8")).toContain("## As domain director");
       expect(await fs.readFile(path.join(dir, "AGENTS.md"), "utf8")).toContain("Director delegation rule:");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
 });
 
 describe("prompt-level zero-exposure tool narrowing and dispatch_action defense", () => {

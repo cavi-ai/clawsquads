@@ -88,7 +88,8 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
               }
               await write(formatManifest(validated.manifest), { actor: "cli" });
               registry.invalidate();
-              await syncSquadMemberDocs(validated.manifest, () => api.config).catch(() => undefined);
+              const { failures } = await syncSquadMemberDocs(validated.manifest, () => api.config);
+              for (const failure of failures) api.logger.warn(`Member docs not updated: ${failure}`);
               return { written: true as const, manifestPath, added, updated };
             });
           }
@@ -342,7 +343,8 @@ export function registerProfileCommands(command: CliCommand, ctx: CliContext): v
           if (write) {
             await write(formatManifest(validated.manifest), { actor: "cli" });
             registry.invalidate();
-            await syncSquadMemberDocs(validated.manifest, () => api.config).catch(() => undefined);
+            const { failures } = await syncSquadMemberDocs(validated.manifest, () => api.config);
+            for (const failure of failures) api.logger.warn(`Member docs not updated: ${failure}`);
           }
         };
         if (opts.write) await withManifestUpdate(manifestPath, importProfiles);

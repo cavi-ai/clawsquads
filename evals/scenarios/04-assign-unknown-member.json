@@ -1,0 +1,19 @@
+{
+  "name": "assigning someone who is not a standing member is refused with the squads to look in",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "nobody",
+        "task": "Write"
+      },
+      "expect": {
+        "error": "No squad has a standing member \"nobody\". Squads: studio"
+      }
+    }
+  ]
+}

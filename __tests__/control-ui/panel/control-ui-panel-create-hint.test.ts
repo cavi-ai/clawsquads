@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 type Draft = { name: string; id: string; idEdited: boolean; sharedDir: string; sharedDirEdited: boolean; privateRoot: string; privateRootEdited: boolean };
 
 function load(draft: Draft) {
-  const names = ["kebab", "squadHome", "deriveCreateDirs", "refreshCreateDerived"];
-  const body = `${names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n")}\nreturn refreshCreateDerived;`;
   const nodes: Record<string, { value?: string; textContent?: string }> = {
     '#view-create [data-f="id"]': { value: "" },
     "#view-create [data-create-files]": { textContent: "" },
@@ -16,7 +13,7 @@ function load(draft: Draft) {
   };
   const document = { querySelector: (selector: string) => nodes[selector] ?? null };
   const SNAPSHOT = { squadsDir: "/squads" };
-  const refresh = new Function("document", "SNAPSHOT", "createDraft", body)(document, SNAPSHOT, () => draft) as () => void;
+  const refresh = tabFn("document", "SNAPSHOT", "createDraft", "return refreshCreateDerived;")(document, SNAPSHOT, () => draft) as () => void;
   return { refresh, nodes };
 }
 

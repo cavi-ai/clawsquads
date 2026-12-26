@@ -1,3 +1,15 @@
+import { capitalize, manifestSpecialist } from "../../../../tab-rules/edit-model.js";
+import { fitRow } from "../../../../tab-rules/graph-layout.js";
+import { SNAPSHOT, VIEWS, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { humanizeId } from "../core/01b-creature-face.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { renderMemberMatrix } from "./04c-member-matrix.js";
+import { loadoutChipText } from "./05-member-status.js";
+import { squadHeadMarkup } from "./05b-away-recap-markup.js";
+import { resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
+import { agoSaid } from "../results/10a-render-roi-strip.js";
+import { post } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 // ---------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------
@@ -5,19 +17,21 @@
 // and cached on state.catalog until REFRESH. A failed fetch resolves to an all-unavailable catalog, so consumers render
 // their "not ok" branch instead of retrying on every poll.
 var CATALOG_LOADING = false;
-/** Bumped by enterSquad(); a fetchCatalog response whose generation no longer matches is dropped. */
+/** Bumped by resetCatalog(); a fetchCatalog response whose generation no longer matches is dropped. */
 var CATALOG_GEN = 0;
-// Bumped per ?scan=ephemerals&agent= fetch; a response carrying an older gen is dropped.
-var HOST_SCAN_GEN = 0;
-// The squad whose ?doctor=1 (sync facts) fetch is in flight, "" when none.
-var FULL_DOCTOR_FOR = "";
+/** Drops the cached catalog and any fetch still in flight for the squad switched away from. */
+export function resetCatalog() {
+  state.catalog = null;
+  CATALOG_GEN = CATALOG_GEN + 1;
+  CATALOG_LOADING = false;
+}
 function emptyCatalog(reason) {
   var na = { ok: false, reason: reason, ms: 0 };
   return { roles: [], domains: [], models: na, agents: na, skills: na };
 }
 /** state.catalog, or a loading stub — for the callers (formForHostAgent, the hostAgent field) that
  * need a non-null catalog shape even before the first fetch resolves. */
-function catalogOrLoading() {
+export function catalogOrLoading() {
   return state.catalog || emptyCatalog("loading the gateway's catalog…");
 }
 function needsCatalog() {
@@ -65,12 +79,12 @@ function fetchCatalog() {
       render();
     });
 }
-function ensureCatalog() {
+export function ensureCatalog() {
   if (state.catalog || CATALOG_LOADING) return;
   if (!needsCatalog()) return;
   fetchCatalog();
 }
-function refreshCatalog() {
+export function refreshCatalog() {
   if (CATALOG_LOADING) return;
   // A catalog with a model list stays on screen while the new one loads, so the pickers keep their
   // options; one without it is dropped so the views show "loading" again.
@@ -82,7 +96,7 @@ function refreshCatalog() {
 /** True when live gateway data shows every first-class member (coordinator + specialists, not ephemerals) as unknown to the gateway,
  * e.g. a preset of ids the gateway never ran. Takes live explicitly rather than closing over state, so it runs standalone and
  * no-ops before the first poll. */
-function isStrandedSquad(snapshot, live) {
+export function isStrandedSquad(snapshot, live) {
   if (!snapshot || snapshot.configured === false) return false;
   var members = snapshot.members || [];
   if (members.length === 0) return false;
@@ -104,7 +118,7 @@ function landingView(snapshot, live, hashView) {
   return "#fight";
 }
 
-function parseHash() {
+export function parseHash() {
   // No synthetic "#fight" default: landingView must see an empty hash as "not a real view" to reach the stranded check on a hash-less landing.
   var h = location.hash || "";
   var jobMatch = /&job=([^&\/]*)/.exec(h);
@@ -129,14 +143,14 @@ function parseHash() {
   state.move = rest && rest.indexOf("move=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
 }
 
-function memberLive(id) {
+export function memberLive(id) {
   var g = state.live && state.live.gateway.ok ? state.live.gateway.data[id] : null;
   var c = state.live && state.live.cards.ok ? state.live.cards.data.byMember[id] : null;
   var u = state.live && state.live.usage.ok ? state.live.usage.data[id] : null;
   return { g: g, c: c, u: u };
 }
 
-function findMember(id) {
+export function findMember(id) {
   for (var i = 0; i < SNAPSHOT.members.length; i++) {
     if (SNAPSHOT.members[i].id === id) return SNAPSHOT.members[i];
   }
@@ -150,18 +164,18 @@ function findSharedMember(id) {
   }
   return null;
 }
-function findEphemeral(id) {
+export function findEphemeral(id) {
   for (var i = 0; i < SNAPSHOT.ephemerals.length; i++) {
     if (SNAPSHOT.ephemerals[i].id === id) return SNAPSHOT.ephemerals[i];
   }
   return null;
 }
-function totalFacts() {
+export function totalFacts() {
   var total = 0;
   for (var i = 0; i < SNAPSHOT.scopes.length; i++) total += SNAPSHOT.scopes[i].factCount;
   return total;
 }
-function gatewayKnownCount() {
+export function gatewayKnownCount() {
   var total = SNAPSHOT.members.length;
   if (!state.live || !state.live.gateway.ok) return { known: null, total: total };
   var known = 0;
@@ -180,7 +194,7 @@ function gwStatus(id) {
 }
 /** True when the manifest's coordinator/specialist entry for id has source "host" (an agent the gateway already runs, attached rather than provisioned).
  * Reads SNAPSHOT.manifest because PanelMember carries no source. */
-function isHostMember(id) {
+export function isHostMember(id) {
   var manifest = SNAPSHOT.manifest;
   var m = manifest.coordinator.id === id ? manifest.coordinator : manifestSpecialist(manifest, id);
   return !!(m && m.source === "host");
@@ -188,7 +202,7 @@ function isHostMember(id) {
 
 /** A host member's own workspace path, read from the loaded catalog's agent list; null while the
  * catalog has not loaded, its agents source failed, or (should not happen) the id is not on it. */
-function hostWorkspaceFor(id) {
+export function hostWorkspaceFor(id) {
   var agents = state.catalog && state.catalog.agents;
   if (!agents || !agents.ok) return null;
   for (var i = 0; i < agents.data.length; i++) {
@@ -205,7 +219,7 @@ var SOURCE_SUMMARY = {
   Ledger: "Run history isn't available yet.",
 };
 /** A live read whose Workboard or member list failed keeps the last good answer for up to five minutes, with the failure and that answer's time riding along for the note. */
-function keepLastGood(prev, next, nowMs) {
+export function keepLastGood(prev, next, nowMs) {
   var names = ["cards", "gateway"];
   for (var i = 0; i < names.length; i++) {
     var was = prev ? prev[names[i]] : null;
@@ -218,7 +232,7 @@ function keepLastGood(prev, next, nowMs) {
 }
 /** One note per view for every degraded source in it: the errorSummary sentences up front, the raw
  * host messages inside a closed Details. sources is a list of [src, label] pairs; "" when all are fine. */
-function degradedNote(sources) {
+export function degradedNote(sources) {
   var sums = [];
   var raws = [];
   for (var i = 0; i < sources.length; i++) {
@@ -238,7 +252,7 @@ function degradedNote(sources) {
   );
 }
 /** The heading every view opens with: the squad header, then a 24px title and one plain sentence. */
-function viewHead(title, sub) {
+export function viewHead(title, sub) {
   return squadHeadMarkup("", false) + '<header class="vhead"><h1>' + esc(title) + "</h1>" + (sub ? '<p class="dim">' + esc(sub) + "</p>" : "") + "</header>";
 }
 
@@ -371,7 +385,7 @@ function graphMarkup(g) {
     traysSvg + edgesSvg + capsSvg + domainsSvg + nodesSvg + "</svg>"
   );
 }
-function readinessMarkup(matrix) {
+export function readinessMarkup(matrix) {
   var counts = {};
   var rows = matrix.rows.map(function (row) {
     counts[row.state] = (counts[row.state] || 0) + 1;
@@ -396,7 +410,7 @@ function readinessMarkup(matrix) {
     matrix.columns.map(function (name) { return '<th scope="col">' + esc(name) + '</th>'; }).join("") +
     '</tr></thead><tbody>' + rows + '</tbody></table></details>';
 }
-function modelSuggestFor() {
+export function modelSuggestFor() {
   var ms = state.modelSuggest;
   if (!ms || !SNAPSHOT || !SNAPSHOT.squad || ms.squad !== SNAPSHOT.squad.id) return null;
   return ms;
@@ -418,7 +432,7 @@ function tierLabel(tier) {
   if (tier === "specialist") return "Specialist";
   return "On-demand";
 }
-function renderModelSuggestPanel() {
+export function renderModelSuggestPanel() {
   var ms = modelSuggestFor();
   if (!ms) return "";
   if (ms.loading) {
@@ -473,14 +487,14 @@ function renderModelSuggestPanel() {
     '<button type="button" class="btn ghost sm" data-ms-dismiss="1"' + (ms.busy ? " disabled" : "") + ">Dismiss</button>" +
     "</div></div>";
 }
-function modelSuggestClick(ev) {
+export function modelSuggestClick(ev) {
   if (ev.target.closest("[data-model-suggest]")) {
     var msSquad = SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.id;
     if (!msSquad || (state.modelSuggest && state.modelSuggest.squad === msSquad && (state.modelSuggest.loading || state.modelSuggest.busy))) return true;
     var request = { squad: msSquad, loading: true, busy: false, error: "", data: null, selected: {}, appliedMsg: "" };
     state.modelSuggest = request;
     render();
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "model-suggest", args: {} }, "select").then(function (res) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "model-suggest", args: {} }, "select").then(function (res) {
       if (modelSuggestFor() !== request) return;
       if (!res || !res.ok) {
         state.modelSuggest = { squad: msSquad, loading: false, busy: false, error: (res && res.errors && res.errors.join(" ")) || "Could not load model suggestions.", data: null, selected: {}, appliedMsg: "" };
@@ -523,7 +537,7 @@ function modelSuggestClick(ev) {
     cur.busy = true;
     cur.error = "";
     render();
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "model-suggest-apply", args: { updates: updates, baseDigest: cur.data.baseDigest } }, "select").then(function (res) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "model-suggest-apply", args: { updates: updates, baseDigest: cur.data.baseDigest } }, "select").then(function (res) {
       if (modelSuggestFor() !== cur) return;
       if (!res || !res.ok) {
         cur.busy = false;
@@ -533,7 +547,7 @@ function modelSuggestClick(ev) {
       }
       var count = res.updatedCount || updates.length;
       state.modelSuggest = { squad: aSquad, loading: false, busy: false, error: "", data: null, selected: {}, appliedMsg: "Applied " + count + (count === 1 ? " model update." : " model updates.") };
-      poll();
+      void poll();
       render();
     });
     return true;
@@ -546,7 +560,7 @@ function modelSuggestClick(ev) {
   return false;
 }
 
-function renderSharedServicesView() {
+export function renderSharedServicesView() {
   var manifest = SNAPSHOT && SNAPSHOT.manifest;
   var inbound = (manifest && Array.isArray(manifest.sharedMembers) && manifest.sharedMembers) || [];
   var home = manifest ? [manifest.coordinator].concat(manifest.specialists || []) : [];
@@ -606,7 +620,7 @@ function renderSharedServicesView() {
   return parts.join("");
 }
 
-function renderWiring() {
+export function renderWiring() {
   return (
     renderMemberMatrix() + '<section class="panel wiring"><h2>How the squad is wired</h2><div class="wirewrap">' +
     graphMarkup(SNAPSHOT.graph) + (SNAPSHOT.graphTablet ? graphMarkup(SNAPSHOT.graphTablet) : "") +

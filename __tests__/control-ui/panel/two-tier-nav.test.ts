@@ -7,9 +7,7 @@ import { workshopItems } from "../../../src/workshop/workshop-items.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { PanelSnapshot } from "../../../src/control-ui/panel/panel-data.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
-
-const fns = (names: string[]) => names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n");
+import { tabFn as makeFn, tabSource } from "../../helpers/tab-script.js";
 
 function makeManifest(extra: Record<string, unknown> = {}): SquadManifest {
   const res = parseSquadManifest({
@@ -149,7 +147,7 @@ describe("Two-Tier Workspace navigation shell", () => {
   });
 
   it("maps secondary routes onto their parent primary tab", () => {
-    const primaryNavView = makeFn("", fns(["primaryNavView"]) + "\nreturn primaryNavView;")() as (v: string) => string;
+    const primaryNavView = makeFn("return primaryNavView;")() as (v: string) => string;
     expect(primaryNavView("#workshop")).toBe("#workflows");
     expect(primaryNavView("#records")).toBe("#results");
     expect(primaryNavView("#journey")).toBe("#cabinet");
@@ -171,8 +169,7 @@ describe("Two-Tier Workspace navigation shell", () => {
 describe("Two-Tier sub-tab bar and live badges", () => {
   function loadTier2(snapshot: Record<string, unknown>, state: Record<string, unknown>) {
     const body =
-      fns(["esc", "squadTitle", "teamCheckModel", "staffingChecksModel", "sharedServicesCount", "tier2BadgeCount", "renderTier2Bar"]) +
-      "\nreturn { renderTier2Bar, tier2BadgeCount, sharedServicesCount };";
+      "return { renderTier2Bar, tier2BadgeCount, sharedServicesCount };";
     return makeFn("state", "SNAPSHOT", body)(state, snapshot) as {
       renderTier2Bar: (group: string) => string;
       tier2BadgeCount: (group: string, id: string) => { count: number; tone: string };
@@ -239,8 +236,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
       "function memberLive() { return { c: { counts: { running: 1, done: 2 } } }; }\n" +
       "function gwStatus(id) { return id === 'scout' ? true : null; }\n" +
       "function displayNameOf(id) { return id === 'scout' ? 'Scout' : id === 'pac' ? 'Pac' : id; }\n" +
-      fns(["esc", "renderSharedServicesView"]) +
-      "\nreturn renderSharedServicesView;";
+      "return renderSharedServicesView;";
     const html = (makeFn("SNAPSHOT", body)(snap) as () => string)();
     expect(html).toContain("Attached from other squads");
     expect(html).toMatch(/<b>Scout<\/b>[^]*?>Authorized</);
@@ -267,8 +263,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     const body =
       "function teamCheckLine(cls, f) { return '<div class=\"' + cls + '\">' + esc(f.message) + '</div>'; }\n" +
       "function progressMarkup() { return ''; }\n" +
-      fns(["esc", "teamCheckModel", "syncFindings", "staffingChecksModel", "renderStaffingChecks", "renderSyncBlock", "renderStaffingHealthView"]) +
-      "\nreturn renderStaffingHealthView;";
+      "return renderStaffingHealthView;";
     const html = (makeFn("SNAPSHOT", "state", body)(snap, { live: { idleMembers: [{ memberId: "butcher", title: "Idle member", detail: "No runs in 14d." }] } }) as () => string)();
     expect(html).toContain("Staffing &amp; Health");
     expect(html).toContain("<b>1</b><small>Problem</small>");
@@ -286,8 +281,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     const body =
       "function progressMarkup() { return ''; } function statTileMarkup(v, l) { return '<b>' + v + ':' + l + '</b>'; }\n" +
       "function dashTileWords(t) { return { value: t.value, label: t.title }; } function renderTile() { return ''; }\n" +
-      fns(["esc", "findResolvedDashboard", "renderDashboards"]) +
-      "\nreturn renderDashboards;";
+      "return renderDashboards;";
     const fn = makeFn("SNAPSHOT", "state", body)(
       { dashboardsEnabled: [{ id: "overview", label: "Overview" }] },
       { dashboardTab: "overview", live: { dashboards: [{ id: "overview", tiles: [{ kind: "number", title: "Done", value: "4" }] }] } },
@@ -300,11 +294,11 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
   });
 
   it("replaces full Skill changes on Squad Home with a lightweight Workshop link and mounts Skill changes in Workshop", () => {
-    const renderSquadBody = extractFunction(PANEL_APP_SOURCE, "renderSquad");
+    const renderSquadBody = tabSource("renderSquad");
     expect(renderSquadBody).not.toContain("renderSkillChangesStrip()");
     expect(renderSquadBody).toContain("renderSkillChangesHomeLink()");
 
-    const linkFn = makeFn("SNAPSHOT", fns(["esc", "renderSkillChangesHomeLink"]) + "\nreturn renderSkillChangesHomeLink;");
+    const linkFn = makeFn("SNAPSHOT", "return renderSkillChangesHomeLink;");
     expect((linkFn({ skillChanges: [] }) as () => string)()).toBe("");
     const linkHtml = (linkFn({
       skillChanges: [
@@ -315,7 +309,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     }) as () => string)();
     expect(linkHtml).toBe('<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">2 skills changed · Review in Workshop →</a></div>');
 
-    expect(extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto")).toContain('renderTier2Bar("workflows")');
+    expect(tabSource("renderWorkshopInto")).toContain('renderTier2Bar("workflows")');
   });
 
   it("mounts #swarm-overview-root only when workflowsSubtab is swarm and removes stale root on DAG", () => {
@@ -329,29 +323,21 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     const snap = { configured: true, squad: { id: "media" }, manifestDigest: "d1" };
     const fn = makeFn(
       "document", "state", "SNAPSHOT", "swarmCloseModal", "ensureSwarm", "renderSwarmOverviewMarkup", "swarmSyncModal",
-      fns(["swarmStateFor", "swarmUpdateBadge", "mountSwarmOverview"]) + "\nreturn mountSwarmOverview;",
+      "return mountSwarmOverview;",
     )(doc, state, snap, vi.fn(), vi.fn(), () => "<swarm/>", vi.fn()) as () => void;
     fn();
     expect(removed).toEqual(["swarm-overview-root"]);
   });
 
   it("handles [data-subtab] clicks across workflows, results, board, and members", () => {
-    const listeners: Record<string, (ev: unknown) => void> = {};
-    const doc = {
-      addEventListener: (type: string, cb: (ev: unknown) => void) => { listeners[type] = cb; },
-      querySelectorAll: () => [],
-    };
+    const doc = { querySelectorAll: () => [] };
     const state: Record<string, unknown> = { view: "#fight", boardSubtab: "kanban", workflowsSubtab: "dag", membersSubtab: "roster" };
     const go = vi.fn((href: string) => { state.view = href; });
     const render = vi.fn();
-    const clickChunk = PANEL_APP_SOURCE.slice(
-      PANEL_APP_SOURCE.indexOf('document.addEventListener("click", function (ev) {\n  var wfItem = ev.target.closest(".wf-menu button");'),
-    );
-    const handlerBody = clickChunk.slice(0, clickChunk.indexOf("\n});") + 3);
-    makeFn("document", "state", "go", "render", "focusActiveSubtab", fns(["activateSubtab"]) + "\n" + handlerBody)(doc, state, go, render, vi.fn());
+    const onClick = makeFn("document", "state", "go", "render", "focusActiveSubtab", "return onPanelClick;")(doc, state, go, render, vi.fn()) as (ev: unknown) => void;
 
     const clickAttr = (attr: string, val: string) => {
-      listeners.click!({
+      onClick({
         preventDefault: vi.fn(),
         target: {
           closest: (sel: string) => {

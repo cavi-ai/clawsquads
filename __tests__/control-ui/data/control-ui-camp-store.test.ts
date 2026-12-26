@@ -13,7 +13,7 @@ import { PANEL_ACTION_PATH, PANEL_PATH, registerControlUiPanel } from "../../../
 import { openLedger } from "../../../src/ledger/store.js";
 import { parseSquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { createStaticRegistry } from "../../helpers/static-registry.js";
 
 const campFile = () => path.join(mkdtempSync(path.join(os.tmpdir(), "panel-camp-")), "panel-camp.json");
@@ -180,10 +180,7 @@ describe("the open tab's camp-seen ping", () => {
     };
     const clock = { now: 1_000_000 };
     const doc = { hidden: true };
-    const markCampSeen = new Function(
-      "SNAPSHOT", "state", "fetch", "document", "Date",
-      extractFunction(PANEL_APP_SOURCE, "markCampSeen") + "\nreturn markCampSeen;",
-    )({ configured: true, nonce: "n1", squad: { id: "squad-alpha" } }, {}, fetchStub, doc, { now: () => clock.now }) as () => void;
+    const markCampSeen = tabFn("SNAPSHOT", "state", "fetch", "document", "Date", "return markCampSeen;")({ configured: true, nonce: "n1", squad: { id: "squad-alpha" } }, {}, fetchStub, doc, { now: () => clock.now }) as () => void;
     const ping = (inView: boolean) => ({
       path: "/plugins/clawsquads/panel/action",
       body: { nonce: "n1", squad: "squad-alpha", action: "camp-seen", args: { inView } },

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 type Api = {
   post: (path: string, body: Record<string, unknown>, at?: string, stale?: () => boolean) => Promise<unknown>;
@@ -11,14 +10,10 @@ type Api = {
 };
 
 function load(reply: Record<string, unknown>, snapshot: Record<string, unknown> = {}): Api {
-  const names = ["esc", "setErrors", "clearErrors", "errorsMarkup", "capitalize", "findingSentence", "openshellFindingParts", "refusalLines", "displayNameOf", "humanizeId"];
-  const body =
-    names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nasync " + extractFunction(PANEL_APP_SOURCE, "post") +
-    "\nreturn { post, errorsMarkup, findingSentence, state };";
+  const body = "return { post, errorsMarkup, findingSentence, state };";
   const state = { errors: null, errorsAt: "", live: null };
   const fetchStub = async () => ({ status: 422, json: async () => reply });
-  return new Function("state", "SNAPSHOT", "fetch", "render", "applySkin", body)(
+  return tabFn("state", "SNAPSHOT", "fetch", "render", "applySkin", body)(
     state, { configured: true, squad: { id: "s" }, ...snapshot }, fetchStub, vi.fn(), vi.fn(),
   ) as Api;
 }
@@ -73,7 +68,7 @@ describe("removing a member or an ephemeral from its drawer", () => {
   });
 
   it("Remove asks in the danger dialog and sends the removal only on its red button, for the drawer still open", async () => {
-    const removeAsk = new Function("displayNameOf", extractFunction(PANEL_APP_SOURCE, "removeAsk") + "\nreturn removeAsk;")((id: string) => id.toUpperCase()) as (id: string) => unknown;
+    const removeAsk = tabFn("displayNameOf", "return removeAsk;")((id: string) => id.toUpperCase()) as (id: string) => unknown;
     expect(removeAsk("pac")).toEqual({ title: "Remove PAC from the squad?", message: "PAC leaves this squad. Agents on the gateway are not deleted.", confirmLabel: "Remove PAC" });
     const state = { node: "pac" };
     const save = vi.fn();
@@ -81,7 +76,7 @@ describe("removing a member or an ephemeral from its drawer", () => {
     const asked: unknown[] = [];
     let settle: () => void = () => {};
     const confirmDanger = (opts: unknown) => { asked.push(opts); return new Promise<boolean>((resolve) => { settle = () => resolve(answers.shift()!); }); };
-    const removeClick = new Function("state", "save", "removeAsk", "confirmDanger", extractFunction(PANEL_APP_SOURCE, "removeClick") + "\nreturn removeClick;")(state, save, removeAsk, confirmDanger) as (target: unknown) => boolean;
+    const removeClick = tabFn("state", "save", "removeAsk", "confirmDanger", "return removeClick;")(state, save, removeAsk, confirmDanger) as (target: unknown) => boolean;
     const click = (attr: string) => removeClick({ closest: (selector: string) => (selector === "[" + attr + "]" ? {} : null) });
     const answer = async (value: boolean) => { answers.push(value); settle(); await new Promise((resolve) => setTimeout(resolve, 0)); };
     expect(click("data-remove")).toBe(true);
@@ -118,11 +113,7 @@ describe("findingSentence", () => {
 
 describe("a manifest save names the manifest it was made from", () => {
   function loadPost(status: number, reply: unknown, snapshot: Record<string, unknown>) {
-    const names = ["esc", "setErrors", "clearErrors", "errorsMarkup", "capitalize", "findingSentence", "openshellFindingParts", "refusalLines", "displayNameOf", "humanizeId"];
-    const body =
-      names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-      "\nasync " + extractFunction(PANEL_APP_SOURCE, "post") +
-      "\nreturn { post };";
+    const body = "return { post };";
     const state = { errors: null as string[] | null, errorsAt: "", live: null };
     const sent: Array<Record<string, unknown>> = [];
     const fetchStub = async (_path: string, init: { body: string }) => {
@@ -130,7 +121,7 @@ describe("a manifest save names the manifest it was made from", () => {
       return { status, json: async () => reply };
     };
     const render = vi.fn();
-    const api = new Function("state", "SNAPSHOT", "fetch", "render", "applySkin", body)(state, snapshot, fetchStub, render, vi.fn()) as Pick<Api, "post">;
+    const api = tabFn("state", "SNAPSHOT", "fetch", "render", "applySkin", body)(state, snapshot, fetchStub, render, vi.fn()) as Pick<Api, "post">;
     return { api, sent, state, render };
   }
 

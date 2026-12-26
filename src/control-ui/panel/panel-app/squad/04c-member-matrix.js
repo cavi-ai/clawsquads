@@ -1,3 +1,5 @@
+import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
+import { modelSuggestFor, readinessMarkup, renderModelSuggestPanel } from "./04b-empty-catalog.js";
 function mmIsEmpty(value) {
   var s = String(value == null ? "" : value).trim();
   return !s || s === "—" || s === "-" || s === "None";
@@ -61,7 +63,7 @@ function mmMemberTier(id) {
   }
   return "ephemeral";
 }
-function renderMemberMatrix() {
+export function renderMemberMatrix() {
   var matrix = state.live && state.live.matrix;
   if (!matrix || !matrix.rows.length) return "";
   var ms = modelSuggestFor();

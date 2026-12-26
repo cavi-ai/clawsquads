@@ -1,10 +1,32 @@
+import { capitalize, formForArchetype, formForEphemeral, formForHostAgent, formForMember, formForSquad } from "../../../../tab-rules/edit-model.js";
+import { PANEL_VALUES } from "../../panel-values.js";
+import { SNAPSHOT, esc, faceMarkup, state, updatedFooter } from "../core/01-squad-query.js";
+import { existingLeadDomains, squadFormWithProjects } from "../core/01b-creature-face.js";
+import { formForAssign, formForIdentity, formForTemplate, hostAddPick, memberCard } from "./02-form-for-host-agent.js";
+import { renderGuardDrawer } from "./02b-preserved-work-task.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { catalogOrLoading, findEphemeral, findMember, gatewayKnownCount, renderWiring, totalFacts } from "../squad/04b-empty-catalog.js";
+import { memberCardInner } from "../squad/05-member-status.js";
+import { renderMemberFacts, upCommand } from "../squad/05b-away-recap-markup.js";
+import { addNewMarkup, addWhoMarkup, findArchetype, hasUsableHostAgent, renderDiscoverEphemerals, renderEphemeralFacts, renderShapePicker } from "../squad/06-render-ephemeral-facts.js";
+import { renderScanSkills } from "../workflows/07-render-scan-skills.js";
+import { renderWorkflowDesign } from "../workflows/07b-render-workflow-proposal-review.js";
+import { renderMcpProfilerDrawer } from "../workflows/07d-mcp-profiler.js";
+import { errorsMarkup, identityFactsHtml, renderDispatchConfirm, renderForm } from "./09-field-markup.js";
+import { KANBAN_DOTS, KANBAN_LABELS } from "../results/10a-render-roi-strip.js";
+import { renderCardDrawer } from "../drawers/10b-card-drawer.js";
+import { post } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { historyMarkup } from "../views/17-history.js";
+import { inferenceMarkupFor } from "../../../inference/inference-app/inference.js";
 /** Squad settings' extra, non-manifest line: the up command an unprovisioned member's drift notice also shows. */
-function restyleCardMarkup() {
+export function restyleCardMarkup() {
   var vibe = (state && state.restyleVibe) || "";
   var busy = !!(state && state.restyleBusy);
   var status = (state && state.restyleStatus) || "";
   var coord = SNAPSHOT.manifest.coordinator.id;
-  var presets = __TAB_RESTYLE_VIBE_PRESETS__;
+  var presets = PANEL_VALUES.RESTYLE_VIBE_PRESETS;
   var pills = "";
   for (var i = 0; i < presets.length; i++) {
     pills += '<button type="button" class="style-pill" data-restyle-vibe="' + esc(presets[i][1]) + '">' + esc(presets[i][0]) + "</button>";
@@ -24,7 +46,7 @@ function restyleCardMarkup() {
   );
 }
 function artStyleStudioMarkup() {
-  var styles = __TAB_ART_STYLES__;
+  var styles = PANEL_VALUES.ART_STYLES;
   var active = (state && state.artStyleId) || styles[0][0];
   var customNote = (state && state.artStyleCustom) || "";
   var busy = !!(state && state.artStyleBusy);
@@ -58,11 +80,11 @@ function studioBriefMarkup(action) {
   var brief = state.studioBrief;
   return brief && brief.action === action ? '<pre class="studio-brief"><code>' + esc(brief.prompt) + "</code></pre>" : "";
 }
-function artStyleStudioSectionMarkup() {
+export function artStyleStudioSectionMarkup() {
   var open = !!(state && state.studioAutoOpen);
   return '<details class="medit" data-studio-section="1"' + (open ? " open" : "") + "><summary>Team art-style &amp; avatar studio</summary>" + artStyleStudioMarkup() + "</details>";
 }
-function squadSettingsExtra() {
+export function squadSettingsExtra() {
   var cmd = upCommand();
   return (
     '<div style="margin-top:10px"><button type="button" class="btn" data-up-open="1">START SQUAD</button></div>' +
@@ -107,7 +129,7 @@ function exportTemplatesMarkup(busy, result) {
 }
 
 /** Posts export-templates and keeps the reply (package paths or the refusal) for the block above. */
-async function runExportTemplatesAction(build) {
+export async function runExportTemplatesAction(build) {
   if (state.exportBusy) return;
   state.exportBusy = true;
   render();
@@ -135,7 +157,7 @@ function voiceProvidersList() {
   return ["openai", "elevenlabs", "google", "microsoft"];
 }
 
-function initVoiceDraft(id) {
+export function initVoiceDraft(id) {
   var saved = declaredVoiceOf(id);
   var providers = voiceProvidersList();
   var savedProvider = (saved && saved.provider) || "";
@@ -223,14 +245,14 @@ function voiceClearAsk(memberId) {
   return { title: "Clear " + name + "'s voice?", message: "The voice saved for " + name + " is removed from the squad.", confirmLabel: "Clear voice" };
 }
 /** Asks in the danger dialog before clearing the open member's voice; only its red button clears it, and only for that member. */
-function askVoiceClear() {
+export function askVoiceClear() {
   var memberId = state.faceFor;
   if (state.saveBusy || !memberId) return Promise.resolve();
   return confirmDanger(voiceClearAsk(memberId)).then(function (ok) {
     if (ok && state.faceFor === memberId) return saveVoice(true);
   });
 }
-async function saveVoice(clear) {
+export async function saveVoice(clear) {
   if (state.saveBusy || !state.faceFor) return;
   var draft = state.voiceDraft || initVoiceDraft(state.faceFor);
   var provider = resolveVoiceDraftProvider(draft);
@@ -255,7 +277,7 @@ async function saveVoice(clear) {
   render();
 }
 
-async function nativeVoiceAction(action) {
+export async function nativeVoiceAction(action) {
   if (state.saveBusy || !state.faceFor) return;
   state.saveBusy = true; render();
   var args = { memberId: state.faceFor };
@@ -267,7 +289,7 @@ async function nativeVoiceAction(action) {
   render();
 }
 
-function renderDrawer() {
+export function renderDrawer() {
   if (state.move === "voice") return renderVoiceDrawer();
   if (state.cardView) return renderCardDrawer();
   if (state.move === "guard") return renderGuardDrawer();
@@ -432,7 +454,7 @@ function memoryScopesMarkup() {
     '</section>'
   );
 }
-function renderSelect() {
+export function renderSelect() {
   var members = SNAPSHOT.members;
   var catalog = state.catalog && state.catalog.agents && state.catalog.agents.ok ? state.catalog.agents.data : [];
   var tiles = "";
@@ -471,11 +493,11 @@ function statusClass(status) {
 }
 
 /** A card status as the kanban column heads word it: "To do", "Doing", "Review", "Blocked", "Done". */
-function kanbanLabel(status) {
+export function kanbanLabel(status) {
   return Object.prototype.hasOwnProperty.call(KANBAN_LABELS, status) ? KANBAN_LABELS[status] : capitalize(String(status || "open"));
 }
 /** A number tile in the page's words: label and value. */
-function dashTileWords(tile) {
+export function dashTileWords(tile) {
   var title = String(tile.title == null ? "" : tile.title);
   var value = tile.value == null ? "—" : String(tile.value);
   var label = title;
@@ -488,18 +510,18 @@ function dashTileWords(tile) {
   return { label: label, value: value };
 }
 /** A card status as a dot and its kanban word, in the colours the Right now rows use. */
-function dashStatusPill(status) {
+export function dashStatusPill(status) {
   var cls = status === "blocked" ? "ko" : status === "running" ? "cyan" : status === "review" ? "gold" : status === "done" ? "ok" : "dim";
   return '<span class="pill ' + cls + '"><i></i>' + esc(kanbanLabel(status)) + "</span>";
 }
 /** True when every point of a bars series is a card status. */
-function dashIsStatusSeries(series) {
+export function dashIsStatusSeries(series) {
   if (!series.length) return false;
   for (var i = 0; i < series.length; i++) if (!Object.prototype.hasOwnProperty.call(KANBAN_LABELS, series[i].label)) return false;
   return true;
 }
 /** Cards by status: one segmented bar in kanban colours and a legend of dot, name and count. */
-function dashStatusBar(series) {
+export function dashStatusBar(series) {
   var parts = "";
   var legend = "";
   for (var i = 0; i < series.length; i++) {

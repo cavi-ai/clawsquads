@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fitRow as tsFitRow, maxRowChars as tsMaxRowChars } from "../../../src/control-ui/graph/graph-layout.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction, extractVarDecl, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadMoveHelpers, type FakeElement, loadFieldMarkupHelpers } from "../../helpers/panel-app-runtime.js";
 
 type AvatarSizeHelpers = { avatarSizeWarning: (length: number) => string; AVATAR_MAX_CHARS: number };
@@ -11,10 +11,7 @@ type AvatarSizeHelpers = { avatarSizeWarning: (length: number) => string; AVATAR
  * both are self-contained (no closure over SNAPSHOT/state). */
 function loadAvatarSizeHelpers(): AvatarSizeHelpers {
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "AVATAR_MAX_CHARS") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "avatarSizeWarning") +
-    "\nreturn { avatarSizeWarning: avatarSizeWarning, AVATAR_MAX_CHARS: AVATAR_MAX_CHARS };";
+    "return { avatarSizeWarning: avatarSizeWarning, AVATAR_MAX_CHARS: AVATAR_MAX_CHARS };";
   return makeFn(body)() as AvatarSizeHelpers;
 }
 
@@ -29,12 +26,7 @@ type AvatarFileChangeHelpers = {
  * plain objects handleAvatarFileChange itself takes as arguments. */
 function loadAvatarFileChangeHelpers(FileReaderImpl: unknown): AvatarFileChangeHelpers {
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "AVATAR_MAX_CHARS") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "avatarSizeWarning") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "handleAvatarFileChange") +
-    "\nreturn { handleAvatarFileChange: handleAvatarFileChange };";
+    "return { handleAvatarFileChange: handleAvatarFileChange };";
   const factory = makeFn("FileReader", body) as (fr: unknown) => AvatarFileChangeHelpers;
   return factory(FileReaderImpl);
 }
@@ -54,17 +46,10 @@ type CatalogAgentsState = { agents?: { ok: boolean; reason?: string; data?: { id
 type WhoHelpers = { addWhoMarkup: (catalogState: CatalogAgentsState) => string };
 
 /** Evaluates `esc` and `addWhoMarkup` exactly as they appear in PANEL_APP_SOURCE — the Who step is
- * pure (only reads the catalogState it is given), so it extracts and runs standalone. */
+ * pure (only reads the catalogState it is given). */
 function loadWhoHelpers(): WhoHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "hasUsableHostAgent") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "templateTile") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "addWhoMarkup") +
-    "\nreturn { addWhoMarkup: addWhoMarkup };";
+    "return { addWhoMarkup: addWhoMarkup };";
   return makeFn(body)() as WhoHelpers;
 }
 
@@ -75,8 +60,7 @@ type AddNewHelpers = { addNewMarkup: () => string };
  * Existing-agent tile. Pure (no arguments, no closure), so it extracts and runs standalone. */
 function loadAddNewHelpers(): AddNewHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "templateTile") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "addNewMarkup") + "\nreturn { addNewMarkup: addNewMarkup };";
+    "return { addNewMarkup: addNewMarkup };";
   return makeFn(body)() as AddNewHelpers;
 }
 
@@ -87,14 +71,7 @@ type ChoiceHelpers = { choiceMarkup: (key: string, value: string, list: { value:
  * CUSTOM_SENTINEL is pulled in as a var declaration for the same reason ID_PATTERN is above. */
 function loadChoiceHelpers(): ChoiceHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "CUSTOM_SENTINEL") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "optionsMarkup") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "choiceMarkup") +
-    "\nreturn { choiceMarkup: choiceMarkup };";
+    "return { choiceMarkup: choiceMarkup };";
   return makeFn(body)() as ChoiceHelpers;
 }
 
@@ -412,19 +389,10 @@ type ResultsHelpers = { renderStampCompare: (stamps: StampRow[]) => string };
 
 /** Evaluates `esc`, `fmtTokens`, `compareStamps` and `renderStampCompare` exactly as they appear
  * in PANEL_APP_SOURCE — the RESULTS view's before/after panel is self-contained (no closure over
- * SNAPSHOT/state), so it extracts and runs standalone like the other pure helpers above. */
+ * SNAPSHOT/state), like the other pure helpers above. */
 function loadResultsHelpers(): ResultsHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "fmtTokens") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "compareStamps") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "durationWords") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderStampCompare") +
-    "\nreturn { renderStampCompare: renderStampCompare };";
+    "return { renderStampCompare: renderStampCompare };";
   return makeFn(body)() as ResultsHelpers;
 }
 
@@ -481,11 +449,7 @@ type FocusHelpers = {
 };
 function loadFocusHelpers(): FocusHelpers {
   const body =
-    "var DRAWER_FOCUS_ATTRS = " + (PANEL_APP_SOURCE.match(/var DRAWER_FOCUS_ATTRS = (\[[^\]]*\]);/)?.[1] ?? "[]") + ";\n" +
-    extractFunction(PANEL_APP_SOURCE, "drawerFocusKey") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "drawerFocusSelector") +
-    "\nreturn { drawerFocusKey: drawerFocusKey, drawerFocusSelector: drawerFocusSelector };";
+    "return { drawerFocusKey: drawerFocusKey, drawerFocusSelector: drawerFocusSelector };";
   return makeFn(body)() as FocusHelpers;
 }
 const fakeEl = (attrs: Record<string, string>, extra: { type?: string; value?: string } = {}) => ({
@@ -526,14 +490,7 @@ type FitRowHelpers = { fitRow: (text: string, maxChars: number) => string; maxRo
  * from graph-layout.ts) — both are pure functions with no closure over SNAPSHOT/state. */
 function loadFitRowHelpers(): FitRowHelpers {
   const body =
-    extractVarDecl(PANEL_APP_SOURCE, "CHAR_WIDTH_EM") +
-    "\n" +
-    extractVarDecl(PANEL_APP_SOURCE, "ROW_INSET_PX") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "maxRowChars") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "fitRow") +
-    "\nreturn { fitRow: fitRow, maxRowChars: maxRowChars };";
+    "return { fitRow: fitRow, maxRowChars: maxRowChars };";
   return makeFn(body)() as FitRowHelpers;
 }
 

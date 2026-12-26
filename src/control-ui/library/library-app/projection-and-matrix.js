@@ -1,4 +1,13 @@
-function libraryCounters(snapshot) {
+import { SNAPSHOT, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { journeyMotionOn } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { findMember } from "../../panel/panel-app/squad/04b-empty-catalog.js";
+import { avatarLoaded } from "../../panel/panel-app/core/11b-resume-job.js";
+import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
+import { libraryItems } from "./camera-and-data.js";
+import { librarySelectedItem } from "./markup-and-setup.js";
+import { libraryKick, librarySelectedNodeId } from "./reader-and-render.js";
+import { matrixCluster, matrixDecryptFrame, matrixHash, matrixInitials, matrixRainColumns, matrixRainStep, matrixSeededRandom, matrixStaticField } from "./matrix.js";
+export function libraryCounters(snapshot) {
   if (!snapshot) return { facts: 0, factsByScope: [], pagesByKind: {}, shown: 0, total: 0, files: 0 };
   var scopes = (snapshot.memory && snapshot.memory.scopes) || [];
   var facts = 0;
@@ -23,7 +32,7 @@ function libraryCounters(snapshot) {
 
 /** One body's position in orbital space at time t (seconds): angle around its orbit, tilted by its
  * inclination about the x axis, plus its parent's own position when it orbits one. Pure math. */
-function bodyPosition(body, t, byId) {
+export function bodyPosition(body, t, byId) {
   var orbit = body.orbit || {};
   var radius = orbit.radius || 0;
   var angle = (orbit.phase || 0) + (orbit.speed || 0) * t;
@@ -45,7 +54,7 @@ function bodyPosition(body, t, byId) {
  * simple perspective divide: the eye sits cam.eye (default 8) orbit units from the sun, cam.unit is the
  * pixel size of one orbit unit at the sun, and cam.sx (default 1) stretches the scene sideways to fill a
  * wide canvas. Pure math, no DOM. */
-function projectPoint(p, cam) {
+export function projectPoint(p, cam) {
   var yaw = cam.yaw || 0;
   var pitch = cam.pitch || 0;
   var x1 = p.x * Math.cos(yaw) + p.z * Math.sin(yaw);
@@ -62,7 +71,7 @@ function projectPoint(p, cam) {
 
 /** The palette drawSpace paints with, read fresh every frame so a skin switch takes effect
  * immediately; falls back to the arcade tokens if a custom skin ever drops one of these vars. */
-function libraryPalette() {
+export function libraryPalette() {
   var style = getComputedStyle(document.documentElement);
   function tok(name, fallback) {
     var v = style.getPropertyValue(name);
@@ -81,20 +90,20 @@ function libraryPalette() {
 }
 
 /** True when the scene stays still: the visitor prefers reduced motion or the skin turns its motion off. */
-function libraryReducedMotion() {
+export function libraryReducedMotion() {
   return !journeyMotionOn();
 }
 /** True when the visitor's system asks for reduced motion: Matrix mode then shows one still field and no decrypt. */
 function libraryMatrixStill() {
   return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
-function libraryMatrixPalette() {
+export function libraryMatrixPalette() {
   return { green: "#00ff41", dim: "#008f11", white: "#ffffff", head: "#d8ffd8", deep: "#001a06", plate: "rgba(0, 0, 0, 0.78)", font: '"SF Mono", Menlo, Consolas, "Courier New", monospace' };
 }
 
 /** Matrix mode's stylesheet exists only while the mode is on, so turning it off leaves the squad's
  * skin exactly as the panel stylesheet draws it. */
-function libraryApplyMatrixStyle(section, on) {
+export function libraryApplyMatrixStyle(section, on) {
   var el = document.getElementById("lib-matrix-style");
   if (!on) {
     if (el && el.parentNode) el.parentNode.removeChild(el);
@@ -165,7 +174,7 @@ function libraryDrawRain(now) {
   }
 }
 /** Keeps the rain falling on its own clock while Matrix mode shows, whether or not the scene moves. */
-function libraryRainStart() {
+export function libraryRainStart() {
   if (!state.libraryRainRaf) state.libraryRainRaf = requestAnimationFrame(libraryRainFrame);
 }
 function libraryRainFrame(now) {
@@ -179,7 +188,7 @@ function libraryRainFrame(now) {
 }
 /** One body in Matrix mode, at the size the map gives it: a black disc with a green edge. The sun
  * holds a cluster of glyphs, a member's planet its initials, and a moon keeps the shape of its kind. */
-function libraryDrawMatrixBody(ctx, node, p, isSel, mp) {
+export function libraryDrawMatrixBody(ctx, node, p, isSel, mp) {
   ctx.lineWidth = node.kind === "moon" ? 1.5 : 2;
   ctx.strokeStyle = isSel ? mp.white : node.raw ? mp.dim : mp.green;
   ctx.fillStyle = node.kind === "moon" ? mp.deep : "#000";
@@ -271,7 +280,7 @@ function libraryDecryptStep() {
   if (!done) d.raf = requestAnimationFrame(libraryDecryptStep);
 }
 /** Starts (or, after a re-render of the same selection, continues) the decrypt of the reader's title and opening blocks. */
-function libraryMaybeDecrypt() {
+export function libraryMaybeDecrypt() {
   if (!state.libraryMatrix || libraryMatrixStill()) return;
   var id = librarySelectedNodeId();
   if (!id) return;
@@ -285,7 +294,7 @@ function libraryMaybeDecrypt() {
   libraryDecryptStep();
 }
 /** Flips Matrix mode; turning it on shows the map, which is where it draws. */
-function libraryToggleMatrix() {
+export function libraryToggleMatrix() {
   state.libraryMatrix = !state.libraryMatrix;
   if (state.libraryMatrix) state.libraryMap = true;
   state.libraryRain = null;
@@ -293,19 +302,19 @@ function libraryToggleMatrix() {
 }
 
 /** The colour of a moon by what it holds: facts lime, files and clips cyan, pages gold; a raw memory note is dim. */
-function libraryMoonColor(node, palette) {
+export function libraryMoonColor(node, palette) {
   if (node.raw) return palette.dim;
   return node.itemKind === "fact" ? palette.lime : node.itemKind === "file" || node.itemKind === "clip" ? palette.cyan : palette.gold;
 }
 /** What a member's planet wears: its emoji, else its avatar, else its generated creature. */
-function libraryFaceOf(id) {
+export function libraryFaceOf(id) {
   var g = state.live && state.live.gateway && state.live.gateway.ok ? state.live.gateway.data[id] : null;
   var m = SNAPSHOT.members ? findMember(id) : null;
   var emoji = (g && g.identity && g.identity.emoji) || (m && m.identity && m.identity.emoji) || "";
   return { emoji: emoji, avatar: !emoji && !!(m && m.hasAvatar) };
 }
 /** The member's avatar as a loaded image once the panel has fetched it, else null. */
-function libraryFaceImage(id) {
+export function libraryFaceImage(id) {
   var src = typeof avatarLoaded !== "undefined" ? avatarLoaded.get(id) : null;
   if (!src) return null;
   if (!state.libraryFaces) state.libraryFaces = {};

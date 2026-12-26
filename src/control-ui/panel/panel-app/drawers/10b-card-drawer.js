@@ -1,3 +1,15 @@
+import { capitalize } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, esc, faceMarkup, squadQuery, state } from "../core/01-squad-query.js";
+import { bindRefusedText, bindSettingName, cardBeat, guardSectionMarkup, readinessOf } from "../forms/02b-preserved-work-task.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { journeyLiveCard } from "../journey/03b-journey-battle.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { errorsMarkup } from "../forms/09-field-markup.js";
+import { kanbanLabel } from "../forms/09b-restyle-card-markup.js";
+import { KANBAN_DOTS, agoSaid, cardDrawerButtons, cardEventWords, cardReturnMarkup, cardStory, renderTeachForm } from "../results/10a-render-roi-strip.js";
+import { progressMarkup } from "../core/11-read-form.js";
+import { render } from "./12-first-drawer-control.js";
+import { renderMarkdown } from "../../../library/library-app/markdown.js";
 /** A card's status in the board's own words, with its colour. */
 function cardStatusPill(c) {
   var tone = c.awaitingApproval ? "gold" : KANBAN_DOTS[c.status] || "dim";
@@ -60,7 +72,7 @@ function cardHistoryMarkup(c) {
 /** The card drawer: status and facts, the title, who has it and where it stands, what the member
  * answered, the brief, the buttons for its status and the History. It opens from the board's own row
  * while the detail loads. */
-function renderCardDrawer() {
+export function renderCardDrawer() {
   var d = state.cardDetail;
   var head = '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>';
   var loaded = d && d.card ? d.card : null;
@@ -113,7 +125,7 @@ function loadCardDetail(id) {
   var key = JSON.stringify([squad, id]);
   if (CARD_DETAIL_LOADING.has(key)) return;
   CARD_DETAIL_LOADING.add(key);
-  fetch(location.pathname + "?card=" + encodeURIComponent(id) + squad + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
+  void fetch(location.pathname + "?card=" + encodeURIComponent(id) + squad + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
     .then(function (r) { return r.json().catch(function () { return { ok: false, errors: ["HTTP " + r.status] }; }); })
     .catch(function (e) { return { ok: false, errors: [String((e && e.message) || e)] }; })
     .then(function (body) {
@@ -131,7 +143,7 @@ function loadCardDetail(id) {
 }
 /** Opens a card's drawer: at once from the detail already read when the board shows the card
  * unchanged, else from the board's own row while the detail loads. */
-function openCard(id) {
+export function openCard(id) {
   state.cardView = id;
   if (state.returnFor !== id) { state.returnFor = ""; state.returnNote = ""; }
   state.cardHistoryOpen = true;
@@ -145,7 +157,7 @@ function openCard(id) {
   if (!current) loadCardDetail(id);
 }
 /** After a board read: reloads the open card when the board shows it changed since its detail was read. */
-function refreshOpenCard() {
+export function refreshOpenCard() {
   var d = state.cardDetail;
   if (!state.cardView || !d || !d.card) return;
   var known = journeyLiveCard(state.cardView);

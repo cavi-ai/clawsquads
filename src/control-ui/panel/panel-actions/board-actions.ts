@@ -83,7 +83,7 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
   if (!built.ok) {
     return { ok: false, errors: built.errors };
   }
-  const { port, usePort, startCard } = boardOps(deps, manifest);
+  const { port, usePort, startCard, squadForMember } = boardOps(deps, manifest);
   if (deps.clipIngest?.reconcile) {
     // A lost create response can hide a committed card, including one already archived.
     const listed = await port.listCards(built.spec.boardId, { includeArchived: true });
@@ -95,7 +95,7 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
         : { ok: false, errors: ["Workboard returned a clip card without an id."] };
     }
   }
-  const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), built.spec.agentId);
+  const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), built.spec.agentId, squadForMember);
   if (refusal) return fail(refusal);
   const issue = await acpDispatchIssue(manifest, [built.spec.agentId], deps.readHostConfig?.());
   if (issue) return { ok: false, errors: [issue] };

@@ -3,8 +3,8 @@ name: ci
 on:
   pull_request:
     paths-ignore:
-      - "README.md"
-      - "CHANGELOG.md"
+      - "docs/**"
+      - "*.md"
       - "LICENSE"
 
 permissions:
@@ -19,13 +19,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10.32.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -39,6 +39,6 @@ jobs:
           npm pack --dry-run --json > "$RUNNER_TEMP/package-files.json"
           node scripts/verify-package.mjs "$RUNNER_TEMP/package-files.json"
 
-      - run: pnpm exec eslint index.ts api.ts src
+      - run: pnpm lint
 
       - run: pnpm test --pool=threads --maxWorkers=4 --no-isolate

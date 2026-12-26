@@ -1,16 +1,11 @@
 // /add=host:<id>: the Existing-agent form opens on the agent a Workshop suggestion names.
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { formForHostAgent as modelForm } from "../../../src/tab-rules/edit-model.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 type Form = { kind: string; id: string; isNew: boolean; fields: Record<string, string> };
-const runtime = new Function(
-  "state",
-  [extractFunction(PANEL_APP_SOURCE, "deriveDomain"), extractFunction(PANEL_APP_SOURCE, "formForHostAgent"), extractFunction(PANEL_APP_SOURCE, "hostAddPick")].join("\n") +
-    "\nreturn { formForHostAgent: formForHostAgent, hostAddPick: hostAddPick };",
-) as (state: { add: string | null }) => { formForHostAgent: (catalog: unknown, taken?: Set<string>, pick?: string, role?: string) => Form; hostAddPick: (field?: "role") => string };
+const runtime = tabFn("state", "return { formForHostAgent: formForHostAgent, hostAddPick: hostAddPick };") as (state: { add: string | null }) => { formForHostAgent: (catalog: unknown, taken?: Set<string>, pick?: string, role?: string) => Form; hostAddPick: (field?: "role") => string };
 
 const catalog = {
   agents: {

@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { INFERENCE_APP_SOURCE } from "../../../src/control-ui/inference/inference-app.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
-
-const fn = (name: string) => extractFunction(INFERENCE_APP_SOURCE, name);
+import { tabFn } from "../../helpers/tab-script.js";
 
 type Status = {
   library: { enabled: boolean; vaultPath: string; source: string; scope: string; exists: boolean };
@@ -17,12 +14,8 @@ type Ui = { values: Record<string, string>; editing: Record<string, boolean>; co
 function load() {
   const body =
     "var state = { inference: null };\nvar DIR_HINTS = {};\n" +
-    [extractFunction(PANEL_APP_SOURCE, "esc"), extractFunction(PANEL_APP_SOURCE, "dirFieldSpec"), extractFunction(PANEL_APP_SOURCE, "dirBarMarkup")].join("\n") +
-    "\nvar INFER_VAULT_KEY = " + JSON.stringify("plugins.entries.memory-wiki.config.vault.path") +
-    ";\nvar INFER_SQUADS_KEY = " + JSON.stringify("plugins.entries.clawsquads.config.squadsDir") + ";\n" +
-    [fn("inferConfirmFor"), fn("inferConfirmMarkup"), fn("inferEditorMarkup"), fn("inferenceBlockMarkup")].join("\n") +
-    "\nreturn { state, inferConfirmFor, inferenceBlockMarkup };";
-  return new Function(body)() as {
+    "return { state, inferConfirmFor, inferenceBlockMarkup };";
+  return tabFn(body)() as {
     state: { inference: Status | null };
     inferConfirmFor: (kind: string, status: Status, value: string) => { lines: string[]; action: string; args: Record<string, unknown>; progress?: boolean };
     inferenceBlockMarkup: (status: Status | null, ui: Ui, scope: string, hints: Record<string, never>) => string;

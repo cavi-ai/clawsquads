@@ -1,3 +1,9 @@
+import { PANEL_VALUES } from "../../panel-values.js";
+import { SNAPSHOT, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { patchLiveCard } from "../forms/02b-preserved-work-task.js";
+import { setErrors } from "../forms/09-field-markup.js";
+import { post, toast } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 /** One file's patch as lines: each line's kind and, where the new file has the line, its number there. */
 function diffLines(patch) {
   var out = [];
@@ -44,7 +50,7 @@ function reviewDiffFileMarkup(it, file, mine, revision) {
       html += reviewNoteMarkup("You", mine[m].body, ' <button type="button" class="btn link sm" data-diff-note-remove="' + m + '">Remove</button>');
     }
     if (draft && (draft.line || 0) === line) {
-      html += '<div class="rdiff-note draft"><textarea data-diff-draft="1" rows="2" maxlength="__TAB_REVIEW_NOTE_LIMIT__" aria-label="Comment on ' + esc(file.file) + (line ? " line " + line : "") + '">' + esc(draft.body || "") + "</textarea>" +
+      html += '<div class="rdiff-note draft"><textarea data-diff-draft="1" rows="2" maxlength="' + PANEL_VALUES.REVIEW_NOTE_LIMIT + '" aria-label="Comment on ' + esc(file.file) + (line ? " line " + line : "") + '">' + esc(draft.body || "") + "</textarea>" +
         '<button type="button" class="btn sm" data-diff-draft-add="1">Add comment</button><button type="button" class="btn ghost sm" data-diff-draft-cancel="1">Cancel</button></div>';
     }
     return html;
@@ -61,7 +67,7 @@ function reviewDiffFileMarkup(it, file, mine, revision) {
   return html + "</div>";
 }
 /** The diff under a review row: each changed file, the open ones with their lines and comments, then the send. */
-function reviewDiffMarkup(it) {
+export function reviewDiffMarkup(it) {
   var view = state.diffView;
   if (!view || view.cardId !== it.cardId) return "";
   if (view.loading) return '<div class="rdiff"><p class="dim">Reading the diff…</p></div>';
@@ -98,7 +104,7 @@ function toggleReviewDiff(cardId) {
   var request = { cardId: cardId, loading: true, open: Object.create(null) };
   state.diffView = request;
   render();
-  fetch(location.pathname + "?diff=" + encodeURIComponent(cardId) + squad + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
+  void fetch(location.pathname + "?diff=" + encodeURIComponent(cardId) + squad + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
     .then(function (r) { return r.json().catch(function () { return { ok: false, errors: ["HTTP " + r.status] }; }); })
     .catch(function (e) { return { ok: false, errors: [String((e && e.message) || e)] }; })
     .then(function (body) {
@@ -131,10 +137,10 @@ async function sendDiffComments(cardId) {
     toast("Sent back with " + notes.length + (notes.length === 1 ? " comment." : " comments."), "ok");
   }
   render();
-  poll();
+  void poll();
 }
 /** Takes a click on a review row's diff; true when the click was one of its controls. */
-function reviewDiffClick(ev) {
+export function reviewDiffClick(ev) {
   var toggle = ev.target.closest("[data-review-diff]");
   if (toggle) {
     toggleReviewDiff(toggle.getAttribute("data-review-diff"));
@@ -187,18 +193,18 @@ function reviewDiffClick(ev) {
   }
   var send = ev.target.closest("[data-diff-send]");
   if (send) {
-    sendDiffComments(send.getAttribute("data-diff-send"));
+    void sendDiffComments(send.getAttribute("data-diff-send"));
     return true;
   }
   return false;
 }
 /** The caret of the comment being typed on a diff, when that box has the focus. */
-function reviewDraftCaret() {
+export function reviewDraftCaret() {
   var el = document.activeElement;
   return el && el.matches && el.matches("[data-diff-draft]") ? [el.selectionStart, el.selectionEnd] : null;
 }
 /** Puts the focus and the caret back in the comment box after the view was rebuilt. */
-function reviewDraftRestore(caret) {
+export function reviewDraftRestore(caret) {
   var el = caret && document.querySelector("[data-diff-draft]");
   if (!el) return;
   el.focus();

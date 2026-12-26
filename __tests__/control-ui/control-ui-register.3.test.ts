@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ControlUiPanelDeps } from "../../src/control-ui/register.js";
@@ -563,6 +566,24 @@ describe("registerControlUiPanel: panel/action route", () => {
     expect(identitySet).toHaveBeenCalled();
     expect(registry.invalidations).toBe(1);
     expect(body.snapshot.configured).toBe(true);
+  });
+
+  it("saves set-identity and reports member docs it could not update", async () => {
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "panel-identity-docs-"));
+    // A file where the member skill folder goes makes the docs write fail.
+    await fs.writeFile(path.join(workspace, "skills"), "", "utf8");
+    const { get, post, logged } = actionHarness({ hostConfig: { agents: { entries: { "member-one": { workspace } } } } });
+    const nonce = await mintedNonce(get);
+    const res = fakeRes();
+    await post.handler(
+      req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: "squad-alpha", action: "set-identity", args: { member: "member-one", emoji: "🧭" } })),
+      res.io,
+    );
+    expect(res.res.statusCode).toBe(200);
+    const body = JSON.parse(res.res.body);
+    expect(body.ok).toBe(true);
+    expect(body.warnings).toEqual([expect.stringContaining("Member docs not updated: member-one: ")]);
+    expect(logged.some((line) => line.includes("member docs not updated: member-one: "))).toBe(true);
   });
 
   it("answers a runner failure 500 with one plain sentence, and logs the message", async () => {

@@ -230,7 +230,11 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
         registry.invalidate();
         ctx.expireCatalog();
         const latest = getManifest() ?? current;
-        await syncSquadMemberDocs(latest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig).catch(() => undefined);
+        const { failures } = await syncSquadMemberDocs(latest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+        if (failures.length) {
+          for (const failure of failures) ctx.warn(`clawsquads: member docs not updated: ${failure}`);
+          return { ...saved, warnings: failures.map((failure) => `Saved. Member docs not updated: ${failure}`) };
+        }
       } else if (saved.ok) {
         registry.invalidate();
       }

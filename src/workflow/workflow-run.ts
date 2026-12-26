@@ -169,7 +169,12 @@ export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflo
   return workflow.steps.every((step) => manual.has(step.id) || found.has(step.id)) ? next() : currentRun(latest, workflow);
 }
 
-export type WorkflowStepGate = { state: "open" } | { state: "waiting"; waitingOn: string[] } | { state: "needs-approval" } | { state: "stale"; error: string };
+export type WorkflowStepGate =
+  | { state: "open" }
+  | { state: "waiting"; waitingOn: string[] }
+  | { state: "needs-approval" }
+  | { state: "stale"; error: string }
+  | { state: "unavailable"; error: string };
 
 /** A tagged card can only restart against its own definition. A queued card
  * without provenance still cannot inherit a new or changed approval gate. */

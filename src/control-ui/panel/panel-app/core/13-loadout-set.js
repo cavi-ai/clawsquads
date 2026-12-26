@@ -1,4 +1,13 @@
-function loadoutSet(key, csv, typed) {
+import { splitList } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, esc } from "./01-squad-query.js";
+import { creatureFace } from "./01b-creature-face.js";
+import { kebab } from "../journey/04-journey-after-render.js";
+import { findEphemeral, findMember } from "../squad/04b-empty-catalog.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { STOCK_DOMAINS, catalogStock, stockFind, stockForRole, toolsWord } from "../drawers/12a-welcome-view.js";
+import { loadoutHidden } from "../drawers/12b-create-starter.js";
+import { setChoiceFieldValue } from "./13b-on-browse-click.js";
+export function loadoutSet(key, csv, typed) {
   var hidden = loadoutHidden(key);
   if (hidden) hidden.value = csv;
   render();
@@ -8,7 +17,7 @@ function loadoutSet(key, csv, typed) {
     input.focus();
   }
 }
-function loadoutFill() {
+export function loadoutFill() {
   var hidden = loadoutHidden("toolsAllow");
   var roleEl = document.querySelector('#drawer [data-f="role"]');
   var stock = stockForRole(roleEl ? roleEl.value : "");
@@ -16,7 +25,7 @@ function loadoutFill() {
 }
 
 // ---- Stock Templates in the ADD wizard --------------------------------------------------------
-function stockPickerMarkup(selectedRef) {
+export function stockPickerMarkup(selectedRef) {
   var stock = catalogStock();
   if (!stock.length) return "";
   var tiles = "";
@@ -40,7 +49,7 @@ function stockMemberId(t) {
   for (var n = 2; findMember(id) || findEphemeral(id); n++) id = base + "-" + n;
   return id;
 }
-function pickStockTemplate(stockId) {
+export function pickStockTemplate(stockId) {
   var t = stockFind(function (s) { return s.id === stockId; });
   if (!t) return;
   var ref = document.querySelector('#drawer [data-f="template"]');
@@ -60,9 +69,9 @@ function pickStockTemplate(stockId) {
 // functions of (state in, markup out) so the pure ones are unit-tested without a DOM.
 var BROWSE_TIMEOUT_MS = 20000;
 var DIR_HINT_MAX_ENTRIES = 8;
-var DIR_HINTS = {};
+export var DIR_HINTS = {};
 var DIR_HINT_SEQ = {};
-var BROWSE = null;
+export var BROWSE = null;
 
 /** What kind of directory input a data-f key is, or null. mode: one path or a comma list;
  * missing: whether an absent folder is created on save ("create") or is an error ("error"). */
@@ -76,12 +85,12 @@ function dirFieldSpec(key) {
   if (/^projPath_/.test(String(key))) return { mode: "single", missing: "error", label: "project path" };
   return null;
 }
-function isAbsolutePath(p) {
+export function isAbsolutePath(p) {
   return /^(\/|[A-Za-z]:[\\\/])/.test(String(p || ""));
 }
 /** The Browse button and the live hint under one directory input. The hint text survives a
  * re-render only while the input still holds the value it was computed for. */
-function dirBarMarkup(key, value, hints) {
+export function dirBarMarkup(key, value, hints) {
   var spec = dirFieldSpec(key);
   var hint = hints && hints[key];
   var shown = hint && hint.value === value && hint.text;
@@ -138,7 +147,7 @@ function browseApplyPick(mode, current, picked) {
   return items.join(", ");
 }
 /** Arrow-key movement among the listing's rows: the data-bf key to focus, or null to leave the key alone. */
-function browseNextFocus(keys, current, press) {
+export function browseNextFocus(keys, current, press) {
   var rows = [];
   for (var i = 0; i < keys.length; i++) if (keys[i].indexOf("e:") === 0) rows.push(keys[i]);
   var at = rows.indexOf(current);
@@ -222,7 +231,7 @@ async function browseCall(dirPath) {
     if (timer) clearTimeout(timer);
   }
 }
-function browseRender() {
+export function browseRender() {
   var host = browseHost();
   if (!BROWSE) {
     host.innerHTML = "";
@@ -243,7 +252,7 @@ function browseRender() {
 }
 /** Lists target ("" = the host's home). A start folder that does not exist walks up to its nearest
  * existing parent. A failed listing keeps the previous rows and shows the error inline. */
-async function browseLoad(target) {
+export async function browseLoad(target) {
   var b = BROWSE;
   if (!b) return;
   b.seq = b.seq + 1;
@@ -274,7 +283,7 @@ async function browseLoad(target) {
   }
   browseRender();
 }
-function browseOpen(key) {
+export function browseOpen(key) {
   var spec = dirFieldSpec(key);
   var input = browseInputFor(key);
   if (!spec || !input) return;
@@ -282,16 +291,16 @@ function browseOpen(key) {
     key: key, mode: spec.mode, label: spec.label, path: "", parent: "", home: "", entries: [],
     showHidden: false, busy: true, error: null, seq: 0, walkUp: true, failedPath: "", focusFirst: false,
   };
-  browseLoad(browseStartPath(input.value, spec.mode));
+  void browseLoad(browseStartPath(input.value, spec.mode));
 }
-function browseClose() {
+export function browseClose() {
   var key = BROWSE ? BROWSE.key : null;
   BROWSE = null;
   browseRender();
   var opener = key ? document.querySelector('[data-browse="' + key + '"]') : null;
   if (opener && typeof opener.focus === "function") opener.focus();
 }
-function browseUse() {
+export function browseUse() {
   var b = BROWSE;
   if (!b || !b.path || b.busy) return;
   var input = browseInputFor(b.key);
@@ -304,7 +313,7 @@ function browseUse() {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   var key = b.key;
   browseClose();
-  validateDirInput(key, input.value);
+  void validateDirInput(key, input.value);
 }
 function setDirHint(key, value, hint) {
   if (hint) DIR_HINTS[key] = { value: value, kind: hint.kind, text: hint.text };
@@ -346,9 +355,9 @@ async function validateDirInput(key, value) {
   if (cur && cur.value !== value) return;
   setDirHint(key, value, dirHintFor(spec, results));
 }
-function onDirFocusOut(ev) {
+export function onDirFocusOut(ev) {
   var el = ev.target;
   if (!el || !el.matches || !el.matches("[data-f]") || !el.closest) return;
   if (!el.closest("#drawer") && !el.closest("#view-create") && !el.closest("#view-library")) return;
-  if (dirFieldSpec(el.dataset.f)) validateDirInput(el.dataset.f, el.value);
+  if (dirFieldSpec(el.dataset.f)) void validateDirInput(el.dataset.f, el.value);
 }

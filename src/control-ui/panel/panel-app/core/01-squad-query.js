@@ -1,17 +1,29 @@
-var SNAPSHOT = JSON.parse(document.getElementById("snapshot").textContent);
-var PANEL_NAMING_THEMES = JSON.parse(document.getElementById("naming-themes")?.textContent || "[]");
-var VIEWS = ["#fight", "#journey", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];
+import { creatureFace } from "./01b-creature-face.js";
+import { resetCatalog } from "../squad/04b-empty-catalog.js";
+import { POLL_TIMER, ageWords } from "../squad/05b-away-recap-markup.js";
+import { resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
+import { staffingChecksModel, teamCheckModel } from "../squad/08b-team-check-model.js";
+import { clearErrors, setErrors } from "../forms/09-field-markup.js";
+import { newDashboardDesigner } from "../results/10-dash-task-rows.js";
+import { applySkin } from "./11b-resume-job.js";
+import { cancelDangerConfirm } from "./11c-danger-confirm.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { go } from "./13b-on-browse-click.js";
+import { skillChangeGroups } from "../views/18-skill-changes.js";
+export var SNAPSHOT = JSON.parse(document.getElementById("snapshot").textContent);
+export var PANEL_NAMING_THEMES = JSON.parse(document.getElementById("naming-themes")?.textContent || "[]");
+export var VIEWS = ["#fight", "#journey", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];
 
 /** "&squad=<id>" for every fetch and POST of a configured page; empty otherwise. */
-function squadQuery() {
+export function squadQuery() {
   return SNAPSHOT.configured === false ? "" : "&squad=" + encodeURIComponent(SNAPSHOT.squad.id);
 }
 /** Swap the whole snapshot in place — every consumer holds the SNAPSHOT object, not a copy. */
-function replaceSnapshot(next) {
+export function replaceSnapshot(next) {
   for (var k in SNAPSHOT) if (Object.prototype.hasOwnProperty.call(SNAPSHOT, k)) delete SNAPSHOT[k];
   Object.assign(SNAPSHOT, next);
 }
-function switcherOptions() {
+export function switcherOptions() {
   var html = "";
   var squads = SNAPSHOT.squads || [];
   for (var i = 0; i < squads.length; i++) {
@@ -23,7 +35,7 @@ function switcherOptions() {
   return html;
 }
 /** Fills the marquee's squad select and every view header's copy of it with the same options. */
-function renderSwitcher() {
+export function renderSwitcher() {
   var html = switcherOptions();
   var marquee = document.getElementById("squad-switch");
   if (marquee) marquee.innerHTML = html;
@@ -31,7 +43,7 @@ function renderSwitcher() {
   for (var i = 0; i < heads.length; i++) heads[i].innerHTML = html;
 }
 /** What a 401 from a token-gated read means to the operator: the read token expired, so only a reload mints a new one. */
-var SESSION_EXPIRED = "session expired, reload the tab";
+export var SESSION_EXPIRED = "session expired, reload the tab";
 // STALE SESSION: a 401 on a token-bearing read reloads the page once, keeping the view hash; a second
 // refusal shows STALE_NOTE and stops polling. window.name carries the one-reload marker (the frame has no storage).
 var STALE_NOTE = "Sign in to the gateway again to keep using this tab.";
@@ -104,7 +116,7 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") {
   staleInstallFetch(window, STALE);
 }
 // END STALE SESSION
-async function switchSquad(id) {
+export async function switchSquad(id) {
   var r;
   try {
     r = await fetch(location.pathname + "?snapshot=1&squad=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
@@ -120,7 +132,7 @@ async function switchSquad(id) {
 }
 /** The squad's display title: the team name the server rendered into the marquee (snapshot.team.name),
  * else the manifest id — pure so it is testable; refreshTitle() writes it into the marquee. */
-function squadTitle(snapshot) {
+export function squadTitle(snapshot) {
   if (snapshot.team && snapshot.team.name) return snapshot.team.name;
   return snapshot.manifest && snapshot.manifest.id ? snapshot.manifest.id : "No squad";
 }
@@ -130,7 +142,7 @@ function refreshTitle() {
 }
 /** Resets live data and drawer state after SNAPSHOT is swapped for another squad, renames the marquee, lands on SQUAD and polls.
  * Shared by switchSquad and submitCreate. */
-function enterSquad() {
+export function enterSquad() {
   if (typeof cancelDangerConfirm === "function") cancelDangerConfirm();
   state.dashboardDesigner = newDashboardDesigner();
   state.boardSubtab = "kanban";
@@ -192,16 +204,14 @@ function enterSquad() {
   state.wfDeleteFor = "";
   // The catalog is per-squad; clear it on a switch so the tab does not offer another coordinator's skills.
   // CATALOG_GEN drops a fetch still in flight for the squad switched away from.
-  state.catalog = null;
-  CATALOG_GEN = CATALOG_GEN + 1;
-  CATALOG_LOADING = false;
+  resetCatalog();
   applySkin(SNAPSHOT.skin);
   refreshTitle();
   state.wf = null;
   go("#fight");
-  poll();
+  void poll();
 }
-var state = {
+export var state = {
   showAllScopes: false,
   view: "#fight", boardSubtab: "kanban", workflowsSubtab: "dag", membersSubtab: "roster", node: null, add: null, move: null, live: null, liveError: null, liveRequest: 0, errors: null, errorsAt: "",
   draft: null, dashboardTab: null, moveResult: null,
@@ -280,7 +290,7 @@ var state = {
 };
 
 /** Maps secondary routes onto their parent primary nav href for active-tab highlighting. */
-function primaryNavView(view) {
+export function primaryNavView(view) {
   if (view === "#workshop") return "#workflows";
   if (view === "#records") return "#results";
   if (view === "#journey") return "#cabinet";
@@ -288,7 +298,7 @@ function primaryNavView(view) {
   return view;
 }
 /** Counts shared services (inbound sharedMembers + outbound sharedWith home members). */
-function sharedServicesCount() {
+export function sharedServicesCount() {
   var manifest = SNAPSHOT && SNAPSHOT.manifest;
   if (!manifest) return 0;
   var inbound = Array.isArray(manifest.sharedMembers) ? manifest.sharedMembers.length : 0;
@@ -340,11 +350,11 @@ function tier2BadgeCount(group, id) {
   }
   return { count: 0, tone: "" };
 }
-function focusActiveSubtab() {
+export function focusActiveSubtab() {
   var tab = document.querySelector('.view:not([hidden]) .sub-pill[aria-selected="true"]');
   if (tab) tab.focus({ preventScroll: true });
 }
-function activateSubtab(key) {
+export function activateSubtab(key) {
   var parts = key.split(":");
   var group = parts[0];
   var tab = parts[1];
@@ -367,7 +377,7 @@ function activateSubtab(key) {
   focusActiveSubtab();
 }
 /** Builds the Tier-2 sub-tab bar HTML for workflows, results, board, or members. */
-function renderTier2Bar(group) {
+export function renderTier2Bar(group) {
   var labelMap = { workflows: "Workflows", results: "Results", board: "Board", members: "Members" };
   var defs = {
     workflows: [
@@ -414,45 +424,45 @@ function renderTier2Bar(group) {
   return '<div class="tier2-bar"><div class="pill-subtabs" role="tablist" aria-label="' + esc(labelMap[group] || group) + ' sections">' + pills + "</div>" + metaHtml + "</div>";
 }
 
-function esc(v) {
+export function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
   });
 }
 /** An age in the home view's words ("now", "6 min", "2 h", "3 d"); "—" without a time. */
-function ago(ms) {
+export function ago(ms) {
   if (!ms) return "—";
   return ageWords(ms, Date.now());
 }
 /** The MEMBERS footer's freshness: "Updated now" or "Updated 6 min ago". */
-function updatedFooter(at) {
+export function updatedFooter(at) {
   var words = at ? ageWords(at, Date.now()) : "";
   return !words ? "Updated —" : words === "now" ? "Updated now" : "Updated " + words + " ago";
 }
 /** The top bar's freshness line in sentence case: "Updated 18 s ago". */
-function updatedLine(at) {
+export function updatedLine(at) {
   if (!at) return "Updated —";
   var s = Math.max(0, Math.round((Date.now() - at) / 1000));
   var span = s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min" : s < 86400 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " d";
   return "Updated " + span + " ago";
 }
-function fmtTokens(n) {
+export function fmtTokens(n) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n || 0);
 }
 
 /** The host session a coordinator turn runs in; the same key session-key.ts's scopedSquadSessionKey builds. */
-function coordinatorSessionKey(agentId, purpose) {
+export function coordinatorSessionKey(agentId, purpose) {
   return "agent:" + agentId + ":clawsquads:" + SNAPSHOT.manifest.id + ":" + purpose;
 }
 /** Read-only line naming the host session a coordinator turn is running in or ran in. */
-function sessionKeyLine(key) {
+export function sessionKeyLine(key) {
   return key ? '<p class="dim" style="margin:6px 0 0">Session: <code data-session-key="1">' + esc(key) + "</code></p>" : "";
 }
 
 /** Shared face markup for member cards, tiles, JOURNEY heroes, pickers and the drawer header: an
  * emoji (text) beats an avatar placeholder beats a generated creature seeded by the member's id
  * (never a letter). entity carries whichever of these it has — identity.emoji, hasAvatar + id. */
-function faceMarkup(entity) {
+export function faceMarkup(entity) {
   if (entity.identity && entity.identity.emoji) return esc(entity.identity.emoji);
   if (entity.hasAvatar) return '<img data-avatar="' + esc(entity.id) + '" alt="">';
   return creatureFace(entity.id || entity.displayName || entity.initial || "member");
@@ -461,7 +471,7 @@ function faceMarkup(entity) {
 /** The 7x7 mirrored creature for an id as [{ x, y, c }] cells: columns 0-3 come from the bits of a
  * 32-bit hash of the id (column 3 is the centre), rows 1-5 are the body, two eyes sit at row 2
  * columns 2 and 4 in a second colour, and the centre columns fill in until at least 12 cells show. */
-function creatureCells(id) {
+export function creatureCells(id) {
   var palette = ["#ffc857", "#ff8a3d", "#ff5d8f", "#7bd88f", "#5ad1c8", "#b69cff", "#7fb4ff"];
   var text = String(id == null ? "" : id);
   var h = 2166136261;

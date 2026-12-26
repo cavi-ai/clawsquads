@@ -302,9 +302,8 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       ctx.expireLive(edit.manifest);
       ctx.expireLibrary(edit.manifest);
       ctx.expireCatalog();
-      if (!cleanupOnly) {
-        await syncSquadMemberDocs(edit.manifest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig).catch(() => undefined);
-      }
+      const docFailures = cleanupOnly ? [] : (await syncSquadMemberDocs(edit.manifest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig)).failures;
+      for (const failure of docFailures) ctx.warn(`clawsquads: member docs not updated: ${failure}`);
       if (workflowId && proposalId && edited) {
         const onDisk = await readSquadManifest(manifestPath).catch(() => undefined);
         if (cleanupOnly && (!onDisk || !isDeepStrictEqual(current, onDisk) ||
@@ -346,7 +345,8 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
           errors: ["Squad saved. Retry the save to sync identities with OpenClaw.", ...identityErrors],
         });
       } else {
-        json(res, 200, cors, { ok: true, nonce, snapshot });
+        const warnings = docFailures.map((failure) => `Saved. Member docs not updated: ${failure}`);
+        json(res, 200, cors, { ok: true, nonce, snapshot, ...(warnings.length ? { warnings } : {}) });
       }
       return true;
       });

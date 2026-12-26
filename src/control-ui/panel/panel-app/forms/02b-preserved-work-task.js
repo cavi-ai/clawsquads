@@ -1,20 +1,30 @@
+import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { journeyCompact } from "../journey/03b-journey-battle.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { ageWords } from "../squad/05b-away-recap-markup.js";
+import { errorsMarkup, setErrors } from "./09-field-markup.js";
+import { agoSaid } from "../results/10a-render-roi-strip.js";
+import { post } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 /** GIVE WORK: posts the WORK form's task/member as an assign action, then clears the task input and refreshes live data.
  * A failed post() sets state.errors and renders; renderWorkForm() shows it inline via errorsMarkup(). */
 /** The WORK task text a re-render keeps: empty once just sent, else what was typed (assign takes seconds and a poll can re-render meanwhile). */
-function preservedWorkTask(previous, justSent) {
+export function preservedWorkTask(previous, justSent) {
   return justSent ? "" : previous;
 }
 /** The squad's live board list, or [] while the Workboard is unavailable. */
-function boardList(live) {
+export function boardList(live) {
   return live && live.cards && live.cards.ok && live.cards.data && live.cards.data.list ? live.cards.data.list : [];
 }
 /** What the host's run check knows about one member ({ sandboxed, image, imagePresent }), or null. */
-function readinessOf(live, memberId) {
+export function readinessOf(live, memberId) {
   var runs = live && live.runs;
   return runs && runs.ok && runs.data && runs.data[memberId] ? runs.data[memberId] : null;
 }
 /** The plain sentence for why an OpenShell squad cannot start work, from the member's readiness; "" when nothing blocks it. */
-function openshellBlockText(r) {
+export function openshellBlockText(r) {
   var os = r && r.backend === "openshell" ? r.openshell : null;
   if (!os) return "";
   var start = "Work cannot start on this gateway yet. This squad runs in OpenShell, and ";
@@ -30,7 +40,7 @@ function openshellBlockText(r) {
   return "";
 }
 /** The calm "Runs in …" chip for where a member's work runs; "" when readiness says nothing certain. */
-function runsInChip(r) {
+export function runsInChip(r) {
   if (!r) return "";
   var text = "";
   var shield = false;
@@ -48,7 +58,7 @@ function shieldGlyph(size) {
   return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"></path></svg>';
 }
 /** The actions OpenShell blocked for the squad, newest first; [] when the gateway has no such source, it failed or it found none. */
-function guardEvents() {
+export function guardEvents() {
   var g = state.live && state.live.guard;
   return g && g.ok && g.data && Array.isArray(g.data.events) ? g.data.events : [];
 }
@@ -111,19 +121,19 @@ function guardCountWords(n) {
   return "OpenShell blocked " + n + (n === 1 ? " action" : " actions");
 }
 /** The small round shield with a count on a JOURNEY node whose card was hit; "" when it was not. */
-function guardBadgeMarkup(cardId) {
+export function guardBadgeMarkup(cardId) {
   var n = guardCountFor(cardId);
   if (!n) return "";
   return '<span class="guard-badge" title="' + esc(guardCountWords(n)) + '">' + shieldGlyph(10) + n + "</span>";
 }
 /** The "Blocked N" chip of the JOURNEY row; "" when nothing was blocked. */
-function guardChipMarkup() {
+export function guardChipMarkup() {
   var n = guardEvents().length;
   if (!n) return "";
   return '<span class="pill warn">' + shieldGlyph(16) + "Blocked " + n + "</span>";
 }
 /** The home view's line under the Runs in chip: a button that opens the list; "" when nothing was blocked in the last day. */
-function guardLineMarkup() {
+export function guardLineMarkup() {
   var n = guardRecent().length;
   if (!n) return "";
   return '<button type="button" class="guard-line" data-move="guard">' + shieldGlyph(12) + esc(guardCountWords(n) + " in the last day") + "</button>";
@@ -162,7 +172,7 @@ function guardRowMarkup(ev, withFace) {
   );
 }
 /** The card drawer's "Blocked by OpenShell" section; "" when the card was not hit. */
-function guardSectionMarkup(card) {
+export function guardSectionMarkup(card) {
   var evs = guardCardEvents(card);
   if (!evs.length) return "";
   var rows = "";
@@ -231,7 +241,7 @@ function guardPoliciesMarkup(openByDefault) {
     "</details>"
   );
 }
-async function runOpenShellAction(action) {
+export async function runOpenShellAction(action) {
   if (state.openshellBusy) return;
   state.openshellBusy = true;
   state.openshellResult = "";
@@ -264,7 +274,7 @@ async function runOpenShellAction(action) {
   render();
 }
 /** Allows the blocked action a row's button carries, once or in the member's policy. */
-async function runGuardAllow(button) {
+export async function runGuardAllow(button) {
   if (state.openshellBusy) return;
   var args = {
     member: button.getAttribute("data-guard-member"),
@@ -283,7 +293,7 @@ async function runGuardAllow(button) {
   if (result && result.ok) {
     state.openshellResult = args.scope === "once" ? "Retry approved." : displayNameOf(args.member) + " may now reach " + args.host + ":" + args.port + ".";
     if (result.applyErrors) setErrors(result.applyErrors, "drawer");
-    poll();
+    void poll();
   }
   render();
 }
@@ -292,7 +302,7 @@ function guardRevokeAsk(memberId, where) {
   return { title: "Stop allowing " + where + "?", message: displayNameOf(memberId) + " can no longer reach " + where + ". Its running OpenShell sandboxes get the narrower policy.", confirmLabel: "Remove access" };
 }
 /** Asks in the danger dialog before removing an allowed endpoint; only its red button removes it. */
-function askGuardRevoke(button) {
+export function askGuardRevoke(button) {
   if (state.openshellBusy) return Promise.resolve();
   var where = button.getAttribute("data-guard-host") + ":" + button.getAttribute("data-guard-port");
   return confirmDanger(guardRevokeAsk(button.getAttribute("data-guard-member"), where)).then(function (ok) {
@@ -315,18 +325,18 @@ async function runGuardRevoke(button) {
   if (result && result.ok) {
     state.openshellResult = displayNameOf(args.member) + " can no longer reach " + args.host + ":" + args.port + ".";
     if (result.applyErrors) setErrors(result.applyErrors, "drawer");
-    poll();
+    void poll();
   }
   render();
 }
 /** Returns the selected OpenShell network preset list (draft if edited, else manifest). */
-function activeOpenShellPresets() {
+export function activeOpenShellPresets() {
   if (Array.isArray(state.openshellPresetsDraft)) return state.openshellPresetsDraft;
   var policy = SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.sandbox && SNAPSHOT.manifest.sandbox.openshellPolicy;
   return Array.isArray(policy && policy.presets) ? policy.presets.slice() : [];
 }
 /** Saves selected OpenShell network policy presets into the squad manifest. */
-async function saveOpenShellPresets() {
+export async function saveOpenShellPresets() {
   if (state.openshellBusy || !SNAPSHOT || !SNAPSHOT.manifest) return;
   var chosen = activeOpenShellPresets().slice();
   var squadId = SNAPSHOT.manifest.id;
@@ -367,7 +377,7 @@ function renderGuardPresetsBlock() {
   );
 }
 /** The side drawer the home line opens: OpenShell readiness, policy actions, blocked actions, and YAML policies. */
-function renderGuardDrawer() {
+export function renderGuardDrawer() {
   var evs = guardRecent();
   var rows = "";
   for (var i = 0; i < evs.length; i++) rows += guardRowMarkup(evs[i], true);
@@ -404,16 +414,16 @@ function renderGuardDrawer() {
   );
 }
 /** Why a Docker-sandboxed member's runs stop as they start: the host refuses a bind whose source is outside the member's workspace. "" when it does not. */
-function bindRefusedText(r) {
+export function bindRefusedText(r) {
   if (!r || !r.bindRefused) return "";
   return "Work cannot start for this member on this gateway yet. Its Docker sandbox mounts " + r.bindRefused + ", which is outside the member's workspace, and the host refuses that mount unless sandbox.docker.dangerouslyAllowExternalBindSources is on for the member.";
 }
 /** The host setting that lets a member's sandbox mount a folder outside its workspace. */
-function bindSettingName(memberId) {
+export function bindSettingName(memberId) {
   return "agents.entries." + memberId + ".sandbox.docker.dangerouslyAllowExternalBindSources";
 }
 /** A running card's trail from its member's run so far: the count of tool steps with the last tool and when it began, or thinking before the first tool; then the tokens once the host reports them. "" when the host reported nothing for the card. */
-function cardBeat(card, nowMs) {
+export function cardBeat(card, nowMs) {
   var a = state.live && state.live.activity ? state.live.activity[card.id] : null;
   if (!a || card.status !== "running") return "";
   var parts = [];
@@ -430,7 +440,7 @@ function cardBeat(card, nowMs) {
 }
 /** The line under the command bar for the just-sent card: { text, tone } with tone "ok" or "bad";
  * "" text when there is no card or it is over 10 minutes old. */
-function sentCardNote(sent, cards, readiness, nowMs) {
+export function sentCardNote(sent, cards, readiness, nowMs) {
   if (!sent || !sent.id || nowMs - sent.at > 10 * 60 * 1000) return { text: "", tone: "ok" };
   var name = displayNameOf(sent.member);
   if (!sent.started) return { text: "Card created. Not started: " + (sent.startError || "the host gave no reason"), tone: "bad" };
@@ -452,12 +462,12 @@ function sentCardNote(sent, cards, readiness, nowMs) {
   if (card.status === "todo" || card.status === "ready" || card.status === "backlog") return { text: "Waiting to start.", tone: "ok" };
   return { text: name + " started on it.", tone: "ok" };
 }
-function clearSentTimers() {
+export function clearSentTimers() {
   for (var i = 0; i < state.sentTimers.length; i++) clearTimeout(state.sentTimers[i]);
   state.sentTimers = [];
 }
 /** Remember the card GIVE WORK created and read the board again at once, after 3 s and after 10 s. */
-function trackSentCard(body, memberId, title) {
+export function trackSentCard(body, memberId, title) {
   clearSentTimers();
   state.sentCard = { id: body.cardId, member: memberId, at: Date.now(), started: body.started === true, startError: body.startError || "" };
   var draft = { id: body.cardId, title: title || "", priority: "normal", agentId: memberId, createdAt: Date.now(), stranded: false };
@@ -465,7 +475,7 @@ function trackSentCard(body, memberId, title) {
   state.sentTimers = [setTimeout(poll, 3000), setTimeout(poll, 10000)];
 }
 /** Shows a card in its new status at once and keeps it there until a live read built after the change arrives. */
-function patchLiveCard(id, status, draft) {
+export function patchLiveCard(id, status, draft) {
   var oldPatch = state.cardPatches[id];
   state.cardPatches[id] = {
     status: status,
@@ -477,7 +487,7 @@ function patchLiveCard(id, status, draft) {
   applyCardPatches();
 }
 /** Re-applies pending changes until a newer successful board read confirms the card, or a minute passes. */
-function applyCardPatches() {
+export function applyCardPatches() {
   var cards = state.live && state.live.cards;
   var list = boardList(state.live);
   for (var id in state.cardPatches) {
@@ -497,12 +507,12 @@ function applyCardPatches() {
   }
 }
 /** The Start button for a card that has not started yet; empty for any other status. */
-function cardStartButton(id, status, small) {
+export function cardStartButton(id, status, small) {
   if (status !== "todo" && status !== "backlog" && status !== "ready") return "";
   var busy = !!(state.cardStartBusy && state.cardStartBusy[id]);
   return '<button type="button" class="' + (small ? "btn ghost sm" : "btn") + '" data-card-start="' + esc(id) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "Starting…" : "Start") + "</button>";
 }
-async function startCard(id) {
+export async function startCard(id) {
   if (state.cardStartBusy[id]) return;
   state.cardStartBusy[id] = true;
   render();
@@ -510,10 +520,10 @@ async function startCard(id) {
   delete state.cardStartBusy[id];
   if (body && body.ok) patchLiveCard(id, "running");
   render();
-  poll();
+  void poll();
 }
 /** The Approve button in a review card's drawer. */
-function cardApproveButton(id) {
+export function cardApproveButton(id) {
   var busy = !!(state.cardApproveBusy && state.cardApproveBusy[id]);
   return '<button type="button" class="btn" data-card-approve="' + esc(id) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "Approving…" : "Approve") + "</button>";
 }

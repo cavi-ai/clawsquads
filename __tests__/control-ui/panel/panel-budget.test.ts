@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const load = (names: string[]) =>
-  new Function(names.map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + "\nreturn { " + names.join(", ") + " };")() as Record<string, (...args: any[]) => any>;
+  tabFn("return { " + names.join(", ") + " };")() as Record<string, (...args: any[]) => any>;
 
 describe("a member's token budget in the tab", () => {
   it("says how much of the budget is used, and that new cards are paused once it is spent", () => {
@@ -25,7 +25,7 @@ describe("a member's token budget in the tab", () => {
 
 describe("the squad's token budget in the tab", () => {
   const markup = (squadBudget: unknown) =>
-    new Function("state", extractFunction(PANEL_APP_SOURCE, "squadBudgetMarkup") + "\nreturn squadBudgetMarkup();")({ live: squadBudget ? { squadBudget } : {} }) as string;
+    tabFn("state", "return squadBudgetMarkup();")({ live: squadBudget ? { squadBudget } : {} }) as string;
 
   it("says nothing under the warning mark, warns from the mark on and says new cards are paused at the limit", () => {
     expect(markup(undefined)).toBe("");

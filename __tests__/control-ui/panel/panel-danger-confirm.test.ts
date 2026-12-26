@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const esc = (value: string): string => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const fns = (...names: string[]) => names.map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
 
 function load(names: string[], ctx: Record<string, unknown>) {
-  return new Function(...Object.keys(ctx), fns(...names) + "\nreturn " + names[names.length - 1] + ";")(...Object.values(ctx)) as (...args: any[]) => any;
+  return tabFn(...Object.keys(ctx), "return " + names[names.length - 1] + ";")(...Object.values(ctx)) as (...args: any[]) => any;
 }
 
 /** Runs one ask-then-act flow with the dialog answering no, then yes, and returns what was asked and what ran each time. */

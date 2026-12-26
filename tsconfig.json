@@ -12,5 +12,5 @@
     "rootDir": "."
   },
   "include": ["./*.ts", "./src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "vitest.config.ts", "__tests__", "**/*.test.ts", "src/control-ui/native"]
+  "exclude": ["node_modules", "dist", "vitest.config.ts", "__tests__", "**/*.test.ts", "src/control-ui/native", "src/control-ui/tab-dom.d.ts"]
 }

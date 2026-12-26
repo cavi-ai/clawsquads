@@ -1,8 +1,17 @@
+import { SNAPSHOT, ago, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { parseHash } from "../../panel/panel-app/squad/04b-empty-catalog.js";
+import { post } from "../../panel/panel-app/core/11-read-form.js";
+import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
+import { libraryCamera, libraryClampPitch, libraryClampZoom, libraryResetCamera } from "./camera-and-data.js";
+import { libraryScene } from "./scene-layout.js";
+import { libraryKick, libraryMapOn, libraryReloadNow, openLibraryItem, openLibraryPage, renderLibraryInto, renderLibraryRail, renderLibraryReader } from "./reader-and-render.js";
+import { libraryReducedMotion, libraryToggleMatrix } from "./projection-and-matrix.js";
+import { libraryHitTest } from "./canvas-draw.js";
 function libraryChooseNode(id) {
   var scene = libraryScene();
   var node = scene ? scene.byId[id] : null;
   if (!node) return;
-  if (node.kind === "moon") openLibraryItem(id);
+  if (node.kind === "moon") void openLibraryItem(id);
   else librarySelect(id);
 }
 /** Selects the sun or a planet: the hash carries the selection (so a reload or a shared link lands on it),
@@ -26,7 +35,7 @@ function librarySelect(bodyId) {
 
 /** ISO timestamp to "ago" text via the shared ago(ms) helper — Date.parse of an unparsable string
  * is NaN, which ago() already renders as "—". */
-function agoIso(iso) {
+export function agoIso(iso) {
   return ago(Date.parse(iso));
 }
 
@@ -101,7 +110,7 @@ document.addEventListener("click", function (ev) {
   if (state.view !== "#library") return;
   var rowBtn = ev.target.closest && ev.target.closest("[data-lib-item]");
   if (rowBtn) {
-    openLibraryItem(rowBtn.getAttribute("data-lib-item"));
+    void openLibraryItem(rowBtn.getAttribute("data-lib-item"));
     return;
   }
   var chipBtn = ev.target.closest && ev.target.closest("[data-lib-type]");
@@ -166,7 +175,7 @@ document.addEventListener("click", function (ev) {
       var pth = (page.vaultAgentId ? page.path.slice(page.vaultAgentId.length + 1) : page.path).toLowerCase();
       var bare = pth.replace(/\.md$/, "");
       if (String(page.title).toLowerCase() === target || pth === target || bare === target || bare.split("/").pop() === target) {
-        openLibraryPage(page.path);
+        void openLibraryPage(page.path);
         return;
       }
     }
@@ -174,7 +183,7 @@ document.addEventListener("click", function (ev) {
   }
   var openBtn = ev.target.closest && ev.target.closest("[data-lib-open]");
   if (openBtn) {
-    openLibraryPage(openBtn.dataset.libOpen);
+    void openLibraryPage(openBtn.dataset.libOpen);
     return;
   }
   var forgetBtn = ev.target.closest && ev.target.closest("[data-lib-forget]");
@@ -183,7 +192,7 @@ document.addEventListener("click", function (ev) {
     if (!factId || forgetBtn.disabled) return;
     var key = state.librarySel;
     forgetBtn.disabled = true;
-    post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "memory-forget", args: { id: factId } }, "library").then(function (body) {
+    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "memory-forget", args: { id: factId } }, "library").then(function (body) {
       if (!body || !body.ok) {
         forgetBtn.disabled = false;
         return;

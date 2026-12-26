@@ -1,3 +1,8 @@
+import { SNAPSHOT, ago, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { setErrors } from "../forms/09-field-markup.js";
+import { post, toast } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { render } from "../drawers/12-first-drawer-control.js";
 // ---------------------------------------------------------------------------------------------
 // HISTORY: Squad settings' changes block. The page reads the kept revisions at ?history=1 and posts
 // Undo, Restore and a version raise with the digest of the manifest it holds.
@@ -8,7 +13,7 @@ function nextVersions(version) {
   return { patch: parts[0] + "." + parts[1] + "." + (parts[2] + 1n), minor: parts[0] + "." + (parts[1] + 1n) + ".0", major: (parts[0] + 1n) + ".0.0" };
 }
 /** Squad settings' changes block: the squad's version and what it can be raised to, the revisions kept for the manifest, what the open one changed, Restore, and Undo. */
-function historyMarkup(history, busy) {
+export function historyMarkup(history, busy) {
   var head = '<p class="dim" style="margin:10px 0 4px">Changes to this squad</p>';
   var version = SNAPSHOT.manifest && SNAPSHOT.manifest.version;
   var next = version ? nextVersions(version) : null;
@@ -53,7 +58,7 @@ function loadHistory() {
   var squadId = SNAPSHOT.squad.id;
   state.history = { squad: squadId, busy: true };
   render();
-  fetch(location.pathname + "?history=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
+  void fetch(location.pathname + "?history=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .catch(function () { return null; })
     .then(function (body) {
@@ -77,7 +82,7 @@ function toggleHistoryDiff(rev) {
     render();
     return;
   }
-  fetch(location.pathname + "?history=1&rev=" + encodeURIComponent(String(rev)) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
+  void fetch(location.pathname + "?history=1&rev=" + encodeURIComponent(String(rev)) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .catch(function () { return null; })
     .then(function (body) {
@@ -163,14 +168,14 @@ document.addEventListener("click", function (ev) {
     return;
   }
   if (ev.target.closest("[data-history-undo]")) {
-    askHistoryUndo();
+    void askHistoryUndo();
     return;
   }
   var historyRestore = ev.target.closest("[data-history-restore]");
   if (historyRestore) {
-    askHistoryRestore(Number(historyRestore.getAttribute("data-history-restore")));
+    void askHistoryRestore(Number(historyRestore.getAttribute("data-history-restore")));
     return;
   }
   var historyBump = ev.target.closest("[data-history-bump]");
-  if (historyBump) runHistoryBump(historyBump.getAttribute("data-history-bump"));
+  if (historyBump) void runHistoryBump(historyBump.getAttribute("data-history-bump"));
 });

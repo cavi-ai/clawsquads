@@ -11,9 +11,7 @@ const MAX_FUNCTION_LINES = 200;
 const LONG_FUNCTIONS: string[] = [
   "src/cli/commands/cmd-host.ts: registerHostCommands",
   "src/cli/commands/cmd-ledger.ts: registerLedgerCommands",
-  "src/cli/commands/cmd-ops.ts: registerOpsCommands",
   "src/cli/commands/cmd-profile.ts: registerProfileCommands",
-  "src/cli/commands/cmd-setup.ts: registerSetupCommands",
   "src/control-ui/data/live-data.ts: buildLiveData",
   "src/control-ui/register/get-handler.ts: createPanelGetHandler",
   "src/control-ui/register/get-handler.ts: createPanelGetHandler > handler",

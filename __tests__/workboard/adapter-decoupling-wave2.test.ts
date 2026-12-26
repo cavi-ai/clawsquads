@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runReconcile, runUpsertBoard } from "../../src/actions/squad-actions.js";
 import { buildPanelSnapshot } from "../../src/control-ui/panel/panel-data.js";
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
 import { LIBRARY_CARD_TITLE, pingMembers, runLibrarySetup } from "../../src/library/library-run.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
@@ -14,7 +13,7 @@ import { buildProposedManifest, formForSquad } from "../../src/tab-rules/edit-mo
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { handoffGuidance, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
 import { createWorkflowApplier } from "../../src/workflow/workflow-apply.js";
-import { extractFunction, extractVarDecl, makeFn } from "../helpers/runtime-source.js";
+import { tabFn as makeFn } from "../helpers/tab-script.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 
 const dirs: string[] = [];
@@ -221,17 +220,10 @@ describe("Wave 2 decoupling: OpenShell prompts & registry-driven UI adapters", (
   });
 
   it("renderKanban shows Internal board chip without Copy Workboard link for internal boards", () => {
-    const fns = (names: string[]) => names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n");
     const render = (adapter: string, cardsState: unknown) => {
       const body =
         "function faceMarkup(m) { return 'F:' + (m.displayName || '?'); }\n" +
-        fns(["esc", "ago", "displayNameOf", "findMember", "capitalize", "ageWords", "cardAgeSource", "kanbanLabel", "kanbanModel", "kanbanCardMarkup", "renderKanban"]) +
-        extractVarDecl(PANEL_APP_SOURCE, "KANBAN_STATUSES") +
-        extractVarDecl(PANEL_APP_SOURCE, "KANBAN_DONE_SHOWN") +
-        extractVarDecl(PANEL_APP_SOURCE, "KANBAN_ALWAYS_SHOWN") +
-        extractVarDecl(PANEL_APP_SOURCE, "KANBAN_LABELS") +
-        extractVarDecl(PANEL_APP_SOURCE, "KANBAN_DOTS") +
-        "\nreturn renderKanban;";
+        "return renderKanban;";
       const snapshot = {
         members: [{ id: "lead", displayName: "Lead" }],
         workboard: { boardId: "wave2-squad", path: "/workboard/wave2-squad", adapter },
@@ -256,10 +248,8 @@ describe("Wave 2 decoupling: OpenShell prompts & registry-driven UI adapters", (
   });
 
   it("shows an exported engine result rather than empty board activity", () => {
-    const source = ["esc", "workflowStartResult", "renderWorkflowStartResult"]
-      .map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
-    const render = makeFn("SNAPSHOT", "body", source +
-      "\nreturn renderWorkflowStartResult({ result: workflowStartResult('ship', body) });");
+    const render = makeFn("SNAPSHOT", "body",
+      "return renderWorkflowStartResult({ result: workflowStartResult('ship', body) });");
     expect(render({ workflowEngines: [{ id: "swarm", label: "Swarm" }] }, {
       engine: "swarm", status: "exported", message: "Bundle written.",
     })).toContain("Swarm · Exported");

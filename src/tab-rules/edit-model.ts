@@ -59,16 +59,16 @@ type SquadSandbox = SquadManifest["sandbox"];
 
 /** The longest avatar the squad file accepts: a data URI's length in characters. */
 export const AVATAR_MAX_CHARS = 2_800_000;
-const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+export const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 /** The thinking levels a profile may name. */
 export const PROFILE_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const THINKING_VALUES: readonly string[] = PROFILE_THINKING_LEVELS;
+export const THINKING_VALUES: readonly string[] = PROFILE_THINKING_LEVELS;
 /** The tools a profile with private memory must be allowed. */
 export const PRIVATE_MEMORY_TOOLS = [...MEMORY_HOST_TOOLS, "write"] as const;
 /** The 13 colour tokens the skin schema declares, in the customize editor's display order. */
-const SKIN_TOKEN_KEYS = ["bg", "bg2", "ink", "dim", "gold", "hot", "cyan", "lime", "red", "orange", "shadow", "tile", "tile2"];
+export const SKIN_TOKEN_KEYS = ["bg", "bg2", "ink", "dim", "gold", "hot", "cyan", "lime", "red", "orange", "shadow", "tile", "tile2"];
 /** The 7 shape tokens the skin schema declares, as [key, label, options]: one radio row apiece in the customize editor. */
-const SKIN_SHAPE_FIELDS: [keyof SkinShape, string, string[]][] = [
+export const SKIN_SHAPE_FIELDS: [keyof SkinShape, string, string[]][] = [
   ["radius", "Corner radius", ["0", "sm", "md", "lg"]],
   ["borderWidth", "Border weight", ["hairline", "standard", "heavy"]],
   ["density", "Density", ["compact", "cozy"]],
@@ -79,7 +79,7 @@ const SKIN_SHAPE_FIELDS: [keyof SkinShape, string, string[]][] = [
 ];
 // The one place a shape default is written: the cabinet look arcade.json and crt.json (which carry no
 // shape block) render with. Read at call time, so a parsed skin never carries defaults baked in.
-const SKIN_SHAPE_DEFAULTS: SkinShape = {
+export const SKIN_SHAPE_DEFAULTS: SkinShape = {
   radius: "0",
   borderWidth: "standard",
   density: "compact",
@@ -90,11 +90,11 @@ const SKIN_SHAPE_DEFAULTS: SkinShape = {
 };
 
 /** "borderWidth" -> "BorderWidth": the suffix a skin field name carries (skinColorBg, skinShapeBorderWidth). */
-function capitalize(text: string): string {
+export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function splitList(value: string | undefined): string[] {
+export function splitList(value: string | undefined): string[] {
   if (!value) return [];
   return value
     .split(",")
@@ -108,7 +108,7 @@ export function resolveSkinShape(skin: Pick<Partial<Skin>, "shape"> | null | und
   return { ...SKIN_SHAPE_DEFAULTS, ...(skin ? skin.shape : undefined) };
 }
 
-function manifestSpecialist(manifest: SquadManifest, id: string): SquadSpecialist | null {
+export function manifestSpecialist(manifest: SquadManifest, id: string): SquadSpecialist | null {
   return manifest.specialists.find((specialist) => specialist.id === id) || null;
 }
 
@@ -187,7 +187,7 @@ export const MEMORY_ADAPTER_OPTIONS = [
   ["openclaw-canonical", "OpenClaw Canonical"],
 ] as const;
 
-const MEMORY_ADAPTER_HELP = {
+export const MEMORY_ADAPTER_HELP = {
   knowledge: "Uses OpenClaw's shared knowledge store.",
   "obsidian-vault": "Reads markdown notes from a local Obsidian vault folder.",
   "sqlite-markdown": "Stores squad facts in SQLite with markdown sync.",

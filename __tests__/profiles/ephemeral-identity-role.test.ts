@@ -4,28 +4,11 @@ import { resolveEphemeralProfile } from "../../src/profiles/ephemeral/ephemeral-
 import { ephemeralToPortableProfile, portableProfileToEphemeral } from "../../src/profiles/profile-bundle.js";
 import { proposalManifestObject, squadProposalInputSchema } from "../../src/squad/proposals/squad-proposals.js";
 import { buildProposedManifest, formForEphemeral } from "../../src/tab-rules/edit-model.js";
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../helpers/runtime-source.js";
+import { tabFn } from "../helpers/tab-script.js";
 
 function loadUiHelpers() {
-  const code = [
-    "esc",
-    "capitalize",
-    "humanizeId",
-    "faceMarkup",
-    "creatureFace",
-    "quantizeChannel",
-    "manifestSpecialist",
-    "workspaceBasename",
-    "findMember",
-    "displayNameOf",
-    "memberCard",
-    "cardRoleLine",
-  ]
-    .map((name) => extractFunction(PANEL_APP_SOURCE, name))
-    .join("\n");
-  return (snapshot: unknown, live: unknown = {}) =>
-    new Function("SNAPSHOT", "state", `${code}\nreturn { memberCard, cardRoleLine, displayNameOf };`)(
+    return (snapshot: unknown, live: unknown = {}) =>
+    tabFn("SNAPSHOT", "state", "return { memberCard, cardRoleLine, displayNameOf };")(
       snapshot,
       { live },
     ) as {

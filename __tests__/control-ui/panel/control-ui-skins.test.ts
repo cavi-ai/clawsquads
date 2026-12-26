@@ -12,9 +12,8 @@ import {
   type Skin,
   type SkinShape,
 } from "../../../src/manifest/skins.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { STYLE_HOME_CAMP } from "../../../src/control-ui/panel/panel-style/home-camp.js";
-import { extractFunction, extractVarDecl } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const roots: string[] = [];
 
@@ -262,14 +261,9 @@ describe("skin shape tokens (T1)", () => {
   });
 });
 
-// F7: skins.ts's resolveSkinShape/SHAPE_DEFAULTS are hand-ported into the browser runtime string
-// (panel-app.ts can hold no imports — see its file header) by applySkin, which merges a skin's
-// shape the same way and then turns the 7 resolved keys into CSS custom properties. Nothing
-// previously checked that hand-port against this module. This extracts applySkin's actual code out
-// of PANEL_APP_SOURCE and runs it, then compares its output against values computed by calling the
-// real resolveSkinShape() here and translating its result through applySkin's own enum->CSS tables
-// (also extracted, never retyped) — so a default that drifts between the two modules, or a
-// translation table edited in only one place, fails loudly instead of silently.
+// applySkin in the shipped tab script turns a skin's resolved shape into CSS custom properties.
+// This runs it and compares its output against the real resolveSkinShape() translated through
+// applySkin's own enum->CSS tables, read from the same script.
 
 type ShapeCssTables = {
   RADIUS_PX: Record<string, string>;
@@ -283,9 +277,7 @@ type ShapeCssTables = {
   MOTION_ON: Record<string, boolean>;
 };
 
-/** The 9 shape-key -> CSS-value lookup tables applySkin declares inline, extracted verbatim (never
- * retyped) so the expected side of the parity check below can never itself drift from what the
- * runtime actually uses to turn a resolved SkinShape into custom properties. */
+/** The 9 shape-key -> CSS-value lookup tables applySkin reads, taken from the tab script. */
 function loadShapeCssTables(): ShapeCssTables {
   const names: (keyof ShapeCssTables)[] = [
     "RADIUS_PX",
@@ -299,11 +291,10 @@ function loadShapeCssTables(): ShapeCssTables {
     "MOTION_ON",
   ];
   const body =
-    names.map((n) => extractVarDecl(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn { " +
+    "return { " +
     names.map((n) => `${n}: ${n}`).join(", ") +
     " };";
-  return new Function(body)() as ShapeCssTables;
+  return tabFn(body)() as ShapeCssTables;
 }
 
 /** The CSS custom properties a resolved SkinShape should produce, computed only from the tables
@@ -326,7 +317,7 @@ function expectedShapeCss(shape: SkinShape, tables: ShapeCssTables): Record<stri
   };
 }
 
-/** Evaluates applySkin exactly as it appears in PANEL_APP_SOURCE against a fake
+/** Runs the tab script's applySkin against a fake
  * document.documentElement that just records every style.setProperty call. Every case below passes
  * tokens: {}, so the only properties ever recorded are the 11 shape-derived ones under comparison. */
 function runRuntimeApplySkin(skin: unknown): Record<string, string> {
@@ -344,8 +335,7 @@ function runRuntimeApplySkin(skin: unknown): Record<string, string> {
       classList: { toggle() {} },
     },
   };
-  const body = extractFunction(PANEL_APP_SOURCE, "applySkin") + "\nreturn applySkin;";
-  const factory = new Function("document", body) as (d: unknown) => (skin: unknown) => void;
+  const factory = tabFn("document", "return applySkin;") as (d: unknown) => (skin: unknown) => void;
   factory(fakeDocument)(skin);
   return props;
 }
@@ -422,8 +412,7 @@ describe("applySkin openclaw-native host theme & parseImportedSkin", () => {
         },
       },
     };
-    const body = extractFunction(PANEL_APP_SOURCE, "applySkin") + "\nreturn applySkin;";
-    const fn = new Function("document", "state", body)(fakeDocument, { hostTheme }) as (s: unknown) => void;
+    const fn = tabFn("document", "state", "return applySkin;")(fakeDocument, { hostTheme }) as (s: unknown) => void;
     fn(skin);
     return { props, classes };
   }
@@ -477,17 +466,7 @@ describe("applySkin openclaw-native host theme & parseImportedSkin", () => {
   });
 
   it("validates imported skin JSON and rejects malformed, oversized, bad hex, or forbidden font CSS", () => {
-    const varDecl = (name: string) => {
-      const start = PANEL_APP_SOURCE.indexOf("var " + name + " = ");
-      if (start === -1) throw new Error("var not found: " + name);
-      return PANEL_APP_SOURCE.slice(start, PANEL_APP_SOURCE.indexOf(";", start) + 1);
-    };
-    const body =
-      ["SKIN_TOKEN_KEYS", "SKIN_SHAPE_FIELDS", "SKIN_IMPORT_MAX_BYTES"].map(varDecl).join("\n") +
-      "\n" +
-      ["kebab", "parseImportedSkin"].map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-      "\nreturn parseImportedSkin;";
-    const parseImportedSkin = new Function(body)() as (raw: string) => { ok: boolean; errors?: string[]; skin?: { label: string; tokens: Record<string, string> } };
+    const parseImportedSkin = tabFn("return parseImportedSkin;")() as (raw: string) => { ok: boolean; errors?: string[]; skin?: { label: string; tokens: Record<string, string> } };
 
     const validTokens = {
       bg: "#0e1015", bg2: "#13151b", ink: "#f4f4f5", dim: "#8b8b94", gold: "#ff5c5c",

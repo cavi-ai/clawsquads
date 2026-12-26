@@ -1,3 +1,16 @@
+import { PANEL_VALUES } from "../../panel-values.js";
+import { SNAPSHOT, ago, coordinatorSessionKey, esc, faceMarkup, fmtTokens, sessionKeyLine, state } from "../core/01-squad-query.js";
+import { cardApproveButton, cardStartButton } from "../forms/02b-preserved-work-task.js";
+import { cardRetryButton, displayNameOf } from "../journey/03-card-retry-button.js";
+import { degradedNote, findMember } from "../squad/04b-empty-catalog.js";
+import { needsYouModel } from "../squad/05-member-status.js";
+import { ageWords, cardAgeSource, cardStatusWord } from "../squad/05b-away-recap-markup.js";
+import { renderWorkflowsBlock } from "../workflows/08-render-workflow-card.js";
+import { clearErrors, errorsMarkup, setErrors } from "../forms/09-field-markup.js";
+import { kanbanLabel } from "../forms/09b-restyle-card-markup.js";
+import { ledgerStampsFor, renderDashboardDesigner, renderDashboards, renderResultsTable, renderStampCompare, renderStampTimeline, resultsChartsMarkup, resultsFinishedMarkup, resultsHeroMarkup, resultsTotals, stampsWithRuns } from "./10-dash-task-rows.js";
+import { postJob, progressMarkup } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 function renderRoiStrip() {
   var ledger = state.live && state.live.ledger && state.live.ledger.ok ? state.live.ledger.data : null;
   var routing = ledger && ledger.summary && ledger.summary.routing ? ledger.summary.routing : null;
@@ -27,7 +40,7 @@ function renderRoiStrip() {
   var estReductionPct = unionCount > 0 && peakProfileTools > 0 && peakProfileTools < unionCount
     ? Math.round((1 - peakProfileTools / unionCount) * 100)
     : 0;
-  var tokensPerTool = __TAB_TOKENS_PER_TOOL__;
+  var tokensPerTool = PANEL_VALUES.TOKENS_PER_TOOL;
   var savedPerTurn = unionCount > peakProfileTools ? (unionCount - peakProfileTools) * tokensPerTool : 0;
   var hasRouting = routing && routing.localRuns > 0;
   var gradeMap = SNAPSHOT.workflowGrades || {};
@@ -81,7 +94,7 @@ function renderRoiStrip() {
   }
   return '<section class="panel roi-strip"><h2>Local &amp; tool efficiency</h2><div class="roi-row">' + items + "</div></section>";
 }
-function renderResults() {
+export function renderResults() {
   var note = degradedNote([[state.live && state.live.ledger, "Ledger"]]);
   var membersHtml = "";
   for (var i = 0; i < SNAPSHOT.members.length; i++) {
@@ -101,8 +114,8 @@ function renderResults() {
 var KANBAN_STATUSES = ["triage", "backlog", "todo", "scheduled", "ready", "running", "review", "blocked", "done"];
 var KANBAN_DONE_SHOWN = 10;
 var KANBAN_ALWAYS_SHOWN = ["todo", "running", "done"];
-var KANBAN_LABELS = { triage: "Triage", backlog: "Backlog", todo: "To do", scheduled: "Scheduled", ready: "Ready", running: "Doing", review: "Review", blocked: "Blocked", done: "Done" };
-var KANBAN_DOTS = { running: "cyan", review: "gold", blocked: "hot", done: "lime" };
+export var KANBAN_LABELS = { triage: "Triage", backlog: "Backlog", todo: "To do", scheduled: "Scheduled", ready: "Ready", running: "Doing", review: "Review", blocked: "Blocked", done: "Done" };
+export var KANBAN_DOTS = { running: "cyan", review: "gold", blocked: "hot", done: "lime" };
 /** The board's live cards (newest first, as ?live=1 sends them) sorted into KANBAN_STATUSES columns;
  * a status Workboard adds later lands in its own column at the end rather than disappearing. Pure. */
 function kanbanModel(list) {
@@ -165,13 +178,13 @@ function renderKanban() {
   return '<section class="panel kanban">' + head + '<div class="kcols">' + html + "</div></section>";
 }
 /** "6 min ago", or "just now" under a minute. */
-function agoSaid(ms, now) {
+export function agoSaid(ms, now) {
   if (!ms) return "a while ago";
   var words = ageWords(ms, now);
   return words === "now" ? "just now" : words + " ago";
 }
 /** The one sentence under a card's title: who has it, where it stands and since when. */
-function cardStory(card, nowMs) {
+export function cardStory(card, nowMs) {
   var name = card.agentId ? displayNameOf(card.agentId) : "Nobody";
   var st = card.status;
   if (st === "running") return name + " is working on it. Started " + agoSaid(card.startedAt || card.updatedAt, nowMs) + ".";
@@ -183,7 +196,7 @@ function cardStory(card, nowMs) {
   return "";
 }
 /** A card event in plain words; "" for the kinds the History list leaves out. */
-function cardEventWords(e) {
+export function cardEventWords(e) {
   if (e.kind === "created") return "Given";
   if (e.kind !== "moved" || !e.toStatus) return "";
   var from = e.fromStatus;
@@ -196,7 +209,7 @@ function cardEventWords(e) {
   return "Moved to " + cardStatusWord(to);
 }
 /** The drawer's one row of buttons for the card's status. */
-function cardDrawerButtons(c) {
+export function cardDrawerButtons(c) {
   var st = c.status;
   var session = c.sessionKey ? '<button type="button" class="btn ghost" data-card-session="1">Open run session</button>' : "";
   if (st === "review") {
@@ -208,11 +221,11 @@ function cardDrawerButtons(c) {
   return session;
 }
 /** The Send back form under a review card: what should change, then the send. */
-function cardReturnMarkup(c, name) {
+export function cardReturnMarkup(c, name) {
   var busy = state.returnBusy ? " disabled" : "";
   return (
     '<div class="creturn"><label class="lbl" for="creturn-note">What should ' + esc(name) + " change?</label>" +
-    '<textarea id="creturn-note" data-return-note="' + esc(c.id) + '" rows="3" maxlength="__TAB_REVIEW_NOTE_LIMIT__"' + busy + ">" + esc(state.returnNote || "") + "</textarea>" +
+    '<textarea id="creturn-note" data-return-note="' + esc(c.id) + '" rows="3" maxlength="' + PANEL_VALUES.REVIEW_NOTE_LIMIT + '"' + busy + ">" + esc(state.returnNote || "") + "</textarea>" +
     '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-return-send="' + esc(c.id) + '"' + busy + ">" + (state.returnBusy ? "Sending…" : "Send back") + "</button>" +
     '<button type="button" class="btn ghost" data-return-cancel="1"' + busy + ">Cancel</button></div>" +
     '<p class="dim">' + esc(name) + " gets your note on the card and starts it again.</p></div>"
@@ -234,7 +247,7 @@ function teachEvidenceDraft(c) {
  * opening name + description fields (toggled client-side by the [data-teach="skill"] change handler with no render(), so typing keeps focus).
  * The pick and new-skill fields live in state.teach* because poll() rebuilds this <select> on every cycle and would drop a DOM-only choice.
  * Goal/evidence are read from the DOM at submit, like renderWorkForm's task field. */
-function renderTeachForm(c) {
+export function renderTeachForm(c) {
   var resultHtml = state.teachResult ? '<p class="dim">' + esc(state.teachResult) + "</p>" : "";
   var cancelBtn = '<button type="button" class="btn ghost" data-teach-cancel="1"' + (state.teachBusy ? " disabled" : "") + ">Cancel</button>";
   if (state.teachResult) {
@@ -274,7 +287,7 @@ function renderTeachForm(c) {
 }
 /** Opens the Teach form for a done card (card-scoped so a stale form never targets the wrong card); the catalog loads through
  * render()→ensureCatalog() (needsCatalog() covers state.teachFor). Resets the pick to "New skill…", the one always-valid choice. */
-function beginTeach(cardId) {
+export function beginTeach(cardId) {
   state.teachFor = cardId;
   state.teachResult = null;
   state.teachSkill = "__new__";
@@ -283,7 +296,7 @@ function beginTeach(cardId) {
   clearErrors();
   render();
 }
-function cancelTeach() {
+export function cancelTeach() {
   state.teachFor = null;
   state.teachResult = null;
   render();
@@ -291,7 +304,7 @@ function cancelTeach() {
 /** Posts workshop-teach and, on ok, shows the skill change in place of the form, then polls so the SKILL CHANGES strip picks up the new row.
  * The skill pick and new-skill fields come from state.teach*, not the DOM, because a poll's render() rebuilds the <select>;
  * goal/evidence are read from the DOM (giveWork()'s shape). */
-async function submitTeach() {
+export async function submitTeach() {
   if (state.teachBusy) return;
   var cardId = state.teachFor;
   var d = state.cardDetail;
@@ -334,11 +347,11 @@ async function submitTeach() {
     ? "Project skill written to " + body.projectSkill.path + " (Workshop not used)"
     : "Skill " + body.skill + " updated: " + ((body.changes && body.changes[0] && body.changes[0].summary) || "see Skill changes");
   render();
-  poll();
+  void poll();
 }
 
 /** One BOARD stat tile: a large number over its label. */
-function statTileMarkup(value, label) {
+export function statTileMarkup(value, label) {
   return '<div class="btile"><b>' + esc(value) + "</b><small>" + esc(label) + "</small></div>";
 }
 /** Counts the same cards as the kanban, including unassigned cards, and the actions in the queue. */
@@ -354,7 +367,7 @@ function boardStats() {
   }
   return out;
 }
-function renderCabinet() {
+export function renderCabinet() {
   var boardTab = state.boardSubtab || "kanban";
   if (boardTab === "dashboards") {
     return '<div class="cab">' + renderDashboards(renderDashboardDesigner("board-dashboard-prompt"), true) + "</div>";
@@ -369,7 +382,7 @@ function renderCabinet() {
   );
 }
 /** The WORKFLOWS view: the workflow picker, card and patterns, or the way to start the first one. */
-function renderWorkflowsView() {
+export function renderWorkflowsView() {
   var block = renderWorkflowsBlock();
   if (block) return '<div class="wfv">' + block + "</div>";
   return '<section class="panel wf-none"><p>No workflow yet. A workflow gives the squad its steps, its hand-offs and the points where you approve.</p><button type="button" class="btn" data-wf-new="1">New workflow</button></section>';

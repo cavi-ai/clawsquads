@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import type { Archetype } from "../../../src/control-ui/data/archetypes.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import {
   appendEphemerals,
   buildProposedManifest,
@@ -12,7 +11,7 @@ import {
   formForSquad,
 } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 import { manifest, snapshot, manifestWithUi, catalogWithAgents } from "../../helpers/panel-model-fixtures.js";
 
 describe("buildProposedManifest", () => {
@@ -378,8 +377,7 @@ describe("buildProposedManifest", () => {
 
 /** Evaluates `appendEphemerals` exactly as it appears in PANEL_APP_SOURCE. */
 function loadRuntimeAppendEphemerals(): typeof appendEphemerals {
-  const body = extractFunction(PANEL_APP_SOURCE, "appendEphemerals") + "\nreturn appendEphemerals;";
-  return new Function(body)() as typeof appendEphemerals;
+  return tabFn("return appendEphemerals;")() as typeof appendEphemerals;
 }
 
 describe.each([

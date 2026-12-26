@@ -1,3 +1,14 @@
+import { SNAPSHOT, esc, faceMarkup, squadTitle, state } from "../core/01-squad-query.js";
+import { guardChipMarkup } from "../forms/02b-preserved-work-task.js";
+import { JOURNEY_BOX, JOURNEY_CONFETTI_TOKENS, JOURNEY_GROUND, JOURNEY_H, JOURNEY_HERO_H, JOURNEY_HERO_W, JOURNEY_REPLAY_MS, JOURNEY_SIZE, JOURNEY_WALK_MS, displayNameOf, journeyCampMarkup, journeyCampSlot, journeyCampWidth, journeyCurrentWorld, journeyFromLive, journeyGateArt, journeyGlyph, journeyHeroLeft, journeyHeroTargets, journeyMotionOn, journeyNodeMarkup, journeyNodeXs, journeyNodeY, journeySummitArt, journeyWhoWord, journeyWorldProgress } from "./03-card-retry-button.js";
+import { journeyBossHudMarkup, journeyCheerAt, journeyHeroMarkup, journeyHeroStats, journeyHeroTone, journeyLogMarkup, journeyReplayPose, journeyReplayWalk, journeyStand, journeyStandTop, journeyWalkPose } from "./03b-journey-battle.js";
+import { JOURNEY_CUT_MS, journeyCutClear, journeyCutKo, journeyCutShow, journeyTheaterBarMarkup, journeyTheaterButton, journeyTheaterFit, journeyTheaterOn } from "./03c-journey-theater.js";
+import { journeyEdgesSync } from "./03d-journey-edges.js";
+import { findMember } from "../squad/04b-empty-catalog.js";
+import { skyBackdropMarkup, skyGroundColour } from "../squad/05-member-status.js";
+import { ageWords } from "../squad/05b-away-recap-markup.js";
+import { progressMarkup } from "../core/11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
 /** The card the party list shows for a member: a running one, else one in review, else the newest by update. */
 function journeyWhoCard(list, memberId) {
   var running = null;
@@ -41,7 +52,7 @@ function journeyWhoRows(journey) {
   return rows;
 }
 /** The party as list items: portrait and level, name, card and what the member does, with its weapon and ledger line when stats is set. */
-function journeyWhoItems(journey, withStats) {
+export function journeyWhoItems(journey, withStats) {
   var rows = journeyWhoRows(journey);
   var items = "";
   for (var i = 0; i < rows.length; i++) {
@@ -124,7 +135,7 @@ function journeyStageMarkup(journey, targets) {
     '<svg class="jroads" height="' + JOURNEY_H + '" aria-hidden="true" focusable="false"></svg>' + journeyCampMarkup() + stops + journeySummitMarkup(journey.totals) + heroes + '<div class="jfx" aria-hidden="true"></div></div></div></div>'
   );
 }
-function renderJourney() {
+export function renderJourney() {
   var cards = state.live && state.live.cards;
   if (!cards) return '<section class="panel">' + progressMarkup("live-journey", "Loading the journey", true) + "</section>";
   if (!cards.ok) return "";
@@ -235,18 +246,18 @@ function journeyWalkPath(pts) {
   return d;
 }
 /** Moves el along the points once; its own left and top are where it rests after. */
-function journeyWalk(el, pts) {
+export function journeyWalk(el, pts) {
   if (!el.animate || !pts || pts.length < 2) return;
   var pin = { left: "0px", top: "0px", offsetPath: 'path("' + journeyWalkPath(pts) + '")', offsetRotate: "0deg" };
   el.animate([Object.assign({ offsetDistance: "0%" }, pin), Object.assign({ offsetDistance: "100%" }, pin)], { duration: JOURNEY_WALK_MS, easing: "ease-in-out" });
 }
 /** Shifts each scenery layer by its depth as the road scrolls. */
-function journeyParallax(strip) {
+export function journeyParallax(strip) {
   var layers = strip.querySelectorAll("[data-depth]");
   for (var i = 0; i < layers.length; i++) layers[i].style.transform = "translateX(" + -Math.round(strip.scrollLeft * Number(layers[i].getAttribute("data-depth"))) + "px)";
 }
 /** Read before the view is rebuilt: which node holds focus and how far the road is scrolled. */
-function journeyBeforeRender() {
+export function journeyBeforeRender() {
   var active = document.activeElement;
   var node = active && active.closest ? active.closest(".jnode") : null;
   var strips = document.querySelectorAll("#view-journey .jstrip");
@@ -256,11 +267,11 @@ function journeyBeforeRender() {
   var theaterButton = active && active.closest && active.closest("#view-journey [data-jtheater]");
   return { focus: node ? node.getAttribute("data-card") : null, theaterButton: !!theaterButton };
 }
-function journeyDrawerOpen() {
+export function journeyDrawerOpen() {
   return !!(state.node || state.add || state.move || state.cardView);
 }
 /** Applies the geometry to the road: track width, scenery, road, camp, stops, and each hero on the road beside its node, facing it (walking there when its node changed). */
-function journeyPlace(view, animate) {
+export function journeyPlace(view, animate) {
   var motion = journeyMotionOn();
   var strip = view.querySelector(".jstrip");
   if (!strip) return;
@@ -354,7 +365,7 @@ function journeyPlace(view, animate) {
   journeyParallax(strip);
 }
 /** Scrolls the road to a world's first stop; false when that world is not drawn. */
-function journeyShowWorld(worldId) {
+export function journeyShowWorld(worldId) {
   var stops = document.querySelectorAll("#view-journey [data-stop]");
   for (var i = 0; i < stops.length; i++) {
     if (stops[i].getAttribute("data-world") !== worldId) continue;
@@ -378,7 +389,7 @@ function journeyConfetti(count) {
   return out;
 }
 /** The one-off effects a poll's events earn; none when motion is off. A cleared card bursts and sends a spark to the next open card; a cleared boss also flashes. */
-function journeyMoments(events, motion) {
+export function journeyMoments(events, motion) {
   var out = [];
   if (!motion) return out;
   for (var i = 0; i < events.length; i++) {
@@ -391,11 +402,11 @@ function journeyMoments(events, motion) {
   }
   return out;
 }
-function journeyTimedClass(el, cls, ms) {
+export function journeyTimedClass(el, cls, ms) {
   el.classList.add(cls);
   setTimeout(function () { el.classList.remove(cls); }, ms);
 }
-function journeyTimedRemove(el, ms) {
+export function journeyTimedRemove(el, ms) {
   setTimeout(function () { el.remove(); }, ms);
 }
 /** A spark that runs the road from one node to another, then lights the one it reaches. */
@@ -411,7 +422,7 @@ function journeySpark(track, from, to) {
   journeyTimedRemove(spark, JOURNEY_WALK_MS);
   setTimeout(function () { journeyTimedClass(to, "jlit", 700); }, JOURNEY_WALK_MS);
 }
-function journeyPlayMoments(view, moments) {
+export function journeyPlayMoments(view, moments) {
   var nodes = view.querySelectorAll(".jnode");
   for (var m = 0; m < moments.length; m++) {
     var node = null;
@@ -468,7 +479,7 @@ function journeyHudSet(view, cleared, total) {
 }
 /** Plays the run back: the road goes dark, then each cleared card lights in the order it was won while its hero walks to it; the view is rebuilt when it ends.
  * With since, only the cards cleared after it are played and the ones before stay lit. */
-function journeyReplayStart(since) {
+export function journeyReplayStart(since) {
   var view = document.getElementById("view-journey");
   var journey = state.journey;
   var map = view ? view.querySelector(".jmap") : null;

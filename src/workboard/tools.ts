@@ -30,10 +30,9 @@ import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
 import { directArtifactTransferIssue, referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
-import { latestDirectRunNumber } from "../workflow/direct/direct-runner.js";
+import { loadWorkflowRun } from "../workflow/workflow-gates.js";
 import {
   workflowCardLabels,
-  approvedSteps,
   holdWorkflowStepCard,
   isQueuedStatus,
   isWorkflowApprovalHeld,
@@ -41,8 +40,6 @@ import {
   releaseWorkflowStepCard,
   workflowCardKey,
   workflowHoldStatus,
-  workflowRunState,
-  workflowStepGate,
   withWorkflowRunLock,
 } from "../workflow/workflow-run.js";
 import { buildBoardUpsert } from "./board-spec.js";
@@ -197,12 +194,12 @@ export function registerSquadWorkboardTools(
     if (!board.ok) {
       throw new SquadToolError(`Could not read the ${manifest.id} board: ${failureText(board)}`);
     }
-    const state = workflowRunState(manifest, workflow, board.cards, await latestDirectRunNumber(manifest.id, workflow.id));
+    const current = await loadWorkflowRun(manifest, workflow, board.cards);
+    const { state } = current;
     const existing = state.cards.get(step.id);
-    const ledger = deps.ledger && !deps.ledger.unavailable ? deps.ledger : undefined;
-    const approved = approvedSteps(ledger?.listWorkflowApprovals({ squad: manifest.id, workflow: workflow.id, run: state.run }) ?? [], workflow, state);
-    const gate = workflowStepGate({ manifest, workflow, step, state, approved });
-    if (gate.state === "stale") throw new SquadToolError(gate.error);
+    const { approved, gateFor } = current.gates(deps.ledger);
+    const gate = gateFor(step);
+    if (gate.state === "stale" || gate.state === "unavailable") throw new SquadToolError(gate.error);
     const open = gate.state === "open";
     if (existing?.awaitingApproval && open && !approved.has(step.id)) throw new SquadToolError("The held card no longer matches this workflow approval.");
     const parents = (step.needs ?? []).map((need) => {
@@ -378,7 +375,7 @@ export function registerSquadWorkboardTools(
           // A fast worker can finish before create returns. Replays retain the original route.
           const assignedAt = existing ? undefined : Date.now();
           if (assignedAt !== undefined) {
-            const refusal = squadBudgetRefusal(manifest, deps.ledger, assignedAt, built.spec.agentId);
+            const refusal = squadBudgetRefusal(manifest, deps.ledger, assignedAt, built.spec.agentId, deps.squadForMember);
             if (refusal) throw new SquadToolError(refusal);
           }
           if (existing?.awaitingApproval && !workflowStep?.holdStatus) {

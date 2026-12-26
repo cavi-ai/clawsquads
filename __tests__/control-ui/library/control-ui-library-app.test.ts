@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 type SpaceBody = { id: string; kind: string; label: string; ref?: Record<string, unknown>; size: number };
 type SpaceHelpers = {
@@ -10,15 +8,12 @@ type SpaceHelpers = {
   projectPoint: (p: { x: number; y: number; z: number }, cam: { yaw: number; pitch: number; zoom: number; w: number; h: number }) => { sx: number; sy: number; depth: number; scale: number };
 };
 
-/** Evaluates the pure orbital-space math and ordering helpers exactly as they appear in
- * LIBRARY_APP_SOURCE — none of them close over SNAPSHOT/state/DOM. */
+/** The tab script's pure orbital-space math and ordering helpers — none of them close over
+ * SNAPSHOT/state/DOM. */
 function loadSpaceHelpers(): SpaceHelpers {
   const body =
-    extractFunction(LIBRARY_APP_SOURCE, "bodyPosition") +
-    "\n" +
-    extractFunction(LIBRARY_APP_SOURCE, "projectPoint") +
-    "\nreturn { bodyPosition: bodyPosition, projectPoint: projectPoint };";
-  return new Function(body)() as SpaceHelpers;
+    "return { bodyPosition: bodyPosition, projectPoint: projectPoint };";
+  return tabFn(body)() as SpaceHelpers;
 }
 
 type ListHelpers = {
@@ -35,26 +30,19 @@ type ListHelpers = {
 /** Evaluates the LIBRARY list + reader exactly as they appear in the runtime sources. */
 function loadListHelpers(): ListHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-    extractFunction(PANEL_APP_SOURCE, "ageWords") + "\n" + extractFunction(PANEL_APP_SOURCE, "ago") + "\n" +
-    ["agoIso", "libraryItems", "filterLibraryItems", "groupLibraryItems", "inlineMarkdown", "renderMarkdown", "libraryClipBar", "libraryReaderMarkup", "libraryRowMarkup", "libraryShownItems", "libraryListGroups"]
-      .map((n) => extractFunction(LIBRARY_APP_SOURCE, n))
-      .join("\n") +
-    "\nreturn { libraryItems: libraryItems, filterLibraryItems: filterLibraryItems, groupLibraryItems: groupLibraryItems, renderMarkdown: renderMarkdown, libraryReaderMarkup: libraryReaderMarkup, libraryRowMarkup: libraryRowMarkup, libraryShownItems: libraryShownItems, libraryListGroups: libraryListGroups };";
+    "return { libraryItems: libraryItems, filterLibraryItems: filterLibraryItems, groupLibraryItems: groupLibraryItems, renderMarkdown: renderMarkdown, libraryReaderMarkup: libraryReaderMarkup, libraryRowMarkup: libraryRowMarkup, libraryShownItems: libraryShownItems, libraryListGroups: libraryListGroups };";
   const names: Record<string, string> = { "orion-lead": "Orion Lead" };
-  return new Function("displayNameOf", body)((id: string) => names[id] ?? id) as ListHelpers;
+  return tabFn("displayNameOf", body)((id: string) => names[id] ?? id) as ListHelpers;
 }
 
 type AgoIsoHelpers = { agoIso: (iso: string) => string };
 function loadAgoIsoHelper(): AgoIsoHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "ageWords") + "\n" + extractFunction(PANEL_APP_SOURCE, "ago") + "\n" + extractFunction(LIBRARY_APP_SOURCE, "agoIso") + "\nreturn { agoIso: agoIso };";
-  return new Function(body)() as AgoIsoHelpers;
+  return tabFn("return { agoIso: agoIso };")() as AgoIsoHelpers;
 }
 
 type CountersHelpers = { libraryCounters: (snapshot: unknown) => { facts: number; factsByScope: Array<{ label: string; n: number }>; pagesByKind: Record<string, number>; shown: number; total: number; files: number } };
 function loadCountersHelper(): CountersHelpers {
-  const body = extractFunction(LIBRARY_APP_SOURCE, "libraryCounters") + "\nreturn { libraryCounters: libraryCounters };";
-  return new Function(body)() as CountersHelpers;
+  return tabFn("return { libraryCounters: libraryCounters };")() as CountersHelpers;
 }
 
 it("keeps the Library snapshot until a write invalidates it and coalesces pending reads", async () => {
@@ -64,11 +52,8 @@ it("keeps the Library snapshot until a write invalidates it and coalesces pendin
   const fetch = vi.fn(() => new Promise((resolve) => {
     requests.push((snapshot) => resolve({ ok: true, json: async () => snapshot }));
   }));
-  const source = ["libraryMapOn", "libraryAfterRender", "libraryReloadNow"]
-    .map((name) => extractFunction(LIBRARY_APP_SOURCE, name)).join("\n") +
-    "\nasync " + extractFunction(LIBRARY_APP_SOURCE, "loadLibrary") +
-    "\nfunction render() { libraryAfterRender(); }\nreturn { render, libraryReloadNow };";
-  const ui = new Function("state", "SNAPSHOT", "location", "squadQuery", "fetch", source)(
+  const source = "function render() { libraryAfterRender(); }\nreturn { render, libraryReloadNow };";
+  const ui = tabFn("state", "SNAPSHOT", "location", "squadQuery", "fetch", source)(
     state, { readToken: "read" }, { pathname: "/panel" }, () => "&squad=squad", fetch,
   ) as { render: () => void; libraryReloadNow: () => void };
 
@@ -430,10 +415,8 @@ describe("LIBRARY list + reader", () => {
 
   it("renders ClawClip onboarding details and quick-clip form targeting the librarian", () => {
     const body =
-      extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-      ["libClipState", "clipTargetMemberName", "libClipPanelMarkup"].map((n) => extractFunction(LIBRARY_APP_SOURCE, n)).join("\n") +
-      "\nreturn { libClipPanelMarkup: libClipPanelMarkup };";
-    const fn = new Function("state", "SNAPSHOT", "displayNameOf", body)(
+      "return { libClipPanelMarkup: libClipPanelMarkup };";
+    const fn = tabFn("state", "SNAPSHOT", "displayNameOf", body)(
       { libClip: { url: "", title: "", tags: "", markdown: "", ingest: true, busy: false, result: { relPath: "clips/a.md", fileKey: "file:clips/a.md", card: { id: "c1", member: "lab-librarian" } }, error: "" } },
       { squad: { id: "lab" }, members: [{ id: "lab-lead", role: "director" }, { id: "lab-librarian", role: "Librarian" }], manifest: { coordinator: { id: "lab-lead" } } },
       (id: string) => (id === "lab-librarian" ? "Sage" : id),
@@ -450,10 +433,8 @@ describe("LIBRARY list + reader", () => {
 
   it("names the installed extension folder in the ClawClip setup", () => {
     const body =
-      extractFunction(PANEL_APP_SOURCE, "esc") + "\n" +
-      ["libClipState", "clipTargetMemberName", "libClipPanelMarkup"].map((n) => extractFunction(LIBRARY_APP_SOURCE, n)).join("\n") +
-      "\nreturn { libClipPanelMarkup: libClipPanelMarkup };";
-    const fn = new Function("state", "SNAPSHOT", "displayNameOf", body)(
+      "return { libClipPanelMarkup: libClipPanelMarkup };";
+    const fn = tabFn("state", "SNAPSHOT", "displayNameOf", body)(
       { library: { clipExtensionDir: "/opt/openclaw/extensions/clawsquads/clawclip" } },
       { squad: { id: "lab" }, members: [], manifest: { coordinator: { id: "lab-lead" } } },
       (id: string) => id,
@@ -465,10 +446,7 @@ describe("LIBRARY list + reader", () => {
 
   it("finds a newly saved clip before the library snapshot includes it", () => {
     const saved = { fileKey: "file:clips/a.md", relPath: "clips/a.md" };
-    const selectItem = new Function(
-      "state",
-      extractFunction(LIBRARY_APP_SOURCE, "librarySelectedItem") + "\nreturn librarySelectedItem;",
-    )({ librarySel: saved.fileKey, libClip: { result: saved } });
+    const selectItem = tabFn("state", "return librarySelectedItem;")({ librarySel: saved.fileKey, libClip: { result: saved } });
     expect(selectItem([])).toMatchObject({ key: saved.fileKey, kind: "clip", ref: saved.relPath });
   });
 });

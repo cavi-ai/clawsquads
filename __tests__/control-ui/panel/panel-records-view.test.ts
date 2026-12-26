@@ -2,14 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
-import { tabChunk } from "../../helpers/tab-chunk.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
-const PANEL_APP_15_RECORDS = tabChunk("panel/panel-app/views/15-records");
-
-const body = ["esc", "recordsFor", "renderRecords"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + "\nreturn renderRecords;";
 const render = (records: unknown, snapshot: unknown = { squad: { id: "crew" } }): string =>
-  (new Function("state", "SNAPSHOT", body)({ records }, snapshot) as () => string)();
+  (tabFn("state", "SNAPSHOT", "return renderRecords;")({ records }, snapshot) as () => string)();
 
 describe("the Records view in the tab", () => {
   it("is a view of its own, after Results", () => {
@@ -48,29 +44,22 @@ describe("the Records view in the tab", () => {
   });
 
   it("keeps the hover line inside the window", () => {
-    const place = new Function(extractFunction(PANEL_APP_SOURCE, "vizTipPlace") + "\nreturn vizTipPlace;")() as (...args: number[]) => { left: number; top: number };
+    const place = tabFn("return vizTipPlace;")() as (...args: number[]) => { left: number; top: number };
     expect(place(100, 100, 200, 40, 800, 600)).toEqual({ left: 112, top: 118 });
     expect(place(700, 100, 200, 40, 800, 600)).toEqual({ left: 592, top: 118 });
     expect(place(100, 580, 200, 40, 800, 600)).toEqual({ left: 112, top: 530 });
   });
 
   it("drops the hover line on a click, so it never outlives the chart it named", () => {
-    const listeners: Record<string, (ev: unknown) => void> = {};
     const tip = { hidden: false };
-    const page = {
-      addEventListener: (type: string, listener: (ev: unknown) => void) => {
-        listeners[type] = listener;
-      },
-      getElementById: (id: string) => (id === "viz-tip" ? tip : null),
-    };
-    new Function("document", PANEL_APP_15_RECORDS)(page);
-    listeners.click!({ target: { closest: () => null } });
+    const page = { getElementById: (id: string) => (id === "viz-tip" ? tip : null) };
+    const onClick = tabFn("document", "return onRecordsClick;")(page) as (ev: unknown) => void;
+    onClick({ target: { closest: () => null } });
     expect(tip.hidden).toBe(true);
   });
 
   const reportClick = async (reply: unknown) => {
-    const listeners: Record<string, (ev: unknown) => void> = {};
-    const page = { addEventListener: (type: string, listener: (ev: unknown) => void) => (listeners[type] = listener), getElementById: () => null };
+    const page = { getElementById: () => null };
     const fetched: string[] = [];
     const saved: unknown[][] = [];
     const toasts: unknown[][] = [];
@@ -78,7 +67,7 @@ describe("the Records view in the tab", () => {
       fetched.push(url);
       return Promise.resolve({ json: () => Promise.resolve(reply) });
     };
-    new Function("document", "fetch", "location", "SNAPSHOT", "squadQuery", "saveFile", "toast", PANEL_APP_15_RECORDS)(
+    const onClick = tabFn("document", "fetch", "location", "SNAPSHOT", "squadQuery", "saveFile", "toast", "return onRecordsClick;")(
       page,
       request,
       { pathname: "/plugins/clawsquads/panel" },
@@ -86,9 +75,9 @@ describe("the Records view in the tab", () => {
       () => "&squad=crew",
       (...args: unknown[]) => saved.push(args),
       (...args: unknown[]) => toasts.push(args),
-    );
+    ) as (ev: unknown) => void;
     const button = { disabled: false, getAttribute: (name: string) => ({ "data-run-report": "ship it", "data-run": "2" })[name] ?? null };
-    listeners.click!({ target: { closest: (selector: string) => (selector === "[data-run-report]" ? button : null) } });
+    onClick({ target: { closest: (selector: string) => (selector === "[data-run-report]" ? button : null) } });
     const busy = button.disabled;
     await new Promise((resolve) => setTimeout(resolve, 0));
     return { fetched, saved, toasts, busy, button };
@@ -118,7 +107,7 @@ describe("the Records view in the tab", () => {
     class FileBlob {
       constructor(readonly parts: unknown[], readonly options: { type: string }) {}
     }
-    const saveFile = new Function("document", "URL", "Blob", "setTimeout", extractFunction(PANEL_APP_SOURCE, "saveFile") + "\nreturn saveFile;")(
+    const saveFile = tabFn("document", "URL", "Blob", "setTimeout", "return saveFile;")(
       { createElement: () => anchor, body },
       urls,
       FileBlob,

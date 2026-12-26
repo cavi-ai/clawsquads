@@ -1,4 +1,16 @@
-async function createStarter() {
+import { ID_PATTERN, splitList } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, enterSquad, esc, replaceSnapshot, squadTitle, state, switchSquad } from "../core/01-squad-query.js";
+import { victory } from "../journey/03-card-retry-button.js";
+import { createArgs, modelRoutingFields, newSandboxField, reopenOnSquad } from "../journey/04-journey-after-render.js";
+import { findMember, isHostMember, readinessMarkup } from "../squad/04b-empty-catalog.js";
+import { upCommand } from "../squad/05b-away-recap-markup.js";
+import { clearErrors, errorsMarkup, setErrors } from "../forms/09-field-markup.js";
+import { copyText, post, toast, waitJob } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { render } from "./12-first-drawer-control.js";
+import { DEFAULT_PRESET, catalogProposals, faceChip, knownToolNames, loadoutLabel, stockForRef, stockForRole, toolsWord, welcomeDraft } from "./12a-welcome-view.js";
+import { go } from "../core/13b-on-browse-click.js";
+export async function createStarter() {
   var w = welcomeDraft();
   var id = String(w.id || "").trim();
   if (!ID_PATTERN.test(id)) {
@@ -33,7 +45,7 @@ async function createStarter() {
   }
   replaceSnapshot(parsed.snapshot);
   enterSquad();
-  openStartStep("");
+  void openStartStep("");
 }
 
 // ---- Start step ---------------------------------------------------------------------------------
@@ -53,7 +65,7 @@ function upRequest(up, confirm) {
 function upErrorText(body, fallback) {
   return (body && body.errors && body.errors[0]) || fallback;
 }
-async function openStartStep(proposalId) {
+export async function openStartStep(proposalId) {
   var proposal = null;
   var list = catalogProposals();
   for (var i = 0; i < list.length; i++) if (list[i].id === proposalId) proposal = list[i];
@@ -79,7 +91,7 @@ function upNeedsAck(up) {
   var risk = up && up.plan && up.plan.templateRisk;
   return !!(risk && risk.warnings && risk.warnings.length);
 }
-function upCanStart(up) {
+export function upCanStart(up) {
   if (!up || (up.phase !== "plan" && up.phase !== "failed")) return false;
   return (!upNeedsAck(up) || up.ack) && (!(up.plan && up.plan.newBackings && up.plan.newBackings.length) || up.backingAck);
 }
@@ -96,7 +108,7 @@ function upMemberState(up, index, member) {
   return { cls: "dim", text: member.state || "" };
 }
 /** The start step card. command is the terminal equivalent, shown as secondary text ("" hides it). */
-function startStepMarkup(up, command) {
+export function startStepMarkup(up, command) {
   if (!up) return "";
   var html = '<section class="panel start" aria-labelledby="start-title"><h2 id="start-title">Start your squad</h2>';
   var close = '<button type="button" class="btn ghost" data-up-close="1">Not now</button>';
@@ -161,7 +173,7 @@ function upSquadId(up, result) {
   if (typeof fromResult === "string" && fromResult) return fromResult;
   return up.squadId || (SNAPSHOT.configured === false ? "" : SNAPSHOT.squad.id);
 }
-async function startUp() {
+export async function startUp() {
   var up = state.up;
   if (!upCanStart(up)) return;
   up.phase = "running";
@@ -224,7 +236,7 @@ function startSquadBlock() {
     '<details class="sc-term"><summary>Use a terminal instead</summary><code>' + esc(cmd) + '</code><button type="button" class="btn ghost sm" data-copy="' + esc(cmd) + '">Copy</button></details></section>'
   );
 }
-function squadTopMarkup() {
+export function squadTopMarkup() {
   return startStepMarkup(state.up, state.up && !state.up.proposalId ? upCommand() : "") + startSquadBlock() + (state.proposalOpen ? proposalsMarkup() : "");
 }
 
@@ -452,26 +464,26 @@ function proposalCardMarkup(p, busy) {
   );
 }
 /** After a render: a plan that has just been shown is seen, so its roster flips in once and stays put. */
-function planRevealSettle() {
+export function planRevealSettle() {
   var lists = document.querySelectorAll(".ptiles.reveal[data-plan]");
   if (!lists.length) return;
   if (!state.planSeen) state.planSeen = {};
   for (var i = 0; i < lists.length; i++) state.planSeen[lists[i].getAttribute("data-plan")] = 1;
 }
-function proposalsMarkup() {
+export function proposalsMarkup() {
   var list = catalogProposals();
   var html = "";
   for (var i = 0; i < list.length; i++) html += proposalCardMarkup(list[i], !!state.up);
   return html;
 }
-function renderProposalChip() {
+export function renderProposalChip() {
   var chip = document.getElementById("proposal-chip");
   if (!chip) return;
   var n = SNAPSHOT.configured === false ? 0 : catalogProposals().length;
   chip.hidden = n === 0;
   chip.textContent = n + " proposed " + (n === 1 ? "squad" : "squads");
 }
-async function saveProposalEdit(id) {
+export async function saveProposalEdit(id) {
   if (!state.propEdit || state.propEdit.id !== id) return;
   var parsed = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: "squad-proposal-update", args: { id: id, squad: state.propEdit.squad } }, "proposal");
   if (!parsed || !parsed.ok || !parsed.proposal) return;
@@ -480,7 +492,7 @@ async function saveProposalEdit(id) {
   toast("Proposal updated.", "ok");
   render();
 }
-function updateProposalDraftField(path, value) {
+export function updateProposalDraftField(path, value) {
   if (!state.propEdit) return;
   var sq = state.propEdit.squad;
   if (path === "name") { sq.name = value; return; }
@@ -517,7 +529,7 @@ function disbandAsk(squadId) {
   return { title: "Disband " + squadId + "?", message: "Its agents stay on the gateway with their workspaces. The squad, its workflows and its history are removed.", confirmLabel: "Disband squad" };
 }
 /** Asks in the danger dialog before disbanding the open squad; only its red button disbands it, and only the squad it asked about. */
-function askDisband() {
+export function askDisband() {
   var squadId = SNAPSHOT.squad.id;
   return confirmDanger(disbandAsk(squadId)).then(function (ok) {
     if (ok && SNAPSHOT.squad.id === squadId) return removeCurrentSquad();
@@ -531,7 +543,7 @@ async function removeCurrentSquad() {
   var keptAgents = (parsed.agents || []).length;
   toast("Squad disbanded." + (keptAgents ? " " + keptAgents + (keptAgents === 1 ? " agent stays" : " agents stay") + " on the gateway." : ""), "ok");
 }
-function openAgentChat(memberId) {
+export function openAgentChat(memberId) {
   if (!memberId) return;
   var key = "agent:" + memberId + ":main";
   if (window.parent && window.parent !== window) {
@@ -546,7 +558,7 @@ function rejectAsk(proposal) {
   return { title: "Reject this plan?", message: "The proposed squad " + (proposal.squad.name || proposal.squad.id) + " is dropped from the proposals.", confirmLabel: "Reject plan" };
 }
 /** Asks in the danger dialog before rejecting a proposal; only its red button rejects it. */
-function askRejectProposal(id) {
+export function askRejectProposal(id) {
   var found = catalogProposals().filter(function (p) { return p.id === id; })[0];
   if (!found) return Promise.resolve();
   return confirmDanger(rejectAsk(found)).then(function (ok) {
@@ -563,16 +575,16 @@ async function rejectProposal(id) {
 }
 
 // ---- Loadouts ---------------------------------------------------------------------------------
-function csvAdd(csv, name) {
+export function csvAdd(csv, name) {
   var list = splitList(csv);
   var n = String(name || "").trim();
   if (n && list.indexOf(n) === -1) list.push(n);
   return list.join(", ");
 }
-function csvRemove(csv, name) {
+export function csvRemove(csv, name) {
   return splitList(csv).filter(function (t) { return t !== name; }).join(", ");
 }
-function csvPop(csv) {
+export function csvPop(csv) {
   var list = splitList(csv);
   list.pop();
   return list.join(", ");
@@ -626,7 +638,7 @@ function toolGroups(list) {
 /** The member drawer's token list for one of toolsAllow / toolsDeny, grouped by tool family. The hidden data-f
  * input holds the comma list the save reads; the typed input and the buttons only edit it. The allow list's count
  * adds the tools the squad grants the open member, so it matches the member's card. */
-function loadoutFieldMarkup(key, value, role) {
+export function loadoutFieldMarkup(key, value, role) {
   var isAllow = key === "toolsAllow";
   var list = splitList(value);
   var stock = isAllow ? stockForRole(role) : null;
@@ -671,6 +683,6 @@ function loadoutFieldMarkup(key, value, role) {
     "</div>"
   );
 }
-function loadoutHidden(key) {
+export function loadoutHidden(key) {
   return document.querySelector('#drawer input[data-f="' + key + '"]');
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 function esc(value: string): string {
   return String(value).replace(/[&<>"']/g, (ch) => {
@@ -16,18 +16,17 @@ function esc(value: string): string {
 
 function load(names: string[], ctx: Record<string, unknown>) {
   const body =
-    names.map((n) => (PANEL_APP_SOURCE.includes("async function " + n + "(") ? "async " : "") + extractFunction(PANEL_APP_SOURCE, n)).join("\n") +
-    "\nreturn {" +
+    "return {" +
     names.map((n) => n + ": " + n).join(",") +
     "};";
-  return new Function(...Object.keys(ctx), body)(...Object.values(ctx)) as Record<string, (...a: any[]) => any>;
+  return tabFn(...Object.keys(ctx), body)(...Object.values(ctx)) as Record<string, (...a: any[]) => any>;
 }
 
 describe("PANEL_APP_SOURCE invariants", () => {
   it("sends the gate button to approveWorkflowGate and the proposal button to approveWorkflowProposal", () => {
     expect(PANEL_APP_SOURCE.split('closest("[data-workflow-approve]")')).toHaveLength(2);
     expect(PANEL_APP_SOURCE).toMatch(
-      /if \(wfappr\.hasAttribute\("data-wf-id"\) && wfappr\.hasAttribute\("data-wf-step"\)\) \{\s*approveWorkflowGate\(wfappr\);\s*\} else \{\s*approveWorkflowProposal\(\);\s*\}/,
+      /if \(wfappr\.hasAttribute\("data-wf-id"\) && wfappr\.hasAttribute\("data-wf-step"\)\) \{\s*void approveWorkflowGate\(wfappr\);\s*\} else \{\s*void approveWorkflowProposal\(\);\s*\}/,
     );
   });
 
@@ -606,10 +605,7 @@ describe("allowed endpoints in the Guard drawer", () => {
         return { ok: true };
       },
     };
-    const runGuardRevoke = new Function(
-      ...Object.keys(ctx),
-      "async " + extractFunction(PANEL_APP_SOURCE, "runGuardRevoke") + "\nreturn runGuardRevoke;",
-    )(...Object.values(ctx)) as (button: { getAttribute: (name: string) => string | null }) => Promise<void>;
+    const runGuardRevoke = tabFn(...Object.keys(ctx), "return runGuardRevoke;")(...Object.values(ctx)) as (button: { getAttribute: (name: string) => string | null }) => Promise<void>;
     const attrs: Record<string, string> = { "data-guard-member": "dev", "data-guard-host": "example.com", "data-guard-port": "443" };
     await runGuardRevoke({ getAttribute: (name) => attrs[name] ?? null });
     expect(posts).toEqual([

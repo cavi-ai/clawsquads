@@ -1,9 +1,15 @@
+import { SNAPSHOT, ago, esc, squadQuery, state } from "../core/01-squad-query.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
+import { post, progressMarkup, toast } from "../core/11-read-form.js";
+import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
 // ---------------------------------------------------------------------------------------------
 // SKILL CHANGES: the SQUAD view's block. One row per member and skill from the snapshot. An open
 // row reads what the host's Skill workshop recorded for that skill at ?skillChanges=1, shows the
 // lines of one change with &change=<id>, and offers Undo on the newest change only, behind the danger dialog.
 /** One entry per member and skill, in the order of each one's newest change. */
-function skillChangeGroups() {
+export function skillChangeGroups() {
   var changes = SNAPSHOT.skillChanges || [];
   var groups = [];
   var seen = Object.create(null);
@@ -112,7 +118,7 @@ function skillDetailMarkup(group) {
   return open + rows + "</div>";
 }
 /** The block: one row per skill a member's work changed. Renders nothing for a squad with no skill change. */
-function renderSkillChangesStrip() {
+export function renderSkillChangesStrip() {
   var groups = skillChangeGroups();
   if (!groups.length) return "";
   var rows = "";
@@ -153,7 +159,7 @@ function focusSkillControl(attr, value, root) {
   }
 }
 /** What a rebuild of the Squad view must not lose in the block: the control that has the keyboard, and how far the shown lines are scrolled. */
-function skillBlockKept(root) {
+export function skillBlockKept(root) {
   var kept = { attr: "", value: "", lines: null, scroll: 0 };
   var active = document.activeElement;
   var attrs = ["data-skill-open", "data-skill-reload", "data-skill-diff", "data-skill-undo"];
@@ -174,7 +180,7 @@ function skillBlockKept(root) {
   return kept;
 }
 /** Gives the rebuilt block back what skillBlockKept read from the one before it. */
-function restoreSkillBlock(kept, root) {
+export function restoreSkillBlock(kept, root) {
   var lines = (root || document).querySelector(".skill-changes .sc-diff");
   if (lines && kept.scroll && state.skillDetail && state.skillDetail.diffChange === kept.lines) lines.scrollTop = kept.scroll;
   if (kept.attr) focusSkillControl(kept.attr, kept.value, root);
@@ -268,24 +274,24 @@ async function confirmSkillUndo(id) {
   if (ok) toast(skillUndoArchives(newest) ? "Undone: " + skill + " is archived." : "Undone: " + skill + " is as it was before its last change.", "ok");
   if (state.skillDetail === detail) await loadSkillChanges(detail.key);
   else render();
-  if (ok) poll();
+  if (ok) void poll();
 }
 document.addEventListener("click", function (ev) {
   var row = ev.target.closest("[data-skill-open]");
   if (row) {
-    openSkillChanges(row.getAttribute("data-skill-open"));
+    void openSkillChanges(row.getAttribute("data-skill-open"));
     return;
   }
   var reload = ev.target.closest("[data-skill-reload]");
   if (reload) {
-    loadSkillChanges(reload.getAttribute("data-skill-reload"));
+    void loadSkillChanges(reload.getAttribute("data-skill-reload"));
     return;
   }
   var lines = ev.target.closest("[data-skill-diff]");
   if (lines) {
-    toggleSkillDiff(lines.getAttribute("data-skill-diff"));
+    void toggleSkillDiff(lines.getAttribute("data-skill-diff"));
     return;
   }
   var undo = ev.target.closest("[data-skill-undo]");
-  if (undo) beginSkillUndo(undo.getAttribute("data-skill-undo"));
+  if (undo) void beginSkillUndo(undo.getAttribute("data-skill-undo"));
 });

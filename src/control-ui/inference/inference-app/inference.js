@@ -1,3 +1,7 @@
+import { SNAPSHOT, esc, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
+import { DIR_HINTS, dirBarMarkup, isAbsolutePath } from "../../panel/panel-app/core/13-loadout-set.js";
+import { libraryReloadNow } from "../../library/library-app/reader-and-render.js";
 
 var INFER_VAULT_KEY = "plugins.entries.memory-wiki.config.vault.path";
 var INFER_SQUADS_KEY = "plugins.entries.clawsquads.config.squadsDir";
@@ -95,13 +99,13 @@ function inferenceBlockMarkup(status, ui, scope, hints) {
   return out + "</div>";
 }
 
-function inferenceMarkupFor(scope) {
+export function inferenceMarkupFor(scope) {
   return inferenceBlockMarkup(state.inference || null, inferState(), scope, DIR_HINTS);
 }
 
 /** One round trip. A refusal keeps the confirm open and shows the first error; a spent or expired
  * nonce says to reload. Returns the parsed reply or null. */
-async function inferenceCall(action, args) {
+export async function inferenceCall(action, args) {
   var ui = inferState();
   var body = { nonce: SNAPSHOT.nonce, action: action, args: args };
   if (SNAPSHOT.configured !== false && SNAPSHOT.squad) body.squad = SNAPSHOT.squad.id;
@@ -137,9 +141,9 @@ async function inferenceLoad() {
 }
 
 /** render()'s hook: read the host's settings once, when nothing has asked yet. */
-function inferenceAfterRender() {
+export function inferenceAfterRender() {
   var ui = inferState();
-  if (!state.inference && !ui.loading && !ui.failed) inferenceLoad();
+  if (!state.inference && !ui.loading && !ui.failed) void inferenceLoad();
 }
 
 function inferenceOpenConfirm(kind, key) {
@@ -217,7 +221,7 @@ function onInferenceClick(ev) {
     return;
   }
   if (t.closest("[data-infer-confirm]")) {
-    inferenceRunConfirm();
+    void inferenceRunConfirm();
     return;
   }
   if (t.closest("[data-infer-cancel]")) {

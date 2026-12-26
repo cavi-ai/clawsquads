@@ -1,3 +1,7 @@
+import { SNAPSHOT, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { displayNameOf } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { libraryItems, libraryShownItems } from "./camera-and-data.js";
+import { bodyPosition, projectPoint } from "./projection-and-matrix.js";
 function libraryOrbitRadii(n) {
   var out = [];
   var step = n > 1 ? Math.min(0.8, 3.6 / (n - 1)) : 0;
@@ -84,7 +88,7 @@ function librarySunLabel() {
   return k && !k.error && k.enabled && k.store && k.store.label ? String(k.store.label) : "Shared folder";
 }
 /** The current scene, rebuilt only when the snapshot, the live data, the squad's members or the raw toggle change. */
-function libraryScene() {
+export function libraryScene() {
   if (!state.library) return null;
   var c = state.libraryScene;
   var showRaw = !!state.libraryRaw;
@@ -101,7 +105,7 @@ function libraryNodeMatches(node, query) {
   return text.toLowerCase().indexOf(q) !== -1;
 }
 /** Which nodes stay bright for a query: matching nodes, and the planet and sun that hold a match. Pure. */
-function libraryMatchMap(scene, query) {
+export function libraryMatchMap(scene, query) {
   var out = {};
   var any = false;
   for (var i = 0; i < scene.nodes.length; i++) out[scene.nodes[i].id] = libraryNodeMatches(scene.nodes[i], query);
@@ -116,7 +120,7 @@ function libraryMatchMap(scene, query) {
   return out;
 }
 /** The canvas backing store for a CSS size and device pixel ratio, so it stays sharp on retina. Pure. */
-function libraryBackingSize(cssW, cssH, dpr) {
+export function libraryBackingSize(cssW, cssH, dpr) {
   var d = dpr > 0 ? dpr : 1;
   return { w: Math.max(1, Math.round(cssW * d)), h: Math.max(1, Math.round(cssH * d)) };
 }
@@ -125,7 +129,7 @@ function libraryPlanetDiameter(ratio) {
   return Math.max(44, Math.min(56, 50 + (ratio - 1) * 50));
 }
 /** Fits the camera to the canvas: the outermost ring fills the height, stretched sideways to fill the width. Pure on cam. */
-function libraryFitCamera(cam, W, H, maxRadius) {
+export function libraryFitCamera(cam, W, H, maxRadius) {
   cam.w = W;
   cam.h = H;
   cam.eye = 30;
@@ -135,7 +139,7 @@ function libraryFitCamera(cam, W, H, maxRadius) {
   cam.sx = Math.max(1, Math.min(3, (W / 2 - 80) / (reach * unit)));
 }
 /** Screen position, radius and depth of every node at time t: the sun and planets through the camera, each moon on its slot around its owner. Pure. */
-function libraryPlace(scene, cam, t) {
+export function libraryPlace(scene, cam, t) {
   var pos = {};
   var byId = scene.byId;
   for (var i = 0; i < scene.nodes.length; i++) {
@@ -200,7 +204,7 @@ function libraryCloudRadius(scene, pos, planetId) {
 }
 /** The label candidates and obstacle boxes for a frame, and the boxes libraryPlaceLabels settles on. A planet's label tries spots
  * just outside its moon cloud. Pure. */
-function libraryLabelPlan(scene, pos, ask, measure, W, H) {
+export function libraryLabelPlan(scene, pos, ask, measure, W, H) {
   var cands = [];
   var obstacles = [];
   for (var n2 = 0; n2 < scene.nodes.length; n2++) {

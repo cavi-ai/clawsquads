@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { LIBRARY_APP_SOURCE } from "../../src/control-ui/library/library-app.js";
-import { tabChunk } from "../helpers/tab-chunk.js";
-
-const MATRIX_RUNTIME_SOURCE = tabChunk("library/library-app/matrix");
+import { tabFn } from "../helpers/tab-script.js";
 
 type Rnd = () => number;
 type RainColumn = { x: number; row: number; every: number; tick: number; ch: string };
@@ -19,9 +17,8 @@ type Helpers = {
   matrixStaticField: (width: number, height: number, rnd: Rnd) => Array<{ x: number; y: number; ch: string }>;
 };
 
-const h = new Function(
-  MATRIX_RUNTIME_SOURCE +
-    "\nreturn { matrixSeededRandom: matrixSeededRandom, matrixHash: matrixHash, matrixGlyphAt: matrixGlyphAt, matrixRainColumns: matrixRainColumns, matrixRainStep: matrixRainStep, matrixInitials: matrixInitials, matrixCluster: matrixCluster, matrixDecryptFrame: matrixDecryptFrame, matrixStaticField: matrixStaticField };",
+const h = tabFn(
+  "return { matrixSeededRandom: matrixSeededRandom, matrixHash: matrixHash, matrixGlyphAt: matrixGlyphAt, matrixRainColumns: matrixRainColumns, matrixRainStep: matrixRainStep, matrixInitials: matrixInitials, matrixCluster: matrixCluster, matrixDecryptFrame: matrixDecryptFrame, matrixStaticField: matrixStaticField };",
 )() as Helpers;
 
 const GLYPH = /^[0-9ｦ-ﾝ]$/;

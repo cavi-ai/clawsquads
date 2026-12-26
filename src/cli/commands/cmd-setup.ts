@@ -38,7 +38,17 @@ import {
 } from "../helpers.js";
 
 export function registerSetupCommands(command: CliCommand, ctx: CliContext): void {
-  const { api, writeJson, mutateConfig, hostAcceptsBindAllowlist, runClawCommand, registry, ledger, canWriteBindAllowlist } = ctx;
+  registerInit(command, ctx);
+  registerAdopt(command, ctx);
+  registerPresets(command, ctx);
+  registerPlan(command, ctx);
+  registerExport(command, ctx);
+  registerImport(command, ctx);
+  registerSetupSystemAgent(command, ctx);
+}
+
+function registerInit(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, mutateConfig, runClawCommand, registry, ledger, canWriteBindAllowlist } = ctx;
     command
       .command("init")
       .description("Write a squad manifest. Use adopt to attach an existing host team.")
@@ -163,7 +173,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
         }
         throwOnUpFailure(upResult);
       });
+}
 
+function registerAdopt(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, runClawCommand, registry } = ctx;
     command
       .command("adopt")
       .description("Write a squad manifest from a native team: the coordinator and its subagents.allowAgents (or --specialist / --solo), attached as host members")
@@ -210,7 +223,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
         api.logger.info(`Wrote squad manifest ${created.manifestPath} (${coordinator}${suffix})`);
         for (const line of formatDoctorFindings(created.findings)) api.logger.info(line);
       });
+}
 
+function registerPresets(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson } = ctx;
     command
       .command("presets")
       .description("List available squad presets")
@@ -232,7 +248,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
           api.logger.info(`${s.name}  (${who}${eph})${desc}`);
         }
       });
+}
 
+function registerPlan(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, hostAcceptsBindAllowlist, registry } = ctx;
     command
       .command("plan")
       .description("Show every directory, file, and agent a squad apply would create")
@@ -288,7 +307,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
           api.logger.info([`${row.id} [${row.state}]`, ...values].join(" | "));
         }
       });
+}
 
+function registerExport(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, runClawCommand, registry } = ctx;
     command
       .command("export")
       .description("Write a Template package per agent member next to the manifest, for versioning and sharing")
@@ -323,7 +345,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
           api.logger.info(`sha256 ${archive.sha256}`);
         }
       });
+}
 
+function registerImport(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, registry } = ctx;
     command
       .command("import")
       .description("File the squad an export describes as a proposal to approve in the ClawSquads tab")
@@ -373,7 +398,10 @@ export function registerSetupCommands(command: CliCommand, ctx: CliContext): voi
         api.logger.info(`filed proposal ${result.proposal.id} for squad ${result.proposal.squad.id}; approve it in the ClawSquads tab`);
         for (const packageDir of result.packages) api.logger.info(`member package: ${packageDir}`);
       });
+}
 
+function registerSetupSystemAgent(command: CliCommand, ctx: CliContext): void {
+  const { api, writeJson, mutateConfig, runClawCommand } = ctx;
     command
       .command("setup")
       .description("Set up what ClawSquads uses on this gateway")

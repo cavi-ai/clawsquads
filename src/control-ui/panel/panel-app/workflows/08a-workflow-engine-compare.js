@@ -1,3 +1,6 @@
+import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
+import { post } from "../core/11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
 function workflowEngineCompareEntry(workflowId) {
   if (!state.workflowEngineCompare) state.workflowEngineCompare = Object.create(null);
   if (!Object.prototype.hasOwnProperty.call(state.workflowEngineCompare, workflowId)) {
@@ -5,7 +8,7 @@ function workflowEngineCompareEntry(workflowId) {
   }
   return state.workflowEngineCompare[workflowId];
 }
-async function runWorkflowEngineCompareAction(workflowId) {
+export async function runWorkflowEngineCompareAction(workflowId) {
   var entry = workflowEngineCompareEntry(workflowId);
   if (entry.busy) return;
   entry.busy = true;
@@ -29,7 +32,7 @@ async function runWorkflowEngineCompareAction(workflowId) {
   }
   render();
 }
-function renderWorkflowEngineCompareResult(workflowId) {
+export function renderWorkflowEngineCompareResult(workflowId) {
   var entry = workflowEngineCompareEntry(workflowId);
   if (entry.busy) return '<div class="wf-compare-card" role="status"><p class="dim" style="margin:0">Comparing engines…</p></div>';
   if (entry.error) {

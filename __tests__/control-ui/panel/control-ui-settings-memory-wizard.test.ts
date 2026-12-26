@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import {
   buildProposedManifest,
   formForSquad,
@@ -14,8 +13,7 @@ import { openclawCliRunner } from "../../../src/runners/claws-add-runner.js";
 import { createSquad } from "../../../src/squad/lifecycle/create-squad.js";
 import { createSquadRegistry } from "../../../src/squad/squad-registry.js";
 import { listPresetSummaries } from "../../../src/templates/presets.js";
-import { TAB_RULES_SOURCE } from "../../../src/tab-rules/index.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 function squadManifest(overrides: Record<string, unknown> = {}): SquadManifest {
   const parsed = parseSquadManifest({
@@ -34,7 +32,6 @@ function squadManifest(overrides: Record<string, unknown> = {}): SquadManifest {
 
 function loadRuntimeSquadEdit() {
   const code = `
-    ${TAB_RULES_SOURCE}
     var FIELD_LABELS = {
       name: "Name", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
       memoryAdapter: "Memory adapter", memoryVaultPath: "Obsidian vault path",
@@ -42,16 +39,10 @@ function loadRuntimeSquadEdit() {
     };
     var CHOICES = {};
     var state = { draft: null, catalog: null };
-    function esc(s) {
-      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    }
     function fieldFindings() { return []; }
-    ${extractFunction(PANEL_APP_SOURCE, "humanizeId")}
-    ${extractFunction(PANEL_APP_SOURCE, "drawerSections")}
-    ${extractFunction(PANEL_APP_SOURCE, "fieldMarkup")}
     return { formForSquad, buildProposedManifest, drawerSections, fieldMarkup, state };
   `;
-  return new Function(code)() as {
+  return tabFn(code)() as {
     formForSquad: (s: unknown) => { kind: string; id: string; isNew: boolean; fields: Record<string, string> };
     buildProposedManifest: (s: unknown, f: unknown) => { manifest?: SquadManifest; errors?: string[] };
     drawerSections: (f: unknown) => { simple: string[]; advanced: string[] };
@@ -63,15 +54,9 @@ function loadRuntimeSquadEdit() {
 function loadRuntimeCreateWizard(snapshot: { createSkins?: Array<{ id: string; label: string }> } = {}) {
   const code = `
     var SNAPSHOT = ${JSON.stringify(snapshot)};
-    function esc(s) {
-      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    }
-    ${extractFunction(PANEL_APP_SOURCE, "humanizeId")}
-    ${extractFunction(PANEL_APP_SOURCE, "createArgs")}
-    ${extractFunction(PANEL_APP_SOURCE, "presetPersonalizationFields")}
     return { createArgs, presetPersonalizationFields };
   `;
-  return new Function(code)() as {
+  return tabFn(code)() as {
     createArgs: (d: Record<string, unknown>) => Record<string, unknown>;
     presetPersonalizationFields: (d: Record<string, unknown>, p: unknown) => string;
   };

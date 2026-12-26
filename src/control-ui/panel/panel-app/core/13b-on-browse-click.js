@@ -1,3 +1,19 @@
+import { MEMORY_ADAPTER_HELP, deriveDomain, inferHostRole } from "../../../../tab-rules/edit-model.js";
+import { SNAPSHOT, state, switchSquad } from "./01-squad-query.js";
+import { CUSTOM_SENTINEL, SKIN_CUSTOMIZE_SENTINEL, existingLeadDomains } from "./01b-creature-face.js";
+import { audioCtx, giveWork } from "../journey/03-card-retry-button.js";
+import { createDraft, setCoordinator, toggleMember } from "../journey/04-journey-after-render.js";
+import { catalogOrLoading, parseHash, resetCatalog } from "../squad/04b-empty-catalog.js";
+import { ensureHostScan, hostScanMarkup, scanDraft } from "../squad/06-render-ephemeral-facts.js";
+import { refineWorkflowWithAgent } from "../workflows/07b-render-workflow-proposal-review.js";
+import { RUNS_IN_HELP, catalogSandboxBackend, runsInShowsDocker } from "../squad/08b-team-check-model.js";
+import { clearErrors } from "../forms/09-field-markup.js";
+import { initVoiceDraft, saveVoice } from "../forms/09b-restyle-card-markup.js";
+import { syncMemberRuntime } from "./11-read-form.js";
+import { applySkin, save } from "./11b-resume-job.js";
+import { render } from "../drawers/12-first-drawer-control.js";
+import { BROWSE, browseClose, browseLoad, browseNextFocus, browseOpen, browseRender, browseUse, isAbsolutePath, onDirFocusOut } from "./13-loadout-set.js";
+import { previewSkinDraft } from "../workflows/14-remember-scan-model.js";
 function onBrowseClick(ev) {
   var t = ev.target;
   if (!t || !t.closest) return;
@@ -13,19 +29,19 @@ function onBrowseClick(ev) {
   }
   var enter = t.closest("[data-browse-enter]");
   if (enter) {
-    browseLoad(enter.getAttribute("data-browse-enter"));
+    void browseLoad(enter.getAttribute("data-browse-enter"));
     return;
   }
   if (t.closest("[data-browse-up]")) {
-    if (BROWSE.parent) browseLoad(BROWSE.parent);
+    if (BROWSE.parent) void browseLoad(BROWSE.parent);
     return;
   }
   if (t.closest("[data-browse-home]")) {
-    browseLoad("");
+    void browseLoad("");
     return;
   }
   if (t.closest("[data-browse-retry]")) {
-    browseLoad(BROWSE.failedPath);
+    void browseLoad(BROWSE.failedPath);
     return;
   }
   if (t.closest("[data-browse-use]")) browseUse();
@@ -50,7 +66,7 @@ function onBrowseKeydown(ev) {
   if (ev.key === "Enter" && t.matches && t.matches('[data-bf="path"]')) {
     ev.preventDefault();
     var typed = String(t.value || "").trim();
-    if (isAbsolutePath(typed)) browseLoad(typed);
+    if (isAbsolutePath(typed)) void browseLoad(typed);
     else {
       BROWSE.error = "enter an absolute path";
       browseRender();
@@ -98,9 +114,7 @@ window.addEventListener("hashchange", function () {
   // CATALOG_GEN drops a fetch still in flight for the squad switched away from.
   var curSquadId = SNAPSHOT && SNAPSHOT.configured !== false && SNAPSHOT.manifest ? SNAPSHOT.manifest.id : "";
   if (state.catalogSquadId !== curSquadId) {
-    state.catalog = null;
-    CATALOG_GEN = CATALOG_GEN + 1;
-    CATALOG_LOADING = false;
+    resetCatalog();
   }
   render();
 });
@@ -123,7 +137,7 @@ function panelNavigationUrl(hash) {
 }
 /** Rewrites the current hash so it carries state.wf — after a pick, and after a navigation that
  * arrived without it (an <a href="#cabinet"> click). replaceState fires no hashchange. */
-function syncWfHash() {
+export function syncWfHash() {
   var next = hashWithWf(location.hash || state.view);
   if (next === location.hash) return;
   try {
@@ -132,7 +146,7 @@ function syncWfHash() {
     // an opaque-origin preview refuses it; the in-memory pick still holds until a reload.
   }
 }
-function go(hash) {
+export function go(hash) {
   state.skinImport = null;
   hash = hashWithWf(hash);
   state.projectRows = null;
@@ -152,9 +166,7 @@ function go(hash) {
   // CATALOG_GEN drops a fetch still in flight for the squad switched away from.
   var curSquadId2 = SNAPSHOT && SNAPSHOT.configured !== false && SNAPSHOT.manifest ? SNAPSHOT.manifest.id : "";
   if (state.catalogSquadId !== curSquadId2) {
-    state.catalog = null;
-    CATALOG_GEN = CATALOG_GEN + 1;
-    CATALOG_LOADING = false;
+    resetCatalog();
   }
   state.hostScan = null;
   state.cardView = null;
@@ -186,12 +198,12 @@ document.addEventListener("keydown", function (ev) {
     ev.preventDefault();
     if (ev.target.matches("[data-wf-refine-input]")) {
       var phase = ev.target.getAttribute("data-wf-refine-input");
-      refineWorkflowWithAgent(phase === "__all__" ? "" : phase);
+      void refineWorkflowWithAgent(phase === "__all__" ? "" : phase);
       return;
     }
     if (ev.target.matches("[data-restyle-input], [data-art-style-custom]")) return;
-    if (state.move === "voice") { if (state.voiceDraft && String(state.voiceDraft.voiceId || "").trim()) saveVoice(false); return; }
-    save("save");
+    if (state.move === "voice") { if (state.voiceDraft && String(state.voiceDraft.voiceId || "").trim()) void saveVoice(false); return; }
+    void save("save");
   }
 });
 /** Enter in WORK's task field submits it — the inline form's own equivalent of the drawer's
@@ -199,12 +211,12 @@ document.addEventListener("keydown", function (ev) {
 document.addEventListener("keydown", function (ev) {
   if (ev.key === "Enter" && ev.target && ev.target.matches && ev.target.matches('[data-work="task"]')) {
     ev.preventDefault();
-    giveWork();
+    void giveWork();
   }
 });
 /** Sets a CHOICES select (role/domain) to value in place: the matching <option>, else Custom… with the sibling [data-f-custom] unhidden and holding value.
  * Used by the hostAgent change handler to push a freshly derived role/domain into the Advanced fields without a full render() (a closed <details> still holds its inputs). */
-function setChoiceFieldValue(key, value) {
+export function setChoiceFieldValue(key, value) {
   var sel = document.querySelector('#drawer select[data-f="' + key + '"]');
   if (!sel) return;
   var custom = document.querySelector('#drawer [data-f-custom="' + key + '"]');
@@ -220,7 +232,8 @@ function setChoiceFieldValue(key, value) {
     if (custom) { custom.hidden = false; custom.value = value; }
   }
 }
-document.addEventListener("change", function (ev) {
+/** The drawer's selects and checkboxes: voice fields, choices with a custom value, and the pickers that reshape the form in place. */
+export function onDrawerChange(ev) {
   if (ev.target && ev.target.matches && ev.target.matches("[data-voice-field]")) {
     var vfield = ev.target.getAttribute("data-voice-field");
     if (!state.voiceDraft) state.voiceDraft = initVoiceDraft(state.faceFor);
@@ -243,7 +256,7 @@ document.addEventListener("change", function (ev) {
   var sw = ev.target.closest && ev.target.closest("#squad-switch, .hh-switch");
   if (sw) {
     if (sw.value === "__new__") { sw.value = SNAPSHOT.configured === false ? "" : SNAPSHOT.squad.id; go("#create"); return; }
-    switchSquad(sw.value);
+    void switchSquad(sw.value);
     return;
   }
   // SCAN SKILLS (/add=scan): a checkbox change just flips that one candidate's entry in
@@ -353,9 +366,10 @@ document.addEventListener("change", function (ev) {
       syncSkinEditor(choiceSel.value === SKIN_CUSTOMIZE_SENTINEL);
     }
   }
-});
+}
+document.addEventListener("change", onDrawerChange);
 /** Follows the "Where work runs" select: the help line and the Docker image/network fields change at once. */
-function syncRunsIn() {
+export function syncRunsIn() {
   var sel = document.querySelector('#drawer [data-f="runsIn"]');
   if (!sel) return;
   var help = document.querySelector("#drawer [data-runs-help]");
@@ -370,7 +384,7 @@ document.addEventListener("change", function (ev) {
   if (ev.target && ev.target.matches && ev.target.matches('[data-f="runtimeType"]')) syncMemberRuntime();
 });
 /** Follows the Memory adapter select: updates the help line and shows Obsidian vault path only when selected. */
-function syncMemoryAdapter() {
+export function syncMemoryAdapter() {
   var sel = document.querySelector('#drawer [data-f="memoryAdapter"]');
   if (!sel) return;
   var help = document.querySelector("#drawer [data-memory-help]");
@@ -380,7 +394,7 @@ function syncMemoryAdapter() {
   for (var i = 0; i < boxes.length; i++) boxes[i].hidden = !show;
 }
 /** Shows the custom-look editor (opening its Advanced block) only while Customize… is picked. */
-function syncSkinEditor(customizing) {
+export function syncSkinEditor(customizing) {
   if (!customizing) state.skinImport = null;
   var editor = document.querySelector("#drawer [data-skin-editor]");
   if (editor) editor.hidden = !customizing;

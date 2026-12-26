@@ -1,3 +1,15 @@
+import { compareStamps } from "../../../../tab-rules/compare-stamps.js";
+import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, state } from "../core/01-squad-query.js";
+import { guardEvents } from "../forms/02b-preserved-work-task.js";
+import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { findMember, memberLive } from "../squad/04b-empty-catalog.js";
+import { roleLineOf } from "../squad/05-member-status.js";
+import { firstClassIds } from "../squad/05b-away-recap-markup.js";
+import { dashIsStatusSeries, dashStatusBar, dashStatusPill, dashTileWords } from "../forms/09b-restyle-card-markup.js";
+import { agoSaid, statTileMarkup } from "./10a-render-roi-strip.js";
+import { post, progressMarkup } from "../core/11-read-form.js";
+import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { ensureRecords, recordsFor } from "../views/15-records.js";
 /** Current tasks as the Right now rows: face, title, member, status pill and age, no buttons. */
 function dashTaskRows(rows) {
   var html = '<div class="frows">';
@@ -85,7 +97,7 @@ function findResolvedDashboard(id) {
   return null;
 }
 
-function renderDashboards(designerHtml, expanded) {
+export function renderDashboards(designerHtml, expanded) {
   // Only the manifest's enabled dashboards: those are the ones the live poll resolves tiles for.
   var defs = SNAPSHOT.dashboardsEnabled || [];
   var designer = designerHtml || "";
@@ -137,11 +149,11 @@ function renderDashboards(designerHtml, expanded) {
     '<div class="dtabs">' + tabsHtml + "</div>" + tilesHtml + designer + "</section>"
   );
 }
-function newDashboardDesigner() {
+export function newDashboardDesigner() {
   return { prompt: "", busy: false, status: "", error: "" };
 }
 /** Compact prompt bar to ask the coordinator to design a new dashboard. */
-function renderDashboardDesigner(inputId) {
+export function renderDashboardDesigner(inputId) {
   var designer = state.dashboardDesigner;
   var msg = designer.error
     ? '<p class="dash-designer-status err" role="status" aria-live="polite">' + esc(designer.error) + "</p>"
@@ -161,7 +173,7 @@ function renderDashboardDesigner(inputId) {
     "</div>" + msg + "</section>"
   );
 }
-async function submitDashboardDesign(control) {
+export async function submitDashboardDesign(control) {
   var designer = state.dashboardDesigner;
   if (designer.busy) return;
   var prompt = designer.prompt.trim();
@@ -189,7 +201,7 @@ async function submitDashboardDesign(control) {
     ? "Design card saved. Could not start: " + body.startError
     : "Design card sent to " + (body.coordinatorId || "the coordinator") + ".";
   render();
-  poll();
+  void poll();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -198,7 +210,7 @@ async function submitDashboardDesign(control) {
 
 /** The before/after panel for one member's stamps (oldest .. newest): "" below 2 stamps, else the
  * oldest vs. the newest rendered as deltas with the verdict word. */
-function renderStampCompare(stamps) {
+export function renderStampCompare(stamps) {
   if (!stamps || stamps.length < 2) return "";
   var before = stamps[0];
   var after = stamps[stamps.length - 1];
@@ -225,13 +237,13 @@ function ledgerMemberSummary(id) {
   return null;
 }
 /** This member's bounded stamp history (oldest .. newest), or []. */
-function ledgerStampsFor(id) {
+export function ledgerStampsFor(id) {
   if (!state.live || !state.live.ledger || !state.live.ledger.ok) return [];
   return (state.live.ledger.data.stamps && state.live.ledger.data.stamps[id]) || [];
 }
 
 /** A duration in plain words: "under a second", "42 s", "14 min", "1 h 30 min". */
-function durationWords(ms) {
+export function durationWords(ms) {
   var total = Math.floor((Number(ms) || 0) / 1000);
   if (total < 1) return "under a second";
   if (total < 60) return total + " s";
@@ -241,7 +253,7 @@ function durationWords(ms) {
   return Math.floor(min / 60) + " h" + (rest ? " " + rest + " min" : "");
 }
 /** The squad's last-30-days totals over every ledger member: runs, finished runs and tokens. */
-function resultsTotals() {
+export function resultsTotals() {
   var out = { runs: 0, done: 0, tokens: 0 };
   var members = state.live && state.live.ledger && state.live.ledger.ok ? state.live.ledger.data.summary.members : [];
   for (var i = 0; i < members.length; i++) {
@@ -364,7 +376,7 @@ function resultsRoutingFallbackChart() {
 }
 /** Embeds server-rendered SVG charts (`tokensByDayChart`, `tokensByMemberChart`, `routingChart` from `?records=1`) directly inside Results,
  * falling back to session-scoped `--viz-*` SVG charts when no board card runs exist yet. */
-function resultsChartsMarkup() {
+export function resultsChartsMarkup() {
   if (typeof ensureRecords === "function" && typeof state !== "undefined" && state.view === "#results") {
     var live = state.live;
     var ledger = live?.ledger?.ok ? live.ledger.data.summary : null;
@@ -386,7 +398,7 @@ function resultsChartsMarkup() {
   return '<div class="res-charts" aria-label="Usage charts">' + parts.join("") + "</div>";
 }
 /** The RESULTS hero: separates All Sessions (30d) from Board Card Runs (30d) so active direct/chat sessions are never mislabeled as zero activity. */
-function resultsHeroMarkup(t) {
+export function resultsHeroMarkup(t) {
   var session = typeof resultsSessionSummary === "function" ? resultsSessionSummary() : { tokens: 0, activeMembers: 0 };
   if (!t.runs) {
     if (session.tokens > 0) {
@@ -423,7 +435,7 @@ function resultsHeroMarkup(t) {
 }
 /** The cards the squad finished, newest first: who did it, how long it ran and when it landed; each opens its card.
  * Six until Show all; nothing while no card is done. */
-function resultsFinishedMarkup() {
+export function resultsFinishedMarkup() {
   var list = state.live && state.live.cards && state.live.cards.ok ? state.live.cards.data.list || [] : [];
   var done = [];
   for (var i = 0; i < list.length; i++) if (list[i].status === "done") done.push(list[i]);
@@ -455,7 +467,7 @@ function resultsFinishedMarkup() {
 /** One row per member: the runs it finished and stopped, what a run takes it in tokens, time and tool calls, and its
  * 30-day usage as a bar against the busiest member. A cost column and line appear only when the host reports cost;
  * nothing while no member has a run or usage. */
-function renderResultsTable() {
+export function renderResultsTable() {
   var ids = firstClassIds();
   var maxTokens = 1;
   var showCost = false;
@@ -510,7 +522,7 @@ function renderResultsTable() {
 }
 
 /** One member's stamp timeline, oldest first: runs, success rate, tokens/run. */
-function renderStampTimeline(stamps) {
+export function renderStampTimeline(stamps) {
   if (!stamps || !stamps.length) return '<p class="dim">No data</p>';
   var rows = "";
   for (var i = 0; i < stamps.length; i++) {
@@ -526,7 +538,7 @@ function renderStampTimeline(stamps) {
 }
 
 /** The stamps with at least one run; a member shows a timeline and a before/after only with two of them. */
-function stampsWithRuns(stamps) {
+export function stampsWithRuns(stamps) {
   var out = [];
   for (var i = 0; i < (stamps || []).length; i++) if (stamps[i].runs >= 1) out.push(stamps[i]);
   return out;

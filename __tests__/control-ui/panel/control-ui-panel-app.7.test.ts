@@ -11,7 +11,7 @@ import { instantiatePreset, loadPreset } from "../../../src/templates/presets.js
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { loadManifestFormHelpers } from "../../helpers/manifest-form-runtime.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { type ScanEphemeral, loadScanHelpers, loadFieldMarkupHelpers, scanSnapshot, scanCandidateFixture, baseScanState, fullResolvedSkin, fullSkinFields } from "../../helpers/panel-app-runtime.js";
 
 
@@ -190,7 +190,7 @@ function loadApplySkin(): { applySkin: (skin: unknown) => void; root: FakeRoot }
       },
     },
   };
-  const body = extractFunction(PANEL_APP_SOURCE, "applySkin") + "\nreturn applySkin;";
+  const body = "return applySkin;";
   const factory = makeFn("document", body) as (d: unknown) => (skin: unknown) => void;
   const applySkin = factory(fakeDocument);
   return { applySkin, root: { style: { props, removed }, classes } };
@@ -309,7 +309,7 @@ describe("PANEL_STYLE — v2 geometry reads applySkin's custom properties, not a
 
 describe("skin customize editor — pre-fill and rendering (fieldMarkup's \"skin\" key)", () => {
   it("adds a Customize… option to the skin select, alongside the shipped/user skins", () => {
-    const { fieldMarkup } = loadFieldMarkupHelpers({ skins: [{ id: "modern", label: "Modern" }, { id: "arcade", label: "Arcade" }], manifest: { ephemerals: [] } });
+    const { fieldMarkup } = loadFieldMarkupHelpers({ skins: [{ id: "modern", label: "Modern" }, { id: "arcade", label: "Arcade" }], manifest: { coordinator: { id: "lead" }, ephemerals: [] } });
     const html = fieldMarkup("skin", "modern", { kind: "squad", id: "squad", fields: fullSkinFields({ skin: "modern" }) });
     expect(html).toContain("Customize…");
     expect(html).toContain('<option value="__customize__">Customize…</option>');

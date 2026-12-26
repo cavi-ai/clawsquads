@@ -1,17 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
-
-function varDecl(name: string): string {
-  const start = PANEL_APP_SOURCE.indexOf("var " + name + " = ");
-  if (start === -1) throw new Error("missing var " + name);
-  return PANEL_APP_SOURCE.slice(start, PANEL_APP_SOURCE.indexOf(";\n", start) + 1);
-}
-
-const asyncFn = (name: string) => "\nasync " + extractFunction(PANEL_APP_SOURCE, name);
-const fns = (...names: string[]) => names.map((n) => extractFunction(PANEL_APP_SOURCE, n)).join("\n");
+import { tabFn } from "../../helpers/tab-script.js";
 
 const STOCK = [
   { ref: "stock:coordinator", id: "coordinator", name: "Atlas", emoji: "🧭", role: "coordinator", description: "", tools: ["read", "write"] },
@@ -20,12 +10,10 @@ const STOCK = [
   { ref: "stock:researcher", id: "researcher", name: "Scout", emoji: "🔭", role: "researcher", description: "", tools: ["read", "web"] },
 ];
 
-const VIEW_NAMES = ["esc", "toolsWord", "faceChip", "starterTiles", "welcomeTileMarkup", "askAgentMarkup", "newSandboxField", "modelRoutingFields", "welcomeMarkup", "createViewMarkup", "welcomeDraft", "catalogStock", "catalogProposals", "proposalsMarkup", "startStepMarkup", "upMemberState", "upNeedsAck", "upCanStart", "proposalCardMarkup", "proposalTileMarkup", "proposalHostModel", "proposalProfileMarkup", "proposalExtrasMarkup", "proposalMemberLoadout", "loadoutLabel", "stockFind", "stockForRef"];
-
 function loadView(state: Record<string, unknown>, snapshot: Record<string, unknown>, extra = "") {
-  const body = varDecl("DEFAULT_PRESET") + varDecl("ASK_SENTENCE") + varDecl("STARTER_ROLES") + fns(...VIEW_NAMES, "explicitSetupModelFields", "readinessMarkup") + extra + "\nreturn { createViewMarkup, startStepMarkup, proposalCardMarkup, upCanStart, welcomeMarkup };";
+  const body = extra + "\nreturn { createViewMarkup, startStepMarkup, proposalCardMarkup, upCanStart, welcomeMarkup };";
   const withCatalog = { presets: [{ name: "starter-squad" }], ...snapshot };
-  return new Function("state", "SNAPSHOT", "renderCreate", "errorsMarkup", body)(state, withCatalog, () => "<form>CREATE FORM</form>", () => "") as {
+  return tabFn("state", "SNAPSHOT", "renderCreate", "errorsMarkup", body)(state, withCatalog, () => "<form>CREATE FORM</form>", () => "") as {
     createViewMarkup: () => string;
     startStepMarkup: (up: unknown, command: string) => string;
     proposalCardMarkup: (p: unknown, busy: boolean, rejecting: boolean) => string;
@@ -179,11 +167,9 @@ describe("start step", () => {
     const posts: Array<Record<string, unknown>> = [];
     const landed: string[] = [];
     const body =
-      varDecl("ASK_SENTENCE") +
-      fns("upRequest", "upErrorText", "upNeedsAck", "upCanStart", "upSquadId", "clearErrors") + asyncFn("startUp") +
-      "\nreturn startUp;";
+      "return startUp;";
     const state = { up: { proposalId: "", squadId: "", phase: "plan", plan, ack: true, error: "", failedId: "", step: 0, of: 0 }, errors: null as unknown };
-    const startUp = new Function("state", "SNAPSHOT", "post", "waitJob", "render", "landOnReady", "location", body)(
+    const startUp = tabFn("state", "SNAPSHOT", "post", "waitJob", "render", "landOnReady", "location", body)(
       state,
       { configured: true, squad: { id: "my-squad" }, nonce: "n1" },
       async (_path: string, b: Record<string, unknown>) => { posts.push(b); return { ok: true, jobId: "j1" }; },
@@ -200,9 +186,9 @@ describe("start step", () => {
 
   it("startUp does nothing while the Template warning is unacknowledged", async () => {
     const post = vi.fn();
-    const body = fns("upRequest", "upErrorText", "upNeedsAck", "upCanStart", "upSquadId") + asyncFn("startUp") + "\nreturn startUp;";
+    const body = "return startUp;";
     const state = { up: { phase: "plan", plan, ack: false } };
-    const startUp = new Function("state", "SNAPSHOT", "post", "waitJob", "render", "landOnReady", "location", body)(state, { nonce: "n" }, post, vi.fn(), vi.fn(), vi.fn(), { pathname: "/p" }) as () => Promise<void>;
+    const startUp = tabFn("state", "SNAPSHOT", "post", "waitJob", "render", "landOnReady", "location", body)(state, { nonce: "n" }, post, vi.fn(), vi.fn(), vi.fn(), { pathname: "/p" }) as () => Promise<void>;
     await startUp();
     expect(post).not.toHaveBeenCalled();
   });
@@ -271,8 +257,8 @@ describe("proposed squads", () => {
     for (const answer of [false, true]) {
       const asked: unknown[] = [];
       const rejected: string[] = [];
-      const body = fns("catalogProposals", "rejectAsk", "askRejectProposal") + "\nreturn askRejectProposal;";
-      const ask = new Function("state", "SNAPSHOT", "confirmDanger", "rejectProposal", body)(
+      const body = "return askRejectProposal;";
+      const ask = tabFn("state", "SNAPSHOT", "confirmDanger", "rejectProposal", body)(
         { proposals: [{ id: "p1", squad: { id: "crew", name: "Night crew" } }] },
         { configured: true },
         async (opts: unknown) => { asked.push(opts); return answer; },
@@ -288,8 +274,8 @@ describe("proposed squads", () => {
   it("Reject posts squad-proposal-reject and drops the card", async () => {
     const posts: Array<Record<string, unknown>> = [];
     const state = { proposals: [{ id: "p1" }, { id: "p2" }], proposalOpen: true };
-    const body = fns("catalogProposals") + asyncFn("rejectProposal") + "\nreturn rejectProposal;";
-    const rejectProposal = new Function("state", "SNAPSHOT", "post", "toast", "render", "location", body)(
+    const body = "return rejectProposal;";
+    const rejectProposal = tabFn("state", "SNAPSHOT", "post", "toast", "render", "location", body)(
       state,
       { nonce: "n2" },
       async (_p: string, b: Record<string, unknown>) => { posts.push(b); return { ok: true }; },
@@ -304,9 +290,9 @@ describe("proposed squads", () => {
 
   it("the marquee chip counts the proposals and hides at zero", () => {
     const chip = { hidden: true, textContent: "" };
-    const body = fns("catalogProposals", "renderProposalChip") + "\nreturn renderProposalChip;";
+    const body = "return renderProposalChip;";
     const run = (proposals: unknown[]) => {
-      new Function("state", "SNAPSHOT", "document", body)({ proposals }, { configured: true }, { getElementById: () => chip })();
+      tabFn("state", "SNAPSHOT", "document", body)({ proposals }, { configured: true }, { getElementById: () => chip })();
       return { ...chip };
     };
     expect(run([{ id: "a" }])).toEqual({ hidden: false, textContent: "1 proposed squad" });
@@ -316,10 +302,8 @@ describe("proposed squads", () => {
 });
 
 describe("loadouts", () => {
-  const helpers = fns("splitList", "esc", "toolsWord", "csvAdd", "csvRemove", "csvPop", "catalogStock", "stockFind", "knownToolNames", "stockForRole", "toolFamily", "toolGroups", "loadoutFieldMarkup", "loadoutLabel") + varDecl("LOADOUT_TEXT");
-
   it("renders allow as removable tokens with the stock role's tools as suggestions", () => {
-    const html = new Function("state", helpers + '\nreturn loadoutFieldMarkup("toolsAllow", "read", "builder");')({ stock: STOCK }) as string;
+    const html = tabFn("state", 'return loadoutFieldMarkup("toolsAllow", "read", "builder");')({ stock: STOCK }) as string;
     expect(html).toContain('data-f="toolsAllow" value="read"');
     expect(html).toContain('data-tok-remove="toolsAllow" data-tok="read"');
     expect(html).toContain('data-tok-add="toolsAllow" data-tok="exec"');
@@ -334,7 +318,7 @@ describe("loadouts", () => {
 
   it("groups tools by family under a short name, keeps the whole id on the remove button, and counts the tools the squad adds", () => {
     const member = { id: "vale", loadout: { mode: "narrow", count: 5, allow: ["read", "workboard_claim", "workboard_done"] } };
-    const html = new Function("state", "findMember", helpers + '\nreturn loadoutFieldMarkup("toolsAllow", "read, workboard_claim, workboard_done", "builder");')({ stock: STOCK, node: "vale" }, () => member) as string;
+    const html = tabFn("state", "findMember", 'return loadoutFieldMarkup("toolsAllow", "read, workboard_claim, workboard_done", "builder");')({ stock: STOCK, node: "vale" }, () => member) as string;
     expect(html).toContain('<span class="tokg-n">general</span><div class="tokg-t"><span class="tok"><span class="tok-n" title="read">read</span>');
     expect(html).toContain('<span class="tokg-n">workboard</span><div class="tokg-t"><span class="tok"><span class="tok-n" title="workboard_claim">claim</span>');
     expect(html).toContain('data-tok-remove="toolsAllow" data-tok="workboard_done" aria-label="Remove workboard_done"');
@@ -343,12 +327,12 @@ describe("loadouts", () => {
   });
 
   it("groups tool families named like object properties", () => {
-    const groups = new Function(helpers + '\nreturn toolGroups(["constructor_read", "constructor_write"]);')();
+    const groups = tabFn('return toolGroups(["constructor_read", "constructor_write"]);')();
     expect(groups).toEqual([{ family: "constructor", tools: [{ id: "constructor_read", short: "read" }, { id: "constructor_write", short: "write" }] }]);
   });
 
   it("edits the comma list the save reads: add, remove, backspace", () => {
-    const { csvAdd, csvRemove, csvPop } = new Function(helpers + "\nreturn { csvAdd, csvRemove, csvPop };")() as Record<string, (...a: string[]) => string>;
+    const { csvAdd, csvRemove, csvPop } = tabFn("return { csvAdd, csvRemove, csvPop };")() as Record<string, (...a: string[]) => string>;
     expect(csvAdd!("read", "write")).toBe("read, write");
     expect(csvAdd!("read, write", "read")).toBe("read, write");
     expect(csvRemove!("read, write", "read")).toBe("write");
@@ -358,10 +342,8 @@ describe("loadouts", () => {
 
   it("round-trips allow and deny from the member form into the saved manifest", () => {
     const body =
-      varDecl("ID_PATTERN") + varDecl("THINKING_VALUES") +
-      fns("splitList", "manifestSpecialist", "manifestEphemeral", "formForMember", "applyMemberRuntime", "buildProposedManifest", "csvAdd", "csvRemove") +
-      "\nreturn { formForMember, buildProposedManifest, csvAdd, csvRemove };";
-    const h = new Function(body)() as {
+      "return { formForMember, buildProposedManifest, csvAdd, csvRemove };";
+    const h = tabFn(body)() as {
       formForMember: (s: unknown, id: string) => { fields: Record<string, string> } & Record<string, unknown>;
       buildProposedManifest: (s: unknown, f: unknown) => { manifest?: { specialists: Array<{ id: string; tools?: { allow?: string[]; deny?: string[] } }> }; errors?: string[] };
       csvAdd: (a: string, b: string) => string;
@@ -391,8 +373,8 @@ describe("loadouts", () => {
     const doc = {
       querySelector: (sel: string) => (sel.includes('input[data-f="toolsAllow"]') ? hidden : sel.includes('[data-f="role"]') ? { value: "reviewer" } : sel.includes("data-tok-input") ? input : null),
     };
-    const body = fns("splitList", "catalogStock", "stockFind", "stockForRole", "loadoutHidden", "loadoutSet", "loadoutFill") + "\nreturn loadoutFill;";
-    new Function("state", "document", "render", body)({ stock: STOCK }, doc, render)();
+    const body = "return loadoutFill;";
+    tabFn("state", "document", "render", body)({ stock: STOCK }, doc, render)();
     expect(hidden.value).toBe("read");
     expect(render).toHaveBeenCalledTimes(1);
     expect(input.focus).toHaveBeenCalled();
@@ -421,9 +403,8 @@ describe("stock Templates in the ADD wizard", () => {
       querySelectorAll: () => tiles,
     };
     const body =
-      varDecl("CUSTOM_SENTINEL") + varDecl("STOCK_DOMAINS") +
-      fns("kebab", "catalogStock", "stockFind", "stockMemberId", "setChoiceFieldValue", "pickStockTemplate") + "\nreturn pickStockTemplate;";
-    const pick = new Function("state", "document", "findMember", "findEphemeral", body)(
+      "return pickStockTemplate;";
+    const pick = tabFn("state", "document", "findMember", "findEphemeral", body)(
       { stock: STOCK }, doc, (id: string) => (id === "brick" ? {} : null), () => null,
     ) as (id: string) => void;
     pick("builder");
@@ -435,7 +416,7 @@ describe("stock Templates in the ADD wizard", () => {
   });
 
   it("lists the stock tiles first in the template form", () => {
-    const html = new Function("state", fns("esc", "toolsWord", "catalogStock", "stockPickerMarkup") + '\nreturn stockPickerMarkup("stock:builder");')({ stock: STOCK }) as string;
+    const html = tabFn("state", 'return stockPickerMarkup("stock:builder");')({ stock: STOCK }) as string;
     expect(html).toContain('data-stock-pick="builder" aria-pressed="true"');
     expect(html).toContain('data-stock-pick="reviewer" aria-pressed="false"');
     expect(html).toContain("Or type any other Template below.");
@@ -444,12 +425,12 @@ describe("stock Templates in the ADD wizard", () => {
 
 describe("first squad from the empty-install shell", () => {
   const createStarterSource =
-    "var ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;\n" + varDecl("DEFAULT_PRESET") + fns("welcomeDraft", "reopenOnSquad", "createArgs") + asyncFn("createStarter") + "\nreturn createStarter;";
+    "var ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;\nreturn createStarter;";
   const created = { ok: true, snapshot: { configured: true, squad: { id: "my-squad" } } };
   const loadCreateStarter = (snapshot: Record<string, unknown>, location: Record<string, unknown>) => {
     const calls = { replaced: 0, entered: 0, opened: 0 };
     const state = { welcome: { id: "my-squad", name: "My Squad" } as Record<string, unknown>, createBusy: false };
-    const run = new Function("state", "SNAPSHOT", "post", "render", "replaceSnapshot", "enterSquad", "openStartStep", "location", "URL", createStarterSource)(
+    const run = tabFn("state", "SNAPSHOT", "post", "render", "replaceSnapshot", "enterSquad", "openStartStep", "location", "URL", createStarterSource)(
       state, { ...snapshot, presets: [{ name: "starter-squad" }] }, async () => created, () => {}, () => { calls.replaced += 1; }, () => { calls.entered += 1; }, () => { calls.opened += 1; }, location, URL,
     ) as () => Promise<void>;
     return { run, calls };
@@ -483,7 +464,7 @@ describe("first squad from the empty-install shell", () => {
     const posts: Array<Record<string, unknown>> = [];
     const state = { welcome: { id: "studio-1", name: "Studio One", preset: "media-production" }, createBusy: false, errors: null };
     const created = { ok: true, snapshot: { configured: true, squad: { id: "studio-1" } } };
-    const run = new Function("state", "SNAPSHOT", "post", "render", "replaceSnapshot", "enterSquad", "openStartStep", "location", "URL", createStarterSource)(
+    const run = tabFn("state", "SNAPSHOT", "post", "render", "replaceSnapshot", "enterSquad", "openStartStep", "location", "URL", createStarterSource)(
       state,
       { configured: true, squad: { id: "other" }, nonce: "n1", presets: [{ name: "media-production" }] },
       async (_path: string, payload: Record<string, unknown>) => { posts.push(payload); return created; },
@@ -524,7 +505,7 @@ describe("first squad from the empty-install shell", () => {
   it("createStarter sends the picked lead as the preset's coordinator, and never for the starter squad", async () => {
     const send = async (welcome: Record<string, unknown>) => {
       const posts: Array<Record<string, unknown>> = [];
-      const run = new Function("state", "SNAPSHOT", "post", "render", "replaceSnapshot", "enterSquad", "openStartStep", "location", "URL", createStarterSource)(
+      const run = tabFn("state", "SNAPSHOT", "post", "render", "replaceSnapshot", "enterSquad", "openStartStep", "location", "URL", createStarterSource)(
         { welcome, catalog: { agents: HOST_AGENTS }, createBusy: false, errors: null },
         { configured: true, squad: { id: "other" }, nonce: "n1", presets: MEDIA_PRESETS },
         async (_path: string, payload: Record<string, unknown>) => { posts.push(payload); return { ok: true, snapshot: { configured: true, squad: { id: welcome.id } } }; },
@@ -551,9 +532,9 @@ describe("first squad from the empty-install shell", () => {
   });
 
   it("parseHash turns &up=1 into a pending start step and strips it from the view", () => {
-    const body = fns("parseHash", "landingView") + "\nreturn parseHash;";
+    const body = "return parseHash;";
     const state = { jobRef: "", view: "", node: null, add: null, move: null, live: null } as Record<string, unknown>;
-    const parse = new Function("state", "SNAPSHOT", "location", "VIEWS", "isStrandedSquad", body)(
+    const parse = tabFn("state", "SNAPSHOT", "location", "VIEWS", "isStrandedSquad", body)(
       state, { configured: true, members: [] }, { hash: "#fight&up=1" }, ["#fight", "#journey"], () => false,
     ) as () => void;
     parse();

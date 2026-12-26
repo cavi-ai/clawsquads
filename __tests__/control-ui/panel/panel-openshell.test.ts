@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { configGet } from "../../../src/host/catalog/host-catalog.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { fns, varDecl } from "../../helpers/panel-function.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const SNAP = {
   manifest: { coordinator: { id: "atlas" }, workflows: [] },
@@ -12,14 +12,10 @@ const SNAP = {
 const runsOf = (data: Record<string, unknown>) => ({ ok: true, data, ms: 1 });
 
 function workForm(runs: unknown): string {
-  const body =
-    fns([
-      "esc", "faceMarkup", "findMember", "displayNameOf", "inFlightModel", "cardStatusWord", "cardPill", "ageWords", "cardAgeSource", "cardStartButton", "cardRetryButton", "boardList", "readinessOf", "sentCardNote", "bindRefusedText", "bindSettingName", "cardBeat",
-      "openshellBlockText", "runsInChip", "workMemberToRestore", "firstClassIds", "currentWorkMember", "renderWorkForm",
-    ]) + "\nreturn renderWorkForm;";
+  const body = "return renderWorkForm;";
   const state = { showAllFlight: false, workMember: "", sentCard: null, live: { runs } };
   const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-  const render = new Function("state", "SNAPSHOT", "progressMarkup", "errorsMarkup", "capitalize", "workflowStartEntry", "renderWorkflowStartResult", body)(
+  const render = tabFn("state", "SNAPSHOT", "progressMarkup", "errorsMarkup", "capitalize", "workflowStartEntry", "renderWorkflowStartResult", body)(
     state, SNAP, () => "", () => "", capitalize, () => ({ busy: false, result: null }), () => "",
   ) as () => string;
   return render();
@@ -64,8 +60,8 @@ describe("work form says where work runs", () => {
 
 describe("sentCardNote uses the OpenShell sentences", () => {
   it("explains a run that stopped at once", () => {
-    const body = fns(["displayNameOf", "findMember", "openshellBlockText", "bindRefusedText", "sentCardNote"]) + "\nreturn sentCardNote;";
-    const note = new Function("state", "SNAPSHOT", "humanizeId", "memberLive", body)({}, SNAP, (s: string) => s, () => null) as (s: unknown, c: unknown[], r: unknown, n: number) => { text: string; tone: string };
+    const body = "return sentCardNote;";
+    const note = tabFn("state", "SNAPSHOT", "humanizeId", "memberLive", body)({}, SNAP, (s: string) => s, () => null) as (s: unknown, c: unknown[], r: unknown, n: number) => { text: string; tone: string };
     const out = note({ id: "c1", member: "atlas", at: 1000, started: true }, [{ id: "c1", status: "blocked" }], { backend: "openshell", openshell: { enabled: true, state: "unreachable", binds: 0 } }, 2000);
     expect(out.tone).toBe("bad");
     expect(out.text).toContain(START + "the OpenShell gateway is not answering.");
@@ -74,7 +70,7 @@ describe("sentCardNote uses the OpenShell sentences", () => {
 
 describe("Where work runs setting", () => {
   const helpers = () =>
-    new Function(fns(["runsInOf", "applyRunsIn"]) + "\nreturn { runsInOf: runsInOf, applyRunsIn: applyRunsIn };")() as {
+    tabFn("return { runsInOf: runsInOf, applyRunsIn: applyRunsIn };")() as {
       runsInOf: (s: Record<string, unknown>) => string;
       applyRunsIn: (s: Record<string, unknown>, c: string) => void;
     };
@@ -100,11 +96,8 @@ describe("Where work runs setting", () => {
   });
 
   const fieldHtml = (key: string, form: Record<string, unknown>, catalog: unknown = null, doctor: unknown[] = []) => {
-    const body =
-      ["CUSTOM_SENTINEL", "SKIN_CUSTOMIZE_SENTINEL", "CHOICES", "FIELD_LABELS", "RUNS_IN_HELP"].map(varDecl).join("\n") + "\n" +
-      fns(["esc", "fieldFindings", "choiceMarkup", "optionsMarkup", "catalogSandboxBackend", "runsInShowsDocker", "runsInFieldMarkup", "fieldMarkup"]) +
-      "\nreturn fieldMarkup;";
-    const fm = new Function("state", "SNAPSHOT", body)({ catalog }, { manifest: { coordinator: { id: "a" }, specialists: [], ephemerals: [] }, doctor }) as (k: string, v: unknown, f: unknown) => string;
+    const body = "return fieldMarkup;";
+    const fm = tabFn("state", "SNAPSHOT", body)({ catalog }, { manifest: { coordinator: { id: "a" }, specialists: [], ephemerals: [] }, doctor }) as (k: string, v: unknown, f: unknown) => string;
     return fm(key, (form.fields as Record<string, string>)[key], form);
   };
   const squad = (runsIn: string) => ({ kind: "squad", id: "squad", fields: { runsIn, sandboxImage: "", sandboxNetwork: "" } });
@@ -135,7 +128,7 @@ describe("Where work runs setting", () => {
   });
 
   it("changing the choice toggles the Docker fields and the help line at once", () => {
-    const body = fns(["runsInShowsDocker", "catalogSandboxBackend", "syncRunsIn"]) + "\n" + varDecl("RUNS_IN_HELP") + "\nreturn syncRunsIn;";
+    const body = "return syncRunsIn;";
     const sel = { value: "docker" };
     const boxes = [{ hidden: true }, { hidden: true }];
     const help = { textContent: "" };
@@ -143,7 +136,7 @@ describe("Where work runs setting", () => {
       querySelector: (q: string) => (q.includes("data-f") ? sel : help),
       querySelectorAll: () => boxes,
     };
-    const sync = new Function("document", "state", body)(doc, { catalog: null }) as () => void;
+    const sync = tabFn("document", "state", body)(doc, { catalog: null }) as () => void;
     sync();
     expect(boxes.every((b) => b.hidden === false)).toBe(true);
     expect(help.textContent).toBe("Each member works in its own Docker container.");
@@ -161,8 +154,8 @@ describe("Where work runs setting", () => {
 
 describe("team check wording for OpenShell findings", () => {
   const sentence = (f: Record<string, unknown>) => {
-    const body = fns(["capitalize", "displayNameOf", "findingSentence", "openshellFindingParts"]) + "\nreturn findingSentence;";
-    return (new Function("state", "SNAPSHOT", "humanizeId", body)({}, SNAP, (s: string) => s) as (f: unknown, m: unknown) => string)(f, SNAP.manifest);
+    const body = "return findingSentence;";
+    return (tabFn("state", "SNAPSHOT", "humanizeId", body)({}, SNAP, (s: string) => s) as (f: unknown, m: unknown) => string)(f, SNAP.manifest);
   };
   it("joins message, fix and the Start squad control", () => {
     expect(sentence({ code: "openshell-binds", severity: "error", path: "sandbox", message: "the gateway adds Docker binds.", fix: "Remove them." })).toBe("The gateway adds Docker binds. Remove them.");
@@ -170,11 +163,9 @@ describe("team check wording for OpenShell findings", () => {
   });
 
   it("renders a finding's message once in the team check", () => {
-    const body =
-      fns(["esc", "capitalize", "displayNameOf", "teamCheckModel", "openshellFindingParts", "teamCheckLine", "findingSentence", "renderTeamCheck"]) +
-      "\nreturn renderTeamCheck;";
+    const body = "return renderTeamCheck;";
     const doctor = [{ code: "openshell-binds", severity: "error", path: "sandbox", message: "the gateway adds Docker binds.", fix: "Remove them." }];
-    const html = (new Function("state", "SNAPSHOT", "humanizeId", "renderSyncBlock", body)({}, { ...SNAP, doctor }, (s: string) => s, () => "") as () => string)();
+    const html = (tabFn("state", "SNAPSHOT", "humanizeId", "renderSyncBlock", body)({}, { ...SNAP, doctor }, (s: string) => s, () => "") as () => string)();
     expect(html.split("adds Docker binds").length - 1).toBe(1);
     expect(html).toContain("Remove them.");
   });

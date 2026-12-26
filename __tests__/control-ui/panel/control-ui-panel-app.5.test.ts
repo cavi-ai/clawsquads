@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { formForArchetype } from "../../../src/tab-rules/edit-model.js";
-import { extractFunction, makeFn } from "../../helpers/runtime-source.js";
+import { tabFnPlainJobs as makeFn, tabSource } from "../../helpers/tab-script.js";
 import { loadTeamCheckHelpers } from "../../helpers/panel-app-runtime.js";
 import type { DoctorFindingLike } from "../../helpers/workflow-runtime.js";
 
@@ -11,9 +11,9 @@ type DrawerSectionsResult = { simple: string[]; advanced: string[] };
 type DrawerSectionsHelpers = { drawerSections: (form: { kind: string; isNew: boolean; fields: Record<string, unknown> }) => DrawerSectionsResult };
 
 /** Evaluates `drawerSections` exactly as it appears in PANEL_APP_SOURCE — T4's pure simple/advanced
- * field-key split (no closure over SNAPSHOT/state), so it extracts and runs standalone. */
+ * field-key split (no closure over SNAPSHOT/state). */
 function loadDrawerSectionsHelpers(): DrawerSectionsHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "drawerSections") + "\nreturn { drawerSections: drawerSections };";
+  const body = "return { drawerSections: drawerSections };";
   return makeFn(body)() as DrawerSectionsHelpers;
 }
 
@@ -62,16 +62,14 @@ describe("drawerSections (T4)", () => {
   });
 
   it("omits avatar from the ephemeral Change face form", () => {
-    const source = ["findEphemeral", "formForIdentity", "drawerSections"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
     const snapshot = { ephemerals: [{ id: "scout" }] };
-    const fields = makeFn("SNAPSHOT", source + '\nreturn drawerSections(formForIdentity("scout")).simple;')(snapshot);
+    const fields = makeFn("SNAPSHOT", 'return drawerSections(formForIdentity("scout")).simple;')(snapshot);
     expect(fields).toEqual(["name", "emoji"]);
   });
 
   it("shows the role lead of an ephemeral purpose in the wiring card", () => {
-    const source = ["findEphemeral", "wireCardLines"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n");
     const snapshot = { ephemerals: [{ id: "scout", purpose: "Reviewer: Check changes. Skill reference: skills/review" }] };
-    const role = makeFn("SNAPSHOT", "state", source + '\nreturn wireCardLines({ kind: "ephemeral", id: "scout" }).role;')(snapshot, {});
+    const role = makeFn("SNAPSHOT", "state", 'return wireCardLines({ kind: "ephemeral", id: "scout" }).role;')(snapshot, {});
     expect(role).toBe("Reviewer");
   });
 
@@ -118,7 +116,7 @@ type FormForAssignHelpers = { formForAssign: () => { kind: string; id: string; i
  * `SNAPSHOT` — it reads SNAPSHOT.manifest.coordinator and SNAPSHOT.members for the "give work" form's
  * default assignee (D12). */
 function loadFormForAssignHelpers(snapshot: Record<string, unknown>): FormForAssignHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "formForAssign") + "\nreturn { formForAssign: formForAssign };";
+  const body = "return { formForAssign: formForAssign };";
   const factory = makeFn("SNAPSHOT", body) as (s: unknown) => FormForAssignHelpers;
   return factory(snapshot);
 }
@@ -152,7 +150,7 @@ type DeriveDomainHelpers = { deriveDomain: (agent: { id: string; workspace?: str
  * host-member-derive.ts's deriveDomain(), pure (no Node "path" module in the browser), so it
  * extracts and runs standalone. */
 function loadDeriveDomainHelpers(): DeriveDomainHelpers {
-  const body = extractFunction(PANEL_APP_SOURCE, "deriveDomain") + "\nreturn { deriveDomain: deriveDomain };";
+  const body = "return { deriveDomain: deriveDomain };";
   return makeFn(body)() as DeriveDomainHelpers;
 }
 
@@ -174,7 +172,7 @@ describe("deriveDomain — runtime hand-port matches the TS original (T4)", () =
 });
 
 describe("workMemberToRestore", () => {
-  const fn = makeFn(extractFunction(PANEL_APP_SOURCE, "workMemberToRestore") + "\nreturn workMemberToRestore;")() as (
+  const fn = makeFn("return workMemberToRestore;")() as (
     previous: string,
     options: string[],
     coordinatorId: string,
@@ -189,7 +187,7 @@ describe("workMemberToRestore", () => {
 });
 
 describe("squadTitle", () => {
-  const fn = makeFn(extractFunction(PANEL_APP_SOURCE, "squadTitle") + "\nreturn squadTitle;")() as (snapshot: unknown) => string;
+  const fn = makeFn("return squadTitle;")() as (snapshot: unknown) => string;
   it("uses the team name the marquee was rendered with, else the manifest id", () => {
     expect(fn({ team: { name: "HS Squad" }, manifest: { id: "hs-squad" } })).toBe("HS Squad");
     expect(fn({ team: {}, manifest: { id: "hs-squad" } })).toBe("hs-squad");
@@ -201,16 +199,16 @@ describe("expired read token", () => {
   it("poll and switchSquad turn a 401 into the reload prompt instead of 'HTTP 401'", () => {
     expect(PANEL_APP_SOURCE).toContain('var SESSION_EXPIRED = "session expired, reload the tab";');
     for (const name of ["poll", "switchSquad"]) {
-      expect(extractFunction(PANEL_APP_SOURCE, name)).toContain("if (r.status === 401) throw new Error(SESSION_EXPIRED);");
+      expect(tabSource(name)).toContain("if (r.status === 401) throw new Error(SESSION_EXPIRED);");
     }
   });
 });
 
 describe("enterSquad", () => {
   it("is the one path both a switch and a create take after the snapshot swap", () => {
-    expect(extractFunction(PANEL_APP_SOURCE, "switchSquad")).toContain("enterSquad()");
-    expect(extractFunction(PANEL_APP_SOURCE, "submitCreate")).toContain("enterSquad()");
-    const body = extractFunction(PANEL_APP_SOURCE, "enterSquad");
+    expect(tabSource("switchSquad")).toContain("enterSquad()");
+    expect(tabSource("submitCreate")).toContain("enterSquad()");
+    const body = tabSource("enterSquad");
     for (const line of ["state.live = null", "refreshTitle()", 'go("#fight")', "poll()"]) expect(body).toContain(line);
   });
 
@@ -218,14 +216,14 @@ describe("enterSquad", () => {
   // workspace skills" while offering nova's specialists, because the catalog is per-squad,
   // ensureCatalog() returns early when one is loaded, and enterSquad() cleared everything else.
   it("drops the previous squad's catalog so the next ensureCatalog refetches for this coordinator", () => {
-    const body = extractFunction(PANEL_APP_SOURCE, "enterSquad");
-    expect(body).toContain("state.catalog = null");
-    expect(extractFunction(PANEL_APP_SOURCE, "ensureCatalog")).toContain("if (state.catalog || CATALOG_LOADING) return;");
+    expect(tabSource("enterSquad")).toContain("resetCatalog()");
+    expect(tabSource("resetCatalog")).toContain("state.catalog = null");
+    expect(tabSource("ensureCatalog")).toContain("if (state.catalog || CATALOG_LOADING) return;");
   });
 
   it("invalidates a catalog fetch already in flight for the squad being left", () => {
-    expect(extractFunction(PANEL_APP_SOURCE, "enterSquad")).toContain("CATALOG_GEN = CATALOG_GEN + 1");
-    const fetchBody = extractFunction(PANEL_APP_SOURCE, "fetchCatalog");
+    expect(tabSource("resetCatalog")).toContain("CATALOG_GEN = CATALOG_GEN + 1");
+    const fetchBody = tabSource("fetchCatalog");
     expect(fetchBody).toContain("var gen = CATALOG_GEN;");
     // both the success and the failure path must drop a response from a superseded squad
     expect(fetchBody.match(/if \(gen !== CATALOG_GEN\) return;/g) ?? []).toHaveLength(2);
@@ -233,17 +231,17 @@ describe("enterSquad", () => {
 });
 
 describe("preservedWorkTask", () => {
-  const fn = makeFn(extractFunction(PANEL_APP_SOURCE, "preservedWorkTask") + "\nreturn preservedWorkTask;")() as (previous: string, justSent: boolean) => string;
+  const fn = makeFn("return preservedWorkTask;")() as (previous: string, justSent: boolean) => string;
   it("keeps typed text across a re-render and drops it once the task was sent", () => {
     expect(fn("Survey the shared dir", false)).toBe("Survey the shared dir");
     expect(fn("Survey the shared dir", true)).toBe("");
   });
   it("giveWork disables the form while the action runs and clears through the render, not a stale element", () => {
-    const body = extractFunction(PANEL_APP_SOURCE, "giveWork");
+    const body = tabSource("giveWork");
     expect(body).toContain("state.workBusy = true");
     expect(body).toContain("state.workJustSent = true");
     expect(body).not.toContain('input.value = ""');
-    expect(extractFunction(PANEL_APP_SOURCE, "renderWorkForm")).toContain("Sending…");
+    expect(tabSource("renderWorkForm")).toContain("Sending…");
   });
 });
 
@@ -263,12 +261,7 @@ type NextStepsHelpers = {
  * var to extract — panel-app.ts dropped it as dead code once its one reader went away. */
 function loadNextStepsHelpers(snapshot: Record<string, unknown>, state: Record<string, unknown>): NextStepsHelpers {
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "nextStepsModel") +
-    "\n" +
-    extractFunction(PANEL_APP_SOURCE, "renderNextSteps") +
-    "\nreturn { nextStepsModel: nextStepsModel, renderNextSteps: renderNextSteps };";
+    "return { nextStepsModel: nextStepsModel, renderNextSteps: renderNextSteps };";
   const factory = makeFn("SNAPSHOT", "state", body) as (s: unknown, st: unknown) => NextStepsHelpers;
   return factory(snapshot, state);
 }
@@ -361,7 +354,7 @@ describe("renderNextSteps", () => {
 
 describe("renderSquad composition", () => {
   it("renders the queue, then NEXT STEPS, then Right now, and keeps the roster on Members", () => {
-    const body = extractFunction(PANEL_APP_SOURCE, "renderSquad");
+    const body = tabSource("renderSquad");
     expect(body.indexOf("needsYouMarkup()")).toBeGreaterThanOrEqual(0);
     expect(body.indexOf("needsYouMarkup()")).toBeLessThan(body.indexOf("renderNextSteps()"));
     expect(body.indexOf("renderNextSteps()")).toBeLessThan(body.indexOf("renderInFlight()"));
@@ -383,10 +376,7 @@ function loadRunSyncBoardAction(
   poll: () => void,
   snapshot: Record<string, unknown>,
 ): RunSyncBoardHelpers {
-  // extractFunction's `function NAME(` marker starts after "async ", so the async keyword itself
-  // is prepended back here — otherwise the reconstructed declaration loses it and its `await`
-  // becomes a syntax error outside an async function.
-  const body = "async " + extractFunction(PANEL_APP_SOURCE, "runSyncBoardAction") + "\nreturn { runSyncBoardAction: runSyncBoardAction };";
+  const body = "return { runSyncBoardAction: runSyncBoardAction };";
   const factory = makeFn("post", "state", "render", "poll", "SNAPSHOT", body) as (
     p: unknown,
     s: unknown,
@@ -446,8 +436,7 @@ describe("runSyncBoardAction", () => {
 type RunReconcileHelpers = { runReconcileAction: () => Promise<void> };
 
 /** Evaluates `runReconcileAction` exactly as it appears in PANEL_APP_SOURCE, with `post`/`render`/
- * `poll` injected as free variables — same dependency-injection shape as loadRunSyncBoardAction
- * above, and the same "async " prepend fix (extractFunction strips it off the declaration). */
+ * `poll` injected as free variables — same dependency-injection shape as loadRunSyncBoardAction above. */
 function loadRunReconcileAction(
   post: (...args: unknown[]) => unknown,
   state: Record<string, unknown>,
@@ -455,7 +444,7 @@ function loadRunReconcileAction(
   poll: () => void,
   snapshot: Record<string, unknown>,
 ): RunReconcileHelpers {
-  const body = "async " + extractFunction(PANEL_APP_SOURCE, "runReconcileAction") + "\nreturn { runReconcileAction: runReconcileAction };";
+  const body = "return { runReconcileAction: runReconcileAction };";
   const factory = makeFn("post", "state", "render", "poll", "SNAPSHOT", body) as (
     p: unknown,
     s: unknown,

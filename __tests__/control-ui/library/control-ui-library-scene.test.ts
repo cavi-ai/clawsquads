@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 type Call = unknown[];
 type Node = { id: string; kind: string; label: string; owner: string | null; r: number; count: number; memberId?: string; itemKind?: string; slot?: { radius: number; angle: number; speed: number; ring: number }; orbit: { radius: number }; item?: { title: string } };
@@ -95,10 +93,7 @@ function load(opts: { state?: Record<string, unknown>; motion?: boolean; dpr?: n
   const names = ["state", "SNAPSHOT", "document", "window", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "findMember", "displayNameOf", "journeyMotionOn", "viewHead", "inferenceMarkupFor", "ageWords", "ago", "degradedNote"];
   const names2 = Object.keys({} as Record<string, never>);
   const body =
-    extractFunction(PANEL_APP_SOURCE, "esc") +
-    "\n" + extractFunction(PANEL_APP_SOURCE, "errorsMarkup") +
-    "\n" + LIBRARY_APP_SOURCE +
-    "\nreturn { " + ["libraryOrbitRadii", "libraryMoonSlots", "librarySceneBuild", "libraryItems", "libraryPlanets", "libraryPlace", "libraryFitCamera", "libraryLabelPlan", "libraryPlaceLabels", "libraryMatchMap", "libraryNodeListMarkup", "libraryCanvasLabel", "librarySunLabel", "libraryBackingSize", "libraryPlanetDiameter", "renderLibrary", "libraryScene", "drawSpace"].join(", ") + " };";
+    "return { " + ["libraryOrbitRadii", "libraryMoonSlots", "librarySceneBuild", "libraryItems", "libraryPlanets", "libraryPlace", "libraryFitCamera", "libraryLabelPlan", "libraryPlaceLabels", "libraryMatchMap", "libraryNodeListMarkup", "libraryCanvasLabel", "librarySunLabel", "libraryBackingSize", "libraryPlanetDiameter", "renderLibrary", "libraryScene", "drawSpace"].join(", ") + " };";
   void names2;
   const values = [
     state,
@@ -116,7 +111,7 @@ function load(opts: { state?: Record<string, unknown>; motion?: boolean; dpr?: n
     () => "just now",
     () => "",
   ];
-  const api = new Function(...names, body)(...values) as Runtime;
+  const api = tabFn(...names, body)(...values) as Runtime;
   return { api, state, frames };
 }
 

@@ -5,7 +5,7 @@ import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import type { WorkshopItem } from "../../../src/workshop/workshop-items.js";
-import { extractFunction } from "../../helpers/runtime-source.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const item = (over: Partial<WorkshopItem> = {}): WorkshopItem => ({
   id: "sent-back-step:ship:build",
@@ -134,9 +134,8 @@ describe("the Workshop view's markup", () => {
   });
 });
 
-const body = ["esc", "errorsMarkup", "workshopFor", "renderWorkshop"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") + "\nreturn renderWorkshop;";
 const render = (workshop: unknown, extra: Record<string, unknown> = {}, snapshot: unknown = { squad: { id: "crew" } }): string =>
-  (new Function("state", "SNAPSHOT", "JOB_LABELS", "progressMarkup", body)({ workshop, ...extra }, snapshot, {}, () => "") as () => string)();
+  (tabFn("state", "SNAPSHOT", "JOB_LABELS", "progressMarkup", "return renderWorkshop;")({ workshop, ...extra }, snapshot, {}, () => "") as () => string)();
 const READING = '<p class="dim">Reading the Workshop…</p>';
 
 describe("the Workshop view in the tab", () => {
@@ -182,11 +181,10 @@ describe("the Workshop view in the tab", () => {
   });
 
   it("updates skill changes without rebuilding an unchanged proposal diff", () => {
-    const make = new Function("viewHead", "workshopViewMarkup", "renderSkillChangesStrip", "skillBlockKept", "restoreSkillBlock",
-      extractFunction(PANEL_APP_SOURCE, "renderWorkshopInto") + "\nreturn renderWorkshopInto;");
+    const make = tabFn("viewHead", "workshopViewMarkup", "renderSkillChangesStrip", "skillBlockKept", "restoreSkillBlock", "renderTier2Bar", "return renderWorkshopInto;");
     let markup = "<p>one</p>";
     let skills = "<p>Skill changes</p>";
-    const into = make(() => "<header></header>", () => markup, () => skills, vi.fn(), vi.fn()) as (el: unknown) => void;
+    const into = make(() => "<header></header>", () => markup, () => skills, vi.fn(), vi.fn(), () => "") as (el: unknown) => void;
     const part = () => ({ writes: 0, html: "", set innerHTML(value: string) { this.writes++; this.html = value; } });
     const parts = { ".ws-header": part(), ".ws-content": part(), ".ws-skill-changes": part() };
     const el = {
@@ -228,11 +226,8 @@ function page() {
   const posts: Array<{ sent: unknown[]; answer: (body: unknown) => void }> = [];
   const noop = () => {};
   const source =
-    ["esc", "errorsMarkup", "workshopFor", "ensureWorkshop", "renderWorkshop", "workshopViewMarkup", "enterSquad"].map((name) => extractFunction(PANEL_APP_SOURCE, name)).join("\n") +
-    "\nasync " +
-    extractFunction(PANEL_APP_SOURCE, "workshopAct") +
-    "\nvar CATALOG_GEN = 0;\nvar CATALOG_LOADING = false;\nvar PROG = {};\nvar JOB_LABELS = {};\nreturn { view: workshopViewMarkup, act: workshopAct, enterSquad: enterSquad };";
-  const api = new Function("state", "SNAPSHOT", "fetch", "postJob", "recordsUrl", "render", "newDashboardDesigner", "clearErrors", "applySkin", "refreshTitle", "go", "poll", "progressMarkup", source)(
+    "var CATALOG_GEN = 0;\nvar CATALOG_LOADING = false;\nvar PROG = {};\nvar JOB_LABELS = {};\nreturn { view: workshopViewMarkup, act: workshopAct, enterSquad: enterSquad };";
+  const api = tabFn("state", "SNAPSHOT", "fetch", "postJob", "recordsUrl", "render", "newDashboardDesigner", "clearErrors", "applySkin", "refreshTitle", "go", "poll", "progressMarkup", source)(
     state,
     SNAPSHOT,
     () => new Promise((resolve) => reads.push((body) => resolve({ json: async () => body }))),

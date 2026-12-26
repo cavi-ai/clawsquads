@@ -1,4 +1,11 @@
-function libraryHitTest(cx, cy) {
+import { creatureCells, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { libraryCamera } from "./camera-and-data.js";
+import { libraryBackingSize, libraryFitCamera, libraryLabelPlan, libraryMatchMap, libraryPlace, libraryScene } from "./scene-layout.js";
+import { librarySelectedNodeId } from "./reader-and-render.js";
+import { libraryDrawMatrixBody, libraryFaceImage, libraryFaceOf, libraryMatrixPalette, libraryMoonColor, libraryPalette, libraryRainStart, libraryReducedMotion, projectPoint } from "./projection-and-matrix.js";
+import { matrixHash } from "./matrix.js";
+import { libraryDrawBackdrop, libraryDrawEcliptic, libraryDrawFocusRing, libraryDrawHalo, libraryDrawLinkArc, libraryDrawOrbit, libraryDrawPlate, libraryDrawStars, libraryDrawSun, libraryDrawVignette, libraryDrawWorldBase, libraryDrawWorldLight, libraryMoonPath, libraryPlanetHue } from "./canvas-bodies.js";
+export function libraryHitTest(cx, cy) {
   var hits = state.libraryHits || [];
   var best = null;
   var bestScore = 0;
@@ -121,7 +128,7 @@ function libraryDrawRings(ctx, scene, cam, selId, mx, mp) {
 /** Draws one frame of the library scene onto #lib-space and, while motion is on, schedules the next.
  * An absent canvas (view not current, or DOM not ready yet) is a no-op. A still scene is drawn at t = 0
  * and redrawn only through libraryKick(). */
-function drawSpace(now) {
+export function drawSpace(now) {
   var canvas = document.getElementById("lib-space");
   state.libraryRaf = null;
   if (!canvas) return;

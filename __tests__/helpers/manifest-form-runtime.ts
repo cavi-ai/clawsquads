@@ -1,6 +1,5 @@
-// The tab's manifest edit model, evaluated from the script the page is served.
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
-import { extractFunction, extractVarDecl, makeFn } from "./runtime-source.js";
+// The tab's manifest edit model, as the script the page is served runs it.
+import { loadTab } from "./tab-script.js";
 
 export type SquadForm = { kind: string; id: string; isNew: boolean; fields: Record<string, string> };
 export type ManifestFormHelpers = {
@@ -14,22 +13,7 @@ export type ManifestFormHelpers = {
   buildProposedManifest: (snapshot: { manifest: unknown }, form: SquadForm, action?: string) => { manifest?: Record<string, unknown>; errors?: string[] };
 };
 
-const EDIT_MODEL_VARS = [
-  "ID_PATTERN", "THINKING_VALUES", "PRIVATE_MEMORY_TOOLS", "SKIN_TOKEN_KEYS", "SKIN_SHAPE_FIELDS", "SKIN_SHAPE_DEFAULTS",
-  "MEMORY_VAULT_MAX_LEN", "ABSOLUTE_PATH_RE", "ACP_ID_RE", "RUNTIME_CONTROL_CHAR_RE",
-];
-const EDIT_MODEL_FUNCTIONS = [
-  "splitList", "capitalize", "resolveSkinShape", "manifestSpecialist", "manifestEphemeral", "formForEphemeral", "runsInOf", "applyRunsIn",
-  "formForSquad", "projectRowsFromFields", "deriveDomain", "formForHostAgent", "formForTemplate", "applyMemoryFields", "applySquadForm",
-  "applyMemberRuntime", "buildProposedManifest",
-];
-
-/** The edit model as PANEL_APP_SOURCE carries it, so every branch of buildProposedManifest runs the code the page runs. */
+/** The edit model of the tab script, so every branch of buildProposedManifest runs the code the page runs. */
 export function loadManifestFormHelpers(): ManifestFormHelpers {
-  const body = [
-    ...EDIT_MODEL_VARS.map((name) => extractVarDecl(PANEL_APP_SOURCE, name)),
-    ...EDIT_MODEL_FUNCTIONS.map((name) => extractFunction(PANEL_APP_SOURCE, name)),
-    "return { formForEphemeral: formForEphemeral, formForSquad: formForSquad, formForHostAgent: formForHostAgent, formForTemplate: formForTemplate, buildProposedManifest: buildProposedManifest };",
-  ].join("\n");
-  return makeFn(body)() as ManifestFormHelpers;
+  return loadTab() as unknown as ManifestFormHelpers;
 }
