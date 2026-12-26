@@ -20,7 +20,7 @@ OpenClaw runs the agents and dispatches their work through Workboard. ClawSquads
 2. **Approve.** Review or edit the plan in the **ClawSquads** tab. Nothing is created until you approve it.
 3. **Run and observe.** Start in **Workflows → Workflow DAG**. Follow cards in **Board → Kanban** or **Board → Journey** and review completed runs in **Results → Run Records**.
 
-![Workflow DAG, Workshop, Results Overview and Member Roster for the example crew.](../.github/assets/clawsquads-screens.jpg)
+![Workflow DAG, Members matrix, holographic collector card, and live MCP tool profiler.](../.github/assets/clawsquads-screens.jpg)
 
 Open **Workflows → Workshop** for proposals and skill changes, **Members → Shared Services**
 for cross-squad members, **Members → Staffing & Health** for staffing diagnostics, and
