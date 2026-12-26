@@ -4,6 +4,9 @@
 
 ### Added
 
+- Live gateway MCP server discovery and read-only stdio/`toolFilter.include` probing in **Members → Profile MCP tools**, with 4-tile token-savings KPIs, plugin toolset splitting, and collapsed manual paste fallback.
+- Holographic collector trading card modal on Members with tier-coded skin-token foil, 3D hover tilt, capability badges, and Career Record flip.
+- **Roster readiness & memory** strip on Members replacing the redundant raw memory dump, with 6 capability KPI bars and a direct link to Library.
 - Home squads can authorize standing members to take assignments and run workflow
   steps for another squad. Set `sharedWith` on the home member and `sharedMembers`
   in the consumer squad, in their respective `squad.json` files. View shares under
@@ -22,6 +25,7 @@
 
 ### Changed
 
+- Polished **Member matrix** with semantic isolation/handoff pills, nowrap model chips, sticky member column, and direct trading-card triggers.
 - Workflows groups **Workflow DAG**, **Swarm Runs** and **Workshop**. Board groups
   **Kanban**, **Dashboards** and **Journey**. Results groups **Overview** and **Run Records**.
 - Workflow graphs show runners and dependency state, and Results groups run outcomes,
@@ -30,6 +34,8 @@
 
 ### Fixed
 
+- Runtime skill resolution now searches OpenClaw host skill directories (`skills.load.extraDirs` plus standard host skill roots) with case-insensitive/frontmatter slug fallback, matching live Gateway setups across both `doctor` and runtime spawns.
+- Skill tool-drift detection ignores data/config code fences and prose field identifiers (such as `selected_character`) while still catching unpermitted tool references.
 - Loading the member skill before the template module no longer causes a
   startup error in Node.js.
 
