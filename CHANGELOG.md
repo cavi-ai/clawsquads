@@ -6,7 +6,7 @@
 
 ### Added
 
-- `pnpm eval` runs 9 end-to-end scenario evals covering roster visibility, proposal checks, card assignment, approval gates, scoped memory, and caller identity.
+- `pnpm eval` runs 9 plugin scenario evals covering roster visibility, proposal checks, card assignment, approval gates, scoped memory, and caller identity.
 - `scripts/check-tab.mjs` type-checks the ES-module Control UI tab runtime inside `pnpm typecheck` and `pnpm lint`.
 - `scripts/verify-package.mjs` (`prepack`) checks build provenance and required plugin entries, with `openclaw.compat` and `openclaw.build` metadata declared in `package.json`.
 - Live gateway MCP server discovery and read-only stdio/`toolFilter.include` probing in **Members → Profile MCP tools**, with 4-tile token-savings KPIs, plugin toolset splitting, and collapsed manual paste fallback.
