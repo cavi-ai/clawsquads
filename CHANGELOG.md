@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-27
+
+### Changed
+
+- Renamed the npm/ClawHub package from `@clawsquads/openclaw-plugin` to `@cavi-ai/clawsquads` to match the `cavi-ai` publisher scope.
+
 ## [1.0.1] - 2026-12-26
 
 ### Added
