@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { CLIP_PATH, createClipHandler } from "../../src/clip/route.js";
 import { buildLibrarySnapshot, createLibraryCache, readSharedFile } from "../../src/control-ui/library/library-data.js";
@@ -21,7 +21,7 @@ async function makeTmp(): Promise<string> {
   return dir;
 }
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(tmpRoots.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
@@ -83,7 +83,7 @@ async function seedWikiVault(vault: string): Promise<void> {
 
 describe("ClawClip HTTP -> internal board -> library cache expiry -> reader & wiki vault pipeline", () => {
   it("publishes one readable clip, creates one ingest card on disk, and refreshes the cache for concurrent saves", async ({ onTestFinished }) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clip-lib-pipeline-"));
+    const root = await makeTmp();
     const manifest = makeManifest(root);
     const boardStateDir = path.join(root, "board");
     const vaultDir = path.join(root, "wiki");

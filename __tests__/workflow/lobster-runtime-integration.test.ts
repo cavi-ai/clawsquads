@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import plugin from "../../index.js";
@@ -35,8 +35,16 @@ type Tool = {
 };
 type ToolEntry = Tool | ((ctx: { agentId?: string; sessionKey?: string }) => Tool);
 
+const fixtureDirs: string[] = [];
 const secretRefDirs: string[] = [];
 const servers: http.Server[] = [];
+
+afterAll(async () => {
+  while (fixtureDirs.length) {
+    const d = fixtureDirs.pop()!;
+    await fs.rm(d, { recursive: true, force: true });
+  }
+});
 
 afterEach(async () => {
   while (servers.length) {
@@ -181,6 +189,7 @@ async function makeFixture(): Promise<{
   stateDir: string;
 }> {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-lobster-int-")));
+  fixtureDirs.push(root);
   const stateDir = path.join(root, "lobster-state");
   await fs.mkdir(stateDir, { recursive: true });
   const workflow: SquadWorkflow = {
