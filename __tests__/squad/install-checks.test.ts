@@ -40,7 +40,7 @@ function squad(root: string, id: string, extra: Record<string, unknown> = {}): S
   return parsed.manifest;
 }
 
-const BUILD: BuildInfo = { name: "@clawsquads/openclaw-plugin", version: "0.2.0", commit: "75ab7237", dirty: false, builtAt: "2026-12-23T10:00:00.000Z" };
+const BUILD: BuildInfo = { name: "@cavi-ai/clawsquads", version: "0.2.0", commit: "75ab7237", dirty: false, builtAt: "2026-12-23T10:00:00.000Z" };
 const CONSENT = "plugins.entries.clawsquads.hooks.allowConversationAccess";
 
 function deps(over: Partial<InstallHealthDeps> = {}): InstallHealthDeps {

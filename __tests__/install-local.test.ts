@@ -30,7 +30,7 @@ async function fakeCheckout(root: string): Promise<string> {
   await fs.writeFile(
     path.join(src, "package.json"),
     JSON.stringify({
-      name: "@clawsquads/openclaw-plugin",
+      name: "@cavi-ai/clawsquads",
       version: "0.0.0",
       private: true,
       // The host supplies openclaw at runtime (its plugin-sdk alias); the stage must never vendor it.
