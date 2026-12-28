@@ -498,7 +498,7 @@ describe("faceMarkup", () => {
 });
 
 describe("creatureFace", () => {
-  const NAMES = ["atlas", "brick", "hawk", "scout", "method-man", "odb", "gza", "raekwon", "ghostface", "inspectah", "u-god", "rza", "masta-killa", "cappadonna", "vale", "rue", "juno", "quill", "nova", "pixel"];
+  const NAMES = ["atlas", "brick", "hawk", "scout", "milo", "sora", "wren", "kestrel", "cipher", "nyx", "vega", "orion", "lyra", "rowan", "vale", "rue", "juno", "quill", "nova", "pixel"];
 
   it("is deterministic and differs between ids", () => {
     const { creatureFace } = loadPureHelpers();

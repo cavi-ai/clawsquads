@@ -28,23 +28,23 @@ function makeManifest() {
     sharedDir: "/srv/media/shared",
     privateRoot: "/srv/media/private",
     ui: { namingTheme: "hip-hop" },
-    coordinator: { id: "machine", source: "host", role: "Orchestrator", identity: { name: "Machine" } },
-    specialists: [{ id: "pac", source: "agent", role: "Music director", domain: "music", identity: { name: "Pac" } }],
+    coordinator: { id: "atlas", source: "host", role: "Orchestrator", identity: { name: "Atlas" } },
+    specialists: [{ id: "nova", source: "agent", role: "Music director", domain: "music", identity: { name: "Nova" } }],
     ephemerals: [
       {
         id: "music-compose",
         role: "Music composer & arranger",
         purpose: "Compose stems",
-        owner: "pac",
+        owner: "nova",
         domain: "music",
-        identity: { name: "Alchemist" },
+        identity: { name: "Crate" },
         tools: { allow: ["mcp__audio__compose", "mcp__audio__arrange", "read"] },
       },
       {
-        id: "chris",
+        id: "wren",
         role: "Comedy writer",
         purpose: "Write jokes",
-        identity: { name: "Chris" },
+        identity: { name: "Wren" },
         tools: { deny: ["exec"] },
       },
     ],
@@ -57,11 +57,11 @@ describe("naming themes", () => {
   it("provides unique personal names separate from roles and avoids exclusions", () => {
     expect(NAMING_THEMES.length).toBeGreaterThanOrEqual(8);
     expect(findNamingTheme("hip-hop").id).toBe("hip-hop");
-    const picked = pickThemedNames("hip-hop", 5, ["Machine", "Alchemist"]);
+    const picked = pickThemedNames("hip-hop", 5, ["Crate", "Vinyl"]);
     expect(picked).toHaveLength(5);
     expect(new Set(picked).size).toBe(5);
-    expect(picked).not.toContain("Machine");
-    expect(picked).not.toContain("Alchemist");
+    expect(picked).not.toContain("Crate");
+    expect(picked).not.toContain("Vinyl");
     // Wraps cleanly past pool length without duplicates.
     const many = pickThemedNames("studio", 25);
     expect(new Set(many).size).toBe(25);
@@ -83,7 +83,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
     if (!snapshot.configured) return;
     expect(snapshot.squad.namingTheme).toBe("hip-hop");
     const compose = snapshot.ephemerals.find((e) => e.id === "music-compose");
-    const chris = snapshot.ephemerals.find((e) => e.id === "chris");
+    const wren = snapshot.ephemerals.find((e) => e.id === "wren");
     expect(compose?.loadout).toEqual({
       mode: "narrow",
       allow: ["mcp__audio__compose", "mcp__audio__arrange", "read"],
@@ -91,14 +91,14 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
       count: 3,
       mcpServers: ["audio"],
     });
-    expect(chris?.loadout).toEqual({ mode: "inherited", allow: [], deny: ["exec"], count: 0 });
+    expect(wren?.loadout).toEqual({ mode: "inherited", allow: [], deny: ["exec"], count: 0 });
   });
 
   it("includes display name alongside immutable id in rendered member notes", () => {
     const manifest = makeManifest();
     const note = renderMemberNote(manifest, { ...manifest.coordinator, tier: "coordinator" });
-    expect(note["AGENTS.md"]).toContain("You are Machine (`machine`), the coordinator of the `media` squad, working as Orchestrator.");
-    expect(note["IDENTITY.md"]).toContain("- **Name:** Machine");
+    expect(note["AGENTS.md"]).toContain("You are Atlas (`atlas`), the coordinator of the `media` squad, working as Orchestrator.");
+    expect(note["IDENTITY.md"]).toContain("- **Name:** Atlas");
   });
 
   it("renders coordinator explicit role, ephemeral loadout chips, and prefers manifest identity name", () => {
@@ -115,7 +115,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
 
     const ephHtml = memberCardInner({
       face: "X",
-      name: "Alchemist",
+      name: "Crate",
       kind: "ephemeral",
       role: "Music composer & arranger",
       domain: "music",
@@ -123,7 +123,7 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
       loadout: { mode: "narrow", count: 3, allow: ["mcp__audio__compose"], deny: [], mcpServers: ["audio"] },
       gateway: "unknown",
     });
-    expect(ephHtml).toContain('<span class="name">Alchemist</span>');
+    expect(ephHtml).toContain('<span class="name">Crate</span>');
     expect(ephHtml).toContain("3 tools");
     expect(ephHtml).toContain('title="Scoped MCPs: audio"');
   });
@@ -182,11 +182,11 @@ function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collisi
   tempDirs.push(dir);
   const sharedDir = path.join(dir, "shared");
   const privateRoot = path.join(dir, "private");
-  const hostWs = opts?.hostWs ?? path.join(dir, "host-machine");
+  const hostWs = opts?.hostWs ?? path.join(dir, "host-atlas");
   fs.mkdirSync(sharedDir, { recursive: true });
   fs.mkdirSync(privateRoot, { recursive: true });
   fs.mkdirSync(hostWs, { recursive: true });
-  fs.writeFileSync(path.join(hostWs, "AGENTS.md"), "# Machine\n");
+  fs.writeFileSync(path.join(hostWs, "AGENTS.md"), "# Atlas\n");
   fs.writeFileSync(path.join(hostWs, "IDENTITY.md"), "# Identity\n");
 
   const parsed = parseSquadManifest({
@@ -196,13 +196,13 @@ function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collisi
     sharedDir,
     privateRoot,
     ui: { namingTheme: "hip-hop" },
-    coordinator: { id: "machine", source: "host", role: "Orchestrator", identity: { name: "Machine" } },
-    specialists: [{ id: "pac", source: "agent", role: "Music director", domain: "music", identity: { name: "Pac" } }],
+    coordinator: { id: "atlas", source: "host", role: "Orchestrator", identity: { name: "Atlas" } },
+    specialists: [{ id: "nova", source: "agent", role: "Music director", domain: "music", identity: { name: "Nova" } }],
     ephemerals: [{
       id: "music-compose",
       role: "Music composer",
       purpose: "Compose music",
-      owner: "pac",
+      owner: "nova",
       domain: "music",
       ...(opts?.backing ? { isolation: "backing", tools: { allow: ["read"] } } : { tools: { deny: ["exec"] } }),
     }, ...(opts?.extraProfiles ?? [])],
@@ -215,7 +215,7 @@ function setupPanelRoutes(opts?: { hostWs?: string; backing?: "owned" | "collisi
   tempLedgers.push(ledger);
   const [backing] = listEphemeralBackings(parsed.manifest);
   const agents: Array<{ id: string; workspace: string; identity?: { name?: string; emoji?: string } }> = [
-    { id: "machine", workspace: hostWs },
+    { id: "atlas", workspace: hostWs },
     ...(backing ? [{ id: backing.agentId, workspace: opts?.backing === "owned" ? backing.workspace : hostWs }] : []),
   ];
   const calls: string[][] = [];
@@ -312,7 +312,7 @@ describe("agent card routes & rename synchronization", () => {
     const { manifestRoute, readNonceAndToken, calls, manifest } = setupPanelRoutes();
     const { nonce } = await readNonceAndToken();
     const edited = structuredClone(manifest);
-    edited.coordinator.identity = { ...(edited.coordinator.identity ?? {}), name: "Conway" };
+    edited.coordinator.identity = { ...(edited.coordinator.identity ?? {}), name: "Tempo" };
     const res = await callRoute(
       manifestRoute,
       makeReq("POST", PANEL_MANIFEST_PATH, {
@@ -324,9 +324,9 @@ describe("agent card routes & rename synchronization", () => {
     );
     expect(res.status).toBe(200);
     expect(res.json().ok).toBe(true);
-    expect(res.json().snapshot.manifest.coordinator.id).toBe("machine");
-    expect(res.json().snapshot.manifest.coordinator.identity.name).toBe("Conway");
-    expect(calls).toContainEqual(["agents", "set-identity", "--agent", "machine", "--name", "Conway", "--json"]);
+    expect(res.json().snapshot.manifest.coordinator.id).toBe("atlas");
+    expect(res.json().snapshot.manifest.coordinator.identity.name).toBe("Tempo");
+    expect(calls).toContainEqual(["agents", "set-identity", "--agent", "atlas", "--name", "Tempo", "--json"]);
   });
 
   it("expires catalog and syncs member docs when set-identity action succeeds", async () => {
@@ -342,15 +342,15 @@ describe("agent card routes & rename synchronization", () => {
         nonce,
         squad: "media",
         action: "set-identity",
-        args: { member: "machine", name: "Big Machine" },
+        args: { member: "atlas", name: "Big Atlas" },
       }),
     );
     expect(res.status).toBe(200);
     expect(res.json().ok).toBe(true);
     const agentsMd = fs.readFileSync(path.join(hostWs, "AGENTS.md"), "utf8");
     const identityMd = fs.readFileSync(path.join(hostWs, "IDENTITY.md"), "utf8");
-    expect(agentsMd).toContain("You are Big Machine (`machine`)");
-    expect(identityMd).toContain("- **Name:** Big Machine");
+    expect(agentsMd).toContain("You are Big Atlas (`atlas`)");
+    expect(identityMd).toContain("- **Name:** Big Atlas");
     // Re-reading catalog after set-identity must rebuild instead of serving the expired cache.
     const nextToken = res.json().snapshot.readToken as string;
     const cat2 = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?catalog=1&squad=media&token=${encodeURIComponent(nextToken)}`));
@@ -363,7 +363,7 @@ describe("agent card routes & rename synchronization", () => {
     const dec = Date.UTC(2026, 11, 18, 12, 0, 0);
     ledger.recordRun({
       cardId: "card-1",
-      member: "machine",
+      member: "atlas",
       boardId: "media",
       status: "done",
       model: "google/gemini-4-neon",
@@ -380,8 +380,8 @@ describe("agent card routes & rename synchronization", () => {
     });
     ledger.recordAgentRun({
       runId: "eph-run-1",
-      member: "pac",
-      sessionKey: "agent:pac:subagent:eph:music-compose:1",
+      member: "nova",
+      sessionKey: "agent:nova:subagent:eph:music-compose:1",
       model: "gemini-4-neon",
       provider: "google",
       startedAt: dec - 2_000,
@@ -393,7 +393,7 @@ describe("agent card routes & rename synchronization", () => {
       tokens: 350,
       calls: 2,
     });
-    for (const [member, marker] of [["pac", "music-compose-extra"], ["foreign", "music-compose"]] as const) {
+    for (const [member, marker] of [["nova", "music-compose-extra"], ["foreign", "music-compose"]] as const) {
       ledger.recordAgentRun({
         runId: `foreign-${member}`, member, sessionKey: `agent:${member}:subagent:eph:${marker}:1`,
         startedAt: dec - 2_000, endedAt: dec, success: true,
@@ -401,13 +401,13 @@ describe("agent card routes & rename synchronization", () => {
       });
     }
 
-    const crossSite = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=machine&squad=media`, undefined, { origin: "null" }));
+    const crossSite = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=atlas&squad=media`, undefined, { origin: "null" }));
     expect(crossSite.status).toBe(401);
 
     const missing = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=ghost&squad=media`));
     expect(missing.status).toBe(404);
 
-    const coord = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=machine&squad=media`));
+    const coord = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=atlas&squad=media`));
     expect(coord.status).toBe(200);
     expect(coord.json().stats.lifetime).toMatchObject({ runs: 1, completed: 1, totalTokens: 900, successRatePct: 100 });
     expect(coord.json().stats.seasons[0]).toMatchObject({ id: "2026-12", label: "Dec 2026", runs: 1, tokens: 900 });
@@ -420,10 +420,10 @@ describe("agent card routes & rename synchronization", () => {
   it("returns the full guard denial count through the stats route", async () => {
     const { getRoute, ledger } = setupPanelRoutes();
     ledger.recordGuardDenials(Array.from({ length: 501 }, (_, i) => ({
-      member: "machine", sandbox: "machine-sandbox", at: i, binary: "curl",
+      member: "atlas", sandbox: "atlas-sandbox", at: i, binary: "curl",
       host: "example.com", port: 443, reason: "denied",
     })));
-    const response = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=machine&squad=media`));
+    const response = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=atlas&squad=media`));
     expect(response.status).toBe(200);
     expect(response.json().stats.lifetime.guardDenials).toBe(501);
   });
@@ -487,11 +487,11 @@ describe("agent card routes & rename synchronization", () => {
     const now = new Date();
     const lastMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15);
     ledger.recordAgentRun({
-      runId: "last-month", member: "machine", sessionKey: "agent:machine:main",
+      runId: "last-month", member: "atlas", sessionKey: "agent:atlas:main",
       startedAt: lastMonth - 1_000, endedAt: lastMonth, success: true,
       inputTokens: 2, outputTokens: 1, tokens: 3, calls: 1,
     });
-    await page.locator('#view-select .tile[data-id="machine"] button[aria-haspopup="dialog"]').press("Enter");
+    await page.locator('#view-select .tile[data-id="atlas"] button[aria-haspopup="dialog"]').press("Enter");
     const career = page.getByRole("dialog");
     await career.getByText("No recorded activity this season.").waitFor();
     expect(await career.locator(".tc-front .tc-now").count()).toBe(0);

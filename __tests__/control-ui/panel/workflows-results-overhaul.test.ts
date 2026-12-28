@@ -124,16 +124,16 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
     sharedRoot: "/shared",
     privateRoot: "/private",
     sandbox: { enabled: false },
-    coordinator: { id: "pac", source: "managed" as const },
-    specialists: [{ id: "machine", source: "managed" as const }],
+    coordinator: { id: "atlas", source: "managed" as const },
+    specialists: [{ id: "nova", source: "managed" as const }],
     ephemerals: [],
     workflows: [
       {
         id: "short-form",
         name: "Short-form production",
         steps: [
-          { id: "brief", title: "Brief locked", runner: "pac" },
-          { id: "cut", title: "Assemble cut", runner: "machine", needs: ["brief"] },
+          { id: "brief", title: "Brief locked", runner: "atlas" },
+          { id: "cut", title: "Assemble cut", runner: "nova", needs: ["brief"] },
         ],
       },
     ],
@@ -300,9 +300,9 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
     const workflow = {
       id: "sf",
       steps: [
-        { id: "brief", title: "Brief locked", runner: "pac" },
-        { id: "cut", title: "Assemble cut", runner: "machine", needs: ["brief"] },
-        { id: "approve", title: "Final approval", runner: "pac", needs: ["cut"], approval: { prompt: "Ship it?" } },
+        { id: "brief", title: "Brief locked", runner: "atlas" },
+        { id: "cut", title: "Assemble cut", runner: "nova", needs: ["brief"] },
+        { id: "approve", title: "Final approval", runner: "atlas", needs: ["cut"], approval: { prompt: "Ship it?" } },
       ],
     };
     const svg = tabFn(
@@ -310,7 +310,7 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
       "return workflowGraphSvg;",
     )(
       esc,
-      (id: string) => ({ id, tier: id === "pac" ? "coordinator" : "specialist", hasAvatar: id === "machine" }),
+      (id: string) => ({ id, tier: id === "atlas" ? "coordinator" : "specialist", hasAvatar: id === "nova" }),
       (m: { id: string; hasAvatar?: boolean }) => (m.hasAvatar ? `<img data-avatar="${m.id}" alt="">` : "😀"),
       (id: string) => id,
       () => 20,
@@ -320,9 +320,9 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
 
     const layout = {
       nodes: [
-        { id: "brief", x: 10, y: 10, w: 180, h: 64, titleLines: ["Brief locked"], runner: "pac", runnerLabel: "pac" },
-        { id: "cut", x: 220, y: 10, w: 180, h: 64, titleLines: ["Assemble cut"], runner: "machine", runnerLabel: "machine" },
-        { id: "approve", x: 430, y: 10, w: 180, h: 64, titleLines: ["Final approval"], runner: "pac", runnerLabel: "pac" },
+        { id: "brief", x: 10, y: 10, w: 180, h: 64, titleLines: ["Brief locked"], runner: "atlas", runnerLabel: "atlas" },
+        { id: "cut", x: 220, y: 10, w: 180, h: 64, titleLines: ["Assemble cut"], runner: "nova", runnerLabel: "nova" },
+        { id: "approve", x: 430, y: 10, w: 180, h: 64, titleLines: ["Final approval"], runner: "atlas", runnerLabel: "atlas" },
       ],
       edges: [
         { from: "brief", to: "cut", d: "M190 42 L220 42" },
@@ -345,9 +345,9 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
     const workflow = {
       id: "sf",
       steps: [
-        { id: "brief", title: "Brief locked", runner: "pac" },
-        { id: "release-packet", title: "Release packet", runner: "machine", needs: ["brief"] },
-        { id: "gate", title: "Final approval", runner: "pac", needs: ["brief", "release-packet"], approval: { prompt: "Publish video?" } },
+        { id: "brief", title: "Brief locked", runner: "atlas" },
+        { id: "release-packet", title: "Release packet", runner: "nova", needs: ["brief"] },
+        { id: "gate", title: "Final approval", runner: "atlas", needs: ["brief", "release-packet"], approval: { prompt: "Publish video?" } },
       ],
     };
     const html = tabFn(
@@ -377,11 +377,11 @@ describe("workflows DAG, avatars, approval gate, disclosures, and picker", () =>
     )([
       {
         id: "sf-1",
-        name: "Change CAVI Producer with a test check",
+        name: "Change Demo App with a test check",
         steps: [
-          { id: "brief", title: "Brief", runner: "pac" },
-          { id: "cut", title: "Cut", runner: "machine" },
-          { id: "gate", title: "Approve", runner: "pac", approval: { prompt: "Ok?" } },
+          { id: "brief", title: "Brief", runner: "atlas" },
+          { id: "cut", title: "Cut", runner: "nova" },
+          { id: "gate", title: "Approve", runner: "atlas", approval: { prompt: "Ok?" } },
         ],
       },
     ], 0) as string;
@@ -419,16 +419,16 @@ describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts",
 
   it("separates All Sessions (30d) from Board Card Runs (30d) when card runs are 0 and sessions are active", () => {
     const SNAP = {
-      manifest: { coordinator: { id: "pac" }, specialists: [{ id: "machine" }] },
+      manifest: { coordinator: { id: "atlas" }, specialists: [{ id: "nova" }] },
       members: [
-        { id: "pac", displayName: "Pac", tier: "coordinator" },
-        { id: "machine", displayName: "Machine", tier: "specialist" },
+        { id: "atlas", displayName: "Atlas", tier: "coordinator" },
+        { id: "nova", displayName: "Nova", tier: "specialist" },
       ],
       ephemerals: [],
     };
     const usageData = {
-      pac: { tokens30d: 5_800_000, cost30d: null },
-      machine: { tokens30d: 1_450_000, cost30d: null },
+      atlas: { tokens30d: 5_800_000, cost30d: null },
+      nova: { tokens30d: 1_450_000, cost30d: null },
     };
     const api = tabFn(
       "state", "SNAPSHOT", "recordsFor", "ensureRecords",
@@ -488,7 +488,7 @@ describe("Results KPI semantic tones, dual-scope hero, and embedded SVG charts",
 
     const charts = tabFn("state", "SNAPSHOT", "recordsFor", "ensureRecords", "return resultsChartsMarkup();")(
       { view: "#results", live: { gateway: { ok: false }, usage: { ok: false }, cards: { ok: false }, ledger: { ok: true, data: { summary: {} } } } },
-      { manifest: { coordinator: { id: "pac" }, specialists: [] }, members: [] },
+      { manifest: { coordinator: { id: "atlas" }, specialists: [] }, members: [] },
       () => ({ loading: false, error: "", html: recHtml }),
       () => {},
     ) as string;

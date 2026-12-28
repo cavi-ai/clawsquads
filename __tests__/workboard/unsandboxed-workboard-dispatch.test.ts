@@ -14,7 +14,7 @@ const RESTRICTED_DISPATCH = ["operator.write", "operator.read"];
 const mixedHostConfig = {
   agents: {
     defaults: { sandbox: { mode: "non-main", backend: "docker" } },
-    list: [{ id: "machine", sandbox: { mode: "off" } }],
+    list: [{ id: "atlas", sandbox: { mode: "off" } }],
   },
 };
 
@@ -25,8 +25,8 @@ function makeManifest(sandboxEnabled: boolean): SquadManifest {
     sharedDir: "/srv/squads/media/shared",
     privateRoot: "/srv/squads/media/private",
     sandbox: { enabled: sandboxEnabled, backend: sandboxEnabled ? "docker" : undefined },
-    coordinator: { id: "machine" },
-    specialists: [{ id: "pac", domain: "audio" }],
+    coordinator: { id: "atlas" },
+    specialists: [{ id: "nova", domain: "audio" }],
     ephemerals: [],
     workflows: [],
   });
@@ -50,12 +50,12 @@ describe("unsandboxed Workboard dispatch", () => {
   it("requests operator.admin only for an eligible assignee on exact workspace operations", async () => {
     const rest = cliWorkboardPort(async () => ok("{}"));
     const unrestricted = recordGateway();
-    const unrestrictedPort = gatewayWorkboardPort(unrestricted.callGateway, rest, { unrestrictedAgentIds: new Set(["machine"]) });
+    const unrestrictedPort = gatewayWorkboardPort(unrestricted.callGateway, rest, { unrestrictedAgentIds: new Set(["atlas"]) });
 
-    await unrestrictedPort.createCard({ title: "t", agentId: "machine", boardId: "media", priority: "normal" });
-    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 10, patch: { workspace: { kind: "scratch" } } }, "machine");
-    await unrestrictedPort.startCard("c-1", "machine");
-    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 20, patch: { status: "todo" } }, "machine");
+    await unrestrictedPort.createCard({ title: "t", agentId: "atlas", boardId: "media", priority: "normal" });
+    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 10, patch: { workspace: { kind: "scratch" } } }, "atlas");
+    await unrestrictedPort.startCard("c-1", "atlas");
+    await unrestrictedPort.updateCard({ id: "c-1", expectedUpdatedAt: 20, patch: { status: "todo" } }, "atlas");
     await unrestrictedPort.dispatch("media");
 
     expect(unrestricted.calls.map((c) => [c.method, c.options])).toEqual([
@@ -68,7 +68,7 @@ describe("unsandboxed Workboard dispatch", () => {
 
     const defaultGw = recordGateway();
     const defaultPort = gatewayWorkboardPort(defaultGw.callGateway, rest);
-    await defaultPort.createCard({ title: "t", agentId: "machine", boardId: "media", priority: "normal" });
+    await defaultPort.createCard({ title: "t", agentId: "atlas", boardId: "media", priority: "normal" });
     await defaultPort.updateCard({ id: "c-1", expectedUpdatedAt: 10, patch: { status: "todo" } });
     await defaultPort.startCard("c-1");
     await defaultPort.dispatch("media");
@@ -85,11 +85,11 @@ describe("unsandboxed Workboard dispatch", () => {
     const sandboxed = makeManifest(true);
     const unsandboxed = makeManifest(false);
     const allSandboxedCfg = { agents: { defaults: { sandbox: { mode: "non-main", backend: "docker" } }, list: [] } };
-    expect(unrestrictedWorkboardAgents(unsandboxed, {})).toEqual(new Set(["machine", "pac"]));
+    expect(unrestrictedWorkboardAgents(unsandboxed, {})).toEqual(new Set(["atlas", "nova"]));
     expect(unrestrictedWorkboardAgents(unsandboxed, allSandboxedCfg)).toEqual(new Set());
-    expect(unrestrictedWorkboardAgents(sandboxed, mixedHostConfig)).toEqual(new Set(["machine"]));
+    expect(unrestrictedWorkboardAgents(sandboxed, mixedHostConfig)).toEqual(new Set(["atlas"]));
     expect(unrestrictedWorkboardAgents(sandboxed, allSandboxedCfg)).toEqual(new Set());
-    expect(unrestrictedWorkboardAgents(sandboxed, { agents: { entries: { machine: {} } } })).toEqual(new Set());
+    expect(unrestrictedWorkboardAgents(sandboxed, { agents: { entries: { atlas: {} } } })).toEqual(new Set());
     expect(unrestrictedWorkboardAgents(sandboxed, undefined)).toEqual(new Set());
 
     const offGw = recordGateway();
@@ -99,9 +99,9 @@ describe("unsandboxed Workboard dispatch", () => {
       manifest: sandboxed,
       hostConfig: mixedHostConfig,
     });
-    await mixed.startCard("c-1", "machine");
-    await mixed.createCard({ title: "t", agentId: "pac", boardId: "media", priority: "normal" });
-    await mixed.startCard("c-2", "pac");
+    await mixed.startCard("c-1", "atlas");
+    await mixed.createCard({ title: "t", agentId: "nova", boardId: "media", priority: "normal" });
+    await mixed.startCard("c-2", "nova");
     expect(offGw.calls.map(({ method, options }) => [method, options])).toEqual([
       ["workboard.cards.start", { scopes: UNRESTRICTED }],
       ["workboard.cards.create", undefined],
@@ -114,7 +114,7 @@ describe("unsandboxed Workboard dispatch", () => {
       callGateway: onGw.callGateway,
       manifest: sandboxed,
       hostConfig: allSandboxedCfg,
-    }).startCard("c-1", "machine");
+    }).startCard("c-1", "atlas");
     expect(onGw.calls).toEqual([{ method: "workboard.cards.start", params: { id: "c-1" }, options: undefined }]);
   });
 
@@ -122,7 +122,7 @@ describe("unsandboxed Workboard dispatch", () => {
     const card = (id: string, agentId: string, unrestricted: boolean) => ({
       id, agentId, status: "ready", metadata: { automation: { workspaceAccess: { unrestricted, writable: false } } },
     });
-    const cards = [card("off", "machine", true), card("docker", "pac", true), card("read-only", "machine", false)];
+    const cards = [card("off", "atlas", true), card("docker", "nova", true), card("read-only", "atlas", false)];
     const failures = cards.map(({ id }) => ({ cardId: id, error: "target agent is not sandboxed for this restricted Workboard card." }));
     const calls: { method: string; params: unknown; options: unknown }[] = [];
     const callGateway: GatewayRpcCaller = async (method, params, options) => {
@@ -144,8 +144,8 @@ describe("unsandboxed Workboard dispatch", () => {
   it("uses the configured native Workboard port for each workflow card's creation and start", async () => {
     const manifest = makeManifest(true);
     manifest.workflows = [{ id: "mixed", steps: [
-      { id: "draft", title: "Draft", runner: "machine" },
-      { id: "review", title: "Review", runner: "pac" },
+      { id: "draft", title: "Draft", runner: "atlas" },
+      { id: "review", title: "Review", runner: "nova" },
     ] }];
     const calls: { method: string; params: unknown; options: unknown }[] = [];
     const callGateway: GatewayRpcCaller = async (method, params, options) => {
@@ -168,10 +168,10 @@ describe("unsandboxed Workboard dispatch", () => {
 
   it("reconciles a restricted card before Start on an unsandboxed squad", async () => {
     const m = makeManifest(true);
-    const hostConfig = { agents: { list: [{ id: "machine", sandbox: { mode: "off", backend: "openshell" } }] } };
+    const hostConfig = { agents: { list: [{ id: "atlas", sandbox: { mode: "off", backend: "openshell" } }] } };
     const card = {
       id: "c-restricted",
-      agentId: "machine",
+      agentId: "atlas",
       status: "todo",
       updatedAt: 100,
       metadata: {
@@ -213,7 +213,7 @@ describe("unsandboxed Workboard dispatch", () => {
     const m = makeManifest(false);
     const card = {
       id: "c-blocked",
-      agentId: "machine",
+      agentId: "atlas",
       status: "blocked",
       updatedAt: 200,
       metadata: {
@@ -255,7 +255,7 @@ describe("unsandboxed Workboard dispatch", () => {
     const hostConfig = { agents: { defaults: { sandbox: { mode: "non-main", backend: "docker" } }, list: [] } };
     const card = {
       id: "c-sandboxed",
-      agentId: "machine",
+      agentId: "atlas",
       status: "todo",
       updatedAt: 300,
       metadata: {
@@ -280,7 +280,7 @@ describe("unsandboxed Workboard dispatch", () => {
   });
 
   it.each([
-    { agentId: "machine", writable: false },
+    { agentId: "atlas", writable: false },
     { agentId: "outside-member", writable: true },
   ])("preserves restricted workspace access for $agentId with writable=$writable", async ({ agentId, writable }) => {
     const manifest = makeManifest(false);
@@ -309,7 +309,7 @@ describe("unsandboxed Workboard dispatch", () => {
     const m = makeManifest(false);
     const card = {
       id: "c-review",
-      agentId: "machine",
+      agentId: "atlas",
       status: "review",
       updatedAt: 400,
       metadata: {

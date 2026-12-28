@@ -56,21 +56,21 @@ describe("errors show once, where the user acted", () => {
 
 describe("removing a member or an ephemeral from its drawer", () => {
   it("a refused removal names who stays and each step that still uses them", async () => {
-    const steps = [{ id: "brief", runner: "lead" }, { id: "music", title: "Music", runner: "lead", ephemeral: "pac" }];
-    const before = { coordinator: { id: "lead" }, specialists: [], ephemerals: [{ id: "pac" }, { id: "chris" }], workflows: [{ id: "short-form", name: "Short form", steps }] };
+    const steps = [{ id: "brief", runner: "lead" }, { id: "music", title: "Music", runner: "lead", ephemeral: "nova" }];
+    const before = { coordinator: { id: "lead" }, specialists: [], ephemerals: [{ id: "nova" }, { id: "wren" }], workflows: [{ id: "short-form", name: "Short form", steps }] };
     const api = load({
       ok: false,
       errors: ["raw"],
-      findings: [{ code: "workflow-unknown-ephemeral", severity: "error", path: "workflows.0.steps.1.ephemeral", message: 'step "music" names ephemeral "pac", which is not declared in this squad' }],
+      findings: [{ code: "workflow-unknown-ephemeral", severity: "error", path: "workflows.0.steps.1.ephemeral", message: 'step "music" names ephemeral "nova", which is not declared in this squad' }],
     }, { manifest: before });
-    await api.post("/p/manifest", { nonce: "n", manifest: { ...before, ephemerals: [{ id: "chris" }] } }, "drawer");
-    expect(api.state.errors).toEqual(["Pac was not removed.", 'Step "Music" in Short form still uses Pac.', "Give that step to someone else first."]);
+    await api.post("/p/manifest", { nonce: "n", manifest: { ...before, ephemerals: [{ id: "wren" }] } }, "drawer");
+    expect(api.state.errors).toEqual(["Nova was not removed.", 'Step "Music" in Short form still uses Nova.', "Give that step to someone else first."]);
   });
 
   it("Remove asks in the danger dialog and sends the removal only on its red button, for the drawer still open", async () => {
     const removeAsk = tabFn("displayNameOf", "return removeAsk;")((id: string) => id.toUpperCase()) as (id: string) => unknown;
-    expect(removeAsk("pac")).toEqual({ title: "Remove PAC from the squad?", message: "PAC leaves this squad. Agents on the gateway are not deleted.", confirmLabel: "Remove PAC" });
-    const state = { node: "pac" };
+    expect(removeAsk("nova")).toEqual({ title: "Remove NOVA from the squad?", message: "NOVA leaves this squad. Agents on the gateway are not deleted.", confirmLabel: "Remove NOVA" });
+    const state = { node: "nova" };
     const save = vi.fn();
     const answers: boolean[] = [];
     const asked: unknown[] = [];
@@ -80,14 +80,14 @@ describe("removing a member or an ephemeral from its drawer", () => {
     const click = (attr: string) => removeClick({ closest: (selector: string) => (selector === "[" + attr + "]" ? {} : null) });
     const answer = async (value: boolean) => { answers.push(value); settle(); await new Promise((resolve) => setTimeout(resolve, 0)); };
     expect(click("data-remove")).toBe(true);
-    expect(asked).toEqual([removeAsk("pac")]);
+    expect(asked).toEqual([removeAsk("nova")]);
     await answer(false);
     expect(save).not.toHaveBeenCalled();
     click("data-remove");
     state.node = "other";
     await answer(true);
     expect(save).not.toHaveBeenCalled();
-    state.node = "pac";
+    state.node = "nova";
     click("data-remove");
     await answer(true);
     expect(save.mock.calls).toEqual([["remove"]]);

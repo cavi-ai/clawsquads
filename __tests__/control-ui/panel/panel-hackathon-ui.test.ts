@@ -407,15 +407,15 @@ describe("renderMcpProfilerDrawer", () => {
       esc,
       errorsMarkup: () => "",
       progressMarkup: () => "",
-      SNAPSHOT: { manifest: { coordinator: { id: "bobby-digital" }, ephemerals: [] } },
+      SNAPSHOT: { manifest: { coordinator: { id: "atlas" }, ephemerals: [] } },
       state: {
         mcpDraft: { rawTools: "", maxPerProfile: "20", prefix: "" },
         mcpServers: [
-          { name: "bobby-browser", enabled: true, transport: "stdio", agents: ["bobby-digital"], inSquadAgents: ["bobby-digital"], filterCount: 0, excludeCount: 0, canProbe: true },
-          { name: "gmail", enabled: true, transport: "stdio", agents: ["margaret"], inSquadAgents: [], filterCount: 8, excludeCount: 0, canProbe: true },
+          { name: "web-browser", enabled: true, transport: "stdio", agents: ["atlas"], inSquadAgents: ["atlas"], filterCount: 0, excludeCount: 0, canProbe: true },
+          { name: "gmail", enabled: true, transport: "stdio", agents: ["wren"], inSquadAgents: [], filterCount: 8, excludeCount: 0, canProbe: true },
           { name: "paused", enabled: false, transport: "stdio", canProbe: true },
         ],
-        mcpSelectedServers: { "bobby-browser": true, paused: true },
+        mcpSelectedServers: { "web-browser": true, paused: true },
         mcpPluginGroups: [{ id: "plugin:workboard", label: "workboard", toolCount: 39, tools: ["workboard_list"] }],
       },
     });
@@ -423,7 +423,7 @@ describe("renderMcpProfilerDrawer", () => {
     expect(html).toContain("Connected MCP servers");
     expect(html).toContain("This squad");
     expect(html).toContain("Inspect &amp; split (1)");
-    expect(html).toContain('data-mcp-inspect="bobby-browser"');
+    expect(html).toContain('data-mcp-inspect="web-browser"');
     expect(html).toContain('data-mcp-server="paused" disabled');
     expect(html).toContain('data-mcp-inspect="paused" disabled');
     expect(html).toContain("Gateway plugin toolsets (1)");

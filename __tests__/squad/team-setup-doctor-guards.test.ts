@@ -32,7 +32,7 @@ const byCode = (m: SquadManifest, code: string, ctx = {}) =>
   runSquadDoctor(m, ctx).findings.filter((f) => f.code === code);
 
 describe("team-setup doctor guards", () => {
-  it("catches all of Bobby's 14-specialist failure modes in one pass", () => {
+  it("catches all 14-specialist failure modes in one pass", () => {
     const ephemerals = Array.from({ length: 14 }, (_, i) => {
       const id = `spec-${String(i + 1).padStart(2, "0")}`;
       const base: Record<string, unknown> = {

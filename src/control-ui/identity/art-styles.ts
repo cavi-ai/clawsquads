@@ -82,7 +82,7 @@ export const NAMING_THEMES: readonly NamingTheme[] = [
     id: "hip-hop",
     label: "Hip-Hop Crew",
     description: "Classic MC, producer, and DJ-inspired handles",
-    names: ["Machine", "Alchemist", "Daringer", "Conductor", "Beat Butcha", "Stove God", "Rome Streetz", "Boldy", "Armani", "Raekwon", "Ghostface", "Method Man", "GZA", "Inspectah Deck", "Masta Killa", "Cappadonna", "U-God", "Cilvaringz"],
+    names: ["Crate", "Vinyl", "Tempo", "Cipher", "Fader", "Groove", "Breaks", "Needle", "Spindle", "Bounce", "Pocket", "Chops", "Wax", "Scratch", "Boombap", "Echo"],
   },
   {
     id: "cyberpunk",

@@ -33,7 +33,7 @@ function baseManifest(dir: string, ephemerals: SquadManifest["ephemerals"]): Squ
     name: "Dev",
     sharedDir: path.join(dir, "shared"),
     privateRoot: path.join(dir, "private"),
-    coordinator: { id: "bobby", role: "coordinator", source: "host" },
+    coordinator: { id: "atlas", role: "coordinator", source: "host" },
     specialists: [],
     ephemerals,
     sandbox: { enabled: true, backend: "openshell" },
@@ -47,9 +47,9 @@ describe("Part 1: accurate runtime-lane vs backing messaging", () => {
     const dir = await makeTempDir();
     const manifest = baseManifest(dir, [
       {
-        id: "masta-killa",
+        id: "kestrel",
         purpose: "Independent read-only security reviewer",
-        owner: "bobby",
+        owner: "atlas",
         model: "openai/gpt-6.2-sol",
         runTimeoutSeconds: 600,
         tools: {
@@ -57,7 +57,7 @@ describe("Part 1: accurate runtime-lane vs backing messaging", () => {
           deny: ["exec"],
           rules: [{ tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } }],
         },
-        skills: ["masta-killa-security"],
+        skills: ["kestrel-security"],
       },
     ]);
     const profile = manifest.ephemerals[0]!;
@@ -65,7 +65,7 @@ describe("Part 1: accurate runtime-lane vs backing messaging", () => {
     expect(hasRuntimeToolPolicy(profile)).toBe(true);
     expect(isRuntimeScopedProfile(profile)).toBe(true);
 
-    const resolved = findEphemeralProfile(manifest, "masta-killa")!;
+    const resolved = findEphemeralProfile(manifest, "kestrel")!;
     expect(resolved.applied.agentId).toBeUndefined();
     expect(resolved.runtimeTools?.rules).toHaveLength(1);
 
@@ -80,17 +80,17 @@ describe("Part 1: accurate runtime-lane vs backing messaging", () => {
     let capturedTool: { execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }> } | undefined;
     const api = {
       registerTool: (factory: (ctx: { agentId?: string }) => typeof capturedTool) => {
-        capturedTool = factory({ agentId: "bobby" });
+        capturedTool = factory({ agentId: "atlas" });
       },
     } as unknown as OpenClawPluginApi;
 
     registerSquadPlanContextTool(api, {
       run: vi.fn(async (args: string[]) => {
-        if (args[0] === "agents") return { code: 0, stdout: JSON.stringify([{ id: "bobby", workspace: dir }]), stderr: "" };
+        if (args[0] === "agents") return { code: 0, stdout: JSON.stringify([{ id: "atlas", workspace: dir }]), stderr: "" };
         if (args[0] === "models") return { code: 0, stdout: JSON.stringify({ models: [{ key: "openai/gpt-6.2-sol", available: true, local: false }] }), stderr: "" };
         return { code: 0, stdout: "{}", stderr: "" };
       }),
-      readHostConfig: () => ({ agents: { entries: { bobby: { workspace: dir } } } }),
+      readHostConfig: () => ({ agents: { entries: { atlas: { workspace: dir } } } }),
       registry: { list: () => [] } as never,
     });
 
@@ -105,11 +105,11 @@ describe("Part 1: accurate runtime-lane vs backing messaging", () => {
 describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks", () => {
   it("resolves slugs from searchDirs, rejects traversal/symlinks, truncates, and detects tool drift", async () => {
     const dir = await makeTempDir();
-    const skillDir = path.join(dir, "skills", "masta-killa-security");
+    const skillDir = path.join(dir, "skills", "kestrel-security");
     await fsp.mkdir(skillDir, { recursive: true });
     await fsp.writeFile(
       path.join(skillDir, "SKILL.md"),
-      "---\nname: masta-killa-security\n---\nReview diffs using `read` and never run `github_delete_repo`.\n" + "x".repeat(200),
+      "---\nname: kestrel-security\n---\nReview diffs using `read` and never run `github_delete_repo`.\n" + "x".repeat(200),
       "utf8",
     );
     const outsideDir = await makeTempDir();
@@ -117,7 +117,7 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     const linkDir = path.join(dir, "skills", "symlinked");
     await fsp.symlink(outsideDir, linkDir);
 
-    const ok = await resolveRuntimeProfileSkills(["masta-killa-security"], {
+    const ok = await resolveRuntimeProfileSkills(["kestrel-security"], {
       baseDir: dir,
       searchDirs: [path.join(dir, "skills")],
       allowedTools: ["read"],
@@ -125,7 +125,7 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     });
     expect(ok.missing).toEqual([]);
     expect(ok.resolved).toHaveLength(1);
-    expect(ok.resolved[0]!.slug).toBe("masta-killa-security");
+    expect(ok.resolved[0]!.slug).toBe("kestrel-security");
     expect(ok.resolved[0]!.truncated).toBe(true);
     expect(ok.resolved[0]!.content).toContain("[truncated]");
     expect(ok.resolved[0]!.driftedTools).toEqual(["github_delete_repo"]);
@@ -148,9 +148,9 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
 
     const manifest = baseManifest(dir, [
       {
-        id: "masta-killa",
+        id: "kestrel",
         purpose: "Security reviewer",
-        owner: "bobby",
+        owner: "atlas",
         model: "openai/gpt-6.2-sol",
         tools: { allow: ["read"] },
         skills: ["sec-review"],
@@ -158,7 +158,7 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
       {
         id: "broken-lane",
         purpose: "Missing skill lane",
-        owner: "bobby",
+        owner: "atlas",
         model: "openai/gpt-6.2-sol",
         tools: { allow: ["read"] },
         skills: ["does-not-exist"],
@@ -175,19 +175,19 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
 
     registerEphemeralSpawnHook(api, {
       router: {
-        squadFor: (id?: string) => (id === "bobby" ? manifest : null),
+        squadFor: (id?: string) => (id === "atlas" ? manifest : null),
         squadIds: () => ["dev"],
       },
       listManifests: () => [manifest],
       squadsForProfile: () => [manifest],
-      readHostConfig: () => ({ agents: { entries: { bobby: { workspace: dir, model: "openai/gpt-6.2-sol" } } } }),
+      readHostConfig: () => ({ agents: { entries: { atlas: { workspace: dir, model: "openai/gpt-6.2-sol" } } } }),
       onLaneSpawn: vi.fn(),
       skillSearchDirs: () => ({ baseDir: dir, searchDirs: [path.join(dir, "skills")] }),
     });
 
     const valid = await handler!(
-      { toolName: "sessions_spawn", params: { label: "eph:masta-killa", task: "Review diff A" } },
-      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+      { toolName: "sessions_spawn", params: { label: "eph:kestrel", task: "Review diff A" } },
+      { agentId: "atlas", sessionKey: "agent:atlas:main" },
     ) as { params?: Record<string, unknown> };
     expect(String(valid.params?.task)).toContain("## Bound Skills");
     expect(String(valid.params?.task)).toContain("Check exact SHA and permissions.");
@@ -195,7 +195,7 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
 
     const blocked = await handler!(
       { toolName: "sessions_spawn", params: { label: "eph:broken-lane", task: "Review diff B" } },
-      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+      { agentId: "atlas", sessionKey: "agent:atlas:main" },
     ) as { block?: boolean; blockReason?: string };
     expect(blocked.block).toBe(true);
     expect(blocked.blockReason).toContain("does-not-exist");
@@ -228,7 +228,7 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
       {
         id: "reviewer",
         purpose: "Reviewer",
-        owner: "bobby",
+        owner: "atlas",
         model: "openai/gpt-6.2-sol",
         runTimeoutSeconds: 300,
         tools: { allow: ["read"] },
@@ -246,11 +246,11 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     const homeDir = await makeTempDir();
     const stateDir = path.join(homeDir, ".openclaw");
     const extraSkillRoot = path.join(homeDir, ".agents", "skills");
-    const extraSkillDir = path.join(extraSkillRoot, "bobby-browser");
+    const extraSkillDir = path.join(extraSkillRoot, "web-browser");
     await fsp.mkdir(extraSkillDir, { recursive: true });
     await fsp.writeFile(
       path.join(extraSkillDir, "SKILL.md"),
-      "---\nname: bobby-browser\n---\nDrive the browser safely with `bobby_browser__session_create`.\n",
+      "---\nname: web-browser\n---\nDrive the browser safely with `web_browser__session_create`.\n",
       "utf8",
     );
     const tildeRoot = path.join(homeDir, "custom-skills");
@@ -273,11 +273,11 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
       {
         id: "browser-operator",
         purpose: "Browser operator",
-        owner: "bobby",
+        owner: "atlas",
         model: "openai/gpt-6.2-sol",
         runTimeoutSeconds: 300,
-        tools: { allow: ["bobby_browser__*"] },
-        skills: ["bobby-browser"],
+        tools: { allow: ["web_browser__*"] },
+        skills: ["web-browser"],
       },
     ]);
     const probed = await probeEphemeralSkills(manifest, {
@@ -298,16 +298,16 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
       },
     } as unknown as OpenClawPluginApi;
     registerEphemeralSpawnHook(api, {
-      router: { squadFor: (id?: string) => (id === "bobby" ? manifest : null), squadIds: () => ["dev"] },
+      router: { squadFor: (id?: string) => (id === "atlas" ? manifest : null), squadIds: () => ["dev"] },
       listManifests: () => [manifest],
       squadsForProfile: () => [manifest],
-      readHostConfig: () => ({ agents: { entries: { bobby: { workspace: homeDir, model: "openai/gpt-6.2-sol" } } }, skills: { load: { extraDirs: [extraSkillRoot] } } }),
+      readHostConfig: () => ({ agents: { entries: { atlas: { workspace: homeDir, model: "openai/gpt-6.2-sol" } } }, skills: { load: { extraDirs: [extraSkillRoot] } } }),
       onLaneSpawn: vi.fn(),
       skillSearchDirs: () => ({ baseDir: homeDir, searchDirs: collectHostSkillSearchDirs({ skills: { load: { extraDirs: [extraSkillRoot] } } }, { env: { HOME: homeDir, OPENCLAW_STATE_DIR: stateDir } }) }),
     });
     const spawned = await handler!(
       { toolName: "sessions_spawn", params: { label: "eph:browser-operator", task: "Inspect page" } },
-      { agentId: "bobby", sessionKey: "agent:bobby:main" },
+      { agentId: "atlas", sessionKey: "agent:atlas:main" },
     ) as { params?: Record<string, unknown> };
     expect(String(spawned.params?.task)).toContain("Drive the browser safely");
   });
@@ -465,8 +465,8 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
     const beforeTool = handlers.get("before_tool_call")!;
     const backingId = backingAgentId(manifest.id, "worker");
     for (const ctx of [
-      { agentId: "bobby", sessionKey: "agent:bobby:main" },
-      { agentId: "bobby", sessionKey: "agent:bobby:subagent:unlabeled" },
+      { agentId: "atlas", sessionKey: "agent:atlas:main" },
+      { agentId: "atlas", sessionKey: "agent:atlas:subagent:unlabeled" },
       { agentId: backingId, sessionKey: `agent:${backingId}:main` },
       { agentId: backingId, sessionKey: `agent:${backingId}:subagent:unlabeled` },
     ]) {
@@ -484,14 +484,14 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
       {
         id: "ci-reader",
         purpose: "Read-only CI inspection",
-        owner: "bobby",
+        owner: "atlas",
         model: "openai/gpt-6.2-sol",
         tools: {
-          allow: ["github_publish", "read", "write", "bobby_browser__session_create"],
+          allow: ["github_publish", "read", "write", "web_browser__session_create"],
           rules: [
             { tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } },
             { tool: "write", params: { path: { required: true, prefix: ["/work/"], denySubstring: [".git", "/harness/openclaw"] } } },
-            { tool: "bobby_browser__*", denyParams: ["cookies"], params: { origin: { notIn: ["https://prod.example"] } } },
+            { tool: "web_browser__*", denyParams: ["cookies"], params: { origin: { notIn: ["https://prod.example"] } } },
             { tool: "tool_search", denyParams: ["includeHidden"] },
             { tool: "dispatch_action", denyParams: ["metadata"] },
           ],
@@ -519,15 +519,15 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
     expect(evaluateLaneToolCall(profile, "write", { path: "/work/harness/openclaw" }).allowed).toBe(false);
 
     // denyParams + notIn checks.
-    expect(evaluateLaneToolCall(profile, "bobby_browser__session_create", { origin: "http://127.0.0.1:4173" }).allowed).toBe(true);
-    expect(evaluateLaneToolCall(profile, "bobby_browser__session_create", { cookies: true }).allowed).toBe(false);
-    expect(evaluateLaneToolCall(profile, "bobby_browser__session_create", { origin: "https://prod.example" }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "web_browser__session_create", { origin: "http://127.0.0.1:4173" }).allowed).toBe(true);
+    expect(evaluateLaneToolCall(profile, "web_browser__session_create", { cookies: true }).allowed).toBe(false);
+    expect(evaluateLaneToolCall(profile, "web_browser__session_create", { origin: "https://prod.example" }).allowed).toBe(false);
 
     // Director-level rules also enforce cleanly.
     const directorParsed = parseSquadManifest({
       ...manifest,
       coordinator: {
-        id: "bobby",
+        id: "atlas",
         role: "coordinator",
         source: "host",
         tools: {

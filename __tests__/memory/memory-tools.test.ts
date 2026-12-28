@@ -319,7 +319,7 @@ describe("a caller the host does not identify", () => {
 describe("noise filtering and OpenClaw canonical recall alignment", () => {
   it("refuses transient BLOCKER_V1/card dumps while allowing durable escalation rules", async () => {
     const dump = await call("squad_memory_store", {
-      text: "BLOCKER_V1\ncardId: c61bdd68\nsession: agent:pac:main\nstatus: BLOCKED\nTried:\n- Option A: fix it",
+      text: "BLOCKER_V1\ncardId: c61bdd68\nsession: agent:nova:main\nstatus: BLOCKED\nTried:\n- Option A: fix it",
       shared: true,
       tags: ["blocker"],
     }, "member-one");
@@ -327,7 +327,7 @@ describe("noise filtering and OpenClaw canonical recall alignment", () => {
     expect(text(dump)).toContain("Workboard card");
 
     const statusLog = await call("squad_memory_store", {
-      text: "cardId: abc123 session: agent:pac:subagent:xyz failed once",
+      text: "cardId: abc123 session: agent:nova:subagent:xyz failed once",
       shared: true,
     }, "member-one");
     expect(statusLog.details.ok).toBe(false);

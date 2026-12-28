@@ -16,17 +16,17 @@ function makeManifest(extra: Record<string, unknown> = {}): SquadManifest {
     name: "Media",
     sharedDir: "/s/shared",
     privateRoot: "/s/private",
-    coordinator: { id: "machine", role: "producer" },
+    coordinator: { id: "atlas", role: "producer" },
     specialists: [
-      { id: "pac", role: "video", domain: "video", sharedWith: ["dev", "*"] },
-      { id: "butcher", role: "audio", domain: "audio" },
+      { id: "nova", role: "video", domain: "video", sharedWith: ["dev", "*"] },
+      { id: "sora", role: "audio", domain: "audio" },
     ],
     sharedMembers: [
       { id: "scout", homeSquad: "shared-services", role: "research", domain: "research" },
     ],
     ephemerals: [
-      { id: "cut-clip", purpose: "Cut short clips", owner: "pac" },
-      { id: "mix-audio", purpose: "Mix audio tracks", owner: "butcher" },
+      { id: "cut-clip", purpose: "Cut short clips", owner: "nova" },
+      { id: "mix-audio", purpose: "Mix audio tracks", owner: "sora" },
     ],
     ...extra,
   });
@@ -46,9 +46,9 @@ function makeSnapshot(over: Record<string, unknown> = {}): PanelSnapshot {
     team: { name: "Media" },
     squad: { id: "media", name: "Media", sharedDir: "/s/shared", sharedMount: "/squad", sharedState: "present", sandboxEnabled: true },
     members: [
-      { id: "machine", tier: "coordinator", role: "producer", source: "agent", workspaceState: "present", provisioned: true, displayName: "Machine" },
-      { id: "pac", tier: "specialist", role: "video", source: "agent", workspaceState: "present", provisioned: true, displayName: "Pac" },
-      { id: "butcher", tier: "specialist", role: "audio", source: "agent", workspaceState: "present", provisioned: true, displayName: "Butcher" },
+      { id: "atlas", tier: "coordinator", role: "producer", source: "agent", workspaceState: "present", provisioned: true, displayName: "Atlas" },
+      { id: "nova", tier: "specialist", role: "video", source: "agent", workspaceState: "present", provisioned: true, displayName: "Nova" },
+      { id: "sora", tier: "specialist", role: "audio", source: "agent", workspaceState: "present", provisioned: true, displayName: "Sora" },
     ],
     ephemerals: [],
     domains: [],
@@ -85,11 +85,11 @@ describe("Two-Tier Workspace navigation shell", () => {
     const page = await browser.newPage({ viewport: { width: 1160, height: 780 } });
     page.setDefaultTimeout(5_000);
     const snapshot = makeSnapshot({ installed: true, readOnly: true, skillChanges: [
-      { id: "change", member: "pac", skillName: "captions", action: "updated", updatedAt: Date.now() },
+      { id: "change", member: "nova", skillName: "captions", action: "updated", updatedAt: Date.now() },
     ] });
     const items = workshopItems(makeManifest(), { suggestions: [], proposals: [{
       submittedAt: "2026-01-01T00:00:00Z",
-      workflow: { id: "edit", steps: Array.from({ length: 12 }, (_, i) => ({ id: `edit-${i}`, title: `Edit scene ${i}`, runner: "pac" })) },
+      workflow: { id: "edit", steps: Array.from({ length: 12 }, (_, i) => ({ id: `edit-${i}`, title: `Edit scene ${i}`, runner: "nova" })) },
     }] });
     await page.setContent(renderPanelHtml(snapshot));
     await page.evaluate((html) => {
@@ -181,9 +181,9 @@ describe("Two-Tier sub-tab bar and live badges", () => {
     const snap = makeSnapshot({
       workflowProposals: [{ proposalId: "p1", workflow: { id: "wf-a", steps: [] } }],
       skillChanges: [
-        { member: "pac", skillName: "captions", action: "updated", updatedAt: "2026-12-01T00:00:00Z" },
-        { member: "pac", skillName: "captions", action: "updated", updatedAt: "2026-12-02T00:00:00Z" },
-        { member: "butcher", skillName: "mix", action: "created", updatedAt: "2026-12-02T00:00:00Z" },
+        { member: "nova", skillName: "captions", action: "updated", updatedAt: "2026-12-01T00:00:00Z" },
+        { member: "nova", skillName: "captions", action: "updated", updatedAt: "2026-12-02T00:00:00Z" },
+        { member: "sora", skillName: "mix", action: "created", updatedAt: "2026-12-02T00:00:00Z" },
       ],
       doctor: [
         { code: "model-invalid", severity: "error", message: "Bad model", path: "coordinator.model" },
@@ -217,7 +217,7 @@ describe("Two-Tier sub-tab bar and live badges", () => {
     expect(boardBar).toContain("Journey");
 
     const memBar = api.renderTier2Bar("members");
-    expect(api.sharedServicesCount()).toBe(2); // 1 inbound + 1 outbound (pac)
+    expect(api.sharedServicesCount()).toBe(2); // 1 inbound + 1 outbound (nova)
     expect(memBar).toContain('Shared Services<span class="sub-count shared">2</span>');
     // 1 doctor error + 1 broad-lead-tools (machine) + 1 model-assignment (2 unset ephemerals)
     expect(memBar).toContain('Staffing &amp; Health<span class="sub-count accent">3</span>');
@@ -235,7 +235,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     const body =
       "function memberLive() { return { c: { counts: { running: 1, done: 2 } } }; }\n" +
       "function gwStatus(id) { return id === 'scout' ? true : null; }\n" +
-      "function displayNameOf(id) { return id === 'scout' ? 'Scout' : id === 'pac' ? 'Pac' : id; }\n" +
+      "function displayNameOf(id) { return id === 'scout' ? 'Scout' : id === 'nova' ? 'Nova' : id; }\n" +
       "return renderSharedServicesView;";
     const html = (makeFn("SNAPSHOT", body)(snap) as () => string)();
     expect(html).toContain("Attached from other squads");
@@ -248,7 +248,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     expect(html).toContain("All squads (*)");
     expect(html).toContain('<span class="shared-chip out">dev</span>');
 
-    const emptyHtml = (makeFn("SNAPSHOT", body)(makeSnapshot({ manifest: makeManifest({ sharedMembers: undefined, specialists: [{ id: "butcher", role: "audio" }], ephemerals: [] }) })) as () => string)();
+    const emptyHtml = (makeFn("SNAPSHOT", body)(makeSnapshot({ manifest: makeManifest({ sharedMembers: undefined, specialists: [{ id: "sora", role: "audio" }], ephemerals: [] }) })) as () => string)();
     expect(emptyHtml).toContain("No cross-squad services are attached or shared from this squad yet");
   });
 
@@ -264,14 +264,14 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
       "function teamCheckLine(cls, f) { return '<div class=\"' + cls + '\">' + esc(f.message) + '</div>'; }\n" +
       "function progressMarkup() { return ''; }\n" +
       "return renderStaffingHealthView;";
-    const html = (makeFn("SNAPSHOT", "state", body)(snap, { live: { idleMembers: [{ memberId: "butcher", title: "Idle member", detail: "No runs in 14d." }] } }) as () => string)();
+    const html = (makeFn("SNAPSHOT", "state", body)(snap, { live: { idleMembers: [{ memberId: "sora", title: "Idle member", detail: "No runs in 14d." }] } }) as () => string)();
     expect(html).toContain("Staffing &amp; Health");
     expect(html).toContain("<b>1</b><small>Problem</small>");
     expect(html).toContain("<b>1</b><small>Doctor note</small>");
     expect(html).toContain("<b>3</b><small>Staffing checks</small>");
     expect(html).toContain("Missing model");
     expect(html).toContain("Optional note");
-    expect(html).toContain("Narrow machine&#39;s tool allowlist");
+    expect(html).toContain("Narrow atlas&#39;s tool allowlist");
     expect(html).toContain("Idle member");
     expect(html).toContain("Board needs sync");
     expect(html).toContain("Reconcile");
@@ -302,9 +302,9 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     expect((linkFn({ skillChanges: [] }) as () => string)()).toBe("");
     const linkHtml = (linkFn({
       skillChanges: [
-        { member: "pac", skillName: "captions" },
-        { member: "pac", skillName: "captions" },
-        { member: "butcher", skillName: "mix" },
+        { member: "nova", skillName: "captions" },
+        { member: "nova", skillName: "captions" },
+        { member: "sora", skillName: "mix" },
       ],
     }) as () => string)();
     expect(linkHtml).toBe('<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">2 skills changed · Review in Workshop →</a></div>');

@@ -21,7 +21,7 @@ afterEach(async () => {
 
 describe("Workshop & Workflow regression guards", () => {
   it("filters out non-workspace (plugin/managed/extra) skills in gatherSuggestInput and gatherSquadInput", async () => {
-    const manifest = squad({ specialists: [{ id: "pac", role: "member", domain: "media" }] });
+    const manifest = squad({ specialists: [{ id: "nova", role: "member", domain: "media" }] });
     const run = async (args: string[]) => {
       if (args[0] === "skills") {
         return {
@@ -49,7 +49,7 @@ describe("Workshop & Workflow regression guards", () => {
       return { code: 1, stderr: `unexpected ${args.join(" ")}`, stdout: "" };
     };
     const gathered = await gatherSuggestInput({ run }, manifest);
-    expect(gathered.skills?.pac).toEqual(["video-editing"]);
+    expect(gathered.skills?.nova).toEqual(["video-editing"]);
 
     const squadInput = await gatherSquadInput({ run }, manifest, gathered.skills ?? {}, Date.now());
     // All 16 non-taken host agents are read (no alphabetical 12-agent cap), with only workspace skills kept.
@@ -64,13 +64,13 @@ describe("Workshop & Workflow regression guards", () => {
     expect(skillForSlot("librarian", ["squad-library"])).toBeUndefined();
 
     const pacSquad = squad({
-      coordinator: { id: "machine", role: "coordinator" },
-      specialists: [{ id: "pac", role: "member", domain: "media" }],
+      coordinator: { id: "atlas", role: "coordinator" },
+      specialists: [{ id: "nova", role: "member", domain: "media" }],
     });
-    const slots = bindRoleSlots(pacSquad, { pac: ["knowledge-archive", "deep-research"] });
+    const slots = bindRoleSlots(pacSquad, { nova: ["knowledge-archive", "deep-research"] });
     const bound = [...slots.entries()].filter(([slot]) => slot !== "coordinator").map(([, b]) => b.member);
-    // pac may fill at most one skill-inferred slot, never both librarian and researcher.
-    expect(bound.filter((id) => id === "pac")).toHaveLength(1);
+    // nova may fill at most one skill-inferred slot, never both librarian and researcher.
+    expect(bound.filter((id) => id === "nova")).toHaveLength(1);
   });
 
   it("allows coordinator and ephemerals to fill role slots", () => {
@@ -158,15 +158,15 @@ describe("Workshop & Workflow regression guards", () => {
 
 describe("Host role inference & hybrid Squad Creation", () => {
   it("infers meaningful role from explicit ?role=, identityName, or workspace instead of blind member", () => {
-    expect(inferHostRole({ id: "pac", workspace: "/ws/media" }, "librarian")).toBe("librarian");
+    expect(inferHostRole({ id: "nova", workspace: "/ws/media" }, "librarian")).toBe("librarian");
     expect(inferHostRole({ id: "scout", workspace: "/ws/research" })).toBe("researcher");
     expect(deriveHostMember({ id: "hawk", workspace: "/ws/qa-review" }, { coordinator: false, takenDomains: new Set() })).toMatchObject({
       role: "reviewer",
     });
     const form = formForHostAgent(
-      { agents: { ok: true, data: [{ id: "pac", workspace: "/ws/misc" }] } },
+      { agents: { ok: true, data: [{ id: "nova", workspace: "/ws/misc" }] } },
       new Set(),
-      "pac",
+      "nova",
       "researcher",
     );
     expect(form.fields.role).toBe("researcher");
@@ -181,7 +181,7 @@ describe("Host role inference & hybrid Squad Creation", () => {
         return {
           code: 0,
           stderr: "",
-          stdout: JSON.stringify([{ id: "machine", workspace: "/ws/media", model: "ollama/qwen3:8b" }]),
+          stdout: JSON.stringify([{ id: "atlas", workspace: "/ws/media", model: "ollama/qwen3:8b" }]),
         };
       }
       if (args[0] === "models") {
@@ -199,12 +199,12 @@ describe("Host role inference & hybrid Squad Creation", () => {
       return { code: 0, stderr: "", stdout: "{}" };
     };
     const created = await createSquad(
-      { registry, run, hostConfig: { agents: { entries: { machine: { workspace: "/ws/media", model: "ollama/qwen3:8b" } } } } },
+      { registry, run, hostConfig: { agents: { entries: { atlas: { workspace: "/ws/media", model: "ollama/qwen3:8b" } } } } },
       {
         id: "mkt-hybrid",
         name: "Growth Team",
         preset: "marketing-growth",
-        hostOverrides: { lead: "machine" },
+        hostOverrides: { lead: "atlas" },
         memberNames: { strategist: "Kira" },
         namingTheme: "studio",
         modelRouting: "prefer-local",
@@ -214,7 +214,7 @@ describe("Host role inference & hybrid Squad Creation", () => {
     expect(created.ok ? [] : created.errors).toEqual([]);
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    expect(created.manifest.coordinator).toMatchObject({ id: "machine", source: "host" });
+    expect(created.manifest.coordinator).toMatchObject({ id: "atlas", source: "host" });
     expect(created.manifest.ui?.namingTheme).toBe("studio");
     expect(created.manifest.specialists.find((s) => s.id === "mkt-hybrid-strategist")?.identity?.name).toBe("Kira");
     expect(created.manifest.specialists.find((s) => s.id === "mkt-hybrid-strategist")?.model).toBe("ollama/qwen3:8b");
