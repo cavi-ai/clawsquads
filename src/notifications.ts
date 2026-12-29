@@ -581,7 +581,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       try {
         const target = await capture(origin);
         const localOnly = deps.registry.get(squad)?.manifest?.modelRouting === "local-only";
-        if (target) db.remember(`card:${cardId}`, squad, { ...target, localOnly }, assignedAt);
+        if (target) db.rememberAssignment(squad, cardId, target, localOnly, assignedAt);
       } finally {
         checkBoard(squad);
       }

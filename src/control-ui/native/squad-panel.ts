@@ -1,7 +1,7 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
 import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
-import { acceptRequest, workSection } from "./session-work.js";
+import { acceptRequest, assignmentSession, workSection } from "./session-work.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 
@@ -453,10 +453,11 @@ function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () =>
     assignStatus.classList.remove("cs-native-status--error");
     assignStatus.textContent = "Assigning…";
     try {
+      const origin = await assignmentSession(view.ctx.host, view.ctx.props);
+      if (!view.isCurrent(seq)) return;
+      if (member !== memberSelect.value) throw new Error("The recipient changed. Check the selected member and try again.");
       const result = await view.ctx.host.request<{ started?: boolean; startError?: string }>("clawsquads.card.assign", {
-        squadId: squad.id,
-        member,
-        task,
+        squadId: squad.id, member, task, ...origin,
       });
       if (!view.isCurrent(seq)) return;
       if (assignInput.value === draft) assignInput.value = "";

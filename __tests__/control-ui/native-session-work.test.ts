@@ -133,4 +133,54 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
     id: "plugin:publish", kind: "plugin", decision: "allow-once",
   });
   expect(await draft.inputValue()).toBe("Next draft");
+
+  await page.reload();
+  await page.evaluate(() => {
+    const session = { key: "agent:editor:main", agentId: "editor", sessionId: "chat-one", lifecycleRevision: "version-one" };
+    const rows = [session];
+    const squad = { id: "studio", name: "Studio", panelUrl: "/studio", workflows: [], ephemerals: [],
+      members: [{ id: "writer", name: "Writer", known: true, role: "writer" }] };
+    const requests: unknown[] = [];
+    const host = {
+      sessions: { rows, selectedKey: "agent:other:main", normalizeKey: (key: string) => key.toLowerCase() },
+      connection: { canWrite: true, canGrant: true },
+      request: async (method: string, params: unknown) => {
+        if (method === "clawsquads.card.assign" || method === "sessions.describe") {
+          requests.push({ method, params });
+          document.body.dataset.requests = JSON.stringify(requests);
+          if (method === "sessions.describe") {
+            if (document.body.dataset.unavailable) return { session: null };
+            return { session: { ...session, sessionId: "chat-two", lifecycleRevision: "version-two" } };
+          }
+          rows.length = 0;
+          return { started: true };
+        }
+        return { squad, squads: [] };
+      },
+    };
+    (window as unknown as { mountSquadPanel: (element: HTMLElement, ctx: unknown) => void }).mountSquadPanel(document.querySelector("main")!, {
+      signal: new AbortController().signal, props: { agentId: "editor", sessionKey: session.key }, host,
+    });
+  });
+  const requests = async () => JSON.parse((await page.locator("body").getAttribute("data-requests"))!);
+  const assigned = (task: string, n: string) => ({
+    method: "clawsquads.card.assign",
+    params: { squadId: "studio", member: "writer", task,
+      session: { agentId: "editor", sessionKey: "agent:editor:main", sessionId: `chat-${n}`, lifecycleRevision: `version-${n}` } },
+  });
+  await draft.fill("First task");
+  await submit.click();
+  expect(await requests()).toEqual([assigned("First task", "one")]);
+  await draft.fill("Second task");
+  await submit.click();
+  expect(await requests()).toEqual([assigned("First task", "one"),
+    { method: "sessions.describe", params: { key: "agent:editor:main", agentId: "editor" } }, assigned("Second task", "two")]);
+  await page.evaluate(() => { document.body.dataset.unavailable = "true"; });
+  await draft.fill("Keep this draft");
+  await submit.click();
+  await page.getByText(/No task was created/).waitFor({ timeout: 2000 });
+  expect(await draft.inputValue()).toBe("Keep this draft");
+  expect((await requests()).map((r: { method: string }) => r.method)).toEqual([
+    "clawsquads.card.assign", "sessions.describe", "clawsquads.card.assign", "sessions.describe",
+  ]);
 });

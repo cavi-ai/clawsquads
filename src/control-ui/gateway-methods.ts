@@ -1,4 +1,5 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import type { GatewayRequestHandlerOptions } from "openclaw/plugin-sdk/gateway-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
 import { currentBuildInfo } from "../build-info.js";
@@ -28,7 +29,7 @@ import {
   seedSquadDashboard,
 } from "../squad/lifecycle/dashboard-seed.js";
 import { liveCardRecord, summarizeBoardCards, type LiveData } from "./data/live-data.js";
-import { panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
+import { assignmentAuthority, panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
 import { runPanelAction, type PanelActionResult } from "./panel/panel-actions.js";
 import { resolveSkinShape } from "../manifest/skins.js";
 import { failureText, handlerError, trimmedString } from "../values.js";
@@ -302,12 +303,13 @@ function accepted(result: PanelActionResult): Extract<PanelActionResult, { ok: t
 function methodKit(api: OpenClawPluginApi, registry: SquadRegistry) {
   return {
     /** Registers one method: it answers what `run` returns, and what `run` throws picks the error code. */
-    method(name: ClawsquadsGatewayMethod, scope: "operator.read" | "operator.write", run: (params: MethodParams) => Promise<unknown>): void {
+    method(name: ClawsquadsGatewayMethod, scope: "operator.read" | "operator.write",
+      run: (params: MethodParams, authorize: GatewayRequestHandlerOptions["withSessionTurnAuthority"]) => Promise<unknown>): void {
       api.registerGatewayMethod?.(
         name,
-        async ({ params, respond }) => {
+        async ({ params, respond, withSessionTurnAuthority }) => {
           try {
-            respond(true, await run(params));
+            respond(true, await run(params, withSessionTurnAuthority));
           } catch (error) {
             if (error instanceof MethodFailure) return respond(false, undefined, { code: error.code, message: error.message });
             api.logger?.warn?.(`clawsquads: ${name} did not finish: ${formatErrorMessage(error)}`);
@@ -523,13 +525,14 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     return accepted(await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision }));
   });
 
-  method("clawsquads.card.assign", "operator.write", async (params) => {
+  method("clawsquads.card.assign", "operator.write", async (params, authorize) => {
     const squadId = trimmedString(params?.squadId);
     const member = trimmedString(params?.member);
     const task = trimmedString(params?.task);
     const notes = trimmedString(params?.notes);
     if (!squadId || !member || !task) throw invalid("squadId, member, and task are required");
-    return accepted(await runBoardWrite(deps, squad(squadId), "assign", { member, task, ...(notes ? { notes } : {}) }));
+    const options = params?.session === undefined ? {} : { authorizeAssignment: assignmentAuthority(params.session, authorize) };
+    return accepted(await runBoardWrite(deps, squad(squadId), "assign", { member, task, ...(notes ? { notes } : {}) }, options));
   });
 
   method("clawsquads.dashboard.design", "operator.write", async (params) => {

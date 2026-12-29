@@ -41,6 +41,10 @@ export function openNotificationState(db: DatabaseSync) {
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
+  function remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
+    // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
+    return db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now).changes === 1;
+  }
   return {
     prune(now: number) {
       withImmediateTx(db, () => {
@@ -50,9 +54,9 @@ export function openNotificationState(db: DatabaseSync) {
         db.prepare("DELETE FROM gate_prompts WHERE expires < ?").run(now - 30 * DAY_MS);
       });
     },
-    remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
-      // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
-      db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now);
+    remember,
+    rememberAssignment(squad: string, cardId: string, target: NoticeTarget, localOnly: boolean, assignedAt: number) {
+      return remember(`card:${cardId}`, squad, { ...target, localOnly }, assignedAt);
     },
     target(ref: string, board?: string) {
       const row = existing.get(ref);
