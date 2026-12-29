@@ -322,26 +322,36 @@ async function persistSwarmState(sharedDir: string, state: SwarmRunState, squad:
 
 export type SwarmRunSummary = { runId: string; runDir: string; workflowId?: string; goal?: string; synced: boolean };
 
-/** Every safe-named run directory under `<sharedDir>/swarms`, newest names last. */
+async function readRunSummary(folder: MemberFolder, runId: string) {
+  const planFile = await readRunFile(folder, runId, SWARM_FILES.plan);
+  if (!planFile.ok) return;
+  const plan = parseJsonFile(planFile, SWARM_FILES.plan, planSchema);
+  if (!plan.ok || plan.value.runId !== runId) return;
+  const state = await folder.stat(`${SWARM_DIR_NAME}/${runId}/${SWARM_FILES.state}`).catch(() => undefined);
+  const { squadId, workflowId, goal, createdAt } = plan.value;
+  const synced = state?.isFile === true && !state.isSymbolicLink;
+  return { runId, squadId, workflowId, goal, createdAt, synced, updatedAt: synced ? state.mtimeMs : Date.parse(createdAt ?? "") || 0 };
+}
+
+/** Bound concurrent plan reads. Listing never reads transcripts or worker files. */
+export async function readSwarmRunIndex(folder: MemberFolder) {
+  const entries = await folder.list(SWARM_DIR_NAME, { withFileTypes: true }).catch(() => []);
+  const eligible = entries.filter(entry => entry.isDirectory && !entry.isSymbolicLink && isSafeRunId(entry.name));
+  const runs = [];
+  for (let i = 0; i < eligible.length; i += 4) {
+    const batch = await Promise.all(eligible.slice(i, i + 4).map(entry => readRunSummary(folder, entry.name)));
+    for (const summary of batch) if (summary) runs.push(summary);
+  }
+  return runs;
+}
+
 export async function listSwarmRuns(sharedDir: string): Promise<SwarmRunSummary[]> {
   const folder = await memberFolder(sharedDir).catch(() => undefined);
   if (!folder) return [];
-  const entries = await folder.list(SWARM_DIR_NAME, { withFileTypes: true }).catch(() => []);
-  const runs = await Promise.all(entries
-    .filter((entry) => entry.isDirectory && !entry.isSymbolicLink && isSafeRunId(entry.name))
-    .map(async (entry): Promise<SwarmRunSummary | undefined> => {
-      const relativeDir = `${SWARM_DIR_NAME}/${entry.name}`;
-      const runDir = path.join(folder.rootDir, relativeDir);
-      const planFile = await readRunFile(folder, entry.name, SWARM_FILES.plan);
-      const plan = planFile.ok ? parseJsonFile(planFile, SWARM_FILES.plan, planSchema) : undefined;
-      if (!plan?.ok || plan.value.runId !== entry.name) return;
-      const state = await folder.stat(`${relativeDir}/${SWARM_FILES.state}`).catch(() => undefined);
-      return {
-        runId: entry.name, runDir,
-        ...(plan.value.workflowId ? { workflowId: plan.value.workflowId } : {}),
-        goal: plan.value.goal.title,
-        synced: state?.isFile === true && !state.isSymbolicLink,
-      };
-    }));
-  return runs.filter((run): run is SwarmRunSummary => Boolean(run)).sort((a, b) => a.runId.localeCompare(b.runId));
+  const runs = await readSwarmRunIndex(folder);
+  return runs.map(({ runId, workflowId, goal, synced }) => ({
+    runId, runDir: path.join(folder.rootDir, SWARM_DIR_NAME, runId),
+    ...(workflowId ? { workflowId } : {}),
+    goal: goal.title, synced,
+  })).sort((a, b) => a.runId.localeCompare(b.runId));
 }

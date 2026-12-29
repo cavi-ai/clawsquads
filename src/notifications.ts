@@ -69,7 +69,7 @@ function gated(manifest: SquadManifest) {
 }
 
 /** A host-confirmed unchanged revision returns the same cards, including on a closed panel. */
-export function createNotificationReconciler(readHostConfig?: () => unknown) {
+export function createNotificationReconciler() {
   let cursor: string | undefined;
   const observed = new WeakMap<WorkflowBoardCard[], SquadManifest>();
   return {
@@ -88,7 +88,7 @@ export function createNotificationReconciler(readHostConfig?: () => unknown) {
       // New routes and expired requests must be checked even at the same board revision.
       if (force) observed.delete(cards);
       else if (observed.get(cards) === manifest) return undefined;
-      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard"), readHostConfig?.()) : []);
+      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard")) : []);
     },
     complete(manifest: SquadManifest, cards: WorkflowBoardCard[]) {
       observed.set(cards, manifest);
@@ -119,13 +119,7 @@ export function sessionNotice(
   return {
     generation,
     idempotencyKey: sha256(`clawsquads:${id}`),
-    notice: {
-      type: noticeType ?? "clawsquads",
-      text,
-      data: data ?? {},
-      ...(viewVersion !== undefined ? { viewVersion } : {}),
-      ...(presentation ? { presentation: presentation as NoticeParams["notice"]["presentation"] } : {}),
-    },
+    notice: { type: noticeType, text, data, viewVersion, presentation },
     ...(systemEvent ? { systemEvent } : {}),
     ...(local || target.localOnly ? {} : { deliver: {} }),
   };
@@ -199,13 +193,6 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     return action === "complete";
   }
 
-  function post(db: NotificationState, id: string, notice: PendingNotice) {
-    // Persist before returning, without holding a tool or a write lock open on channel I/O.
-    if (db.queue(id, notice, Date.now()) && !stopped) {
-      void deliver(db, id, notice);
-    }
-  }
-
   function postFormatted(
     db: NotificationState,
     id: string,
@@ -214,18 +201,11 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     input: Parameters<typeof buildSquadNotice>[0],
     extra: { squad?: string; systemEvent?: string } = {},
   ) {
-    const built = buildSquadNotice(input);
-    post(db, id, {
-      target,
-      local,
-      ...(extra.squad !== undefined ? { squad: extra.squad } : {}),
-      ...(extra.systemEvent ? { systemEvent: extra.systemEvent } : {}),
-      text: built.text,
-      noticeType: built.noticeType,
-      viewVersion: built.viewVersion,
-      data: built.data as unknown as Record<string, unknown>,
-      presentation: built.presentation as unknown as Record<string, unknown>,
-    });
+    const notice = { target, local, ...extra, ...buildSquadNotice(input) };
+    // Persist before returning, without holding a tool or a write lock open on channel I/O.
+    if (db.queue(id, notice, Date.now()) && !stopped) {
+      void deliver(db, id, notice);
+    }
   }
 
   async function enqueueQuietEvent(
@@ -419,7 +399,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig });
       const result = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board });
       if (!result.ok) return "Could not verify the pending step.";
-      gate = pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, result.cards, "workboard"), hostConfig)
+      gate = pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, result.cards, "workboard"))
         .find((entry) => entry.cardId === card.id && entry.updatedAt === card.updatedAt);
     } else gate = taskPrompt(manifest, card);
     if (!gate || decided(manifest.id, gate)) return "No eligible decision for this task.";
@@ -461,7 +441,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       const task = taskPrompt(manifest, card, outcome);
       const receipt = task && db.prompt(bindingFor(manifest.id, task));
       const review = card.status === "review";
-      const attempt = `review-sent:${card.id}:${card.startedAt ?? card.runId ?? card.updatedAt}`;
+      const attempt = `review-sent:${card.id}:${outcome.startedAt ?? outcome.runId ?? card.createdAt ?? card.updatedAt}`;
       // Progress comments bump updatedAt. Keep the request bound to its original version and
       // let the user ask for a fresh decision instead of opening prompts on every comment.
       if (review && !receipt && db.hasNotice(attempt)) return;
@@ -504,7 +484,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       return;
     }
     const at = metadata?.stale?.detectedAt;
-    if (!at || at < route.created) return;
+    if (!at || at < route.created || at < (outcome.startedAt ?? 0)) return;
     if (adapter() !== "openclaw") return;
     const id = `stale:${card.id}:${at}`;
     if (db.hasNotice(id)) return;
@@ -515,7 +495,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     if (stale) await queue(id, stale);
   }
 
-  const reconciler = createNotificationReconciler(deps.readHostConfig);
+  const reconciler = createNotificationReconciler();
   async function observeBoard(
     manifest: SquadManifest, cards: WorkflowBoardCard[] | undefined, pending?: PendingWorkflowApproval[], force = false,
     direct?: SavedDirectApproval[], changed = cards,

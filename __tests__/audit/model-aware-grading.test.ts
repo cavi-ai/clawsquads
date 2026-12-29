@@ -11,6 +11,7 @@ import {
 import { compareWorkflowGrades } from "../../src/audit/workflow-trends.js";
 import { openLedger } from "../../src/ledger/store.js";
 import {
+  WORKFLOW_GRADES_DDL,
   insertWorkflowGrade,
   selectWorkflowGradeById,
   selectWorkflowGrades,
@@ -320,50 +321,17 @@ describe("model-aware workflow grading", () => {
     ledger.close();
   });
 
-  it("stays backwards compatible with legacy workflow_grades SQLite rows lacking new columns", async () => {
+  it("rates and lists grades with and without a model assessment", async () => {
     const dir = await tempDir();
-    const dbPath = path.join(dir, "legacy.sqlite");
+    const dbPath = path.join(dir, "grades.sqlite");
     const db = new DatabaseSync(dbPath);
-    db.exec(`
-      CREATE TABLE workflow_grades (
-        id TEXT PRIMARY KEY,
-        squad TEXT NOT NULL,
-        workflow TEXT NOT NULL,
-        run_number INTEGER NOT NULL,
-        trigger TEXT NOT NULL,
-        auditor_model TEXT NOT NULL,
-        auditor_provider TEXT NOT NULL,
-        impartiality TEXT NOT NULL,
-        scored_at INTEGER NOT NULL,
-        overall_score REAL NOT NULL,
-        rubric_json TEXT NOT NULL,
-        metrics_json TEXT NOT NULL,
-        findings_json TEXT NOT NULL,
-        suggestions_json TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        stamp_digest TEXT,
-        user_score REAL,
-        user_comment TEXT,
-        user_rated_at INTEGER
-      );
-    `);
-    const legacy = baseGrade({ id: "legacy-1" });
-    db.prepare(
-      `INSERT INTO workflow_grades (
-         id, squad, workflow, run_number, trigger, auditor_model, auditor_provider, impartiality,
-         scored_at, overall_score, rubric_json, metrics_json, findings_json, suggestions_json, summary
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      legacy.id, legacy.squad, legacy.workflow, legacy.runNumber, legacy.trigger, legacy.auditorModel,
-      legacy.auditorProvider, legacy.impartiality, legacy.scoredAt, legacy.overallScore,
-      JSON.stringify(legacy.rubric), JSON.stringify(legacy.metrics), JSON.stringify([]), JSON.stringify([]), legacy.summary,
-    );
-
-    expect(updateWorkflowGradeRating(db, "legacy-1", { score: 84, at: 2000 })?.userScore).toBe(84);
-    const readLegacy = selectWorkflowGradeById(db, "legacy-1");
-    expect(readLegacy?.id).toBe("legacy-1");
-    expect(readLegacy?.rootCause).toBeUndefined();
-    expect(readLegacy?.modelAssessment).toBeUndefined();
+    db.exec(WORKFLOW_GRADES_DDL);
+    insertWorkflowGrade(db, baseGrade({ id: "grade-1" }));
+    expect(updateWorkflowGradeRating(db, "grade-1", { score: 84, at: 2000 })?.userScore).toBe(84);
+    const first = selectWorkflowGradeById(db, "grade-1");
+    expect(first?.id).toBe("grade-1");
+    expect(first?.rootCause).toBeUndefined();
+    expect(first?.modelAssessment).toBeUndefined();
 
     const upgraded = baseGrade({
       id: "new-2",
@@ -378,7 +346,7 @@ describe("model-aware workflow grading", () => {
     });
     insertWorkflowGrade(db, upgraded);
     const list = selectWorkflowGrades(db, { squad: "studio" });
-    expect(list.map((g) => g.id)).toEqual(["new-2", "legacy-1"]);
+    expect(list.map((g) => g.id)).toEqual(["new-2", "grade-1"]);
     expect(list[0]?.rootCause).toBe("model");
     expect(list[0]?.modelAssessment?.affectedStepIds).toEqual(["draft"]);
     expect(list[0]?.suggestions[0]?.recommendedModel).toBe("openai/gpt-5.4");

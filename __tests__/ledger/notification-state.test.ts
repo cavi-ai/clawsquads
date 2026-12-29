@@ -7,10 +7,13 @@ import { openNotificationState } from "../../src/ledger/ports/notification-state
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createNotificationReconciler, recordNoticeResult, sessionNotice } from "../../src/notifications.js";
+import { buildSquadNotice } from "../../src/workboard/notice-format.js";
 import { workflowCardKey, workflowCardLabels, type WorkflowBoardCard } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
-const notice = { target, local: true, text: "Review the pending proposal." };
+const notice = { target, local: true, ...buildSquadNotice({
+  kind: "proposal", tone: "info", status: "Pending", title: "Review the pending proposal.",
+}) };
 const day = 86_400_000;
 
 describe("notification receipts", () => {
@@ -18,7 +21,9 @@ describe("notification receipts", () => {
     const generation = { ...target, storePath: "/session-store" };
     const routed = { ...notice, local: false };
     expect(sessionNotice("event", routed, generation)).toEqual({
-      generation, idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/), notice: { type: "clawsquads", text: notice.text, data: {} }, deliver: {},
+      generation, idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
+      notice: { type: "squad-notice", viewVersion: 1, text: notice.text, data: notice.data, presentation: notice.presentation },
+      deliver: {},
     });
     expect(sessionNotice("event", notice, generation)).not.toHaveProperty("deliver");
     expect(sessionNotice("event", { ...routed, target: { ...target, localOnly: true } }, generation)).not.toHaveProperty("deliver");
@@ -28,16 +33,13 @@ describe("notification receipts", () => {
     }
     const structured = {
       ...routed,
-      noticeType: "squad-notice",
-      viewVersion: 1,
-      data: { version: 1, kind: "card", tone: "success", status: "Completed", title: "Ship" },
-      presentation: { title: "Completed — Ship", tone: "success", blocks: [{ type: "text", text: "Done" }] },
+      ...buildSquadNotice({ kind: "card", tone: "success", status: "Completed", title: "Ship", body: "Done" }),
     };
     expect(sessionNotice("structured", structured, generation)).toMatchObject({
       notice: {
         type: "squad-notice",
         viewVersion: 1,
-        text: notice.text,
+        text: structured.text,
         data: structured.data,
         presentation: structured.presentation,
       },
@@ -50,7 +52,7 @@ describe("notification receipts", () => {
     const file = path.join(root, "ledger.sqlite");
     let ledger = openLedger(file);
     try {
-      const db = ledger.notificationState!()!;
+      const db = ledger.notificationState()!;
       db.remember("card:one", "writing", target, 100);
       db.remember("card:one", "other", { ...target, sessionId: "second" }, 200);
       expect(db.watching("writing")).toBe(true);
@@ -63,7 +65,7 @@ describe("notification receipts", () => {
       db.accepted("gate", "native-id");
       ledger.close();
       ledger = openLedger(file);
-      const reopened = ledger.notificationState!()!;
+      const reopened = ledger.notificationState()!;
       expect(reopened.target("card:one")).toEqual({ target, created: 100 });
       expect(reopened.target("card:missing")).toBeUndefined();
       expect(reopened.pending()).toEqual([{ id: "one", notice }]);
@@ -87,9 +89,8 @@ describe("notification receipts", () => {
   it("keeps the host's request time after expiry without inventing one for undelivered requests", () => {
     const database = new DatabaseSync(":memory:");
     try {
-      database.exec("CREATE TABLE gate_prompts (binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL)");
-      database.prepare("INSERT INTO gate_prompts VALUES (?, NULL, ?, 1)").run("held", 800);
       const db = openNotificationState(database);
+      expect(db.reserve("held", 800, 100)).toBe(true);
       expect(db.prompt("held")?.requestedAt).toBeUndefined();
       db.accepted("held", "approval-id", 230);
       expect(db.prompt("held")).toMatchObject({ id: "approval-id", requestedAt: 230 });
@@ -102,13 +103,12 @@ describe("notification receipts", () => {
     }
   });
 
-  it("migrates queued notices and preserves a transcript fallback while channel delivery is pending", () => {
+  it("preserves a transcript copy while channel delivery is pending", () => {
     const database = new DatabaseSync(":memory:");
     try {
-      database.exec("CREATE TABLE session_notices (id TEXT PRIMARY KEY, pending TEXT, created INTEGER NOT NULL)");
       const routed = { ...notice, local: false };
-      database.prepare("INSERT INTO session_notices VALUES (?, ?, ?)").run("event", JSON.stringify(routed), 100);
       const db = openNotificationState(database);
+      expect(db.queue("event", routed, 100)).toBe(true);
       const failed = { status: "failed", stage: "delivery", error: "offline" } as const;
       expect(recordNoticeResult(db, "event", failed, "channel")).toBe("fallback");
       expect(recordNoticeResult(db, "event", { status: "posted", delivered: false }, "fallback")).toBe("retry");

@@ -45,6 +45,7 @@ function card(run: number, step: string, status: string, archived = false) {
   return {
     id: `c${run}-${step}`,
     status,
+    labels: workflowCardLabels(workflow, step, false),
     metadata: { ...(archived ? { archivedAt: 1 } : {}), automation: { idempotencyKey: workflowCardKey("crew", "ship", run, step) } },
   };
 }
@@ -149,11 +150,11 @@ describe("workflowStepGate", () => {
     expect(approvedSteps([deny, allow], workflow, state)).toEqual(new Set(["release"]));
   });
 
-  it("does not offer a Workboard approval when a legacy workflow card lacks its ephemeral prerequisite", () => {
-    const legacy = { ...workflow, steps: workflow.steps.map((step) => step.id === "release" ? { ...step, needs: ["plan", "look"] } : step) };
-    const held = { ...card(1, "release", "blocked"), labels: workflowCardLabels(legacy, "release", true), updatedAt: 41 };
+  it("does not offer a Workboard approval when a workflow card lacks its ephemeral prerequisite", () => {
+    const withPrerequisite = { ...workflow, steps: workflow.steps.map((step) => step.id === "release" ? { ...step, needs: ["plan", "look"] } : step) };
+    const held = { ...card(1, "release", "blocked"), labels: workflowCardLabels(withPrerequisite, "release", true), updatedAt: 41 };
     const latest = latestWorkflowCards("crew", [card(1, "plan", "done"), held]);
-    expect(pendingWorkflowApprovals({ ...manifest, workflows: [legacy] }, latest)).toEqual([]);
+    expect(pendingWorkflowApprovals({ ...manifest, workflows: [withPrerequisite] }, latest)).toEqual([]);
   });
 
   it("allows a pre-card decision only before creation and retries only the unchanged held card", () => {
@@ -175,20 +176,6 @@ describe("workflowStepGate", () => {
     expect(approvedSteps([decision], workflow, { ...state, run: 2 })).toEqual(new Set());
     expect(approvedSteps([decision], { ...workflow, name: "Changed" }, state)).toEqual(new Set());
     expect(approvedSteps([{ ...decision, binding: null }], workflow, state)).toEqual(new Set());
-  });
-
-  it("offers fresh review only for an identifiable unversioned hold with the same brief and completed parents", () => {
-    const plan = { ...card(1, "plan", "done"), completedAt: 30 };
-    const labels = workflowCardLabels(workflow, "release", true).filter(label => !label.startsWith("clawsquads:v:"));
-    const held = { ...card(1, "release", "blocked"), title: "Release", agentId: "lead", labels, createdAt: 20, updatedAt: 91 };
-    const pending = (changes = {}, parent = plan) =>
-      pendingWorkflowApprovals(manifest, latestWorkflowCards("crew", [parent, { ...held, ...changes }]));
-    expect(pending()).toMatchObject([{ rebind: true, revision: workflowRevision(workflow), readyAt: 30, updatedAt: 91 }]);
-    expect(pending({}, { ...plan, status: "running" })).toEqual([]);
-    for (const change of [{ agentId: "other" }, { title: "Other" }, { notes: "Other" }, { status: "ready" },
-      { labels: labels.slice(1) }, { labels: [...labels, "clawsquads:v:wrong"] }, { labels: [...labels, "clawsquads:engine:direct"] }]) {
-      expect(pending(change)).toEqual([]);
-    }
   });
 
   it("keeps approval titles within the host limit without truncating a surrogate pair", () => {

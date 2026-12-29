@@ -319,7 +319,7 @@ export function registerEphemeralSpawnHook(
       if (issue) return { block: true, blockReason: issue };
     }
     const checkLane = (target: string | undefined, model: unknown, params: Record<string, unknown>) => {
-      if (!exactLaneModel(model)) return { block: true, blockReason: "Set an explicit provider/model key on the ephemeral profile (or the spawn of a legacy profile)." };
+      if (!exactLaneModel(model)) return { block: true, blockReason: "Set an explicit provider/model key on the ephemeral profile." };
       if (!deps.readHostConfig) return { block: true, blockReason: "Gateway model policy is unavailable; cannot verify this lane." };
       try {
         const reserved = deps.reservedLaneModels ?? readReservedLaneModels();

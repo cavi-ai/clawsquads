@@ -31,7 +31,7 @@ function reviewTab() {
     live: { at: Date.now(), cards: { ok: true, data: {
       list: [card], workflowRuns: { publish: 2 }, workflowCardIds: { [key]: card.id },
       workflowStatuses: { [key]: "awaiting-approval", "clawsquads:crew:publish:write": "done" },
-      pendingApprovals: [{ ...gate, rebind: true }],
+      pendingApprovals: [gate],
     } } },
   });
   return tab;
@@ -44,7 +44,7 @@ describe("approval drawer", () => {
     drawer.innerHTML = tab.renderCardDrawer();
     const button = drawer.querySelector("[data-workflow-approve]");
     expect(button.disabled).toBe(false);
-    expect(button.getAttribute("data-wf-rebind")).toBe("1");
+    expect(button.getAttribute("data-wf-revision")).toBe(gate.revision);
     expect(button.getAttribute("data-wf-card")).toBe(card.id);
     expect(button.getAttribute("data-wf-updated")).toBe("8000");
     expect(drawer.querySelector(".wf-gate-prompt").textContent).toBe(gate.prompt);

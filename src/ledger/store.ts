@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveStateDir } from "../../api.js";
 import type { ClawsquadsPluginConfig } from "../config.js";
-import { AGENT_RUNS_DDL, agentRunPort, ensureAgentRunAttribution } from "./ports/agent-runs.js";
+import { AGENT_RUNS_DDL, agentRunPort } from "./ports/agent-runs.js";
 import { CARD_BRANCHES_DDL, cardBranchPort } from "./ports/card-branches.js";
 import { GUARD_DENIALS_DDL, guardDenialPort } from "./ports/guard-denials.js";
 import type { Ledger, OpenLedgerOptions } from "./ledger-types.js";
@@ -21,7 +21,7 @@ import { openNotificationState, type NotificationState } from "./ports/notificat
 import { REVIEW_OUTCOMES_DDL, reviewOutcomePort } from "./ports/review-outcomes.js";
 import { RUNS_DDL, runPort } from "./ports/runs.js";
 import { SKILL_CHANGES_DDL, skillChangePort } from "./ports/skill-changes.js";
-import { withImmediateTx, withLedger } from "./sqlite-tx.js";
+import { withLedger } from "./sqlite-tx.js";
 import { stampPort, STAMPS_DDL } from "./ports/stamps.js";
 import { WORKFLOW_APPROVALS_DDL, workflowApprovalPort } from "./ports/workflow-approvals.js";
 import { WORKFLOW_GRADES_DDL, workflowGradePort } from "./ports/workflow-grades.js";
@@ -71,17 +71,9 @@ export function openLedger(path: string, options: OpenLedgerOptions = {}): Ledge
       opened.exec("PRAGMA foreign_keys = ON");
       opened.exec(RUNS_DDL);
       opened.exec(AGENT_RUNS_DDL);
-      ensureAgentRunAttribution(opened);
       opened.exec(SKILL_CHANGES_DDL);
       opened.exec(GUARD_DENIALS_DDL);
       opened.exec(WORKFLOW_APPROVALS_DDL);
-      const hasBinding = opened.prepare("SELECT 1 FROM pragma_table_info('workflow_approvals') WHERE name = 'binding'");
-      if (!hasBinding.get()) {
-        const handle = opened;
-        withImmediateTx(handle, () => {
-          if (!hasBinding.get()) handle.exec("ALTER TABLE workflow_approvals ADD COLUMN binding TEXT");
-        });
-      }
       opened.exec(STAMPS_DDL);
       opened.exec(REVIEW_OUTCOMES_DDL);
       opened.exec(CARD_BRANCHES_DDL);

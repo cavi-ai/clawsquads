@@ -192,26 +192,6 @@ export const WORKFLOW_GRADES_DDL = `
   CREATE INDEX IF NOT EXISTS idx_workflow_grades_lookup ON workflow_grades(squad, workflow, run_number, scored_at DESC);
 `;
 
-const migratedGradeDbs = new WeakSet<DatabaseSync>();
-
-function ensureWorkflowGradeColumns(db: DatabaseSync): void {
-  if (migratedGradeDbs.has(db)) return;
-  const cols = new Set(
-    (db.prepare("SELECT name FROM pragma_table_info('workflow_grades')").all() as Array<{ name: string }>).map((row) => row.name),
-  );
-  if (cols.size === 0) return;
-  if (!cols.has("root_cause") || !cols.has("model_assessment_json")) {
-    withImmediateTx(db, () => {
-      const current = new Set(
-        (db.prepare("SELECT name FROM pragma_table_info('workflow_grades')").all() as Array<{ name: string }>).map((row) => row.name),
-      );
-      if (!current.has("root_cause")) db.exec("ALTER TABLE workflow_grades ADD COLUMN root_cause TEXT");
-      if (!current.has("model_assessment_json")) db.exec("ALTER TABLE workflow_grades ADD COLUMN model_assessment_json TEXT");
-    });
-  }
-  migratedGradeDbs.add(db);
-}
-
 type WorkflowGradeRow = {
   id: string;
   squad: string;
@@ -228,8 +208,8 @@ type WorkflowGradeRow = {
   findings_json: string;
   suggestions_json: string;
   summary: string;
-  root_cause?: WorkflowGradeRootCause | null;
-  model_assessment_json?: string | null;
+  root_cause: WorkflowGradeRootCause | null;
+  model_assessment_json: string | null;
   stamp_digest: string | null;
   user_score: number | null;
   user_comment: string | null;
@@ -263,7 +243,6 @@ function rowToWorkflowGrade(row: WorkflowGradeRow): LedgerWorkflowGrade {
 }
 
 export function insertWorkflowGrade(db: DatabaseSync, grade: LedgerWorkflowGrade): void {
-  ensureWorkflowGradeColumns(db);
   db.prepare(
     `INSERT INTO workflow_grades (
        id, squad, workflow, run_number, trigger, auditor_model, auditor_provider, impartiality,

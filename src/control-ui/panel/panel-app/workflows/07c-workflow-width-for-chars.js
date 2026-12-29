@@ -206,7 +206,6 @@ export async function approveWorkflowGate(button) {
     revision: button.getAttribute("data-wf-revision"),
     cardId: cardId,
     updatedAt: cardId ? Number(button.getAttribute("data-wf-updated")) : undefined,
-    ...(button.getAttribute("data-wf-rebind") === "1" ? { rebind: true } : {}),
   };
   await submitWorkflowReview(target);
 }
@@ -314,13 +313,12 @@ export function approvalTime(gate) {
     " · " + esc(date.toLocaleString()) + "</time></div>";
 }
 export function workflowApprovalButton(gate, disabled, compact) {
-  var label = gate.rebind ? "Approve current step" : compact ? "Approve and continue" : "Approve &amp; continue";
+  var label = compact ? "Approve and continue" : "Approve &amp; continue";
   var target = gate.runId
     ? 'data-wf-direct-resume="approve" data-wf-id="' + esc(gate.workflowId) + '" data-wf-run-id="' + esc(gate.runId) + '" data-wf-step="' + esc(gate.stepId) + '"'
     : 'data-workflow-approve="1" data-wf-id="' + esc(gate.workflowId) + '" data-wf-step="' + esc(gate.stepId) + '"' +
       ' data-wf-run="' + esc(gate.run) + '" data-wf-revision="' + esc(gate.revision || "") + '"' +
-      (gate.cardId ? ' data-wf-card="' + esc(gate.cardId) + '" data-wf-updated="' + esc(gate.updatedAt) + '"' : "") +
-      (gate.rebind ? ' data-wf-rebind="1"' : "");
+      (gate.cardId ? ' data-wf-card="' + esc(gate.cardId) + '" data-wf-updated="' + esc(gate.updatedAt) + '"' : "");
   return '<button type="button" class="btn ' + (compact ? 'sm" data-needs-act="1"' : gate.runId ? 'primary"' : 'wf-gate-btn"') +
     " " + target + (disabled || gate.stale ? " disabled" : "") + ">" + label + "</button>";
 }

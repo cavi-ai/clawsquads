@@ -79,16 +79,19 @@ var POLL_STALE_READS = 8;
 export function liveIsStale(live) {
   return !!(live && (live.refreshAfterMs === 0 || (live.servedAt && live.at && live.servedAt - live.at > LIVE_STALE_MS)));
 }
-/** How long until the next live read: two seconds while the gateway refreshes what it just served,
- * five while a card runs and the tab is in view, thirty otherwise. */
+/** Only Right now and an open running card show activity that advances between board snapshots. */
 function pollDelay(live, hidden, staleReads) {
   if (hidden) return POLL_IDLE_MS;
   if (liveIsStale(live) && (staleReads || 0) <= POLL_STALE_READS) return POLL_STALE_MS;
-  var rows = inFlightModel(live);
+  var board = live && live.cards && live.cards.ok && live.cards.data;
+  if (!board) return POLL_IDLE_MS;
+  var rows = board.list || [];
+  var running = board.summary && board.summary.cardsRunning;
   for (var i = 0; i < rows.length; i++) if (rows[i].status === "running") {
-    return live.refreshAfterMs && state.view === "#workflows" ? Math.max(POLL_FAST_MS, live.refreshAfterMs) : POLL_FAST_MS;
+    if (state.view === "#fight" || (state.cardView === rows[i].id && !rows[i].awaitingApproval)) return POLL_FAST_MS;
+    running = true;
   }
-  return POLL_IDLE_MS;
+  return running ? Math.max(POLL_FAST_MS, live.refreshAfterMs || 0) : POLL_IDLE_MS;
 }
 /** @type {ReturnType<typeof setTimeout> | 0} */
 export var POLL_TIMER = 0;
@@ -126,7 +129,7 @@ export function syncLibraryLivePoll() {
 export function pulseSync() {
   var el = document.getElementById("upd");
   if (!el || !el.setAttribute) return;
-  if (state.view !== "#library" && pollDelay(state.live, false) === POLL_FAST_MS) el.setAttribute("data-live", "1");
+  if (state.view !== "#library" && pollDelay(state.live, false, state.staleReads) === POLL_FAST_MS) el.setAttribute("data-live", "1");
   else el.removeAttribute("data-live");
 }
 /** One entry per first-class member for the scene and the header sentence: name, role line, face, its fighter's

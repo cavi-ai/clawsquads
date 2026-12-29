@@ -25,8 +25,7 @@ The first command does not write. After the second, the exported profile
 has no `model` field. This removes the profile override, not any model
 defaults. Other supplied fields still merge as usual.
 
-An ephemeral spawn still needs an explicit `provider/model` key. For a legacy
-profile without a saved model, pass an allowed explicit key on the spawn.
+An ephemeral spawn needs an explicit `provider/model` key.
 
 Use `--tier specialist` for a specialist or `--profile-id <id>` to select
 a profile in a bundle. Reset fails if the selected profile supplies a model
@@ -39,7 +38,7 @@ skills. A nonempty list replaces them. To clear the list, use the same minimal
 profile with `--reset-skills`. The selected profile must already exist in the
 target tier. A nonempty list, `null`, or a string cannot be used with this flag.
 
-For a prompt-only migration, include the new `brief` in the ephemeral profile:
+For a prompt-only profile, include the new `brief` in the ephemeral profile:
 
 ```json
 { "version": 1, "id": "checker", "brief": "Check the summary for missing details." }

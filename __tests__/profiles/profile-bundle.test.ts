@@ -12,7 +12,7 @@ import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { exportProfileViaAdapter, importProfileViaAdapter } from "../../src/profiles/adapters/index.js";
 
 describe("profile-bundle", () => {
-  it("parses capability-style profiles with providers map, host_tools, model, and skills", () => {
+  it("parses capability-style profiles with providers map, hostTools, model, and skills", () => {
     const parsed = parsePortableProfile({
       version: 1,
       id: "director",
@@ -21,7 +21,7 @@ describe("profile-bundle", () => {
         "media-core": { brief_write: {}, assemble: {} },
         editor: { export_video: {} },
       },
-      host_tools: ["Read", "Glob"],
+      hostTools: ["Read", "Glob"],
       skills: ["skills/direct/SKILL.md"],
     });
     expect(parsed.ok).toBe(true);
@@ -82,7 +82,7 @@ describe("profile-bundle", () => {
     expect(exported.providers).toEqual({
       daw: { list_tracks: {}, set_gain: {} },
     });
-    expect(exported.host_tools).toEqual(["Read"]);
+    expect(exported.hostTools).toEqual(["Read"]);
     expect(exported.sandbox).toEqual({ enabled: true, backend: "openshell" });
 
     const reparsed = parsePortableProfile(exported);
@@ -160,7 +160,7 @@ describe("profile-bundle", () => {
   it("splits mcp__<server>__<tool> names accurately and exports full squad bundles", () => {
     expect(splitAllowlistToProviders(["mcp__my_srv__run_job", "Read"])).toEqual({
       providers: { my_srv: { run_job: {} } },
-      host_tools: ["Read"],
+      hostTools: ["Read"],
     });
     const m = parseSquadManifest({
       schemaVersion: 1,

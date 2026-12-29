@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tabFn } from "../../helpers/tab-script.js";
+import { loadTab, tabFn } from "../../helpers/tab-script.js";
 
 const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
 const esc = (s: unknown) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -181,6 +181,41 @@ describe("the trophy shelf and the live pulse", () => {
 });
 
 describe("live reads in flight", () => {
+  it("uses fast first paint once, then joins the board refresh and bounds retries on transport errors", async () => {
+    const requests: string[] = [];
+    const tab = loadTab({
+      SNAPSHOT: { ...SNAPSHOT, configured: true },
+      fetch: async (url: string) => {
+        requests.push(url);
+        if (requests.length === 2) throw new Error("Disconnected");
+        return { ok: true, json: async () => ({ ...board([]), refreshAfterMs: requests.length === 1 ? 0 : 15000 }) };
+      },
+      parseHash() {}, render() {}, journeyFromLive() {}, journeyBanner() {}, victoryMark() {},
+    });
+    tab.state.view = "#cabinet";
+    await tab.poll();
+    expect(requests[0]).not.toContain("refresh=1");
+    tab.state.staleReads = 8;
+    await tab.poll();
+    expect(requests[1]).toContain("&refresh=1");
+    expect(tab.state.liveError).toBe("Disconnected");
+    expect(tab.pollDelay(tab.state.live, false, tab.state.staleReads)).toBe(30000);
+    await tab.poll();
+    expect(tab.state.staleReads).toBe(0);
+  });
+
+  it("waits for cache expiry unless the visible view streams running card activity", () => {
+    const tab = loadTab();
+    const live = { ...board([{ id: "active", status: "running" }]), refreshAfterMs: 14000 };
+    tab.state.view = "#cabinet";
+    expect(tab.pollDelay(live, false)).toBe(14000);
+    tab.state.cardView = "active";
+    expect(tab.pollDelay(live, false)).toBe(5000);
+    tab.state.cardView = null;
+    tab.state.view = "#fight";
+    expect(tab.pollDelay(live, false)).toBe(5000);
+  });
+
   it("keeps the latest squad's result when an earlier request completes after it", async () => {
     const snapshot = { ...SNAPSHOT, configured: true };
     const state = { live: null, liveRequest: 0, cardPatches: {} };

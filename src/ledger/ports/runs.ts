@@ -101,15 +101,13 @@ export function runPort(connect: LedgerConnection): RunPort {
       params.push(JSON.stringify(filter.cardIds));
     }
     if (filter.records) {
-      const { boardId, boardCards, since } = filter.records;
-      sql += " AND (board_id = ? OR (board_id IS NULL AND card_id IN (SELECT value FROM json_each(?))))";
-      sql += " AND COALESCE(completed_at, sampled_at) >= ?";
-      params.push(boardId, JSON.stringify(boardCards), since);
+      sql += " AND board_id = ? AND COALESCE(completed_at, sampled_at) >= ?";
+      params.push(filter.records.boardId, filter.records.since);
     }
     if (filter.panel) {
       const { members, boardId, since, stampIds } = filter.panel;
       if (!members.length) return [];
-      sql += ` AND member IN (${members.map(() => "?").join(",")}) AND (board_id = ? OR board_id IS NULL OR board_id = '')`;
+      sql += ` AND member IN (${members.map(() => "?").join(",")}) AND board_id = ?`;
       sql += " AND (COALESCE(completed_at, sampled_at) >= ?";
       if (stampIds.length) sql += ` OR stamp_id IN (${stampIds.map(() => "?").join(",")})`;
       sql += ")";

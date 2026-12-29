@@ -43,7 +43,5 @@ export function workflowHandoffLink(card: WorkflowBoardCard) {
 
 export function isDirectWorkflowCard(card: WorkflowBoardCard, link = workflowLinkOfCard(card)): boolean {
   if (!link) return LOBSTER_CARD_KEY_RE.test(idempotencyKey(card) ?? "");
-  if (link.engine === "direct" || (Array.isArray(card.labels) && card.labels.includes(DIRECT_WORKFLOW_CARD_LABEL))) return true;
-  return typeof card.agentId === "string" && card.sessionKey ===
-    `agent:${card.agentId}:clawsquads:${link.squadId}:wf:${link.workflowId}:r${link.run}:${link.stepId}`;
+  return link.engine === "direct" || (Array.isArray(card.labels) && card.labels.includes(DIRECT_WORKFLOW_CARD_LABEL));
 }

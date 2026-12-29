@@ -82,9 +82,10 @@ describe("Option B multi-team shared specialists", () => {
 
     const known = ["shared-services", "alpha-team", "beta-team"];
     expect(sessionSquadId("agent:scout:clawsquads:alpha-team:card:c1")).toBe("alpha-team");
-    expect(sessionSquadId("agent:scout:subagent:workboard-alpha-team-card-42", known)).toBe("alpha-team");
+    const session = "agent:scout:subagent:workboard-alpha-team-12345678-1234-4234-8234-123456789abc";
+    expect(sessionSquadId(session, known)).toBe("alpha-team");
     expect(sessionSquadId("agent:scout:subagent:opaque", known, { squadId: "beta-team" })).toBe("beta-team");
-    expect(resolveSessionSquadId("agent:scout:subagent:workboard-alpha-team-xyz99", (id) => registry.get(id)?.manifest)).toBe("alpha-team");
+    expect(resolveSessionSquadId(session, (id) => registry.get(id)?.manifest)).toBe("alpha-team");
     const retired = "agent:scout:subagent:workboard-alpha-team-retired-12345678-1234-4234-8234-123456789abc";
     expect(resolveSessionSquadId(retired, (id) => registry.get(id)?.manifest)).toBeUndefined();
     expect(resolveSessionSquadId(retired, undefined, known)).toBeUndefined();
@@ -281,7 +282,7 @@ describe("Option B multi-team shared specialists", () => {
       await supplement.get({ lookup: alphaPrivate.id, agentId: "scout", agentSessionKey }),
     ).toBeNull();
     expect(await supplement.get({ lookup: homeSecret.id, agentId: "scout", agentSessionKey })).toBeNull();
-    expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: "agent:scout:subagent:workboard-removed-c1" })).toEqual([]);
+    expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: "agent:scout:subagent:workboard-removed-12345678-1234-4234-8234-123456789abc" })).toEqual([]);
 
     homeStore.close();
     alphaStore.close();
@@ -589,7 +590,7 @@ describe("Option B multi-team shared specialists", () => {
 
     const old = now - 40 * 86_400_000;
     ledger.recordStamp({ member: "sage", at: old, skills: [] });
-    ledger.recordAgentRun({ runId: "legacy", member: "private-ops", startedAt: old - 1000, endedAt: old,
+    ledger.recordAgentRun({ runId: "prior", squadId: home.id, member: "private-ops", startedAt: old - 1000, endedAt: old,
       success: true, inputTokens: 2, outputTokens: 1, tokens: 3, calls: 1 });
 
     const homeLive = await buildLiveData(home, {}, {

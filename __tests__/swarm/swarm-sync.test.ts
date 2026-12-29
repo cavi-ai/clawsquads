@@ -377,8 +377,6 @@ describe("Swarm -> Squad round trip", () => {
   it("lists only valid canonical runs in safe-named directories", async () => {
     const { sharedDir } = await exported("listed");
     fs.mkdirSync(path.join(sharedDir, "swarms", "Bad.Name"));
-    fs.mkdirSync(path.join(sharedDir, "swarms", "legacy"));
-    fs.writeFileSync(path.join(sharedDir, "swarms", "legacy", "plan.json"), JSON.stringify({ schemaVersion: 1, runId: "legacy", goal: "Old run" }));
     fs.writeFileSync(path.join(sharedDir, "swarms", "stray.txt"), "x");
     expect((await listSwarmRuns(sharedDir)).map((run) => run.runId)).toEqual(["listed"]);
     expect(await listSwarmRuns(path.join(sharedDir, "nowhere"))).toEqual([]);

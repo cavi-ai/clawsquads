@@ -162,7 +162,7 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
       : Object.hasOwn(providers, "ableton-mcp")
         ? "ableton-mcp"
         : undefined;
-    const tools = abletonKey ? [...providers[abletonKey]!] : [...(split.host_tools ?? [])];
+    const tools = abletonKey ? [...providers[abletonKey]!] : [...(split.hostTools ?? [])];
     const servers: Record<string, string[]> = Object.create(null);
     for (const [server, list] of Object.entries(providers)) {
       if (server === abletonKey || !list.length) continue;
@@ -196,7 +196,7 @@ export const clawsquadsProfileAdapter: ProfileAdapter = {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
     if (isCaviProducerShape(raw)) return false;
     const obj = raw as Record<string, unknown>;
-    return obj.version === 1 && typeof obj.id === "string" && !("providers" in obj) && !("host" in obj && ("files" in obj || "profile" in obj));
+    return obj.version === 1 && typeof obj.id === "string" && !("host_tools" in obj) && (!("providers" in obj) || "hostTools" in obj) && !("host" in obj && ("files" in obj || "profile" in obj));
   },
   fromExternal(raw: unknown) {
     return parsePortableProfile(raw);
@@ -253,7 +253,7 @@ export const capabilityV1ProfileAdapter: ProfileAdapter = {
     });
   },
   toExternal(profile: PortableProfile) {
-    const { providers: sourceProviders, servers, hostTools: nativeTools, host_tools: legacyTools, ...fields } = profile;
+    const { providers: sourceProviders, servers, hostTools, ...fields } = profile;
     const providers: Record<string, Record<string, Record<string, never>>> = Object.create(null);
     for (const [server, tools] of Object.entries(sourceProviders ?? {})) {
       const names = Array.isArray(tools) ? tools : Object.keys(tools);
@@ -275,11 +275,10 @@ export const capabilityV1ProfileAdapter: ProfileAdapter = {
         }
       }
     }
-    const hostTools = [...new Set([...(nativeTools ?? []), ...(legacyTools ?? [])])];
     return {
       ...fields,
       providers,
-      ...(hostTools.length ? { host_tools: hostTools } : {}),
+      ...(hostTools?.length ? { host_tools: [...new Set(hostTools)] } : {}),
     };
   },
 };
@@ -371,10 +370,7 @@ export function importProfileViaAdapter(
     if (result.ok) return { ok: true, adapterId: adapter.id, profile: result.profile };
     return result;
   }
-  const fallback = clawsquadsProfileAdapter.fromExternal(raw);
-  return fallback.ok
-    ? { ok: true, adapterId: clawsquadsProfileAdapter.id, profile: fallback.profile }
-    : { ok: false, errors: ["could not detect a supported profile format (expected clawsquads, capability-v1, agent-sessions, or cavi-producer)"] };
+  return { ok: false, errors: ["could not detect a supported profile format (expected clawsquads, capability-v1, agent-sessions, or cavi-producer)"] };
 }
 
 export function exportProfileViaAdapter(

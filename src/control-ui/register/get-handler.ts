@@ -110,18 +110,22 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         const reply = read.json;
         if (!manifest) return reply(200, fail(reasonFor(picked) ?? "no squad"));
         const live = await getLive(manifest);
-        const onBoard = live.cards.ok && live.cards.data.list.some((c) => c.id === cardId);
-        if (!onBoard) return reply(404, fail(`card ${cardId} is not on board ${manifest.id}`));
+        // Workflow links can point beyond the latest 200 rows. The scoped record map excludes archived cards.
         const card = liveCardRecord(live, cardId);
-        if (!card) return reply(502, fail(`the board read holds no record of card ${cardId}`));
+        if (!live.cards.ok || live.cards.data.boardId !== manifest.id || !card) {
+          return reply(404, fail(`card ${cardId} is not on board ${manifest.id}`));
+        }
         const detail = cardDetail(card);
         if (typeof detail.sessionKey === "string" && (detail.status === "review" || detail.status === "done" || detail.status === "blocked")) {
           // A transcript can advance independently of its card.
-          const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}`;
+          const startedAt = typeof detail.startedAt === "number" ? detail.startedAt : undefined;
+          const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}\0${startedAt ?? ""}`;
           const key = JSON.stringify([manifest.id, cardId]);
           let kept = answers.get(key);
           if (kept?.stamp !== stamp) {
-            kept = { sessionKey: detail.sessionKey, stamp, read: callGateway("chat.history", { sessionKey: detail.sessionKey, limit: 30 }).then(lastAssistantAnswer) };
+            const read = callGateway("chat.history", { sessionKey: detail.sessionKey, limit: 30 })
+              .then((history) => lastAssistantAnswer(history, startedAt));
+            kept = { sessionKey: detail.sessionKey, stamp, read };
             answers.delete(key);
             answers.set(key, kept);
             if (answers.size > ANSWERS_KEPT) answers.delete(answers.keys().next().value!);
@@ -144,8 +148,7 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         if (!read) return true;
         if (!manifest) return read.json(200, fail(reasonFor(picked) ?? "no squad"));
         const id = statsMemberId.trim();
-        const members = listFirstClassMembers(manifest);
-        const isFirstClass = members.some((m) => m.id === id);
+        const isFirstClass = listFirstClassMembers(manifest).some((m) => m.id === id);
         const eph = manifest.ephemerals.find((e) => e.id === id);
         if (!isFirstClass && !eph) return read.json(404, fail(`member ${id} is not on squad ${manifest.id}`));
         const backingId = eph && hasEphemeralBacking(eph) ? backingAgentId(manifest.id, eph.id) : undefined;
@@ -182,12 +185,7 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
           memberId: id,
           squadId: manifest.id,
           ...(backingId ? { backingId } : {}),
-          ...(eph ? {
-            isEphemeral: true,
-            legacyMemberIds: members.filter((member) =>
-              (!eph.owner || member.id === eph.owner) && ctx.registry.byMember(member.id)?.id === manifest.id
-            ).map((member) => member.id),
-          } : {}),
+          ...(eph ? { isEphemeral: true } : {}),
           recentCards,
         });
         return read.json(200, { ok: true, stats });

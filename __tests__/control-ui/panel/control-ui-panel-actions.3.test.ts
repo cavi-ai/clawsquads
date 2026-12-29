@@ -110,6 +110,7 @@ describe("workflow approval gates: holds Workboard accepts", () => {
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     return parsed.manifest;
   };
+  const draftLabels = workflowCardLabels(gated().workflows![0]!, "draft", false);
   const signoffLabels = workflowCardLabels(gated().workflows![0]!, "signoff", true);
   const key = (step: string) => ({ automation: { idempotencyKey: workflowCardKey("squad-alpha", "song-wf", 1, step) } });
   const holdCall = (patch: Record<string, unknown>) => ["gateway", "call", "workboard.cards.update", "--params", JSON.stringify({ id: "c-2", expectedUpdatedAt: 42, patch }), "--json"];
@@ -145,7 +146,7 @@ describe("workflow approval gates: holds Workboard accepts", () => {
 
   it("creates a gated step whose needs are done as a blocked card in one call", async () => {
     const createLinkedCard = workboard(["c-1"], 2);
-    const run = boardRun({ id: "c-1", status: "done", metadata: key("draft") });
+    const run = boardRun({ id: "c-1", status: "done", labels: draftLabels, metadata: key("draft") });
     const res = await runPanelAction(harness({ run, createLinkedCard, startCard: startCard() }, gated()).deps, "workflow-start", { workflowId: "song-wf" });
     expect(res).toMatchObject({ ok: true, created: [{ stepId: "signoff", cardId: "c-2", parents: ["c-1"] }], started: [] });
     expect(createLinkedCard.mock.calls[0]![0]).toMatchObject({ status: "blocked", parents: ["c-1"], labels: signoffLabels });
@@ -155,7 +156,7 @@ describe("workflow approval gates: holds Workboard accepts", () => {
   it("blocks again a gated step's card that is queued without its hold", async () => {
     const createLinkedCard = workboard();
     const run = boardRun(
-      { id: "c-1", status: "running", metadata: key("draft") },
+      { id: "c-1", status: "running", labels: draftLabels, metadata: key("draft") },
       { id: "c-2", status: "todo", updatedAt: 42, labels: signoffLabels, metadata: key("signoff") },
     );
     const res = await runPanelAction(harness({ run, createLinkedCard, startCard: startCard() }, gated()).deps, "workflow-start", { workflowId: "song-wf" });
@@ -168,7 +169,7 @@ describe("workflow approval gates: holds Workboard accepts", () => {
     const createLinkedCard = workboard();
     const start = startCard();
     const run = boardRun(
-      { id: "c-1", status: "done", metadata: key("draft") },
+      { id: "c-1", status: "done", labels: draftLabels, metadata: key("draft") },
       { id: "c-2", status: "todo", updatedAt: 42, labels: signoffLabels, metadata: key("signoff") },
     );
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-approve-"));
@@ -355,11 +356,11 @@ describe("workflow approval gates", () => {
     const ledger = await tempLedger();
     const signoffLabels = workflowCardLabels(wf, "signoff", true);
     const cards = [
-      { id: "c-1", status: "done", metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "brief") } } },
-      { id: "c-2", status: "done", metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "music") } } },
-      { id: "c-3", status: "done", metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "visuals") } } },
+      { id: "c-1", status: "done", labels: workflowCardLabels(wf, "brief", false), metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "brief") } } },
+      { id: "c-2", status: "done", labels: workflowCardLabels(wf, "music", false), metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "music") } } },
+      { id: "c-3", status: "done", labels: workflowCardLabels(wf, "visuals", false), metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "visuals") } } },
       { id: "c-4", status: "scheduled", updatedAt: 42, labels: signoffLabels, metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "signoff") } } },
-      { id: "c-5", status: "todo", metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "release") } } },
+      { id: "c-5", status: "todo", labels: workflowCardLabels(wf, "release", false), metadata: { automation: { idempotencyKey: workflowCardKey("squad-alpha", "media-wf", 1, "release") } } },
     ];
     let board = [cards[0]!, cards[1]!, { ...cards[2]!, status: "running" }, cards[3]!, cards[4]!];
     const run2 = vi.fn().mockImplementation(async (args: string[]) => (args.includes("workboard.cards.update") ? ok("{}") : boardList(...board)));
