@@ -9,6 +9,8 @@ import { lookupNativeWorkboardBoard, memberSessionSquad, resolveSessionSquadId }
 import type { GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
+import type { PanelActionResult } from "../actions/types.js";
+import type { CardDecision } from "./card-outcome.js";
 import { defaultWorkboardRunner } from "./workboard-runner.js";
 
 export type SquadWorkboardToolDeps = {
@@ -31,8 +33,8 @@ export type SquadWorkboardToolDeps = {
   workboard?: WorkboardPort;
   /** Optional state dir override for the squad-internal board store. */
   boardStateDir?: string;
-  onAssignment?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, squadId: string, cardId: string, assignedAt?: number) => Promise<void>;
-  requestDecision?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, manifest: SquadManifest, card: Record<string, unknown>) => Promise<string>;
+  onAssignment?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, squadId: string, cardId: string, assignedAt?: number, parents?: readonly string[]) => Promise<void>;
+  decideCard?: (manifest: SquadManifest, decision: CardDecision) => Promise<PanelActionResult>;
   /** The in-process gateway call for Workboard operations. */
   callGateway?: GatewayRpcCaller;
 };

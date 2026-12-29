@@ -24,6 +24,7 @@ import {
   workflowContextError,
   type SquadManifest,
   type SquadWorkflow,
+  type SquadWorkflowStep,
 } from "../manifest/squad-manifest.js";
 import { findDanglingNeeds, findWorkflowCycle } from "../squad/squad-workflow.js";
 import { authorizedSharedHome, sharedWorkflowProfileError, type SquadRegistry } from "../squad/squad-registry.js";
@@ -379,4 +380,62 @@ export function viewPendingProposals(manifest: SquadManifest, pending: PendingWo
     const checked = validateWorkflowProposal(manifest, entry.workflow, hostConfig, registry);
     return { ...entry, proposalId: workflowProposalId(entry), errors: checked.ok ? [] : checked.errors };
   });
+}
+
+function summarizeStepDiff(prev: SquadWorkflowStep, next: SquadWorkflowStep): string[] {
+  const diffs: string[] = [];
+  if (prev.title !== next.title) diffs.push(`title "${prev.title}" → "${next.title}"`);
+  if (prev.runner !== next.runner) diffs.push(`runner ${prev.runner} → ${next.runner}`);
+  const prevNeeds = (prev.needs ?? []).join(", ");
+  const nextNeeds = (next.needs ?? []).join(", ");
+  if (prevNeeds !== nextNeeds) diffs.push(`needs [${prevNeeds || "none"}] → [${nextNeeds || "none"}]`);
+  if ((prev.check ?? "") !== (next.check ?? "")) diffs.push(`check updated`);
+  if ((prev.approval?.prompt ?? "") !== (next.approval?.prompt ?? "")) {
+    diffs.push(next.approval ? (prev.approval ? "approval prompt updated" : "added approval gate") : "REMOVED approval gate");
+  }
+  return diffs;
+}
+
+/** Human-readable workflow change summary for native OpenClaw approvals and notices. */
+export function formatWorkflowProposalDetail(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  previous?: SquadWorkflow,
+  submittedBy?: string,
+): string {
+  const lines = [
+    `${previous ? "Update" : "Create"} workflow "${workflow.name ?? workflow.id}" (${workflow.id}) in squad ${manifest.name ?? manifest.id}`,
+  ];
+  if (submittedBy) lines.push(`Submitted by: ${submittedBy}`);
+  if (workflow.goal) lines.push(`Goal: ${workflow.goal}`);
+  if (workflow.project) lines.push(`Project: ${workflow.project}`);
+  if (previous) {
+    const prevById = new Map(previous.steps.map((s) => [s.id, s]));
+    const nextById = new Map(workflow.steps.map((s) => [s.id, s]));
+    const changes: string[] = [];
+    for (const step of workflow.steps) {
+      const old = prevById.get(step.id);
+      if (!old) changes.push(`+ step "${step.id}" (${step.runner}): ${step.title}`);
+      else {
+        const diffs = summarizeStepDiff(old, step);
+        if (diffs.length) changes.push(`~ step "${step.id}": ${diffs.join("; ")}`);
+      }
+    }
+    for (const step of previous.steps) {
+      if (!nextById.has(step.id)) changes.push(`- step "${step.id}": ${step.title}`);
+    }
+    if (changes.length) lines.push("", "Changes:", ...changes.map((c) => `- ${c}`));
+  }
+  lines.push("", "Steps:");
+  workflow.steps.forEach((step, idx) => {
+    const tags = [
+      step.needs?.length ? `after ${step.needs.join(", ")}` : undefined,
+      step.inputs?.length ? `inputs: ${step.inputs.join(", ")}` : undefined,
+      step.outputs?.length ? `outputs: ${step.outputs.join(", ")}` : undefined,
+      step.check ? `verify: ${step.check}` : undefined,
+      step.approval ? "approval gate" : undefined,
+    ].filter(Boolean);
+    lines.push(`${idx + 1}. ${step.title} (${step.runner})${tags.length ? ` [${tags.join("; ")}]` : ""}`);
+  });
+  return lines.join("\n");
 }

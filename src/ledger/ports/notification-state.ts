@@ -61,6 +61,9 @@ export function openNotificationState(db: DatabaseSync) {
     rememberAssignment(squad: string, cardId: string, target: NoticeTarget, localOnly: boolean, assignedAt: number) {
       return remember(`card:${cardId}`, squad, { ...target, localOnly }, assignedAt);
     },
+    rememberSquadRoute(squad: string, target: NoticeTarget, now: number) {
+      db.prepare("INSERT OR REPLACE INTO notice_targets VALUES (?, ?, ?, ?)").run(`squad:${squad}`, squad, JSON.stringify(target), now);
+    },
     target(ref: string, board?: string) {
       const row = existing.get(ref);
       if (board !== undefined && row?.board !== board) return undefined;

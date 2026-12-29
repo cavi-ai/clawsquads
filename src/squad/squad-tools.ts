@@ -14,6 +14,7 @@ export const SQUAD_TOOL_NAMES = [
   "squad_handoff",
   "squad_board",
   "squad_workflow_propose",
+  "squad_workflow_run",
   "squad_swarm_export",
   "squad_swarm_sync",
 ] as const;

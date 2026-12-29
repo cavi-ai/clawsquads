@@ -304,7 +304,7 @@ async function assignCard(
     throw new SquadToolError(`Could not create the Workboard card: ${failureText(created)}`);
   }
   if (built.spec.boardId === manifest.id) {
-    await deps.onAssignment?.({ agentId: ctx.agentId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId }, manifest.id, created.cardId, assignedAt);
+    await deps.onAssignment?.({ agentId: ctx.agentId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId }, manifest.id, created.cardId, assignedAt, built.spec.parents);
   }
   // A new card implicitly creates its board. Naming that board is best-effort.
   const boardSpec = buildBoardUpsert(manifest, built.spec.boardId);

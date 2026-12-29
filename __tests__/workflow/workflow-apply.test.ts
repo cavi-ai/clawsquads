@@ -323,7 +323,7 @@ describe("squad_workflow_propose: Workshop auto mode", () => {
     }, "auto");
     const result = await call("scout", { workflow: workflow() });
     expect(result.details).toEqual({ ok: true, squad: "career", workflowId: "job-hunt", pending: true });
-    expect(result.content[0]!.text).toContain("(disk full); it waits for the operator in the Workshop on the ClawSquads tab.");
+    expect(result.content[0]!.text).toContain("(disk full); an approval request showing the workflow changes was sent in OpenClaw.");
     expect((await store.list("career")).map((entry) => entry.workflow.id)).toEqual(["job-hunt"]);
   });
 
@@ -348,7 +348,7 @@ describe("squad_workflow_propose: a coordinator's replacement that removes an ap
     await call("mira", { workflow: gated() });
     const result = await call("mira", { workflow: workflow() });
     expect(result.details).toEqual({ ok: true, squad: "career", workflowId: "job-hunt", pending: true, needsApproval: ["apply"] });
-    expect(result.content[0]!.text).toContain("operator");
+    expect(result.content[0]!.text).toContain("approval request showing the workflow changes was sent in OpenClaw");
     expect(savedApproval(registry)).toMatchObject({ prompt: "Send the application?" });
     expect((await store.list("career")).map((entry) => entry.workflow.id)).toEqual(["job-hunt"]);
     await applyCoordinatorProposals({ registry, store, apply });

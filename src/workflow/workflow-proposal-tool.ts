@@ -13,7 +13,7 @@ import type { SquadNotifications } from "../notifications.js";
 import { notAMemberMessage, resolveNamedCaller, type SquadRegistry, type SquadRouter } from "../squad/squad-registry.js";
 import type { WorkflowApplier } from "./workflow-apply.js";
 import { workflowRevision } from "./workflow-run.js";
-import { proposalDigest, validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
+import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
@@ -100,9 +100,9 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         let needsApproval: string[] | undefined;
         let expectedProposalId: string | null | undefined;
         let retry: { retryFrom: string | null } | undefined;
+        const existing = manifest.workflows?.find((wf) => wf.id === checked.workflow.id);
         const isCoordinator = caller.agentId === manifest.coordinator.id;
         if (isCoordinator || mode === "auto") {
-          const existing = manifest.workflows?.find((wf) => wf.id === checked.workflow.id);
           retry = { retryFrom: existing ? workflowRevision(existing) : null };
           const pending = (await store.list(manifest.id)).find((entry) => entry.workflow.id === checked.workflow.id);
           expectedProposalId = pending ? workflowProposalId(pending) : null;
@@ -134,19 +134,19 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         if (!stored.ok) {
           throw new SquadToolError(`Workflow not submitted:\n- ${stored.errors.join("\n- ")}`);
         }
-        await deps.notifications?.workflow(ctx, proposalDigest(stored.entry), manifest, checked.workflow.id);
+        await deps.notifications?.workflow(ctx, stored.entry, manifest, existing);
         return {
           content: [
             {
               type: "text",
               text: `Workflow ${checked.workflow.id} is pending for squad ${manifest.id}. ${
                 needsApproval
-                  ? `It removes the approval on step ${needsApproval.join(", ")}, or routes a step around it, so it waits for the operator's approval in the ClawSquads tab; the saved workflow is unchanged until they approve it.`
+                  ? `It removes the approval on step ${needsApproval.join(", ")}, or routes a step around it. An approval request showing the workflow changes was sent in OpenClaw; the saved workflow is unchanged until approved.`
                   : applyFailure
                     ? isCoordinator
                       ? `It could not be saved to the squad (${applyFailure}); the plugin retries on startup if the saved workflow is unchanged.`
-                      : `It could not be saved to the squad (${applyFailure}); it waits for the operator in the Workshop on the ClawSquads tab.`
-                  : "It is waiting for the operator's approval in the ClawSquads tab; nothing is saved until they approve it."
+                      : `It could not be saved to the squad (${applyFailure}); an approval request showing the workflow changes was sent in OpenClaw.`
+                  : "An approval request showing the workflow changes was sent in OpenClaw; nothing is saved until approved."
               }`,
             },
           ],

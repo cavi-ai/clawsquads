@@ -22,6 +22,7 @@ import { searchNativeCanonicalMemory } from "./src/memory/adapters/native-canoni
 import { knowledgeMemoryAdapter, openclawCanonicalMemoryAdapter } from "./src/memory/adapters/index.js";
 import { registerSquadTools } from "./src/tools.js";
 import { registerSquadWorkflowTool } from "./src/workflow/workflow-proposal-tool.js";
+import { registerSquadWorkflowRunTool } from "./src/workflow/workflow-run-tool.js";
 import { registerSquadPlanContextTool } from "./src/squad/lifecycle/squad-plan-context.js";
 import { registerMemberNoteHook } from "./src/profiles/member/member-note-hook.js";
 import { registerSquadContextHook } from "./src/squad/squad-context-hook.js";
@@ -31,7 +32,7 @@ import { registerSquadApplyTool } from "./src/squad/lifecycle/squad-apply-tool.j
 import { patchHasPendingBindAllowlist } from "./src/squad/squad-config-patch.js";
 import { createSquadUpOps } from "./src/squad/lifecycle/squad-up-exec.js";
 import { createSquadProposalStore, resolveSquadProposalsDir } from "./src/squad/proposals/squad-proposals.js";
-import { createWorkflowProposalStore, resolveWorkflowProposalsDir } from "./src/workflow/workflow-proposals.js";
+import { createWorkflowProposalStore, proposalDigest, resolveWorkflowProposalsDir } from "./src/workflow/workflow-proposals.js";
 import { applyCoordinatorProposals, createWorkflowApplier } from "./src/workflow/workflow-apply.js";
 import { registerControlUiPanel } from "./src/control-ui/register.js";
 import { registerSquadNotifications } from "./src/notifications.js";
@@ -209,10 +210,31 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const notifications = registerSquadNotifications(api, {
       registry, ledger, run, callGateway, readHostConfig,
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
-      decideCard: (manifest, decision) => panel.decideCard(manifest, decision),
       expireLive: (manifest) => panel.expireLive(manifest),
+      approveWorkflowProposal: async (manifest, entry, digest) => {
+        const result = await applyWorkflow(manifest.id, entry.workflow, {
+          actor: "operator",
+          operatorApproved: true,
+          pending: { store: workflowProposals, digest },
+        });
+        if (result.ok) {
+          await workflowProposals.remove(manifest.id, entry.workflow.id, {
+            only: (item) => proposalDigest(item) === digest,
+          }).catch(() => false);
+        }
+        return result;
+      },
+      rejectWorkflowProposal: (manifest, workflowId, digest) =>
+        workflowProposals.remove(manifest.id, workflowId, {
+          only: (item) => proposalDigest(item) === digest,
+        }),
     });
     registerSquadWorkflowTool(api, { router, registry, store: workflowProposals, apply: applyWorkflow, mode: workshopMode, notifications, readHostConfig });
+    registerSquadWorkflowRunTool(api, {
+      router,
+      startWorkflow: (manifest, workflowId) => panel.startWorkflow(manifest, workflowId),
+      onAssignment: notifications.onAssignment,
+    });
     // The operator's agent proposes whole squads; the tab approves them. One store for the tool and the tab.
     const squadProposals = createSquadProposalStore(resolveSquadProposalsDir(registry.squadsDir));
     registerSquadPlanContextTool(api, { registry, run, readHostConfig });
@@ -432,7 +454,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
     registerSquadWorkboardTools(api, {
       onAssignment: notifications.onAssignment,
-      requestDecision: notifications.requestDecision,
+      decideCard: (manifest, decision) => panel.decideCard(manifest, decision),
       workboardSessionBoard,
       readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? null,
