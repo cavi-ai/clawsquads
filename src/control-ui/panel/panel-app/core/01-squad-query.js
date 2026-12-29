@@ -319,7 +319,7 @@ function tier2BadgeCount(group, id) {
     return { count: swarmRuns, tone: swarmRuns > 0 ? "accent" : "" };
   }
   if (group === "workflows" && id === "workshop") {
-    var proposals = Array.isArray(SNAPSHOT.workflowProposals) ? SNAPSHOT.workflowProposals.length : 0;
+    var proposals = (SNAPSHOT.workflowProposals || []).filter(function (proposal) { return proposal.errors.length === 0; }).length;
     return { count: proposals, tone: proposals > 0 ? "warn" : "" };
   }
   if (group === "members" && id === "shared") {

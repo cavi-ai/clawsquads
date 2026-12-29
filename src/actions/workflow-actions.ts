@@ -1,5 +1,5 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { deletedHostAgentReason } from "../host/host-sandbox.js";
+import { deletedWorkflowRunnerReason } from "../host/host-sandbox.js";
 import { askAgentForJson } from "../runners/ask-coordinator.js";
 import { askModelForJson } from "../runners/ask-model.js";
 import { verifyModelRoutes } from "../squad/routing/model-routing.js";
@@ -266,12 +266,9 @@ function unverifiedEngine(manifest: SquadManifest, adapter: WorkflowEngineAdapte
   return manifest.modelRouting === "local-only" && !BUILTIN_VERIFIED_ENGINES.has(adapter);
 }
 
-function deletedWorkflowRunnerError(hostConfig: unknown, workflow: SquadWorkflow): PanelActionResult | undefined {
-  for (const step of workflow.steps) {
-    const missing = deletedHostAgentReason(hostConfig, step.runner);
-    if (missing) return { ok: false, errors: [`step ${step.id}: ${missing}`] };
-  }
-  return undefined;
+function deletedRunnerForExternalEngine(adapter: WorkflowEngineAdapter, hostConfig: unknown, workflow: SquadWorkflow): string | undefined {
+  if (BUILTIN_VERIFIED_ENGINES.has(adapter) && adapter.id !== "swarm") return undefined;
+  return deletedWorkflowRunnerReason(hostConfig, workflow.steps);
 }
 
 /** Starts a workflow through the resolved `WorkflowEngineAdapter` (defaulting to `workboard` with automatic compatibility fallback). */
@@ -307,8 +304,8 @@ export async function runWorkflowStartAction(
   if (unverifiedEngine(manifest, resolved.adapter)) {
     return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
   }
-  const missingRunner = deletedWorkflowRunnerError(hostConfig, workflow);
-  if (missingRunner) return missingRunner;
+  const missingRunner = deletedRunnerForExternalEngine(resolved.adapter, hostConfig, workflow);
+  if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await resolved.adapter.run({
     manifest,
     workflow,
@@ -353,10 +350,8 @@ export async function runWorkflowApproveAction(
     return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
   }
   const approved = args.cancel !== true && args.approve !== false && args.approved !== false;
-  if (approved) {
-    const missingRunner = deletedWorkflowRunnerError(hostConfig, workflow);
-    if (missingRunner) return missingRunner;
-  }
+  const missingRunner = approved && deletedRunnerForExternalEngine(resolved.adapter, hostConfig, workflow);
+  if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await resolved.adapter.resume({
     manifest,
     workflow,

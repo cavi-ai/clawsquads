@@ -178,8 +178,16 @@ describe("Two-Tier sub-tab bar and live badges", () => {
   }
 
   it("renders accessible role=tablist sub-tabs with active state and badge counts for all 4 groups", () => {
+    const invalidProposal = {
+      proposalId: "p2",
+      workflow: { id: "wf-b", steps: [{ id: "edit", title: "Edit", runner: "gone" }] },
+      errors: ["Unknown runner gone"],
+    };
     const snap = makeSnapshot({
-      workflowProposals: [{ proposalId: "p1", workflow: { id: "wf-a", steps: [] } }],
+      workflowProposals: [
+        { proposalId: "p1", workflow: { id: "wf-a", steps: [{ id: "edit", title: "Edit", runner: "nova" }] }, errors: [] },
+        invalidProposal,
+      ],
       skillChanges: [
         { member: "nova", skillName: "captions", action: "updated", updatedAt: "2026-12-01T00:00:00Z" },
         { member: "nova", skillName: "captions", action: "updated", updatedAt: "2026-12-02T00:00:00Z" },
@@ -205,6 +213,8 @@ describe("Two-Tier sub-tab bar and live badges", () => {
     expect(wfBar).toContain('Swarm Runs<span class="sub-count accent">2</span>');
     // Only actionable workflowProposals count; read-only skillChanges never trigger a warning badge.
     expect(wfBar).toContain('Workshop<span class="sub-count warn">1</span>');
+    expect(loadTier2(makeSnapshot({ workflowProposals: [invalidProposal] }), { view: "#workshop" })
+      .renderTier2Bar("workflows")).not.toContain('Workshop<span class="sub-count');
     expect(
       loadTier2(makeSnapshot({ workflowProposals: [], skillChanges: snap.skillChanges }), { view: "#workshop" })
         .tier2BadgeCount("workflows", "workshop"),

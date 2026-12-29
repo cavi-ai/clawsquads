@@ -6,15 +6,20 @@ export async function runWorkshopChecks(frame, check, step = "view:workshop") {
     const strip = document.querySelector("#view-workshop .skill-changes");
     const badge = document.querySelector('#view-workshop [data-subtab="workflows:workshop"] .sub-count');
     return {
+      hasStrip: !!strip,
       stripText: strip?.innerText || "",
-      undoCount: document.querySelectorAll("#view-workshop .skill-changes [data-skill-undo]").length,
+      skillChanges: (window.SNAPSHOT.skillChanges || []).length,
+      undoCount: strip?.querySelectorAll("[data-skill-undo]").length || 0,
       badgeText: badge ? badge.textContent.trim() : null,
-      proposals: (window.SNAPSHOT.workflowProposals || []).length,
+      actionableProposals: (window.SNAPSHOT.workflowProposals || []).filter((proposal) => proposal.errors.length === 0).length,
     };
   });
-  check(step, "Skill changes is strictly read-only (no Undo button)", wsInfo.undoCount === 0, `undoCount=${wsInfo.undoCount}`);
-  const expectedBadge = wsInfo.proposals > 0 ? String(wsInfo.proposals) : null;
-  check(step, "Workshop badge counts only actionable workflow proposals", wsInfo.badgeText === expectedBadge, `badge=${JSON.stringify(wsInfo.badgeText)} proposals=${wsInfo.proposals}`);
+  check(step, "Skill changes is shown when recorded and has no Undo button",
+    wsInfo.hasStrip === (wsInfo.skillChanges > 0) && wsInfo.undoCount === 0,
+    `recorded=${wsInfo.skillChanges} strip=${wsInfo.hasStrip} undoCount=${wsInfo.undoCount}`);
+  const expectedBadge = wsInfo.actionableProposals > 0 ? String(wsInfo.actionableProposals) : null;
+  check(step, "Workshop badge counts only actionable workflow proposals", wsInfo.badgeText === expectedBadge,
+    `badge=${JSON.stringify(wsInfo.badgeText)} actionable=${wsInfo.actionableProposals}`);
   return wsInfo;
 }
 
@@ -180,11 +185,14 @@ export async function runBoardChecks({ frame, page, opts, out, check, harness, f
             await closeDrawer(frame, "teach");
             if (skillName) {
               await openView(frame, "#workshop", "view-workshop", "teach");
-              const seenInSnapshot = await frame
-                .waitForFunction((name) => (window.SNAPSHOT.skillChanges || []).some((c) => c.skillName === name), skillName, { timeout: 30000 })
+              const shown = await frame
+                .waitForFunction((name) =>
+                  (window.SNAPSHOT.skillChanges || []).some((change) => change.skillName === name) &&
+                  [...document.querySelectorAll("#view-workshop .skill-changes .sc-row .sc-skill")]
+                    .some((label) => label.textContent.trim() === name), skillName, { timeout: 30000 })
                 .then(() => true, () => false);
               const wsInfo = await runWorkshopChecks(frame, check, "teach");
-              check("teach", "the Workshop Skill changes strip shows the change", seenInSnapshot && wsInfo.stripText.trim().length > 0, wsInfo.stripText.slice(0, 200));
+              check("teach", "the Workshop Skill changes strip shows the taught skill", shown, `${skillName} | ${wsInfo.stripText.slice(0, 200)}`);
               check("teach", "the Workshop Skill changes strip points edits to OpenClaw Skill Workshop", /OpenClaw Skill Workshop/.test(wsInfo.stripText), wsInfo.stripText.slice(0, 200));
               await shot("teach-skill-changes-strip");
             } else {

@@ -178,7 +178,7 @@ try {
       await frame.waitForSelector("#view-workshop .ws-list:not([aria-busy])", { timeout: 30000 });
       await runWorkshopChecks(frame, check);
       if (snap.workflowProposals?.some(p => !p.errors.length)) {
-        const proposal = frame.locator("#view-workshop [data-ws-item]:has(.ws-diff)").first();
+        const proposal = frame.locator('#view-workshop [data-ws-item^="proposal:"]:has(.ws-diff):has([data-ws-apply])').first();
         check("view:workshop", "a proposed revision shows the diff, Apply and Discard together",
           await proposal.isVisible() && await proposal.locator("[data-ws-apply][data-ws-digest]").isVisible() &&
           await proposal.locator("[data-ws-discard]").isVisible());

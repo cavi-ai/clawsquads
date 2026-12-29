@@ -12,7 +12,7 @@ import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
-import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
+import { deletedWorkflowRunnerReason, usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
@@ -326,8 +326,11 @@ async function preflight(options: DirectWorkflowOptions, done: Record<string, un
   const checked = validateDirectWorkflow(manifest, workflow);
   if (!checked.ok) return { errors: checked.errors };
   // Direct steps call agents without squad_assign, so the assign gate's budget check never sees them.
-  const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
-  const runners = new Set(checked.runnableSteps.filter((id) => !Object.hasOwn(done, id)).map((id) => stepById.get(id)!.runner));
+  const runnable = new Set(checked.runnableSteps);
+  const pending = workflow.steps.filter((step) => runnable.has(step.id) && !Object.hasOwn(done, step.id));
+  const missingRunner = deletedWorkflowRunnerReason(options.hostConfig, pending);
+  if (missingRunner) return { errors: [missingRunner] };
+  const runners = new Set(pending.map((step) => step.runner));
   const budget = squadBudgetRefusal(manifest, options.ledger, (options.now ?? Date.now)(), runners, (id) => options.registry?.byMember(id)?.manifest);
   if (budget) return { errors: [budget] };
   const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board });
