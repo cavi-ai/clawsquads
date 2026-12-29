@@ -37,9 +37,53 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
           result: "Two entries ready for review.", updatedAt: 1751968500000 }],
       },
     };
+    const events = new EventTarget();
+    const connection = { canGrant: false, canWrite: true };
+    const assignments: unknown[] = [];
+    window.addEventListener("completed", () => {
+      connection.canGrant = true;
+      squad.live.recent[0]!.result = "Summary ready.";
+      events.dispatchEvent(new CustomEvent("plugin.clawsquads.board-changed", { detail: { squadId: squad.id } }));
+    });
+    window.addEventListener("changeRoster", () => {
+      squad.members = [{ id: "writer", name: "Writer", known: true, role: "writer" },
+        { ...squad.members[0]!, ...{ homeSquad: "other" } }];
+      Object.assign(squad.pendingApprovals[0]!, { approvalId: "plugin:publish" });
+      events.dispatchEvent(new CustomEvent("plugin.workboard.changed", { detail: { epoch: "board", cardsRevision: 1 } }));
+    });
+    window.addEventListener("rename", () => {
+      Object.assign(squad.members[0]!, { name: "Lead", role: "planner", laneCount: 2 });
+      events.dispatchEvent(new CustomEvent("plugin.workboard.changed", { detail: { epoch: "board", cardsRevision: 2 } }));
+    });
     (window as unknown as { mountSquadPanel: (element: HTMLElement, ctx: unknown) => void }).mountSquadPanel(document.querySelector("main")!, {
       signal: new AbortController().signal, props: { agentId: "editor", sessionKey: "agent:editor:main" },
-      host: { request: async () => ({ matched: true, squad, squads: [] }) },
+      host: {
+        connection,
+        onEvent(name: string, cb: (data: unknown) => void) {
+          const listen = (e: Event) => cb((e as CustomEvent).detail);
+          events.addEventListener(name, listen);
+          return () => events.removeEventListener(name, listen);
+        },
+        request: async (method: string, params: unknown) => {
+          if (method === "approval.resolve") {
+            document.body.dataset.decision = JSON.stringify(params);
+            squad.pendingApprovals = [];
+            squad.live.activeCards = squad.live.activeCards.filter(card => card.id !== "held");
+            events.dispatchEvent(new CustomEvent("plugin.clawsquads.approval-settled", { detail: { squadId: squad.id } }));
+            return {};
+          }
+          if (method === "clawsquads.card.assign") {
+            assignments.push(params);
+            document.body.dataset.assignments = JSON.stringify(assignments);
+            await new Promise(resolve => window.addEventListener("finish", resolve, { once: true }));
+            return { started: true };
+          }
+          if (method === "clawsquads.squad.status") {
+            document.body.dataset.refreshes = String(Number(document.body.dataset.refreshes ?? 0) + 1);
+          }
+          return structuredClone({ matched: true, squad, squads: [] });
+        },
+      },
     });
   });
   await page.getByRole("button", { name: "Approve Send the report" }).waitFor({ timeout: 3000 });
@@ -52,4 +96,41 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
     expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.screenshot({ path: `tmp/session-panel-${width}.png` });
   }
+  const draft = page.getByLabel("Task to assign");
+  const select = page.getByLabel("Assign to member");
+  const submit = page.getByRole("button", { name: "Assign", exact: true });
+  await draft.fill("Prepare a summary");
+  expect(await select.inputValue()).toBe("editor");
+  await page.evaluate(() => window.dispatchEvent(new Event("changeRoster")));
+  await page.getByText("Writer", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 2000 });
+  expect(await select.inputValue()).toBe("");
+  expect(await select.locator('option[value="editor"]').count()).toBe(0);
+  expect(await draft.inputValue()).toBe("Prepare a summary");
+  expect(await page.getByRole("button", { name: "Approve Send the report" }).count()).toBe(0);
+  expect(await page.getByText("Send the report", { exact: true }).count()).toBe(1);
+  await select.selectOption("writer");
+  await page.evaluate(() => window.dispatchEvent(new Event("rename")));
+  await page.getByText("2 lanes").waitFor({ timeout: 2000 });
+  expect(await select.inputValue()).toBe("writer");
+  expect(await select.locator("option:checked").textContent()).toBe("Lead");
+  await submit.click();
+  await draft.fill("Next draft");
+  await page.locator(".cs-native-assign").dispatchEvent("submit");
+  await page.evaluate(() => window.dispatchEvent(new Event("finish")));
+  await page.getByText("Assigned to writer.").waitFor({ timeout: 2000 });
+  expect(JSON.parse((await page.locator("body").getAttribute("data-assignments"))!)).toEqual([
+    { member: "writer", task: "Prepare a summary", squadId: "studio" },
+  ]);
+  expect(await draft.inputValue()).toBe("Next draft");
+  const row = await page.getByText("Two entries ready for review.").elementHandle();
+  await page.locator('body[data-refreshes="3"]').waitFor({ timeout: 2000 });
+  expect(await row?.evaluate(node => node.isConnected)).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("completed")));
+  await page.getByText("Summary ready.").waitFor({ timeout: 2000 });
+  await page.getByRole("button", { name: "Approve Send the report" }).click({ timeout: 2000 });
+  await page.getByText("Send the report", { exact: true }).waitFor({ state: "detached", timeout: 2000 });
+  expect(JSON.parse((await page.locator("body").getAttribute("data-decision"))!)).toEqual({
+    id: "plugin:publish", kind: "plugin", decision: "allow-once",
+  });
+  expect(await draft.inputValue()).toBe("Next draft");
 });

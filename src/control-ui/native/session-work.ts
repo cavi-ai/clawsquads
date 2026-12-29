@@ -45,13 +45,15 @@ export function workSection(host: ControlUiHost, squad: SquadPayload): HTMLEleme
     if (item.result) info.append(el("span", "cs-native-result", item.result));
     if (item.update) info.append(el("span", "cs-native-result", `Latest update — ${item.update}`));
     const approvalId = item.approvalId;
+    if (approvalId && item.requestedAt) info.append(el("span", "cs-native-muted", "Requested " +
+      new Date(item.requestedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     if (approvalId && host.connection.canGrant) {
       const button = el("button", "cs-native-btn cs-native-btn--sm", item.status === "review" ? "Accept result" : "Retry once");
       button.type = "button";
       const status = el("span", "cs-native-muted");
       status.setAttribute("role", "status");
       button.addEventListener("click", async () => {
-        if (button.disabled) return;
+        if (button.disabled || !host.connection.canGrant) return;
         button.disabled = true;
         try {
           await acceptRequest(host, approvalId);

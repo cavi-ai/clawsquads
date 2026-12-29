@@ -50,6 +50,28 @@ const SUMMARY_MAX_CHARS = 4000;
 const inFlightRuns = new Map<string, { boardId: string; boardsDir: string; promise: Promise<void> }>();
 const pendingCompletions = new Map<string, Map<string, () => Promise<HostReply<boolean>>>>();
 
+// Ports are short-lived. The runner is shared by all ports of one plugin registration.
+type BoardListener = (boardId: string, cards: WorkboardCardRecord[], changed: WorkboardCardRecord[]) => void;
+const listeners = new WeakMap<BoardAdapterContext["run"], BoardListener>();
+
+export function onInternalBoardWrite(run: BoardAdapterContext["run"], listener: BoardListener) {
+  listeners.set(run, listener);
+  return () => {
+    if (listeners.get(run) === listener) listeners.delete(run);
+  };
+}
+
+function signalWrite(run: BoardAdapterContext["run"], id: string, before: WorkboardCardRecord[], saved: WorkboardCardRecord[]) {
+  const listener = listeners.get(run);
+  if (!listener) return;
+  try {
+    // Mutations replace card objects or append new ones. Never replay unchanged results.
+    listener(id, saved, saved.filter((card, i) => card !== before[i]));
+  } catch {
+    // A failed notification cannot turn a committed write into a failed assignment.
+  }
+}
+
 function refused(message: string) {
   return { ...fail(message), kind: "refused" as const };
 }
@@ -488,12 +510,14 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
   const withBoard: BoardTx = async (boardId, fn) => {
     if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
     try {
-      return await withBoardFileLock(boardFilePath(boardsDir, boardId), async () => {
+      const committed = await withBoardFileLock(boardFilePath(boardsDir, boardId), async () => {
         const cards = await readBoardCardsFile(boardsDir, boardId);
         const { result, save } = await fn(cards);
         if (save) await writeBoardCardsFile(boardsDir, boardId, save);
-        return result;
+        return { result, save, cards };
       });
+      if (committed.save) signalWrite(ctx.run, boardId, committed.cards, committed.save);
+      return committed.result;
     } catch (error) {
       return refused(formatErrorMessage(error));
     }

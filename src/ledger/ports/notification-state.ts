@@ -104,8 +104,9 @@ export function openNotificationState(db: DatabaseSync) {
         ON CONFLICT(binding) DO UPDATE SET expires = excluded.expires, attempts = 2
         WHERE approval IS NULL AND attempts = 1 AND expires <= ?`).run(binding, expires, now).changes === 1;
     },
-    accepted(binding: string, id: string, requestedAt?: number) {
-      db.prepare("UPDATE gate_prompts SET approval = ?, requested_at = ? WHERE binding = ?").run(id, requestedAt ?? null, binding);
+    accepted(binding: string, id: string, requestedAt?: number, expiresAt?: number) {
+      db.prepare("UPDATE gate_prompts SET approval = ?, requested_at = ?, expires = COALESCE(?, expires) WHERE binding = ?")
+        .run(id, requestedAt ?? null, expiresAt ?? null, binding);
     },
     settled(binding: string) {
       db.prepare("UPDATE gate_prompts SET approval = NULL, attempts = 0 WHERE binding = ?").run(binding);
