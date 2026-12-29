@@ -154,9 +154,8 @@ export function askAgentMarkup() {
   var askThemePick = askThemes.length
     ? '<div class="w-fields"><label>Naming theme<select data-ask-theme="1">' + askThemeOpts + "</select></label></div>"
     : "";
-  var askSentence = askThemeObj
-    ? "Set up a ClawSquad to <your goal> using a " + askThemeObj.id + " naming theme (give each agent a personal name separate from its role)"
-    : ASK_SENTENCE + " with themed personal names separate from roles";
+  var askSentence = ASK_SENTENCE + ". Invent a distinct personal name for each new agent and on-demand helper" +
+    (askThemeObj ? " using a " + askThemeObj.id + " theme." : " using a theme that fits the goal.");
   return (
     '<h4 id="ask-title">Give your agent a squad</h4>' + pick + askThemePick +
     '<p class="dim">Pick the agent you already work with. It plans a squad around itself with themed personal names separate from roles, and you approve the plan here.</p>' +

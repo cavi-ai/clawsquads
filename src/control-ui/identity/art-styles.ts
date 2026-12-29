@@ -1,5 +1,4 @@
-// Cohesive team art-style presets, avatar pack prompt builder, and playful name suggestions so
-// squads stay elite under the hood while feeling personable and fun on the surface.
+// Team art styles, naming theme labels, and avatar pack prompts.
 import path from "node:path";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 
@@ -66,105 +65,19 @@ export const TEAM_ART_STYLES: readonly TeamArtStyle[] = [
 export type NamingTheme = {
   id: string;
   label: string;
-  description: string;
-  names: readonly string[];
 };
 
-/** Personal name pools by theme — names stay distinct from job roles ("Atlas" for a researcher, never "Researcher"). */
+/** Theme labels for the operator's naming preference. */
 export const NAMING_THEMES: readonly NamingTheme[] = [
-  {
-    id: "studio",
-    label: "Creative Studio",
-    description: "Warm, memorable studio crew handles",
-    names: ["Atlas", "Nova", "Wren", "Sora", "Milo", "Juno", "Quill", "Koi", "Biscuit", "Ripley", "Clover", "Ember", "Nico", "Pip", "Mochi", "Ziggy"],
-  },
-  {
-    id: "hip-hop",
-    label: "Hip-Hop Crew",
-    description: "Classic MC, producer, and DJ-inspired handles",
-    names: ["Crate", "Vinyl", "Tempo", "Cipher", "Fader", "Groove", "Breaks", "Needle", "Spindle", "Bounce", "Pocket", "Chops", "Wax", "Scratch", "Boombap", "Echo"],
-  },
-  {
-    id: "cyberpunk",
-    label: "Cyberpunk",
-    description: "Sharp neon-future callsigns",
-    names: ["Vex", "Kestrel", "Nyra", "Cipher", "Nyx", "Jax", "Kael", "Sable", "Raze", "Onyx", "Talia", "Zero", "Vector", "Pulse", "Hex", "Kira"],
-  },
-  {
-    id: "mythology",
-    label: "Mythology",
-    description: "Timeless names drawn from world myth",
-    names: ["Athena", "Hermes", "Freya", "Orion", "Anubis", "Lyra", "Thoth", "Valkyrie", "Ceres", "Apollo", "Iris", "Siren", "Tiamat", "Fenrir", "Kalliope", "Zephyr"],
-  },
-  {
-    id: "noir",
-    label: "Noir Detective",
-    description: "Classic mid-century mystery surnames and aliases",
-    names: ["Marlowe", "Spade", "Vance", "Moreau", "Sutton", "Mercer", "Hollis", "Cross", "delacroix", "Vesper", "Keane", "Sloane", "Reno", "Larkin", "Caine", "Monroe"].map((n) => n[0]!.toUpperCase() + n.slice(1)),
-  },
-  {
-    id: "reef",
-    label: "Ocean & Reef",
-    description: "Coastal, tide, and reef-inspired names",
-    names: ["Coral", "Kelp", "Marlin", "Nautilus", "Cove", "Drift", "Bramble", "Pearl", "Manta", "Tide", "Skipper", "Oyster", "Lagoon", "Riptide", "Fin", "Current"],
-  },
-  {
-    id: "rpg",
-    label: "16-Bit Party",
-    description: "Classic RPG companion names",
-    names: ["Bramble", "Cedric", "Lyric", "Tamsin", "Garrick", "Rowan", "Vesper", "Orin", "Saffron", "Bram", "Elara", "Merek", "Kaelen", "Thorne", "Nadia", "Alder"],
-  },
-  {
-    id: "scifi",
-    label: "Starship Crew",
-    description: "Crisp orbital and deep-space callsigns",
-    names: ["Vega", "Altair", "Cassini", "Draco", "Helios", "Kepler", "Polaris", "Sirius", "Rigel", "Lyra", "Mira", "Orion", "Solis", "Titan", "Halley", "Nova"],
-  },
+  { id: "studio", label: "Creative Studio" },
+  { id: "hip-hop", label: "Hip-Hop Crew" },
+  { id: "cyberpunk", label: "Cyberpunk" },
+  { id: "mythology", label: "Mythology" },
+  { id: "noir", label: "Noir Detective" },
+  { id: "reef", label: "Ocean & Reef" },
+  { id: "rpg", label: "16-Bit Party" },
+  { id: "scifi", label: "Starship Crew" },
 ];
-
-export function findNamingTheme(themeId?: string): NamingTheme {
-  const key = (themeId ?? "").trim().toLowerCase();
-  return NAMING_THEMES.find((theme) => theme.id === key) ?? NAMING_THEMES[0]!;
-}
-
-/** Returns `count` unique personal names from `themeId`, avoiding anything in `exclude`. */
-export function pickThemedNames(themeId: string | undefined, count: number, exclude: readonly string[] = []): string[] {
-  const theme = findNamingTheme(themeId);
-  const taken = new Set(exclude.map((name) => name.trim().toLowerCase()).filter(Boolean));
-  const out: string[] = [];
-  for (const candidate of theme.names) {
-    if (out.length >= count) break;
-    const key = candidate.toLowerCase();
-    if (taken.has(key)) continue;
-    taken.add(key);
-    out.push(candidate);
-  }
-  let suffix = 2;
-  let index = 0;
-  while (out.length < count) {
-    const base = theme.names[index % theme.names.length]!;
-    const candidate = `${base} ${suffix}`;
-    const key = candidate.toLowerCase();
-    if (!taken.has(key)) {
-      taken.add(key);
-      out.push(candidate);
-    }
-    index += 1;
-    if (index % theme.names.length === 0) suffix += 1;
-  }
-  return out;
-}
-
-export const FUN_NAME_POOLS: Record<string, readonly string[]> = {
-  coordinator: ["Captain Cue", "Maestro", "Skipper", "Showrunner", "Orbit", "Conductor", "Beacon", "Tempo"],
-  writer: ["Inkwell", "Quill", "Punchline", "Drafty", "Cadence", "Scribe", "Fable", "Witty"],
-  editor: ["Splice", "Framecut", "Montage", "Razor", "Reel", "Timeline", "Trim", "Ripple"],
-  audio: ["Bassline", "Sonar", "Reverb", "Patch", "Foley", "Synth", "Echo", "Groove"],
-  visual: ["Prism", "Pixel", "Aperture", "Chroma", "Lumen", "Brush", "Canvas", "Spark"],
-  research: ["Atlas", "Compass", "Index", "Scout", "Cipher", "Beacon", "Meridian", "Catalog"],
-  qa: ["Hawk", "Checksum", "Verve", "Signal", "Lint", "Sentinel", "Gauge", "Proof"],
-  general: ["Milo", "Nova", "Biscuit", "Pip", "Koi", "Sora", "Wren", "Ziggy", "Mochi", "Ripley"],
-};
 
 export const MAX_CUSTOM_STYLE_CHARS = 800;
 

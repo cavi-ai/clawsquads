@@ -385,8 +385,7 @@ function fieldMarkup(key, value, form) {
       : "";
     return (
       '<div class="field"><label class="lbl" for="member-name">' + esc(label) + '</label>' +
-      '<div class="name-row"><input id="member-name" data-f="name" value="' + esc(value) + '" placeholder="Personal name">' +
-      '<button type="button" class="btn ghost sm fun-name-btn" data-fun-name="' + esc(form.id || "") + '">🎲 Suggest name</button></div>' +
+      '<input id="member-name" data-f="name" value="' + esc(value) + '" placeholder="Personal name">' +
       idHint + "</div>" +
       findingsHtml
     );

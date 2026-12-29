@@ -6,7 +6,6 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../../api.js";
-import { findNamingTheme, NAMING_THEMES, pickThemedNames } from "../../../src/control-ui/identity/art-styles.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { buildPanelSnapshot } from "../../../src/control-ui/panel/panel-data.js";
@@ -54,17 +53,13 @@ function makeManifest() {
 }
 
 describe("naming themes", () => {
-  it("provides unique personal names separate from roles and avoids exclusions", () => {
-    expect(NAMING_THEMES.length).toBeGreaterThanOrEqual(8);
-    expect(findNamingTheme("hip-hop").id).toBe("hip-hop");
-    const picked = pickThemedNames("hip-hop", 5, ["Crate", "Vinyl"]);
-    expect(picked).toHaveLength(5);
-    expect(new Set(picked).size).toBe(5);
-    expect(picked).not.toContain("Crate");
-    expect(picked).not.toContain("Vinyl");
-    // Wraps cleanly past pool length without duplicates.
-    const many = pickThemedNames("studio", 25);
-    expect(new Set(many).size).toBe(25);
+  it("serves only theme IDs and labels to the panel", async () => {
+    const { getRoute } = setupPanelRoutes();
+    const html = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?squad=media`));
+    expect(html.status).toBe(200);
+    const themes = JSON.parse(/<script type="application\/json" id="naming-themes">([^<]+)<\/script>/.exec(html.text)![1]!);
+    expect(themes).toContainEqual({ id: "hip-hop", label: "Hip-Hop Crew" });
+    for (const theme of themes) expect(Object.keys(theme).sort()).toEqual(["id", "label"]);
   });
 });
 
@@ -502,6 +497,15 @@ describe("agent card routes & rename synchronization", () => {
     expect(await career.locator(".tc-life-grid .tc-meter").count()).toBe(1);
     await page.keyboard.press("Escape");
 
+    await trigger.press("Enter");
+    await front.getByRole("button", { name: "Edit", exact: true }).click();
+    const drawer = page.locator("#drawer");
+    const memberName = drawer.getByPlaceholder("Personal name");
+    expect(await memberName.inputValue()).toBe("");
+    expect(await drawer.getByRole("button", { name: /suggest name/i }).count()).toBe(0);
+    await memberName.fill("Harbor");
+    expect(await memberName.inputValue()).toBe("Harbor");
+
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#create`);
     const setup = page.locator("#view-create");
     await setup.locator('select[data-f="preset"]').selectOption({ index: 1 });
@@ -510,12 +514,13 @@ describe("agent card routes & rename synchronization", () => {
     await theme.selectOption("hip-hop");
     await look.selectOption({ index: 1 });
     expect(await theme.inputValue()).toBe("hip-hop");
-    await theme.selectOption("");
-    await setup.getByRole("button", { name: /generate themed names/i }).click();
-    expect(await theme.inputValue()).toBe(NAMING_THEMES[0]!.id);
-    expect(await setup.locator("[data-member-name]").first().inputValue()).not.toBe("");
+    expect(await setup.getByRole("button", { name: /generate themed names/i }).count()).toBe(0);
+    const setupName = setup.locator("[data-member-name]").first();
+    expect(await setupName.inputValue()).toBe("");
+    await setupName.fill("Harbor");
     await look.selectOption({ index: 0 });
-    expect(await theme.inputValue()).toBe(NAMING_THEMES[0]!.id);
+    expect(await theme.inputValue()).toBe("hip-hop");
+    expect(await setupName.inputValue()).toBe("Harbor");
   }, 20_000);
 
   it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps long member matrices scrollable and renders checked roster coverage", async ({ onTestFinished }) => {

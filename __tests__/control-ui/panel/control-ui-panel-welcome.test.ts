@@ -36,9 +36,9 @@ describe("welcome", () => {
     expect(html).toContain('data-w-custom="1"');
   });
 
-  const askView = (proposer: Record<string, unknown>) => {
+  const askView = (proposer: Record<string, unknown>, askTheme?: string) => {
     const agents = { ok: true, data: [{ id: "aide", name: "Aide" }, { id: "main", name: "Molty", isDefault: true, proposer }] };
-    return loadView({ stock: STOCK, catalog: { agents }, proposals: [] }, { configured: false }).createViewMarkup();
+    return loadView({ stock: STOCK, catalog: { agents }, proposals: [], askTheme }, { configured: false }).createViewMarkup();
   };
 
   it("leads with the ask path and offers access to a default agent that lacks the tools", () => {
@@ -56,6 +56,10 @@ describe("welcome", () => {
     const html = askView({ ready: true, missing: [] });
     expect(html).toContain("Ready to plan");
     expect(html).not.toContain("data-ask-grant");
+    expect(html).toContain("Invent a distinct personal name for each new agent and on-demand helper using a theme that fits the goal.");
+    expect(askView({ ready: true }, "hip-hop")).toContain(
+      "Invent a distinct personal name for each new agent and on-demand helper using a hip-hop theme.",
+    );
   });
 
   it("names a deny rule instead of offering access, over the global line", () => {
