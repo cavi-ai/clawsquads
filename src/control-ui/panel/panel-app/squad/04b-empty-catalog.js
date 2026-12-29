@@ -156,7 +156,7 @@ export function findMember(id) {
   }
   return null;
 }
-function findSharedMember(id) {
+export function findSharedMember(id) {
   var list = SNAPSHOT.manifest && SNAPSHOT.manifest.sharedMembers;
   if (!Array.isArray(list)) return null;
   for (var i = 0; i < list.length; i++) {
@@ -581,20 +581,21 @@ export function renderSharedServicesView() {
     var inCards = "";
     for (var i = 0; i < inbound.length; i++) {
       var ref = inbound[i];
-      var liveInfo = memberLive(ref.id);
-      var gw = gwStatus(ref.id);
+      var allowed = authorized.includes(ref.id);
+      var liveInfo = allowed ? memberLive(ref.id) : {};
+      var gw = allowed ? gwStatus(ref.id) : null;
       var count = 0;
       if (liveInfo.c && liveInfo.c.counts) {
         for (var ck in liveInfo.c.counts) count += liveInfo.c.counts[ck];
       }
       var gwWord = gw === null ? "Status unknown" : gw ? "On gateway" : "Not on gateway";
       var meta = '<span class="shared-chip">Shared · from ' + esc(ref.homeSquad) + "</span>";
-      meta += '<span class="chip">' + (authorized.includes(ref.id) ? "Authorized" : "Authorization required") + "</span>";
+      meta += '<span class="chip">' + (allowed ? "Authorized" : "Authorization required") + "</span>";
       if (ref.role) meta += '<span class="chip">' + esc(ref.role) + "</span>";
       if (ref.domain) meta += '<span class="chip">' + esc(ref.domain) + "</span>";
       inCards +=
         '<article class="shared-card">' +
-        '<div class="shared-card-head"><b>' + esc(displayNameOf(ref.id)) + '</b><span class="pill ' + (gw === true ? "ok" : gw === false ? "ko" : "dim") + '"><i></i>' + esc(gwWord) + "</span></div>" +
+        '<div class="shared-card-head"><b>' + esc(allowed ? displayNameOf(ref.id) : ref.id) + '</b><span class="pill ' + (gw === true ? "ok" : gw === false ? "ko" : "dim") + '"><i></i>' + esc(gwWord) + "</span></div>" +
         '<div class="shared-card-meta">' + meta + "</div>" +
         '<div class="shared-card-foot"><span>ID: ' + esc(ref.id) + "</span><span>" + esc(count + (count === 1 ? " card" : " cards")) + "</span></div>" +
         '<div class="shared-card-meta"><button type="button" class="btn ghost sm" data-id="' + esc(ref.id) + '">Inspect</button></div>' +

@@ -2,10 +2,10 @@ import { capitalize, formForArchetype, formForEphemeral, formForHostAgent, formF
 import { PANEL_VALUES } from "../../panel-values.js";
 import { SNAPSHOT, esc, faceMarkup, state, updatedFooter } from "../core/01-squad-query.js";
 import { existingLeadDomains, squadFormWithProjects } from "../core/01b-creature-face.js";
-import { formForAssign, formForIdentity, formForTemplate, hostAddPick, memberCard } from "./02-form-for-host-agent.js";
+import { formForAssign, formForIdentity, formForTemplate, hostAddPick, memberCard, selectedMemberModel } from "./02-form-for-host-agent.js";
 import { renderGuardDrawer } from "./02b-preserved-work-task.js";
 import { displayNameOf } from "../journey/03-card-retry-button.js";
-import { catalogOrLoading, findEphemeral, findMember, gatewayKnownCount, renderWiring, totalFacts } from "../squad/04b-empty-catalog.js";
+import { catalogOrLoading, findEphemeral, findMember, findSharedMember, gatewayKnownCount, renderWiring, totalFacts } from "../squad/04b-empty-catalog.js";
 import { memberCardInner } from "../squad/05-member-status.js";
 import { renderMemberFacts, upCommand } from "../squad/05b-away-recap-markup.js";
 import { addNewMarkup, addWhoMarkup, findArchetype, hasUsableHostAgent, renderDiscoverEphemerals, renderEphemeralFacts, renderShapePicker } from "../squad/06-render-ephemeral-facts.js";
@@ -333,6 +333,16 @@ export function renderDrawer() {
   var id = state.node;
   var member = findMember(id);
   if (member) return renderForm(formForMember(SNAPSHOT, id), renderMemberFacts(member), faceMarkup(member));
+  var shared = findSharedMember(id);
+  if (shared) {
+    var authorized = (SNAPSHOT.authorizedSharedMembers || []).includes(id);
+    return '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>' +
+      "<h2>" + esc(authorized ? displayNameOf(id) : id) + "</h2>" +
+      '<p class="mlede">' + esc([shared.role, shared.homeSquad].filter(Boolean).join(" · ")) + "</p>" +
+      (authorized
+        ? '<div class="kv"><span>Model</span><span>' + esc(selectedMemberModel(shared) || "Unknown") + "</span></div>"
+        : '<p class="dim">Authorization required</p>');
+  }
   var eph = findEphemeral(id);
   if (eph) return renderForm(formForEphemeral(SNAPSHOT, id), renderEphemeralFacts(eph), faceMarkup(eph));
   return '<button type="button" class="x" data-close="1" aria-label="Close">✕</button><p class="dim">Unknown node: ' + esc(id) + "</p>";
@@ -364,7 +374,7 @@ function memoryScopesMarkup() {
   var workflows = Array.isArray(manifest.workflows) ? manifest.workflows : [];
   var totalRoster = members.length + ephs.length;
   var withModels = 0;
-  for (var mi = 0; mi < members.length; mi++) if (members[mi] && members[mi].model) withModels++;
+  for (var mi = 0; mi < members.length; mi++) if (members[mi] && selectedMemberModel(members[mi])) withModels++;
   var ephModels = 0, ephTools = 0, ephSkills = 0, ephTimeouts = 0, ephCovered = 0;
   var doctor = new Set((SNAPSHOT.doctor || []).map(function (finding) { return finding.code + ":" + finding.path; }));
   var wfRefs = new Set();

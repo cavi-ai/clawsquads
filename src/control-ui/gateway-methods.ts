@@ -6,12 +6,14 @@ import type { NotificationState } from "../ledger/ports/notification-state.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { workflowReviewQueue } from "../workflow/workflow-gates.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
-import { lookupNativeWorkboardBoard, memberSessionSquad, isAuthorizedConsumer, type SquadRegistry } from "../squad/squad-registry.js";
-import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { workboardSessionBoardLookup, type WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { agentEntry } from "../host/host-sandbox.js";
+import { explainMemberModel } from "../squad/routing/member-model.js";
+import { authorizedSharedHome, authorizedSharedIds, lookupNativeWorkboardBoard, memberSessionSquad, routerFor, sessionSquadId, type SquadRegistry } from "../squad/squad-registry.js";
 import { cardDecision, cardOutcome } from "../workboard/card-outcome.js";
 import { bindingFor } from "../notifications.js";
 import { computeWaves } from "../squad/squad-workflow.js";
@@ -74,12 +76,8 @@ export type SquadGatewayMethodDeps = {
 const USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 function extractAgentId(params: Record<string, unknown> | undefined): string | undefined {
-  const direct = trimmedString(params?.agentId);
-  if (direct) return direct;
   const sessionKey = trimmedString(params?.sessionKey);
-  if (!sessionKey) return undefined;
-  const match = /^agent:([^:]+):/.exec(sessionKey);
-  return match?.[1] || undefined;
+  return sessionKey?.match(/^agent:([^:]+):/)?.[1] ?? trimmedString(params?.agentId);
 }
 
 function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ steps: infer S }> | undefined ? S : never): string[][] {
@@ -137,7 +135,7 @@ function listSquadSummaries(registry: SquadRegistry) {
     .map((entry) => ({
       id: entry.manifest.id,
       name: entry.manifest.name ?? entry.manifest.id,
-      memberCount: listFirstClassMembers(entry.manifest).length,
+      memberCount: listFirstClassMembers(entry.manifest).length + authorizedSharedIds(registry, entry.manifest).length,
       workflowCount: listWorkflows(entry.manifest).length,
     }));
 }
@@ -162,17 +160,38 @@ async function serializeSquad(
     }
   }
   const liveSummary = summarizeLive(live, manifest, deps.readApprovalRequest);
-  const members = listFirstClassMembers(manifest).map((m) => ({
+  let hostConfig: unknown;
+  try {
+    hostConfig = deps.readHostConfig?.();
+  } catch {
+    // Settings can be unavailable while the gateway reloads.
+  }
+  const modelFor = (owner: SquadManifest, id: string) => {
+    const observed = live?.gateway.ok ? live.gateway.data[id]?.model : undefined;
+    if (observed && (!options?.preferCachedLive || !agentEntry(hostConfig, id))) return observed;
+    return explainMemberModel(owner, id, hostConfig).model ?? observed ?? null;
+  };
+  const owned = listFirstClassMembers(manifest).map((m) => ({
     id: m.id,
     name: m.identity?.name ?? m.id,
     emoji: m.identity?.emoji ?? null,
     tier: m.tier,
     role: m.role ?? (m.tier === "coordinator" ? "coordinator" : "specialist"),
     domain: m.domain ?? null,
-    model: (live?.gateway.ok ? live.gateway.data[m.id]?.model : undefined) ?? m.model ?? null,
+    model: modelFor(manifest, m.id),
     laneCount: profilesForCaller(manifest, m.id).length,
     known: liveSummary ? Boolean(liveSummary.memberStates[m.id]) : null,
   }));
+  const shared = listSharedMembers(manifest).flatMap(ref => {
+    const home = authorizedSharedHome(deps.registry, manifest, ref.id);
+    if (!home) return [];
+    return [{
+      id: ref.id, name: ref.id, emoji: null, tier: "specialist", role: ref.role ?? "specialist",
+      domain: ref.domain ?? null, homeSquad: home.id, model: modelFor(home, ref.id), laneCount: 0,
+      known: liveSummary ? Boolean(liveSummary.memberStates[ref.id]) : null,
+    }];
+  });
+  const members = [...owned, ...shared];
   const latestGrades = deps.ledger.unavailable
     ? []
     : deps.ledger.listWorkflowGrades({ squad: manifest.id, limit: 100 });
@@ -325,24 +344,14 @@ function summarizeUsage(manifest: SquadManifest, ledger: Ledger) {
   return { squadId: manifest.id, available: true, windowDays: 30, runs, tokens, byMember };
 }
 
-async function sessionSquad(deps: SquadGatewayMethodDeps, agentId: string | undefined, sessionKey?: string) {
-  if (!agentId) return null;
-  const home = deps.registry.byMember(agentId)?.manifest;
-  if (!home) return null;
-  return memberSessionSquad(home, agentId, sessionKey, {
-    squadForId: (id) => deps.registry.get(id)?.manifest,
-    squadIds: () => deps.registry.list().map((entry) => entry.id),
-    isAuthorizedConsumer: (id, squad) => isAuthorizedConsumer(deps.registry, id, squad),
-  }, await lookupNativeWorkboardBoard(sessionKey, deps.workboardSessionBoard));
-}
-
-/** Registers ClawSquads' official Gateway RPC methods for native Sessions panels and dashboard widgets. */
-export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadGatewayMethodDeps): void {
-  if (typeof api.registerGatewayMethod !== "function") return;
-
+function registerSquadStatusMethods(
+  deps: SquadGatewayMethodDeps,
+  { method, squad, squadOrFirst }: ReturnType<typeof methodKit>,
+): void {
   const build = currentBuildInfo();
   const boardChanges = new Map<string, { epoch: string; cardsRevision: number }>();
-  const { method, squad, squadOrFirst } = methodKit(api, deps.registry);
+  const router = routerFor(deps.registry);
+  const boardFor = deps.workboardSessionBoard ?? (deps.callGateway && workboardSessionBoardLookup(deps.callGateway));
 
   method("clawsquads.squad.status", "operator.read", async (params) => {
     const manifest = squadOrFirst(params);
@@ -364,9 +373,14 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
 
   method("clawsquads.squad.forSession", "operator.read", async (params) => {
     const agentId = extractAgentId(params);
-    const matched = await sessionSquad(deps, agentId, trimmedString(params?.sessionKey));
     const squadId = trimmedString(params?.squadId);
-    const manifest = squadId ? squad(squadId) : matched ?? resolveTargetManifest(deps.registry, undefined);
+    const sessionKey = trimmedString(params?.sessionKey);
+    const home = agentId ? router.squadFor(agentId) : null;
+    const matched = !squadId && home && agentId
+      ? memberSessionSquad(home, agentId, sessionKey, router, await lookupNativeWorkboardBoard(sessionKey, boardFor))
+      : home;
+    const fallback = !squadId && !home && !sessionSquadId(sessionKey);
+    const manifest = squadId ? squad(squadId) : fallback ? resolveTargetManifest(deps.registry, undefined) : matched;
     return {
       matched: Boolean(matched),
       agentId: agentId ?? null,
@@ -374,6 +388,15 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
       squads: listSquadSummaries(deps.registry),
     };
   });
+}
+
+/** Registers ClawSquads' official Gateway RPC methods for native Sessions panels and dashboard widgets. */
+export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadGatewayMethodDeps): void {
+  if (typeof api.registerGatewayMethod !== "function") return;
+
+  const methods = methodKit(api, deps.registry);
+  const { method, squad, squadOrFirst } = methods;
+  registerSquadStatusMethods(deps, methods);
 
   method("clawsquads.workflows.list", "operator.read", async (params) => {
     const manifest = squadOrFirst(params);

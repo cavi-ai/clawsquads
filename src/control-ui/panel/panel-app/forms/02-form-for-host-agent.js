@@ -111,6 +111,19 @@ export function readyCardCount(live) {
   return total;
 }
 
+export function memberModel(member, live, catalogAgents) {
+  var id = member.id;
+  var gateway = live && live.gateway && live.gateway.ok && live.gateway.data[id];
+  var agent = (catalogAgents || []).find(function (entry) { return entry.id === id; });
+  var route = live && live.matrix && live.matrix.routes && live.matrix.routes[id];
+  return (gateway && gateway.model) || (agent && agent.model) || (route && route.model) || member.model || "";
+}
+
+export function selectedMemberModel(member) {
+  var agents = state.catalog && state.catalog.agents;
+  return memberModel(member, state.live, agents && agents.ok ? agents.data : []);
+}
+
 /** One SQUAD/MEMBERS card's fields, pure over snapshot/live/catalogAgents. id names a member or ephemeral, null when neither has it.
  * name/model prefer live gateway data, then the catalog, then the manifest, then id/"Unknown"; workspace follows the same chain,
  * basenamed (an agent member's private workspace is <privateRoot>/<id>). */
@@ -178,8 +191,7 @@ export function memberCard(snapshot, live, catalogAgents, id) {
     member.displayName ||
     "";
   name = name && name !== id ? name : humanizeId(id);
-  var hostModel = (g && g.model) || (catalogAgent && catalogAgent.model) || "";
-  var model = hostModel || (route && route.model) || member.model || "Unknown";
+  var model = memberModel(member, live, catalogAgents) || "Unknown";
   var hostWorkspace = (g && g.workspace) || (catalogAgent && catalogAgent.workspace) || "";
   var workspace = hostOwned ? workspaceBasename(hostWorkspace) : id;
   var gateway = !live || !live.gateway || !live.gateway.ok ? "unknown" : g && g.known ? "ok" : "ko";

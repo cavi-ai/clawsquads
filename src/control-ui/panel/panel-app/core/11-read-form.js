@@ -15,10 +15,12 @@ export function readForm() {
   var drawer = document.getElementById("drawer");
   var inputs = drawer.querySelectorAll("[data-f]");
   var out = {};
+  var initialModel;
   var checkboxGroups = {};
   for (var i = 0; i < inputs.length; i++) {
     var el = inputs[i];
     var key = el.dataset.f;
+    if (key === "model") initialModel = el.parentElement?.dataset?.initialModel;
     if (el.type === "checkbox") {
       if (!checkboxGroups[key]) checkboxGroups[key] = [];
       if (el.checked) checkboxGroups[key].push(el.value);
@@ -41,6 +43,8 @@ export function readForm() {
     var ckey = custom.dataset.fCustom;
     if (out[ckey] === CUSTOM_SENTINEL) out[ckey] = custom.value;
   }
+  // A refresh must not turn the displayed OpenClaw model into a pending edit.
+  if (initialModel !== undefined && out.model === initialModel) delete out.model;
   if (Object.prototype.hasOwnProperty.call(out, "skillsOther")) {
     out.skills = (checkboxGroups.skills || []).concat(splitList(out.skillsOther)).join(", ");
   }
@@ -100,7 +104,7 @@ export function syncMemberRuntime() {
 /** The NodeForm the drawer is currently showing, with live DOM values merged over the base
  * (state.node / state.add) form — including the operator-typed id for a new node, or (the
  * Existing-agent form) the currently chosen hostAgent standing in for one.
- * @returns {import("../../../../tab-rules/edit-model.js").NodeForm | null} */
+ * @returns {(import("../../../../tab-rules/edit-model.js").NodeForm & { editModel?: string }) | null} */
 export function currentForm() {
   var base = null;
   var pick = state.add ? hostAddPick() : "";
@@ -132,7 +136,8 @@ export function currentForm() {
   var id = base.id;
   if (fields.source === "host") id = fields.hostAgent || "";
   else if (base.isNew && live.id !== undefined) id = live.id;
-  return { kind: base.kind, id: id, isNew: base.isNew, fields: fields };
+  var changed = base.kind === "member" && !base.isNew && live.model !== undefined;
+  return { kind: base.kind, id: id, isNew: base.isNew, fields: fields, ...(changed ? { editModel: live.model } : {}) };
 }
 
 /** Hands the browser a file to save. */
@@ -276,7 +281,7 @@ export async function post(path, body, at, stale, _retried) {
       reasons = [message || "The gateway refused the request (HTTP " + r.status + ")."];
     }
     parsed.errors = reasons;
-    var refreshed = (parsed.code === "conflict" || parsed.code === "identity-sync") && !!parsed.snapshot;
+    var refreshed = (parsed.code === "conflict" || parsed.code === "identity-sync" || parsed.code === "model-sync") && !!parsed.snapshot;
     if (refreshed) {
       Object.assign(SNAPSHOT, parsed.snapshot);
       applySkin(SNAPSHOT.skin);

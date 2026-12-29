@@ -150,6 +150,28 @@ describe("runPanelAction: model-suggest and model-suggest-apply", () => {
     expect((refused as { errors: string[] }).errors[0]).toMatch(/local/i);
   });
 
+  it("updates only the selected managed agent when a suggestion is accepted", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-model-agent-"));
+    tmpRoots.push(dir);
+    const manifestPath = path.join(dir, "squad.json");
+    const squad = mediaSquad({ specialists: [{ id: "writer", source: "host", role: "writer" }] });
+    await writeManifestAtomic(manifestPath, squad, { actor: "test" });
+    const entries = { "media-lead": { model: "alpha/reasoning-pro" }, writer: { model: "beta/media-omni" } };
+    const host = { agents: { entries } };
+    const { deps } = harness({
+      manifestPath, writeManifest: writeManifestAtomic, readHostConfig: () => host,
+      mutateConfig: async ({ mutate }) => mutate(host),
+      readModelCatalog: async () => JSON.parse(CATALOG_JSON).models,
+    }, squad);
+    const accept = (id: string) => runPanelAction(deps, "model-suggest-apply", {
+      baseDigest: savedManifestDigest(squad), updates: [{ id, model: "gamma/fast-mini" }],
+    });
+    expect(await accept("writer")).toMatchObject({ ok: false });
+    expect(await accept("media-lead")).toMatchObject({ ok: true });
+    expect(entries.writer.model).toBe("beta/media-omni");
+    expect(entries["media-lead"].model).toBe("gamma/fast-mini");
+  });
+
   it("writes valid updates atomically against the reviewed manifest revision", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-model-apply-"));
     tmpRoots.push(dir);

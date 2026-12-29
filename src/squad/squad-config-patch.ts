@@ -14,6 +14,7 @@
 // its own binds, and its mode, backend, image and network are never written.
 import { applyAttachedToolPolicy, mergeStrings, undoAttachedToolPolicy, type AttachedPolicyChange } from "./member-tool-policy.js";
 import { BIND_ALLOWLIST_KEY } from "../host/host-config-schema.js";
+import { configuredModel, setAgentPrimary } from "../host/catalog/model-catalog.js";
 import { effortToThinking, type ThinkingLevel } from "../manifest/squad-manifest.js";
 import { backingIdsForMember } from "../profiles/ephemeral/ephemeral-backing.js";
 import type { SquadConfiguredAction } from "./lifecycle/squad-plan.js";
@@ -73,7 +74,11 @@ export type SquadMemberSubagents = {
   delegateToolsWithoutOwnAllowlist?: boolean;
 };
 
+// A new template arrives with its own primary. Keep this write instruction out of host JSON.
+const initialTemplateModel = Symbol("initialTemplateModel");
+
 export type SquadMemberConfigEntry = {
+  [initialTemplateModel]?: boolean;
   model?: string;
   thinkingDefault?: ThinkingLevel;
   /**
@@ -136,6 +141,9 @@ export type SquadMemberConfigPatch = {
 };
 
 export type BuildMemberConfigPatchOptions = {
+  hasModel?: (agentId: string) => boolean;
+  /** Whether the agent was registered before provisioning. */
+  hasAgent?: (agentId: string) => boolean;
   /** Explicit setup choice for managed members. Adopted agents retain the host mode. */
   sandboxEnabled?: boolean;
   /**
@@ -222,7 +230,9 @@ export function buildMemberConfigPatch(
       ...delegation,
       ...memory,
       tools,
-      ...(action.kind !== "attach" && action.model ? { model: action.model } : {}),
+      ...(action.kind !== "attach" && action.model && !options.hasModel?.(action.agentId)
+        ? { model: action.model, ...(action.kind === "template" && !options.hasAgent?.(action.agentId) ? { [initialTemplateModel]: true } : {}) }
+        : {}),
       ...(action.effort ? { thinkingDefault: effortToThinking(action.effort) } : {}),
     };
     if (!sandboxed || !mount) {
@@ -425,12 +435,9 @@ export function applyMemberConfigPatch(
   const entries = (agents.entries ??= {});
   for (const [id, entry] of Object.entries(patch.agents.entries)) {
     const target = (entries[id] ??= {});
-    if (entry.model !== undefined) {
-      if (target.model && typeof target.model === "object" && !Array.isArray(target.model)) {
-        (target.model as Record<string, unknown>).primary = entry.model;
-      } else {
-        target.model = entry.model;
-      }
+    // A primary may have changed between preview and the locked write.
+    if (entry.model !== undefined && (entry[initialTemplateModel] || !configuredModel(target.model))) {
+      setAgentPrimary(target, entry.model);
     }
     if (entry.thinkingDefault !== undefined) target.thinkingDefault = entry.thinkingDefault;
     const attached = Boolean(options.attachedIds?.has(id));
