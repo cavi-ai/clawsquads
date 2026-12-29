@@ -8,7 +8,7 @@ order: 12
 
 ## Setup
 
-Requirements: Node.js 22 or later and pnpm 10.
+Requirements: Node.js 24.16 or later on 24.x, or 26.1 or later (CI runs 26), and pnpm 10.
 
 ```sh
 pnpm install --frozen-lockfile
