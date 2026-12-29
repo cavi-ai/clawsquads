@@ -101,7 +101,7 @@ describe("Option B multi-team shared specialists", () => {
     const registry = await writeRegistry([home, consumer]);
     const router = routerFor(registry);
     const cardId = "12345678-1234-4234-8234-123456789abc";
-    const sessionKey = `agent:scout:subagent:workboard-shared-services-${cardId}`;
+    let sessionKey = `agent:scout:subagent:workboard-shared-services-${cardId}`;
     const sessionCard = { id: cardId, sessionKey, metadata: { automation: { boardId: consumerId } } };
     const call = vi.fn(async () => ({ cards: [sessionCard] }));
     const workboardSessionBoard = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
@@ -126,20 +126,20 @@ describe("Option B multi-team shared specialists", () => {
       expect((await recall()).details.hits).toMatchObject([{ id: shared.id }]);
       expect(await prompt()).toMatchObject({ appendSystemContext: expect.stringContaining("consumer squad `shared--services`") });
       expect(call).toHaveBeenCalledWith("workboard.cards.list", { sessionKey }, expect.anything());
-
       await fs.unlink(registry.get(consumer.id)!.path);
       registry.invalidate();
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
       expect(await prompt()).toBeUndefined();
       expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: sessionKey })).toEqual([]);
+
+      sessionKey = sessionKey.replace(cardId, "22345678-1234-4234-8234-123456789abc");
       call.mockRejectedValue(new Error("gateway timeout"));
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
-
       call.mockResolvedValue({ cards: [] });
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
-      call.mockResolvedValue({ cards: [{ ...sessionCard, id: "wrong-card", metadata: { automation: { boardId: home.id } } }] });
+      call.mockResolvedValue({ cards: [{ ...sessionCard, id: "wrong-card", sessionKey, metadata: { automation: { boardId: home.id } } }] });
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
-      call.mockResolvedValue({ cards: [{ ...sessionCard, metadata: { automation: { boardId: home.id } } }] });
+      call.mockResolvedValue({ cards: [{ ...sessionCard, id: "22345678-1234-4234-8234-123456789abc", sessionKey, metadata: { automation: { boardId: home.id } } }] });
       expect((await recall()).details.hits).toMatchObject([{ text: "private native token42" }]);
     } finally {
       homeStore.close();

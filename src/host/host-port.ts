@@ -193,9 +193,15 @@ type Page = {
 /** The persisted board for this card and session, or null if the association cannot be verified. */
 export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null>;
 
+/** How long a verified card board is reused. A card's board and session do not change while it runs. */
+const SESSION_BOARD_TTL_MS = 5 * 60_000;
+const SESSION_BOARD_CACHE_MAX = 256;
+
 /** Read the persisted card association because the session key encodes a sanitized board ID. */
-export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSessionBoardLookup {
-  return async (sessionKey, cardId) => {
+export function workboardSessionBoardLookup(call: GatewayRpcCaller, now: () => number = Date.now): WorkboardSessionBoardLookup {
+  const verified = new Map<string, { board: string; at: number }>();
+  const pending = new Map<string, Promise<string | null>>();
+  const read = async (sessionKey: string, cardId: string): Promise<string | null> => {
     const readSession = () => call<Page>("workboard.cards.list", { sessionKey }, { timeoutMs: 3_000, fallbackToCli: false });
     try {
       const page = await readSession().catch((error: unknown) => {
@@ -210,6 +216,24 @@ export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSe
     } catch {
       return null;
     }
+  };
+  // Only a verified board is kept: a refusal or failure is asked again on the next call.
+  return (sessionKey, cardId) => {
+    const key = `${sessionKey}\n${cardId}`;
+    const hit = verified.get(key);
+    if (hit && now() - hit.at < SESSION_BOARD_TTL_MS) return Promise.resolve(hit.board);
+    const inFlight = pending.get(key);
+    if (inFlight) return inFlight;
+    const next = read(sessionKey, cardId).then((board) => {
+      verified.delete(key);
+      if (board !== null) {
+        if (verified.size >= SESSION_BOARD_CACHE_MAX) verified.delete(verified.keys().next().value!);
+        verified.set(key, { board, at: now() });
+      }
+      return board;
+    }).finally(() => pending.delete(key));
+    pending.set(key, next);
+    return next;
   };
 }
 

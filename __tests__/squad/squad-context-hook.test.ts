@@ -226,7 +226,7 @@ describe("native Workboard card sessions", () => {
     const registry = await writeRegistry([home, alpha]);
     const router = routerFor(registry);
     const cardId = "12345678-1234-4234-8234-123456789abc";
-    const sessionKey = `agent:scout:subagent:workboard-${home.id}-${cardId}`;
+    let sessionKey = `agent:scout:subagent:workboard-${home.id}-${cardId}`;
     const card = { id: cardId, sessionKey, metadata: { automation: { boardId: home.id } } };
     const call = vi.fn(async () => ({ cards: [card] }));
     const workboardSessionBoard = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
@@ -244,14 +244,14 @@ describe("native Workboard card sessions", () => {
       const prompt = () => emit("before_prompt_build", {}, { agentId: "scout", sessionKey });
       call.mockRejectedValueOnce(new Error("gateway timeout"));
       expect((await recall()).details.hits).toMatchObject([{ text: "private fallback token43" }]);
-      call.mockRejectedValueOnce(new Error("gateway timeout"));
+      call.mockRejectedValue(new Error("gateway timeout"));
       expect(await prompt()).toMatchObject({
         appendSystemContext: expect.stringContaining(home.id),
       });
       expect(call).toHaveBeenCalledWith("workboard.cards.list", { sessionKey }, expect.anything());
-      expect(call).toHaveBeenCalledTimes(4);
+      expect(call).toHaveBeenCalledTimes(2);
 
-      call.mockRejectedValue(new Error("gateway timeout"));
+      sessionKey = `agent:scout:subagent:workboard-${home.id}-22345678-1234-4234-8234-123456789abc`;
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
       expect(await prompt()).toBeUndefined();
     } finally {

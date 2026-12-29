@@ -1,12 +1,12 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { PANEL_PATH, registerControlUiPanel } from "../../src/control-ui/register.js";
 import { hostPort } from "../../src/host/host.js";
-import { cliWorkboardPort, gatewayWorkboardPort, workboardPort } from "../../src/host/host-port.js";
+import { cliWorkboardPort, gatewayWorkboardPort, workboardPort, workboardSessionBoardLookup } from "../../src/host/host-port.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
@@ -347,5 +347,33 @@ describe("host reads on a tab load", () => {
       expect(body.length, query).toBeGreaterThan(0);
     }
     expect(started).toEqual([]);
+  });
+});
+
+describe("native Workboard session board lookup", () => {
+  const cardId = "12345678-1234-4234-8234-123456789abc";
+  const sessionKey = `agent:scout:subagent:workboard-studio-${cardId}`;
+  const page = { cards: [{ id: cardId, sessionKey, metadata: { automation: { boardId: "studio" } } }] };
+
+  it("reads a verified card's board once until it expires", async () => {
+    let now = 0;
+    const call = vi.fn(async () => page);
+    const lookup = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller, () => now);
+    expect(await Promise.all([lookup(sessionKey, cardId), lookup(sessionKey, cardId)])).toEqual(["studio", "studio"]);
+    call.mockRejectedValue(new Error("gateway timeout"));
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenCalledTimes(1);
+    now = 5 * 60_000;
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks again after a refused or failed lookup", async () => {
+    const call = vi.fn(async () => ({ cards: [] as unknown[] }));
+    const lookup = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    call.mockResolvedValue(page);
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenCalledTimes(2);
   });
 });
