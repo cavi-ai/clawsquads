@@ -1,6 +1,26 @@
-import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
+import type { ControlUiHost, ControlUiSession } from "openclaw/plugin-sdk/control-ui";
 import type { SquadLiveCardPayload, SquadPayload } from "./payloads.js";
 import { el, errorText } from "./dom.js";
+
+/** Pin the panel's own conversation, even if a different chat is selected elsewhere. */
+export async function assignmentSession(host: ControlUiHost, props: { sessionKey?: string; agentId?: string }) {
+  const { sessionKey, agentId } = props;
+  if (!sessionKey || !host.sessions) return {};
+  const key = host.sessions.normalizeKey(sessionKey);
+  const matches = (row: ControlUiSession) => host.sessions.normalizeKey(row.key) === key &&
+    (!agentId || !row.agentId || agentId === row.agentId);
+  let row = host.sessions.rows.find(matches);
+  if (!row?.sessionId) {
+    const result = await host.request<{ session: ControlUiSession | null }>("sessions.describe", {
+      key: sessionKey, ...(agentId ? { agentId } : {}),
+    });
+    row = result.session ?? undefined;
+  }
+  if (!row?.sessionId || !matches(row)) throw new Error("OpenClaw could not find this conversation. No task was created.");
+  return { session: {
+    sessionKey: row.key, agentId: row.agentId ?? agentId, sessionId: row.sessionId, lifecycleRevision: row.lifecycleRevision,
+  } };
+}
 
 function cardStatusDisplay(card: SquadLiveCardPayload): { label: string; modifier: string } {
   if (card.status === "done") return { label: "Done", modifier: "done" };
@@ -45,13 +65,15 @@ export function workSection(host: ControlUiHost, squad: SquadPayload): HTMLEleme
     if (item.result) info.append(el("span", "cs-native-result", item.result));
     if (item.update) info.append(el("span", "cs-native-result", `Latest update — ${item.update}`));
     const approvalId = item.approvalId;
+    if (approvalId && item.requestedAt) info.append(el("span", "cs-native-muted", "Requested " +
+      new Date(item.requestedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     if (approvalId && host.connection.canGrant) {
       const button = el("button", "cs-native-btn cs-native-btn--sm", item.status === "review" ? "Accept result" : "Retry once");
       button.type = "button";
       const status = el("span", "cs-native-muted");
       status.setAttribute("role", "status");
       button.addEventListener("click", async () => {
-        if (button.disabled) return;
+        if (button.disabled || !host.connection.canGrant) return;
         button.disabled = true;
         try {
           await acceptRequest(host, approvalId);
