@@ -7,7 +7,7 @@ import { resolveLedgerPath } from "../../ledger/store.js";
 import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { SQUAD_MANIFEST_ENV_KEY } from "../../manifest/squad-manifest-file.js";
-import { usesOpenShell } from "../../host/host-sandbox.js";
+import { deletedHostAgentReason, usesOpenShell } from "../../host/host-sandbox.js";
 import { assertBackingApproval, checkProvisioning, commitProvisioning, resolveProvisioning, verifyProvisioning } from "../../squad/lifecycle/squad-provisioning.js";
 import { formatEphemeralProfiles, PROFILE_SUPPORT_NOTE, resolveEphemeralProfiles } from "../../profiles/ephemeral/ephemeral-profile.js";
 import { PROFILE_LABEL_PREFIX } from "../../profiles/ephemeral/ephemeral-spawn-hook.js";
@@ -275,6 +275,8 @@ function registerAssign(command: CliCommand, ctx: CliContext): void {
         const refusal = squadBudgetRefusal(manifest, ledger, Date.now(), built.spec.agentId, (id) => registry.byMember(id)?.manifest);
         if (refusal) throw new Error(refusal);
         const hostConfig = ctx.readHostConfig();
+        const missingAgent = deletedHostAgentReason(hostConfig, built.spec.agentId);
+        if (missingAgent) throw new Error(missingAgent);
         const issue = await acpDispatchIssue(manifest, [built.spec.agentId], hostConfig, "config");
         if (issue) throw new Error(issue);
         const { adapterId, port } = resolveBoardPort(manifest, { run: runClawCommand, hostConfig });

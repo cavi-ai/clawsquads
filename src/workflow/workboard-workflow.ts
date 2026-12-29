@@ -4,7 +4,7 @@ import { str } from "../actions/helpers.js";
 import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
-import { deletedHostAgentReason } from "../host/host-sandbox.js";
+import { deletedWorkflowRunnerReason } from "../host/host-sandbox.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
@@ -38,15 +38,11 @@ import {
 export const WORKFLOW_PROJECT_ID_MAX = 48;
 
 async function workflowRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow): Promise<PanelActionResult | undefined> {
-  const manualRunners = new Set(manifest.ephemerals.map((profile) => profile.id));
-  const errors = workboardDependencyErrors(workflow.steps, manualRunners);
+  const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
   if (errors.length) return { ok: false, errors };
   const hostConfig = deps.readHostConfig?.();
-  for (const step of workflow.steps) {
-    if (manualRunners.has(step.runner)) continue;
-    const missingAgent = deletedHostAgentReason(hostConfig, step.runner);
-    if (missingAgent) return { ok: false, errors: [`step ${step.id}: ${missingAgent}`] };
-  }
+  const missingRunner = deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals);
+  if (missingRunner) return { ok: false, errors: [missingRunner] };
   try {
     await verifyWorkflowRoutes(manifest, workflow, deps.run, hostConfig, deps.callGateway, deps.registry);
   } catch (error) {

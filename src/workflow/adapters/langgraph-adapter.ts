@@ -3,6 +3,7 @@
 // Server HTTP API with explicit approval interrupts and `Command(resume=...)`.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createHash } from "node:crypto";
+import { deletedWorkflowRunnerReason } from "../../host/host-sandbox.js";
 import { squadWorkflowSessionKey } from "../../host/session-key.js";
 import { listProjects, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import { computeWaves, formatStepCardNotes } from "../../squad/squad-workflow.js";
@@ -467,6 +468,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
             approvals: recovered.approvals, stale: existing.revision !== revision,
           };
         }
+        const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
+        const missingRunner = deletedWorkflowRunnerReason(hostConfig, ctx.workflow.steps, ctx.manifest.ephemerals);
+        if (missingRunner) return { ok: false, engine: "langgraph", errors: [missingRunner] };
         const threadRes = await fetchFn(`${endpoint.url}/threads`, {
           ...options,
           method: "POST",
@@ -566,6 +570,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         } else if (!ctx.workflow.steps.some((step) => step.id === ctx.stepId && step.approval)) {
           return { ok: false, engine: "langgraph", errors: ["LangGraph resume requires the id of a gated step"] };
         }
+        const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
+        const missingRunner = ctx.approved && deletedWorkflowRunnerReason(hostConfig, ctx.workflow.steps, ctx.manifest.ephemerals);
+        if (missingRunner) return { ok: false, engine: "langgraph", errors: [missingRunner] };
         const options = requestOptions(ctx, env);
         const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(threadId)}`;
         const thread = await fetchFn(threadUrl, options);

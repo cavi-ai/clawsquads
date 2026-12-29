@@ -169,6 +169,14 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
       return Response.json({ __interrupt__: [{ id: "publish-interrupt", value: { stepId: "publish" } }] });
     });
 
+    const deletedRunner = workflow.steps.find((step) => step.id === "publish")!.runner;
+    const hostConfig = { agents: { list: [...new Set(workflow.steps.map((step) => step.runner))]
+      .filter((runner) => runner !== deletedRunner).map((id) => ({ id })) } };
+    await expect(langGraphEngineAdapter.run({
+      manifest, workflow, hostConfig, env: { LANGGRAPH_API_URL: "http://127.0.0.1:8123" }, fetch: fetchMock,
+    })).resolves.toMatchObject({ ok: false, errors: [expect.stringContaining("no longer configured in OpenClaw")] });
+    expect(fetchMock).not.toHaveBeenCalled();
+
     const runRes = await langGraphEngineAdapter.run({
       manifest,
       workflow,
@@ -200,6 +208,12 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
       manifest: moved, workflow, threadId: "thr-123", stepId: "publish", approvalId: "publish-interrupt", approved: true,
       env: { LANGGRAPH_API_URL: "http://127.0.0.1:8123" }, fetch: fetchMock,
     })).toMatchObject({ ok: false, errors: [expect.stringContaining("workflow changed")] });
+    expect(calls).toHaveLength(2);
+
+    await expect(langGraphEngineAdapter.resume!({
+      manifest, workflow, hostConfig, threadId: "thr-123", stepId: "publish", approvalId: "publish-interrupt", approved: true,
+      env: { LANGGRAPH_API_URL: "http://127.0.0.1:8123" }, fetch: fetchMock,
+    })).resolves.toMatchObject({ ok: false, errors: [expect.stringContaining("no longer configured in OpenClaw")] });
     expect(calls).toHaveLength(2);
 
     const resumeRes = await langGraphEngineAdapter.resume!({

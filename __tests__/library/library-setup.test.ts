@@ -158,7 +158,7 @@ describe("runLibrarySetup", () => {
     const host = hostFixture();
     const squad = manifest();
     const sandbox = { mode: "all", backend: "docker", docker: { binds: [`${squad.sharedDir}:/squad:rw`] } };
-    const hostConfig = { agents: { entries: { lead: { sandbox } } } };
+    const hostConfig = { agents: { entries: { lead: { sandbox }, builder: {} } } };
     const result = await runLibrarySetup({ manifest: squad, hostConfig, mode: "team", run: host.run, mutateConfig: host.mutateConfig });
 
     expect(result.refusals).toEqual([]);

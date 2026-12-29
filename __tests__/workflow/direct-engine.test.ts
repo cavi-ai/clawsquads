@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
+import { runWorkflowApproveAction, runWorkflowEngineRun, runWorkflowStartAction } from "../../src/actions/workflow-actions.js";
 import { parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../../src/manifest/squad-manifest.js";
 import {
   directRunsDir,
@@ -203,6 +204,44 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(await runDirectWorkflow(options)).toMatchObject({ status: "needs_approval", pendingApprovals: [{ stepId: "build" }] });
     expect(await resumeDirectWorkflow({ ...options, runId: "review-r1", approved: true }))
       .toMatchObject({ ok: true, steps: { build: { status: "done" }, check: { status: "skipped" } } });
+  });
+
+  it("approves only pending Direct dispatches and skips manual profiles through the panel", async () => {
+    const workflow: SquadWorkflow = { id: "mixed-roster", steps: [
+      { id: "build", title: "Build", runner: "builder" },
+      { id: "review", title: "Review", runner: "lead", needs: ["build"], approval: { prompt: "Review?" } },
+      { id: "check", title: "Check", runner: "qa-pass", needs: ["review"] },
+    ] };
+    const manifest = squad({ workflows: [workflow], ephemerals: [{ id: "qa-pass", purpose: "Review the build" }] });
+    let agents = [{ id: "lead" }];
+    const dispatched: string[] = [];
+    const { deps } = harness({
+      readHostConfig: () => ({ agents: { list: agents } }),
+      run: async (argv) => {
+        dispatched.push(argv[argv.indexOf("--agent") + 1]!);
+        return agentOk("done");
+      },
+    }, manifest);
+    const args = { workflowId: workflow.id, engine: "direct" };
+    await expect(runWorkflowEngineRun(deps, manifest, args))
+      .resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/step build:.*builder.*no longer configured/)] });
+    expect(dispatched).toEqual([]);
+
+    agents = [{ id: "lead" }, { id: "builder" }];
+    const paused = await runWorkflowStartAction(deps, manifest, args);
+    expect(paused).toMatchObject({ ok: true, status: "needs_approval", pendingApprovals: [{ stepId: "review" }] });
+    if (!paused.ok || typeof paused.runId !== "string") throw new Error("Expected a paused Direct run");
+    const approval = { ...args, runId: paused.runId, stepId: "review" };
+    agents = [{ id: "builder" }];
+    await expect(runWorkflowApproveAction(deps, manifest, approval))
+      .resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/step review:.*lead.*no longer configured/)] });
+    expect(dispatched).toEqual(["builder"]);
+
+    agents = [{ id: "lead" }];
+    await expect(runWorkflowApproveAction(deps, manifest, approval)).resolves.toMatchObject({
+      ok: true, status: "ok", completedSteps: ["build", "review"], guidance: [{ stepId: "check", runner: "qa-pass" }],
+    });
+    expect(dispatched).toEqual(["builder", "lead"]);
   });
 
   it("marks a moved project stale and permits only cancellation", async () => {
@@ -498,10 +537,18 @@ describe("Lobster direct mode (OpenShell decoupled from Workboard)", () => {
       manifest: squad({ workflows: [workflow] }), stateDir, approvals: { run },
       hostConfig: { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } },
     };
+    const hostWithoutBuilder = { agents: { ...options.hostConfig.agents, list: [{ id: "lead" }] } };
+    await expect(runSquadLobsterWorkflow({ ...options, workflow, hostConfig: hostWithoutBuilder }))
+      .resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/step build:.*builder.*no longer configured/)] });
+    expect(calls).toHaveLength(0);
+
     const paused = await runSquadLobsterWorkflow({ ...options, workflow });
     expect(paused, JSON.stringify(paused)).toMatchObject({ ok: true, status: "needs_approval" });
     expect(calls).toHaveLength(1);
     if (!paused.ok) return;
+    await expect(resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval?.resumeToken, hostConfig: hostWithoutBuilder }))
+      .resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/step build:.*builder.*no longer configured/)] });
+    expect(calls).toHaveLength(1);
     const resumed = await resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval?.resumeToken });
     expect(resumed, JSON.stringify(resumed)).toMatchObject({ ok: true, status: "ok" });
     expect(calls).toHaveLength(2);

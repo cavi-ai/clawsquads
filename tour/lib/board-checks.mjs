@@ -1,6 +1,28 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+export async function runWorkshopChecks(frame, check, step = "view:workshop") {
+  const wsInfo = await frame.evaluate(() => {
+    const strip = document.querySelector("#view-workshop .skill-changes");
+    const badge = document.querySelector('#view-workshop [data-subtab="workflows:workshop"] .sub-count');
+    return {
+      hasStrip: !!strip,
+      stripText: strip?.innerText || "",
+      skillChanges: (window.SNAPSHOT.skillChanges || []).length,
+      undoCount: strip?.querySelectorAll("[data-skill-undo]").length || 0,
+      badgeText: badge ? badge.textContent.trim() : null,
+      actionableProposals: (window.SNAPSHOT.workflowProposals || []).filter((proposal) => proposal.errors.length === 0).length,
+    };
+  });
+  check(step, "Skill changes is shown when recorded and has no Undo button",
+    wsInfo.hasStrip === (wsInfo.skillChanges > 0) && wsInfo.undoCount === 0,
+    `recorded=${wsInfo.skillChanges} strip=${wsInfo.hasStrip} undoCount=${wsInfo.undoCount}`);
+  const expectedBadge = wsInfo.actionableProposals > 0 ? String(wsInfo.actionableProposals) : null;
+  check(step, "Workshop badge counts only actionable workflow proposals", wsInfo.badgeText === expectedBadge,
+    `badge=${JSON.stringify(wsInfo.badgeText)} actionable=${wsInfo.actionableProposals}`);
+  return wsInfo;
+}
+
 export async function runBoardChecks({ frame, page, opts, out, check, harness, failedActionResponses }) {
   const { pluginFrame, shot, toastSeen, openView, drawerText, closeDrawer, activate } = harness;
   // BOARD: the Workboard kanban renders, and a card opens its detail drawer.
@@ -114,8 +136,8 @@ export async function runBoardChecks({ frame, page, opts, out, check, harness, f
       }
     }
 
-    // TEACH (rig target only): open a done card, Teach the member, and confirm the SQUAD view's
-    // SKILL CHANGES strip (renderSkillChangesStrip, panel-app.ts) shows the change and Undo restores it.
+    // TEACH (rig target only): open a done card, Teach the member, and confirm the Workshop view's
+    // read-only Skill changes strip shows the change without an Undo button.
     // The rig seeds a done card the same cheap assign+move-to-done way skill-hook's teach-proof card
     // does (rig 17eb4fc) before this tour even starts, so BOARD already shows one in its done column.
     if (opts.write) {
@@ -162,28 +184,17 @@ export async function runBoardChecks({ frame, page, opts, out, check, harness, f
             await shot("teach-done");
             await closeDrawer(frame, "teach");
             if (skillName) {
-              await openView(frame, "#fight", "view-fight", "teach");
-              const seenInSnapshot = await frame
-                .waitForFunction((name) => (window.SNAPSHOT.skillChanges || []).some((c) => c.skillName === name), skillName, { timeout: 30000 })
+              await openView(frame, "#workshop", "view-workshop", "teach");
+              const shown = await frame
+                .waitForFunction((name) =>
+                  (window.SNAPSHOT.skillChanges || []).some((change) => change.skillName === name) &&
+                  [...document.querySelectorAll("#view-workshop .skill-changes .sc-row .sc-skill")]
+                    .some((label) => label.textContent.trim() === name), skillName, { timeout: 30000 })
                 .then(() => true, () => false);
-              const stripText = await frame.evaluate(() => document.querySelector("#view-fight .skill-changes")?.innerText || "");
-              check("teach", "the SKILL CHANGES strip shows the change", seenInSnapshot && stripText.trim().length > 0, stripText.slice(0, 200));
+              const wsInfo = await runWorkshopChecks(frame, check, "teach");
+              check("teach", "the Workshop Skill changes strip shows the taught skill", shown, `${skillName} | ${wsInfo.stripText.slice(0, 200)}`);
+              check("teach", "the Workshop Skill changes strip points edits to OpenClaw Skill Workshop", /OpenClaw Skill Workshop/.test(wsInfo.stripText), wsInfo.stripText.slice(0, 200));
               await shot("teach-skill-changes-strip");
-              const undoOpened = await activate(frame, `#view-fight .skill-changes [data-skill-undo]`, "teach", "Undo");
-              const asked = undoOpened && (await frame.waitForSelector("dialog.danger-confirm[open]", { timeout: 5000 }).then(() => true, () => false));
-              if (asked) {
-                check("teach", "Undo asks in the danger dialog with Cancel focused", await frame.evaluate(() => !!document.activeElement?.hasAttribute("data-danger-no")));
-                await shot("teach-undo-dialog");
-                await page.keyboard.press("Shift+Tab");
-                await page.keyboard.press("Enter");
-                const undone = await frame
-                  .waitForFunction(() => !document.querySelector("dialog.danger-confirm") && !/Undoing…/.test(document.querySelector("#view-fight .skill-changes")?.innerText || ""), null, { timeout: 60000 })
-                  .then(() => true, () => false);
-                check("teach", "Undo restores the skill", undone, failedActionResponses.slice(-1).join(""));
-                await shot("teach-undone");
-              } else {
-                check("teach", "the SKILL CHANGES strip offers Undo", false, "no [data-skill-undo] on the strip");
-              }
             } else {
               check("teach", "the SKILL CHANGES strip shows the change", false, "no skill name parsed from the Teach result");
             }

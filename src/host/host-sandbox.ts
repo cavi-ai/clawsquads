@@ -69,6 +69,19 @@ export function deletedHostAgentReason(hostConfig: unknown, agentId: string): st
   return `Agent ${JSON.stringify(agentId)} is no longer configured in OpenClaw (deleted or missing from agents config); update the squad roster or assign an active member.`;
 }
 
+export function deletedWorkflowRunnerReason(
+  hostConfig: unknown,
+  steps: SquadWorkflow["steps"],
+  manualProfiles: SquadManifest["ephemerals"] = [],
+): string | undefined {
+  const manual = new Set(manualProfiles.map((profile) => profile.id));
+  for (const step of steps) {
+    if (manual.has(step.runner)) continue;
+    const reason = deletedHostAgentReason(hostConfig, step.runner);
+    if (reason) return `step ${step.id}: ${reason}`;
+  }
+}
+
 function insideDir(target: string, dir: string): boolean {
   const relative = path.relative(path.resolve(dir), path.resolve(target));
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);

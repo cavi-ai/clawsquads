@@ -16,7 +16,7 @@ import { verifySharedRunnerRoutes, verifyWorkflowRoutes } from "../../squad/rout
 import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../../squad/member-runtime.js";
 import type { WorkboardPort } from "../../host/host-port.js";
-import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
+import { deletedWorkflowRunnerReason, usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { boardPortFor, resolveBoardAdapterId, resolveBoardPort } from "../../workboard/adapters/index.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
@@ -436,6 +436,8 @@ export type RunSquadLobsterOptions = GatewayInvokeOptions & {
 };
 
 async function verifyPipelineRoutes(options: RunSquadLobsterOptions | ResumeSquadLobsterOptions, workflow?: SquadWorkflow) {
+  const missingRunner = workflow && deletedWorkflowRunnerReason(options.hostConfig, workflow.steps, options.manifest.ephemerals);
+  if (missingRunner) throw new Error(missingRunner);
   if (options.manifest.modelRouting !== "local-only") {
     if (!workflow) {
       if (needsDispatchCheck(options.manifest)) throw new Error("Cannot verify the ACP runners of a removed workflow.");
