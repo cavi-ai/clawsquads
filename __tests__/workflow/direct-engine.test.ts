@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../../src/manifest/squad-manifest.js";
 import {
   directRunsDir,
@@ -75,6 +76,47 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.slice(0, 3)).toEqual(["agent", "--agent", "researcher"]);
+  });
+
+  describe("token budgets", () => {
+    const NOW = Date.now();
+    async function budgeted(steps: SquadWorkflow["steps"]) {
+      const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-budget-"));
+      dirs.push(stateDir);
+      const workflow: SquadWorkflow = { id: "ship", steps };
+      const manifest = squad({ sharedDir: path.join(stateDir, "shared"), workflows: [workflow], budget: { tokens: 100, period: "day" } });
+      const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
+      const calls: string[][] = [];
+      const run = async (argv: string[]) => { calls.push(argv); return agentOk("done"); };
+      const spend = (tokens: number) => ledger.recordAgentRun({
+        runId: `spent-${tokens}`, member: "builder", startedAt: NOW - 2_000, endedAt: NOW - 1_000,
+        success: true, inputTokens: tokens, outputTokens: 0, tokens, calls: 1,
+      });
+      return { stateDir, workflow, manifest, ledger, calls, run, spend };
+    }
+
+    it("refuses to start a run once the squad budget is spent", async () => {
+      const { stateDir, workflow, manifest, ledger, calls, run, spend } = await budgeted([{ id: "build", title: "Build", runner: "builder" }]);
+      spend(150);
+      const result = await directEngineAdapter.run({ manifest, workflow, run, stateDir, args: { ledger } });
+      expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("Squad os-squad is over its budget")] });
+      expect(calls).toEqual([]);
+      expect(await latestDirectRunNumber(manifest.id, workflow.id, stateDir)).toBe(0);
+    });
+
+    it("keeps an approved step held once the squad budget is spent", async () => {
+      const { stateDir, workflow, manifest, ledger, calls, run, spend } = await budgeted([
+        { id: "build", title: "Build", runner: "builder", approval: { prompt: "Ship it?" } },
+      ]);
+      const paused = await directEngineAdapter.run({ manifest, workflow, run, stateDir, args: { ledger } });
+      expect(paused, JSON.stringify(paused)).toMatchObject({ ok: true, status: "needs_approval" });
+      const runId = (paused as { runId: string }).runId;
+      spend(150);
+      const resumed = await directEngineAdapter.resume({ manifest, workflow, run, stateDir, stepId: "build", approved: true, args: { ledger, runId } });
+      expect(resumed).toMatchObject({ ok: false, errors: [expect.stringContaining("Squad os-squad is over its budget")] });
+      expect(calls).toEqual([]);
+      expect(await loadDirectWorkflowRun(manifest.id, runId, stateDir)).toMatchObject({ status: "needs_approval" });
+    });
   });
 
   it("rejects a project that requires a worktree before calling an agent", async () => {
