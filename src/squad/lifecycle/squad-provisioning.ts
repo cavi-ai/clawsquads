@@ -30,6 +30,7 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
   const patch = buildMemberConfigPatch(actions, {
     // Local-only policy pins every route after checking for a conflicting primary.
     hasModel: (id) => manifest.modelRouting !== "local-only" && Boolean(agentEntry(hostConfig, id) && configuredAgentModel(hostConfig, id)),
+    isNewTemplate: (id) => !agentEntry(hostConfig, id),
     sandboxEnabled: manifest.sandbox.enabled,
     hostSandboxed: (id) => hostSandboxFacts(hostConfig, id).sandboxed,
     hostBackend: (id) => attachedIds.has(id) ? hostSandboxFacts(hostConfig, id).backend : defaultBackend,

@@ -317,13 +317,12 @@ function summarizeUsage(manifest: SquadManifest, ledger: Ledger) {
   return { squadId: manifest.id, available: true, windowDays: 30, runs, tokens, byMember };
 }
 
-/** Registers ClawSquads' official Gateway RPC methods for native Sessions panels and dashboard widgets. */
-export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadGatewayMethodDeps): void {
-  if (typeof api.registerGatewayMethod !== "function") return;
-
+function registerSquadStatusMethods(
+  deps: SquadGatewayMethodDeps,
+  { method, squad, squadOrFirst }: ReturnType<typeof methodKit>,
+): void {
   const build = currentBuildInfo();
   const boardChanges = new Map<string, { epoch: string; cardsRevision: number }>();
-  const { method, squad, squadOrFirst } = methodKit(api, deps.registry);
   const router = routerFor(deps.registry);
   const boardFor = deps.callGateway && workboardSessionBoardLookup(deps.callGateway);
 
@@ -362,6 +361,15 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
       squads: listSquadSummaries(deps.registry),
     };
   });
+}
+
+/** Registers ClawSquads' official Gateway RPC methods for native Sessions panels and dashboard widgets. */
+export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadGatewayMethodDeps): void {
+  if (typeof api.registerGatewayMethod !== "function") return;
+
+  const methods = methodKit(api, deps.registry);
+  const { method, squad, squadOrFirst } = methods;
+  registerSquadStatusMethods(deps, methods);
 
   method("clawsquads.workflows.list", "operator.read", async (params) => {
     const manifest = squadOrFirst(params);

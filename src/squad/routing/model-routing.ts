@@ -1,5 +1,6 @@
 import { availableLocalModel, configuredAgentModel, configuredChildModel, strictHostRoute, type ModelFact } from "../../host/catalog/model-catalog.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
+import { agentEntry } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, listSharedMembers, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
@@ -302,10 +303,9 @@ export async function verifyBoardDispatch(
 /** The native per-agent override policy and strict model chains cover ordinary turns and retries. */
 export function enforceLocalRoutes(draft: unknown, manifest: SquadManifest, selected?: ReadonlySet<string>): void {
   if (manifest.modelRouting !== "local-only") return;
-  const entries = (draft as { agents?: { entries?: Record<string, Record<string, unknown>> } }).agents?.entries;
   for (const member of routedMembers(manifest)) {
     if (member.host || (selected && !selected.has(member.id))) continue;
-    const entry = entries?.[member.id];
+    const entry = agentEntry(draft, member.id);
     if (!entry || !member.model) throw new Error(`Missing local assignment for ${member.id}.`);
     const strict = { primary: member.model, fallbacks: [] };
     entry.model = strict;

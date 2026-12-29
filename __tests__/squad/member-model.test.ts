@@ -69,6 +69,42 @@ describe("explicit model changes", () => {
     expect(entries.reader).toEqual({});
     expect(entries["crew-eph-lookup"]).toEqual(host.agents.entries["crew-eph-lookup"]);
   });
+
+  it("refuses to add a nonlocal profile model to the selected agent's allowlist", async () => {
+    const { deps, entries } = setup();
+    const strict = { ...structuredClone(manifest), modelRouting: "local-only" as const };
+    strict.ephemerals[0]!.model = "provider/cloud";
+    const policy = { allow: ["local/actual"] };
+    Object.assign(entries.lead, { modelPolicy: policy });
+    await expect(prepareMemberModels(strict, strict, ["lead"], {
+      ...deps,
+      catalog: async () => [...await deps.catalog(), { key: "provider/cloud", available: true, local: false }],
+    })).rejects.toThrow(/provider\/cloud.*lead/);
+    expect(entries.lead).toMatchObject({ model: { primary: "local/actual" }, modelPolicy: policy });
+  });
+
+  it("refuses to change a standalone agent with the same ID as a squad member", async () => {
+    const { deps, entries } = setup();
+    Object.assign(entries.lead, { workspace: "/srv/standalone/lead" });
+    await expect(prepareMemberModels(manifest, manifest, ["lead"], deps)).rejects.toThrow(/owned.*crew/);
+    expect(entries.lead.model.primary).toBe("local/actual");
+  });
+
+  it("updates local-only routes for list-backed agents with normalized IDs", async () => {
+    const entry = { id: " Lead ", workspace: "/srv/crew/private/lead", model: "local/actual" };
+    const hostConfig = { agents: { list: [entry] } };
+    const strict = { ...manifest, modelRouting: "local-only" as const };
+    const { deps } = setup();
+    const write = await prepareMemberModels(strict, strict, ["lead"], {
+      ...deps,
+      hostConfig,
+      mutateConfig: async ({ mutate }) => mutate(hostConfig),
+    });
+    await write!();
+    const route = { primary: "local/planned", fallbacks: [] };
+    expect(entry).toMatchObject({ model: route, utilityModel: route, subagents: { model: route.primary }, modelPolicy: { allow: [route.primary] } });
+    expect(hostConfig.agents).not.toHaveProperty("entries");
+  });
 });
 
 describe("configured and requested models", () => {

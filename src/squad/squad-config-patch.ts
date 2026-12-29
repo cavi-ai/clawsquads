@@ -142,6 +142,7 @@ export type SquadMemberConfigPatch = {
 
 export type BuildMemberConfigPatchOptions = {
   hasModel?: (agentId: string) => boolean;
+  isNewTemplate?: (agentId: string) => boolean;
   /** Explicit setup choice for managed members. Adopted agents retain the host mode. */
   sandboxEnabled?: boolean;
   /**
@@ -229,7 +230,7 @@ export function buildMemberConfigPatch(
       ...memory,
       tools,
       ...(action.kind !== "attach" && action.model && !options.hasModel?.(action.agentId)
-        ? { model: action.model, ...(action.kind === "template" ? { [initialTemplateModel]: true } : {}) }
+        ? { model: action.model, ...(action.kind === "template" && options.isNewTemplate?.(action.agentId) ? { [initialTemplateModel]: true } : {}) }
         : {}),
       ...(action.effort ? { thinkingDefault: effortToThinking(action.effort) } : {}),
     };
