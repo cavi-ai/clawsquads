@@ -66,9 +66,22 @@
         "task": "Survey the repo"
       },
       "expect": {
+        "allowed": true,
         "params": {
           "model": "openai/gpt-5.4-mini"
         }
+      }
+    },
+    {
+      "hook": "before_tool_call",
+      "tool": "sessions_spawn",
+      "agent": "lanes-lead",
+      "params": {
+        "label": "eph:surveyor",
+        "task": "Survey private files"
+      },
+      "expect": {
+        "block": "forbids value \"Survey private files\" for \"task\" on \"sessions_spawn\""
       }
     },
     {
