@@ -60,6 +60,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
       board,
       stateDir: ctx.stateDir,
       ledger: directLedger(ctx),
+      now: ctx.panelDeps?.now,
     });
     if (!res.ok) return { ok: false, engine: "direct", errors: res.errors };
     return { ...res };
@@ -89,6 +90,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
       board,
       stateDir: ctx.stateDir,
       ledger: directLedger(ctx),
+      now: ctx.panelDeps?.now,
     });
     if (!res.ok) return { ok: false, engine: "direct", errors: res.errors };
     return { ...res };
