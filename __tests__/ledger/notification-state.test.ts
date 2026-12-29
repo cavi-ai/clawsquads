@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { openNotificationState } from "../../src/ledger/ports/notification-state.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
-import { createNotificationReconciler, recordNoticeResult, sessionNotice } from "../../src/notifications.js";
+import { recordNoticeResult, sessionNotice } from "../../src/notifications.js";
+import { createNotificationReconciler } from "../../src/workboard/notification-reconciler.js";
 import { buildSquadNotice } from "../../src/workboard/notice-format.js";
 import { workflowCardKey, workflowCardLabels, type WorkflowBoardCard } from "../../src/workflow/workflow-run.js";
 

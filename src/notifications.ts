@@ -5,7 +5,7 @@ import type { PanelActionResult } from "./actions/types.js";
 import { sha256 } from "./ledger/ledger-rows.js";
 import type { NoticeGeneration, NotificationState, PendingNotice } from "./ledger/ports/notification-state.js";
 import type { Ledger } from "./ledger/store.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest } from "./manifest/squad-manifest.js";
+import { listFirstClassMembers, type SquadManifest } from "./manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "./runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "./runners/gateway-rpc.js";
 import type { SquadRegistry } from "./squad/squad-registry.js";
@@ -15,11 +15,12 @@ import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import { cardContext, cardOutcome } from "./workboard/card-outcome.js";
 import { buildSquadNotice, type NoticeTone } from "./workboard/notice-format.js";
 import { onInternalBoardWrite } from "./workboard/internal-board-observers.js";
+import { createNotificationReconciler, hasWorkflowApprovalGates } from "./workboard/notification-reconciler.js";
 import { readDirectRunCheckpoints, type SavedDirectApproval } from "./workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "./workflow/workflow-gates.js";
 import { formatWorkflowProposalDetail, proposalDigest, type PendingWorkflowProposal } from "./workflow/workflow-proposals.js";
 import {
-  approvalKey, approvalTitle, hasWorkflowApprovalLabel, latestWorkflowCards, pendingWorkflowApprovals, readBoardCards, workflowApprovalRequest,
+  approvalKey, approvalTitle, hasWorkflowApprovalLabel, readBoardCards, workflowApprovalRequest,
   workflowRevision,
   type PendingWorkflowApproval, type WorkflowBoardCard,
 } from "./workflow/workflow-run.js";
@@ -57,7 +58,6 @@ type NoticeParams = Parameters<OpenClawPluginApi["runtime"]["system"]["postSessi
 type NoticeResult = Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["postSessionNotice"]>>;
 const RETRY_MS = [15_000, 60_000, 300_000];
 const RECONCILE_MS = 30_000;
-const BOARDS_PER_PASS = 4;
 
 function isChatOrigin(origin: Origin) {
   return !origin.backgroundRun && isChatSessionKey(origin.sessionKey) &&
@@ -67,38 +67,6 @@ function isChatOrigin(origin: Origin) {
 function sameSession(left: PendingNotice["target"], right?: PendingNotice["target"]) {
   return right !== undefined && left.agentId === right.agentId && left.sessionKey === right.sessionKey &&
     left.sessionId === right.sessionId && left.lifecycleRevision === right.lifecycleRevision;
-}
-
-function gated(manifest: SquadManifest) {
-  return listWorkflows(manifest).some((workflow) => workflow.steps.some((step) => step.approval));
-}
-
-/** A host-confirmed unchanged revision returns the same cards, including on a closed panel. */
-export function createNotificationReconciler() {
-  let cursor: string | undefined;
-  const observed = new WeakMap<WorkflowBoardCard[], SquadManifest>();
-  return {
-    tick(manifests: readonly SquadManifest[], db: NotificationState) {
-      // Rotate even on read failures, so a slow board cannot starve other squads.
-      const start = manifests.findIndex(({ id }) => id === cursor) + 1;
-      const boards: string[] = [];
-      for (let offset = 0; offset < manifests.length && boards.length < BOARDS_PER_PASS; offset++) {
-        const manifest = manifests[(start + offset) % manifests.length]!;
-        if ((manifest.modelRouting !== "local-only" && gated(manifest)) || db.watching(manifest.id)) boards.push(manifest.id);
-      }
-      cursor = boards.at(-1);
-      return boards;
-    },
-    inspect(manifest: SquadManifest, cards: WorkflowBoardCard[], pending?: PendingWorkflowApproval[], force = false) {
-      // New routes and expired requests must be checked even at the same board revision.
-      if (force) observed.delete(cards);
-      else if (observed.get(cards) === manifest) return undefined;
-      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard")) : []);
-    },
-    complete(manifest: SquadManifest, cards: WorkflowBoardCard[]) {
-      observed.set(cards, manifest);
-    },
-  };
 }
 
 export function recordNoticeResult(db: NotificationState, id: string, result: NoticeResult, mode: "channel" | "transcript" | "fallback") {
@@ -561,7 +529,7 @@ async function observeBoardState(
   const gates = cards && reconciler.inspect(manifest, cards, pending, force);
   if (cards && !gates && !direct?.length) return;
   const squad = manifest.id;
-  const checkpoints = direct ?? (gated(manifest) ? (await readDirectRunCheckpoints(manifest)).approvals : []);
+  const checkpoints = direct ?? (hasWorkflowApprovalGates(manifest) ? (await readDirectRunCheckpoints(manifest)).approvals : []);
   if (rt.isStopped()) return;
   for (const gate of workflowReviewQueue(gates, checkpoints).all) {
     void promptForGate(rt, db, manifest, gate).catch(() => rt.warn(`approval unavailable for ${squad}/${gate.workflowId}/${gate.stepId}, review the board`));
@@ -599,7 +567,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     const db = state();
     if (!db) return;
     const watching = db.watching(squad);
-    if (!((watching || manifest.modelRouting !== "local-only") && gated(manifest)) && !watching) return;
+    if (!((watching || manifest.modelRouting !== "local-only") && hasWorkflowApprovalGates(manifest)) && !watching) return;
     const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
     const result = await readBoardCards(deps.run, squad, deps.callGateway, { share: true, board });
     await observeBoardState(rt, reconciler, manifest, result.ok ? result.cards : undefined, undefined, force);
