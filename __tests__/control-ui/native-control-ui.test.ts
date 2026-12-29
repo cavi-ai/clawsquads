@@ -124,7 +124,8 @@ describe("native Control UI plugin", () => {
       let refresh!: (value: unknown) => void;
       const status = new Promise(resolve => { refresh = resolve; });
       mountSquadPanel(container as unknown as HTMLElement, {
-        host: { request: async (method: string) => method === "clawsquads.squad.status" ? status : { squad, squads: [] } },
+        host: { connection: { canWrite: true, canGrant: true }, onEvent: () => () => {},
+          request: async (method: string) => method === "clawsquads.squad.status" ? status : { squad, squads: [] } },
         props: { agentId: "scout" }, signal: controller.signal,
       } as unknown as Parameters<typeof mountSquadPanel>[1]);
       const models = () => findAll(container, node => node.textContent === "search");
@@ -153,6 +154,7 @@ describe("native Control UI plugin", () => {
         request: (_method: string, params: { squadId: string }) =>
           params.squadId === "First squad" ? oldReply : Promise.resolve(payload(params.squadId)),
         ui: {
+          registerNoticeView: noop,
           registerPanel: noop,
           registerAccessory: noop,
           registerWidget: (widget: { id: string; mount: Function }) => {
@@ -197,7 +199,7 @@ describe("native Control UI plugin", () => {
       const noop = () => () => {};
       const host = {
         request: (_method: string, params: { squadId: string }) => Promise.resolve({ squad: { id: params.squadId, name: params.squadId, members: [], workflows: [], skin: skins[params.squadId] } }),
-        ui: { registerPanel: noop, registerAccessory: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
+        ui: { registerNoticeView: noop, registerPanel: noop, registerAccessory: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
       } as unknown as ControlUiHost;
       const dispose = activate(host);
       const container = makeNode("div");
@@ -234,6 +236,7 @@ describe("native Control UI plugin", () => {
       const events = new EventEmitter();
 
       const host = {
+        connection: { canGrant: true, canWrite: true },
         onEvent(event: string, listener: (payload: unknown) => void) {
           events.on(event, listener);
           return () => { events.off(event, listener); };
@@ -275,7 +278,6 @@ describe("native Control UI plugin", () => {
                 live: cold
                   ? null
                   : {
-                      cardsInFlight: 1,
                       cardsRunning: 1,
                       cardsQueued: 2,
                       cardsReview: 0,
@@ -310,6 +312,7 @@ describe("native Control UI plugin", () => {
           open: vi.fn(),
         },
         ui: {
+          registerNoticeView: () => () => {},
           registerPanel: (p: { id: string; label: string; mount: Function }) => {
             panels.set(p.id, p);
             return () => panels.delete(p.id);
@@ -434,14 +437,15 @@ describe("native Control UI plugin", () => {
         matched: true, agentId: "writer", squads: [],
         squad: {
           id: "studio", name: "Studio", members: [{ id: "writer", name: "Editor" }], workflows: [], ephemerals: [],
-          live: { cardsInFlight: 0, cardsBlocked: 1, cardsDone: 5, guardBlocked: 0,
+          live: { cardsRunning: 0, cardsQueued: 0, cardsReview: 0, cardsBlocked: 1, cardsDone: 5, guardBlocked: 0,
             activeCards: [{ id: "blocked", status: "blocked", title: "Save receipts", agentId: "writer", updatedAt: 120,
               result: "Export still running", approvalId: "plugin:retry" }],
             recent: [{ id: "done", status: "done", title: "Publish", agentId: "writer", updatedAt: 110, result: "Two items published" }],
           },
         },
       }));
-      const host = { request, connection: { canGrant: true }, ui: {
+      const host = { request, connection: { canGrant: true, canWrite: true }, onEvent: noop, ui: {
+        registerNoticeView: noop,
         registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
         registerAccessory: noop, registerWidget: noop,
       } } as unknown as ControlUiHost;
@@ -476,15 +480,16 @@ describe("native Control UI plugin", () => {
         matched: true, agentId: "writer", squads: [],
         squad: {
           id: "studio", name: "Studio", members: [{ id: "writer", name: "Editor" }], workflows: [], ephemerals: [],
-          live: { cardsInFlight: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0 },
+          live: { cardsRunning: 0, cardsQueued: 0, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0 },
           pendingApprovals: pending ? [{ workflowId: "write", stepId: "publish", runId: "write-r1", run: 1,
             title: "Publish report", prompt: "Publish?", runner: "writer", approvalId: "plugin:publish" }] : [],
         },
       }));
-      const host = { request, connection: { canGrant: true }, onEvent(event: string, listener: (payload: unknown) => void) {
+      const host = { request, connection: { canGrant: true, canWrite: true }, onEvent(event: string, listener: (payload: unknown) => void) {
         events.on(event, listener);
         return () => events.off(event, listener);
       }, ui: {
+        registerNoticeView: noop,
         registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
         registerAccessory: noop, registerWidget: noop,
       } } as unknown as ControlUiHost;
@@ -518,6 +523,8 @@ describe("native Control UI plugin", () => {
       const panels = new Map<string, { mount: Function }>();
       const noop = () => () => {};
       const host = {
+        onEvent: noop,
+        connection: { canWrite: true, canGrant: true },
         request: vi.fn(async () => ({
           matched: true,
           agentId: "atlas",
@@ -530,11 +537,12 @@ describe("native Control UI plugin", () => {
             members: [{ id: "atlas", name: "Atlas", emoji: null, tier: "coordinator", role: "Orchestrator", domain: null, known: true }],
             ephemerals: [],
             workflows: [],
-            live: { cardsInFlight: 0, cardsRunning: 0, cardsQueued: 18, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0, activeCards: [] },
+            live: { cardsRunning: 0, cardsQueued: 18, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0, activeCards: [] },
           },
         })),
         sessions: { create: vi.fn(), open: vi.fn() },
         ui: {
+          registerNoticeView: noop,
           registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
           registerAccessory: noop,
           registerWidget: noop,
@@ -593,6 +601,7 @@ describe("native Control UI plugin", () => {
         }),
         sessions: { open: vi.fn(), create: vi.fn() },
         ui: {
+          registerNoticeView: () => () => {},
           registerPanel: () => () => {},
           registerAccessory: () => () => {},
           registerWidget: (w: { id: string; label: string; mount: Function }) => {

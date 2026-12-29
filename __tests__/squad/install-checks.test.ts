@@ -345,9 +345,6 @@ describe("install health checks", () => {
         fixHint: "restart the gateway to load the installed build",
       },
     ]);
-    expect(await detect(deps({ gatewayBuild: async () => ({ build: undefined }) }), "gateway-build")).toMatchObject([
-      { severity: "warning", message: "the gateway runs a build of ClawSquads from before 0.2.0 (75ab7237) built 2026-12-23T10:00:00.000Z, the installed one", fixHint: "restart the gateway to load the installed build" },
-    ]);
     expect(await detect(deps({ gatewayBuild: async () => ({ unreachable: "\ngateway closed (1006)\nFix: pair this device.\nConfig: /etc/openclaw.json" }) }), "gateway-build")).toMatchObject([
       { severity: "info", message: "the gateway did not answer, so the build it runs was not compared with the installed 0.2.0 (75ab7237) built 2026-12-23T10:00:00.000Z: gateway closed (1006)" },
     ]);
@@ -380,8 +377,7 @@ describe("host readers for the install checks", () => {
     const status = { squad: null, squads: [], build: { ...BUILD, extra: 1 } };
     expect(await readGatewayBuild(runner({ code: 0, stdout: JSON.stringify(status) }, calls))).toEqual({ build: BUILD });
     expect(calls).toEqual([["gateway", "call", "clawsquads.squad.status", "--params", "{}", "--json"]]);
-    expect(await readGatewayBuild(runner({ code: 0, stdout: JSON.stringify({ squad: null, squads: [] }) }))).toEqual({ build: undefined });
-    expect(await readGatewayBuild(runner({ code: 0, stdout: JSON.stringify({ squad: null, squads: [], build: { version: 2 } }) }))).toEqual({ build: undefined });
+    expect(await readGatewayBuild(runner({ code: 0, stdout: JSON.stringify({ squad: null, squads: [], build: { version: 2 } }) }))).toEqual({ unreachable: "the squad status omitted valid build information" });
     expect(await readGatewayBuild(runner({ code: 0, stdout: "pong" }))).toEqual({ unreachable: "its answer was not the squad status" });
     expect(await readGatewayBuild(runner({ code: 1, stdout: "", stderr: "gateway closed (1006)" }))).toEqual({ unreachable: expect.stringContaining("gateway closed (1006)") });
   });

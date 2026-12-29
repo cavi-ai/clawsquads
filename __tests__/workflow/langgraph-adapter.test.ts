@@ -12,7 +12,6 @@ import { createWorkflowEngineRegistry, type WorkflowEngineAdapter } from "../../
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { langGraphRevision } from "../../src/workflow/adapters/langgraph-checkpoints.js";
-import { workflowRevision } from "../../src/workflow/workflow-revision.js";
 import type { SquadManifest, SquadWorkflow } from "../../src/manifest/squad-manifest.js";
 
 function sampleManifest(): SquadManifest {
@@ -229,12 +228,12 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
     expect(calls).toHaveLength(5);
   });
 
-  it.each(["missing", "changed", "moved-project", "legacy-project", "wrong-interrupt", "matching"])("checks the remote revision and gate without a local checkpoint (%s)", async (scenario) => {
+  it.each(["missing", "changed", "moved-project", "wrong-interrupt", "matching"])("checks the remote revision and gate without a local checkpoint (%s)", async (scenario) => {
     const manifest = sampleManifest();
     const workflow = manifest.workflows![0]!;
     const originalManifest = scenario === "moved-project"
       ? { ...manifest, projects: [{ ...manifest.projects![0]!, path: "/tmp/studio/projects/earlier" }] } : manifest;
-    const originalRevision = scenario === "legacy-project" ? workflowRevision(workflow) : langGraphRevision(
+    const originalRevision = langGraphRevision(
       originalManifest, scenario === "changed" ? { ...workflow, goal: "Earlier goal" } : workflow,
     );
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "langgraph-approval-"));

@@ -79,7 +79,14 @@ function internalOutcome(card: WorkflowBoardCard, started: number) {
 export function cardOutcome(card: WorkflowBoardCard, limit = 1200) {
   const metadata = asRecord(card.metadata);
   const events = Array.isArray(metadata?.notifications) ? metadata.notifications as CardEvent[] : [];
-  const event = events.filter((entry) => entry?.kind === "completed" || entry?.kind === "failed").at(-1);
+  let event: CardEvent | undefined;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const entry = events[i];
+    if (entry?.kind === "completed" || entry?.kind === "failed") {
+      event = entry;
+      break;
+    }
+  }
   const startedAt = runStartedAt(card);
   const started = startedAt ?? 0;
   const { runId } = workboardExecution(card);
@@ -89,9 +96,14 @@ export function cardOutcome(card: WorkflowBoardCard, limit = 1200) {
     ? event : !event ? internalOutcome(card, started) : undefined;
   const message = bodyExcerpt(current?.message, limit);
   const generic = !message || /^Workboard card (?:completed|failed|moved to \w+)\.?$/i.test(message);
-  const attempt = Array.isArray(metadata?.attempts) ? metadata.attempts.at(-1) : undefined;
+  const attempts = Array.isArray(metadata?.attempts) ? metadata.attempts : [];
+  const attempt = attempts.at(-1);
+  const restarted = attempts.length > 1 || (typeof card.startedAt === "number" && started > card.startedAt);
+  // A first review can have a draft in the drawer. It is not a completed result for the session.
+  const reviewSummary = card.status === "review" && !restarted && !events.length
+    ? bodyExcerpt(asRecord(metadata?.automation)?.summary, limit) : undefined;
   // A manual move preserves the previous automation summary, which may even be the original brief.
-  const summary = card.status === "done" && (!event || current) && message !== "Workboard card moved to done."
+  const summary = card.status === "done" && (current || (!event && !restarted)) && message !== "Workboard card moved to done."
     ? bodyExcerpt(asRecord(metadata?.automation)?.summary, limit)
     : current && card.status === "blocked" && attempt?.status === "blocked" && attempt.endedAt === current.createdAt
       ? bodyExcerpt(attempt.error, limit) : undefined;
@@ -103,7 +115,7 @@ export function cardOutcome(card: WorkflowBoardCard, limit = 1200) {
   const update = note && (!result || (resultAt !== undefined && comment.createdAt > resultAt && note !== result)) ? note : undefined;
   return {
     title: singleLineExcerpt(card.title, 240) ?? "Untitled task", startedAt, runId,
-    event: current, result, update, updateAt: update ? comment.createdAt as number : undefined,
+    event: current, result, reviewSummary, update, updateAt: update ? comment.createdAt as number : undefined,
   };
 }
 

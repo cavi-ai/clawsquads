@@ -18,7 +18,7 @@ import { missingRequiredOutputs } from "../../workboard/internal-board-attachmen
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
 import { directProjectIsolationError, isDirectApprovalStep, validateDirectWorkflow } from "./direct-validation.js";
-import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
+import { DIRECT_WORKFLOW_CARD_LABEL, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
   DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
   directRunBinding, directRunStale, latestDirectRunNumber, loadDirectWorkflowRun,
@@ -27,7 +27,7 @@ import {
 } from "./direct-state.js";
 import {
   WORKFLOW_APPROVAL_LABEL, buildWorkflowStepCardSpec, isWorkflowApprovalHeld,
-  latestWorkflowCards, recordedWorkflowRevision, withWorkflowRunLock, workflowCardLabels,
+  latestWorkflowCards, withWorkflowRunLock, workflowCardLabels,
 } from "../workflow-run.js";
 
 export { directRunsDir, latestDirectRunNumber, loadDirectWorkflowRun } from "./direct-state.js";
@@ -147,17 +147,14 @@ async function ensureBoardReady(options: DirectWorkflowOptions): Promise<void> {
   }
 }
 
-/** Find mirrors owned by this checkpoint. A legacy held card was written after the checkpoint. */
-export function directRunMirrorCards(state: DirectWorkflowRunState, cards: readonly WorkboardCardRecord[]): Map<string, string> {
+/** A Workboard run can use the same workflow, run number and step. Only the Direct key proves ownership. */
+function directRunMirrorCards(state: DirectWorkflowRunState, cards: readonly WorkboardCardRecord[]): Map<string, string> {
   const ids = new Map<string, string>();
   for (const card of cards) {
     if ((card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) continue;
     const link = workflowLinkOfCard(card);
-    if (!link || link.squadId !== state.squadId || link.workflowId !== state.workflowId || link.run !== state.run || typeof card.id !== "string") continue;
-    const legacyHold = state.pendingApproval?.stepId === link.stepId && card.agentId === state.pendingApproval.runner &&
-      isWorkflowApprovalHeld(card) && typeof card.createdAt === "number" && card.createdAt >= state.updatedAt &&
-      recordedWorkflowRevision([card]) === state.revision;
-    if (isDirectWorkflowCard(card, link) || (legacyHold && !ids.has(link.stepId))) ids.set(link.stepId, card.id);
+    if (link?.engine !== "direct" || link.squadId !== state.squadId || link.workflowId !== state.workflowId || link.run !== state.run || typeof card.id !== "string") continue;
+    ids.set(link.stepId, card.id);
   }
   return ids;
 }
@@ -191,7 +188,7 @@ export async function reconcileDirectMirrors(
     if (card.status !== "running" || typeof card.id !== "string" || typeof card.updatedAt !== "number" ||
         (card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) return card;
     const link = workflowLinkOfCard(card);
-    if (!link || link.squadId !== squadId || !isDirectWorkflowCard(card, link)) return card;
+    if (link?.engine !== "direct" || link.squadId !== squadId) return card;
     const runId = `${link.workflowId}-r${link.run}`;
     if (interruptedRun && interruptedRun.runId !== runId) return card;
     let checkpoint = checkpoints.get(runId);

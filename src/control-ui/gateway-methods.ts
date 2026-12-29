@@ -17,7 +17,7 @@ import { configuredAgentModel } from "../host/catalog/model-catalog.js";
 import { explainMemberModel } from "../squad/routing/member-model.js";
 import { authorizedSharedHome, authorizedSharedIds, lookupNativeWorkboardBoard, memberSessionSquad, routerFor, sessionSquadId, type SquadRegistry } from "../squad/squad-registry.js";
 import { cardDecision, cardOutcome } from "../workboard/card-outcome.js";
-import { bindingFor, pendingTaskIds } from "../notifications.js";
+import { bindingFor } from "../notifications.js";
 import { computeWaves } from "../squad/squad-workflow.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import type { KeyedMutex } from "../util/concurrency.js";
@@ -56,7 +56,6 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
 export type ClawsquadsGatewayMethod = (typeof CLAWSQUADS_GATEWAY_METHODS)[number];
 
 export type SquadGatewayMethodDeps = {
-  readApprovalRequest?: NotificationState["prompt"];
   workboardSessionBoard?: WorkboardSessionBoardLookup;
   callGateway?: GatewayRpcCaller;
   squadWriteMutex?: KeyedMutex;
@@ -92,29 +91,24 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
-function activeRequest(readApprovalRequest: NotificationState["prompt"], squad: string, gate: Parameters<typeof bindingFor>[1]) {
-  const prompt = readApprovalRequest(bindingFor(squad, gate));
-  if (!prompt?.id || prompt.expires <= Date.now()) return;
-  return { approvalId: prompt.id, ...(prompt.requestedAt ? { requestedAt: prompt.requestedAt } : {}) };
-}
+type ActivePrompts = ReturnType<NotificationState["activePrompts"]>;
 
-function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, readApprovalRequest: NotificationState["prompt"], taskIds: Set<string>) {
+function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, prompts: ActivePrompts | undefined) {
   if (!live) return null;
-  const cards = live.cards.ok ? live.cards.data : undefined;
-  const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? [], cards?.pendingApprovals);
+  const summary = live.cards.ok ? live.cards.data.summary : summarizeBoardCards([]);
   const describe = (item: SquadLiveCardPayload, raw = liveCardRecord(live, item.id)): SquadLiveCardPayload => {
     if (item.awaitingApproval || !["done", "review", "blocked"].includes(item.status)) return item;
     if (!raw) return item;
     const { title, result, update, event } = cardOutcome(raw);
     const decision = cardDecision(raw);
     return { ...item, title: item.title || title, result, update, eventAt: event?.createdAt,
-      ...(decision && activeRequest(readApprovalRequest, manifest.id, decision)) };
+      ...(decision && prompts?.byBinding.get(bindingFor(manifest.id, decision))) };
   };
   // Both the six-card preview and the 200-row board can omit decisions. Look up only the
   // pending IDs in the same snapshot, and never let an older binding promote a changed card.
   const preview = summary.activeCards.map((item) => describe(item));
   const decisions = preview.filter((item) => item.approvalId);
-  for (const id of taskIds) {
+  for (const id of prompts?.taskIds ?? []) {
     if (preview.some((item) => item.id === id)) continue;
     const raw = liveCardRecord(live, id);
     if (!raw || typeof raw.updatedAt !== "number" || (raw.status !== "blocked" && raw.status !== "review")) continue;
@@ -123,10 +117,6 @@ function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, read
     if (item.approvalId) decisions.push(item);
   }
   const other = preview.filter((item) => !item.approvalId);
-  // The complete list is already ordered by last change. Keep the active preview independent of the result limit.
-  const recent = (cards?.list ?? []).filter((card) => card.status === "done").slice(0, 3).map(
-    ({ id, title, status, agentId, updatedAt }) => describe({ id, title, status, agentId, updatedAt }),
-  );
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {
@@ -135,10 +125,9 @@ function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, read
   }
   const guardBlocked = live.guard?.ok ? live.guard.data.events.length : 0;
   return {
-    cardsInFlight: summary.cardsRunning,
     ...summary,
     activeCards: [...decisions, ...other.slice(0, Math.max(0, preview.length - decisions.length))],
-    recent,
+    recent: summary.recent.map((item) => describe(item)),
     guardBlocked,
     memberStates,
   };
@@ -186,9 +175,8 @@ async function serializeSquad(
   const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
   const counts = live?.cards.ok ? live.cards.data.summary : undefined;
   const prompts = pendingApprovals.length || counts?.cardsReview || counts?.cardsBlocked
-    ? deps.ledger.notificationState?.()?.activePrompts(Date.now()) : undefined;
-  const readApprovalRequest = deps.readApprovalRequest ?? ((key: string) => prompts?.get(key));
-  const liveSummary = summarizeLive(live, manifest, readApprovalRequest, pendingTaskIds(manifest.id, prompts?.keys() ?? []));
+    ? deps.ledger.notificationState()?.activePrompts(manifest.id, Date.now()) : undefined;
+  const liveSummary = summarizeLive(live, manifest, prompts);
   let hostConfig: unknown;
   try {
     hostConfig = deps.readHostConfig?.();
@@ -271,11 +259,10 @@ async function serializeSquad(
       toolCount: e.tools?.allow?.length ?? 0,
     })),
     workflows,
-    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...activeRequest(readApprovalRequest, manifest.id, gate) })),
+    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...prompts?.byBinding.get(bindingFor(manifest.id, gate)) })),
     ...(approvalError ? { approvalError } : {}),
     live: liveSummary
       ? {
-          cardsInFlight: liveSummary.cardsInFlight,
           cardsRunning: liveSummary.cardsRunning,
           cardsQueued: liveSummary.cardsQueued,
           cardsReview: liveSummary.cardsReview,
@@ -491,7 +478,6 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     }
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
       workflowId, stepId, cardId, run, revision, updatedAt,
-      ...(params?.rebind === true ? { rebind: true } : {}),
       ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
       ...(params?.cancel === true ? { cancel: true } : {}),
     }));

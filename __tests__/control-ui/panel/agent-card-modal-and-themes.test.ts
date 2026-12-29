@@ -353,6 +353,22 @@ describe("agent card routes & rename synchronization", () => {
     expect(calls.filter((c) => c[0] === "agents" && c[1] === "list").length).toBeGreaterThanOrEqual(callsBefore);
   });
 
+  it("reads a profile by recorded squad and profile once, regardless of session text", async () => {
+    const { getRoute, ledger } = setupPanelRoutes();
+    const row = { member: "nova", startedAt: 100, endedAt: 200, success: true,
+      inputTokens: 10, outputTokens: 5, tokens: 15, calls: 1 };
+    ledger.recordAgentRun({ ...row, runId: "current", sessionKey: "agent:nova:subagent:opaque",
+      squadId: "media", profileId: "music-compose" });
+    const sessionKey = "agent:nova:subagent:eph:music-compose:1";
+    ledger.recordAgentRun({ ...row, runId: "unattributed", sessionKey });
+    ledger.recordAgentRun({ ...row, runId: "another", sessionKey, squadId: "another", profileId: "music-compose" });
+    const reads = vi.spyOn(ledger, "listAgentRuns");
+    const response = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?member-stats=music-compose&squad=media`));
+    expect(response.status).toBe(200);
+    expect(response.json().stats.lifetime).toMatchObject({ runs: 1, totalTokens: 15 });
+    expect(reads.mock.calls).toEqual([[{ squadId: "media", profileId: "music-compose" }]]);
+  });
+
   it("gates ?member-stats=, returns 404 for unknown ids, and returns real lifetime + monthly season stats", async () => {
     const { getRoute, ledger } = setupPanelRoutes();
     const dec = Date.UTC(2026, 11, 18, 12, 0, 0);
@@ -375,6 +391,8 @@ describe("agent card routes & rename synchronization", () => {
     });
     ledger.recordAgentRun({
       runId: "eph-run-1",
+      squadId: "media",
+      profileId: "music-compose",
       member: "nova",
       sessionKey: "agent:nova:subagent:eph:music-compose:1",
       model: "gemini-4-neon",
@@ -391,6 +409,7 @@ describe("agent card routes & rename synchronization", () => {
     for (const [member, marker] of [["nova", "music-compose-extra"], ["foreign", "music-compose"]] as const) {
       ledger.recordAgentRun({
         runId: `foreign-${member}`, member, sessionKey: `agent:${member}:subagent:eph:${marker}:1`,
+        squadId: member === "foreign" ? "another" : "media", profileId: marker,
         startedAt: dec - 2_000, endedAt: dec, success: true,
         inputTokens: 20, outputTokens: 0, tokens: 20, calls: 1,
       });
@@ -436,9 +455,8 @@ describe("agent card routes & rename synchronization", () => {
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Panel test server has no TCP address");
-    const browser = await chromium.launch({ headless: true, channel: "chrome" });
-    onTestFinished(() => browser.close());
-    const page = await browser.newPage({ reducedMotion: "no-preference" });
+    await using browser = await chromium.launch({ headless: true, channel: "chrome" });
+    await using page = await browser.newPage({ reducedMotion: "no-preference" });
     page.setDefaultTimeout(5_000);
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#select`);
     const trigger = page.locator('#view-select .tile[data-id="music-compose"] button[aria-haspopup="dialog"]');
@@ -482,7 +500,7 @@ describe("agent card routes & rename synchronization", () => {
     const now = new Date();
     const lastMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15);
     ledger.recordAgentRun({
-      runId: "last-month", member: "atlas", sessionKey: "agent:atlas:main",
+      runId: "last-month", member: "atlas", squadId: "media", sessionKey: "agent:atlas:main",
       startedAt: lastMonth - 1_000, endedAt: lastMonth, success: true,
       inputTokens: 2, outputTokens: 1, tokens: 3, calls: 1,
     });
@@ -541,9 +559,8 @@ describe("agent card routes & rename synchronization", () => {
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Panel test server has no TCP address");
-    const browser = await chromium.launch({ headless: true, channel: "chrome" });
-    onTestFinished(() => browser.close());
-    const page = await browser.newPage({ hasTouch: true, viewport: { width: 768, height: 700 } });
+    await using browser = await chromium.launch({ headless: true, channel: "chrome" });
+    await using page = await browser.newPage({ hasTouch: true, viewport: { width: 768, height: 700 } });
     page.setDefaultTimeout(5_000);
     await page.clock.install();
     await page.goto(`http://127.0.0.1:${address.port}${PANEL_PATH}?squad=media#select`);

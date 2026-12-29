@@ -1,7 +1,8 @@
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
 import { listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { exportSquadSwarmBundle, ingestSwarmRun, SWARM_FILES } from "../../../swarm/swarm-sync.js";
-import { isValidSwarmSegment, readSwarmOverview } from "../../data/views/swarm-data.js";
+import { isSafeRunId } from "../../../swarm/swarm-paths.js";
+import { readSwarmOverview } from "../../data/views/swarm-data.js";
 
 export async function runSwarmExport(
   deps: PanelActionDeps,
@@ -35,7 +36,7 @@ export async function runSwarmSync(
 ): Promise<PanelActionResult> {
   const requestedRunId = typeof args.runId === "string" ? args.runId.trim() : "";
   if (!requestedRunId) return { ok: false, errors: ["Select a Swarm run to sync."] };
-  if (!isValidSwarmSegment(requestedRunId)) return { ok: false, errors: ["invalid swarm run id"] };
+  if (!isSafeRunId(requestedRunId)) return { ok: false, errors: ["invalid swarm run id"] };
 
   const now = new Date(deps.now?.() ?? Date.now());
   const result = await ingestSwarmRun(manifest, requestedRunId, { persist: true, now: () => now });

@@ -471,7 +471,7 @@ describe("runPanelAction: workflow-start in a project", () => {
 describe("runPanelAction: workflow-start", () => {
   it("creates every member step once, parents = created ids of member needs", async () => {
     const ids = ["c-plan", "c-build", "c-review"];
-    const createLinkedCard = vi.fn(async () => ({ ok: true as const, cardId: ids.shift()! }));
+    const createLinkedCard = vi.fn(async (_spec: { labels: string[] }) => ({ ok: true as const, cardId: ids.shift()! }));
     const r = await runPanelAction(deps(vi.fn().mockResolvedValue(boardList()), createLinkedCard), "workflow-start", { workflowId: "wf1" });
     expect(r).toMatchObject({ ok: true, workflowId: "wf1" });
     expect(createLinkedCard).toHaveBeenCalledTimes(3);
@@ -521,9 +521,9 @@ describe("runPanelAction: workflow-start", () => {
 
     const secondRun = vi.fn().mockResolvedValue(
       boardList(
-        { id: "c-plan", metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf1:r1:plan" } } },
-        { id: "c-build", metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf1:r1:build" } } },
-        { id: "c-review", metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf1:r1:review" } } },
+        { id: "c-plan", labels: createLinkedCard.mock.calls[0]![0].labels, metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf1:r1:plan" } } },
+        { id: "c-build", labels: createLinkedCard.mock.calls[1]![0].labels, metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf1:r1:build" } } },
+        { id: "c-review", labels: createLinkedCard.mock.calls[2]![0].labels, metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf1:r1:review" } } },
       ),
     );
     const second = await runPanelAction(deps(secondRun, createLinkedCard), "workflow-start", { workflowId: "wf1" });
@@ -635,7 +635,7 @@ describe("runPanelAction: workflow-start — F2 label round trip at the schema-l
     // this is the round trip: the key a card was created with is the key it is found by.
     const listRun = vi
       .fn<(args: string[]) => Promise<ClawCommandResult>>()
-      .mockResolvedValueOnce(boardList({ id: "card-1", metadata: { automation: { idempotencyKey: usedSpec.idempotencyKey } } }))
+      .mockResolvedValueOnce(boardList({ id: "card-1", labels: usedSpec.labels, metadata: { automation: { idempotencyKey: usedSpec.idempotencyKey } } }))
       .mockResolvedValue(ok("{}"));
     const { deps: d2 } = harness({ run: listRun, createLinkedCard }, longIdManifest());
     const advanced = await runPanelAction(d2, "workflow-start", { workflowId: LONGEST_ID_A });

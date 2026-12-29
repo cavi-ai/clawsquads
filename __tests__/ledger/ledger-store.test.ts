@@ -71,15 +71,15 @@ describe("openLedger", () => {
     ledger.close();
   });
 
-  it("scopes records by end time, board and membership of unscoped cards", () => {
+  it("scopes records by end time and board", () => {
     const ledger = openLedger(":memory:");
     ledger.recordRun(run({ cardId: "old", boardId: "one", completedAt: 1_000, sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "recent", boardId: "one", sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "foreign", boardId: "two", sampledAt: 2_000 }));
-    ledger.recordRun(run({ cardId: "legacy", sampledAt: 2_000 }));
+    ledger.recordRun(run({ cardId: "active", boardId: "one", sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "missing", sampledAt: 2_000 }));
-    const records = { boardId: "one", since: 2_000, boardCards: ["foreign", "legacy"] };
-    expect(ledger.listRuns({ records }).map((row) => row.cardId).sort()).toEqual(["legacy", "recent"]);
+    const records = { boardId: "one", since: 2_000 };
+    expect(ledger.listRuns({ records }).map((row) => row.cardId).sort()).toEqual(["active", "recent"]);
     expect(ledger.listRuns({ cardIds: [] })).toEqual([]);
     expect(ledger.countRuns()).toBe(5);
     ledger.close();
@@ -90,11 +90,11 @@ describe("openLedger", () => {
     const old = ledger.recordStamp(stamp());
     const current = ledger.recordStamp(stamp({ at: 2_000, skills: [] }));
     expect(ledger.listStamps("member-one", 1)).toEqual([current]);
-    ledger.recordRun(run({ cardId: "open", sampledAt: 3_000, status: "running" }));
-    ledger.recordRun(run({ cardId: "old", completedAt: 1_010, stampId: old.id }));
+    ledger.recordRun(run({ cardId: "open", boardId: "one", sampledAt: 3_000, status: "running" }));
+    ledger.recordRun(run({ cardId: "old", boardId: "one", completedAt: 1_010, stampId: old.id }));
     ledger.recordRun(run({ cardId: "retained", completedAt: 2_010, stampId: current.id, boardId: "one" }));
     ledger.recordRun(run({ cardId: "other-board", boardId: "two", completedAt: 3_000 }));
-    ledger.recordRun(run({ cardId: "other-member", member: "two", completedAt: 3_000 }));
+    ledger.recordRun(run({ cardId: "other-member", boardId: "one", member: "two", completedAt: 3_000 }));
     const panel = { members: ["member-one"], boardId: "one", since: 3_000, stampIds: [current.id] };
     expect(ledger.listRuns({ panel }).map((row) => row.cardId)).toEqual(["open", "retained"]);
     expect(ledger.listRuns({ panel: { ...panel, members: [] } })).toEqual([]);
@@ -227,19 +227,10 @@ describe("openLedger", () => {
 });
 
 describe("agent_runs", () => {
-  it("adds attribution and tool counts to an existing ledger without inventing them for older runs", async () => {
+  it("keeps unattributed runs distinct from profile runs with zero tool calls across reopens", async () => {
     const file = path.join(await tempDir(), "ledger.sqlite");
-    const previous = new DatabaseSync(file);
-    previous.exec(`
-      CREATE TABLE agent_runs (
-        run_id TEXT PRIMARY KEY, member TEXT NOT NULL, session_key TEXT,
-        model TEXT, provider TEXT, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
-        duration_ms INTEGER, success INTEGER NOT NULL, error TEXT, input_tokens INTEGER NOT NULL,
-        output_tokens INTEGER NOT NULL, tokens INTEGER NOT NULL, calls INTEGER NOT NULL
-      );
-      INSERT INTO agent_runs (run_id, member, started_at, ended_at, success, input_tokens, output_tokens, tokens, calls)
-        VALUES ('run-1', 'member-one', 1000, 2000, 1, 10, 5, 15, 1);
-    `);
+    const previous = openLedger(file);
+    previous.recordAgentRun(agentRun());
     previous.close();
     const ledger = openLedger(file);
     expect(ledger.listAgentRuns()).toEqual([agentRun()]);

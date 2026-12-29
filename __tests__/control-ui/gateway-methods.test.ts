@@ -9,6 +9,8 @@ import {
 import { currentBuildInfo } from "../../src/build-info.js";
 import { resolveSkin } from "../../src/manifest/skins.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
+import { bindingFor } from "../../src/notifications.js";
+import { testLedger } from "../helpers/live-data-fixtures.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
@@ -69,8 +71,7 @@ function harness(manifest: SquadManifest | null = sampleManifest(), overrides: P
         : undefined,
   } as unknown as SquadRegistry;
 
-  const ledger = {
-    unavailable: undefined,
+  const ledger = Object.assign(testLedger(), {
     usageByMember: vi.fn(() => ({
       director: { tokens: 1200, inputTokens: 800, outputTokens: 400, runs: 2 },
       writer: { tokens: 500, inputTokens: 300, outputTokens: 200, runs: 1 },
@@ -81,7 +82,7 @@ function harness(manifest: SquadManifest | null = sampleManifest(), overrides: P
     recordWorkflowApproval: vi.fn(),
     findGuardDenial: vi.fn(),
     decideGuardDenials: vi.fn(),
-  } as unknown as SquadGatewayMethodDeps["ledger"];
+  });
 
   const expireLive = vi.fn();
   const createCard = vi.fn(async (spec) => ({ ok: true as const, cardId: `card:${spec.member}` }));
@@ -226,10 +227,10 @@ describe("gateway-methods", () => {
       ]) } } });
     expect(await h.call("clawsquads.squad.status", { squadId: beta.id }))
       .toMatchObject({ payload: { squad: { members: expect.not.arrayContaining([expect.objectContaining({ id: "scout" })]) } } });
-    for (const key of ["clawsquads:alpha-team:card:c1", "clawsquads:alpha-team:wf:test", "subagent:workboard-alpha-team-c1"]) {
+    for (const key of ["clawsquads:alpha-team:card:c1", "clawsquads:alpha-team:wf:test", "subagent:workboard-alpha-team-12345678-1234-4234-8234-123456789abc"]) {
       expect(await lookup(key)).toMatchObject({ payload: { matched: true, squad: { id: alpha.id } } });
     }
-    for (const key of ["clawsquads:beta-team:card:c1", "clawsquads:missing:card:c1", "subagent:workboard-beta-team-c1"]) {
+    for (const key of ["clawsquads:beta-team:card:c1", "clawsquads:missing:card:c1", "subagent:workboard-beta-team-12345678-1234-4234-8234-123456789abc"]) {
       expect(await lookup(key)).toMatchObject({ payload: { matched: false, squad: null } });
     }
   });
@@ -421,6 +422,7 @@ describe("gateway-methods", () => {
                   id: "card-script",
                   status: scriptStatus,
                   agentId: "writer",
+                  labels: workflowCardLabels(sampleManifest().workflows![0]!, "script", false),
                   metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "script") } },
                 },
                 {
@@ -521,13 +523,39 @@ describe("gateway-methods", () => {
       recent: [{ id: "closed", result: "Three exports ready" }],
     } } } });
     expect(JSON.stringify(response)).not.toContain("Private instructions");
-    const requested = harness(manifest, {
-      getLive: async () => live,
-      readApprovalRequest: () => ({ id: "plugin:retry", requestedAt: 30, attempts: 1, expires: Date.now() + 5000 }),
-    });
+    const requested = harness(manifest, { getLive: async () => live });
+    const receipts = requested.ledger.notificationState()!;
+    const key = bindingFor(manifest.id, { action: "card-retry", cardId: "blocked", updatedAt: 20 });
+    expect(receipts.reserve(key, Date.now() + 5000, Date.now())).toBe(true);
+    receipts.accepted(key, "plugin:retry", 30);
     expect(await requested.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
       payload: { squad: { live: { activeCards: [{ id: "blocked", approvalId: "plugin:retry", requestedAt: 30, eventAt: 15 }] } } },
     });
+    expect(run.mock.calls).toHaveLength(reads);
+  });
+
+  it("shows the three latest results even when newer work fills the board page", async () => {
+    const manifest = sampleManifest();
+    const cards = [
+      ...Array.from({ length: 201 }, (_, i) => ({ id: `busy-${i}`, status: "running", updatedAt: 100 + i })),
+      ...[2, 4, 1, 3].map((i) => ({
+        id: `done-${i}`, title: "Export", status: "done", updatedAt: i, notes: "Private instructions",
+        metadata: { automation: { summary: `Export ${i} ready` } },
+      })),
+      { id: "archived", status: "done", updatedAt: 5, metadata: { archivedAt: 6 } },
+    ];
+    const run = vi.fn(async (args: string[]) => ({ code: 0, stderr: "",
+      stdout: args[0] === "workboard" && args[1] === "list" ? JSON.stringify({ cards }) : "[]" }));
+    const live = await buildLiveData(manifest, {}, { run });
+    expect(live.cards.ok && live.cards.data.list.some((card) => card.status === "done")).toBe(false);
+    const h = harness(manifest, { run, getLive: async () => live });
+    const reads = run.mock.calls.length;
+    const response = await h.call("clawsquads.squad.status", { squadId: "studio" });
+    expect(response).toMatchObject({ payload: { squad: { live: {
+      cardsDone: 4,
+      recent: [4, 3, 2].map((i) => ({ id: `done-${i}`, result: `Export ${i} ready` })),
+    } } } });
+    expect(JSON.stringify(response)).not.toContain("Private instructions");
     expect(run.mock.calls).toHaveLength(reads);
   });
 
@@ -612,6 +640,7 @@ describe("gateway-methods", () => {
                 status: "done",
                 agentId: "director",
                 updatedAt: 70,
+                labels: workflowCardLabels(manifest.workflows![0]!, "script", false),
                 metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "script") } },
               },
             ],
@@ -629,7 +658,6 @@ describe("gateway-methods", () => {
     const squad = (res.payload as {
       squad: {
         live: {
-          cardsInFlight: number;
           cardsRunning: number;
           cardsQueued: number;
           cardsReview: number;
@@ -641,7 +669,6 @@ describe("gateway-methods", () => {
         ephemerals: Array<{ id: string; owner: string | null; domain: string | null; model: string | null; toolCount: number }>;
       };
     }).squad;
-    expect(squad.live.cardsInFlight).toBe(1);
     expect(squad.live.cardsRunning).toBe(1);
     expect(squad.live.cardsQueued).toBe(3);
     expect(squad.live.cardsReview).toBe(2);

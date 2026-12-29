@@ -115,17 +115,8 @@ async function readBoard(sources: RecordsSources, manifest: SquadManifest, snaps
   return { links: workflowCardLinks(manifest.id, board.cards), cards, notes: [] };
 }
 
-function inSquad(run: LedgerRun, squadId: string, board: Board): boolean {
-  return run.boardId !== undefined ? run.boardId === squadId : board.cards.has(run.cardId);
-}
-
 /** When a task ended: its finish time, or for a card that never finished the moment it was recorded. */
 const endedAt = (run: LedgerRun): number => run.completedAt ?? run.sampledAt;
-
-/** The squad's recorded runs that ended at or after since. */
-function squadRuns(sources: RecordsSources, squadId: string, board: Board, since: number): LedgerRun[] {
-  return sources.ledger.listRuns({ records: { boardId: squadId, since, boardCards: [...board.cards.keys()] } });
-}
 
 function entriesOf(sources: RecordsSources, runs: readonly LedgerRun[], board: Board): Entry[] {
   const records = readTaskSummaries(sources.ledger, runs, board.links);
@@ -208,7 +199,7 @@ export async function readRecordsView(sources: RecordsSources, manifest: SquadMa
   const now = sources.now();
   const nameOf = sources.nameOf ?? ((member: string) => member);
   const board = await readBoard(sources, manifest);
-  const runs = squadRuns(sources, manifest.id, board, now - RECORDS_WINDOW_DAYS * DAY_MS);
+  const runs = sources.ledger.listRuns({ records: { boardId: manifest.id, since: now - RECORDS_WINDOW_DAYS * DAY_MS } });
   const entries = entriesOf(sources, runs, board);
   const period = `in the last ${RECORDS_WINDOW_DAYS} days`;
   if (!entries.length) {
@@ -251,7 +242,7 @@ function runRecordOf(sources: RecordsSources, manifest: SquadManifest, board: Bo
   const byCard = new Map(rows.map((run) => [run.cardId, run]));
   const runs = runLinks.flatMap(([cardId]) => {
     const run = byCard.get(cardId);
-    return run && inSquad(run, manifest.id, board) ? [run] : [];
+    return run?.boardId === manifest.id ? [run] : [];
   });
   const tasks = readTaskSummaries(sources.ledger, runs, board.links);
   const workflow = listWorkflows(manifest).find((entry) => entry.id === workflowId);
@@ -268,9 +259,8 @@ function reviewWords(record: TaskRecord): string {
 export async function readRecordView(sources: RecordsSources, manifest: SquadManifest, cardId: string): Promise<RecordView> {
   const run = sources.ledger.getRun(cardId);
   const missing = fail(`No task is recorded for card ${cardId} in squad ${manifest.id}.`);
-  if (!run || (run.boardId !== undefined && run.boardId !== manifest.id)) return missing;
+  if (!run || run.boardId !== manifest.id) return missing;
   const board = await readBoard(sources, manifest);
-  if (!inSquad(run, manifest.id, board)) return missing;
   const nameOf = sources.nameOf ?? ((member: string) => member);
   const card = board.cards.get(cardId);
   const link = board.links.get(cardId);

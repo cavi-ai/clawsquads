@@ -9,16 +9,13 @@ import { isWorkflowApprovalHeld } from "../../workflow/workflow-run.js";
 export function cardDetail(card: Record<string, unknown>) {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   const num = (v: unknown) => (typeof v === "number" ? v : undefined);
-  const meta = (card.metadata ?? {}) as { attempts?: unknown[]; automation?: { summary?: unknown }; notifications?: unknown[] };
+  const meta = (card.metadata ?? {}) as { attempts?: unknown[] };
   const events = Array.isArray(card.events) ? (card.events as Array<Record<string, unknown>>) : [];
   const detail: Record<string, unknown> = { id: str(card.id), title: str(card.title) ?? "", status: str(card.status), priority: str(card.priority) ?? "normal" };
   if (isWorkflowApprovalHeld(card)) detail.awaitingApproval = true;
-  const { startedAt, result } = cardOutcome(card, ANSWER_LIMIT);
-  if (result) detail.summary = result;
-  else if (card.status === "review" && !meta.notifications?.length && (meta.attempts?.length ?? 0) <= 1) {
-    const review = str(meta.automation?.summary);
-    if (review) detail.summary = review.slice(-ANSWER_LIMIT);
-  }
+  const { startedAt, result, reviewSummary } = cardOutcome(card, ANSWER_LIMIT);
+  const summary = card.status === "review" ? reviewSummary : result;
+  if (summary) detail.summary = summary;
   for (const key of ["agentId", "notes"] as const) if (str(card[key]) !== undefined) detail[key] = str(card[key]);
   const { sessionKey } = workboardExecution(card);
   if (typeof sessionKey === "string") detail.sessionKey = sessionKey;

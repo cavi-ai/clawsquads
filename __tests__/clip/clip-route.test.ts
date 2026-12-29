@@ -10,7 +10,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { root } from "openclaw/plugin-sdk/security-runtime";
 
-import { clipHasher, parseClipBody } from "../../src/clip/markdown.js";
+import { parseClipBody } from "../../src/clip/markdown.js";
 import { CLIP_MAX_BODY_BYTES, CLIP_PATH } from "../../src/clip/route.js";
 import { writeClip } from "../../src/clip/storage.js";
 import { memoryMemberFolder } from "../../src/host/member/member-folder-memory.js";
@@ -120,7 +120,7 @@ describe("clip route", () => {
     expect(changed.json.path).not.toBe(first.json.path);
   });
 
-  it("saves a newly selected media link and deduplicates an identical older note", async () => {
+  it("saves a newly selected media link and deduplicates the same note after rebuilding the index", async () => {
     const s = setup();
     const first = await s.call("POST", CLIP_PATH, { ...base, ingest: false });
     const body = { ...base, ingest: false, media: [{ url: "https://example.com/diagram.png", kind: "image" }] };
@@ -131,10 +131,6 @@ describe("clip route", () => {
     expect(saved).toContain('media: ["https://example.com/diagram.png"]');
     expect((await s.call("POST", CLIP_PATH, body)).json).toMatchObject({ existing: true, path: second.json.path });
 
-    const parsed = parseClipBody(body);
-    if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
-    const legacyHash = clipHasher(parsed.clip)(undefined, undefined, "legacy");
-    writeFileSync(second.json.path, saved.replace(/\nhash: "[^"]*"\n/, `\nhash: "${legacyHash}"\n`));
     rmSync(path.join(path.dirname(second.json.path), ".index.json"));
     expect((await s.call("POST", CLIP_PATH, body)).json).toMatchObject({ existing: true, path: second.json.path });
   });

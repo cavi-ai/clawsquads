@@ -8,7 +8,7 @@ import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { registerWorkflowAssignGate } from "../../src/workflow/assign-gate.js";
-import { workflowCardKey } from "../../src/workflow/workflow-run.js";
+import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 
 const parsed = parseSquadManifest({
   schemaVersion: 1,
@@ -45,7 +45,7 @@ async function gate(planStatus = "done", listing?: ClawCommandResult, squad: Squ
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-gate-"));
   roots.push(root);
   const ledger = openLedger(path.join(root, "ledger.sqlite"));
-  const cards = [{ id: "c1", status: planStatus, metadata: { automation: { idempotencyKey: workflowCardKey("crew", "ship", 1, "plan") } } }];
+  const cards = [{ id: "c1", status: planStatus, labels: workflowCardLabels(squad.workflows![0]!, "plan", false), metadata: { automation: { idempotencyKey: workflowCardKey("crew", "ship", 1, "plan") } } }];
   const run = vi.fn(async (_args: string[]) => listing ?? { code: 0, stdout: JSON.stringify({ cards }), stderr: "" });
   let handler: Handler | undefined;
   const api = { on: (name: string, registered: Handler) => { if (name === "before_tool_call") handler = registered; } };
@@ -79,8 +79,9 @@ describe("workflow assign gate", () => {
     const { call, ledger } = await gate();
     const asked = await call(release);
     expect(asked!.requireApproval).toMatchObject({
-      title: "Approve: release",
-      description: "Review crew / ship / release (run 1) in ClawSquads.",
+      title: "Approve: Release",
+      description: "crew · ship · Run 1. Approve once to release this step.",
+      detail: "Release it?",
       allowedDecisions: ["allow-once", "deny"],
     });
     asked!.requireApproval!.onResolution("timeout");
@@ -173,7 +174,7 @@ describe("squad token budget", () => {
     roots.push(root);
     const ledger = openLedger(path.join(root, "ledger.sqlite"));
     runs.forEach((entry, index) =>
-      ledger.recordAgentRun({ runId: `r${index}`, member: entry.member, startedAt: entry.endedAt - 1000, endedAt: entry.endedAt, success: true, inputTokens: entry.tokens, outputTokens: 0, tokens: entry.tokens, calls: 1 }),
+      ledger.recordAgentRun({ runId: `r${index}`, squadId: parsedSquad.manifest.id, member: entry.member, startedAt: entry.endedAt - 1000, endedAt: entry.endedAt, success: true, inputTokens: entry.tokens, outputTokens: 0, tokens: entry.tokens, calls: 1 }),
     );
     const run = vi.fn(async (_args: string[]) => ({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" }));
     let handler: Handler | undefined;

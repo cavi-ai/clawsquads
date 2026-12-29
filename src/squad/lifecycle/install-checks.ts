@@ -24,8 +24,7 @@ export const INSTALL_TARGET = "install";
 
 export type HostPluginState = { id: string; enabled: boolean };
 
-/** The gateway's answer about its build: the build, none from a gateway that predates the report, or why it did not answer. */
-export type GatewayBuild = { build: BuildInfo | undefined } | { unreachable: string };
+export type GatewayBuild = { build: BuildInfo } | { unreachable: string };
 
 export type InstallHealthDeps = {
   /** Every squad whose manifest parsed. */
@@ -274,9 +273,6 @@ export function createInstallHealthChecks(deps: InstallHealthDeps): HealthCheck[
       if ("unreachable" in answer) {
         return [finding("gateway-build", "info", `the gateway did not answer, so the build it runs was not compared with the installed ${installed}: ${firstLine(answer.unreachable)}`)];
       }
-      if (!answer.build) {
-        return [finding("gateway-build", "warning", `the gateway runs a build of ClawSquads from before ${installed}, the installed one`, { fixHint: RESTART_HINT })];
-      }
       if (sameBuild(answer.build, deps.build)) return [];
       return [finding("gateway-build", "warning", `the gateway runs ClawSquads ${describeBuild(answer.build)} and the installed build is ${installed}`, { fixHint: RESTART_HINT })];
     }),
@@ -315,7 +311,10 @@ export async function readGatewayBuild(run: ClawCommandRunner): Promise<GatewayB
   if (result.code !== 0) return { unreachable: commandErrorMessage(result) };
   for (const output of [result.stdout, result.stderr]) {
     const payload = parseJsonOutput<{ build?: unknown; squads?: unknown }>(output);
-    if (payload && Array.isArray(payload.squads)) return { build: parseBuildInfo(payload.build) };
+    if (payload && Array.isArray(payload.squads)) {
+      const build = parseBuildInfo(payload.build);
+      return build ? { build } : { unreachable: "the squad status omitted valid build information" };
+    }
   }
   return { unreachable: "its answer was not the squad status" };
 }

@@ -206,18 +206,15 @@ describe("readRecordView", () => {
     expect(from.run).not.toHaveBeenCalled();
   });
 
-  it("uses board membership to scope tasks recorded without a board id", async () => {
+  it("requires the recorded board even if the current board lists the same card", async () => {
     const ledger = ledgerWithTasks();
-    ledger.recordRun(run("c-boardless", "brick", NOW - HOUR, 1_000, { boardId: undefined }));
-    ledger.recordRun(run("c-unscoped", "brick", NOW - HOUR, 2_000, { boardId: undefined }));
-    const board = { ...BOARD, stdout: JSON.stringify({ cards: [{ id: "c-boardless", status: "done" }] }) };
+    ledger.recordRun(run("shared-card", "brick", NOW - HOUR, 1_000, { boardId: "another" }));
+    const board = { ...BOARD, stdout: JSON.stringify({ cards: [{ id: "shared-card", status: "done" }] }) };
     const from = sources(ledger, board);
     const view = await readRecordsView(from, squad());
-    expect(view.tasks).toBe(4);
-    expect(view.html).toContain('data-record="c-boardless"');
-    expect(view.html).not.toContain('data-record="c-unscoped"');
-    expect((await readRecordView(from, squad(), "c-boardless")).ok).toBe(true);
-    expect((await readRecordView(from, squad(), "c-unscoped")).ok).toBe(false);
+    expect(view.tasks).toBe(3);
+    expect(view.html).not.toContain('data-record="shared-card"');
+    expect((await readRecordView(from, squad(), "shared-card")).ok).toBe(false);
   });
 
   it("includes recorded steps removed from the workflow since that run", async () => {

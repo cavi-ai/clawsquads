@@ -249,18 +249,13 @@ export class SquadMemoryStore implements MemoryStore {
       CREATE TABLE IF NOT EXISTS index_meta (
         source_file TEXT PRIMARY KEY,
         source_mtime REAL NOT NULL,
-        source_identity TEXT
+        source_identity TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS facts_source_file ON facts(source_file);
       CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(
         text, id UNINDEXED, domain UNINDEXED, member UNINDEXED
       );
     `);
-    // Old rows lack a file identity and will be reconciled on first use.
-    const hasIdentity = () => db.prepare("SELECT 1 FROM pragma_table_info('index_meta') WHERE name = 'source_identity'").get();
-    if (!hasIdentity()) withImmediateTx(db, () => {
-      if (!hasIdentity()) db.exec("ALTER TABLE index_meta ADD COLUMN source_identity TEXT");
-    });
     this.db = db;
     return db;
   }

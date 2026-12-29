@@ -534,6 +534,14 @@ describe("?card=<id>", () => {
     expect((await open(routes, "draft")).body.card).toMatchObject({ summary: "Draft ready", answerUnavailable: true });
   });
 
+  it("omits an unverified review summary when the execution restarted without an attempt list", async () => {
+    const card = record("retry", { execution: { startedAt: 25 }, metadata: { automation: { summary: "Previous draft" } } });
+    const { routes } = boardPanel({ cards: [card] }, [], 1);
+    const { body } = await open(routes, "retry");
+    expect(body.card).toMatchObject({ startedAt: 25, answerUnavailable: true });
+    expect(body.card.summary).toBeUndefined();
+  });
+
   it("does not carry the old summary or assistant answer into a retry in the same session", async () => {
     const card = record("retry", { status: "done", execution: { startedAt: 25 }, metadata: {
       automation: { summary: "Earlier draft" },

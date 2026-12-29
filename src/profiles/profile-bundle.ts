@@ -45,7 +45,6 @@ export const portableProfileSchema = z
     providers: z.record(z.string().min(1), providerToolsSchema).optional(),
     servers: z.record(z.string().min(1), z.array(z.string().min(1))).optional(),
     hostTools: z.array(z.string().min(1)).optional(),
-    host_tools: z.array(z.string().min(1)).optional(),
     tools: toolsSchema.optional(),
     skills: z.array(z.string().min(1).max(300)).max(32).optional(),
     runTimeoutSeconds: z.number().int().nonnegative().optional(),
@@ -105,7 +104,7 @@ function mcpToolName(server: string, tool: string): string {
   return tool.startsWith("mcp__") ? tool : `mcp__${server}__${tool}`;
 }
 
-/** Expands `providers`, `servers`, `hostTools`/`host_tools`, and `tools` into a sorted allow/deny pair. */
+/** Expands `providers`, `servers`, `hostTools`, and `tools` into a sorted allow/deny pair. */
 export function expandProfileTools(profile: PortableProfile): { allow: string[]; deny?: string[] } {
   const allowSet = new Set<string>();
   if (profile.providers) {
@@ -120,7 +119,6 @@ export function expandProfileTools(profile: PortableProfile): { allow: string[];
     }
   }
   for (const tool of profile.hostTools ?? []) allowSet.add(tool);
-  for (const tool of profile.host_tools ?? []) allowSet.add(tool);
   let deny: string[] | undefined;
   if (Array.isArray(profile.tools)) {
     for (const tool of profile.tools) allowSet.add(tool);
@@ -182,11 +180,11 @@ export function portableProfileToSpecialist(profile: PortableProfile) {
 
 /**
  * Splits a flat tool allowlist into capability-style `providers` (`mcp__<server>__<tool>` or
- * `<server>__<tool>` -> `{ [server]: { [tool]: {} } }`) and `host_tools` (everything else).
+ * `<server>__<tool>` -> `{ [server]: { [tool]: {} } }`) and `hostTools` (everything else).
  */
 export function splitAllowlistToProviders(allow: readonly string[]): {
   providers?: Record<string, Record<string, Record<string, never>>>;
-  host_tools?: string[];
+  hostTools?: string[];
 } {
   const providers: Record<string, Record<string, Record<string, never>>> = Object.create(null);
   const hostTools: string[] = [];
@@ -203,7 +201,7 @@ export function splitAllowlistToProviders(allow: readonly string[]): {
   }
   return {
     ...(Object.keys(providers).length ? { providers } : {}),
-    ...(hostTools.length ? { host_tools: hostTools } : {}),
+    ...(hostTools.length ? { hostTools } : {}),
   };
 }
 

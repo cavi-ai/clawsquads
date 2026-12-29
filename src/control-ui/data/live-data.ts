@@ -17,7 +17,7 @@ import { ephemeralPromotions, type EphemeralPromotion } from "../../profiles/eph
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
-import { directRunMirrorCards, reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
+import { reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
 import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "../../workflow/workflow-gates.js";
 import { readLangGraphApprovals } from "../../workflow/adapters/langgraph-checkpoints.js";
@@ -43,7 +43,7 @@ export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: b
 export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
 /** One live (not archived) card on the squad's board, for the BOARD kanban. */
 export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** This held card mirrors a current Direct approval checkpoint. */ awaitingDirectApproval?: true; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
-export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary?: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
+export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
 export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member">; shared?: true; homeSquad?: string }>;
 /** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
  * history — both computed on the server from the same pure functions `clawsquads ledger
@@ -103,6 +103,7 @@ const FINISHED_CARD_STATUSES = new Set(["done", "review", "blocked"]);
 /** How many of the board's live cards the BOARD kanban receives per poll, newest first. */
 const MAX_BOARD_CARDS = 200;
 const MAX_ACTIVE_CARDS = 6;
+const MAX_RECENT_RESULTS = 3;
 /** How many of the most recently updated finished cards the sampler sees per poll. */
 const MAX_FINISHED_CARDS = 200;
 /** The `summary` block's window: last 30 days by completion time. */
@@ -124,6 +125,11 @@ function cardUrgency(card: BoardCard, actionableApproval: boolean): number {
   return 5;
 }
 
+function previewCard({ id, title, status, agentId, updatedAt }: BoardCard) {
+  return { id, title, status, ...(agentId ? { agentId } : {}), updatedAt };
+}
+
+/** The live board is already newest first. Only keep the top few cards per urgency. */
 export function summarizeBoardCards(cards: readonly BoardCard[], pendingApprovals: readonly { cardId: string }[] = []) {
   let cardsRunning = 0;
   let cardsQueued = 0;
@@ -131,10 +137,12 @@ export function summarizeBoardCards(cards: readonly BoardCard[], pendingApproval
   let cardsBlocked = 0;
   let cardsDone = 0;
   const pendingIds = new Set(pendingApprovals.map((gate) => gate.cardId));
-  const nonDoneCards: Array<{ card: BoardCard; actionableApproval: boolean }> = [];
+  const recent: ReturnType<typeof previewCard>[] = [];
+  const byUrgency: Array<Array<{ card: BoardCard; actionableApproval: boolean }>> = [];
   for (const card of cards) {
     if (DONE_STATUSES.has(card.status)) {
       cardsDone += 1;
+      if (recent.length < MAX_RECENT_RESULTS) recent.push(previewCard(card));
       continue;
     }
     const actionableApproval = card.awaitingApproval === true && (card.awaitingDirectApproval === true || pendingIds.has(card.id));
@@ -142,19 +150,15 @@ export function summarizeBoardCards(cards: readonly BoardCard[], pendingApproval
     else if (card.status === "review" || actionableApproval) cardsReview += 1;
     else if (card.status === "blocked") cardsBlocked += 1;
     else cardsQueued += 1;
-    nonDoneCards.push({ card, actionableApproval });
+    const group = byUrgency[cardUrgency(card, actionableApproval)] ??= [];
+    if (group.length < MAX_ACTIVE_CARDS) group.push({ card, actionableApproval });
   }
-  nonDoneCards.sort((a, b) => cardUrgency(a.card, a.actionableApproval) - cardUrgency(b.card, b.actionableApproval) || b.card.updatedAt - a.card.updatedAt);
-  const activeCards = nonDoneCards.slice(0, MAX_ACTIVE_CARDS).map(({ card, actionableApproval }) => ({
-    id: card.id,
-    title: card.title,
-    status: card.status,
-    ...(card.agentId ? { agentId: card.agentId } : {}),
+  const activeCards = byUrgency.flat().slice(0, MAX_ACTIVE_CARDS).map(({ card, actionableApproval }) => ({
+    ...previewCard(card),
     ...(actionableApproval ? { awaitingApproval: true } : {}),
     ...(card.runName ? { runName: card.runName } : {}),
-    updatedAt: card.updatedAt,
   }));
-  return { cardsRunning, cardsQueued, cardsReview, cardsBlocked, cardsDone, activeCards };
+  return { cardsRunning, cardsQueued, cardsReview, cardsBlocked, cardsDone, activeCards, recent };
 }
 
 async function source<T>(subject: SummarySubject, deps: LiveDataDeps, work: () => Promise<T>): Promise<LiveSource<T>> {
@@ -249,14 +253,6 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     if (!listed.ok) throw new Error(failureText(listed));
     const direct = await directRuns;
     const boardCards = direct.ok ? await reconcileDirectMirrors(port, manifest.id, listed.value) : listed.value;
-    const directApprovalCardIds = new Set<string>();
-    if (direct.ok) for (const state of direct.data.pendingMirrorRuns) {
-      const cardId = directRunMirrorCards(state, boardCards).get(state.pendingApproval.stepId);
-      if (!cardId) continue;
-      directApprovalCardIds.add(cardId);
-      const gate = direct.data.approvals.find(item => item.runId === state.runId);
-      if (gate) gate.cardId = cardId;
-    }
     const parsed = { cards: boardCards as Card[] };
     const byMember: CardsByMember["byMember"] = {};
     for (const id of members) byMember[id] = { counts: {}, stranded: 0 };
@@ -279,6 +275,9 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       if (typeof c.id === "string" && typeof c.status === "string" && c.metadata?.archivedAt === undefined) {
         records.set(c.id, c as Record<string, unknown>);
         const held = isWorkflowApprovalHeld(c);
+        const key = c.metadata?.automation?.idempotencyKey;
+        const gate = held && direct.ok && typeof key === "string" ? direct.data.pendingMirrors.get(key) : undefined;
+        if (gate) gate.cardId = c.id;
         list.push({
           id: c.id,
           title: typeof c.title === "string" ? c.title : "",
@@ -291,7 +290,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
           ...(typeof c.completedAt === "number" ? { completedAt: c.completedAt } : {}),
           ...(stringList(c.labels) ? { labels: stringList(c.labels) } : {}),
           ...(held ? { awaitingApproval: true } : {}),
-          ...(held && directApprovalCardIds.has(c.id) ? { awaitingDirectApproval: true as const } : {}),
+          ...(gate ? { awaitingDirectApproval: true as const } : {}),
           ...workflowRunOf(c),
           ...(parentIds(c) ? { parents: parentIds(c) } : {}),
           ...(typeof sessionKey === "string" ? { sessionKey } : {}),
@@ -342,7 +341,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const latestWorkflows = latestWorkflowCards(manifest.id, parsed.cards ?? []);
     const latestWorkboard = latestWorkflowCards(manifest.id, parsed.cards ?? [], "workboard");
     const { workboard: pendingApprovals } = workflowReviewQueue(
-      pendingWorkflowApprovals(manifest, latestWorkboard, hostConfig), direct.ok ? direct.data.approvals : []);
+      pendingWorkflowApprovals(manifest, latestWorkboard), direct.ok ? direct.data.approvals : []);
     for (const gate of pendingApprovals) {
       const workboard = latestWorkboard.get(gate.workflowId);
       if (workboard) latestWorkflows.set(gate.workflowId, workboard);
@@ -402,7 +401,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const idleCutoff = now - SQUAD_IDLE_MS;
     if (ownedMembers.some((id) => (byMember[id]?.lastActivityAt ?? 0) >= idleCutoff)) {
       const missing = ownedMembers.slice(1).filter((id) => byMember[id]?.lastActivityAt === undefined);
-      const older = missing.length ? store.usageByMember(0, { members: missing, squad: { id: manifest.id, includeLegacyFor: missing } }) : {};
+      const older = missing.length ? store.usageByMember(0, { members: missing, squadId: manifest.id }) : {};
       const lastRunAt: Record<string, number> = Object.create(null);
       const knownSince: Record<string, number> = Object.create(null);
       for (const id of ownedMembers) {
@@ -580,8 +579,6 @@ export function cardActivity(live: LiveData, inFlight: RunActivity[]): Record<st
   }
   return out;
 }
-
-export { runStartedAt };
 
 export function createLiveDataCache(ttlMs: number, build: (m: SquadManifest) => Promise<LiveData>, now: () => number = Date.now) {
   // The build closes over the manifest of the call that triggered it: a stale rebuild is keyed by

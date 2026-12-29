@@ -226,7 +226,7 @@ describe("clawsquads profile-mcp and profile export/import", () => {
         id: "mixer",
         brief: "Mix audio stems",
         providers: { daw: { set_gain: {} } },
-        host_tools: ["Read"],
+        hostTools: ["Read"],
       }),
       "utf8",
     );

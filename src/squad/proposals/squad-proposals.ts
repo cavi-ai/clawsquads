@@ -338,10 +338,7 @@ export async function evaluateProposal(
   const parsed = parseSquadManifest(manifestObject);
   let resumeSaved = false;
   if (deps.allowResume && parsed.ok && existing?.path === squadManifestPathFor(deps.registry, squad.id)) {
-    const { ui, ...legacyManifest } = parsed.manifest;
-    // Older approvals could write the manifest and fail provisioning before saving the naming theme.
-    resumeSaved = isDeepStrictEqual(existing.manifest, parsed.manifest) ||
-      Boolean(ui?.namingTheme && Object.keys(ui).length === 1 && isDeepStrictEqual(existing.manifest, legacyManifest));
+    resumeSaved = isDeepStrictEqual(existing.manifest, parsed.manifest);
   }
   if (existing && !resumeSaved) {
     errors.push({ code: "squad-exists", message: `a squad ${JSON.stringify(squad.id)} already exists` });

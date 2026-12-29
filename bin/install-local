@@ -99,6 +99,10 @@ stage() {
     const fs = require("node:fs"); const p = process.argv[1];
     const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
     delete pkg.devDependencies; delete pkg.scripts;
+    // The running host supplies the SDK. Keep its peer range without resolving a second host in the stage.
+    if (pkg.peerDependencies?.openclaw) {
+      pkg.peerDependenciesMeta = { ...pkg.peerDependenciesMeta, openclaw: { optional: true } };
+    }
     fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
   ' "$STAGE/package.json"
   [ -d "$SOURCE/presets" ] && cp -R "$SOURCE/presets" "$STAGE/presets"
@@ -118,8 +122,8 @@ stage() {
   local sig="$STAGE/.dep-signature" cur
   cur="$(shasum "$STAGE/package.json" | awk '{print $1}')"
   if [ ! -d "$STAGE/node_modules" ] || [ "$(cat "$sig" 2>/dev/null || true)" != "$cur" ]; then
-    info "npm install --omit=dev --legacy-peer-deps"
-    ( cd "$STAGE" && npm install --omit=dev --legacy-peer-deps --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts >"$STAGE/.npm-install.log" 2>&1 ) \
+    info "npm install --omit=dev"
+    ( cd "$STAGE" && npm install --omit=dev --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts >"$STAGE/.npm-install.log" 2>&1 ) \
       || { tail -20 "$STAGE/.npm-install.log" >&2; fail "production dependency install failed"; }
     # npm creates no node_modules for a dependency-free package; the reuse check above needs the dir.
     mkdir -p "$STAGE/node_modules"

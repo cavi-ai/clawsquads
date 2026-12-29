@@ -137,7 +137,7 @@ describe("dual MCP naming and capability-v1 pipeline interop", () => {
         splice: { describe_a_sound: {} },
         "example-tools": { group__lookup: {} },
       },
-      host_tools: ["read"],
+      hostTools: ["read"],
     });
   });
 

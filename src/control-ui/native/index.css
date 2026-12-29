@@ -36,6 +36,11 @@
 }
 
 .cs-native-panel {
+  /* OpenClaw's panel slot is a flex row. Size containment removes our intrinsic width. */
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
   container-type: inline-size;
   height: 100%;
   overflow-y: auto;

@@ -67,7 +67,6 @@ type PendingApprovalPayload = {
   prompt: string | null;
   requestedAt?: number;
   readyAt?: number;
-  rebind?: boolean;
 } & ({ runId: string } | { runId?: never; cardId: string; revision: string; updatedAt: number; agentId: string | null });
 
 export type SquadPayload = {
@@ -93,11 +92,10 @@ export type SquadPayload = {
   pendingApprovals?: PendingApprovalPayload[];
   approvalError?: string;
   live: {
-    cardsInFlight: number;
-    cardsRunning?: number;
-    cardsQueued?: number;
-    cardsReview?: number;
-    cardsBlocked?: number;
+    cardsRunning: number;
+    cardsQueued: number;
+    cardsReview: number;
+    cardsBlocked: number;
     cardsDone: number;
     guardBlocked: number;
     activeCards?: SquadLiveCardPayload[];

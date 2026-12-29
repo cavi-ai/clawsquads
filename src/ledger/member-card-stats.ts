@@ -57,7 +57,6 @@ export type ComputeMemberCardStatsInput = {
   squadId: string;
   backingId?: string;
   isEphemeral?: boolean;
-  legacyMemberIds?: readonly string[];
   runs: readonly LedgerRun[];
   agentRuns: readonly LedgerAgentRun[];
   reviews: readonly LedgerReviewOutcome[];
@@ -103,14 +102,6 @@ function careerTier(totalRuns: number): LifetimeStats["tierLabel"] {
   return "Rookie";
 }
 
-function isLegacyProfileRun(run: LedgerAgentRun, profileId: string): boolean {
-  if (run.squadId !== undefined || !run.sessionKey) return false;
-  const [scope, member, kind, marker, id] = run.sessionKey.toLowerCase().split(":");
-  const target = profileId.toLowerCase();
-  return scope === "agent" && member === run.member.toLowerCase() && kind === "subagent" &&
-    ((marker === "eph" && id === target) || marker === `eph-${target}`);
-}
-
 type UnifiedRun = {
   at: number;
   completed: boolean;
@@ -131,18 +122,14 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
   const maxSeasons = input.maxSeasons ?? MAX_SEASONS_DEFAULT;
   const memberIds = new Set(input.isEphemeral ? (input.backingId ? [input.backingId] : []) : [input.memberId]);
 
-  const matchedCardRuns = input.runs.filter((run) => {
-    if (!memberIds.has(run.member)) return false;
-    return run.boardId === input.squadId || (!input.isEphemeral && !run.boardId);
-  });
+  const matchedCardRuns = input.runs.filter((run) => memberIds.has(run.member) && run.boardId === input.squadId);
   const cardSessionKeys = new Set(matchedCardRuns.map((r) => r.sessionKey).filter((k): k is string => Boolean(k)));
 
   const matchedAgentRuns = input.agentRuns.filter((run) => {
+    if (run.squadId !== input.squadId) return false;
     const memberMatch = input.isEphemeral
-      ? (run.squadId === input.squadId && run.profileId === input.memberId) ||
-        (isLegacyProfileRun(run, input.memberId) && (!input.legacyMemberIds || input.legacyMemberIds.includes(run.member)))
-      : memberIds.has(run.member) && run.profileId === undefined &&
-        (run.squadId === undefined || run.squadId === input.squadId);
+      ? run.profileId === input.memberId
+      : memberIds.has(run.member) && run.profileId === undefined;
     if (!memberMatch) return false;
     // Deduplicate runs already represented in `runs` by sessionKey so totals are never double-counted.
     if (run.sessionKey && cardSessionKeys.has(run.sessionKey)) return false;
@@ -312,7 +299,6 @@ export function readMemberCardStats(
     squadId: string;
     backingId?: string;
     isEphemeral?: boolean;
-    legacyMemberIds?: readonly string[];
     recentCards?: ReadonlyArray<{ id: string; title: string; status: string; updatedAt: number }>;
     now?: number;
   },
@@ -320,12 +306,8 @@ export function readMemberCardStats(
   const memberIds = options.isEphemeral ? (options.backingId ? [options.backingId] : []) : [options.memberId];
   const runs = memberIds.flatMap((id) => ledger.listRuns({ member: id }));
   const agentRuns = options.isEphemeral
-    ? [
-      ...ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId }),
-      ...(options.legacyMemberIds ?? []).flatMap((member) =>
-        ledger.listAgentRuns({ member }).filter((run) => isLegacyProfileRun(run, options.memberId))),
-    ]
-    : memberIds.flatMap((id) => ledger.listAgentRuns({ member: id }));
+    ? ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId })
+    : ledger.listAgentRuns({ squadId: options.squadId, member: options.memberId });
   const reviews = ledger.listReviewOutcomes({ squad: options.squadId });
   const guardDenialCount = ledger.countGuardDenials(memberIds, 0);
   return computeMemberCardStats({

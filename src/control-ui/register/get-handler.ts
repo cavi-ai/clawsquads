@@ -148,8 +148,7 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         if (!read) return true;
         if (!manifest) return read.json(200, fail(reasonFor(picked) ?? "no squad"));
         const id = statsMemberId.trim();
-        const members = listFirstClassMembers(manifest);
-        const isFirstClass = members.some((m) => m.id === id);
+        const isFirstClass = listFirstClassMembers(manifest).some((m) => m.id === id);
         const eph = manifest.ephemerals.find((e) => e.id === id);
         if (!isFirstClass && !eph) return read.json(404, fail(`member ${id} is not on squad ${manifest.id}`));
         const backingId = eph && hasEphemeralBacking(eph) ? backingAgentId(manifest.id, eph.id) : undefined;
@@ -186,12 +185,7 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
           memberId: id,
           squadId: manifest.id,
           ...(backingId ? { backingId } : {}),
-          ...(eph ? {
-            isEphemeral: true,
-            legacyMemberIds: members.filter((member) =>
-              (!eph.owner || member.id === eph.owner) && ctx.registry.byMember(member.id)?.id === manifest.id
-            ).map((member) => member.id),
-          } : {}),
+          ...(eph ? { isEphemeral: true } : {}),
           recentCards,
         });
         return read.json(200, { ok: true, stats });

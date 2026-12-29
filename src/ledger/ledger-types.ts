@@ -54,9 +54,7 @@ export type LedgerStamp = {
 export type ListRunsFilter = {
   member?: string;
   cardIds?: readonly string[];
-  /** Include old records without a board id only when the current board contains that card. */
-  records?: { boardId: string; since: number; boardCards: readonly string[] };
-  /** Limit panel reads to one roster and its unscoped historical rows. */
+  records?: { boardId: string; since: number };
   panel?: { members: string[]; boardId: string; since: number; stampIds: string[] };
   since?: number;
   until?: number;
@@ -164,7 +162,7 @@ export type AgentRunPort = {
   usageByMember(since: number, options?: {
     members: readonly string[];
     tokenWindows?: readonly number[];
-    squad?: { id: string; includeLegacyFor: readonly string[] };
+    squadId?: string;
   }): AgentUsageByMember;
 };
 
