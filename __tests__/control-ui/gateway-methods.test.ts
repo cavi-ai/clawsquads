@@ -186,6 +186,43 @@ describe("every clawsquads gateway method answers the same protocol errors", () 
 describe("gateway-methods", () => {
   const { writeRegistry } = createMultiTeamHarness();
 
+  it("resolves the session header without loading live data, grades or an unrelated default squad", async () => {
+    const getLive = vi.fn(async () => { throw new Error("unnecessary live read"); });
+    const getLiveCached = vi.fn(() => undefined);
+    const h = harness(sampleManifest(), { getLive, getLiveCached });
+    const lookup = (agentId: string) => h.call("clawsquads.squad.forSession", { agentId, headerOnly: true });
+    const header = await lookup("writer");
+    expect(header).toMatchObject({ payload: { matched: true, squad: { id: "studio", name: "Creative Studio" } } });
+    expect(header.payload).not.toHaveProperty("squad.members");
+    expect(await lookup("other")).toMatchObject({ payload: { matched: false, squad: null } });
+    expect(getLive).not.toHaveBeenCalled();
+    expect(getLiveCached).not.toHaveBeenCalled();
+    expect(h.ledger.listWorkflowGrades).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current OpenClaw model through a warm board refresh after a host edit", async () => {
+    const manifest = sampleManifest();
+    const run = async () => ({ code: 0, stdout: "[]", stderr: "" });
+    const cached = await buildLiveData(manifest, {}, {
+      run, readHostAgents: async () => [{ id: "writer", model: "provider/previous" }],
+    });
+    const getLive = vi.fn(async () => cached);
+    const h = harness(manifest, {
+      getLiveCached: () => cached, getLive,
+      readHostConfig: () => ({ agents: { entries: { writer: { model: "provider/current" } } } }),
+    });
+    const current = { payload: { squad: { members: expect.arrayContaining([
+      expect.objectContaining({ id: "writer", model: "provider/current" }),
+    ]) } } };
+    expect(await h.call("clawsquads.squad.forSession", { agentId: "writer", preferCachedLive: true })).toMatchObject(current);
+    expect(await h.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject(current);
+    expect(getLive).toHaveBeenCalledTimes(1);
+    const cleared = harness(manifest, { getLive, readHostConfig: () => ({ agents: { entries: { writer: {} } } }) });
+    expect(await cleared.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
+      payload: { squad: { members: expect.arrayContaining([expect.objectContaining({ id: "writer", model: null })]) } },
+    });
+  });
+
   it("keeps host, inherited and changed agent models on a cold session lookup", async () => {
     const h = harness(sampleManifest({
       coordinator: { id: "director", role: "lead", model: "provider/old" },
@@ -517,6 +554,13 @@ describe("gateway-methods", () => {
       recent: [{ id: "closed", result: "Three exports ready" }],
     } } } });
     expect(JSON.stringify(response)).not.toContain("Private instructions");
+    const requested = harness(manifest, {
+      getLive: async () => live,
+      readApprovalRequest: () => ({ id: "plugin:retry", requestedAt: 30, attempts: 1, expires: Date.now() + 5000 }),
+    });
+    expect(await requested.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
+      payload: { squad: { live: { activeCards: [{ id: "blocked", approvalId: "plugin:retry", requestedAt: 30, eventAt: 15 }] } } },
+    });
     expect(run.mock.calls).toHaveLength(reads);
   });
 

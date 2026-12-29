@@ -1,10 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { openNotificationState } from "../../src/ledger/ports/notification-state.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
-import { registerSquadNotifications } from "../../src/notifications.js";
+import { bindingFor, registerSquadNotifications } from "../../src/notifications.js";
 import { cardOutcome } from "../../src/workboard/card-outcome.js";
+import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/internal-board-store.js";
+import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
@@ -15,7 +20,7 @@ afterEach(() => {
   database.clear();
 });
 
-function harness(decision = "allow-once") {
+function harness(decision = "allow-once", current = manifest, run?: ClawCommandRunner) {
   const sqlite = new DatabaseSync(":memory:");
   database.add(sqlite);
   const db = openNotificationState(sqlite);
@@ -32,12 +37,12 @@ function harness(decision = "allow-once") {
   const decideCard = vi.fn(async () => ({ ok: true, started: true }));
   const approveGate = vi.fn(async () => ({ ok: true }));
   const deps = {
-    registry: { get: () => ({ manifest }) },
+    registry: { get: () => ({ manifest: current }) }, run,
     ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [] },
     callGateway, decideCard, approveGate, expireLive: vi.fn(),
   };
   const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, deps as unknown as Parameters<typeof registerSquadNotifications>[1]);
-  return { service, postSessionNotice, captureSessionGeneration, callGateway, decideCard, approveGate,
+  return { service, db, postSessionNotice, captureSessionGeneration, callGateway, decideCard, approveGate,
     registration: registerService.mock.calls[0]?.[0], expireLive: deps.expireLive };
 }
 
@@ -47,6 +52,91 @@ const failed = { id: "two", kind: "failed", createdAt: 50, message: "Waiting for
 const blocked = { ...base, status: "blocked", metadata: { notifications: [failed] } };
 
 describe("assignment session", () => {
+  it("publishes committed internal results to the session and panel without a read or timer tick", async () => {
+    const squad = { ...manifest, board: { adapter: "internal" } };
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ result: { payloads: [{ text: "Report saved" }] } }), stderr: "" });
+    const h = harness("deny", squad, run);
+    const emit = vi.fn();
+    const service = h.registration;
+    if (service?.apiVersion !== 2) throw new Error("Missing notification service");
+    const ctx = { scheduler: { scope: () => ({ schedule() {}, stop: async () => {} }) }, gatewayEvents: { emit } };
+    const stateDir = await mkdtemp(join(tmpdir(), "session-board-"));
+    const board = createInternalBoardPort({ run, stateDir });
+    try {
+      const task = await board.createCard({ boardId: squad.id, agentId: "lead", title: "Write report", priority: "normal" });
+      if (!task.ok) throw new Error(task.errors.join("; "));
+      h.db.remember(`card:${task.value.cardId}`, squad.id, target, 1);
+      await service.start(ctx as Parameters<typeof service.start>[0]);
+      expect(await board.startCard(task.value.cardId)).toMatchObject({ ok: true });
+      await drainInternalBoardRuns(squad.id);
+      await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+        generation: expect.objectContaining(target), notice: expect.objectContaining({ text: expect.stringContaining("Report saved") }),
+      })));
+      expect(h.postSessionNotice).toHaveBeenCalledTimes(1);
+      expect(h.expireLive).toHaveBeenCalledWith(squad);
+      expect(emit).toHaveBeenCalledWith("board-changed", { squadId: squad.id }, { scope: "operator.read" });
+      expect(h.callGateway).not.toHaveBeenCalled();
+      await service.stop?.(ctx as Parameters<typeof service.start>[0]);
+      emit.mockClear();
+      await board.archiveCard({ id: task.value.cardId });
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      await drainInternalBoardRuns(squad.id);
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["done", "blocked"])("delivers an internal %s transition once and ignores an older execution", async (status) => {
+    const h = harness();
+    const squad = { ...manifest, board: { adapter: "internal" } };
+    const task = { ...base, status, startedAt: 10, execution: { runId: "run_one", finishedAt: 50, error: "Export stopped" },
+      events: [{ kind: "moved", fromStatus: "running", toStatus: status, at: 50 }, { kind: status === "done" ? "completed" : "failed", at: 50 }],
+      metadata: { automation: { summary: "Export saved" } } };
+    h.service.onBoardRead(squad, [{ ...task, startedAt: 60 }], []);
+    h.service.onBoardRead(squad, [{ ...task, events: [{ kind: "moved", fromStatus: "todo", toStatus: status, at: 50 }] }], []);
+    h.service.onBoardRead(squad, [task], []);
+    h.service.onBoardRead(squad, [task], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: expect.objectContaining(target),
+      notice: expect.objectContaining({ text: expect.stringContaining(status === "done" ? "Export saved" : "Export stopped") }),
+    }));
+    expect(h.callGateway).not.toHaveBeenCalled();
+  });
+
+  it("removes an expired request and refreshes the panel even when the board did not change", async () => {
+    const h = harness();
+    const emit = vi.fn();
+    if (h.registration?.apiVersion !== 2) throw new Error("Missing notification service");
+    await h.registration.start({
+      scheduler: { scope: () => ({ schedule() {}, stop: async () => {} }) }, gatewayEvents: { emit },
+    } as Parameters<typeof h.registration.start>[0]);
+    const gate = { workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Send the report?",
+      runner: "editor", stale: false, requestedAt: 50 };
+    const key = bindingFor(manifest.id, gate);
+    h.db.reserve(key, 60, 50);
+    h.db.accepted(key, "plugin:expired", 50);
+    h.service.onBoardRead(manifest, [], [], [gate]);
+    await vi.waitFor(() => expect(h.db.prompt(key)?.id).toBeNull());
+    expect(h.expireLive).toHaveBeenCalledWith(manifest);
+    expect(emit).toHaveBeenCalledWith("approval-settled", { squadId: manifest.id }, { scope: "operator.read" });
+    expect(h.callGateway).not.toHaveBeenCalled();
+    expect(h.approveGate).not.toHaveBeenCalled();
+  });
+
+  it("uses the host deadline even when acceptance arrives after expiry", async () => {
+    const h = harness();
+    const gate = { workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Send the report?",
+      runner: "editor", stale: false, requestedAt: 50 };
+    const key = bindingFor(manifest.id, gate);
+    const accepted = { status: "accepted", id: "plugin:one", createdAtMs: 70, expiresAtMs: 90 };
+    h.callGateway.mockResolvedValueOnce(accepted);
+    h.service.onBoardRead(manifest, [], [], [gate]);
+    await vi.waitFor(() => expect(h.db.prompt(key)).toMatchObject({ id: null, attempts: 0, requestedAt: 70, expires: 90 }));
+    expect(h.callGateway).toHaveBeenCalledTimes(1);
+    expect(h.approveGate).not.toHaveBeenCalled();
+  });
+
   it("reports a manual move accurately, then sends the worker update once even as the board refreshes", async () => {
     const h = harness();
     const task = { ...base, status: "done", completedAt: 40, runId: "next",
