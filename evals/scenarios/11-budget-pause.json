@@ -77,7 +77,7 @@
       "params": {},
       "expect": {
         "text": [
-          "Squad mint board: 1 card ("
+          "Squad mint board: 1 card (1 todo)."
         ],
         "details": {
           "cards": [

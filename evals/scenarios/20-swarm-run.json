@@ -1,0 +1,131 @@
+{
+  "name": "a workflow exports as a swarm run and its board folds back into step status",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_swarm_export",
+      "agent": "studio-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "Name the workflow to export. Choose from ship, hotfix."
+        ],
+        "details": {
+          "exported": false
+        }
+      }
+    },
+    {
+      "call": "squad_swarm_export",
+      "agent": "studio-lead",
+      "params": {
+        "workflow": "ship",
+        "runId": "../escape"
+      },
+      "expect": {
+        "text": [
+          "invalid run id"
+        ],
+        "details": {
+          "exported": false
+        }
+      }
+    },
+    {
+      "call": "squad_swarm_export",
+      "agent": "studio-lead",
+      "params": {
+        "workflow": "ship",
+        "runId": "ship-eval"
+      },
+      "expect": {
+        "text": [
+          "Exported workflow ship as swarm run ship-eval: 4 worker(s), 2 thread(s), verifier @verifier."
+        ],
+        "details": {
+          "exported": true,
+          "launch": {
+            "lead": "studio-lead",
+            "approvalSteps": [
+              "release"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_swarm_sync",
+      "agent": "studio-lead",
+      "params": {
+        "run": "ship-eval"
+      },
+      "expect": {
+        "text": [
+          "Swarm ship-eval: ship — waiting (0/2 steps done, 0 board message(s))"
+        ],
+        "details": {
+          "synced": true
+        }
+      }
+    },
+    {
+      "append": "swarms/ship-eval/events.jsonl",
+      "squad": "studio",
+      "content": "{\"seq\":1,\"agent\":\"studio-dev\",\"text\":\"build: compiling now\"}\n{\"seq\":2,\"agent\":\"studio-dev\",\"text\":\"build finished [done]\"}\n"
+    },
+    {
+      "call": "squad_swarm_sync",
+      "agent": "studio-lead",
+      "params": {
+        "run": "ship-eval"
+      },
+      "expect": {
+        "text": [
+          "working (1/2 steps done, 2 board message(s))",
+          "@studio-dev [done] specialist (build)",
+          "release: Release to users?"
+        ],
+        "details": {
+          "state": {
+            "progress": {
+              "done": 1,
+              "total": 2
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_swarm_sync",
+      "agent": "studio-lead",
+      "params": {
+        "run": "nope"
+      },
+      "expect": {
+        "text": [
+          "plan.json is missing; export a swarm bundle first"
+        ],
+        "details": {
+          "synced": false
+        }
+      }
+    },
+    {
+      "call": "squad_swarm_export",
+      "agent": "stranger",
+      "params": {
+        "workflow": "ship"
+      },
+      "expect": {
+        "text": [
+          "Agent \"stranger\" is not a member of any squad"
+        ],
+        "details": {
+          "squad": null
+        }
+      }
+    }
+  ]
+}

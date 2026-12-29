@@ -33,9 +33,12 @@ const hookExpectation = z.union([
 type Step =
   /** `save` keeps a value from the result's details, by dotted path, for later params written as "$name". */
   | { call: string; agent?: string; params: Record<string, unknown>; save?: Record<string, string>; expect: unknown }
-  | { hook: "before_tool_call"; agent?: string; tool: string; params: Record<string, unknown>; expect: unknown }
-  | { hook: string; agent?: string; event?: Record<string, unknown>; expect: unknown };
-type Scenario = { name: string; squads: string[]; steps: Step[] };
+  | { hook: "before_tool_call"; agent?: string; tool: string; params: Record<string, unknown>; resolve?: "allow-once" | "deny"; expect: unknown }
+  | { hook: string; agent?: string; event?: Record<string, unknown>; expect: unknown }
+  /** Appends `content` to a file under the squad's shared folder, as an outside tool would. */
+  | { append: string; squad: string; content: string };
+/** `systemAgent` sets the gateway's system agent for the scenario. */
+type Scenario = { name: string; squads: string[]; systemAgent?: string; steps: Step[] };
 type Tool = { name: string; execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; details?: Record<string, unknown> }> };
 type ToolEntry = Tool | ((ctx: { agentId?: string; sessionKey?: string }) => Tool);
 type Hook = (event: unknown, ctx: unknown) => unknown;
@@ -50,7 +53,7 @@ const roots: string[] = [];
 const cliEntry = process.argv[1];
 
 /** The plugin entry against a host whose Workboard plugin is off, so cards go to the squad's internal board. */
-function loadPlugin(squadIds: string[]) {
+function loadPlugin(squadIds: string[], systemAgent?: string) {
   const pluginId = plugin.id;
   if (!pluginId || !plugin.register) throw new Error("ClawSquads plugin entry requires an ID and register function");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawsquads-eval-")));
@@ -78,7 +81,7 @@ function loadPlugin(squadIds: string[]) {
   const ignore = () => {};
   plugin.register({
     pluginConfig: { squadsDir, memoryDir: path.join(root, "memory") },
-    config: { plugins: { entries: { workboard: { enabled: false } } }, agents: { entries } },
+    config: { plugins: { entries: { workboard: { enabled: false } } }, agents: { entries, ...(systemAgent ? { defaults: { systemAgent: { agentId: systemAgent } } } : {}) } },
     logger: { info: ignore, warn: ignore, error: ignore, debug: ignore },
     registerTool: (entry: ToolEntry, opts: { name: string }) => tools.set(opts.name, entry),
     registerCli: ignore,
@@ -106,6 +109,7 @@ function loadPlugin(squadIds: string[]) {
   } as unknown as OpenClawPluginApi);
   const ctxFor = (agent?: string) => ({ ...(agent ? { agentId: agent, sessionKey: `agent:${agent}:main` } : {}) });
   return {
+    root,
     async call(name: string, agent: string | undefined, params: Record<string, unknown>) {
       const entry = tools.get(name);
       if (!entry) throw new Error(`tool not registered: ${name}`);
@@ -122,7 +126,7 @@ function loadPlugin(squadIds: string[]) {
       if (getGlobalHookRunner()) throw new Error("An OpenClaw hook runner is already active");
       initializeGlobalHookRunner(hookRegistry);
       try {
-        return await getGlobalHookRunner()!.runBeforeToolCall({ toolName, params }, { ...ctxFor(agent), toolName });
+        return await getGlobalHookRunner()!.runBeforeToolCall({ toolName, params, toolCallId: "eval" }, { ...ctxFor(agent), toolName });
       } finally {
         resetGlobalHookRunner();
       }
@@ -142,6 +146,14 @@ function fill(value: unknown, saved: Map<string, unknown>): unknown {
 }
 
 async function runStep(host: ReturnType<typeof loadPlugin>, step: Step, saved: Map<string, unknown>): Promise<void> {
+  if ("append" in step) {
+    const shared = path.join(host.root, step.squad, "shared");
+    const target = path.resolve(shared, step.append);
+    if (path.relative(shared, target).startsWith("..")) throw new Error(`${step.append} leaves the squad's shared folder`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.appendFileSync(target, step.content);
+    return;
+  }
   if ("hook" in step && step.hook === "before_tool_call") {
     if (!("tool" in step)) throw new Error("before_tool_call steps require a tool");
     const expected = toolHookExpectation.parse(step.expect);
@@ -153,6 +165,7 @@ async function runStep(host: ReturnType<typeof loadPlugin>, step: Step, saved: M
     if (expected.block) expect(decision).toMatchObject({ block: true, blockReason: expect.stringContaining(expected.block) });
     if (expected.requireApproval) expect(decision?.requireApproval).toMatchObject(expected.requireApproval);
     if (expected.params) expect(decision?.params).toMatchObject(expected.params);
+    if (step.resolve) await decision?.requireApproval?.onResolution?.(step.resolve);
     return;
   }
   if ("hook" in step) {
@@ -202,7 +215,7 @@ describe("scenario evals", () => {
   });
 
   it.each(scenarios.map((scenario) => [scenario.name, scenario] as const))("%s", async (_name, scenario) => {
-    const host = loadPlugin(scenario.squads);
+    const host = loadPlugin(scenario.squads, scenario.systemAgent);
     const saved = new Map<string, unknown>();
     for (const step of scenario.steps) await runStep(host, step, saved);
   });
