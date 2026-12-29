@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [1.0.3] - 2026-12-28
-
 ### Changed
 
 - Replaced artist/setup-specific handles in the `hip-hop` naming theme with generic original studio handles and removed a host-specific prefix from skill tool-reference detection.

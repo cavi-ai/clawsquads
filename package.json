@@ -1,6 +1,6 @@
 {
   "name": "@cavi-ai/clawsquads",
-  "version": "1.0.3",
+  "version": "1.0.2",
   "description": "Provision squads of OpenClaw agents with one shared workspace and private per-member workspaces",
   "type": "module",
   "main": "./dist/index.js",
