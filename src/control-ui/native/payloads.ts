@@ -55,14 +55,13 @@ type SquadWorkflowPayload = {
 type PendingApprovalPayload = {
   workflowId: string;
   stepId: string;
-  cardId: string;
   run: number;
-  revision: string;
-  updatedAt: number;
   title: string;
   prompt: string | null;
-  agentId: string | null;
-};
+  requestedAt?: number;
+  readyAt?: number;
+  rebind?: boolean;
+} & ({ runId: string } | { runId?: never; cardId: string; revision: string; updatedAt: number; agentId: string | null });
 
 export type SquadPayload = {
   id: string;

@@ -14,7 +14,7 @@ import { liveIsStale, pulseSync, renderSquad, syncLibraryLivePoll, trophySettle 
 import { reviewDraftCaret, reviewDraftRestore } from "../squad/05d-review-diff.js";
 import { drawerHostAgent, ensureFullDoctor, ensureHostScan } from "../squad/06-render-ephemeral-facts.js";
 import { fetchDiscoverEphemerals } from "../workflows/07-render-scan-skills.js";
-import { workflowCardIdMap, workflowCardStatusMap, workflowGraphSvg } from "../workflows/07c-workflow-width-for-chars.js";
+import { reconcileWorkflowResults, workflowCardIdMap, workflowCardStatusMap, workflowGraphSvg } from "../workflows/07c-workflow-width-for-chars.js";
 import { fetchMcpServers } from "../workflows/07d-mcp-profiler.js";
 import { workflowPickedIndex } from "../workflows/08-render-workflow-card.js";
 import { renderStaffingHealthView } from "../squad/08b-team-check-model.js";
@@ -163,12 +163,17 @@ function renderWorkflowsInto(view) {
   var tier2 = typeof renderTier2Bar === "function" ? renderTier2Bar("workflows") : "";
   var wfTab = (state && state.workflowsSubtab) || "dag";
   if (wfTab === "swarm") {
+    view.workflowMarkup = null;
     if (view.graphObserver) view.graphObserver.disconnect();
     view.innerHTML = viewHead("Workflows", "Live swarm runs, outcome threads, worker roster, and screenshots.") + tier2 +
       '<section id="swarm-overview-root" class="panel sw-panel" aria-label="Swarm overview"></section>';
     return;
   }
-  view.innerHTML = viewHead("Workflows", "The steps the squad runs, who does each one, and where you approve.") + tier2 + renderWorkflowsView();
+  var markup = viewHead("Workflows", "The steps the squad runs, who does each one, and where you approve.") + tier2 + renderWorkflowsView();
+  // Leave the measured SVG, its observer, focus and open menus in place across identical reads.
+  if (view.workflowMarkup === markup && view.firstElementChild) return;
+  view.workflowMarkup = markup;
+  view.innerHTML = markup;
   if (view.graphObserver) view.graphObserver.disconnect();
   var graph = view.querySelector(".wf-graph");
   if (graph && typeof ResizeObserver === "function") {
@@ -334,7 +339,13 @@ export function render(discardDrawerDraft) {
   state.draft = draft;
   ensureCatalog();
   document.getElementById("drawer").classList.toggle("wf-wide", state.add === "workflow" || state.add === "mcp");
-  document.getElementById("drawer").innerHTML = renderDrawer();
+  var drawer = document.getElementById("drawer");
+  var markup = renderDrawer();
+  var sameCard = state.cardView && drawerKey === state._drawerKey && state._cardMarkup === markup &&
+    state._cardSquad === squadKey && discardDrawerDraft !== true && drawer.firstElementChild;
+  if (!sameCard) drawer.innerHTML = markup;
+  state._cardMarkup = state.cardView ? markup : null;
+  state._cardSquad = squadKey;
   applyDraft();
   var skinPick = document.querySelector('#drawer select[data-f="skin"]');
   if (skinPick && skinPick.value === SKIN_CUSTOMIZE_SENTINEL) syncSkinEditor(true);
@@ -356,7 +367,7 @@ export function render(discardDrawerDraft) {
     // enabled control: with focus left on <body> the drawer's own Escape/Enter keys never fire.
     var first = firstDrawerControl();
     if (first && typeof first.focus === "function") first.focus();
-  } else if (drawerKey && focusInDrawer) {
+  } else if (drawerKey && focusInDrawer && !sameCard) {
     // Same drawer rebuilt under the operator (a scan answering, a catalog landing): put focus back on
     // the control it was on, or — when that control is gone — on the drawer's first control, never
     // on <body>, where the drawer's Escape/Enter keys stop working.
@@ -401,7 +412,8 @@ export async function poll() {
   var live;
   var error = null;
   try {
-    var r = await fetch(location.pathname + "?live=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
+    var refresh = state.live && state.view === "#workflows" ? "&refresh=1" : "";
+    var r = await fetch(location.pathname + "?live=1" + squadQuery() + refresh + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
     if (r.status === 401) throw new Error(SESSION_EXPIRED);
     if (!r.ok) throw new Error("HTTP " + r.status);
     live = await r.json();
@@ -416,6 +428,7 @@ export async function poll() {
     markCampSeen();
     state.staleReads = liveIsStale(live) ? (state.staleReads || 0) + 1 : 0;
     applyCardPatches();
+    reconcileWorkflowResults(live);
     refreshOpenCard();
     if (state.live && state.live.voices && SNAPSHOT.configured !== false) SNAPSHOT.voices = state.live.voices;
     // Workflow proposals an agent submitted while the tab was open ride the live poll.

@@ -39,6 +39,14 @@ export function workflowCardIdMap(workflow) {
   }
   return out;
 }
+/** Only ready holds require action. A mirror belongs to its saved Direct checkpoint. */
+export function needsGate(live, cardId, updatedAt) {
+  if (!cardId || !live?.cards?.ok || live.cards.staleSince) return;
+  return (live.directApprovals || []).find(function (gate) { return !gate.stale && gate.cardId === cardId; }) ||
+    (live.cards.data.pendingApprovals || []).find(function (gate) {
+      return gate.cardId === cardId && (updatedAt == null || gate.updatedAt === updatedAt);
+    });
+}
 export function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
   var statuses = stepStatuses || {};
   var cardIds = stepCardIds || {};
@@ -75,7 +83,7 @@ export function workflowGraphSvg(layout, stepStatuses, workflow, stepCardIds) {
     else if (status === "running") { statusCls = " wf-running"; statusTag = "running"; statusGlyph = "●"; }
     else if (status === "review") { statusCls = " wf-review"; statusTag = "in review"; statusGlyph = "◎"; }
     else if (status === "blocked") { statusCls = " wf-blocked"; statusTag = "blocked"; statusGlyph = "!"; }
-    else if (status === "awaiting-approval") { statusCls = " wf-gate"; statusTag = "needs you"; statusGlyph = "🔒"; }
+    else if (status === "awaiting-approval") { statusCls = " wf-gate"; statusTag = needsGate(state.live, cardId, null) ? "needs you" : "on hold"; statusGlyph = "🔒"; }
     else if (!status && isGateStep) { statusCls = " wf-gate"; statusTag = "approval"; statusGlyph = "🔒"; }
     var actionAttrs = "";
     var titleTip = "";
@@ -185,17 +193,7 @@ export async function resumeDirectWorkflowAction(button) {
     stepId: button.getAttribute("data-wf-step"),
     cancel: mode === "cancel",
   };
-  var entry = workflowStartEntry(workflowId);
-  if (entry.busy) return;
-  entry.busy = true;
-  render();
-  var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
-  if (state.workflowStart?.[workflowId] !== entry) return;
-  entry.busy = false;
-  if (!body || !body.ok) { render(); return; }
-  entry.result = workflowStartResult(workflowId, body);
-  render();
-  void poll();
+  await submitWorkflowReview(target);
 }
 /** Approve one gated step: the server records the approval, then starts the workflow. */
 export async function approveWorkflowGate(button) {
@@ -208,19 +206,48 @@ export async function approveWorkflowGate(button) {
     revision: button.getAttribute("data-wf-revision"),
     cardId: cardId,
     updatedAt: cardId ? Number(button.getAttribute("data-wf-updated")) : undefined,
+    ...(button.getAttribute("data-wf-rebind") === "1" ? { rebind: true } : {}),
   };
+  await submitWorkflowReview(target);
+}
+async function submitWorkflowReview(target) {
+  var workflowId = target.workflowId;
   var entry = workflowStartEntry(workflowId);
   if (entry.busy) return;
   entry.busy = true;
-  entry.result = null;
+  if (!target.runId) entry.result = null;
   render();
-  var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
-  if (state.workflowStart?.[workflowId] !== entry) return;
-  entry.busy = false;
-  if (!body || !body.ok) { render(); return; }
-  entry.result = workflowStartResult(workflowId, body);
-  render();
-  void poll();
+  try {
+    var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
+    if (state.workflowStart?.[workflowId] !== entry || !body?.ok) return;
+    entry.result = workflowStartResult(workflowId, body);
+    // Keep every surface disabled until the board has caught up with the decision.
+    await poll();
+  } finally {
+    if (state.workflowStart?.[workflowId] === entry) {
+      entry.busy = false;
+      render();
+    }
+  }
+}
+/** A decision in OpenClaw can advance a run while its start result is still on screen. */
+export function reconcileWorkflowResults(live) {
+  var board = live.cards?.ok && !live.cards.staleSince && live.cards.data;
+  for (var id of Object.keys(state.workflowStart || {})) {
+    var entry = state.workflowStart[id];
+    var result = entry.result;
+    if (entry.busy || !result?.pendingApprovals?.length) continue;
+    if (result.engine === "direct") {
+      if (Array.isArray(live.directApprovals) && !live.directApprovals.some(function (gate) {
+        return gate.workflowId === id && gate.runId === result.runId && gate.stepId === result.pendingApprovals[0].stepId;
+      })) entry.result = null;
+    } else if (!result.engine && board?.workflowRuns?.[id] === result.run) {
+      result.pendingApprovals = result.pendingApprovals.filter(function (gate) {
+        var status = board.workflowStatuses?.["clawsquads:" + SNAPSHOT.squad.id + ":" + id + ":" + gate.stepId];
+        return !status || status === "awaiting-approval";
+      });
+    }
+  }
 }
 export function workflowStartResult(workflowId, body) {
   // Start workflow and the engine menu must share one resumable checkpoint.
@@ -277,10 +304,31 @@ function workflowStepTitle(workflowId, stepId) {
   }
   return stepId;
 }
-function renderDirectApproval(workflowId, runId, gate, busy, showRun) {
+export function approvalTime(gate) {
+  var at = gate.requestedAt || gate.readyAt;
+  if (!at) return "";
+  var date = new Date(at);
+  var age = ago(at);
+  return '<div class="dim"><time datetime="' + esc(date.toISOString()) + '">' +
+    (gate.requestedAt ? "Requested " : "Ready for review ") + esc(age === "now" ? "just now" : age + " ago") +
+    " · " + esc(date.toLocaleString()) + "</time></div>";
+}
+export function workflowApprovalButton(gate, disabled, compact) {
+  var label = gate.rebind ? "Approve current step" : compact ? "Approve and continue" : "Approve &amp; continue";
+  var target = gate.runId
+    ? 'data-wf-direct-resume="approve" data-wf-id="' + esc(gate.workflowId) + '" data-wf-run-id="' + esc(gate.runId) + '" data-wf-step="' + esc(gate.stepId) + '"'
+    : 'data-workflow-approve="1" data-wf-id="' + esc(gate.workflowId) + '" data-wf-step="' + esc(gate.stepId) + '"' +
+      ' data-wf-run="' + esc(gate.run) + '" data-wf-revision="' + esc(gate.revision || "") + '"' +
+      (gate.cardId ? ' data-wf-card="' + esc(gate.cardId) + '" data-wf-updated="' + esc(gate.updatedAt) + '"' : "") +
+      (gate.rebind ? ' data-wf-rebind="1"' : "");
+  return '<button type="button" class="btn ' + (compact ? 'sm" data-needs-act="1"' : gate.runId ? 'primary"' : 'wf-gate-btn"') +
+    " " + target + (disabled || gate.stale ? " disabled" : "") + ">" + label + "</button>";
+}
+export function renderDirectApproval(workflowId, runId, gate, busy, showRun) {
   var runChip = showRun ? ' <span class="chip">' + esc(runId) + '</span>' : "";
-  return '<div class="wf-gate-card" style="margin-top:8px"><div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.stepId) + '</strong>' + runChip + '</div><p class="wf-gate-prompt">' + esc(gate.prompt) + '</p><div class="wf-gate-actions">' +
-    '<button type="button" class="btn primary" data-wf-direct-resume="approve" data-wf-id="' + esc(workflowId) + '" data-wf-run-id="' + esc(runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (busy || gate.stale ? " disabled" : "") + '>Approve &amp; continue</button>' +
+  return '<div class="wf-gate-card" style="margin-top:8px"><div class="wf-gate-head"><span class="chip">Approval gate</span> <strong>' + esc(gate.title || gate.stepId) + '</strong>' + runChip + '</div><p class="wf-gate-prompt">' + esc(gate.prompt) + '</p>' +
+    approvalTime(gate) + (gate.stale ? '<p class="warn">The workflow changed. Cancel this run to start the updated workflow.</p>' : "") + '<div class="wf-gate-actions">' +
+    workflowApprovalButton({ ...gate, workflowId: workflowId, runId: runId }, busy, false) +
     '<button type="button" class="btn ghost sm" data-wf-direct-resume="cancel" data-wf-id="' + esc(workflowId) + '" data-wf-run-id="' + esc(runId) + '" data-wf-step="' + esc(gate.stepId) + '"' + (busy ? " disabled" : "") + ">Cancel</button></div></div>";
 }
 export function renderSavedDirectApprovals(workflowId, entry) {
@@ -468,10 +516,11 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
         return row.cardId === cardId && row.revision === revision && row.run === shownRun;
       });
       var needsCard = !!cardId || statuses[gate.id] === "awaiting-approval";
-      actions = '<button type="button" class="btn wf-gate-btn" data-workflow-approve="1" data-wf-id="' + esc(workflow.id) + '" data-wf-step="' + esc(gate.id) + '"' +
-        ' data-wf-run="' + esc(shownRun || 1) + '" data-wf-revision="' + esc(revision || "") + '"' +
-        (heldGate ? ' data-wf-card="' + esc(cardId) + '" data-wf-updated="' + esc(heldGate.updatedAt) + '"' : "") +
-        (entry.busy || invalidDependency || manualGate || !ready || !liveData || !revision || (needsCard && !heldGate) ? " disabled" : "") + ">Approve &amp; continue</button>" +
+      if (live?.staleSince) hint = "Waiting for the board to reconnect.";
+      else if (!hint && needsCard && !heldGate) hint = "Check the held card against the current workflow before continuing.";
+      actions = (heldGate ? approvalTime(heldGate) : "") + workflowApprovalButton(
+        heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision },
+        entry.busy || invalidDependency || manualGate || !ready || !liveData || live?.staleSince || !revision || (needsCard && !heldGate), false) +
         deniedChip +
         (hint ? ' <span class="wf-gate-hint">' + esc(hint) + "</span>" : "");
     }

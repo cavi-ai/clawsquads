@@ -84,7 +84,11 @@ export async function readBoardCards(
 }
 
 /** `awaitingApproval`: the card carries an approval hold. A queued hold is restored before dispatch. */
-export type WorkflowStepCard = { id: string; updatedAt?: number; status: unknown; archived: boolean; labels: string[]; awaitingApproval: boolean; direct?: true };
+export type WorkflowStepCard = {
+  id: string; createdAt?: number; completedAt?: number; updatedAt?: number;
+  status: unknown; archived: boolean; labels: string[]; awaitingApproval: boolean; direct?: true;
+  unversioned?: Pick<WorkflowBoardCard, "agentId" | "title" | "notes">;
+};
 type WorkflowCards = { run: number; cards: Map<string, WorkflowStepCard> };
 export type WorkflowRunState = { run: number; cards: Map<string, WorkflowStepCard>; doneCardIds: Set<string>; stale?: string };
 
@@ -105,13 +109,19 @@ export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoa
       workflows.set(parsed.workflowId, latest);
     }
     const labels = Array.isArray(card.labels) ? card.labels.filter((label): label is string => typeof label === "string") : [];
+    const awaitingApproval = isWorkflowApprovalHeld(card);
     latest.cards.set(parsed.stepId, {
       id: card.id,
+      ...(typeof card.createdAt === "number" ? { createdAt: card.createdAt } : {}),
+      ...(typeof card.completedAt === "number" ? { completedAt: card.completedAt } : {}),
       ...(typeof card.updatedAt === "number" && Number.isSafeInteger(card.updatedAt) ? { updatedAt: card.updatedAt } : {}),
       status: card.status,
       archived: metadata?.archivedAt !== undefined,
       labels,
-      awaitingApproval: isWorkflowApprovalHeld(card),
+      awaitingApproval,
+      ...(awaitingApproval && !direct && !workflowRevisionTags(card).length ? {
+        unversioned: { agentId: card.agentId, title: card.title, notes: card.notes },
+      } : {}),
       ...(direct ? { direct: true as const } : {}),
     });
   }
@@ -221,10 +231,23 @@ export function workflowStepGate(input: {
 export type WorkflowApprovalBinding = { run: number; revision: string; cardId: string | null; updatedAt?: number };
 export type PendingWorkflowApproval = WorkflowApprovalBinding & {
   workflowId: string; stepId: string; cardId: string; updatedAt: number; title: string; prompt: string; agentId: string;
+  readyAt?: number; requestedAt?: number; rebind?: true;
 };
 
 export function approvalTitle(stepTitle: string): string {
   return `Approve: ${stepTitle}`.replace(/\s+/g, " ").slice(0, 80).replace(/[\uD800-\uDBFF]$/, "");
+}
+
+/** Share the decision policy and displayed context between tool hooks and saved workflow holds. */
+export function workflowApprovalRequest(squad: string, gate: Pick<PendingWorkflowApproval, "workflowId" | "stepId" | "run" | "prompt" | "rebind"> & { title?: string }) {
+  return {
+    title: approvalTitle(gate.title || gate.stepId),
+    description: `Review ${squad} / ${gate.workflowId} / ${gate.stepId} (run ${gate.run}) in ClawSquads.` +
+      (gate.rebind ? " Bind this card to the current workflow." : ""),
+    detail: gate.prompt,
+    severity: "warning" as const,
+    allowedDecisions: ["allow-once", "deny"] as ("allow-once" | "deny")[],
+  };
 }
 
 /** A decision before a card exists must never release a later, separately created hold. */
@@ -248,6 +271,21 @@ export function heldApproval(workflow: SquadWorkflow, state: WorkflowCards, step
   };
 }
 
+/** Only an explicit new decision can bind a matching, still-blocked card without a revision.
+ * Keep heldApproval strict for dispatch, tool calls and replay of earlier approvals. */
+export function reviewableApproval(workflow: SquadWorkflow, state: WorkflowCards, step: SquadWorkflowStep, revision: string) {
+  const card = state.cards.get(step.id);
+  const brief = card?.unversioned;
+  if (!card || !brief) return heldApproval(workflow, state, step, revision);
+  if (!step.approval || card.archived || card.status !== "blocked" || card.updatedAt === undefined ||
+      !card.labels.includes(workflowStepLabel(workflow.id, step.id)) || brief.agentId !== step.runner ||
+      brief.title !== step.title || (brief.notes ?? "") !== (formatStepCardNotes(step) ?? "")) return undefined;
+  return {
+    workflowId: workflow.id, stepId: step.id, run: state.run, revision, cardId: card.id, updatedAt: card.updatedAt,
+    title: step.title, prompt: step.approval.prompt, agentId: step.runner, rebind: true,
+  } satisfies PendingWorkflowApproval;
+}
+
 /** Held cards the operator can release now, including a retry after a recorded approval failed to release its card. */
 export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflows: ReadonlyMap<string, WorkflowCards>): PendingWorkflowApproval[] {
   const pending: PendingWorkflowApproval[] = [];
@@ -261,10 +299,11 @@ export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflow
     let revision: string | undefined;
     for (const step of workflow.steps) {
       if (!step.approval || !state.cards.get(step.id)?.awaitingApproval || ephemerals.has(step.runner)) continue;
-      const held = heldApproval(workflow, state, step, revision ??= workflowRevision(workflow));
+      const held = reviewableApproval(workflow, state, step, revision ??= workflowRevision(workflow));
       if (!held) continue;
       if (workflowStepGate({ manifest, workflow, step, state, approved }).state === "waiting") continue;
-      pending.push(held);
+      const times = [state.cards.get(step.id)?.createdAt, ...(step.needs ?? []).map(id => state.cards.get(id)?.completedAt)];
+      pending.push(times.every((at): at is number => !!at && Number.isSafeInteger(at)) ? { ...held, readyAt: Math.max(...times) } : held);
     }
   }
   return pending;

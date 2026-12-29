@@ -17,10 +17,11 @@ import { createCardInWorktree } from "../workboard/card-worktree.js";
 import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
+import { WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
 import {
   approvalBinding,
   approvalKey,
-  heldApproval,
+  reviewableApproval,
   workflowRevision,
   type WorkflowBoardCard,
   type WorkflowRunState,
@@ -351,10 +352,11 @@ async function decideWorkflowGate(
   const current = deps.getManifest();
   const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
   const binding = approvalBinding(workflow, state, step.id);
+  const held = reviewableApproval(workflow, state, step, binding.revision);
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision ||
       args.cardId !== binding.cardId || args.updatedAt !== binding.updatedAt ||
-      (binding.cardId !== null && !heldApproval(workflow, state, step))) {
+      (binding.cardId !== null && (!held || !!held.rebind !== (args.rebind === true)))) {
     return { ok: false, errors: ["This approval is out of date. Refresh the workflow to see the current step."] };
   }
   if (!approve) {
@@ -364,7 +366,12 @@ async function decideWorkflowGate(
     const archived = await port.archiveCard({ id: binding.cardId, expectedUpdatedAt: binding.updatedAt });
     return archived.ok ? { ok: true, stepId: step.id, run: binding.run } : fail(...archived.errors);
   }
-  const started = await startVerifiedWorkflow(deps, manifest, workflow, board.cards, {
+  // Project the reviewed revision only for this attempt. The existing conditional release writes
+  // the revision and removes the hold atomically, without mutating the host's cached board.
+  const cards = held?.rebind ? board.cards.map(card => card.id === binding.cardId
+    ? { ...card, labels: [...state.cards.get(step.id)!.labels, WORKFLOW_REVISION_PREFIX + binding.revision] }
+    : card) : board.cards;
+  const started = await startVerifiedWorkflow(deps, manifest, workflow, cards, {
     stepId: step.id,
     record: gate?.state === "needs-approval" ? () => ledger?.recordWorkflowApproval({
       squad: manifest.id,

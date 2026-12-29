@@ -67,6 +67,24 @@ describe("notification receipts", () => {
     }
   });
 
+  it("keeps the host's request time after expiry without inventing one for undelivered requests", () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      database.exec("CREATE TABLE gate_prompts (binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL)");
+      database.prepare("INSERT INTO gate_prompts VALUES (?, NULL, ?, 1)").run("held", 800);
+      const db = openNotificationState(database);
+      expect(db.prompt("held")?.requestedAt).toBeUndefined();
+      db.accepted("held", "approval-id", 230);
+      expect(db.prompt("held")).toMatchObject({ id: "approval-id", requestedAt: 230 });
+      db.settled("held");
+      expect(openNotificationState(database).prompt("held")).toMatchObject({ id: null, requestedAt: 230 });
+      expect(db.reserve("other", 900, 100)).toBe(true);
+      expect(db.prompt("other")?.requestedAt).toBeUndefined();
+    } finally {
+      database.close();
+    }
+  });
+
   it("migrates queued notices and preserves a transcript fallback while channel delivery is pending", () => {
     const database = new DatabaseSync(":memory:");
     try {

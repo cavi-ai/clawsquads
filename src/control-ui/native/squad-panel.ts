@@ -158,9 +158,11 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
       el("strong", "cs-native-member-name", gate.title),
       el("span", "cs-native-muted", gate.prompt ?? `${gate.workflowId} · ${gate.stepId}`),
     );
-    const approveBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", "Approve");
+    const since = gate.requestedAt ?? gate.readyAt;
+    if (since) meta.append(el("span", "cs-native-muted", (gate.requestedAt ? "Requested " : "Ready ") + new Date(since).toLocaleString()));
+    const approveBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", gate.rebind ? "Approve current step" : "Approve");
     approveBtn.type = "button";
-    approveBtn.setAttribute("aria-label", `Approve ${gate.title}`);
+    approveBtn.setAttribute("aria-label", `Approve ${gate.title}${gate.rebind ? " with the current workflow" : ""}`);
     approveBtn.addEventListener("click", async () => {
       const seq = view.runSeq;
       approveBtn.disabled = true;
@@ -171,10 +173,10 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
           squadId: squad.id,
           workflowId: gate.workflowId,
           stepId: gate.stepId,
-          cardId: gate.cardId,
-          run: gate.run,
-          revision: gate.revision,
-          updatedAt: gate.updatedAt,
+          ...(gate.runId !== undefined ? { runId: gate.runId } : {
+            cardId: gate.cardId, run: gate.run, revision: gate.revision, updatedAt: gate.updatedAt,
+            ...(gate.rebind ? { rebind: true } : {}),
+          }),
         });
         if (!view.isCurrent(seq)) return;
         showWorkflowStart(apprStatus, result);

@@ -4,6 +4,7 @@ import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-tr
 import { currentBuildInfo } from "../build-info.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
+import { workflowReviewQueue } from "../workflow/workflow-gates.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
@@ -175,7 +176,7 @@ async function serializeSquad(
         : {}),
     };
   });
-  const pendingApprovals = live?.cards.ok ? live.cards.data.pendingApprovals ?? [] : [];
+  const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
   const approvalError = live && !live.cards.ok && workflows.some((wf) => wf.hasApproval)
     ? live.cards.errorSummary
     : undefined;
@@ -399,6 +400,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     }
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
       workflowId, stepId, cardId, run, revision, updatedAt,
+      ...(params?.rebind === true ? { rebind: true } : {}),
       ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
       ...(params?.cancel === true ? { cancel: true } : {}),
     }));

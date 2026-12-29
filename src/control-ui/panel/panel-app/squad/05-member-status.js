@@ -8,6 +8,7 @@ import { findMember } from "./04b-empty-catalog.js";
 import { ageWords, cardPill, currentWorkMember, firstClassIds, inFlightModel } from "./05b-away-recap-markup.js";
 import { render } from "../drawers/12-first-drawer-control.js";
 import { toolsWord } from "../drawers/12a-welcome-view.js";
+import { needsGate, workflowApprovalButton } from "../workflows/07c-workflow-width-for-chars.js";
 /** Keep registration separate from the policy comparison. */
 export function memberStatus(card) {
   if (card.gateway === "ko") return card.installed ? { cls: "warn", label: "Missing" } : { cls: "dim", label: "Not started" };
@@ -468,10 +469,6 @@ export function commandFill(word) {
   try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* no caret on this input type */ }
   commandSync(el);
 }
-/** Use the same ready holds as the native approval queue. */
-function needsGate(cards, cardId) {
-  return (cards.pendingApprovals || []).find(function (gate) { return gate.cardId === cardId; });
-}
 /** Everything that waits on the operator: approval gates whose earlier steps are done, then cards in review, then stopped
  * cards; the longest wait first within each, parked ones last. Pure over live. */
 export function needsYouModel(live, parked) {
@@ -481,10 +478,10 @@ export function needsYouModel(live, parked) {
   var out = [];
   for (var i = 0; i < rows.length; i++) {
     var c = rows[i];
-    var gate = c.awaitingApproval ? needsGate(live.cards.data, c.id) : null;
+    var gate = c.awaitingApproval ? needsGate(live, c.id, c.updatedAt) : null;
     var kind = c.awaitingApproval ? (gate ? "gate" : "") : c.status === "review" ? "review" : c.status === "blocked" ? "blocked" : "";
     if (!kind) continue;
-    out.push({ id: c.id, kind: kind, title: c.title || c.id, agentId: c.agentId || "", since: c.updatedAt || 0, gate: gate });
+    out.push({ id: c.id, kind: kind, title: c.title || c.id, agentId: c.agentId || "", since: gate?.requestedAt || gate?.readyAt || c.updatedAt || 0, gate: gate });
   }
   out.sort(function (a, b) {
     return (skip[a.id] ? 1 : 0) - (skip[b.id] ? 1 : 0) || rank[a.kind] - rank[b.kind] || a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -494,7 +491,7 @@ export function needsYouModel(live, parked) {
 /** The button that settles an item: approve a gate or a review, restart a stopped card. */
 function needsActMarkup(item) {
   if (item.kind === "gate") {
-    return '<button type="button" class="btn sm" data-needs-act="1" data-workflow-approve="1" data-wf-id="' + esc(item.gate.workflowId) + '" data-wf-step="' + esc(item.gate.stepId) + '" data-wf-run="' + esc(item.gate.run) + '" data-wf-revision="' + esc(item.gate.revision) + '" data-wf-card="' + esc(item.id) + '" data-wf-updated="' + esc(item.gate.updatedAt) + '">Approve and continue</button>';
+    return workflowApprovalButton(item.gate, state.workflowStart?.[item.gate.workflowId]?.busy, true);
   }
   if (item.kind === "review") {
     return '<button type="button" class="btn sm" data-needs-act="1" data-card-approve="' + esc(item.id) + '"' + (state.cardApproveBusy && state.cardApproveBusy[item.id] ? " disabled" : "") + ">Approve</button>";

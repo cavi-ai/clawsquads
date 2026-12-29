@@ -11,27 +11,33 @@ import type { GatewayRpcCaller } from "./runners/gateway-rpc.js";
 import type { SquadRegistry } from "./squad/squad-registry.js";
 import { boardPortFor, resolveBoardAdapterId } from "./workboard/adapters/index.js";
 import { createBoardAdvancer } from "./workboard/advance-hook.js";
+import { readDirectRunCheckpoints, type SavedDirectApproval } from "./workflow/direct/direct-state.js";
+import { workflowReviewQueue } from "./workflow/workflow-gates.js";
 import {
-  approvalKey, approvalTitle, latestWorkflowCards, pendingWorkflowApprovals, readBoardCards,
+  approvalKey, latestWorkflowCards, pendingWorkflowApprovals, readBoardCards, workflowApprovalRequest,
   type PendingWorkflowApproval, type WorkflowBoardCard,
 } from "./workflow/workflow-run.js";
 
 type Origin = { agentId?: string; sessionKey?: string; sessionId?: string };
+export type ReviewGate = PendingWorkflowApproval | SavedDirectApproval;
 type NotificationDeps = {
   registry: SquadRegistry;
   ledger: Ledger;
   run: ClawCommandRunner;
   callGateway: GatewayRpcCaller;
   readHostConfig?: () => unknown;
-  approveGate: (manifest: SquadManifest, gate: PendingWorkflowApproval) => Promise<PanelActionResult>;
+  approveGate: (manifest: SquadManifest, gate: ReviewGate) => Promise<PanelActionResult>;
   expireLive: (manifest: SquadManifest) => void;
 };
 export type SquadNotifications = ReturnType<typeof registerSquadNotifications>;
 
 const APPROVAL_MS = 600_000;
-const bindingFor = (squad: string, gate: PendingWorkflowApproval) =>
-  JSON.stringify([squad, gate.workflowId, gate.stepId, approvalKey(gate)]);
-type ApprovalReply = { id: string; status?: string; decision?: string | null };
+const decisionKey = (gate: ReviewGate) => "runId" in gate
+  ? JSON.stringify(["direct", gate.runId, gate.stepId, gate.requestedAt])
+  : approvalKey(gate);
+const bindingFor = (squad: string, gate: ReviewGate) =>
+  JSON.stringify([squad, gate.workflowId, gate.stepId, decisionKey(gate)]);
+type ApprovalReply = { id: string; status?: string; decision?: string | null; createdAtMs?: number };
 type CardEvent = { id: string; kind: string; createdAt: number };
 type NoticeParams = Parameters<OpenClawPluginApi["runtime"]["system"]["postSessionNotice"]>[0];
 type NoticeResult = Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["postSessionNotice"]>>;
@@ -179,11 +185,11 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     }
   }
 
-  const decided = (squad: string, gate: PendingWorkflowApproval) =>
+  const decided = (squad: string, gate: ReviewGate) =>
     deps.ledger.listWorkflowApprovals({ squad, workflow: gate.workflowId, run: gate.run })
-      .some((row) => row.step === gate.stepId && row.binding === approvalKey(gate));
+      .some((row) => row.step === gate.stepId && row.binding === decisionKey(gate));
 
-  async function prompt(db: NotificationState, manifest: SquadManifest, gate: PendingWorkflowApproval) {
+  async function prompt(db: NotificationState, manifest: SquadManifest, gate: ReviewGate) {
     const squad = manifest.id;
     const key = bindingFor(squad, gate);
     if (active.has(key) || decided(squad, gate)) return;
@@ -194,7 +200,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       if (existing.expires > now) return retry(key, existing.expires - now, () => checkBoard(squad));
     }
     if (existing?.id && existing.expires <= now) return;
-    const origin = db.target(`card:${gate.cardId}`)?.target;
+    const origin = gate.cardId ? db.target(`card:${gate.cardId}`)?.target : undefined;
     const review = () => {
       if (origin) post(db, `review:${key}`, {
         target: origin, squad, local: manifest.modelRouting === "local-only",
@@ -220,16 +226,13 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       } else {
         reply = await deps.callGateway<ApprovalReply>("plugin.approval.request", {
           pluginId: "clawsquads",
-          title: approvalTitle(gate.stepId),
-          description: `Review ${squad} / ${gate.workflowId} / ${gate.stepId} (run ${gate.run}) in ClawSquads.`,
-          allowedDecisions: ["allow-once", "deny"],
-          severity: "warning",
+          ...workflowApprovalRequest(squad, gate),
           ...(session ? { agentId: session.agentId, sessionKey: session.sessionKey } : {}),
           timeoutMs: APPROVAL_MS,
           twoPhase: true,
         }, options);
         if (!reply?.id) throw new Error("Missing approval ID");
-        if (reply.status === "accepted") db.accepted(key, reply.id);
+        if (reply.status === "accepted") db.accepted(key, reply.id, reply.createdAtMs);
         else if (!existing && reply.decision === null && !stopped && !decided(squad, gate)) {
           // A two-phase request with no available reviewer returns immediately without acceptance.
           // Keep the card held and check once more after the original request window.
@@ -265,7 +268,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
         }
       } else if (reply.decision === "deny") {
         deps.ledger.recordWorkflowApproval({
-          squad, workflow: gate.workflowId, run: gate.run, step: gate.stepId, binding: approvalKey(gate),
+          squad, workflow: gate.workflowId, run: gate.run, step: gate.stepId, binding: decisionKey(gate),
           decision: "denied", via: "prompt", requested_by: null, at: Date.now(),
         });
       } else {
@@ -320,17 +323,26 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
 
   const reconciler = createNotificationReconciler();
   async function observeBoard(
-    manifest: SquadManifest, cards: WorkflowBoardCard[], pending?: PendingWorkflowApproval[], force = false,
+    manifest: SquadManifest, cards: WorkflowBoardCard[] | undefined, pending?: PendingWorkflowApproval[], force = false,
+    direct?: SavedDirectApproval[],
   ) {
     if (stopped) return;
-    const gates = reconciler.inspect(manifest, cards, pending, force);
-    if (!gates) return;
     const db = state();
     if (!db) return;
+    // Keep the original host timestamp even after its prompt expires. Comments can change updatedAt.
+    for (const gate of pending ?? []) {
+      const receipt = db.prompt(bindingFor(manifest.id, gate));
+      if (receipt?.requestedAt) gate.requestedAt = receipt.requestedAt;
+    }
+    const gates = cards && reconciler.inspect(manifest, cards, pending, force);
+    if (cards && !gates && !direct?.length) return;
     const squad = manifest.id;
-    for (const gate of gates) {
+    const checkpoints = direct ?? (gated(manifest) ? (await readDirectRunCheckpoints(manifest)).approvals : []);
+    if (stopped) return;
+    for (const gate of workflowReviewQueue(gates, checkpoints).all) {
       void prompt(db, manifest, gate).catch(() => warn(`approval unavailable for ${squad}/${gate.workflowId}/${gate.stepId}, review the board`));
     }
+    if (!cards || !gates) return;
     let complete = true;
     if (db.watching(squad)) {
       for (const card of cards) {
@@ -362,8 +374,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     if (!gates && !watching) return;
     const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
     const result = await readBoardCards(deps.run, squad, deps.callGateway, { share: true, board });
-    if (stopped || !result.ok) return;
-    await observeBoard(manifest, result.cards, undefined, force);
+    await observeBoard(manifest, result.ok ? result.cards : undefined, undefined, force);
   }, (squad) => warn(`could not check notifications for ${squad}`));
 
   // The SDK exposes session event subscriptions. Workboard changes require a revision check.
@@ -409,8 +420,8 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
 
   return {
     checkBoard,
-    onBoardRead(manifest: SquadManifest, cards: WorkflowBoardCard[], pending: PendingWorkflowApproval[]) {
-      void observeBoard(manifest, cards, pending).catch(() => warn(`could not check notifications for ${manifest.id}`));
+    onBoardRead(manifest: SquadManifest, cards: WorkflowBoardCard[] | undefined, pending: PendingWorkflowApproval[], direct?: SavedDirectApproval[]) {
+      void observeBoard(manifest, cards, pending, false, direct).catch(() => warn(`could not check notifications for ${manifest.id}`));
     },
     hasPendingApproval(squad: string, gate: PendingWorkflowApproval) {
       const key = bindingFor(squad, gate);

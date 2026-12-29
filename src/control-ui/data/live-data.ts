@@ -19,6 +19,7 @@ import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../li
 import { readHostLibraryConfig } from "../../library/library-run.js";
 import { directRunMirrorCards, reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
 import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
+import { workflowReviewQueue } from "../../workflow/workflow-gates.js";
 import { readLangGraphApprovals } from "../../workflow/adapters/langgraph-checkpoints.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
 import { createSwrCache } from "./stores/swr-cache.js";
@@ -61,7 +62,7 @@ export type LiveDataDeps = {
   run: ClawCommandRunner;
   /** Where the card list is read; defaults to one `workboard list` process per read through `run`. */
   workboard?: WorkboardPort;
-  onBoardRead?: (manifest: SquadManifest, cards: Record<string, unknown>[], pending: PendingWorkflowApproval[]) => void;
+  onBoardRead?: import("../../notifications.js").SquadNotifications["onBoardRead"];
   now?: () => number;
   timeoutMs?: number;
   /** Enables the ledger source: `sampler` (one per process, so its backoff and once-per-start stamp
@@ -248,9 +249,12 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const direct = await directRuns;
     const boardCards = direct.ok ? await reconcileDirectMirrors(port, manifest.id, listed.value) : listed.value;
     const directApprovalCardIds = new Set<string>();
-    for (const state of direct.ok ? direct.data.pendingMirrorRuns : []) {
+    if (direct.ok) for (const state of direct.data.pendingMirrorRuns) {
       const cardId = directRunMirrorCards(state, boardCards).get(state.pendingApproval.stepId);
-      if (cardId) directApprovalCardIds.add(cardId);
+      if (!cardId) continue;
+      directApprovalCardIds.add(cardId);
+      const gate = direct.data.approvals.find(item => item.runId === state.runId);
+      if (gate) gate.cardId = cardId;
     }
     const parsed = { cards: boardCards as Card[] };
     const byMember: CardsByMember["byMember"] = {};
@@ -329,8 +333,8 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const workflowRuns: Record<string, number> = {};
     const latestWorkflows = latestWorkflowCards(manifest.id, parsed.cards ?? []);
     const latestWorkboard = latestWorkflowCards(manifest.id, parsed.cards ?? [], "workboard");
-    const pendingApprovals = pendingWorkflowApprovals(manifest, latestWorkboard).filter((gate) =>
-      !direct.ok || !direct.data.approvals.some((entry) => entry.workflowId === gate.workflowId && entry.run === gate.run && entry.stepId === gate.stepId));
+    const { workboard: pendingApprovals } = workflowReviewQueue(
+      pendingWorkflowApprovals(manifest, latestWorkboard), direct.ok ? direct.data.approvals : []);
     for (const gate of pendingApprovals) {
       const workboard = latestWorkboard.get(gate.workflowId);
       if (workboard) latestWorkflows.set(gate.workflowId, workboard);
@@ -345,7 +349,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       }
     }
     const workflowApprovals: NonNullable<CardsByMember["workflowApprovals"]> = {};
-    deps.onBoardRead?.(manifest, boardCards, pendingApprovals);
+    deps.onBoardRead?.(manifest, boardCards, pendingApprovals, direct.ok ? direct.data.approvals : []);
     const pendingKeys = new Map(pendingApprovals.map((target) => [target.cardId, approvalKey(target)]));
     const revisions = new Map<string, string>();
     for (const row of deps.readWorkflowApprovals?.(manifest.id) ?? []) {
@@ -451,6 +455,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       : undefined;
 
   const [g, c, u, k, r, d, l] = await Promise.all([gateway, cards, usage, knowledge, runs, directRuns, langGraph]);
+  if (!c.ok && d.ok && d.data.approvals.length) deps.onBoardRead?.(manifest, undefined, [], d.data.approvals);
 
   const readGuard = deps.readGuard;
   const guard =
@@ -528,7 +533,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   const activity = {
     ...live,
     ...(idleMembers?.length ? { idleMembers } : {}),
-    ...(d.ok && d.data.approvals.length ? { directApprovals: d.data.approvals } : {}),
+    ...(d.ok ? { directApprovals: d.data.approvals } : {}),
     ...(d.ok && d.data.interrupted.length ? { interruptedDirectRuns: d.data.interrupted } : {}),
     ...(l.length ? { langGraphApprovals: l } : {}),
     ...(ledger?.ok && promotions.length ? { promotions } : {}),

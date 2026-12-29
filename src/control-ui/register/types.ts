@@ -176,7 +176,7 @@ export type PanelRouteContext = {
   createCard: typeof createSquadCard;
   createLinkedCard: typeof createSquadCard;
   upsertBoardAction: typeof upsertWorkboardBoard;
-  getLive: ((manifest: SquadManifest) => Promise<LiveData>) & { expire?: (manifest: SquadManifest) => void };
+  getLive: ((manifest: SquadManifest, fresh?: boolean) => Promise<LiveData>) & { expire?: (manifest: SquadManifest) => void };
   expireLive: (manifest: SquadManifest) => void;
   expireBoard: (manifest: SquadManifest) => void;
   getLiveExtras: (manifest: SquadManifest) => Promise<{
