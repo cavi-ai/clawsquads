@@ -407,10 +407,9 @@ export const TEAM_RULES: readonly MethodRule[] = [
     summary: "the installed coordinator may spawn its own squad",
     check: (m, ctx) => {
       // An unset allowlist is self-spawn only upstream, so a coordinator without one cannot reach the
-      // teammates it was provisioned with. A provisioned coordinator gets its allowlist from this
-      // plugin's own config patch, which a squad installed before that patch existed has never
-      // had; a host-source coordinator's subagent policy is the host's — the same boundary its sandbox
-      // setting sits behind — and is reported, never written.
+      // teammates it was provisioned with. A provisioned coordinator receives its allowlist from this
+      // plugin's config patch; a host-source coordinator's subagent policy is the host's — the same
+      // boundary its sandbox setting sits behind — and is reported, never written.
       const delegation = ctx.hostDelegation;
       const installed = hostIds(ctx);
       if (!delegation || !installed) return [];

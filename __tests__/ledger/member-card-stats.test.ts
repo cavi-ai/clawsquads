@@ -73,6 +73,7 @@ describe("computeMemberCardStats", () => {
         {
           runId: "ar-dup",
           member: "atlas",
+          squadId: "media",
           sessionKey: "agent:atlas:subagent:c-1",
           model: "gemini-4-neon",
           provider: "google",
@@ -89,6 +90,7 @@ describe("computeMemberCardStats", () => {
         {
           runId: "ar-direct",
           member: "atlas",
+          squadId: "media",
           sessionKey: "agent:atlas:main",
           model: "gemini-4-hydrogen",
           provider: "google",

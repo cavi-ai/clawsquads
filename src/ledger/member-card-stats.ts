@@ -122,17 +122,13 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
   const maxSeasons = input.maxSeasons ?? MAX_SEASONS_DEFAULT;
   const memberIds = new Set(input.isEphemeral ? (input.backingId ? [input.backingId] : []) : [input.memberId]);
 
-  const matchedCardRuns = input.runs.filter((run) => {
-    if (!memberIds.has(run.member)) return false;
-    return run.boardId === input.squadId || (!input.isEphemeral && !run.boardId);
-  });
+  const matchedCardRuns = input.runs.filter((run) => memberIds.has(run.member) && run.boardId === input.squadId);
   const cardSessionKeys = new Set(matchedCardRuns.map((r) => r.sessionKey).filter((k): k is string => Boolean(k)));
 
   const matchedAgentRuns = input.agentRuns.filter((run) => {
     const memberMatch = input.isEphemeral
       ? run.squadId === input.squadId && run.profileId === input.memberId
-      : memberIds.has(run.member) && run.profileId === undefined &&
-        (run.squadId === undefined || run.squadId === input.squadId);
+      : memberIds.has(run.member) && run.profileId === undefined && run.squadId === input.squadId;
     if (!memberMatch) return false;
     // Deduplicate runs already represented in `runs` by sessionKey so totals are never double-counted.
     if (run.sessionKey && cardSessionKeys.has(run.sessionKey)) return false;
@@ -310,7 +306,7 @@ export function readMemberCardStats(
   const runs = memberIds.flatMap((id) => ledger.listRuns({ member: id }));
   const agentRuns = options.isEphemeral
     ? ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId })
-    : memberIds.flatMap((id) => ledger.listAgentRuns({ member: id }));
+    : memberIds.flatMap((id) => ledger.listAgentRuns({ member: id, squadId: options.squadId }));
   const reviews = ledger.listReviewOutcomes({ squad: options.squadId });
   const guardDenialCount = ledger.countGuardDenials(memberIds, 0);
   return computeMemberCardStats({

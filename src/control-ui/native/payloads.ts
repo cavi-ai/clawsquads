@@ -67,7 +67,6 @@ type PendingApprovalPayload = {
   prompt: string | null;
   requestedAt?: number;
   readyAt?: number;
-  rebind?: boolean;
 } & ({ runId: string } | { runId?: never; cardId: string; revision: string; updatedAt: number; agentId: string | null });
 
 export type SquadPayload = {

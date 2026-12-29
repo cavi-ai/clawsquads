@@ -379,8 +379,8 @@ describe("buildLiveData", () => {
     const NOW = 1_000_000_000_000;
     const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
     const runs: LedgerRun[] = [
-      { cardId: "old", member: "vale", status: "completed", tokens: 1000, completedAt: NOW - THIRTY_DAYS_MS - 1000, sampledAt: 1 },
-      { cardId: "recent", member: "vale", status: "completed", tokens: 200, completedAt: NOW - 1000, sampledAt: 1 },
+      { cardId: "old", member: "vale", boardId: "delivery-team", status: "completed", tokens: 1000, completedAt: NOW - THIRTY_DAYS_MS - 1000, sampledAt: 1 },
+      { cardId: "recent", member: "vale", boardId: "delivery-team", status: "completed", tokens: 200, completedAt: NOW - 1000, sampledAt: 1 },
     ];
     const store = testLedger();
     for (const row of runs) store.recordRun(row);

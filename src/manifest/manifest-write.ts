@@ -13,9 +13,8 @@ export type ManifestEditResult = { ok: true; manifest: SquadManifest } | { ok: f
 /**
  * `knownSkinIds` and `knownDashboardIds` are the skin and dashboard lists resolved for the current
  * manifest (shipped + user, each), supplied by the write path (register.ts) so this stays pure.
- * Omitted entirely — as every pre-skins/pre-dashboards call site does — each skips its check;
- * passed, an unknown `ui.skin` or `ui.dashboards` entry is refused naming every id it would have
- * accepted.
+ * When omitted, each check is skipped; passed, an unknown `ui.skin` or `ui.dashboards` entry is
+ * refused naming every id it would have accepted.
  */
 export function applyManifestEdit(
   current: SquadManifest,

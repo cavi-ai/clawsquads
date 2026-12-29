@@ -177,20 +177,6 @@ describe("workflowStepGate", () => {
     expect(approvedSteps([{ ...decision, binding: null }], workflow, state)).toEqual(new Set());
   });
 
-  it("offers fresh review only for an identifiable unversioned hold with the same brief and completed parents", () => {
-    const plan = { ...card(1, "plan", "done"), completedAt: 30 };
-    const labels = workflowCardLabels(workflow, "release", true).filter(label => !label.startsWith("clawsquads:v:"));
-    const held = { ...card(1, "release", "blocked"), title: "Release", agentId: "lead", labels, createdAt: 20, updatedAt: 91 };
-    const pending = (changes = {}, parent = plan) =>
-      pendingWorkflowApprovals(manifest, latestWorkflowCards("crew", [parent, { ...held, ...changes }]));
-    expect(pending()).toMatchObject([{ rebind: true, revision: workflowRevision(workflow), readyAt: 30, updatedAt: 91 }]);
-    expect(pending({}, { ...plan, status: "running" })).toEqual([]);
-    for (const change of [{ agentId: "other" }, { title: "Other" }, { notes: "Other" }, { status: "ready" },
-      { labels: labels.slice(1) }, { labels: [...labels, "clawsquads:v:wrong"] }, { labels: [...labels, "clawsquads:engine:direct"] }]) {
-      expect(pending(change)).toEqual([]);
-    }
-  });
-
   it("keeps approval titles within the host limit without truncating a surrogate pair", () => {
     expect(approvalTitle("a".repeat(120))).toHaveLength(80);
     expect(approvalTitle("🎬".repeat(60))).toEqual("Approve: " + "🎬".repeat(35));

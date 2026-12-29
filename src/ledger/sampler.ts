@@ -295,7 +295,7 @@ export function createLedgerSampler(deps: LedgerSamplerDeps) {
       const existing = recorded.get(card.id);
       const usage = totals.get(card.sessionKey);
       const sameRun = existing && existing.member === card.agentId &&
-        (existing.boardId === undefined || existing.boardId === boardId) &&
+        existing.boardId === boardId &&
         (existing.sessionKey === undefined || existing.sessionKey === card.sessionKey) &&
         existing.status === CARD_OUTCOME[card.status] && existing.runId === card.runId &&
         existing.completedAt === card.completedAt;

@@ -128,9 +128,9 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
     apprList.append(li);
     const allowed = () => gate.approvalId ? view.ctx.host.connection?.canGrant : view.ctx.host.connection?.canWrite !== false;
     if (!allowed()) continue;
-    const approveBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", gate.rebind ? "Approve current step" : "Approve");
+    const approveBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", "Approve");
     approveBtn.type = "button";
-    approveBtn.setAttribute("aria-label", `Approve ${gate.title}${gate.rebind ? " with the current workflow" : ""}`);
+    approveBtn.setAttribute("aria-label", `Approve ${gate.title}`);
     approveBtn.addEventListener("click", async () => {
       if (approveBtn.disabled || !allowed()) return;
       const seq = view.runSeq;
@@ -149,7 +149,6 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
           stepId: gate.stepId,
           ...(gate.runId !== undefined ? { runId: gate.runId } : {
             cardId: gate.cardId, run: gate.run, revision: gate.revision, updatedAt: gate.updatedAt,
-            ...(gate.rebind ? { rebind: true } : {}),
           }),
         });
         if (!view.isCurrent(seq)) return;

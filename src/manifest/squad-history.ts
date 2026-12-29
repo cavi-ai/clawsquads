@@ -9,7 +9,7 @@ import type { WorkboardPort } from "../host/host-port.js";
 import { guardWorkflowEdit } from "../workflow/workflow-edit.js";
 import { manifestDigest, SquadManifestError } from "./squad-manifest-file.js";
 import { parseSquadManifest } from "./squad-manifest.js";
-import { bumpSquadVersion, SQUAD_VERSION_DEFAULT, type SquadVersionPart } from "./squad-version.js";
+import { bumpSquadVersion, type SquadVersionPart } from "./squad-version.js";
 
 export const SQUAD_HISTORY_DIR = ".history";
 export const SQUAD_HISTORY_MAX = 50;
@@ -311,7 +311,7 @@ export async function readManifestRevision(manifestPath: string, rev?: number): 
   return stored.includes(rev) && (!current || rev < current.rev) ? storedRevision(manifestPath, rev) : undefined;
 }
 
-/** Makes a kept revision the manifest again. Pre-versioning revisions are written in the current format. */
+/** Makes a kept revision the manifest again. */
 export async function restoreManifestRevision(
   manifestPath: string,
   rev: number,
@@ -335,12 +335,7 @@ async function restoreManifestRevisionLocked(
   } catch (error) {
     throw new SquadManifestError(`revision ${rev} is not valid JSON`, [formatErrorMessage(error)]);
   }
-  let text = revision.text;
-  if (parsed && typeof parsed === "object" && "version" in parsed && parsed.version === 1 && !("schemaVersion" in parsed)) {
-    const { version: schemaVersion, ...fields } = parsed;
-    parsed = { schemaVersion, version: SQUAD_VERSION_DEFAULT, ...fields };
-    text = serialize(parsed);
-  }
+  const text = revision.text;
   const checked = parseSquadManifest(parsed);
   if (!checked.ok) throw new SquadManifestError(`revision ${rev} is not a valid squad manifest`, checked.errors);
   return writeManifestTextLocked(manifestPath, text, { ...change, summary: change.summary ?? `restored revision ${rev}` }, fs, now);

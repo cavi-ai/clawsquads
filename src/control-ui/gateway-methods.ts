@@ -474,7 +474,6 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     }
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
       workflowId, stepId, cardId, run, revision, updatedAt,
-      ...(params?.rebind === true ? { rebind: true } : {}),
       ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
       ...(params?.cancel === true ? { cancel: true } : {}),
     }));
