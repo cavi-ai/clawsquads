@@ -163,14 +163,14 @@ describe("card drawer: the story, the answer and the buttons", () => {
     expect(html).not.toContain('{"shiftId"');
   });
 
-  it("splits dense labeled plain-text briefs into scannable rows, shortens long paths, and folds overflow", () => {
+  it("splits dense labeled plain-text briefs into scannable rows, keeps 2-clause semicolon sentences intact, and folds overflow", () => {
     const dense =
       "Shift id: 20261229-s1. Reads .tmp/pipeline/20261229-s1/submitted.md and run card 3274bb00. " +
       "Next shift id: 20261229-s2, created only under record.md conditions. " +
       "Done when: workboard_complete with the shift table, workspace-lock verify, and HANDOFF.md updated. " +
       "Full rules: /Volumes/MIRZA/teams/career-ops/workspace-career-ops/.tmp/pipeline/record.md. " +
-      "Open form and confirm PNGs only for flagged lanes. " +
-      "Last receipt pass and attempt sweep; verify lock before closing. " +
+      "Open form and confirm PNGs only for flagged lanes or a confirm that does not name the exact role; clean lanes rely on their own view_image check. " +
+      "Last receipt pass; careerctl stats; HANDOFF.md backup. " +
       "Next shift only when this shift confirmed 3 or more before 22:00 ET.";
     const html = drawer("blocked", { brief: { text: dense } });
     expect(html).toContain('<dl class="cbrief-kv">');
@@ -181,7 +181,9 @@ describe("card drawer: the story, the answer and the buttons", () => {
     expect(html).toContain("<code>workboard_complete</code>");
     expect(html).toContain('<code class="cpath" title="/Volumes/MIRZA/teams/career-ops/workspace-career-ops/.tmp/pipeline/record.md">…/pipeline/record.md</code>');
     expect(html).toContain('<details class="cbrief-more"><summary>Show full brief</summary>');
-    expect(html).toContain('<ul class="cbrief-list">');
+    expect(html).toContain("<li>Open form and confirm PNGs only for flagged lanes or a confirm that does not name the exact role; clean lanes rely on their own <code>view_image</code> check.</li>");
+    expect(html).toContain("<li>Last receipt pass</li><li>careerctl stats</li><li><code class=\"cpath\">HANDOFF.md</code> backup.</li>");
+    expect(html).toContain("<li>Next shift only when this shift confirmed 3 or more before 22:00 ET.</li>");
   });
 
   it("Send back opens a note for the member in place of its button, keeps what was typed, and locks while it sends", () => {

@@ -123,19 +123,30 @@ function renderJsonBrief(text) {
   }
   return renderJsonBriefObject(head) + '<details class="cbrief-more"><summary>Show full brief (' + (keys.length - 3) + " more fields)</summary>" + renderJsonBriefObject(tail) + "</details>";
 }
-/** Split long prose values into bullet items on sentence or semicolon boundaries. */
+/** Split long prose values into bullet items on sentence boundaries, expanding single-sentence semicolon lists. */
 function renderBriefFieldValue(value) {
   var clean = value.trim();
   if (!clean) return "";
-  var semi = clean.split(/;\s+/);
-  if (semi.length >= 3) {
-    return '<ul class="cbrief-list">' + semi.map(function (item) { return "<li>" + formatInlineBriefText(item) + "</li>"; }).join("") + "</ul>";
-  }
   var sentences = clean.split(/(?<=\.)\s+(?=[A-Z0-9])/);
-  if (clean.length > 240 && sentences.length >= 2) {
+  if (sentences.length === 1) {
+    var semi = clean.split(/;\s+/);
+    if (semi.length >= 3) {
+      return '<ul class="cbrief-list">' + semi.map(function (item) { return "<li>" + formatInlineBriefText(item) + "</li>"; }).join("") + "</ul>";
+    }
+    return formatInlineBriefText(clean);
+  }
+  if (clean.length > 240) {
     var lead = sentences[0];
-    var rest = sentences.slice(1);
-    return "<p>" + formatInlineBriefText(lead) + '</p><ul class="cbrief-list">' + rest.map(function (s) { return "<li>" + formatInlineBriefText(s) + "</li>"; }).join("") + "</ul>";
+    var items = [];
+    for (var i = 1; i < sentences.length; i++) {
+      var parts = sentences[i].split(/;\s+/);
+      if (parts.length >= 3) {
+        for (var j = 0; j < parts.length; j++) items.push("<li>" + formatInlineBriefText(parts[j]) + "</li>");
+      } else {
+        items.push("<li>" + formatInlineBriefText(sentences[i]) + "</li>");
+      }
+    }
+    return "<p>" + formatInlineBriefText(lead) + '</p><ul class="cbrief-list">' + items.join("") + "</ul>";
   }
   return formatInlineBriefText(clean);
 }
