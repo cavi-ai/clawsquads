@@ -1,0 +1,50 @@
+{
+  "name": "a shared specialist takes work only from squads its home squad authorizes",
+  "squads": [
+    "platform",
+    "labs",
+    "rival"
+  ],
+  "steps": [
+    {
+      "call": "squad_roster",
+      "agent": "labs-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "scout — specialist, researcher [Shared · from platform]"
+        ]
+      }
+    },
+    {
+      "call": "squad_assign",
+      "agent": "labs-lead",
+      "params": {
+        "member": "scout",
+        "task": "Research rivals"
+      },
+      "expect": {
+        "text": [
+          "for scout on board labs: Research rivals"
+        ],
+        "details": {
+          "card": {
+            "boardId": "labs",
+            "agentId": "scout"
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_assign",
+      "agent": "rival-lead",
+      "params": {
+        "member": "scout",
+        "task": "Research rivals"
+      },
+      "expect": {
+        "error": "\"scout\" (home squad platform) does not authorize squad rival in sharedWith."
+      }
+    }
+  ]
+}

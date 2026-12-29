@@ -1,0 +1,80 @@
+{
+  "name": "only the member who stored a private fact can forget it",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_memory_store",
+      "agent": "studio-dev",
+      "params": {
+        "text": "Upload tests flake on CI."
+      },
+      "save": {
+        "memory": "id"
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "Remembered in delivery/studio-dev memory"
+        ]
+      }
+    },
+    {
+      "call": "squad_memory_forget",
+      "agent": "studio-qa",
+      "params": {
+        "id": "$memory"
+      },
+      "expect": {
+        "ok": false,
+        "text": [
+          "belongs to another member's memory"
+        ],
+        "details": {
+          "removed": false,
+          "code": "scope-denied"
+        }
+      }
+    },
+    {
+      "call": "squad_memory_recall",
+      "agent": "studio-dev",
+      "params": {
+        "query": "upload tests flake"
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "Upload tests flake on CI."
+        ]
+      }
+    },
+    {
+      "call": "squad_memory_forget",
+      "agent": "studio-dev",
+      "params": {
+        "id": "$memory"
+      },
+      "expect": {
+        "ok": true,
+        "details": {
+          "removed": true
+        }
+      }
+    },
+    {
+      "call": "squad_memory_recall",
+      "agent": "studio-dev",
+      "params": {
+        "query": "upload tests flake"
+      },
+      "expect": {
+        "ok": true,
+        "details": {
+          "hits": []
+        }
+      }
+    }
+  ]
+}

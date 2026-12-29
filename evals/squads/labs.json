@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "labs",
+  "name": "Labs",
+  "coordinator": {
+    "id": "labs-lead",
+    "role": "coordinator",
+    "source": "host"
+  },
+  "specialists": [
+    {
+      "id": "labs-dev",
+      "role": "builder",
+      "domain": "delivery",
+      "source": "host"
+    }
+  ],
+  "sharedMembers": [
+    {
+      "id": "scout",
+      "homeSquad": "platform",
+      "role": "researcher",
+      "domain": "research"
+    }
+  ]
+}

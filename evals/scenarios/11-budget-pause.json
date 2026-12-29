@@ -1,0 +1,93 @@
+{
+  "name": "a squad that spends past its token budget pauses new assignments",
+  "squads": [
+    "mint"
+  ],
+  "steps": [
+    {
+      "call": "squad_assign",
+      "agent": "mint-lead",
+      "params": {
+        "member": "mint-dev",
+        "task": "First task"
+      },
+      "expect": {
+        "text": [
+          "for mint-dev on board mint: First task"
+        ]
+      }
+    },
+    {
+      "hook": "llm_input",
+      "agent": "mint-dev",
+      "event": {},
+      "expect": {
+        "silent": true
+      }
+    },
+    {
+      "hook": "llm_output",
+      "agent": "mint-dev",
+      "event": {
+        "usage": {
+          "input": 100,
+          "output": 60
+        }
+      },
+      "expect": {
+        "silent": true
+      }
+    },
+    {
+      "hook": "agent_end",
+      "agent": "mint-dev",
+      "event": {
+        "success": true
+      },
+      "expect": {
+        "silent": true
+      }
+    },
+    {
+      "hook": "before_tool_call",
+      "tool": "squad_assign",
+      "agent": "mint-lead",
+      "params": {
+        "member": "mint-dev",
+        "task": "Second task"
+      },
+      "expect": {
+        "block": "Squad mint is over its budget: 160 of 100 tokens"
+      }
+    },
+    {
+      "call": "squad_assign",
+      "agent": "mint-lead",
+      "params": {
+        "member": "mint-dev",
+        "task": "Second task"
+      },
+      "expect": {
+        "error": "Squad mint is over its budget: 160 of 100 tokens"
+      }
+    },
+    {
+      "call": "squad_board",
+      "agent": "mint-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "Squad mint board: 1 card ("
+        ],
+        "details": {
+          "cards": [
+            {
+              "agentId": "mint-dev",
+              "title": "First task"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
