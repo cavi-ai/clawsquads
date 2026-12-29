@@ -298,11 +298,15 @@ export async function runWorkflowStartAction(
   if (unverifiedEngine(manifest, resolved.adapter)) {
     return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
   }
+  const origin = await deps.authorizeAssignment?.();
+  if (deps.authorizeAssignment && !origin) {
+    return { ok: false, errors: ["OpenClaw could not verify this conversation. Reopen it and try again."] };
+  }
   const res = await resolved.adapter.run({
     manifest,
     workflow,
     args,
-    panelDeps: deps,
+    panelDeps: origin ? { ...deps, authorizeAssignment: async () => origin } : deps,
     run: deps.run,
     callGateway: deps.callGateway,
     board: deps.workboard,

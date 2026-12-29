@@ -134,19 +134,28 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         if (!stored.ok) {
           throw new SquadToolError(`Workflow not submitted:\n- ${stored.errors.join("\n- ")}`);
         }
-        await deps.notifications?.workflow(ctx, stored.entry, manifest, existing);
+        const approval = await deps.notifications?.workflow(ctx, stored.entry, manifest, existing);
+        if (approval === "saved" || approval === "rejected") {
+          return {
+            content: [{ type: "text", text: `Workflow ${checked.workflow.id} was ${approval} for squad ${manifest.id}.` }],
+            details: { ok: true, squad: manifest.id, workflowId: checked.workflow.id, ...(approval === "saved" ? { applied: true } : { rejected: true }) },
+          };
+        }
+        const review = approval === "requested"
+          ? "An approval request showing the workflow changes was sent in OpenClaw."
+          : "Review the proposal in the Workshop.";
         return {
           content: [
             {
               type: "text",
               text: `Workflow ${checked.workflow.id} is pending for squad ${manifest.id}. ${
                 needsApproval
-                  ? `It removes the approval on step ${needsApproval.join(", ")}, or routes a step around it. An approval request showing the workflow changes was sent in OpenClaw; the saved workflow is unchanged until approved.`
+                  ? `It removes the approval on step ${needsApproval.join(", ")}, or routes a step around it. ${review}`
                   : applyFailure
                     ? isCoordinator
                       ? `It could not be saved to the squad (${applyFailure}); the plugin retries on startup if the saved workflow is unchanged.`
-                      : `It could not be saved to the squad (${applyFailure}); an approval request showing the workflow changes was sent in OpenClaw.`
-                  : "An approval request showing the workflow changes was sent in OpenClaw; nothing is saved until approved."
+                      : `It could not be saved to the squad (${applyFailure}). ${review}`
+                  : review
               }`,
             },
           ],

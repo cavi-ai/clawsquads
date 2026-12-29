@@ -211,10 +211,11 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       registry, ledger, run, callGateway, readHostConfig,
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
       expireLive: (manifest) => panel.expireLive(manifest),
-      approveWorkflowProposal: async (manifest, entry, digest) => {
+      approveWorkflowProposal: async (manifest, entry, digest, expectedRevision) => {
         const result = await applyWorkflow(manifest.id, entry.workflow, {
           actor: "operator",
           operatorApproved: true,
+          expectedRevision,
           pending: { store: workflowProposals, digest },
         });
         if (result.ok) {
@@ -232,8 +233,9 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     registerSquadWorkflowTool(api, { router, registry, store: workflowProposals, apply: applyWorkflow, mode: workshopMode, notifications, readHostConfig });
     registerSquadWorkflowRunTool(api, {
       router,
-      startWorkflow: (manifest, workflowId) => panel.startWorkflow(manifest, workflowId),
-      onAssignment: notifications.onAssignment,
+      workboardSessionBoard,
+      captureSession: notifications.captureSession,
+      startWorkflow: (manifest, workflowId, authorizeAssignment) => panel.startWorkflow(manifest, workflowId, authorizeAssignment),
     });
     // The operator's agent proposes whole squads; the tab approves them. One store for the tool and the tab.
     const squadProposals = createSquadProposalStore(resolveSquadProposalsDir(registry.squadsDir));
@@ -454,7 +456,8 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
     registerSquadWorkboardTools(api, {
       onAssignment: notifications.onAssignment,
-      decideCard: (manifest, decision) => panel.decideCard(manifest, decision),
+      canDecideCard: notifications.canDecideCard,
+      decideCard: panel.decideCard,
       workboardSessionBoard,
       readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? null,

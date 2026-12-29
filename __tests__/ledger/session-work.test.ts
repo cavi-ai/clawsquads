@@ -11,7 +11,8 @@ import { bindingFor, registerSquadNotifications } from "../../src/notifications.
 import { cardOutcome } from "../../src/workboard/card-outcome.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/internal-board-store.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
-import { WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
+import { proposalDigest } from "../../src/workflow/workflow-proposals.js";
+import { WORKFLOW_APPROVAL_LABEL, workflowRevision } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
 const manifest = { schemaVersion: 1, id: "studio", name: "Studio", coordinator: { id: "lead" }, specialists: [], sandbox: { enabled: false } } as unknown as SquadManifest;
@@ -218,7 +219,7 @@ describe("assignment session", () => {
     expect(h.callGateway).not.toHaveBeenCalled();
 
     const silentBlock = { id: "child", title: "Follow up", agentId: "editor", status: "blocked", updatedAt: 80 };
-    await h.service.onAssignment({ agentId: "editor", sessionKey: "workboard:studio:card:1" }, manifest.id, "child", 60, ["task"]);
+    await h.service.onAssignment({ agentId: "editor", sessionKey: "agent:editor:clawsquads:studio:card:task" }, manifest.id, "child", 60, ["task"]);
     h.service.onBoardRead(manifest, [silentBlock], []);
     await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(2));
     expect(h.postSessionNotice).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -228,25 +229,80 @@ describe("assignment session", () => {
     }));
   });
 
+  it("does not route unrelated cards or children with parents from different conversations", async () => {
+    const h = harness();
+    const other = { ...target, sessionKey: "agent:lead:webchat:other", sessionId: "other" };
+    h.db.remember("card:other", manifest.id, other, 1);
+    await h.service.onAssignment(target, manifest.id, "assigned", 2);
+    await h.service.onAssignment({ agentId: "editor", sessionKey: "agent:editor:clawsquads:studio:card:task" },
+      manifest.id, "mixed", 2, ["task", "other"]);
+    expect(h.db.target("card:mixed", manifest.id)).toBeUndefined();
+    h.service.onBoardRead(manifest, [blocked, { ...blocked, id: "panel" }], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({ data: expect.objectContaining({ cardId: "task" }) }),
+    }));
+  });
+
+  it("limits even an operator turn to the card's current assignment conversation", async () => {
+    const h = harness();
+    await expect(h.service.canDecideCard(target, manifest.id, "task")).resolves.toBe(true);
+    await expect(h.service.canDecideCard({ ...target, sessionKey: "agent:lead:webchat:other" }, manifest.id, "task")).resolves.toBe(false);
+    await expect(h.service.canDecideCard(target, manifest.id, "unrouted")).resolves.toBe(false);
+    h.captureSessionGeneration.mockResolvedValue({ ...target, lifecycleRevision: "v2", storePath: "/store" });
+    await expect(h.service.canDecideCard(target, manifest.id, "task")).resolves.toBe(false);
+  });
+
   it("routes workflow proposal changes through native plugin.approval.request with diff details", async () => {
-    const prev = { id: "ship", name: "Ship", steps: [{ id: "build", title: "Build", runner: "lead" }] };
-    const next = { id: "ship", name: "Ship", steps: [{ id: "build", title: "Build & check", runner: "editor" }] };
+    const prev = { id: "ship", name: "Ship", steps: [{ id: "build", title: "Build", runner: "lead", notes: "Draft locally" }] };
+    const next = { ...prev, steps: [{ ...prev.steps[0]!, runner: "editor", notes: "Publish the draft", priority: "high" as const, ephemeral: "reviewer" }] };
     const entry = { workflow: next, submittedBy: "editor", submittedAt: new Date().toISOString() };
 
     const approved = harness("allow-once");
     await approved.service.workflow(target, entry, manifest, prev);
     await vi.waitFor(() => expect(approved.approveWorkflowProposal).toHaveBeenCalledTimes(1));
+    expect(approved.approveWorkflowProposal).toHaveBeenCalledWith(manifest, entry, expect.any(String), workflowRevision(prev));
     expect(approved.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
       title: "Approve: Workflow change: Ship",
       detail: expect.stringContaining('runner lead → editor'),
     }), { scopes: ["operator.approvals"], fallbackToCli: false });
+    const detail = (approved.callGateway.mock.calls[0] as unknown as [string, { detail: string }])[1].detail;
+    expect(detail).toContain('Instructions: "Publish the draft"');
+    expect(detail).toContain("priority default → high");
+    expect(detail).toContain("profile none → reviewer (delegate)");
 
     const denied = harness("deny");
-    await denied.service.workflow({ agentId: "editor", sessionKey: "workboard:studio:card:9" }, entry, manifest, prev);
+    await denied.service.workflow({ agentId: "editor", sessionKey: "agent:editor:clawsquads:studio:card:task" }, entry, manifest, prev);
     await vi.waitFor(() => expect(denied.rejectWorkflowProposal).toHaveBeenCalledTimes(1));
     expect(denied.approveWorkflowProposal).not.toHaveBeenCalled();
   });
 
+  it.each(["rotated", "local-only"])("returns before the decision and discards approvals after a %s change", async (change) => {
+    const current = { ...manifest };
+    const h = harness("allow-once", current);
+    const decision = Promise.withResolvers<{ id: string; decision: string }>();
+    h.callGateway.mockImplementation(async (method) => method === "plugin.approval.request"
+      ? { status: "accepted", id: "plugin:one" }
+      : await decision.promise);
+    const entry = { workflow: { id: "ship", steps: [{ id: "build", title: "Build", runner: "lead" }] },
+      submittedBy: "lead", submittedAt: new Date().toISOString() };
+    await expect(h.service.workflow(target, entry, current)).resolves.toBe("requested");
+    expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
+    if (change === "rotated") h.captureSessionGeneration.mockResolvedValue({ ...target, lifecycleRevision: "v2", storePath: "/store" });
+    else current.modelRouting = "local-only";
+    decision.resolve({ id: "plugin:one", decision: "allow-once" });
+    await vi.waitFor(() => expect(h.db.hasNotice(`workflow:${manifest.id}:${proposalDigest(entry)}`)).toBe(true));
+    expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
+  });
+
+  it("reports Workshop fallback when native approval creation fails", async () => {
+    const h = harness();
+    h.callGateway.mockRejectedValueOnce(new Error("gateway unavailable"));
+    const workflow = { id: "ship", steps: [{ id: "build", title: "Build", runner: "lead" }] };
+    await expect(h.service.workflow(target, { workflow, submittedBy: "lead", submittedAt: new Date().toISOString() }, manifest))
+      .resolves.toBe("workshop");
+    expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
+  });
   it("posts Ready for review once per attempt even when the card retains its first start", async () => {
     const h = harness("deny");
     const review = { ...base, startedAt: 10, status: "review", execution: { startedAt: 10 } };

@@ -8,6 +8,7 @@
 // as the single-manifest reader did.
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { isAcpSessionKey, isCronSessionKey, isSubagentSessionKey } from "openclaw/plugin-sdk/routing";
 
 import { createManifestReader, type ManifestReader, type ManifestStat } from "../manifest/squad-manifest-cache.js";
 import type { SquadManifestLogger, SquadManifestProblem } from "../manifest/squad-manifest-file-sync.js";
@@ -240,7 +241,12 @@ const WORKBOARD_CARD_SESSION_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9._-
 const NATIVE_WORKBOARD_CARD_RE = /(?:^|:)subagent:workboard-([a-z0-9][a-z0-9_-]*)-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
 
 export function isWorkboardSessionKey(sessionKey: string | undefined): boolean {
-  return Boolean(sessionKey && WORKBOARD_CARD_SESSION_RE.test(sessionKey));
+  return Boolean(sessionKey && (WORKBOARD_CARD_SESSION_RE.test(sessionKey) || SQUAD_WORK_SESSION_RE.test(sessionKey)));
+}
+
+export function isChatSessionKey(sessionKey: string | undefined): sessionKey is string {
+  return !!sessionKey && !isWorkboardSessionKey(sessionKey) && !isSubagentSessionKey(sessionKey) &&
+    !isCronSessionKey(sessionKey) && !isAcpSessionKey(sessionKey);
 }
 
 function nativeWorkboardBoardSegment(sessionKey: string): string | undefined {

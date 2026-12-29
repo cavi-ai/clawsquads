@@ -14,6 +14,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 
 import type { OpenClawPluginApi } from "../../api.js";
+import type { PanelActionDeps } from "../actions/types.js";
 import type { CardDecision } from "../workboard/card-outcome.js";
 import { CLIP_PATH, createClipHandler } from "../clip/route.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
@@ -348,16 +349,16 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
   registerPanelDescriptors(api);
   return {
     invalidateSkillViews, expireLive: views.expireBoard,
-    decideCard: (manifest: SquadManifest, decision: CardDecision) =>
+    decideCard: (manifest: SquadManifest, decision: CardDecision, authorize: () => Promise<boolean>) =>
       runBoardWrite(gatewayDeps, manifest, decision.action, {
         cardId: decision.cardId, expectedUpdatedAt: decision.updatedAt,
-      }, { approvalVia: "prompt" }),
+      }, { approvalVia: "prompt" }, authorize),
     approveGate: (manifest: SquadManifest, gate: ReviewGate) =>
       runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
         ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId }
         : gate, { approvalVia: "prompt" }),
-    startWorkflow: (manifest: SquadManifest, workflowId: string) =>
-      runBoardWrite(gatewayDeps, manifest, "workflow-start", { workflowId }),
+    startWorkflow: (manifest: SquadManifest, workflowId: string, authorizeAssignment: NonNullable<PanelActionDeps["authorizeAssignment"]>) =>
+      runBoardWrite(gatewayDeps, manifest, "workflow-start", { workflowId }, { authorizeAssignment }),
     allowBlocked: (manifest: SquadManifest, args: BlockedAllow) =>
       runGuardAllow({ ...gatewayDeps, writeManifest, readGuard: deps.readGuard, enforcement: deps.enforcement }, manifest, args),
   };

@@ -2,22 +2,23 @@
 // without sending the user to the ClawSquads tab.
 import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
-import type { PanelActionResult } from "../actions/types.js";
+import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
+import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
-import { notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
-import { SquadToolError } from "../workboard/squad-tool-context.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
+import type { SquadNotifications } from "../notifications.js";
+import { requireOperatorChat, SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
 export type SquadWorkflowRunToolDeps = {
   router: SquadRouter;
-  startWorkflow: (manifest: SquadManifest, workflowId: string) => Promise<PanelActionResult>;
-  onAssignment?: (
-    origin: { agentId?: string; sessionKey?: string; sessionId?: string },
-    squadId: string,
-    cardId: string,
-    assignedAt?: number,
-    parents?: readonly string[],
-  ) => Promise<void>;
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
+  captureSession: SquadNotifications["captureSession"];
+  startWorkflow: (
+    manifest: SquadManifest,
+    workflowId: string,
+    authorizeAssignment: NonNullable<PanelActionDeps["authorizeAssignment"]>,
+  ) => Promise<PanelActionResult>;
 };
 
 function summarizeWorkflow(wf: SquadWorkflow): string {
@@ -33,24 +34,6 @@ function summarizeWorkflow(wf: SquadWorkflow): string {
   return [head, ...steps].join("\n");
 }
 
-function collectResultCardIds(result: PanelActionResult): Array<{ cardId: string; parents?: string[] }> {
-  const out: Array<{ cardId: string; parents?: string[] }> = [];
-  const data = result as Record<string, unknown>;
-  for (const field of ["created", "reused"] as const) {
-    const entries = data[field];
-    if (!Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      if (entry && typeof entry === "object" && typeof (entry as { cardId?: unknown }).cardId === "string") {
-        const cardId = (entry as { cardId: string }).cardId;
-        const rawParents = (entry as { parents?: unknown }).parents;
-        const parents = Array.isArray(rawParents) ? rawParents.filter((p): p is string => typeof p === "string") : undefined;
-        out.push({ cardId, ...(parents?.length ? { parents } : {}) });
-      }
-    }
-  }
-  return out;
-}
-
 export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: SquadWorkflowRunToolDeps): void {
   api.registerTool(
     (ctx) => ({
@@ -58,7 +41,7 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
       label: "Squad workflow run",
       description:
         "List your squad's saved workflows or start/advance one immediately in chat without requiring the ClawSquads tab. " +
-        "Omit `workflowId` to list saved workflows; pass `workflowId` to create/reuse cards and start ready steps right away with no extra approval prompt.",
+        "Omit `workflowId` to list saved workflows. In a direct operator conversation, pass `workflowId` to start ready steps.",
       parameters: Type.Object({
         workflowId: Type.Optional(Type.String({ description: "Id of the saved workflow to start or advance. Omit to list saved workflows." })),
         agentId: Type.Optional(Type.String({ description: "Your own agent id. Optional: it is only checked against the caller the host names." })),
@@ -67,7 +50,9 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
         const input = params as { workflowId?: string; agentId?: string };
         const caller = resolveNamedCaller(ctx.agentId, input.agentId);
         if (!caller.ok) throw new SquadToolError(`Cannot run workflow: ${failureText(caller)}`);
-        const manifest = deps.router.squadFor(caller.agentId);
+        const home = deps.router.squadFor(caller.agentId);
+        const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+        const manifest = home && memberSessionSquad(home, caller.agentId, ctx.sessionKey, deps.router, nativeBoard);
         if (!manifest) throw new SquadToolError(notAMemberMessage(caller.agentId, deps.router.squadIds()));
         const workflows = listWorkflows(manifest);
         const workflowId = input.workflowId?.trim();
@@ -98,20 +83,14 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
               ".",
           );
         }
-        const result = await deps.startWorkflow(manifest, workflow.id);
+        requireOperatorChat(ctx);
+        const result = await deps.startWorkflow(manifest, workflow.id, async () => {
+          const target = await deps.captureSession(ctx);
+          requireOperatorChat(ctx);
+          return target;
+        });
         if (!result.ok) {
           throw new SquadToolError(`Could not start workflow ${workflow.id}: ${failureText(result)}`);
-        }
-        const now = Date.now();
-        const cards = collectResultCardIds(result);
-        for (const entry of cards) {
-          await deps.onAssignment?.(
-            { agentId: ctx.agentId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId },
-            manifest.id,
-            entry.cardId,
-            now,
-            entry.parents,
-          );
         }
         const started = Array.isArray(result.started) ? result.started : [];
         const created = Array.isArray(result.created) ? result.created : [];
