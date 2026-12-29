@@ -175,7 +175,7 @@ describe("Blocked by OpenShell drawer", () => {
 });
 
 describe("card drawer", () => {
-  const names = ["esc", "faceMarkup", "findMember", "displayNameOf", "ageWords", "guardEvents", "guardCardEvents", "guardSentence", "guardProgram", "guardWhy", "guardRowMarkup", "guardSectionMarkup", "cardBeat", "bindRefusedText", "bindSettingName", "readinessOf", "capitalize", "kanbanLabel", "cardStatusPill", "cardFactsMarkup", "cardOwnerMarkup", "cardFilesMarkup", "cardBriefMarkup", "renderCardDrawer"];
+  const names = ["esc", "faceMarkup", "findMember", "displayNameOf", "ageWords", "guardEvents", "guardCardEvents", "guardSentence", "guardProgram", "guardWhy", "guardRowMarkup", "guardSectionMarkup", "cardBeat", "bindRefusedText", "bindSettingName", "readinessOf", "capitalize", "kanbanLabel", "cardStatusPill", "cardFactsMarkup", "cardOwnerMarkup", "cardFilesMarkup", "formatInlineBriefText", "humanizeBriefKey", "renderJsonBriefValue", "renderJsonBriefObject", "renderJsonBrief", "renderBriefFieldValue", "renderLabeledBrief", "renderBriefBody", "cardBriefMarkup", "renderCardDrawer"];
   const show = (card: Record<string, unknown>, events: unknown[]) =>
     load(names, { cardDetail: { id: "c1", card }, teachFor: null, live: { guard: guardOf(events) } }, {
       progressMarkup: () => "", errorsMarkup: () => "", cardStory: () => "", cardDrawerButtons: () => "", cardHistoryMarkup: () => "", renderTeachForm: () => "",

@@ -38,7 +38,156 @@ function cardFilesMarkup(list) {
   for (var i = 0; i < list.length; i++) out += '<code class="cfile">' + esc(list[i]) + "</code>";
   return out;
 }
-/** The card's brief: its words, then what the step spawns, reads, writes and checks, one row each. "" for a card with no notes. */
+/** Format inline code, long paths, filenames, and snake_case tools without risking nested markup. */
+function formatInlineBriefText(raw) {
+  var tick = String.fromCharCode(96);
+  var parts = String(raw || "").split(tick);
+  var tokenRe = /(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 1 && i < parts.length - 1) {
+      parts[i] = "<code>" + esc(parts[i]) + "</code>";
+      continue;
+    }
+    var segment = i % 2 === 1 ? tick + parts[i] : parts[i];
+    parts[i] = esc(segment).replace(tokenRe, function (match, absPath, relPath, fileName) {
+      var trail = "";
+      var trimmed = match.replace(/\.+$/, function (dots) { trail = dots; return ""; });
+      if (absPath) {
+        var cleanAbs = absPath.slice(0, absPath.length - trail.length);
+        var segs = cleanAbs.split("/").filter(Boolean);
+        var shown = segs.length > 3 ? "…/" + segs.slice(-2).join("/") : cleanAbs;
+        return (segs.length > 3
+          ? '<code class="cpath" title="' + cleanAbs + '">' + shown + "</code>"
+          : '<code class="cpath">' + cleanAbs + "</code>") + trail;
+      }
+      if (relPath || fileName) return '<code class="cpath">' + trimmed + "</code>" + trail;
+      return "<code>" + trimmed + "</code>" + trail;
+    });
+  }
+  return parts.join("");
+}
+/** Turn camelCase or snake_case JSON keys into readable labels. */
+function humanizeBriefKey(key) {
+  var words = String(key || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1).toLowerCase() : "Field";
+}
+/** Render a parsed JSON value as scannable prose, chips, lists, or key-value rows. */
+function renderJsonBriefValue(value) {
+  if (value === null || value === undefined) return '<span class="dim">None</span>';
+  if (typeof value === "boolean") return esc(value ? "Yes" : "No");
+  if (typeof value === "number") return esc(String(value));
+  if (typeof value === "string") return formatInlineBriefText(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return '<span class="dim">None</span>';
+    var allPrimitive = value.every(function (v) { return v === null || typeof v !== "object"; });
+    if (allPrimitive && value.every(function (v) { return String(v).length <= 48; }) && value.length <= 12) {
+      return value.map(function (v) { return '<span class="cchip">' + esc(String(v)) + "</span>"; }).join(" ");
+    }
+    return '<ul class="cbrief-list">' + value.map(function (v) { return "<li>" + renderJsonBriefValue(v) + "</li>"; }).join("") + "</ul>";
+  }
+  return renderJsonBriefObject(value);
+}
+function renderJsonBriefObject(obj) {
+  var entries = Object.keys(obj);
+  if (!entries.length) return '<span class="dim">Empty</span>';
+  var rows = entries.map(function (key) {
+    return "<div><dt>" + esc(humanizeBriefKey(key)) + "</dt><dd>" + renderJsonBriefValue(obj[key]) + "</dd></div>";
+  });
+  return '<dl class="cbrief-kv">' + rows.join("") + "</dl>";
+}
+/** Parse JSON object/array briefs into structured markup; return "" when text is not JSON. */
+function renderJsonBrief(text) {
+  var trimmed = text.trim();
+  if (!((trimmed.charAt(0) === "{" && trimmed.charAt(trimmed.length - 1) === "}") ||
+        (trimmed.charAt(0) === "[" && trimmed.charAt(trimmed.length - 1) === "]"))) return "";
+  var parsed;
+  try { parsed = JSON.parse(trimmed); } catch (_e) { return ""; }
+  if (!parsed || typeof parsed !== "object") return "";
+  if (Array.isArray(parsed)) {
+    if (!parsed.length) return '<p class="cbrief-lead"><span class="dim">Empty list</span></p>';
+    var html = renderJsonBriefValue(parsed);
+    return parsed.length > 4
+      ? renderJsonBriefValue(parsed.slice(0, 3)) + '<details class="cbrief-more"><summary>Show ' + (parsed.length - 3) + " more</summary>" + renderJsonBriefValue(parsed.slice(3)) + "</details>"
+      : html;
+  }
+  var keys = Object.keys(parsed);
+  if (keys.length <= 4) return renderJsonBriefObject(parsed);
+  var head = {};
+  var tail = {};
+  for (var i = 0; i < keys.length; i++) {
+    if (i < 3) head[keys[i]] = parsed[keys[i]];
+    else tail[keys[i]] = parsed[keys[i]];
+  }
+  return renderJsonBriefObject(head) + '<details class="cbrief-more"><summary>Show full brief (' + (keys.length - 3) + " more fields)</summary>" + renderJsonBriefObject(tail) + "</details>";
+}
+/** Split long prose values into bullet items on sentence or semicolon boundaries. */
+function renderBriefFieldValue(value) {
+  var clean = value.trim();
+  if (!clean) return "";
+  var semi = clean.split(/;\s+/);
+  if (semi.length >= 3) {
+    return '<ul class="cbrief-list">' + semi.map(function (item) { return "<li>" + formatInlineBriefText(item) + "</li>"; }).join("") + "</ul>";
+  }
+  var sentences = clean.split(/(?<=\.)\s+(?=[A-Z0-9])/);
+  if (clean.length > 240 && sentences.length >= 2) {
+    var lead = sentences[0];
+    var rest = sentences.slice(1);
+    return "<p>" + formatInlineBriefText(lead) + '</p><ul class="cbrief-list">' + rest.map(function (s) { return "<li>" + formatInlineBriefText(s) + "</li>"; }).join("") + "</ul>";
+  }
+  return formatInlineBriefText(clean);
+}
+/** Format dense plain-text briefs with inline `Label: value` fields into scannable rows. */
+function renderLabeledBrief(text) {
+  var labelRe = /(?:^|(?<=[.;])\s+|\n)([A-Z][A-Za-z0-9-]*(?:\s+[a-z0-9-]+){0,2}):\s+/g;
+  var matches = [];
+  var m;
+  while ((m = labelRe.exec(text)) !== null) {
+    matches.push({ start: m.index, valueStart: m.index + m[0].length, label: m[1] });
+  }
+  if (matches.length >= 2) {
+    var lead = text.slice(0, matches[0].start).trim();
+    var rows = [];
+    for (var i = 0; i < matches.length; i++) {
+      var end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+      var value = text.slice(matches[i].valueStart, end).trim();
+      if (value) rows.push("<div><dt>" + esc(matches[i].label) + "</dt><dd>" + renderBriefFieldValue(value) + "</dd></div>");
+    }
+    if (rows.length >= 2) {
+      var leadHtml = lead ? '<p class="cbrief-lead">' + formatInlineBriefText(lead) + "</p>" : "";
+      if (rows.length > 4 || text.length > 480) {
+        var visible = Math.min(3, rows.length);
+        var rest = rows.slice(visible);
+        return leadHtml + '<dl class="cbrief-kv">' + rows.slice(0, visible).join("") + "</dl>" +
+          (rest.length ? '<details class="cbrief-more"><summary>Show full brief</summary><dl class="cbrief-kv">' + rest.join("") + "</dl></details>" : "");
+      }
+      return leadHtml + '<dl class="cbrief-kv">' + rows.join("") + "</dl>";
+    }
+  }
+  var sentences = text.split(/(?<=\.)\s+(?=[A-Z0-9])/);
+  if (text.length > 240 && sentences.length >= 3) {
+    var paras = [];
+    for (var j = 0; j < sentences.length; j += 2) {
+      paras.push("<p>" + formatInlineBriefText(sentences.slice(j, j + 2).join(" ")) + "</p>");
+    }
+    if (text.length > 480 && paras.length > 2) {
+      return paras.slice(0, 2).join("") + '<details class="cbrief-more"><summary>Show full brief</summary>' + paras.slice(2).join("") + "</details>";
+    }
+    return paras.join("");
+  }
+  return "";
+}
+/** Choose JSON, structured Markdown, or labeled plain-text rendering for a card brief. */
+function renderBriefBody(text) {
+  var jsonHtml = renderJsonBrief(text);
+  if (jsonHtml) return jsonHtml;
+  var hasMarkdown = /(?:^|\n)(?:#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s|>|```)|\n\n/.test(text);
+  if (hasMarkdown || text.length <= 160) return renderMarkdown(text);
+  return renderLabeledBrief(text) || renderMarkdown(text);
+}
+/** The card's brief: its formatted words, then what the step spawns, reads, writes and checks, one row each. "" for a card with no notes. */
 function cardBriefMarkup(c) {
   var b = c.brief;
   if (!b) return "";
@@ -55,7 +204,7 @@ function cardBriefMarkup(c) {
   if (!b.text && !rows) return "";
   return (
     '<section class="csec"><div class="lbl">Brief</div>' +
-    (b.text ? '<div class="cprose">' + renderMarkdown(b.text) + "</div>" : "") +
+    (b.text ? '<div class="cbrief cprose">' + renderBriefBody(b.text) + "</div>" : "") +
     (rows ? '<dl class="cspec">' + rows + "</dl>" : "") + "</section>"
   );
 }
@@ -113,6 +262,7 @@ export function renderCardDrawer() {
   var beat = cardBeat(c, now);
   var refused = c.status === "blocked" && c.agentId ? bindRefusedText(readinessOf(state.live, c.agentId)) : "";
   var guard = guardSectionMarkup(c);
+  var answerTone = c.status === "blocked" ? " hot" : c.status === "done" ? " lime" : c.status === "running" ? " cyan" : "";
   return (
     head +
     '<div class="cdraw"><div class="ctop">' + cardStatusPill(c) + cardFactsMarkup(c) + "</div>" +
@@ -121,8 +271,8 @@ export function renderCardDrawer() {
     cardApprovalMarkup(c, now) +
     (beat ? '<p class="cbeat"><i></i>' + esc(beat) + "</p>" : "") +
     (refused ? '<p class="warn">' + esc(refused) + '</p><div class="row"><button type="button" class="btn ghost sm" data-copy="' + esc(bindSettingName(c.agentId)) + '">Copy setting name</button></div>' : "") +
-    (c.answer ? '<section class="csec"><div class="lbl">What ' + esc(name) + ' said</div><div class="canswer cprose">' + renderMarkdown(c.answer) + "</div></section>" : "") +
-    (c.summary && c.summary !== c.answer ? '<section class="csec"><div class="lbl">Workboard result</div><div class="canswer cprose">' + renderMarkdown(c.summary) + "</div></section>" : "") +
+    (c.answer ? '<section class="csec"><div class="lbl">What ' + esc(name) + ' said</div><div class="canswer' + answerTone + ' cprose">' + renderMarkdown(c.answer) + "</div></section>" : "") +
+    (c.summary && c.summary !== c.answer ? '<section class="csec"><div class="lbl">Workboard result</div><div class="canswer' + answerTone + ' cprose">' + renderMarkdown(c.summary) + "</div></section>" : "") +
     (guard ? '<section class="csec">' + guard + "</section>" : "") +
     (loaded ? cardBriefMarkup(c) : failed || progressMarkup("card", "Loading the rest", true)) +
     (buttons ? '<div class="cact">' + buttons + "</div>" : "") +

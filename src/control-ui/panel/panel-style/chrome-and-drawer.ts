@@ -79,7 +79,7 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .row:has(> [data-save]):has(> [data-face]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #drawer .cstory { margin: 0; color: var(--dim); font-size: 13px; line-height: 1.4; }
 #drawer:has(.cdraw) { width: min(480px, 94vw); padding: 16px 18px 20px; }
-#drawer .cdraw { display: flex; flex-direction: column; gap: 14px; }
+#drawer .cdraw { display: flex; flex-direction: column; gap: 16px; }
 #drawer .cdraw > * { margin: 0; }
 #drawer .ctop { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 26px; padding-right: 32px; }
 #drawer .cpill { --c: var(--dim); display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px; border-radius: var(--radius); font-size: 12px; font-weight: 700; color: var(--ink); background: color-mix(in srgb, var(--c) 16%, var(--tile2)); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
@@ -94,27 +94,47 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .cwho { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #drawer .cwho b { font-size: 14px; font-weight: 700; color: var(--ink); }
 #drawer .cdraw .cbeat { margin: 0; }
-#drawer .csec { display: flex; flex-direction: column; gap: 8px; }
-#drawer .csec > .lbl { margin: 0; color: var(--dim); font-size: 12px; font-weight: 700; }
+#drawer .csec { display: flex; flex-direction: column; gap: 6px; }
+#drawer .csec > .lbl { margin: 0; color: var(--dim); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.01em; }
 #drawer .csec .guard-list { margin: 0; }
-#drawer .cprose { font-family: var(--font-content); font-size: 14px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; text-transform: none; }
+#drawer .cprose { font-family: var(--font-content); font-size: 0.875rem; font-weight: 400; line-height: 1.6; color: var(--ink-body); text-wrap: pretty; overflow-wrap: anywhere; text-transform: none; }
+#drawer .cprose strong, #drawer .cprose b { font-weight: 700; color: var(--ink); }
 #drawer .cprose > :first-child { margin-top: 0; }
 #drawer .cprose > :last-child { margin-bottom: 0; }
 #drawer .cprose p, #drawer .cprose ul, #drawer .cprose ol { margin: 0 0 10px; }
 #drawer .cprose ul, #drawer .cprose ol { padding-left: 20px; }
 #drawer .cprose li { margin: 2px 0; }
-#drawer .cprose :is(h3, h4, h5, h6) { margin: 12px 0 6px; padding: 0; background: none; color: var(--ink); font-size: 14px; font-weight: 800; }
-#drawer .cprose code { display: inline; margin: 0; padding: 1px 5px; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 9%, transparent); font-size: 12.5px; word-break: break-word; }
-#drawer .cprose pre { margin: 0 0 10px; padding: 10px 12px; overflow: auto; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 7%, transparent); font-size: 12px; }
-#drawer .canswer { max-height: 320px; overflow: auto; padding: 14px 16px; background: var(--tile2); border-left: 3px solid var(--gold); border-radius: calc(var(--radius) * 0.75); }
-#drawer .cspec { display: grid; margin: 0; overflow: hidden; border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
-#drawer .cspec > div { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 10px 12px; }
+#drawer .cprose :is(h3, h4, h5, h6) { margin: 12px 0 6px; padding: 0; background: none; color: var(--ink); font-size: 0.875rem; font-weight: 800; }
+#drawer .cprose code { display: inline; margin: 0; padding: 1px 6px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; font-weight: 500; word-break: break-word; }
+#drawer .cprose code.cpath { color: color-mix(in srgb, var(--cyan) 72%, var(--ink)); }
+#drawer .cprose pre { margin: 0 0 10px; padding: 10px 12px; overflow: auto; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 7%, transparent); font-size: 0.78rem; }
+#drawer .canswer { max-height: 320px; overflow: auto; padding: 14px 16px; background: var(--tile2); border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); border-left: 3px solid var(--gold); border-radius: calc(var(--radius) * 0.75); }
+#drawer .canswer.hot { border-left-color: var(--hot); }
+#drawer .canswer.lime { border-left-color: var(--lime); }
+#drawer .canswer.cyan { border-left-color: var(--cyan); }
+#drawer .cbrief { padding: 12px 14px; background: color-mix(in srgb, var(--tile2) 72%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
+#drawer .cbrief-lead { margin: 0 0 10px; color: var(--ink-body); }
+#drawer .cbrief-kv { display: flex; flex-direction: column; gap: 0; margin: 0; }
+#drawer .cbrief-kv > div { display: flex; flex-direction: column; gap: 3px; padding: 8px 0; }
+#drawer .cbrief-kv > div:first-child { padding-top: 0; }
+#drawer .cbrief-kv > div:last-child { padding-bottom: 0; }
+#drawer .cbrief-kv > div + div { border-top: 1px solid color-mix(in srgb, var(--ink) 7%, transparent); }
+#drawer .cbrief-kv dt { color: var(--dim); font-size: 0.75rem; font-weight: 700; line-height: 1.3; }
+#drawer .cbrief-kv dd { margin: 0; color: var(--ink-body); font-size: 0.875rem; font-weight: 400; line-height: 1.55; overflow-wrap: anywhere; }
+#drawer .cbrief-kv dd p { margin: 0 0 6px; }
+#drawer .cbrief-list { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+#drawer .cbrief-list li { margin: 0; }
+#drawer .cbrief-more { margin-top: 10px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+#drawer .cbrief-more > summary { min-height: 28px; padding: 2px 28px 2px 0; font-size: 0.78rem; font-weight: 600; color: var(--dim); }
+#drawer .cbrief-more[open] > summary { margin-bottom: 8px; color: var(--ink); }
+#drawer .cspec { display: grid; margin: 0; overflow: hidden; background: color-mix(in srgb, var(--tile2) 60%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
+#drawer .cspec > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 10px 12px; }
 #drawer .cspec > div + div { border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
-#drawer .cspec dt { color: var(--dim); font-size: 12px; font-weight: 700; }
-#drawer .cspec dd { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; margin: 0; font-size: 13px; line-height: 1.45; text-transform: none; }
-#drawer .cspec dd small { color: var(--dim); font-size: 12px; }
-#drawer .cspec dd.ccheck { display: block; color: var(--ink); overflow-wrap: anywhere; }
-#drawer .cspec .cfile { display: inline-block; margin: 0; padding: 2px 7px; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 8%, transparent); font-size: 12px; word-break: break-all; }
+#drawer .cspec dt { color: var(--dim); font-size: 0.75rem; font-weight: 700; }
+#drawer .cspec dd { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; margin: 0; font-size: 0.8125rem; font-weight: 400; color: var(--ink-body); line-height: 1.45; text-transform: none; }
+#drawer .cspec dd small { color: var(--dim); font-size: 0.75rem; }
+#drawer .cspec dd.ccheck { display: block; color: var(--ink-body); overflow-wrap: anywhere; }
+#drawer .cspec .cfile { display: inline-block; margin: 0; padding: 2px 7px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; font-weight: 500; word-break: break-all; }
 #drawer .cact { display: flex; flex-wrap: wrap; gap: 8px; }
 #drawer .mlede { margin: 2px 0 12px; font-size: 14px; color: var(--dim); }
 #drawer .mstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
