@@ -30,6 +30,14 @@ describe("createNonceStore", () => {
     expect(s.consume("k", b)).toBe(true);
     expect(s.consume("k", c)).toBe(true);
   });
+  it("retains up to 128 live nonces per key by default", () => {
+    const s = createNonceStore();
+    const minted = Array.from({ length: 129 }, () => s.mint("default-key"));
+    expect(s.size("default-key")).toBe(128);
+    expect(s.consume("default-key", minted[0]!)).toBe(false);
+    expect(s.consume("default-key", minted[1]!)).toBe(true);
+    expect(s.consume("default-key", minted[128]!)).toBe(true);
+  });
   it("rejects garbage", () => {
     const s = createNonceStore();
     expect(s.consume("k", "")).toBe(false);

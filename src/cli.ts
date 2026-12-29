@@ -51,6 +51,8 @@ export function registerClawsquadsCli(
   const canWriteBindAllowlist = async (patch: SquadMemberConfigPatch): Promise<boolean> =>
     patchHasPendingBindAllowlist(patch) && (await hostAcceptsBindAllowlist());
 
+  const readHostConfig = deps.readHostConfig ?? (() => api.config);
+
   const ctx: CliContext = {
     api,
     pluginConfig,
@@ -64,6 +66,7 @@ export function registerClawsquadsCli(
     ledger,
     workflowProposals,
     canWriteBindAllowlist,
+    readHostConfig,
   };
 
   api.registerCli(({ program }) => {

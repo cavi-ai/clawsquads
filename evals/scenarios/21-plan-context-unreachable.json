@@ -1,0 +1,31 @@
+{
+  "name": "squad_plan_context reports why it cannot read the host instead of guessing models",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_plan_context",
+      "agent": "studio-lead",
+      "params": {},
+      "expect": {
+        "error": "cannot locate the OpenClaw CLI entry to re-invoke (process.argv[1] is empty)"
+      }
+    },
+    {
+      "call": "squad_plan_context",
+      "agent": "stranger",
+      "params": {
+        "roles": [
+          {
+            "id": "writer",
+            "role": "writer"
+          }
+        ]
+      },
+      "expect": {
+        "error": "cannot locate the OpenClaw CLI entry to re-invoke"
+      }
+    }
+  ]
+}

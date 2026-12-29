@@ -6,11 +6,57 @@ import { hasWorkflowApprovalLabel } from "../workflow/workflow-run.js";
 type CardEvent = { id: string; kind: string; createdAt: number; message?: string; runId?: string };
 export type CardDecision = { cardId: string; updatedAt: number; action: "card-approve" | "card-retry" };
 
-function excerpt(value: unknown, limit = 1200) {
+function singleLineExcerpt(value: unknown, limit = 240) {
   const raw = trimmedString(value);
   if (!raw) return undefined;
   const text = redactSensitiveText(raw).replace(/\s+/gu, " ").trim();
   return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
+
+function bodyExcerpt(value: unknown, limit = 1200) {
+  const raw = trimmedString(value);
+  if (!raw) return undefined;
+  const text = redactSensitiveText(raw)
+    .replace(/\r\n?/gu, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/gu, ""))
+    .join("\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+  if (text.length <= limit) return text;
+  const floor = Math.floor(limit * 0.7);
+  const cutNl = text.lastIndexOf("\n", limit - 1);
+  const cutSpace = text.lastIndexOf(" ", limit - 1);
+  const cut = Math.max(cutNl, cutSpace);
+  const end = cut >= floor ? cut : limit - 1;
+  return text.slice(0, end).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
+}
+
+/** First meaningful prose line from a Markdown body, stripped of table pipes/fences/syntax. */
+export function summarizeBody(body: string | undefined, maxChars = 120): string | undefined {
+  if (!body) return undefined;
+  let inFence = false;
+  for (const rawLine of body.split("\n")) {
+    const line = rawLine.trim();
+    if (line.startsWith("```")) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !line) continue;
+    if (line.startsWith("|") || /^[-:| ]{3,}$/u.test(line)) continue;
+    const cleaned = line
+      .replace(/^#{1,6}\s+/u, "")
+      .replace(/^>\s+/u, "")
+      .replace(/^[-*+]\s+/u, "")
+      .replace(/^\d+\.\s+/u, "")
+      .replace(/\*\*([^*]+)\*\*/gu, "$1")
+      .replace(/`([^`]+)`/gu, "$1")
+      .replace(/\s+/gu, " ")
+      .trim();
+    if (!cleaned) continue;
+    return singleLineExcerpt(cleaned, maxChars);
+  }
+  return undefined;
 }
 
 /** Internal runs persist a move and execution, without a Workboard notification feed. */
@@ -38,20 +84,20 @@ export function cardOutcome(card: WorkflowBoardCard) {
     (!event.runId || !card.runId || event.runId === card.runId || event.createdAt === card.completedAt)
     && ((card.status === "done" && event.kind === "completed") || (card.status === "blocked" && event.kind === "failed"))
     ? event : !event ? internalOutcome(card, started) : undefined;
-  const message = excerpt(current?.message);
+  const message = bodyExcerpt(current?.message);
   const generic = !message || /^Workboard card (?:completed|failed|moved to \w+)\.?$/i.test(message);
   const attempt = Array.isArray(metadata?.attempts) ? metadata.attempts.at(-1) : undefined;
-  const summary = card.status === "done" ? excerpt(asRecord(metadata?.automation)?.summary)
+  const summary = card.status === "done" ? bodyExcerpt(asRecord(metadata?.automation)?.summary)
     : current && card.status === "blocked" && attempt?.status === "blocked" && attempt.endedAt === current.createdAt
-      ? excerpt(attempt.error) : undefined;
+      ? bodyExcerpt(attempt.error) : undefined;
   const comment = Array.isArray(metadata?.comments) ? metadata.comments.at(-1) : undefined;
-  const note = comment && comment.createdAt >= started ? excerpt(comment.body) : undefined;
+  const note = comment && comment.createdAt >= started ? bodyExcerpt(comment.body) : undefined;
   const result = summary ?? (generic ? undefined : message);
   const resultAt = current?.createdAt;
   // A manual move to Done can precede the worker's final reply. A comment is an update, never proof of completion.
   const update = note && (!result || (resultAt !== undefined && comment.createdAt > resultAt && note !== result)) ? note : undefined;
   return {
-    title: excerpt(card.title, 240) ?? "Untitled task",
+    title: singleLineExcerpt(card.title, 240) ?? "Untitled task",
     event: current, result, update, updateAt: update ? comment.createdAt as number : undefined,
   };
 }
@@ -64,7 +110,7 @@ export function cardDecision(card: WorkflowBoardCard): CardDecision | undefined 
 }
 
 export function outcomeText(outcome: ReturnType<typeof cardOutcome>) {
-  return [outcome.result, outcome.update && `Latest update — ${outcome.update}`].filter(Boolean).join("\n");
+  return [outcome.result, outcome.update && `Latest update:\n${outcome.update}`].filter(Boolean).join("\n\n");
 }
 
 /** Only routing facts go into the agent's system event. Worker-supplied text belongs in a scoped tool result. */

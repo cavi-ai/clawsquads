@@ -20,7 +20,7 @@ function renderMemberMatrix(squad: SquadPayload) {
   for (const [index, values] of squad.matrix.rows.entries()) {
     const tr = body.insertRow();
     for (const [i, value] of values.entries()) tr.append(el(i ? "td" : "th", "", value));
-    for (const change of squad.matrix.evidence[index].changes) {
+    for (const change of squad.matrix.evidence[index]?.changes ?? []) {
       const link = el("a", "", change.text);
       link.href = squad.panelUrl + "#workflows&wf=" + encodeURIComponent(change.workflow);
       link.target = "_blank";
@@ -103,9 +103,17 @@ export function mountOverviewWidget(
   void load();
   return {
     update(nextCtx: typeof initialCtx) {
+      const prevSquad = typeof ctx.props.widget?.props?.squadId === "string" ? ctx.props.widget.props.squadId : undefined;
+      const nextSquad = typeof nextCtx.props.widget?.props?.squadId === "string" ? nextCtx.props.widget.props.squadId : undefined;
+      const changed =
+        nextCtx.props.agentId !== ctx.props.agentId ||
+        nextCtx.props.sessionKey !== ctx.props.sessionKey ||
+        nextSquad !== prevSquad;
       ctx = nextCtx;
-      activeSquadId = null;
-      root.replaceChildren(el("p", "cs-native-muted", "Loading squad…"));
+      if (changed) {
+        activeSquadId = null;
+        root.replaceChildren(el("p", "cs-native-muted", "Loading squad…"));
+      }
       void load();
     },
     dispose() {

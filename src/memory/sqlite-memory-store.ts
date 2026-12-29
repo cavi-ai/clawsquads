@@ -162,6 +162,12 @@ export class SquadMemoryStore implements MemoryStore {
   }
 
   async get(id: string): Promise<MemoryFact | undefined> {
+    const cached = this.factRowById(id);
+    if (cached) {
+      await this.refreshFile({ file: cached.source_file, ...rowScope(cached) });
+      const fresh = this.factById(id);
+      if (fresh) return fresh;
+    }
     await this.refreshAll();
     return this.factById(id);
   }

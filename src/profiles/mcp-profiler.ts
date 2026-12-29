@@ -211,8 +211,9 @@ function mergeTwoProfiles(a: McpProfileSuggestion, b: McpProfileSuggestion): Mcp
 
 /** Splits domain buckets only when whole-bucket packing cannot meet the cap. */
 function repackProfiles(profiles: McpProfileSuggestion[], maxPerProfile: number): McpProfileSuggestion[] {
+  const ordered = [...profiles].sort((a, b) => a.server.localeCompare(b.server) || a.domain.localeCompare(b.domain));
   const packed: McpProfileSuggestion[] = [];
-  for (const profile of profiles) {
+  for (const profile of ordered) {
     let offset = 0;
     while (offset < profile.toolCount) {
       const last = packed.at(-1);

@@ -16,6 +16,7 @@ import { resolveBoardAdapterId, resolveBoardPort } from "./adapters/index.js";
 import { validateHttpsArtifactUrl, validateTextAttachmentBase64 } from "./internal-board-attachments.js";
 import { failureText } from "../values.js";
 import { handoffAttemptStart as attemptStart, recordHandoffRead } from "./handoff-receipts.js";
+import { SquadToolError } from "./squad-tool-context.js";
 
 type Attachment = { id: string; cardId: string; fileName: string; byteSize: number; createdAt: number };
 type Metadata = {
@@ -149,15 +150,15 @@ async function writeHandoffOutput(
   const isText = transfer.outputs.some((output) => output.name === params.fileName);
   const isRef = transfer.references.includes(params.fileName);
   if (!isText && !isRef) {
-    throw new Error(`This card has no declared output named ${params.fileName}.`);
+    throw new SquadToolError(`This card has no declared output named ${params.fileName}.`);
   }
   if (!port) throw new Error("Board adapter does not support writing handoff outputs.");
   if (isRef) {
     if (typeof params.url !== "string" || !params.url.trim()) {
-      throw new Error(`Output ${params.fileName} is a reference artifact; pass an https url.`);
+      throw new SquadToolError(`Output ${params.fileName} is a reference artifact; pass an https url.`);
     }
     const checked = validateHttpsArtifactUrl(params.url.trim());
-    if (!checked.ok) throw new Error(checked.error);
+    if (!checked.ok) throw new SquadToolError(checked.error);
     const meta = (card.metadata as Metadata | undefined) ?? {};
     const existing = Array.isArray(meta.artifacts) ? meta.artifacts : [];
     const entry = { path: params.fileName, url: checked.url, createdAt: Date.now() };
@@ -178,7 +179,7 @@ async function writeHandoffOutput(
       ? Buffer.from(params.content, "utf8").toString("base64")
       : "";
   const checked = validateTextAttachmentBase64(encoded);
-  if (!checked.ok) throw new Error(checked.error);
+  if (!checked.ok) throw new SquadToolError(checked.error);
   const saved = await port.putAttachment({ cardId: params.cardId, fileName: params.fileName, contentBase64: encoded });
   if (!saved.ok) throw new Error(`Could not store output ${params.fileName}: ${failureText(saved)}`);
   return {
@@ -239,16 +240,16 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
       const { cardId, fileName } = inputParams;
       const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
       const manifest = activeSquad(ctx, nativeBoard);
-      if (!manifest || !ctx.sessionKey) throw new Error("A squad worker session is required.");
+      if (!manifest || !ctx.sessionKey) throw new SquadToolError("A squad worker session is required.");
       const { port, cards, transfer, hostConfig } = await resolve(manifest, cardId, ctx);
       const card = cards.find((entry) => entry.id === cardId);
       if (inputParams.action === "write") {
-        if (!transfer || !card) throw new Error("This card has no declared outputs for handoff.");
+        if (!transfer || !card) throw new SquadToolError("This card has no declared outputs for handoff.");
         const written = await writeHandoffOutput(port, card, transfer, inputParams);
         return { content: [{ type: "text" as const, text: written.text }], details: written.details };
       }
       const input = transfer?.inputs.get(fileName);
-      if (!input) throw new Error("This card has no declared parent input named " + fileName + ". If the card has no handoff line, read the file from the folder the card names.");
+      if (!input) throw new SquadToolError("This card has no declared parent input named " + fileName + ". If the card has no handoff line, read the file from the folder the card names.");
       const { text, ...receipt } = "url" in input
         ? { text: input.url, fileName, cardId: input.cardId, sha256: input.id }
         : await readAttachment(deps.call, input, port);

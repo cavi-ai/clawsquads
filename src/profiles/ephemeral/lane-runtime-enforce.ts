@@ -28,6 +28,14 @@ export const TOOL_SEARCH_CONTROL_TOOLS: ReadonlySet<string> = new Set([
   "dispatch_action",
 ]);
 
+const PROXY_EXECUTION_TOOLS: ReadonlySet<string> = new Set([
+  "dispatch_action",
+  "tool_call",
+]);
+
+const isProxyExecutionTool = (toolName: string): boolean =>
+  PROXY_EXECUTION_TOOLS.has(normalizeRuntimeToolName(toolName));
+
 export const DIRECTOR_ALWAYS_ALLOWED_PATTERNS: readonly string[] = [
   ...new Set([
     ...DIRECTOR_ORCHESTRATOR_TOOLS,
@@ -309,7 +317,7 @@ function usesLaneOnlyTool(
   }
   const standingAllows = toolPolicy.createToolPolicyMatcher({ allow: [...member.tools.allow, ...memberToolGrants(member)] });
   const laneOnly = (name: string) => matchesAny(name, laneTools) && !standingAllows(name);
-  const target = normalizeRuntimeToolName(toolName) === "dispatch_action" ? extractProxiedToolName(params) : undefined;
+  const target = isProxyExecutionTool(toolName) ? extractProxiedToolName(params) : undefined;
   return laneOnly(toolName) || Boolean(target && laneOnly(target));
 }
 
@@ -321,9 +329,10 @@ function evaluateHostToolArgRules(
   params?: Record<string, unknown>,
 ): ToolGateDecision {
   const decision = evaluateToolArgRules(scopeLabel, rules, toolName, params);
-  if (!decision.allowed || !rules?.length || normalizeRuntimeToolName(toolName) !== "dispatch_action") return decision;
+  const lowered = normalizeRuntimeToolName(toolName);
+  if (!decision.allowed || !rules?.length || !isProxyExecutionTool(toolName)) return decision;
   const target = extractProxiedToolName(params);
-  if (!target) return { allowed: false, reason: `${scopeLabel} blocked dispatch_action without a target tool id/name.` };
+  if (!target) return { allowed: false, reason: `${scopeLabel} blocked ${lowered} without a target tool id/name.` };
   return evaluateHostToolArgRules(scopeLabel, rules, target, extractProxiedToolArgs(params));
 }
 
@@ -340,7 +349,7 @@ export function evaluateLaneToolCall(
   }
   const args = evaluateToolArgRules(`Lane "${profile.id}"`, profile.tools?.rules, toolName, params);
   if (!args.allowed) return args;
-  if (lowered === "dispatch_action") {
+  if (isProxyExecutionTool(toolName)) {
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `Lane "${profile.id}" blocked ${lowered} without a target tool id/name.` };
@@ -459,7 +468,7 @@ export function evaluateDirectorToolCall(
   }
 
   // Coordinator / non-specialist with explicit tools.allow + runtime-scoped lanes.
-  if (lowered === "dispatch_action") {
+  if (isProxyExecutionTool(toolName)) {
     const args = evaluateToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
     if (!args.allowed) return args;
     const target = extractProxiedToolName(params);
@@ -552,7 +561,7 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
     return undefined;
-  });
+  }, { priority: 10 });
   api.on("before_prompt_build", (_event, ctx) => {
     const activeLane = deps.registry.getActiveLane(ctx?.sessionKey);
     if (activeLane) {

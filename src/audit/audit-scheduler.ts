@@ -7,6 +7,7 @@ import { storedRevisions } from "../manifest/squad-history.js";
 import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
+import { createKeyedMutex } from "../util/concurrency.js";
 import {
   isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
 } from "../workflow/workflow-run.js";
@@ -94,43 +95,56 @@ export type AuditServiceDeps = {
   now?: () => number;
 };
 
-export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: AuditServiceDeps): void {
-  if (typeof api.registerService !== "function") return;
+const AFTER_RUN_DEBOUNCE_MS = 2_000;
+const FAILED_RUN_BACKOFF_MS = CHECK_INTERVAL_MS;
+
+export type WorkflowAuditScheduler = {
+  trigger: (squadId: string) => void;
+};
+
+export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: AuditServiceDeps): WorkflowAuditScheduler {
+  const noop: WorkflowAuditScheduler = { trigger: () => undefined };
+  if (typeof api.registerService !== "function") return noop;
   let stopScope: (() => Promise<void>) | undefined;
+  let activeSignal: AbortSignal | undefined;
   const now = deps.now ?? Date.now;
   let lastSquad: string | undefined;
-  const failedRun = new Map<string, string>();
+  const failedRunAt = new Map<string, number>();
+  const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const activeTriggers = new Set<Promise<void>>();
+  const squadAudits = createKeyedMutex();
 
-  const tick = async (signal?: AbortSignal): Promise<void> => {
-    if (deps.ledger.unavailable) return;
-    const currentMs = now();
-    const squads = deps.listManifests();
-    const start = squads.findIndex((manifest) => manifest.id === lastSquad) + 1;
-    for (const manifest of [...squads.slice(start), ...squads.slice(0, start)]) {
-      if (signal?.aborted) return;
-      const audit = manifest.audit;
-      if (!audit?.enabled || audit.schedule === "manual") continue;
+  const auditSquad = (squadId: string, signal: AbortSignal, afterRun = false) =>
+    squadAudits.runExclusive(squadId, async () => {
+      if (signal.aborted || deps.ledger.unavailable) return false;
+      const manifest = deps.listManifests().find((entry) => entry.id === squadId);
+      const audit = manifest?.audit;
+      if (!manifest || !audit?.enabled || audit.schedule === "manual" || (afterRun && audit.schedule !== "after-run")) return false;
+      const currentMs = now();
       const history = deps.ledger.workflowAuditHistory(manifest.id, currentMs - DAY_MS);
-      if (!history || history.auditsToday >= audit.maxAuditsPerDay) continue;
+      if (!history || history.auditsToday >= audit.maxAuditsPerDay) return false;
       const minGap = audit.schedule === "weekly" ? WEEK_MS : audit.schedule === "daily" ? DAY_MS : 0;
-      if (history.lastScheduled !== undefined && minGap && currentMs - history.lastScheduled < minGap) continue;
+      if (history.lastScheduled !== undefined && minGap && currentMs - history.lastScheduled < minGap) return false;
 
       const boardPort = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
       const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { share: true, board: boardPort }).catch((error: unknown) => {
         api.logger?.warn?.(`clawsquads audit (${manifest.id}): ${String(error)}`);
         return { ok: false as const };
       });
-      if (!board.ok || signal?.aborted) continue;
+      if (!board.ok || signal.aborted) return false;
       const pending = await findUngradedCompletedRuns(manifest, deps.ledger, board.cards, history.graded, deps.manifestPathFor?.(manifest.id));
-      if (!pending.length || signal?.aborted) continue;
+      if (!pending.length || signal.aborted) return false;
 
-      // One inference per tick. Rotate squads even on failure and give later runs their turn.
       if (audit.schedule !== "after-run") pending.reverse();
-      const previous = failedRun.get(manifest.id);
-      const index = pending.findIndex(({ workflow, runNumber }) => `${workflow.id}:${runNumber}` === previous);
-      const next = pending[(index + 1) % pending.length]!;
+      const next = pending
+        .map((run) => {
+          const key = `${manifest.id}:${run.workflow.id}:${run.runNumber}`;
+          return { ...run, key, failedAt: failedRunAt.get(key) ?? Number.NEGATIVE_INFINITY };
+        })
+        .filter(({ failedAt }) => currentMs - failedAt >= FAILED_RUN_BACKOFF_MS)
+        .sort((a, b) => a.failedAt === b.failedAt ? 0 : a.failedAt - b.failedAt)[0];
+      if (!next) return false;
       lastSquad = manifest.id;
-      failedRun.set(manifest.id, `${next.workflow.id}:${next.runNumber}`);
       const result = await runWorkflowAudit(
         { run: deps.run, ledger: deps.ledger, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway },
         {
@@ -142,15 +156,40 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         },
       );
       if (!result.ok) {
+        failedRunAt.set(next.key, now());
         api.logger?.warn?.(`clawsquads audit (${manifest.id}/${next.workflow.id}): ${result.errors.join("; ")}`);
-      } else {
-        failedRun.delete(manifest.id);
-        api.logger?.info?.(
-          `clawsquads audit (${manifest.id}/${next.workflow.id} r${next.runNumber}): score ${result.grade.overallScore} (${result.selection.model}, ${result.selection.impartiality})`,
-        );
+        return false;
       }
-      return;
+      failedRunAt.delete(next.key);
+      api.logger?.info?.(
+        `clawsquads audit (${manifest.id}/${next.workflow.id} r${next.runNumber}): score ${result.grade.overallScore} (${result.selection.model}, ${result.selection.impartiality})`,
+      );
+      return true;
+    });
+
+  const tick = async (signal: AbortSignal): Promise<void> => {
+    const squads = deps.listManifests();
+    const start = squads.findIndex((manifest) => manifest.id === lastSquad) + 1;
+    for (const manifest of [...squads.slice(start), ...squads.slice(0, start)]) {
+      if (signal.aborted || await auditSquad(manifest.id, signal)) return;
     }
+  };
+
+  const trigger = (squadId: string): void => {
+    const signal = activeSignal;
+    if (!signal || signal.aborted || pendingTimers.has(squadId)) return;
+    const manifest = deps.listManifests().find((entry) => entry.id === squadId);
+    if (!manifest?.audit?.enabled || manifest.audit.schedule !== "after-run") return;
+    const timer = setTimeout(() => {
+      pendingTimers.delete(squadId);
+      if (signal.aborted) return;
+      const task = auditSquad(squadId, signal, true)
+        .catch((error: unknown) => api.logger?.warn?.(`clawsquads audit (${squadId}): ${String(error)}`))
+        .then(() => { activeTriggers.delete(task); });
+      activeTriggers.add(task);
+    }, AFTER_RUN_DEBOUNCE_MS);
+    timer.unref?.();
+    pendingTimers.set(squadId, timer);
   };
 
   api.registerService({
@@ -158,6 +197,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
     apiVersion: 2,
     start(ctx) {
       const scope = ctx.scheduler.scope();
+      activeSignal = scope.signal;
       stopScope = () => scope.stop();
       scope.schedule({
         id: "workflow-audit-tick",
@@ -167,8 +207,13 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
       });
     },
     async stop() {
+      for (const timer of pendingTimers.values()) clearTimeout(timer);
+      pendingTimers.clear();
+      activeSignal = undefined;
       await stopScope?.();
+      await Promise.allSettled(activeTriggers);
       stopScope = undefined;
     },
   });
+  return { trigger };
 }

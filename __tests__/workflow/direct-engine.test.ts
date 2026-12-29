@@ -479,4 +479,36 @@ describe("Lobster direct mode (OpenShell decoupled from Workboard)", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]![calls[1]!.indexOf("--message") + 1]).toContain("plan: parent output");
   });
+
+  it("preserves concurrent cancellation written while wave 1 executes and skips wave 2", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-cancel-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = {
+      id: "cancel-race",
+      steps: [
+        { id: "one", title: "Step one", runner: "lead" },
+        { id: "two", title: "Step two", runner: "builder", needs: ["one"] },
+      ],
+    };
+    const calls: string[][] = [];
+    const res = await runDirectWorkflow({
+      manifest: squad(),
+      workflow,
+      stateDir,
+      run: async (argv) => {
+        calls.push(argv);
+        const dir = directRunsDir("os-squad", stateDir);
+        const files = (await fs.readdir(dir)).filter((f) => f.endsWith(".json"));
+        const file = path.join(dir, files[0]!);
+        const current = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
+        current.status = "cancelled";
+        await fs.writeFile(file, JSON.stringify(current), "utf8");
+        return agentOk("wave 1 finished");
+      },
+    });
+    expect(res).toMatchObject({ ok: true, status: "cancelled" });
+    expect(calls).toHaveLength(1);
+    const saved = await loadDirectWorkflowRun("os-squad", (res as { runId: string }).runId, stateDir);
+    expect(saved?.status).toBe("cancelled");
+  });
 });

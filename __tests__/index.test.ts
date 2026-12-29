@@ -153,11 +153,14 @@ function register(pluginConfig: unknown = {}, hostConfig: unknown = {}): Registe
 
 describe("plugin entry", () => {
   const expectedHooks = [
-    "gateway_start", "gateway_stop", "gateway_start", "before_tool_call", "subagent_spawned", "subagent_ended", "session_end",
-    "before_tool_call", "before_prompt_build", "session_start", "session_end", "before_tool_call",
+    "gateway_start", "gateway_stop", "gateway_start",
+    "subagent_spawned", "subagent_ended", "session_end", "before_tool_call", "before_prompt_build",
+    "before_tool_call",
+    "session_start", "session_end", "before_tool_call",
     "after_tool_call", "before_tool_call", "agent_end", "before_prompt_build", "before_prompt_build", "agent_end", "agent_end",
     "llm_input", "llm_output", "before_tool_call", "agent_end", "before_tool_call",
-    "agent_end", "gateway_start", "after_tool_call", "session_start", "session_end", "before_tool_call", "before_tool_call", "skill_changed",
+    "agent_end", "gateway_start", "after_tool_call", "session_start", "session_end", "before_tool_call", "before_tool_call",
+    "gateway_stop", "skill_changed",
   ];
   it("identifies itself as the id the manifest declares", () => {
     expect(plugin.id).toBe(pluginManifest().id);
@@ -220,6 +223,29 @@ describe("plugin entry", () => {
 
   it("subscribes the ephemeral spawn hook and the Skill Workshop hooks", () => {
     expect(register().hooks).toEqual(expectedHooks);
+  });
+
+  it("closes resources cleanly on gateway_stop and wires lane enforcement before ephemeral spawn", () => {
+    const events: Array<{ name: string; fn: Function }> = [];
+    plugin.register({
+      pluginConfig: withIsolatedSquadsDir({}),
+      config: {},
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      registerTool: () => {},
+      registerCli: () => {},
+      on: (name: string, fn: Function) => { events.push({ name, fn }); },
+      registerHttpRoute: () => {},
+      registerMemoryCorpusSupplement: () => {},
+      registerGatewayMethod: () => {},
+      session: { controls: { registerControlUiDescriptor: () => {} } },
+    } as unknown as OpenClawPluginApi);
+    const promptBuildIdx = events.findIndex((e) => e.name === "before_prompt_build");
+    const spawnBeforeToolIdx = events.findIndex((e, i) => i > promptBuildIdx && e.name === "before_tool_call");
+    expect(promptBuildIdx).toBeGreaterThan(-1);
+    expect(spawnBeforeToolIdx).toBe(promptBuildIdx + 1);
+    const stopEvent = events[events.length - 2];
+    expect(stopEvent?.name).toBe("gateway_stop");
+    expect(() => stopEvent?.fn()).not.toThrow();
   });
 
   it("adds the control-UI tab, native widget descriptors, and gateway RPC methods", () => {

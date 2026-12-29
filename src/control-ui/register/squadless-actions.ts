@@ -42,13 +42,17 @@ async function answerInferenceAction(ctx: PanelRouteContext, parsed: PanelAction
   if (!ok) {
     return denyNonce(res, cors);
   }
-  const result = await runInferenceAction(inferenceDeps(typeof parsed.squad === "string" ? parsed.squad : undefined), action, parsed.args);
-  if (!readOnly) resetLibraryCache();
-  if (!result.ok) {
-    json(res, readOnly ? 200 : 422, cors, { ok: false, errors: result.errors, ...(readOnly ? {} : { nonce: nonces.mint(scope()) }) });
-    return true;
+  try {
+    const result = await runInferenceAction(inferenceDeps(typeof parsed.squad === "string" ? parsed.squad : undefined), action, parsed.args);
+    if (!readOnly) resetLibraryCache();
+    if (!result.ok) {
+      json(res, readOnly ? 200 : 422, cors, { ok: false, errors: result.errors, ...(readOnly ? {} : { nonce: nonces.mint(scope()) }) });
+      return true;
+    }
+    json(res, 200, cors, { ...result, ...(readOnly ? {} : { nonce: nonces.mint(scope()) }) });
+  } catch (error) {
+    answerFailure(res, cors, ctx.warn, "The inference action did not finish", error, readOnly ? {} : { nonce: nonces.mint(scope()) });
   }
-  json(res, 200, cors, { ...result, ...(readOnly ? {} : { nonce: nonces.mint(scope()) }) });
   return true;
 }
 
@@ -59,18 +63,22 @@ async function answerCreateSquad(ctx: PanelRouteContext, parsed: PanelActionBody
   if (typeof parsed.nonce !== "string" || !nonces.consume(scope(), parsed.nonce)) {
     return denyNonce(res, cors);
   }
-  const created = await createSquad({ registry, run, hostConfig: deps.readHostConfig?.() ?? deps.hostConfig }, parsed.args);
-  if (!created.ok) {
-    json(res, 422, cors, { ok: false, errors: created.errors, findings: created.findings, nonce: nonces.mint(scope()) });
-    return true;
+  try {
+    const created = await createSquad({ registry, run, hostConfig: deps.readHostConfig?.() ?? deps.hostConfig }, parsed.args);
+    if (!created.ok) {
+      json(res, 422, cors, { ok: false, errors: created.errors, findings: created.findings, nonce: nonces.mint(scope()) });
+      return true;
+    }
+    // The create reply carries the new squad's snapshot, so the tab never fetches it through
+    // `?snapshot=1&squad=`: record the pick here or a reload opens on the previous squad.
+    await lastSquad.write(created.manifest.id);
+    const snapshot = stamp(
+      await snapshotFor({ manifest: created.manifest, manifestDigest: savedManifestDigest(created.manifest), manifestPath: created.manifestPath }),
+    );
+    json(res, 200, cors, { ok: true, findings: created.findings, nonce: snapshot.nonce, snapshot });
+  } catch (error) {
+    answerFailure(res, cors, ctx.warn, "The squad was not created", error, { nonce: nonces.mint(scope()) });
   }
-  // The create reply carries the new squad's snapshot, so the tab never fetches it through
-  // `?snapshot=1&squad=`: record the pick here or a reload opens on the previous squad.
-  await lastSquad.write(created.manifest.id);
-  const snapshot = stamp(
-    await snapshotFor({ manifest: created.manifest, manifestDigest: savedManifestDigest(created.manifest), manifestPath: created.manifestPath }),
-  );
-  json(res, 200, cors, { ok: true, findings: created.findings, nonce: snapshot.nonce, snapshot });
   return true;
 }
 
@@ -150,7 +158,7 @@ async function answerAgentSetup(ctx: PanelRouteContext, parsed: PanelActionBody,
     if (result.ok) expireCatalog();
     json(res, result.ok ? 200 : 422, cors, { ...result, nonce: nonces.mint(scope()) });
   } catch (error) {
-    answerFailure(res, cors, ctx.warn, "The agent was not set up", error);
+    answerFailure(res, cors, ctx.warn, "The agent was not set up", error, { nonce: nonces.mint(scope()) });
   }
   return true;
 }

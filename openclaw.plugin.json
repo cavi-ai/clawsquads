@@ -3,7 +3,7 @@
   "name": "ClawSquads",
   "description": "Provision squads of agents with one shared workspace, private per-member workspaces, and scoped squad memory.",
   "version": "1.0.2",
-  "uiCapabilities": ["page", "panel", "accessory", "widget"],
+  "uiCapabilities": ["page", "panel", "accessory", "widget", "inline"],
   "controlUi": {
     "entry": "dist/control-ui/index.js",
     "styles": ["dist/control-ui/index.css"]
@@ -63,7 +63,8 @@
           "additionalProperties": false,
           "properties": {
             "squadId": { "type": "string", "minLength": 1 },
-            "workflowId": { "type": "string", "minLength": 1 }
+            "workflowId": { "type": "string", "minLength": 1 },
+            "engine": { "type": "string", "minLength": 1 }
           },
           "required": ["squadId", "workflowId"]
         }
@@ -82,9 +83,16 @@
             "cardId": { "type": "string", "minLength": 1 },
             "run": { "type": "integer", "minimum": 1 },
             "revision": { "type": "string", "minLength": 1 },
-            "updatedAt": { "type": "integer", "minimum": 0 }
+            "updatedAt": { "type": "integer", "minimum": 0 },
+            "engine": { "type": "string", "minLength": 1 },
+            "runId": { "type": "string", "minLength": 1 },
+            "token": { "type": "string", "minLength": 1 },
+            "approvalId": { "type": "string", "minLength": 1 },
+            "threadId": { "type": "string", "minLength": 1 },
+            "approved": { "type": "boolean" },
+            "cancel": { "type": "boolean" }
           },
-          "required": ["squadId", "workflowId", "stepId", "cardId", "run", "revision", "updatedAt"]
+          "required": ["squadId", "workflowId"]
         }
       },
       {

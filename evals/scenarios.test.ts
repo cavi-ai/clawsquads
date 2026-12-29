@@ -36,8 +36,10 @@ type Step =
   | { call: string; agent?: string; params: Record<string, unknown>; save?: Record<string, string>; expect: unknown }
   | { hook: "before_tool_call"; agent?: string; tool: string; params: Record<string, unknown>; resolve?: "allow-once" | "deny"; expect: unknown }
   | { hook: string; agent?: string; event?: Record<string, unknown>; expect: unknown }
+  /** Appends `content` to a file under the squad's shared folder, as an outside tool would. */
   | { append: string; squad: string; content: string }
   | { pendingProposal: string };
+/** `systemAgent` sets the gateway's system agent for the scenario. */
 type Scenario = { name: string; squads: string[]; systemAgent?: string; steps: Step[] };
 type Tool = { name: string; execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; details?: Record<string, unknown> }> };
 type ToolEntry = Tool | ((ctx: { agentId?: string; sessionKey?: string }) => Tool);

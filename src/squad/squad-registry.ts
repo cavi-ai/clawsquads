@@ -112,7 +112,7 @@ export function createSquadRegistry(deps: SquadRegistryDeps): SquadRegistry {
   const stat = deps.stat ?? defaultStat;
   const readDir = deps.readDir ?? defaultReadDir;
   const readers = new Map<string, ReaderSlot>();
-  let listing: { homeStat: ManifestStat | undefined; extras: string; candidates: Candidate[] } | undefined;
+  let listing: { homeStat: ManifestStat | undefined; extras: string; folders: string; dirStats: string; candidates: Candidate[] } | undefined;
 
   const readerFor = (manifestPath: string) => {
     let entry = readers.get(manifestPath);
@@ -142,17 +142,25 @@ export function createSquadRegistry(deps: SquadRegistryDeps): SquadRegistry {
       .filter((candidate): candidate is string => Boolean(candidate))
       .map((candidate) => path.resolve(candidate));
     const extras = extraPaths.join("\0");
-    const fresh =
+    const homeUnchanged =
       listing !== undefined &&
       listing.extras === extras &&
       listing.homeStat?.mtimeMs === homeStat?.mtimeMs &&
       listing.homeStat?.size === homeStat?.size;
-    if (fresh) {
+    const foldersList = homeUnchanged ? listing!.folders.split("\0").filter(Boolean) : readDir(squadsDir).sort();
+    const folders = foldersList.join("\0");
+    const dirStats = foldersList
+      .map((folder) => {
+        const s = stat(path.join(squadsDir, folder));
+        return `${folder}:${s?.mtimeMs ?? -1}:${s?.size ?? -1}`;
+      })
+      .join("\0");
+    if (homeUnchanged && listing!.dirStats === dirStats) {
       return listing!.candidates;
     }
     const seen = new Set<string>();
     const found: Candidate[] = [];
-    for (const folder of readDir(squadsDir).sort()) {
+    for (const folder of foldersList) {
       const manifestPath = path.join(squadsDir, folder, SQUAD_MANIFEST_FILE_NAME);
       if (stat(manifestPath) === undefined) continue;
       seen.add(manifestPath);
@@ -163,7 +171,7 @@ export function createSquadRegistry(deps: SquadRegistryDeps): SquadRegistry {
       seen.add(manifestPath);
       found.push({ path: manifestPath, external: true });
     }
-    listing = { homeStat, extras, candidates: found };
+    listing = { homeStat, extras, folders, dirStats, candidates: found };
     return found;
   };
 

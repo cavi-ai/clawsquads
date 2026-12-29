@@ -76,6 +76,11 @@ export async function saveInternalAttachment(
   await atomicWrite(attachmentFilePath(boardsDir, attachment.id), `${JSON.stringify(payload)}\n`, OWNER_ONLY);
 }
 
+export async function removeInternalAttachment(boardsDir: string, id: string): Promise<void> {
+  if (!SAFE_ATTACHMENT_ID_RE.test(id)) return;
+  await fs.rm(attachmentFilePath(boardsDir, id), { force: true }).catch(() => undefined);
+}
+
 export async function loadInternalAttachment(
   boardsDir: string,
   id: string,

@@ -54,9 +54,10 @@ export function createClipHandler(deps: ClipRouteDeps) {
       return send(res, read.status, fail(...read.errors));
     }
     const { body } = read;
-    const squadId = typeof (body as { squad?: unknown } | null)?.squad === "string" ? (body as { squad: string }).squad.trim() : "";
+    const request = body as { squad?: unknown; autoRoute?: unknown } | null;
+    const squadId = typeof request?.squad === "string" ? request.squad.trim() : "";
     const entry = squadId ? deps.registry.get(squadId) : undefined;
-    const autoRoute = squadId === "auto" && !entry;
+    const autoRoute = squadId === "auto" && (request?.autoRoute === true || !entry);
     if (squadId && !autoRoute && !entry?.manifest) return send(res, 404, fail(`unknown squad ${squadId}`));
     const parsed = parseClipBody(body);
     if (!parsed.ok) return send(res, parsed.status, fail(...parsed.errors));
