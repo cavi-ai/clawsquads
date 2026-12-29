@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { writeMemberNotes } from "./member-note.js";
 import { renderMemberSkill, writeMemberSkill } from "./member-skill.js";
 

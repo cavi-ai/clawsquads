@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { buildPanelSnapshot } from "../../../src/control-ui/panel/panel-data.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { resolveMemberWorkspace } from "../../../src/squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../../src/host/member/member-folder.js";
 import { resolveSquadMemoryDir } from "../../../src/squad/squad-memory.js";
 import { serializeFacts } from "../../../src/memory/fact-format.js";
 import { factsFilePath } from "../../../src/memory/paths.js";

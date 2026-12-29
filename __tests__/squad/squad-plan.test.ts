@@ -4,7 +4,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { buildMemberConfigPatch } from "../../src/squad/squad-config-patch.js";
-import { buildSquadPlan, formatSquadPlan, resolveMemberWorkspace } from "../../src/squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../src/host/member/member-folder.js";
+import { buildSquadPlan, formatSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
 import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS } from "../../src/squad/squad-tools.js";
 
 function manifestInput(overrides: Record<string, unknown> = {}) {

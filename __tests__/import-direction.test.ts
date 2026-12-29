@@ -6,17 +6,6 @@ import { describe, expect, it } from "vitest";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SRC = path.join(ROOT, "src");
 const TAB = path.join(SRC, "control-ui") + path.sep;
-/** Groups of files that load each other in a ring. A group leaves this list when its ring is cut; nothing is added to it. */
-const KNOWN_RINGS: string[][] = [
-  [
-    "src/profiles/ephemeral/ephemeral-backing.ts",
-    "src/profiles/ephemeral/ephemeral-profile.ts",
-    "src/profiles/member/member-skill.ts",
-    "src/profiles/profile-skills.ts",
-    "src/squad/lifecycle/squad-plan.ts",
-    "src/templates/template-package.ts",
-  ],
-];
 
 const rel = (file: string) => path.relative(ROOT, file);
 
@@ -102,8 +91,8 @@ describe("import direction", () => {
     expect(reaching).toEqual([]);
   });
 
-  it("has no ring of files that load each other, apart from the listed one", () => {
+  it("has no ring of files that load each other", () => {
     const graph = new Map(files.map((file) => [file, imports.get(file)!.loaded]));
-    expect(rings(graph)).toEqual(KNOWN_RINGS);
+    expect(rings(graph)).toEqual([]);
   });
 });

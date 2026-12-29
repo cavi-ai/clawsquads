@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { SQUAD_METHOD } from "../../src/squad/squad-method.js";
-import { resolveMemberWorkspace } from "../../src/squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../src/host/member/member-folder.js";
 import {
   buildDoctorContext,
   doctorFactsFromConfig,
