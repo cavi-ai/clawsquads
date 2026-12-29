@@ -12,6 +12,7 @@ import type { SquadRegistry } from "./squad/squad-registry.js";
 import { boardPortFor, resolveBoardAdapterId } from "./workboard/adapters/index.js";
 import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import { cardContext, cardDecision, cardOutcome, outcomeText, type CardDecision } from "./workboard/card-outcome.js";
+import { buildSquadNotice, type NoticeTone } from "./workboard/notice-format.js";
 import { readDirectRunCheckpoints, type SavedDirectApproval } from "./workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "./workflow/workflow-gates.js";
 import {
@@ -107,13 +108,23 @@ export function recordNoticeResult(db: NotificationState, id: string, result: No
 }
 
 /** A rotated, deleted or remapped conversation cannot inherit an earlier session's delivery. */
-export function sessionNotice(id: string, { target, text, local, systemEvent }: PendingNotice, generation: NoticeGeneration | undefined): NoticeParams | undefined {
+export function sessionNotice(
+  id: string,
+  { target, text, local, systemEvent, noticeType, viewVersion, data, presentation }: PendingNotice,
+  generation: NoticeGeneration | undefined,
+): NoticeParams | undefined {
   if (!generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
       generation.sessionId !== target.sessionId || generation.lifecycleRevision !== target.lifecycleRevision) return undefined;
   return {
     generation,
     idempotencyKey: sha256(`clawsquads:${id}`),
-    notice: { type: "clawsquads", text, data: {} },
+    notice: {
+      type: noticeType ?? "clawsquads",
+      text,
+      data: data ?? {},
+      ...(viewVersion !== undefined ? { viewVersion } : {}),
+      ...(presentation ? { presentation: presentation as NoticeParams["notice"]["presentation"] } : {}),
+    },
     ...(systemEvent ? { systemEvent } : {}),
     ...(local || target.localOnly ? {} : { deliver: {} }),
   };
@@ -194,6 +205,48 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     }
   }
 
+  function postFormatted(
+    db: NotificationState,
+    id: string,
+    target: PendingNotice["target"],
+    local: boolean,
+    input: Parameters<typeof buildSquadNotice>[0],
+    extra: { squad?: string; systemEvent?: string } = {},
+  ) {
+    const built = buildSquadNotice(input);
+    post(db, id, {
+      target,
+      local,
+      ...(extra.squad !== undefined ? { squad: extra.squad } : {}),
+      ...(extra.systemEvent ? { systemEvent: extra.systemEvent } : {}),
+      text: built.text,
+      noticeType: built.noticeType,
+      viewVersion: built.viewVersion,
+      data: built.data as unknown as Record<string, unknown>,
+      presentation: built.presentation as unknown as Record<string, unknown>,
+    });
+  }
+
+  async function enqueueQuietEvent(
+    db: NotificationState,
+    id: string,
+    target: PendingNotice["target"],
+    systemEvent: string | undefined,
+    contextKey: string,
+  ) {
+    if (!systemEvent || db.hasNotice(id)) return;
+    db.included(id, Date.now());
+    const generation = await api.runtime.system.captureSessionGeneration({ agentId: target.agentId, sessionKey: target.sessionKey });
+    if (stopped || !generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
+        generation.sessionId !== target.sessionId || generation.lifecycleRevision !== target.lifecycleRevision) return;
+    api.runtime.system.enqueueSystemEvent?.(systemEvent, {
+      agentId: generation.agentId,
+      sessionKey: generation.sessionKey,
+      contextKey,
+      replace: true,
+    });
+  }
+
   // The source commits before notifying. Delivery failure must never turn a successful write into a retry.
   async function notify(action: (db: NotificationState) => Promise<void>) {
     try {
@@ -224,12 +277,11 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     const local = manifest.modelRouting === "local-only" || !!origin?.localOnly;
     const title = gate.title || (task ? "Task" : gate.stepId);
     const review = () => {
-      if (origin) post(db, `review:${key}`, {
-        target: origin, squad, local,
-        text: [`${manifest.name ?? squad} · ${title}`, gate.prompt,
-          local ? "Local-only review required." : "No decision recorded. Ask me here for a new approval request."].filter(Boolean).join("\n"),
-        systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "pending") : undefined,
-      });
+      if (origin) postFormatted(db, `review:${key}`, origin, local, {
+        kind: "gate", tone: "warning", status: "Review required", title,
+        squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId,
+        body: [gate.prompt, local ? "Local-only review required." : "No decision recorded. Ask me here for a new approval request."].filter(Boolean).join("\n\n"),
+      }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "pending") : undefined });
     };
     if (local || (existing?.id && existing.expires <= now)) return review();
     const expires = existing?.id ? existing.expires : now + APPROVAL_MS;
@@ -287,19 +339,21 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
         // The same action used by the panel rechecks the run, workflow revision and live card version.
         const result = task ? await deps.decideCard(latest, gate) : await deps.approveGate(latest, gate);
         if (!result.ok) {
-          if (origin) post(db, `failed:${key}`, {
-            target: origin, squad, local, text: `${title}\nCould not apply the decision. Check the latest task status here before trying again.`,
-            systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "unresolved") : undefined,
-          });
+          if (origin) postFormatted(db, `failed:${key}`, origin, local, {
+            kind: "gate", tone: "danger", status: "Action failed", title,
+            squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId,
+            body: "Could not apply the decision. Check the latest task status here before trying again.",
+          }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "unresolved") : undefined });
           warn(`could not apply approved action for ${squad}`);
         } else if (origin) {
           const retrying = task && gate.action === "card-retry";
           const label = retrying ? result.started ? "Restarted" : "Queued" : task ? "Accepted" : "Approved";
-          const problem = retrying && !result.started ? "\nCould not start the task." : "";
-          post(db, `applied:${key}`, {
-            target: origin, squad, local, text: `${label} · ${title}${problem}`,
-            systemEvent: gate.cardId ? cardContext(squad, gate.cardId, label.toLowerCase()) : undefined,
-          });
+          const failedStart = Boolean(retrying && !result.started);
+          postFormatted(db, `applied:${key}`, origin, local || !failedStart, {
+            kind: "gate", tone: failedStart ? "warning" : "success", status: label, title,
+            squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId,
+            body: failedStart ? "Could not start the task." : undefined,
+          }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, label.toLowerCase()) : undefined });
         }
       } else if (reply.decision === "deny" && !task) {
         deps.ledger.recordWorkflowApproval({
@@ -373,10 +427,22 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     if (!route) return;
     const local = manifest.modelRouting === "local-only";
     const outcome = cardOutcome(card);
-    const owner = typeof card.agentId === "string"
-      ? listFirstClassMembers(manifest).find((m) => m.id === card.agentId)?.identity?.name ?? card.agentId
+    const memberId = typeof card.agentId === "string" ? card.agentId : undefined;
+    const owner = memberId
+      ? listFirstClassMembers(manifest).find((m) => m.id === memberId)?.identity?.name ?? memberId
       : manifest.name ?? manifest.id;
-    const headline = (status: string) => `${owner} · ${status} — ${outcome.title}`;
+    const squadName = manifest.name ?? manifest.id;
+    const cardNoticeBase = {
+      kind: "card" as const,
+      title: outcome.title,
+      squadId: manifest.id,
+      squadName,
+      memberId,
+      memberName: owner,
+      cardId: card.id,
+      body: outcome.result,
+      update: outcome.update,
+    };
     if (card.status === "review" || card.status === "blocked") {
       const task = taskPrompt(manifest, card, outcome);
       const receipt = task && db.prompt(bindingFor(manifest.id, task));
@@ -390,23 +456,26 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
         if (review && !receipt) db.included(attempt, Date.now());
         void prompt(db, manifest, task).catch(() => warn("task approval unavailable"));
       } else if (!task && review && typeof card.updatedAt === "number" && card.updatedAt >= route.created) {
-        post(db, attempt, {
-          target: route.target, squad: manifest.id, local,
-          text: [headline("Ready for review"), outcomeText(outcome)].filter(Boolean).join("\n"),
-          systemEvent: cardContext(manifest.id, card.id, "review"),
-        });
+        postFormatted(db, attempt, route.target, local, {
+          ...cardNoticeBase, tone: "warning", status: "Ready for review",
+        }, { squad: manifest.id, systemEvent: cardContext(manifest.id, card.id, "review") });
       }
     }
     const cardId = card.id;
-    const queue = (id: string, event: CardEvent) => {
+    const queue = async (id: string, event: CardEvent) => {
       if (!event.id || !(event.createdAt >= route.created) || !["completed", "failed", "stale"].includes(event.kind)) return;
       if (db.hasNotice(id)) return;
-      const status = event.kind === "stale" ? "No recent progress" : event.kind === "failed" ? "Blocked" : "Marked done";
-      post(db, id, {
-        target: route.target, squad: manifest.id, local,
-        text: [headline(status), outcomeText(outcome)].filter(Boolean).join("\n"),
-        systemEvent: cardContext(manifest.id, cardId, event.kind),
-      });
+      // Stale nudges and empty generic completions are context, not chat interruptions.
+      if (event.kind === "stale" || (event.kind === "completed" && !outcome.result && !outcome.update)) {
+        await enqueueQuietEvent(db, id, route.target, cardContext(manifest.id, cardId, event.kind), `clawsquads:card:${cardId}:${event.kind}`);
+        return;
+      }
+      const failed = event.kind === "failed";
+      const tone: NoticeTone = failed ? "danger" : "success";
+      const status = failed ? "Blocked" : "Completed";
+      postFormatted(db, id, route.target, failed ? local : true, {
+        ...cardNoticeBase, tone, status,
+      }, { squad: manifest.id, systemEvent: cardContext(manifest.id, cardId, event.kind) });
     };
     // Do not announce failures from earlier attempts on a card that has since restarted.
     const event = outcome.event;
@@ -415,12 +484,9 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       if (outcome.updateAt && outcome.updateAt > event.createdAt && event.createdAt >= route.created) {
         const updateId = `${id}:update:${outcome.updateAt}`;
         if (!db.hasNotice(id)) db.included(updateId, Date.now());
-        else if (!db.hasNotice(updateId)) post(db, updateId, {
-          target: route.target, squad: manifest.id, local,
-          text: `${headline("Update")}\n${outcome.update}`, systemEvent: cardContext(manifest.id, cardId, "updated"),
-        });
+        else await enqueueQuietEvent(db, updateId, route.target, cardContext(manifest.id, cardId, "updated"), `clawsquads:card:${cardId}:update`);
       }
-      queue(id, event);
+      await queue(id, event);
       return;
     }
     const at = metadata?.stale?.detectedAt;
@@ -432,7 +498,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       "workboard.notifications.events", { cardId: card.id }, { scopes: ["operator.read"] },
     );
     const stale = events.find((event) => event.kind === "stale" && event.createdAt === at);
-    if (stale) queue(id, stale);
+    if (stale) await queue(id, stale);
   }
 
   const reconciler = createNotificationReconciler(deps.readHostConfig);
@@ -560,17 +626,29 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       const target = await capture(origin);
       if (!target) return;
       db.remember(`proposal:${id}`, null, { ...target, localOnly: local }, Date.now());
-      post(db, `proposal:${id}:pending`, { target, local, text: `Review the proposed squad ${squad} in ClawSquads.` });
+      postFormatted(db, `proposal:${id}:pending`, target, local, {
+        kind: "proposal", tone: "info", status: "Proposed squad", title: squad,
+        squadId: squad, squadName: squad,
+        body: `Review the proposed squad ${squad} in ClawSquads.`,
+      });
     }),
     outcome: (id: string, text: string, local: boolean, stage: "result" | "pending-review" | "apply-failed" = "result") => notify(async (db) => {
       const target = db.target(`proposal:${id}`)?.target;
-      if (target) post(db, `proposal:${id}:${stage}`, { target, text, local });
+      if (!target) return;
+      const tone: NoticeTone = stage === "apply-failed" ? "danger" : stage === "pending-review" ? "warning" : "success";
+      const status = stage === "apply-failed" ? "Apply failed" : stage === "pending-review" ? "Pending review" : "Proposal update";
+      postFormatted(db, `proposal:${id}:${stage}`, target, local, {
+        kind: "proposal", tone, status, title: id, body: text,
+      });
     }),
     workflow: (origin: Origin, id: string, manifest: SquadManifest, workflow: string) => notify(async (db) => {
       const target = await capture(origin);
-      if (target) post(db, `workflow:${manifest.id}:${id}`, {
-        target, squad: manifest.id, local: manifest.modelRouting === "local-only", text: `Review the proposed workflow ${workflow} for ${manifest.id} in ClawSquads.`,
-      });
+      if (!target) return;
+      postFormatted(db, `workflow:${manifest.id}:${id}`, target, manifest.modelRouting === "local-only", {
+        kind: "workflow", tone: "info", status: "Proposed workflow", title: workflow,
+        squadId: manifest.id, squadName: manifest.name ?? manifest.id,
+        body: `Review the proposed workflow ${workflow} for ${manifest.id} in ClawSquads.`,
+      }, { squad: manifest.id });
     }),
   };
 }

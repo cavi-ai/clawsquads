@@ -5,7 +5,17 @@ import { withImmediateTx } from "../sqlite-tx.js";
 export type NoticeGeneration = NonNullable<Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["captureSessionGeneration"]>>>;
 // The host always resolves the current store. Never pass a persisted file path back to it.
 export type NoticeTarget = Omit<NoticeGeneration, "storePath"> & { localOnly?: boolean };
-export type PendingNotice = { target: NoticeTarget; text: string; local: boolean; squad?: string; systemEvent?: string };
+export type PendingNotice = {
+  target: NoticeTarget;
+  text: string;
+  local: boolean;
+  squad?: string;
+  systemEvent?: string;
+  noticeType?: string;
+  viewVersion?: number;
+  data?: Record<string, unknown>;
+  presentation?: Record<string, unknown>;
+};
 export type NoticeDelivery = "channel" | "transcript" | "skipped" | "superseded";
 export type NotificationState = ReturnType<typeof openNotificationState>;
 

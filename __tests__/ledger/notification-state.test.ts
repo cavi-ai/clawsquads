@@ -26,6 +26,23 @@ describe("notification receipts", () => {
     for (const field of ["agentId", "sessionKey", "sessionId", "lifecycleRevision"]) {
       expect(sessionNotice("event", routed, { ...generation, [field]: "other" })).toBeUndefined();
     }
+    const structured = {
+      ...routed,
+      noticeType: "squad-notice",
+      viewVersion: 1,
+      data: { version: 1, kind: "card", tone: "success", status: "Completed", title: "Ship" },
+      presentation: { title: "Completed — Ship", tone: "success", blocks: [{ type: "text", text: "Done" }] },
+    };
+    expect(sessionNotice("structured", structured, generation)).toMatchObject({
+      notice: {
+        type: "squad-notice",
+        viewVersion: 1,
+        text: notice.text,
+        data: structured.data,
+        presentation: structured.presentation,
+      },
+      deliver: {},
+    });
   });
 
   it("pins the initiating session and resumes only unfinished deliveries after reopening the ledger", async () => {

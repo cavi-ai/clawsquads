@@ -490,6 +490,30 @@ function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
   };
 }
 
+function createBoardCardLocator(boardsDir: string) {
+  const cardBoards = new Map<string, string>();
+  const indexCards = (boardId: string, cards: readonly WorkboardCardRecord[]) => {
+    for (const card of cards) if (typeof card.id === "string") cardBoards.set(card.id, boardId);
+  };
+  const locateCard = async (cardId: string) => {
+    const cachedBoard = cardBoards.get(cardId);
+    if (cachedBoard) {
+      const hit = (await readBoardCardsFile(boardsDir, cachedBoard).catch(() => undefined))?.find((c) => c.id === cardId);
+      if (hit) return { boardId: cachedBoard, card: hit };
+      cardBoards.delete(cardId);
+    }
+    for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
+      if (boardId === cachedBoard) continue;
+      const cards = await readBoardCardsFile(boardsDir, boardId);
+      indexCards(boardId, cards);
+      const hit = cards.find((c) => c.id === cardId);
+      if (hit) return { boardId, card: hit };
+    }
+    return undefined;
+  };
+  return { cardBoards, indexCards, locateCard };
+}
+
 export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort {
   const boardsDir = ctx.stateDir ?? defaultBoardsDir();
   const now = ctx.now ?? Date.now;
@@ -512,29 +536,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     }
   };
 
-  const cardBoards = new Map<string, string>();
-  const indexCards = (boardId: string, cards: readonly WorkboardCardRecord[]): void => {
-    for (const card of cards) {
-      if (typeof card.id === "string") cardBoards.set(card.id, boardId);
-    }
-  };
-  const locateCard = async (cardId: string): Promise<{ boardId: string; card: WorkboardCardRecord } | undefined> => {
-    const cachedBoard = cardBoards.get(cardId);
-    if (cachedBoard) {
-      const cards = await readBoardCardsFile(boardsDir, cachedBoard).catch(() => undefined);
-      const hit = cards?.find((card) => card.id === cardId);
-      if (hit) return { boardId: cachedBoard, card: hit };
-      cardBoards.delete(cardId);
-    }
-    for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
-      if (boardId === cachedBoard) continue;
-      const cards = await readBoardCardsFile(boardsDir, boardId);
-      indexCards(boardId, cards);
-      const hit = cards.find((card) => card.id === cardId);
-      if (hit) return { boardId, card: hit };
-    }
-    return undefined;
-  };
+  const { cardBoards, indexCards, locateCard } = createBoardCardLocator(boardsDir);
 
   const readRecoverableCards = (boardId: string, advance = true) => recoverBoardCards(
     boardsDir, boardId, now, withBoard, advance ? () => { void port.dispatch(boardId); } : undefined,
@@ -680,9 +682,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
           else startFailures.push({ cardId: String(card.id), error: res.errors.join("; ") });
         }
         return { ok: true, value: { started, startFailures } };
-      } catch (error) {
-        return refused(formatErrorMessage(error));
-      }
+      } catch (error) { return refused(formatErrorMessage(error)); }
     },
 
     putAttachment: (input) => putInternalAttachment(boardsDir, withBoard, locateCard, now, input),
@@ -691,11 +691,8 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
       try {
         const loaded = await loadInternalAttachment(boardsDir, id);
         return loaded ? { ok: true, value: loaded } : refused(`Attachment ${id} was not found on the internal board.`);
-      } catch (error) {
-        return refused(formatErrorMessage(error));
-      }
+      } catch (error) { return refused(formatErrorMessage(error)); }
     },
   };
-
   return port;
 }

@@ -32,7 +32,7 @@ describe("official OpenClaw plugin manifest contract", () => {
     expect(manifest.controlUi.entry).toMatch(/^dist\/(?:[\w-][\w.-]*\/)+[\w-][\w.-]*\.m?js$/);
     expect(manifest.controlUi.entry).toBe("dist/control-ui/index.js");
     expect(manifest.controlUi.styles).toEqual(["dist/control-ui/index.css"]);
-    expect(manifest.uiCapabilities).toEqual(expect.arrayContaining(["page", "panel", "accessory", "widget"]));
+    expect(manifest.uiCapabilities).toEqual(expect.arrayContaining(["page", "panel", "accessory", "widget", "inline"]));
 
     // The host refuses to install a plugin whose dashboard ids break its capability-id rule.
     for (const entry of [...manifest.dashboard.dataBindings, ...manifest.dashboard.actionVerbs]) {

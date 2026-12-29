@@ -547,3 +547,104 @@
   align-self: flex-start;
   margin-top: 2px;
 }
+
+.cs-native-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-elevated, #24283b);
+  border: 1px solid color-mix(in srgb, var(--text-strong, #f4f5f9) 12%, transparent);
+  color: var(--text-strong, #f4f5f9);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.cs-native-notice__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cs-native-notice__avatar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
+.cs-native-notice__title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cs-native-notice__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong, #f4f5f9);
+  overflow-wrap: anywhere;
+}
+
+.cs-native-notice__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--muted, #a4abbf) 18%, transparent);
+  color: var(--text-strong, #f4f5f9);
+}
+
+.cs-native-notice__badge--success { background: color-mix(in srgb, var(--ok, #7bd88f) 20%, transparent); color: var(--ok, #7bd88f); }
+.cs-native-notice__badge--danger { background: color-mix(in srgb, var(--danger, #ff6b6b) 20%, transparent); color: var(--danger, #ff6b6b); }
+.cs-native-notice__badge--warning { background: color-mix(in srgb, var(--warn, var(--accent, #ffc857)) 22%, transparent); color: var(--warn, var(--accent, #ffc857)); }
+.cs-native-notice__badge--info { background: color-mix(in srgb, var(--accent, #5ad1c8) 20%, transparent); color: var(--accent, #5ad1c8); }
+
+.cs-native-notice__meta,
+.cs-native-notice__section-label {
+  font-size: 11px;
+  color: var(--muted, #a4abbf);
+}
+
+.cs-native-notice__section-label {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-top: 4px;
+}
+
+.cs-native-notice__body { display: flex; flex-direction: column; gap: 6px; }
+.cs-native-notice__heading { margin: 4px 0 0; font-size: 12px; font-weight: 600; }
+.cs-native-notice__para { margin: 0; overflow-wrap: anywhere; }
+.cs-native-notice__list { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 2px; }
+.cs-native-notice__code-inline { padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--text-strong, #f4f5f9) 10%, transparent); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+
+.cs-native-notice-code {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: calc(var(--radius-md, 10px) * 0.7);
+  background: var(--bg, #161822);
+  overflow-x: auto;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.cs-native-notice-table { max-width: 100%; overflow-x: auto; }
+.cs-native-notice-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cs-native-notice-table :is(th, td) {
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-strong, #f4f5f9) 10%, transparent);
+  overflow-wrap: anywhere;
+}
+.cs-native-notice-table th { color: var(--muted, #a4abbf); font-weight: 600; white-space: nowrap; }
+.cs-native-notice__footer { display: flex; justify-content: flex-end; gap: 6px; padding-top: 2px; }
