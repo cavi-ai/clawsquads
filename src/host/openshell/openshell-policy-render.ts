@@ -14,7 +14,7 @@ import {
   type SquadOpenShellEndpoint,
   type SquadOpenShellPolicyConfig,
 } from "../../manifest/squad-manifest.js";
-import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../member/member-folder.js";
 
 const GUEST_MANAGED_ROOT_RE = /^\/(?:sandbox|agent)(?:\/|$)/;
 const SAFE_UNQUOTED_POSIX_RE = /^\/[A-Za-z0-9._\/-]+$/;

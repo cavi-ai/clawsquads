@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { applyMemberConfigPatch, buildMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { applySquadPlan } from "../../src/squad/lifecycle/squad-apply.js";
-import { buildSquadPlan, resolveMemberWorkspace } from "../../src/squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../src/host/member/member-folder.js";
+import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
 import { formatSquadStatus, readSquadStatus, type SquadStatus } from "../../src/squad/health/squad-status.js";
 import { runUp, type AddAgentInput, type AddTemplateInput } from "../../src/squad/lifecycle/squad-up.js";
 

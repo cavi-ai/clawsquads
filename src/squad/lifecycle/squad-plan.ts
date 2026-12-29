@@ -5,6 +5,7 @@
 // its workspace seed (SOUL.md, avatar) and identity. A `template` member is created by `templates
 // add` from its Template source. A `host` member is attached, never created.
 import path from "node:path";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { handoffGuidance } from "../../workflow/artifacts.js";
 import { memberSoul, resolveMemberAvatar, resolveTemplateSource } from "../../templates/template-package.js";
 import {
@@ -140,11 +141,6 @@ export type SquadPlan = {
   sharedMount: string;
   actions: SquadPlanAction[];
 };
-
-/** Absolute private workspace for one agent member. `agents add --workspace` is pointed at this. */
-export function resolveMemberWorkspace(manifest: SquadManifest, memberId: string): string {
-  return path.resolve(manifest.privateRoot, memberId);
-}
 
 function sharedMountConfig(
   manifest: SquadManifest,

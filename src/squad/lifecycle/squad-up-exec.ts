@@ -29,7 +29,8 @@ import {
   type SquadMemberConfigPatch,
 } from "../squad-config-patch.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { buildSquadPlan, resolveMemberWorkspace } from "./squad-plan.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
+import { buildSquadPlan } from "./squad-plan.js";
 import { squadReadiness } from "../health/squad-readiness.js";
 import { createHostAgentLister, readSquadStatus, UP_ROSTER_TIMEOUT_MS } from "../health/squad-status.js";
 import { createTemplatesAddRunner } from "../../templates/templates-add-runner.js";

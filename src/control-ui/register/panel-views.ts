@@ -9,7 +9,7 @@ import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { nativeAgentIds } from "../../squad/squad-registry.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file.js";
-import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { reviewQueue } from "../../workboard/review-queue.js";
 import { createWorkflowApplier } from "../../workflow/workflow-apply.js";
 import { listWorkshop, type WorkshopDeps } from "../../workshop/workshop.js";

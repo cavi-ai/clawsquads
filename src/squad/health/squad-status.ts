@@ -10,7 +10,7 @@ import path from "node:path";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { resolveMemberWorkspace } from "../lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { resolveTemplateSource } from "../../templates/template-package.js";
 
 export type SquadPathState = "present" | "missing" | "not-a-directory";
