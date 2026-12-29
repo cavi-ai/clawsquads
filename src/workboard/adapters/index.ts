@@ -12,6 +12,7 @@ import {
   type BoardAdapterRegistry,
 } from "../board-adapter.js";
 import { workboardPluginDisabled } from "../dispatch-confinement.js";
+import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { internalBoardAdapter } from "./internal-board-adapter.js";
 import { openclawBoardAdapter } from "./openclaw-board-adapter.js";
 
@@ -92,7 +93,21 @@ export function resolveBoardPort(
   if (adapter?.id === DEFAULT_BOARD_ADAPTER_ID && ctx.openclawWorkboard) {
     return { adapterId, port: ctx.openclawWorkboard };
   }
-  return { adapterId, port: adapter?.createPort({ ...ctx, manifest: manifest ?? undefined }) ?? unavailableBoard(adapterId) };
+  const canStartCard = ctx.canStartCard ?? (manifest && ctx.ledger
+    ? async (card: Record<string, unknown>) => {
+        const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
+        if (!agentId) return { ok: true as const };
+        const refusal = squadBudgetRefusal(
+          manifest,
+          ctx.ledger,
+          (ctx.now ?? Date.now)(),
+          agentId,
+          ctx.squadForMember ?? (() => undefined),
+        );
+        return refusal ? { ok: false as const, reason: refusal } : { ok: true as const };
+      }
+    : undefined);
+  return { adapterId, port: adapter?.createPort({ ...ctx, manifest: manifest ?? undefined, ...(canStartCard ? { canStartCard } : {}) }) ?? unavailableBoard(adapterId) };
 }
 
 /** Convenience wrapper returning just the resolved `WorkboardPort`. */

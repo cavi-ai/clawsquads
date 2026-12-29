@@ -157,4 +157,19 @@ describe("clusterMcpTools", () => {
     expect(clusterMcpTools([...tools].reverse(), limits)).toEqual(plan);
     expect(() => clusterMcpTools(tools, { ...limits, maxProfiles: 1 })).toThrow("18 tools require at least 2 profiles");
   });
+
+  it("preserves server cohesion when compacting a 2-server catalog under maxProfiles", () => {
+    const tools = [
+      ...["alpha", "beta", "gamma"].flatMap((domain) =>
+        Array.from({ length: 3 }, (_, i) => `mcp__servera__${domain}_${i}`),
+      ),
+      ...["delta", "epsilon", "zeta"].flatMap((domain) =>
+        Array.from({ length: 3 }, (_, i) => `mcp__serverb__${domain}_${i}`),
+      ),
+    ];
+    const plan = clusterMcpTools(tools, { maxPerProfile: 10, maxProfiles: 2 });
+    expect(plan.profiles).toHaveLength(2);
+    expect(plan.profiles.map((p) => p.server).sort()).toEqual(["servera", "serverb"]);
+    expect(plan.profiles.every((p) => p.toolCount === 9)).toBe(true);
+  });
 });

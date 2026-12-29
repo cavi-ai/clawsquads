@@ -31,6 +31,10 @@ export type BoardAdapterContext = {
   hostConfig?: unknown;
   readHostConfig?: () => unknown;
   squadForMember?: (agentId: string) => SquadManifest | null | undefined;
+  /** Optional guard evaluated before an internal board transitions a queued card to running. */
+  canStartCard?: (card: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Optional ledger handle used by default budget checks when dispatching internal board cards. */
+  ledger?: import("../ledger/store.js").Ledger;
   stateDir?: string;
   now?: () => number;
 };

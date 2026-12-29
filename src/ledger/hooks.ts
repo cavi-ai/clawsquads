@@ -227,7 +227,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       run.toolAt = run.lastAt = deps.now();
     }
     return undefined;
-  });
+  }, { priority: -20 });
 
   const observeToolCompletion: ToolCompletion = (ctx) => {
     if (!ctx.agentId || !ctx.sessionKey) return;

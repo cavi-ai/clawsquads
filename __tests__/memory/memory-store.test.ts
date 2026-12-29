@@ -333,6 +333,29 @@ describe("get", () => {
     const { store } = await newStore();
     expect(await store.get("missing")).toBeUndefined();
   });
+
+  it("refreshes the edited source file for a known id and falls back to full refresh for an unknown id", async () => {
+    const { store, baseDir } = await newStore();
+    const shared = await store.remember({ text: "initial shared fact", scope: {} });
+    await store.remember({ text: "member one note", scope: { member: "member-one" } });
+
+    const sharedFile = path.join(baseDir, "shared.md");
+    const updatedRaw = (await fs.readFile(sharedFile, "utf8")).replace("initial shared fact", "edited shared fact");
+    await fs.writeFile(sharedFile, updatedRaw, "utf8");
+    const future = new Date(Date.now() + 2_000);
+    await fs.utimes(sharedFile, future, future);
+
+    const refreshed = await store.get(shared.id);
+    expect(refreshed?.text).toBe("edited shared fact");
+
+    // Append a new human bullet in a different file; get("missing") must still trigger fallback cleanly.
+    const memberFile = path.join(baseDir, "members", "member-two.md");
+    await fs.mkdir(path.dirname(memberFile), { recursive: true });
+    await fs.writeFile(memberFile, "# Memory: member-two\n\n- externally added fact\n", "utf8");
+    expect(await store.get("missing")).toBeUndefined();
+    const hits = await store.recall({ query: "externally", scope: { member: "member-two" }, limit: 5 });
+    expect(hits.map((h) => h.fact.text)).toEqual(["externally added fact"]);
+  });
 });
 
 describe("forget", () => {

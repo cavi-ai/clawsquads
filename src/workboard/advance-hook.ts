@@ -3,6 +3,7 @@
 // time; an `agent_end` that lands during a pass asks for one more pass instead of a second process.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
+import type { Ledger } from "../ledger/store.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { boardPortFor } from "./adapters/index.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
@@ -79,6 +80,7 @@ export type BoardAdvanceDeps = {
    * One run per squad at a time. */
   afterPass?: (squadId: string) => Promise<void>;
   checkBoard?: (squadId: string) => void;
+  ledger?: Ledger;
 };
 
 export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdvanceDeps): void {
@@ -101,7 +103,14 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
         return claim && claim !== "ambiguous" && "tier" in claim.member ? claim.manifest : undefined;
       };
       const hostConfig = deps.readHostConfig();
-      const port = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig, readHostConfig: deps.readHostConfig, squadForMember });
+      const port = boardPortFor(manifest, {
+        run: deps.run,
+        callGateway: deps.callGateway,
+        hostConfig,
+        readHostConfig: deps.readHostConfig,
+        squadForMember,
+        ...(deps.ledger ? { ledger: deps.ledger } : {}),
+      });
       await verifyBoardDispatch(manifest, port, deps.run, hostConfig, deps.callGateway, squadForMember);
       const dispatched = await port.dispatch(squadId);
       const diagnostic = dispatchDiagnostic(dispatched);

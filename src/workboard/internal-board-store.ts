@@ -20,6 +20,7 @@ import type {
 import {
   loadInternalAttachment,
   missingRequiredOutputs,
+  removeInternalAttachment,
   saveInternalAttachment,
   validateAttachmentFileName,
   validateTextAttachmentBase64,
@@ -389,6 +390,10 @@ async function startInternalCard(
     if ((strict || sharedWorkflow) && verifiedAgent !== agentId) {
       return { result: refused(`Card ${cardId} changed before its runner was verified. Refresh and retry.`) };
     }
+    if (ctx.canStartCard && QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card)) {
+      const check = await ctx.canStartCard(card);
+      if (!check.ok) return { result: refused(check.reason) };
+    }
     const at = now();
     const runId = `run_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const bareKey = `clawsquads:${found.boardId}:card:${cardId}`;
@@ -440,16 +445,24 @@ async function putInternalAttachment(
   } catch (error) {
     return refused(formatErrorMessage(error));
   }
-  return withBoard(found.boardId, async (cards) => {
-    const idx = cards.findIndex((card) => card.id === input.cardId);
-    if (idx === -1) return { result: refused(`Card ${input.cardId} was not found on the internal board.`) };
-    const card = cards[idx]!;
-    const meta = asRecord(card.metadata) ?? {};
-    const attachments = Array.isArray(meta.attachments) ? [...meta.attachments, record] : [record];
-    const next = [...cards];
-    next[idx] = { ...card, updatedAt: nextRevision(card.updatedAt, record.createdAt), metadata: { ...meta, attachments } };
-    return { result: { ok: true, value: record }, save: next };
-  });
+  let outcome: HostReply<BoardAttachmentRecord>;
+  try {
+    outcome = await withBoard(found.boardId, async (cards) => {
+      const idx = cards.findIndex((card) => card.id === input.cardId);
+      if (idx === -1) return { result: refused(`Card ${input.cardId} was not found on the internal board.`) };
+      const card = cards[idx]!;
+      const meta = asRecord(card.metadata) ?? {};
+      const attachments = Array.isArray(meta.attachments) ? [...meta.attachments, record] : [record];
+      const next = [...cards];
+      next[idx] = { ...card, updatedAt: nextRevision(card.updatedAt, record.createdAt), metadata: { ...meta, attachments } };
+      return { result: { ok: true, value: record }, save: next };
+    });
+  } catch (error) {
+    await removeInternalAttachment(boardsDir, record.id);
+    throw error;
+  }
+  if (!outcome.ok) await removeInternalAttachment(boardsDir, record.id);
+  return outcome;
 }
 
 function buildNewCard(spec: SquadCardSpec, at: number): WorkboardCardRecord {
@@ -499,9 +512,25 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     }
   };
 
+  const cardBoards = new Map<string, string>();
+  const indexCards = (boardId: string, cards: readonly WorkboardCardRecord[]): void => {
+    for (const card of cards) {
+      if (typeof card.id === "string") cardBoards.set(card.id, boardId);
+    }
+  };
   const locateCard = async (cardId: string): Promise<{ boardId: string; card: WorkboardCardRecord } | undefined> => {
+    const cachedBoard = cardBoards.get(cardId);
+    if (cachedBoard) {
+      const cards = await readBoardCardsFile(boardsDir, cachedBoard).catch(() => undefined);
+      const hit = cards?.find((card) => card.id === cardId);
+      if (hit) return { boardId: cachedBoard, card: hit };
+      cardBoards.delete(cardId);
+    }
     for (const boardId of await listBoardIdsOnDisk(boardsDir)) {
-      const hit = (await readBoardCardsFile(boardsDir, boardId)).find((card) => card.id === cardId);
+      if (boardId === cachedBoard) continue;
+      const cards = await readBoardCardsFile(boardsDir, boardId);
+      indexCards(boardId, cards);
+      const hit = cards.find((card) => card.id === cardId);
       if (hit) return { boardId, card: hit };
     }
     return undefined;
@@ -550,6 +579,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
         const recovered = await readRecoverableCards(boardId);
         if (!recovered.ok) return recovered;
         const cards = recovered.value;
+        indexCards(boardId, cards);
         return {
           ok: true,
           value: options?.includeArchived === false
@@ -586,6 +616,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
           if (existing && typeof existing.id === "string") return { result: { ok: true, value: { cardId: existing.id } } };
         }
         const card = buildNewCard(spec, now());
+        cardBoards.set(String(card.id), spec.boardId);
         return { result: { ok: true, value: { cardId: String(card.id) } }, save: [...cards, card] };
       }),
 

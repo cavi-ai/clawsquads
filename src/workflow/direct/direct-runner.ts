@@ -379,6 +379,20 @@ async function executeWaves(
   const guidance: Array<{ stepId: string; runner: string; reason: string }> = [];
   await ensureBoardReady(options);
 
+  const lockedSave = async (): Promise<boolean> => {
+    const file = runStatePath(state.squadId, state.runId, options.stateDir);
+    return withWriteLock(file, async () => {
+      const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, options.stateDir).catch(() => undefined);
+      if (onDisk?.status === "cancelled") {
+        state.status = "cancelled";
+        delete state.pendingApproval;
+        return false;
+      }
+      await saveRunState(state, options.stateDir);
+      return true;
+    });
+  };
+
   for (const wave of waves) {
     const remaining = wave.filter((id) => !Object.hasOwn(state.steps, id));
     if (!remaining.length) continue;
@@ -401,7 +415,13 @@ async function executeWaves(
       // A resume can see this checkpoint immediately. Finish mirroring the hold before
       // letting it claim the step, or a slow board can overwrite the completed card.
       const file = runStatePath(state.squadId, state.runId, options.stateDir);
-      await withWriteLock(file, async () => {
+      const saved = await withWriteLock(file, async () => {
+        const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, options.stateDir).catch(() => undefined);
+        if (onDisk?.status === "cancelled") {
+          state.status = "cancelled";
+          delete state.pendingApproval;
+          return false;
+        }
         await saveRunState(state, options.stateDir);
         // Another gate can hold this wave after a peer was already approved.
         const previous = state.approvedSteps.at(-1);
@@ -409,7 +429,22 @@ async function executeWaves(
           await syncDirectStepCard(options, state, stepById.get(previous)!, { status: "blocked" }, boardCardIds);
         }
         await syncDirectStepCard(options, state, step, { status: "blocked", held: true }, boardCardIds);
+        return true;
       });
+      if (!saved) {
+        return {
+          ok: true,
+          engine: "direct",
+          status: "cancelled",
+          runId: state.runId,
+          run: state.run,
+          workflowId: workflow.id,
+          steps: { ...state.steps },
+          completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
+          pendingApprovals: [],
+          guidance,
+        };
+      }
       return {
         ok: true,
         engine: "direct",
@@ -540,20 +575,47 @@ async function executeWaves(
     if (errors.length) {
       state.status = "failed";
       delete state.pendingApproval;
-      await saveRunState(state, options.stateDir);
+      const saved = await lockedSave();
+      if (!saved) {
+        return {
+          ok: true,
+          engine: "direct",
+          status: "cancelled",
+          runId: state.runId,
+          run: state.run,
+          workflowId: workflow.id,
+          steps: { ...state.steps },
+          completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
+          pendingApprovals: [],
+          guidance,
+        };
+      }
       return { ok: false, engine: "direct", errors, runId: state.runId, steps: { ...state.steps } };
     }
-    await saveRunState(state, options.stateDir);
+    if (!(await lockedSave())) {
+      return {
+        ok: true,
+        engine: "direct",
+        status: "cancelled",
+        runId: state.runId,
+        run: state.run,
+        workflowId: workflow.id,
+        steps: { ...state.steps },
+        completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
+        pendingApprovals: [],
+        guidance,
+      };
+    }
   }
 
   state.status = "ok";
   delete state.pendingApproval;
   state.updatedAt = now();
-  await saveRunState(state, options.stateDir);
+  const completed = await lockedSave();
   return {
     ok: true,
     engine: "direct",
-    status: "ok",
+    status: completed ? "ok" : "cancelled",
     runId: state.runId,
     run: state.run,
     workflowId: workflow.id,

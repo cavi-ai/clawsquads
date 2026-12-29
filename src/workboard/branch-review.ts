@@ -219,8 +219,15 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
     return fail(...returned.errors);
   }
   deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: row.member, decision: "sent-back", note: review.summary, at: now() });
-  if (adapterId !== "openclaw") await port.startCard(row.cardId);
-  else await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway);
+  const restarted = adapterId !== "openclaw"
+    ? await port.startCard(row.cardId)
+    : await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway);
+  if (!restarted.ok) {
+    const error = `the card was sent back but could not be restarted: ${failureText(restarted)}`;
+    const updated = { ...reviewed, error, failedState: await branch.settledHead() };
+    deps.ledger.saveCardBranch(updated);
+    return fail(error);
+  }
   return { ok: true, row: reviewed };
 }
 

@@ -436,4 +436,16 @@ describe("discarding a card's branch", () => {
     expect(await runReviewDiscard(panelDeps(t), t.manifest, { cardId: "card-1", confirm: true })).toEqual({ ok: true, cardId: "card-1", archived: true });
     expect(await runCardApprove(panelDeps(t), t.manifest, { cardId: "card-1" })).toMatchObject({ ok: false });
   });
+
+  it("records row.error and returns failure when restarting a sent-back card fails", async () => {
+    const t = await setup({ verdict: "changes", priority: "P1", summary: "Fix the note wording." });
+    t.memberWrites("draft\n");
+    const result = await reviewWaitingBranches({
+      ...t.deps,
+      startCard: async () => ({ ok: false, kind: "refused", errors: ["runner offline"] }),
+    }, t.manifest);
+    expect(result.reviewed).toEqual([]);
+    expect(result.errors).toEqual([expect.stringContaining("could not be restarted: runner offline")]);
+    expect(t.row().error).toContain("could not be restarted: runner offline");
+  });
 });

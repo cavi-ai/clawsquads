@@ -174,7 +174,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const callGateway = createGatewayRpcCaller({ run, useDirect: true });
     const workboardSessionBoard = workboardSessionBoardLookup(callGateway);
     const host = hostPort(run, { callGateway, readHostConfig });
-    registerClawsquadsCli(api, pluginConfig, { runReport: readRunReport });
 
     // Every squad under the squads home, plus the config/env manifest outside it: read on demand and
     // re-read when the home or a manifest changes, so a squad created by the CLI or the tab is served
@@ -192,6 +191,14 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // The proposal store records the matching audit decision on the same lazy ledger as the panel.
     const ledger = openLedger(resolveLedgerPath({ ledgerPath: pluginConfig.ledgerPath }), { logger: api.logger });
     const workflowProposals = createWorkflowProposalStore(resolveWorkflowProposalsDir(pluginConfig), undefined, ledger);
+    registerClawsquadsCli(api, pluginConfig, {
+      registry,
+      ledger,
+      workflowProposals,
+      runClawCommand: run,
+      readHostConfig,
+      runReport: readRunReport,
+    });
     const applyWorkflow = createWorkflowApplier({
       registry,
       workboardFor: (manifest) => boardPortFor(manifest, { run, callGateway, hostConfig: readHostConfig() }),
@@ -258,6 +265,12 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       return claim && claim !== "ambiguous" ? claim.manifest : undefined;
     };
     const laneRegistry = createLaneSessionRegistry();
+    registerLaneRuntimeEnforcement(api, {
+      registry: laneRegistry,
+      readHostConfig,
+      squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+      listManifests,
+    });
     registerEphemeralSpawnHook(api, {
       callGateway,
       router,
@@ -280,12 +293,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
         });
         return { baseDir: manifestDir, searchDirs };
       },
-    });
-    registerLaneRuntimeEnforcement(api, {
-      registry: laneRegistry,
-      readHostConfig,
-      squadForId: (id) => registry.get(id)?.manifest ?? undefined,
-      listManifests,
     });
     // Share the tool-completion subscription between guard enforcement and the ledger.
     let observeToolCompletion: ((ctx: { agentId?: string; sessionKey?: string }) => void) | undefined;
@@ -366,14 +373,17 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       readHostConfig,
     });
     // A finished member run triggers one board pass so dependent cards start without a click.
+    let auditScheduler: ReturnType<typeof registerWorkflowAuditService> | undefined;
     registerBoardAdvanceHook(api, {
       checkBoard: notifications.checkBoard,
       listManifests: () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : [])),
       readHostConfig,
       run,
       callGateway,
+      ledger,
       // A card that now waits for review, in a project that isolates work, gets its branch reviewed.
       afterPass: async (squadId) => {
+        auditScheduler?.trigger(squadId);
         const manifest = registry.list().find((entry) => entry.manifest?.id === squadId)?.manifest;
         if (!manifest) return;
         const result = await reviewWaitingBranches({ run, git: cliGitPort(), ledger, callGateway, readHostConfig }, manifest);
@@ -439,13 +449,17 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       ledger,
     });
     // Opt-in scheduled impartial workflow audits (disabled by default: `audit.schedule: "manual"`).
-    registerWorkflowAuditService(api, {
+    auditScheduler = registerWorkflowAuditService(api, {
       callGateway,
       readHostConfig,
       manifestPathFor: (squadId) => registry.get(squadId)?.path,
       listManifests: () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : [])),
       ledger,
       run,
+    });
+    api.on("gateway_stop", () => {
+      ledger.close();
+      memoryStoreFor.closeAll?.();
     });
     // Skill Workshop feedback: stamps a skill revision change onto the squad ledger and records it
     // against the member whose workspace holds the skill.

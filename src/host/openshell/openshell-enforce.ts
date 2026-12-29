@@ -278,7 +278,7 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
     reading.add(sessionKey);
     try {
       const denials = await readSandboxDenials(
-        { exec: defaultExec, plugin: openshellPlugin(deps.readHostConfig()) },
+        { exec: deps.exec ?? defaultExec, plugin: openshellPlugin(deps.readHostConfig()) },
         { name: record.sandbox, member: agentId, sessionKey },
       );
       if (denials.length && enforcer.session(agentId, sessionKey) === record) deps.recordDenials(agentId, denials, attempt);

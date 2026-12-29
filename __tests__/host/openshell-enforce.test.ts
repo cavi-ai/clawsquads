@@ -318,4 +318,38 @@ describe("OpenShell Code Mode exec bypass", () => {
     const blocked = await before(shellEvent, { agentId: "scout", sessionKey: SESSION });
     expect(blocked).toMatchObject({ block: true });
   });
+
+  it("passes injected deps.exec to readSandboxDenials when recording denials", async () => {
+    const manifest = squad();
+    const readDenials = vi.spyOn(guard, "readSandboxDenials").mockResolvedValue([]);
+    const customExec = vi.fn(async () => ({ stdout: JSON.stringify({ policy: { network_policies: {} } }), stderr: "" }));
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+    try {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-os-exec-"));
+      try {
+        const file = await writeBaselineOpenShellPolicy(root);
+        registerOpenShellPolicyEnforcement(api, {
+          listManifests: () => [manifest],
+          readHostConfig: () => config(file),
+          resolveRuntime: async () => "sandbox-first",
+          exec: customExec,
+          recordDenials: vi.fn(),
+        });
+        const before = handlers.get("before_tool_call")!;
+        const after = handlers.get("after_tool_call")!;
+        const ctx = { agentId: "scout", sessionKey: SESSION };
+        const shell = { toolName: "exec", runId: "r-exec", toolCallId: "c-exec", params: { command: "pwd" } };
+        expect(await before(shell, ctx)).toBeUndefined();
+        after({ ...shell, durationMs: 1 }, ctx);
+        await Promise.resolve();
+        expect(readDenials).toHaveBeenCalledTimes(1);
+        expect(readDenials.mock.calls[0]?.[0].exec).toBe(customExec);
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    } finally {
+      readDenials.mockRestore();
+    }
+  });
 });

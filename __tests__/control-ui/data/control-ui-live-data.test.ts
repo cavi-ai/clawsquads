@@ -574,4 +574,16 @@ describe("buildLiveData: the board through a Workboard port", () => {
     const live = await buildLiveData(manifest(), workspaces, { run: r.run, workboard: gatewayWorkboardPort(callGateway, cliWorkboardPort(r.run)) });
     expect(live.cards).toMatchObject({ ok: false, reason: "workboard is disabled" });
   });
+
+  it("computes lastEventAt over 150,000 events without overflowing the call stack", async () => {
+    const events = Array.from({ length: 150_000 }, (_, i) => ({ kind: "note", at: i + 1 }));
+    const r = runner({
+      "agents list": ok({ agents: [] }),
+      "workboard list": ok({ cards: [{ id: "big", title: "Big", status: "running", agentId: "vale", updatedAt: 10, events }] }),
+    });
+    const live = await buildLiveData(manifest(), workspaces, { run: r.run });
+    expect(live.cards.ok).toBe(true);
+    if (!live.cards.ok) return;
+    expect(live.cards.data.byMember.vale?.lastEventAt).toBe(150_000);
+  });
 });

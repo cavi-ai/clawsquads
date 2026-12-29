@@ -144,5 +144,9 @@ describe("ClawClip extension files", () => {
     expect(popupHtml).toContain('<script src="attachments.js"></script>');
     expect(popupHtml).toContain("Create ingest card");
     expect(popupJs).toContain("ingest: $(\"ingest\").checked");
+    expect(popupJs).toContain('autoOpt.value = "auto"');
+    expect(popupJs).toContain('url.protocol !== "http:" && url.protocol !== "https:"');
+    expect(popupJs).toContain('if (!page) { say("No page content available to clip.", true); return; }');
+    expect(popupJs).toContain('$("go").disabled = true;');
   });
 });

@@ -94,12 +94,14 @@ export function mountWorkflowWidget(
           note.textContent = `Starting ${wf.name}…`;
           try {
             const result = await ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId: squad.id, workflowId: wf.id });
+            if (disposed || seq !== runSeq || ctx.signal.aborted) return;
             showWorkflowStart(note, result);
           } catch (error) {
+            if (disposed || seq !== runSeq || ctx.signal.aborted) return;
             note.classList.add("cs-native-status--error");
             note.textContent = errorText(error, "Could not start workflow.");
           } finally {
-            startBtn.disabled = false;
+            if (!disposed && seq === runSeq && !ctx.signal.aborted) startBtn.disabled = false;
           }
         });
         const footer = el("div", "cs-native-row");
@@ -137,8 +139,17 @@ export function mountWorkflowWidget(
   void load();
   return {
     update(nextCtx: typeof initialCtx) {
+      const prevSquad = typeof ctx.props.widget?.props?.squadId === "string" ? ctx.props.widget.props.squadId : undefined;
+      const nextSquad = typeof nextCtx.props.widget?.props?.squadId === "string" ? nextCtx.props.widget.props.squadId : undefined;
+      const prevWf = typeof ctx.props.widget?.props?.workflowId === "string" ? ctx.props.widget.props.workflowId : undefined;
+      const nextWf = typeof nextCtx.props.widget?.props?.workflowId === "string" ? nextCtx.props.widget.props.workflowId : undefined;
+      const changed =
+        nextCtx.props.agentId !== ctx.props.agentId ||
+        nextCtx.props.sessionKey !== ctx.props.sessionKey ||
+        nextSquad !== prevSquad ||
+        nextWf !== prevWf;
       ctx = nextCtx;
-      root.replaceChildren(el("p", "cs-native-muted", "Loading workflows…"));
+      if (changed) root.replaceChildren(el("p", "cs-native-muted", "Loading workflows…"));
       void load();
     },
     dispose() {

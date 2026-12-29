@@ -30,6 +30,10 @@
     if (!Array.isArray(squads) || !squads.length) throw new Error("No squads configured on this gateway yet.");
     var select = $("squad");
     select.textContent = "";
+    var autoOpt = document.createElement("option");
+    autoOpt.value = "auto";
+    autoOpt.textContent = "Auto-route";
+    select.appendChild(autoOpt);
     squads.forEach(function (s) {
       var opt = document.createElement("option");
       opt.value = s.id;
@@ -37,7 +41,7 @@
       select.appendChild(opt);
     });
     var last = (await chrome.storage.local.get("squad")).squad;
-    if (last && squads.some(function (s) { return s.id === last; })) select.value = last;
+    if (last === "auto" || (last && squads.some(function (s) { return s.id === last; }))) select.value = last;
   }
 
   async function readPage() {
@@ -81,13 +85,17 @@
     state.gateway = saved.gateway;
     state.token = saved.token;
     show("clip");
+    $("go").disabled = true;
     say("Reading the page...");
     try {
       await loadSquads();
       renderPage(await readPage());
+      $("go").disabled = false;
       say("");
       $("title").focus();
     } catch (error) {
+      state.page = null;
+      $("go").disabled = true;
       say(error.message, true);
     }
   }
@@ -96,9 +104,12 @@
     event.preventDefault();
     var url;
     try { url = new URL($("gateway").value.trim()); } catch (e) { say("Enter a full gateway URL.", true); return; }
+    if (url.protocol !== "http:" && url.protocol !== "https:") { say("Gateway URL must use http or https.", true); return; }
+    var token = $("token").value.trim();
+    if (!token) { say("Enter a gateway token.", true); $("token").focus(); return; }
     var granted = await chrome.permissions.request({ origins: [url.origin + "/*"] });
     if (!granted) { say("Access to the gateway was not granted.", true); return; }
-    await chrome.storage.local.set({ gateway: url.origin, token: $("token").value.trim() });
+    await chrome.storage.local.set({ gateway: url.origin, token: token });
     await start();
   });
 
@@ -112,18 +123,21 @@
 
   $("clip").addEventListener("submit", async function (event) {
     event.preventDefault();
+    var page = state.page;
+    if (!page) { say("No page content available to clip.", true); return; }
+    var title = $("title").value.trim();
+    if (!title) { say("Enter a title for this clip.", true); $("title").focus(); return; }
     var go = $("go");
     go.disabled = true;
     say("Clipping...");
     try {
-      var page = state.page;
       var chosen = Array.prototype.filter.call($("media").querySelectorAll("input:checked"), Boolean).map(function (cb) { return page.media[Number(cb.dataset.index)]; });
       var selectionOnly = $("selectionOnly").checked && !$("selectionOnly").disabled;
       var attached = await ClawClipAttachments.attachFiles(chosen);
       var body = {
         squad: $("squad").value,
         url: page.url,
-        title: $("title").value.trim(),
+        title: title,
         markdown: selectionOnly ? "" : page.markdown,
         tags: $("tags").value.split(",").map(function (t) { return t.trim(); }).filter(Boolean),
         media: attached.media,

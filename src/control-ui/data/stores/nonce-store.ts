@@ -4,7 +4,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 export const NONCE_TTL_MS = 600_000;
-export const NONCE_MAX_PER_KEY = 32;
+export const NONCE_MAX_PER_KEY = 128;
 
 export type NonceStore = {
   mint(key: string): string;

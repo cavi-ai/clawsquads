@@ -67,19 +67,20 @@ export function registerOpsCommands(command: CliCommand, ctx: CliContext): void 
 
 /** Everything the method may know about the host for one squad. */
 async function doctorContextFor(ctx: CliContext, manifest: SquadManifest, manifestPath: string, sync: boolean): Promise<DoctorContext> {
-  const { api, pluginConfig, runClawCommand, registry } = ctx;
-  const context = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, manifest.id), hostConfig: api.config });
+  const { pluginConfig, runClawCommand, registry, readHostConfig } = ctx;
+  const hostConfig = readHostConfig();
+  const context = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, manifest.id), hostConfig });
   context.projectDirs = await probeProjectDirs(manifest);
   context.ephemeralSkills = await probeEphemeralSkills(manifest, {
     manifestDir: path.dirname(manifestPath),
     hostAgents: context.hostAgents,
-    hostConfig: api.config,
+    hostConfig,
   });
-  if (usesOpenShell(manifest, api.config)) {
-    Object.assign(context, await probeOpenShellPolicy(api.config), { openshellBaselinePath: baselinePolicyPath() });
+  if (usesOpenShell(manifest, hostConfig)) {
+    Object.assign(context, await probeOpenShellPolicy(hostConfig), { openshellBaselinePath: baselinePolicyPath() });
   }
   if (sync) {
-    const synced = await buildSyncContext(runClawCommand, manifest, { memoryDir: pluginConfig.memoryDir, hostConfig: api.config });
+    const synced = await buildSyncContext(runClawCommand, manifest, { memoryDir: pluginConfig.memoryDir, hostConfig });
     // `syncDoctorFields` is the one place that decides which sync facts are worth surfacing
     // (a board or memory tree that has simply never come into being yet reads as "nothing to
     // sync", not a warning) — the control-UI tab reads the same helper, so the CLI and the tab
@@ -112,7 +113,7 @@ function registerApply(command: CliCommand, ctx: CliContext): void {
       .action(async (opts: ApplyOptions) => {
         const { manifestPath, manifest } = await loadManifest(opts, registry);
         const plan = buildSquadPlan(manifest, { manifestDir: path.dirname(manifestPath) });
-        const provisioning = resolveProvisioning(manifest, plan, api.config);
+        const provisioning = resolveProvisioning(manifest, plan, ctx.readHostConfig());
         if (opts.write) await checkProvisioning(provisioning, runClawCommand, registry, opts.approveBacking ?? []);
         else {
           assertUniqueAgentClaims(manifest, registry);
@@ -211,7 +212,7 @@ function registerUp(command: CliCommand, ctx: CliContext): void {
         const { manifestPath, manifest } = await loadManifest(opts, registry);
         const { result, stamp } = await execReviewedUp(manifestPath, manifest, {
           registry,
-          readHostConfig: () => api.config,
+          readHostConfig: () => ctx.readHostConfig(),
           runClawCommand, mutateConfig, canWriteBindAllowlist, ledger, logger: api.logger,
           acknowledgeTemplateRisk: opts.acknowledgeTemplateRisk === true,
           approvedBackings: opts.approveBacking ?? [],
@@ -269,9 +270,10 @@ function registerAssign(command: CliCommand, ctx: CliContext): void {
         }
         const refusal = squadBudgetRefusal(manifest, ledger, Date.now(), built.spec.agentId, (id) => registry.byMember(id)?.manifest);
         if (refusal) throw new Error(refusal);
-        const issue = await acpDispatchIssue(manifest, [built.spec.agentId], api.config, "config");
+        const hostConfig = ctx.readHostConfig();
+        const issue = await acpDispatchIssue(manifest, [built.spec.agentId], hostConfig, "config");
         if (issue) throw new Error(issue);
-        const { adapterId, port } = resolveBoardPort(manifest, { run: runClawCommand, hostConfig: api.config });
+        const { adapterId, port } = resolveBoardPort(manifest, { run: runClawCommand, hostConfig });
         const created = adapterId !== "openclaw"
           ? await port.createCard(built.spec)
           : await createSquadCard(built.spec, runClawCommand);

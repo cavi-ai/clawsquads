@@ -47,6 +47,18 @@ describe("official OpenClaw plugin manifest contract", () => {
       expect(verb.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
       expect(registered.has(verb.method)).toBe(true);
     }
+
+    const verbs = new Map(
+      (manifest.dashboard.actionVerbs as Array<{ id: string; method: string; paramShape?: { properties?: Record<string, unknown>; required?: string[] } }>)
+        .map((v) => [v.id, v]),
+    );
+    const startSchema = verbs.get("workflow.start")?.paramShape;
+    expect(startSchema?.properties).toHaveProperty("engine");
+    const approveSchema = verbs.get("workflow.approve")?.paramShape;
+    expect(approveSchema?.required).toEqual(["squadId", "workflowId"]);
+    for (const key of ["engine", "runId", "token", "approvalId", "threadId", "approved", "cancel"]) {
+      expect(approveSchema?.properties).toHaveProperty(key);
+    }
   });
 });
 

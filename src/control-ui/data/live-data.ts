@@ -262,11 +262,12 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     for (const id of members) byMember[id] = { counts: {}, stranded: 0 };
     const finishedCandidates: Array<{ updatedAt: number; card: FinishedCard }> = [];
     const list: BoardCard[] = [];
+    const workflowsById = new Map((manifest.workflows ?? []).map((w) => [w.id, w]));
     const workflowRunOf = (c: Card): { run?: string; runName?: string } => {
       const key = c.metadata?.automation?.idempotencyKey;
       const parsed = typeof key === "string" ? parseWorkflowCardKey(key) : undefined;
       if (!parsed || parsed.squadId !== manifest.id) return {};
-      const name = manifest.workflows?.find((w) => w.id === parsed.workflowId)?.name ?? parsed.workflowId;
+      const name = workflowsById.get(parsed.workflowId)?.name ?? parsed.workflowId;
       return { run: `${parsed.workflowId}:r${parsed.run}`, runName: parsed.run > 1 ? `${name}, run ${parsed.run}` : name };
     };
     for (const c of parsed.cards ?? []) {
@@ -318,7 +319,10 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       const stranded = (c.metadata?.diagnostics ?? []).some((d) => d.kind === "stranded_ready");
       if (stranded) entry.stranded += 1;
       const updatedAt = typeof c.updatedAt === "number" ? c.updatedAt : 0;
-      const lastEvent = Math.max(updatedAt, ...(c.events ?? []).map((e) => (typeof e.at === "number" ? e.at : 0)));
+      let lastEvent = updatedAt;
+      for (const e of c.events ?? []) {
+        if (typeof e.at === "number" && e.at > lastEvent) lastEvent = e.at;
+      }
       if (lastEvent && (!entry.lastEventAt || lastEvent > entry.lastEventAt)) entry.lastEventAt = lastEvent;
       if (!DONE_STATUSES.has(c.status) && (!entry.current || updatedAt > entry.current.updatedAt)) {
         entry.current = { id: c.id, title: typeof c.title === "string" ? c.title : "", status: c.status, priority: typeof c.priority === "string" ? c.priority : "normal", updatedAt, stranded };

@@ -212,6 +212,17 @@ describe("createSquadRegistry", () => {
     expect(registry.byMember("a9")?.id).toBe("alpha");
   });
 
+  it("discovers squad.json added later inside a pre-existing empty directory without invalidate", async () => {
+    const root = await tempRoot();
+    const dir = await home(root, { alpha: squadJson("alpha", ["a1"]) });
+    const empty = path.join(dir, "future");
+    await fs.mkdir(empty, { recursive: true });
+    const registry = createSquadRegistry({ squadsDir: dir });
+    expect(registry.list().map((e) => e.id)).toEqual(["alpha"]);
+    await fs.writeFile(path.join(empty, "squad.json"), squadJson("future", ["f1"]));
+    expect(registry.list().map((e) => e.id)).toEqual(["alpha", "future"]);
+  });
+
   it("an absent home is an empty registry, not an error", () => {
     const registry = createSquadRegistry({ squadsDir: "/nonexistent/clawsquads-home" });
     expect(registry.list()).toEqual([]);

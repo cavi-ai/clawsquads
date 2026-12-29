@@ -153,6 +153,43 @@ describe("registerControlUiPanel: create-squad action", () => {
       sandbox: { enabled: true, backend: "openshell" },
     });
   });
+
+  it("returns a fresh nonce when create-squad throws unexpectedly", async () => {
+    const root = await tempRoot();
+    const squadsDir = path.join(root, "squads");
+    const baseRegistry = createSquadRegistry({ squadsDir });
+    let shouldThrow = false;
+    const registry = {
+      ...baseRegistry,
+      get: (id: string) => {
+        if (shouldThrow) throw new Error("registry read failed");
+        return baseRegistry.get(id);
+      },
+      list: () => {
+        if (shouldThrow) throw new Error("registry read failed");
+        return baseRegistry.list();
+      },
+    };
+    const { routes } = harness(registry, { run: hostRunner });
+    const get = routes.find((r) => r.path === PANEL_PATH)!;
+    const post = routes.find((r) => r.path === PANEL_ACTION_PATH)!;
+
+    const a = fakeRes();
+    await get.handler(req("GET", PANEL_PATH), a.io);
+    const nonce = JSON.parse(a.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!).nonce as string;
+
+    shouldThrow = true;
+    const failed = fakeRes();
+    await post.handler(
+      req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, action: "create-squad", args: { id: "boom-squad", preset: "knowledge-lab" } })),
+      failed.io,
+    );
+    expect(failed.res.statusCode).toBe(500);
+    const body = JSON.parse(failed.res.body);
+    expect(body.ok).toBe(false);
+    expect(typeof body.nonce).toBe("string");
+    expect(body.nonce.length).toBeGreaterThanOrEqual(43);
+  });
 });
 
 describe("registerControlUiPanel: skin draft save (panel/manifest route)", () => {
