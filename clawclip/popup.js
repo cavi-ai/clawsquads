@@ -2,6 +2,7 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var state = { gateway: "", token: "", page: null };
+  var squadPrefix = "squad:";
 
   function say(text, bad) {
     var el = $("result");
@@ -31,17 +32,17 @@
     var select = $("squad");
     select.textContent = "";
     var autoOpt = document.createElement("option");
-    autoOpt.value = "";
+    autoOpt.value = "auto";
     autoOpt.textContent = "Auto-route";
     select.appendChild(autoOpt);
     squads.forEach(function (s) {
       var opt = document.createElement("option");
-      opt.value = s.id;
+      opt.value = squadPrefix + s.id;
       opt.textContent = s.name || s.id;
       select.appendChild(opt);
     });
     var last = (await chrome.storage.local.get("squad")).squad;
-    if (last && squads.some(function (s) { return s.id === last; })) select.value = last;
+    if (last && squads.some(function (s) { return s.id === last; })) select.value = squadPrefix + last;
   }
 
   async function readPage() {
@@ -133,11 +134,13 @@
     try {
       var chosen = Array.prototype.filter.call($("media").querySelectorAll("input:checked"), Boolean).map(function (cb) { return page.media[Number(cb.dataset.index)]; });
       var selectionOnly = $("selectionOnly").checked && !$("selectionOnly").disabled;
-      var squad = $("squad").value;
+      var choice = $("squad").value;
+      var autoRoute = choice === "auto";
+      var squad = autoRoute ? "auto" : choice.slice(squadPrefix.length);
       var attached = await ClawClipAttachments.attachFiles(chosen);
       var body = {
-        squad: squad || "auto",
-        autoRoute: !squad,
+        squad: squad,
+        autoRoute: autoRoute,
         url: page.url,
         title: title,
         markdown: selectionOnly ? "" : page.markdown,
@@ -150,7 +153,7 @@
       var res = await fetch(endpoint(), { method: "POST", headers: Object.assign({ "content-type": "application/json" }, auth()), body: JSON.stringify(body) });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok || !data.ok) { say((data.errors && data.errors[0]) || "Gateway answered " + res.status + ".", true); return; }
-      await chrome.storage.local.set({ squad: squad, ingest: body.ingest });
+      await chrome.storage.local.set({ squad: autoRoute ? "" : squad, ingest: body.ingest });
       var parts = [data.existing ? "Already clipped: " + data.relPath : "Saved " + data.relPath];
       if (data.card) parts.push("card " + data.card.id);
       else if (data.cardReason) parts.push("Ingest failed. Clip again to retry. " + data.cardReason);
