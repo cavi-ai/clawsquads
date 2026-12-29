@@ -4,7 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
-import { memberFolder } from "../../host/member/member-folder.js";
+import { memberFolder, resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { removeManifestHistory, SQUAD_HISTORY_DIR } from "../../manifest/squad-history.js";
 import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
@@ -13,7 +13,7 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { squadPipelinePath, validateSquadPipeline } from "../../workflow/lobster/lobster-pipeline.js";
 import { removeWorkflowSchedules, withWorkflowScheduleLock } from "../../workflow/workflow-schedules.js";
 import { removeMemberConfigPatch, type HostConfigDraft } from "../squad-config-patch.js";
-import { buildSquadPlan, resolveMemberWorkspace } from "./squad-plan.js";
+import { buildSquadPlan } from "./squad-plan.js";
 import { SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
 
 export type DisbandConfigWriter = (params: {

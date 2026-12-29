@@ -31,7 +31,7 @@ export type PanelActionDeps = {
   callGateway?: import("../runners/gateway-rpc.js").GatewayRpcCaller;
   /** Shared per-agent skills reader (e.g. `createAgentSkillsCache`); defaults to `listAgentSkills`. */
   readAgentSkills?: (agentId: string) => Promise<import("../host/catalog/host-catalog.js").CatalogSkills>;
-  readModelCatalog?: () => Promise<readonly Omit<import("../host/catalog/model-catalog.js").HostModelFull, "tags">[]>;
+  readModelCatalog?: (agentId?: string) => Promise<readonly Omit<import("../host/catalog/model-catalog.js").HostModelFull, "tags">[]>;
   getManifest: () => SquadManifest | null;
   /** The manifest's on-disk path — `set-identity` writes it. */
   manifestPath: string;

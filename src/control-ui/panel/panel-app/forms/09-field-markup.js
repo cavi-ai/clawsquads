@@ -1,9 +1,9 @@
 import { MEMORY_ADAPTER_HELP, MEMORY_ADAPTER_OPTIONS, PRIVATE_MEMORY_TOOLS, THINKING_VALUES, capitalize, splitList } from "../../../../tab-rules/edit-model.js";
 import { PANEL_NAMING_THEMES, SNAPSHOT, esc, state } from "../core/01-squad-query.js";
 import { SKIN_CUSTOMIZE_SENTINEL, humanizeId, projectsEditorMarkup } from "../core/01b-creature-face.js";
-import { readyCardCount } from "./02-form-for-host-agent.js";
+import { readyCardCount, selectedMemberModel } from "./02-form-for-host-agent.js";
 import { displayNameOf } from "../journey/03-card-retry-button.js";
-import { catalogOrLoading, findEphemeral } from "../squad/04b-empty-catalog.js";
+import { catalogOrLoading, findEphemeral, isHostMember } from "../squad/04b-empty-catalog.js";
 import { hostScanMarkup } from "../squad/06-render-ephemeral-facts.js";
 import { CHOICES, DECLARED_NOT_ENFORCED, FIELD_LABELS, HIDDEN_FIELDS } from "../workflows/08-render-workflow-card.js";
 import { TEMPLATE_ROLE_REFS, catalogSandboxBackend, choiceMarkup, fieldFindings, modelChoiceRows, runsInFieldMarkup, runsInShowsDocker, skinEditorMarkup } from "../squad/08b-team-check-model.js";
@@ -32,6 +32,7 @@ function fieldMarkup(key, value, form) {
     );
   }
   if (CHOICES[key]) {
+    if (key === "model" && form.kind === "member" && !form.isNew && isHostMember(form.id)) return findingsHtml;
     var choice = CHOICES[key];
     // models is a LiveSource ({ ok, data } or { ok:false, reason }); roles and domains are plain
     // arrays the catalog always carries — both shapes feed the same select.
@@ -47,8 +48,14 @@ function fieldMarkup(key, value, form) {
       for (var cl = 0; cl < choiceData.length; cl++) choiceList.push({ value: choiceData[cl], label: choiceData[cl] });
     }
     var route = state.live && state.live.matrix && state.live.matrix.routes && state.live.matrix.routes[form.id];
+    var initial = "";
+    if (key === "model" && form.kind === "member" && !form.isNew) {
+      var selected = selectedMemberModel(form);
+      if (selected) value = route && route.source === "OpenClaw default" && route.model === selected ? "" : selected;
+      initial = ' data-initial-model="' + esc(value) + '"';
+    }
     var automatic = route && !value ? [route.model, route.source].filter(Boolean).join(" · ") : "";
-    return '<div class="field"><span class="lbl">' + esc(label) + "</span>" + choiceMarkup(key, value, choiceList, choiceOk, choiceReason, automatic) + "</div>" + findingsHtml;
+    return '<div class="field"' + initial + '><span class="lbl">' + esc(label) + "</span>" + choiceMarkup(key, value, choiceList, choiceOk, choiceReason, automatic) + "</div>" + findingsHtml;
   }
   if (key === "skills") {
     var skillsSource = state.catalog && state.catalog.skills;

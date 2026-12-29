@@ -2,6 +2,7 @@
 // respects modelRouting (local-only, prefer-local, current), detects homogeneous default-model
 // fallbacks across ephemerals, and balances provider diversity when capabilities are close.
 import { availableLocalModel, type ModelFact } from "../../host/catalog/model-catalog.js";
+import { agentEntry } from "../../host/host-sandbox.js";
 import type { ModelRouting, SquadManifest } from "../../manifest/squad-manifest.js";
 import { explainMemberModel } from "./member-model.js";
 
@@ -296,7 +297,7 @@ function buildTargets(manifest: SquadManifest, hostConfig: unknown): RoleTarget[
     if (member.source === "host") return;
     const description = [member.id, member.role, member.domain].filter(Boolean).join(" ").replace(/[-_]/g, " ");
     const { archetype, requiredInputs } = classifyArchetype(tier, description, member.thinking);
-    const currentModel = explainMemberModel(manifest, member.id, hostConfig, { preview: true }).model;
+    const currentModel = explainMemberModel(manifest, member.id, hostConfig, { preview: !agentEntry(hostConfig, member.id) }).model;
     targets.push({ id: member.id, tier, currentModel, explicitModel: member.model, archetype, requiredInputs });
   };
   pushMember(manifest.coordinator, "coordinator");

@@ -20,7 +20,9 @@ export function preferredSpawnModel(
   const target = manifest.specialists.find((member) => member.id === targetId);
   if (!target?.model || target.source === "host") return;
   const child = configuredChildModel(hostConfig, targetId);
-  if (child?.scope === "default" && child.model !== target.model) return target.model;
+  if (child?.scope !== "default") return;
+  const primary = agentEntry(hostConfig, targetId) ? configuredAgentModel(hostConfig, targetId) : target.model;
+  if (primary && child.model !== primary) return primary;
 }
 
 /** Explain configured selection. Only an actual caller model can describe a session override. */

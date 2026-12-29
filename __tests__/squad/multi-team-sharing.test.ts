@@ -132,6 +132,8 @@ describe("Option B multi-team shared specialists", () => {
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
       expect(await prompt()).toBeUndefined();
       expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: sessionKey })).toEqual([]);
+      call.mockRejectedValue(new Error("gateway timeout"));
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
 
       call.mockResolvedValue({ cards: [] });
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });

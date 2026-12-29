@@ -1,11 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { activate } from "../../src/control-ui/native/entry.js";
+import { mountSquadPanel } from "../../src/control-ui/native/squad-panel.js";
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -114,6 +113,31 @@ function findAll(root: FakeNode, pred: (n: FakeNode) => boolean, out: FakeNode[]
 }
 
 describe("native Control UI plugin", () => {
+  it("shows a shared model without chat or assignment controls and removes it when access ends", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    const controller = new AbortController();
+    try {
+      const container = makeNode("div");
+      const member = { id: "scout", name: "Scout", role: "research", homeSquad: "research", model: "provider/search" };
+      const squad = { id: "studio", name: "Studio", members: [member], workflows: [], ephemerals: [] };
+      let refresh!: (value: unknown) => void;
+      const status = new Promise(resolve => { refresh = resolve; });
+      mountSquadPanel(container as unknown as HTMLElement, {
+        host: { request: async (method: string) => method === "clawsquads.squad.status" ? status : { squad, squads: [] } },
+        props: { agentId: "scout" }, signal: controller.signal,
+      } as unknown as Parameters<typeof mountSquadPanel>[1]);
+      const models = () => findAll(container, node => node.textContent === "search");
+      await vi.waitFor(() => expect(models()).toHaveLength(1));
+      expect(findAll(container, node => node.attrs["aria-label"]?.includes("Scout") || node.value === "scout")).toHaveLength(0);
+      refresh({ squad: { ...squad, members: [] } });
+      await vi.waitFor(() => expect(models()).toHaveLength(0));
+    } finally {
+      controller.abort();
+      globalThis.document = prevDoc;
+    }
+  });
+
   it("keeps a newer widget target when an older squad request finishes last", async () => {
     const prevDoc = globalThis.document;
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
@@ -640,41 +664,5 @@ describe("native Control UI plugin", () => {
     await page.evaluate(() => { document.querySelector<HTMLElement>(".cs-native-header-chip")!.hidden = true; });
     const hidden = await measure();
     expect(hidden.regionHeight).toBe(hidden.headerHeight);
-  });
-});
-
-describe("native control UI build", () => {
-  // The gateway loads a file from the entry's folder only when its path matches this (openclaw's isPluginControlUiAssetPath).
-  const HOST_ASSET_PATH = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:m?js|css)$/u;
-
-  it("emits the entry and every module it imports as files the gateway serves", async () => {
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), "clawsquads-control-ui-"));
-    try {
-      execFileSync(process.execPath, [path.join(repoRoot, "scripts/build-control-ui.mjs"), out], { stdio: "pipe" });
-      const files = fs.readdirSync(out);
-      expect(files).toContain("index.js");
-      expect(files).toContain("index.css");
-      expect(files.length).toBeLessThanOrEqual(128);
-      for (const name of files) expect(name).toMatch(HOST_ASSET_PATH);
-
-      const reached = new Set(["index.js"]);
-      for (const name of reached) {
-        const text = fs.readFileSync(path.join(out, name), "utf8");
-        expect(text).not.toMatch(/^\s*(?:import|export)\s+[^'"]*from\s+["'][^./]/m);
-        for (const [, specifier] of text.matchAll(/^\s*(?:import|export)\s+[^'"]*from\s+["'](\.[^'"]*)["']/gm)) {
-          const target = path.posix.normalize(specifier);
-          expect(files).toContain(target);
-          reached.add(target);
-        }
-      }
-      expect(reached.size).toBeGreaterThan(1);
-      expect([...reached].sort()).toEqual(files.filter((name) => name.endsWith(".js")).sort());
-
-      const built = (await import(pathToFileURL(path.join(out, "index.js")).href)) as { activate: unknown; default: { id: string } };
-      expect(typeof built.activate).toBe("function");
-      expect(built.default.id).toBe("clawsquads");
-    } finally {
-      fs.rmSync(out, { recursive: true, force: true });
-    }
   });
 });

@@ -18,7 +18,7 @@ import { agentEntry, hostDefaultBackend, openshellPlugin } from "../../host/host
 import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { ephemeralSpawnIssue, listFirstClassMembers, PRIVATE_MEMORY_TOOLS, squadHostBoundary, type SquadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { seedFileFromSource } from "../../squad/lifecycle/squad-apply.js";
-import { resolveMemberWorkspace } from "../../squad/lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { resolveBundledPortrait } from "../../templates/bundled-portraits.js";
 import { exactLaneModel } from "../../squad/routing/lane-model-policy.js";
 import { expandHome, recordOrEmpty } from "../../values.js";

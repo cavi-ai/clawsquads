@@ -15,6 +15,8 @@ import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { SquadRegistry } from "../../src/squad/squad-registry.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
+import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
+import { baseSquads } from "../helpers/multi-team-squads.js";
 
 describe("official OpenClaw plugin manifest contract", () => {
   it("declares valid controlUi, uiCapabilities, and dashboard bindings matching registered RPCs", () => {
@@ -182,6 +184,52 @@ describe("every clawsquads gateway method answers the same protocol errors", () 
 });
 
 describe("gateway-methods", () => {
+  const { writeRegistry } = createMultiTeamHarness();
+
+  it("keeps host, inherited and changed agent models on a cold session lookup", async () => {
+    const h = harness(sampleManifest({
+      coordinator: { id: "director", role: "lead", model: "provider/old" },
+      specialists: [
+        { id: "writer", role: "writer", source: "host" },
+        { id: "editor", role: "editor", source: "host" },
+      ],
+    }), {
+      getLiveCached: () => undefined,
+      readHostConfig: () => ({ agents: {
+        defaults: { model: { primary: "provider/default" } },
+        entries: { director: { model: { primary: "provider/current" } }, writer: { model: "provider/text" }, editor: {} },
+      } }),
+    });
+    expect(await h.call("clawsquads.squad.forSession", { agentId: "writer", preferCachedLive: true }))
+      .toMatchObject({ ok: true, payload: { squad: { members: [
+        { id: "director", model: "provider/current" },
+        { id: "writer", model: "provider/text" },
+        { id: "editor", model: "provider/default" },
+      ] } } });
+  });
+
+  it("follows shared work to the authorized squad without redirecting revoked work home", async () => {
+    const { home, alpha, beta } = baseSquads();
+    const h = harness(home, {
+      registry: await writeRegistry([home, alpha, beta]),
+      readHostConfig: () => ({ agents: { entries: { scout: { model: "provider/current" } } } }),
+    });
+    const lookup = (key: string) => h.call("clawsquads.squad.forSession", { sessionKey: "agent:scout:" + key });
+    expect(await lookup("main")).toMatchObject({ payload: { matched: true, squad: { id: home.id } } });
+    expect(await h.call("clawsquads.squad.forSession", { agentId: "beta-lead", sessionKey: "agent:scout:clawsquads:alpha-team:card:c1" }))
+      .toMatchObject({ payload: { agentId: "scout", squad: { id: alpha.id, members: expect.arrayContaining([
+        expect.objectContaining({ id: "scout", homeSquad: home.id, model: "provider/current", laneCount: 0 }),
+      ]) } } });
+    expect(await h.call("clawsquads.squad.status", { squadId: beta.id }))
+      .toMatchObject({ payload: { squad: { members: expect.not.arrayContaining([expect.objectContaining({ id: "scout" })]) } } });
+    for (const key of ["clawsquads:alpha-team:card:c1", "clawsquads:alpha-team:wf:test", "subagent:workboard-alpha-team-c1"]) {
+      expect(await lookup(key)).toMatchObject({ payload: { matched: true, squad: { id: alpha.id } } });
+    }
+    for (const key of ["clawsquads:beta-team:card:c1", "clawsquads:missing:card:c1", "subagent:workboard-beta-team-c1"]) {
+      expect(await lookup(key)).toMatchObject({ payload: { matched: false, squad: null } });
+    }
+  });
+
   it("registers all 13 clawsquads gateway methods with correct scopes", () => {
     const h = harness();
     expect([...h.entries.keys()]).toEqual([...CLAWSQUADS_GATEWAY_METHODS]);
@@ -238,6 +286,20 @@ describe("gateway-methods", () => {
     const resolve = (sessionKey: string) => h.call("clawsquads.squad.forSession", { sessionKey });
     expect(await resolve("agent:writer:clawsquads:lab:card:one")).toMatchObject({ payload: { matched: true, squad: { id: "lab" } } });
     expect(await resolve("agent:writer:main")).toMatchObject({ payload: { matched: true, squad: { id: "studio" } } });
+  });
+
+  it("uses the native board lookup when the home and consumer encode to the same board ID", async () => {
+    const { home, alpha } = baseSquads();
+    const consumer = { ...alpha, id: "shared--services" };
+    home.specialists[0]!.sharedWith = [consumer.id];
+    const cardId = "12345678-1234-4234-8234-123456789abc";
+    const sessionKey = `agent:scout:subagent:workboard-shared-services-${cardId}`;
+    const h = harness(home, {
+      registry: await writeRegistry([home, consumer]),
+      workboardSessionBoard: async (key, id) => key === sessionKey && id === cardId ? consumer.id : null,
+    });
+    expect(await h.call("clawsquads.squad.forSession", { sessionKey }))
+      .toMatchObject({ payload: { matched: true, squad: { id: consumer.id } } });
   });
 
   it("honors an explicit squad selection even when the session belongs to another squad", async () => {

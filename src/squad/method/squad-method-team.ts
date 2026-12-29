@@ -23,7 +23,7 @@ import {
   type MethodRule,
   type RuleFinding,
 } from "./squad-method-kit.js";
-import { resolveMemberWorkspace } from "../lifecycle/squad-plan.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 
 const PROSE_SKILL_REF_RE = /(?:SKILL\.md|\bskills\/|\bskill\s+file\b|\b[\w./-]+\.skill\b)/i;
 const EPHEMERAL_ROSTER_BLOAT_THRESHOLD = 8;

@@ -9,7 +9,9 @@ import {
   type HostConfigDraft,
 } from "../../src/squad/squad-config-patch.js";
 import type { SquadAttachAction, SquadTemplateAction } from "../../src/squad/lifecycle/squad-plan.js";
+import { resolveSquadPolicy } from "../../src/squad/lifecycle/squad-provisioning.js";
 import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS } from "../../src/squad/squad-tools.js";
+import { mustParse } from "../helpers/multi-team-squads.js";
 
 function attach(overrides: Partial<SquadAttachAction> = {}): SquadAttachAction {
   return { kind: "attach", agentId: "vale", tier: "specialist", ...overrides };
@@ -26,6 +28,18 @@ function template(overrides: Partial<SquadTemplateAction> = {}): SquadTemplateAc
 }
 
 const sharedMountConfig = { binds: ["/shared:/squad:rw"], allowedBindSources: ["/shared"] };
+
+it.each([true, false])("writes the planned template primary only on initial install (registered: %s)", (registered) => {
+  const manifest = mustParse({
+    schemaVersion: 1, id: "crew", sharedDir: "/srv/crew/shared", privateRoot: "/srv/crew/private",
+    coordinator: { id: "atlas", source: "template", template: "stock:coordinator", model: "provider/planned" },
+  });
+  const preview = { agents: { entries: registered ? { atlas: {} } : {} } };
+  const { patch } = resolveSquadPolicy(manifest, preview);
+  const draft = { agents: { entries: { atlas: { model: "provider/new" } } } };
+  applyMemberConfigPatch(draft, patch);
+  expect(draft.agents.entries.atlas.model).toBe(registered ? "provider/new" : "provider/planned");
+});
 
 describe("buildMemberConfigPatch: attach action", () => {
   it("grants the tool set with no sandbox block when hostSandboxed is not given", () => {

@@ -335,6 +335,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
       workboardSessionBoard,
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+      squadIds: () => router.squadIds(),
       activeLaneForSession: (sessionKey) => laneRegistry.getActiveLane(sessionKey),
       readHostConfig,
       notice: (ctx) => proposalCapture.noticeFor(ctx),
