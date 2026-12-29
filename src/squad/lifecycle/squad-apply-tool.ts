@@ -13,7 +13,7 @@ import { agentSandboxMode, hostSandboxFacts } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import type { SquadNotifications } from "../../notifications.js";
 import { commandErrorMessage } from "../../runners/claws-add-runner.js";
-import { SquadToolError } from "../../workboard/tools.js";
+import { SquadToolError } from "../../workboard/squad-tool-context.js";
 import { resolveProvisioning } from "./squad-provisioning.js";
 import { buildSquadPlan } from "./squad-plan.js";
 import { evaluateProposal, squadManifestPathFor, type SquadProposal } from "../proposals/squad-proposals.js";

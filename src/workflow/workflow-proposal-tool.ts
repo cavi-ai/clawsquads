@@ -14,7 +14,7 @@ import { notAMemberMessage, resolveNamedCaller, type SquadRegistry, type SquadRo
 import type { WorkflowApplier } from "./workflow-apply.js";
 import { workflowRevision } from "./workflow-run.js";
 import { proposalDigest, validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
-import { SquadToolError } from "../workboard/tools.js";
+import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
 export type SquadWorkflowToolDeps = {
