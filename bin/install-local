@@ -303,6 +303,7 @@ case "$MODE" in
     ;;
   install)
     require_openclaw
+    node "$ROOT/scripts/check-ledger.mjs" "$OC"
     [ "$BUILD" = 1 ] && build
     stage
     install

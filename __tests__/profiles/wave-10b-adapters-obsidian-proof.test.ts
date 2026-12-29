@@ -23,7 +23,7 @@ import { buildLibrarySnapshot, createLibraryCache } from "../../src/control-ui/l
 import { readPageFor } from "../../src/control-ui/register/wiki-reader.js";
 import { createSquadMemoryCorpusSupplement } from "../../src/memory/corpus-supplement.js";
 import { SquadMemoryStore } from "../../src/memory/sqlite-memory-store.js";
-import { selectPortableProfile, type PortableProfile } from "../../src/profiles/profile-bundle.js";
+import { expandProfileTools, parsePortableProfile, selectPortableProfile, type PortableProfile } from "../../src/profiles/profile-bundle.js";
 import { tabChunk } from "../helpers/tab-chunk.js";
 
 const LIB_MARKUP_AND_SETUP = tabChunk("library/library-app/markup-and-setup");
@@ -100,6 +100,24 @@ describe("canonical profile adapters", () => {
         assets: ["lookup"],
       });
     }
+  });
+
+  it("preserves all host tool permissions when exporting a capability profile", () => {
+    const parsed = parsePortableProfile({
+      version: 1,
+      id: "scout",
+      hostTools: ["Read", "Glob"],
+      host_tools: ["Glob", "Grep"],
+      tools: { deny: ["Glob"] },
+    });
+    if (!parsed.ok) throw new Error("profile parsing failed");
+    const exported = exportProfileViaAdapter(parsed.profile, "capability-v1");
+    if (!exported.ok) throw new Error("profile export failed");
+    expect(exported.output).toMatchObject({ host_tools: ["Read", "Glob", "Grep"] });
+    expect(exported.output).not.toHaveProperty("hostTools");
+    const imported = importProfileViaAdapter(exported.output, "auto");
+    if (!imported.ok) throw new Error("profile import failed");
+    expect(expandProfileTools(imported.profile)).toEqual(expandProfileTools(parsed.profile));
   });
 
   it("round-trips agent-sessions with deterministic SHA-256 fingerprint", () => {

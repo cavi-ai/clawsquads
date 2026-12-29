@@ -1,0 +1,62 @@
+import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { resolveStateDir } from "openclaw/plugin-sdk/state-paths";
+
+const setting = "plugins.entries.clawsquads.config.ledgerPath";
+
+function readLedgerPath(openclaw) {
+  const result = spawnSync(openclaw, ["config", "get", setting, "--json"], { encoding: "utf8" });
+  const failure = `Could not read OpenClaw setting ${setting}.`;
+  let value;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(failure);
+  }
+  const defaultPath = join(resolveStateDir(), "clawsquads", "ledger.sqlite");
+  if (result.status === 0 && typeof value === "string") return value.trim() || defaultPath;
+
+  const message = value?.error?.message;
+  const unset = result.status === 1 && typeof message === "string" && (
+    message.startsWith(`Config path is valid but unset: ${setting}.`) ||
+    message.startsWith(`Unknown config path: ${setting}.`)
+  );
+  if (!unset) throw new Error(failure);
+  return defaultPath;
+}
+
+function checkLedger(path) {
+  if (path === ":memory:" || !statSync(path, { throwIfNoEntry: false })) return;
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  try {
+    const hasTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+    const requiredColumns = [
+      ["agent_runs", "squad_id, profile_id, tool_calls"],
+      ["workflow_approvals", "binding"],
+    ];
+    for (const [table, columns] of requiredColumns) {
+      if (!hasTable.get(table)) continue;
+      try {
+        db.prepare(`SELECT ${columns} FROM ${table} LIMIT 0`);
+      } catch (error) {
+        throw new Error(`${table}: ${error.message}`, { cause: error });
+      }
+    }
+  } finally {
+    db.close();
+  }
+}
+
+let ledgerPath;
+try {
+  ledgerPath = readLedgerPath(process.argv[2]);
+  checkLedger(ledgerPath);
+} catch (error) {
+  const detail = ledgerPath
+    ? `Cannot open ${ledgerPath} with the current ledger schema. ${error.message}. Preserve this file and configure a new path with ${setting} before installing.`
+    : error.message;
+  console.error(`REFUSED: ${detail}`);
+  process.exitCode = 1;
+}
