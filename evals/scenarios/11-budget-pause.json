@@ -78,7 +78,15 @@
       "expect": {
         "text": [
           "Squad mint board: 1 card (1 todo)."
-        ]
+        ],
+        "details": {
+          "cards": [
+            {
+              "agentId": "mint-dev",
+              "title": "First task"
+            }
+          ]
+        }
       }
     }
   ]

@@ -1,6 +1,8 @@
+import fs from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import { workboardSessionBoardLookup } from "../../src/host/host-port.js";
+import { createSquadMemoryCorpusSupplement } from "../../src/memory/corpus-supplement.js";
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
 import type { GatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
 import { routerFor } from "../../src/squad/squad-registry.js";
@@ -256,6 +258,68 @@ describe("native Workboard card sessions", () => {
       expect(await prompt()).toBeUndefined();
     } finally {
       homeStore.close();
+    }
+  });
+
+  it("uses the native card board when a consumer's normalized session key matches its home", async () => {
+    const original = baseSquads();
+    const consumerId = "shared--services";
+    const home = { ...original.home, specialists: original.home.specialists.map((member) =>
+      member.id === "scout" ? { ...member, sharedWith: [consumerId] } : member) };
+    const consumer = { ...original.alpha, id: consumerId };
+    const registry = await writeRegistry([home, consumer]);
+    const router = routerFor(registry);
+    const cardId = "12345678-1234-4234-8234-123456789abc";
+    let sessionKey = `agent:scout:subagent:workboard-shared-services-${cardId}`;
+    const sessionCard = { id: cardId, sessionKey, metadata: { automation: { boardId: consumerId } } };
+    const call = vi.fn(async () => ({ cards: [sessionCard] }));
+    const workboardSessionBoard = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
+    const { api, tools, emit } = fakeToolApi(() => ({ agentId: "scout", sessionKey }));
+    const storeFor = createSquadMemoryStoreResolver({ memoryDir: await makeTempDir("clawsquads-native-memory-") });
+    const homeStore = storeFor(home);
+    const consumerStore = storeFor(consumer);
+    try {
+      await homeStore.remember({ text: "private native token42", scope: { domain: "research", member: "scout" } });
+      const shared = await consumerStore.remember({ text: "consumer native token42", scope: {} });
+      const lookups = { squadForId: (id: string) => registry.get(id)?.manifest ?? null, squadIds: router.squadIds, workboardSessionBoard };
+      registerSquadMemoryTools(api, { router, storeFor, workboardSessionBoard });
+      registerSquadContextHook(api, {
+        ...lookups, squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+        squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined, readHostConfig: () => ({}),
+      });
+      const supplement = createSquadMemoryCorpusSupplement({
+        ...lookups, squadForMember: (id) => registry.byMember(id)?.manifest ?? null, storeFor,
+      });
+      const recall = () => tools.get("squad_memory_recall")!.execute("recall", { query: "token42" });
+      const prompt = () => emit("before_prompt_build", {}, { agentId: "scout", sessionKey });
+      expect((await recall()).details.hits).toMatchObject([{ id: shared.id }]);
+      expect(await prompt()).toMatchObject({ appendSystemContext: expect.stringContaining("consumer squad `shared--services`") });
+      expect(call).toHaveBeenCalledWith("workboard.cards.list", { sessionKey }, expect.anything());
+
+      call.mockResolvedValue({ cards: [] });
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      expect(await prompt()).toBeUndefined();
+      expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: sessionKey })).toEqual([]);
+      call.mockResolvedValue({ cards: [sessionCard] });
+
+      await fs.unlink(registry.get(consumer.id)!.path);
+      registry.invalidate();
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      expect(await prompt()).toBeUndefined();
+      expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: sessionKey })).toEqual([]);
+
+      sessionKey = sessionKey.replace(cardId, "22345678-1234-4234-8234-123456789abc");
+      call.mockRejectedValue(new Error("gateway timeout"));
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      call.mockResolvedValue({ cards: [] });
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      call.mockResolvedValue({ cards: [{ ...sessionCard, id: "wrong-card", sessionKey, metadata: { automation: { boardId: home.id } } }] });
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      call.mockResolvedValue({ cards: [{ ...sessionCard, id: "22345678-1234-4234-8234-123456789abc", sessionKey, metadata: { automation: { boardId: home.id } } }] });
+      expect((await recall()).details.hits).toMatchObject([{ text: "private native token42" }]);
+    } finally {
+      homeStore.close();
+      consumerStore.close();
     }
   });
 });

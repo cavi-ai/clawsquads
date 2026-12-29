@@ -115,7 +115,72 @@
             "profileCount": 6,
             "maxToolsPerProfile": 10,
             "reductionPct": 72.2
-          }
+          },
+          "ephemerals": [
+            {
+              "id": "mcp-github-tool-1",
+              "tools": {
+                "allow": [
+                  "github__tool_0",
+                  "github__tool_1",
+                  "github__tool_10",
+                  "github__tool_11",
+                  "github__tool_2",
+                  "github__tool_3",
+                  "github__tool_4",
+                  "github__tool_5",
+                  "github__tool_6",
+                  "github__tool_7"
+                ]
+              }
+            },
+            {
+              "id": "mcp-github-tool-2",
+              "tools": { "allow": ["github__tool_8", "github__tool_9"] }
+            },
+            {
+              "id": "mcp-jira-tool-1",
+              "tools": {
+                "allow": [
+                  "jira__tool_0",
+                  "jira__tool_1",
+                  "jira__tool_10",
+                  "jira__tool_11",
+                  "jira__tool_2",
+                  "jira__tool_3",
+                  "jira__tool_4",
+                  "jira__tool_5",
+                  "jira__tool_6",
+                  "jira__tool_7"
+                ]
+              }
+            },
+            {
+              "id": "mcp-jira-tool-2",
+              "tools": { "allow": ["jira__tool_8", "jira__tool_9"] }
+            },
+            {
+              "id": "mcp-slack-tool-1",
+              "tools": {
+                "allow": [
+                  "slack__tool_0",
+                  "slack__tool_1",
+                  "slack__tool_10",
+                  "slack__tool_11",
+                  "slack__tool_2",
+                  "slack__tool_3",
+                  "slack__tool_4",
+                  "slack__tool_5",
+                  "slack__tool_6",
+                  "slack__tool_7"
+                ]
+              }
+            },
+            {
+              "id": "mcp-slack-tool-2",
+              "tools": { "allow": ["slack__tool_8", "slack__tool_9"] }
+            }
+          ]
         }
       }
     },

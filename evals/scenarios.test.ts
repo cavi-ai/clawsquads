@@ -1,31 +1,40 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { initializeGlobalHookRunner, resetGlobalHookRunner } from "openclaw/plugin-sdk/hook-runtime";
+import { getGlobalHookRunner } from "openclaw/plugin-sdk/plugin-runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import type { OpenClawPluginApi } from "../api.js";
 import plugin from "../index.js";
 
-type Expect = {
-  ok?: boolean;
-  text?: string[];
-  error?: string;
-  details?: Record<string, unknown>;
-  block?: string;
-  requireApproval?: { title: string };
-  allowed?: boolean;
-  /** The rewritten tool params a before_tool_call hook hands back. */
-  params?: Record<string, unknown>;
-  /** Text the plugin adds to the prompt in before_prompt_build. */
-  context?: string[];
-  /** No hook handler returns anything. */
-  silent?: boolean;
-};
+const nonBlankText = z.string().refine((value) => value.trim().length > 0, "Expected non-blank text");
+const textParts = z.array(nonBlankText).nonempty();
+const fields = z.record(z.string(), z.unknown())
+  .refine((value) => Object.keys(value).length > 0, "Expected at least one field");
+const hasExpectations = (value: object) => Object.keys(value).length > 0;
+const callExpectation = z.union([
+  z.strictObject({ error: nonBlankText }),
+  z.strictObject({ ok: z.boolean().optional(), text: textParts.optional(), details: fields.optional() })
+    .refine(hasExpectations, "Expected at least one tool result assertion"),
+]);
+const toolHookExpectation = z.strictObject({
+  allowed: z.literal(true).optional(),
+  block: nonBlankText.optional(),
+  requireApproval: z.strictObject({ title: nonBlankText }).optional(),
+  params: fields.optional(),
+}).refine(hasExpectations, "Expected at least one tool hook assertion");
+const hookExpectation = z.union([
+  z.strictObject({ silent: z.literal(true) }),
+  z.strictObject({ context: textParts }),
+]);
+
 type Step =
   /** `save` keeps a value from the result's details, by dotted path, for later params written as "$name". */
-  | { call: string; agent?: string; params: Record<string, unknown>; save?: Record<string, string>; expect: Expect }
-  | { hook: "before_tool_call"; agent?: string; tool: string; params: Record<string, unknown>; resolve?: "allow-once" | "deny"; expect: Expect }
-  | { hook: string; agent?: string; event?: Record<string, unknown>; expect: Expect }
+  | { call: string; agent?: string; params: Record<string, unknown>; save?: Record<string, string>; expect: unknown }
+  | { hook: "before_tool_call"; agent?: string; tool: string; params: Record<string, unknown>; resolve?: "allow-once" | "deny"; expect: unknown }
+  | { hook: string; agent?: string; event?: Record<string, unknown>; expect: unknown }
   /** Appends `content` to a file under the squad's shared folder, as an outside tool would. */
   | { append: string; squad: string; content: string };
 /** `systemAgent` sets the gateway's system agent for the scenario. */
@@ -33,6 +42,8 @@ type Scenario = { name: string; squads: string[]; systemAgent?: string; steps: S
 type Tool = { name: string; execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; details?: Record<string, unknown> }> };
 type ToolEntry = Tool | ((ctx: { agentId?: string; sessionKey?: string }) => Tool);
 type Hook = (event: unknown, ctx: unknown) => unknown;
+type HookRegistry = Parameters<typeof initializeGlobalHookRunner>[0];
+type HookRegistration = HookRegistry["typedHooks"][number];
 
 const EVALS = import.meta.dirname;
 const scenarios = fs.readdirSync(path.join(EVALS, "scenarios")).filter((name) => name.endsWith(".json")).sort()
@@ -43,6 +54,8 @@ const cliEntry = process.argv[1];
 
 /** The plugin entry against a host whose Workboard plugin is off, so cards go to the squad's internal board. */
 function loadPlugin(squadIds: string[], systemAgent?: string) {
+  const pluginId = plugin.id;
+  if (!pluginId || !plugin.register) throw new Error("ClawSquads plugin entry requires an ID and register function");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawsquads-eval-")));
   roots.push(root);
   const squadsDir = path.join(root, "squads");
@@ -64,6 +77,7 @@ function loadPlugin(squadIds: string[], systemAgent?: string) {
   }
   const tools = new Map<string, ToolEntry>();
   const hooks: Record<string, Hook[]> = {};
+  const hookRegistry: HookRegistry = { hooks: [], typedHooks: [], plugins: [{ id: pluginId, status: "loaded" }] };
   const ignore = () => {};
   plugin.register({
     pluginConfig: { squadsDir, memoryDir: path.join(root, "memory") },
@@ -71,7 +85,23 @@ function loadPlugin(squadIds: string[], systemAgent?: string) {
     logger: { info: ignore, warn: ignore, error: ignore, debug: ignore },
     registerTool: (entry: ToolEntry, opts: { name: string }) => tools.set(opts.name, entry),
     registerCli: ignore,
-    on: (name: string, handler: Hook) => (hooks[name] ??= []).push(handler),
+    on: (
+      name: string,
+      handler: Hook,
+      options?: Pick<HookRegistration, "matcher" | "priority" | "registrationId" | "timeoutMs">,
+    ) => {
+      if (name === "before_tool_call") {
+        hookRegistry.typedHooks.push({
+          ...options,
+          hookName: name,
+          handler: handler as HookRegistration["handler"],
+          pluginId,
+          source: EVALS,
+        });
+      } else {
+        (hooks[name] ??= []).push(handler);
+      }
+    },
     registerHttpRoute: ignore,
     registerMemoryCorpusSupplement: ignore,
     registerGatewayMethod: ignore,
@@ -92,20 +122,14 @@ function loadPlugin(squadIds: string[], systemAgent?: string) {
       for (const hook of hooks[name] ?? []) results.push(await hook(event, ctxFor(agent)));
       return results.filter((result) => result !== undefined) as Array<{ appendSystemContext?: string; prependContext?: string }>;
     },
-    /** Runs the plugin's before_tool_call hooks in order, as the host does, and returns the first decision. */
     async beforeToolCall(toolName: string, agent: string | undefined, params: Record<string, unknown>) {
-      for (const hook of hooks.before_tool_call ?? []) {
-        const decision = await hook({ toolName, params, toolCallId: "eval" }, ctxFor(agent));
-        if (decision) {
-          return decision as {
-            block?: boolean;
-            blockReason?: string;
-            requireApproval?: { title: string; onResolution?: (decision: string) => void };
-            params?: Record<string, unknown>;
-          };
-        }
+      if (getGlobalHookRunner()) throw new Error("An OpenClaw hook runner is already active");
+      initializeGlobalHookRunner(hookRegistry);
+      try {
+        return await getGlobalHookRunner()!.runBeforeToolCall({ toolName, params, toolCallId: "eval" }, { ...ctxFor(agent), toolName });
+      } finally {
+        resetGlobalHookRunner();
       }
-      return undefined;
     },
   };
 }
@@ -130,38 +154,45 @@ async function runStep(host: ReturnType<typeof loadPlugin>, step: Step, saved: M
     fs.appendFileSync(target, step.content);
     return;
   }
-  // A step that checks nothing passes whatever the plugin does.
-  if (!Object.keys(step.expect).length) throw new Error("every step needs at least one expectation");
-  if ("hook" in step && step.hook === "before_tool_call" && "tool" in step) {
+  if ("hook" in step && step.hook === "before_tool_call") {
+    if (!("tool" in step)) throw new Error("before_tool_call steps require a tool");
+    const expected = toolHookExpectation.parse(step.expect);
     const decision = await host.beforeToolCall(step.tool, step.agent, fill(step.params, saved) as Record<string, unknown>);
-    if (step.expect.allowed) expect(decision).toBeUndefined();
-    if (step.expect.block) expect(decision).toMatchObject({ block: true, blockReason: expect.stringContaining(step.expect.block) });
-    if (step.expect.requireApproval) expect(decision?.requireApproval).toMatchObject(step.expect.requireApproval);
-    if (step.expect.params) expect(decision?.params).toMatchObject(step.expect.params);
-    // The operator's answer to the approval prompt, as the host reports it.
-    if (step.resolve) decision?.requireApproval?.onResolution?.(step.resolve);
+    if (expected.allowed) {
+      expect(decision?.block ?? false).toBe(false);
+      expect(decision?.requireApproval).toBeUndefined();
+    }
+    if (expected.block) expect(decision).toMatchObject({ block: true, blockReason: expect.stringContaining(expected.block) });
+    if (expected.requireApproval) expect(decision?.requireApproval).toMatchObject(expected.requireApproval);
+    if (expected.params) expect(decision?.params).toMatchObject(expected.params);
+    if (step.resolve) await decision?.requireApproval?.onResolution?.(step.resolve);
     return;
   }
   if ("hook" in step) {
+    const expected = hookExpectation.parse(step.expect);
     const results = await host.hook(step.hook, step.agent, "event" in step ? step.event ?? {} : {});
-    if (step.expect.silent) expect(results).toEqual([]);
-    const context = results.map((result) => [result.prependContext, result.appendSystemContext].filter(Boolean).join("\n")).join("\n");
-    for (const part of step.expect.context ?? []) expect(context).toContain(part);
+    if ("silent" in expected) {
+      expect(results).toEqual([]);
+    } else {
+      const context = results.map((result) => [result.prependContext, result.appendSystemContext].filter(Boolean).join("\n")).join("\n");
+      for (const part of expected.context) expect(context).toContain(part);
+    }
     return;
   }
+  const expected = callExpectation.parse(step.expect);
   const outcome = await host.call(step.call, step.agent, fill(step.params, saved) as Record<string, unknown>).then(
     (result) => ({ result }),
     (error: unknown) => ({ error: error as Error }),
   );
-  if (step.expect.error !== undefined) {
-    expect("error" in outcome ? outcome.error.message : "the call succeeded").toContain(step.expect.error);
+  if ("error" in expected) {
+    expect(outcome).toMatchObject({ error: { message: expect.stringContaining(expected.error) } });
     return;
   }
   if ("error" in outcome) throw outcome.error;
   const text = outcome.result.content.map((entry) => entry.text).join("\n");
-  for (const part of step.expect.text ?? []) expect(text).toContain(part);
-  if (step.expect.ok !== undefined) expect(outcome.result.details?.ok).toBe(step.expect.ok);
-  if (step.expect.details) expect(outcome.result.details).toMatchObject(step.expect.details);
+  for (const part of expected.text ?? []) expect(text).toContain(part);
+  if (expected.ok !== undefined) expect(outcome.result.details?.ok).toBe(expected.ok);
+  if (expected.details) expect(outcome.result.details).toMatchObject(expected.details);
   for (const [name, dotted] of Object.entries(step.save ?? {})) {
     const value = dotted.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], outcome.result.details);
     if (value === undefined) throw new Error(`details has no ${dotted} to save as ${name}`);
@@ -170,12 +201,16 @@ async function runStep(host: ReturnType<typeof loadPlugin>, step: Step, saved: M
 }
 
 describe("scenario evals", () => {
+  const reservedLaneModels = process.env.CLAWSQUADS_RESERVED_LANE_MODELS;
   // With no CLI entry the plugin's own runner refuses every host CLI call instead of re-running the test runner.
   beforeAll(() => {
     process.argv[1] = "";
+    delete process.env.CLAWSQUADS_RESERVED_LANE_MODELS;
   });
   afterAll(() => {
     process.argv[1] = cliEntry!;
+    if (reservedLaneModels === undefined) delete process.env.CLAWSQUADS_RESERVED_LANE_MODELS;
+    else process.env.CLAWSQUADS_RESERVED_LANE_MODELS = reservedLaneModels;
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
