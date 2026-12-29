@@ -1,0 +1,70 @@
+{
+  "name": "squad_handoff refuses an outsider, a card missing from the board and a card with no declared handoff",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-dev",
+        "task": "Write the changelog"
+      },
+      "save": {
+        "card": "card.cardId"
+      },
+      "expect": {
+        "text": [
+          "for studio-dev on board studio"
+        ]
+      }
+    },
+    {
+      "call": "squad_handoff",
+      "agent": "stranger",
+      "params": {
+        "cardId": "$card",
+        "fileName": "spec.md"
+      },
+      "expect": {
+        "error": "A squad worker session is required."
+      }
+    },
+    {
+      "call": "squad_handoff",
+      "agent": "studio-dev",
+      "params": {
+        "cardId": "missing-card",
+        "fileName": "spec.md"
+      },
+      "expect": {
+        "error": "Card missing from this squad's Workboard."
+      }
+    },
+    {
+      "call": "squad_handoff",
+      "agent": "studio-dev",
+      "params": {
+        "cardId": "$card",
+        "fileName": "spec.md"
+      },
+      "expect": {
+        "error": "This card has no declared parent input named spec.md."
+      }
+    },
+    {
+      "call": "squad_handoff",
+      "agent": "studio-dev",
+      "params": {
+        "cardId": "$card",
+        "fileName": "spec.md",
+        "action": "write",
+        "content": "draft"
+      },
+      "expect": {
+        "error": "This card has no declared outputs for handoff."
+      }
+    }
+  ]
+}
