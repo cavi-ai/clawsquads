@@ -7,7 +7,7 @@ import { workshopItems } from "../../../src/workshop/workshop-items.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { PanelSnapshot } from "../../../src/control-ui/panel/panel-data.js";
-import { tabFn as makeFn, tabSource } from "../../helpers/tab-script.js";
+import { loadTab, tabFn as makeFn, tabSource } from "../../helpers/tab-script.js";
 
 function makeManifest(extra: Record<string, unknown> = {}): SquadManifest {
   const res = parseSquadManifest({
@@ -226,6 +226,63 @@ describe("Two-Tier sub-tab bar and live badges", () => {
 });
 
 describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () => {
+  it("inspects an authorized shared member read-only and hides its model after revocation", () => {
+    const tab = loadTab({ SNAPSHOT: makeSnapshot({ authorizedSharedMembers: ["scout"] }) });
+    tab.state.node = "scout";
+    tab.state.live = { gateway: { ok: true, data: { scout: { known: true, model: "provider/research" } } } };
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = tab.renderDrawer();
+    expect(drawer.textContent).toContain("shared-services");
+    expect(drawer.textContent).toContain("provider/research");
+    expect(drawer.querySelector("[data-f], [data-save]")).toBeNull();
+    tab.SNAPSHOT.authorizedSharedMembers = [];
+    drawer.innerHTML = tab.renderDrawer();
+    expect(drawer.textContent).toContain("Authorization required");
+    expect(drawer.textContent).not.toContain("provider/research");
+  });
+
+  it("shows the current primary and sends only deliberate changes from the picker", () => {
+    const snapshot = makeSnapshot();
+    snapshot.manifest.coordinator.model = "provider/old";
+    const tab = loadTab({ SNAPSHOT: snapshot });
+    tab.state.node = "atlas";
+    tab.state.catalog = { models: { ok: true, data: ["provider/current", "provider/old"].map(key => ({ key, name: key, available: true })) } };
+    tab.state.live = {
+      gateway: { ok: true, data: { atlas: { known: true, model: "provider/current" } } },
+      cards: { ok: false }, usage: { ok: false },
+    };
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = tab.renderDrawer();
+    const picker = drawer.querySelector('[data-f="model"]');
+    expect(picker.value).toBe("provider/current");
+    expect(tab.readForm()).not.toHaveProperty("model");
+    expect(tab.currentForm().fields.model).toBe("provider/old");
+    picker.querySelector('[value="provider/old"]').selected = true;
+    expect(tab.currentForm().editModel).toBe("provider/old");
+    picker.querySelector('[value=""]').selected = true;
+    expect(tab.currentForm().editModel).toBe("");
+  });
+
+  it("counts effective gateway and catalog models and shows the selected host model", () => {
+    const snapshot = makeSnapshot({ manifest: makeManifest({ coordinator: { id: "atlas", source: "host", role: "lead" }, ephemerals: [] }) });
+    snapshot.members[0]!.source = "host";
+    const tab = loadTab({ SNAPSHOT: snapshot });
+    tab.state.catalog = { agents: { ok: true, data: [{ id: "nova", model: "provider/catalog" }] } };
+    tab.state.live = {
+      gateway: { ok: true, data: { atlas: { known: true, model: "provider/host" } } },
+      cards: { ok: false }, usage: { ok: false },
+    };
+    const section = tab.document.createElement("section");
+    section.innerHTML = tab.renderSelect();
+    const models = section.querySelectorAll(".rs-kpi")[1];
+    expect(models.querySelector(".rs-kpi-label").textContent).toBe("Models assigned");
+    expect(models.querySelector(".rs-kpi-val").textContent).toBe("2/3");
+    tab.state.node = "atlas";
+    section.innerHTML = tab.renderDrawer();
+    expect(section.innerHTML).toContain("Model</span><span>provider/host");
+    expect(section.querySelector('[data-f="model"]')).toBeNull();
+  });
+
   it("renders inbound sharedMembers and outbound sharedWith members safely", () => {
     const rawManifest = {
       ...makeManifest(),

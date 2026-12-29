@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
 import { listDashboardsForManifest } from "../panel/dashboards.js";
 import { applyManifestEdit, savedManifestDigest } from "../../manifest/manifest-write.js";
 import { listSkinsForManifest, resolveSkinsUserDir, skinSchema, type Skin } from "../../manifest/skins.js";
@@ -12,7 +13,8 @@ import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
-import { formatDoctorFindings } from "../../squad/health/squad-doctor.js";
+import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squad-doctor.js";
+import { prepareMemberModels } from "../../squad/routing/member-model-write.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
@@ -90,7 +92,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
   } = ctx;
 
   return async (req, res) => {
-      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown; editMember?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
+      const post = await readPanelPost<{ nonce?: unknown; squad?: unknown; manifest?: unknown; baseDigest?: unknown; openshellPresets?: unknown; skinDraft?: unknown; approvedWorkflow?: unknown; approvedProposalId?: unknown; editMember?: unknown; editModel?: unknown }>(req, res, MAX_EDIT_BODY_BYTES);
       if (!post) return true;
       const { cors, body: parsed } = post;
       // The nonce is checked first, by peek (not spent yet): a request with no valid nonce learns
@@ -222,6 +224,21 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         json(res, 422, cors, { ok: false, errors: formatDoctorFindings(doctorErrors), findings: shown, nonce: nonces.mint(scope()) });
         return true;
       }
+      let syncModel;
+      if (parsed.editModel !== undefined) {
+        const member = listFirstClassMembers(edit.manifest).find(candidate => candidate.id === parsed.editMember);
+        try {
+          if (!member || parsed.editModel !== (member.model ?? "")) throw new Error("Review the selected member model again.");
+          syncModel = await prepareMemberModels(current, edit.manifest, [member.id], {
+            hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig, registry,
+            mutateConfig: ctx.deps.mutateConfig ?? mutateConfigFile,
+            catalog: agentId => listHostModelsFull(ctx.run, { agentId, callGateway: ctx.directGateway }),
+          });
+        } catch (error) {
+          json(res, 422, cors, { ok: false, errors: [formatErrorMessage(error)], nonce: nonces.mint(scope()) });
+          return true;
+        }
+      }
       const workflowId = typeof parsed.approvedWorkflow === "string" ? parsed.approvedWorkflow : undefined;
       const pending = workflowId
         ? (await workflowProposals.list(current.id)).find((entry) => entry.workflow.id === workflowId)
@@ -297,6 +314,11 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         }
         return answerFailure(res, cors, ctx.warn, "The squad was not saved", error, { nonce: nonces.mint(scope()) });
       }
+      let modelError;
+      if (!cleanupOnly && syncModel) {
+        try { await syncModel(); }
+        catch (error) { modelError = formatErrorMessage(error); }
+      }
       registry.invalidate();
       ctx.expireWorkshop(edit.manifest.id);
       ctx.expireLive(edit.manifest);
@@ -339,7 +361,12 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
         snapshot.nonce = nonce;
         snapshot.readToken = readTokens.mint(scope());
       }
-      if (identityErrors.length) {
+      if (modelError) {
+        json(res, 502, cors, {
+          ok: false, code: "model-sync", nonce, snapshot,
+          errors: ["Squad saved. OpenClaw model update failed.", modelError, ...identityErrors],
+        });
+      } else if (identityErrors.length) {
         json(res, 502, cors, {
           ok: false, code: "identity-sync", nonce, snapshot,
           errors: ["Squad saved. Retry the save to sync identities with OpenClaw.", ...identityErrors],

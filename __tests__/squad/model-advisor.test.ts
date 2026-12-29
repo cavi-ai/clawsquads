@@ -35,6 +35,14 @@ const MULTI_VENDOR_CATALOG: AdvisorCatalogModel[] = [
 ];
 
 describe("recommendSquadModels", () => {
+  it("compares suggestions against the registered primary when the manifest is stale", () => {
+    const squad = makeSquad({ coordinator: { id: "studio-lead", role: "media director", model: "vendor-c/coder-pro" } });
+    const advice = recommendSquadModels(squad, MULTI_VENDOR_CATALOG, {
+      agents: { entries: { "studio-lead": { model: "provider/current" } } },
+    });
+    expect(advice.suggestions.find(row => row.id === "studio-lead")?.currentModel).toBe("provider/current");
+  });
+
   it("recommends only available catalog models, matches role capabilities, and avoids single-vendor lock-in", () => {
     const manifest = makeSquad();
     const advice = recommendSquadModels(manifest, MULTI_VENDOR_CATALOG, { agents: {

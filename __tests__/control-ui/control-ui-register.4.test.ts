@@ -192,6 +192,46 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
     },
   };
 
+  it("syncs only an explicit managed member model edit and preserves the OpenClaw fallback chain", async () => {
+    const m = await tempManifest();
+    const squadsDir = path.join(path.dirname(m.privateRoot), "squads");
+    const manifestPath = path.join(squadsDir, m.id, "squad.json");
+    const workspace = path.join(m.privateRoot, m.coordinator.id);
+    await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+    await fs.mkdir(workspace, { recursive: true });
+    m.coordinator.model = "acme/one";
+    await fs.writeFile(manifestPath, JSON.stringify(m));
+    const agent = { workspace, model: { primary: "acme/two", fallbacks: ["acme/backup"] } };
+    const host = { agents: { entries: { "member-one": agent } } };
+    const { routes } = harness(createSquadRegistry({ squadsDir }), {
+      readHostConfig: () => host,
+      mutateConfig: async ({ mutate }) => { await mutate(host); return {} as never; },
+      run: async (args) => args[0] === "models"
+        ? { code: 0, stdout: JSON.stringify({ models: ["acme/one", "acme/two", "acme/three"].map(key => ({ key, available: true })) }), stderr: "" }
+        : doctorHostStub(args),
+    });
+    const initial = fakeRes();
+    await routes.find(route => route.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), initial.io);
+    let snapshot = JSON.parse(initial.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const save = async (model: string, editModel?: string) => {
+      const response = fakeRes();
+      const manifest = { ...m, coordinator: { ...m.coordinator, role: "updated", model } };
+      await routes.find(route => route.path === PANEL_MANIFEST_PATH)!.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+        nonce: snapshot.nonce, baseDigest: snapshot.manifestDigest, squad: m.id, manifest, editMember: m.coordinator.id, editModel,
+      })), response.io);
+      const result = JSON.parse(response.res.body);
+      expect(result).toMatchObject({ ok: true });
+      snapshot = result.snapshot;
+    };
+    await save("acme/one");
+    expect(agent.model.primary).toBe("acme/two");
+    await save("acme/one", "acme/one");
+    expect(agent.model.primary).toBe("acme/one");
+    await save("acme/three", "acme/three");
+    expect(agent.model).toEqual({ primary: "acme/three", fallbacks: ["acme/backup"] });
+    expect(JSON.parse(await fs.readFile(manifestPath, "utf8")).coordinator.model).toBe("acme/three");
+  });
+
   it("reports a partial identity save and retries the same value against the registered agent", async () => {
     const m = await tempManifest();
     const root = path.dirname(m.privateRoot);

@@ -337,8 +337,17 @@ export function registerEphemeralSpawnHook(
     // Independent sessions use native spawn routing, but their labels are ordinary titles.
     const parsed = event.toolName === SPAWN_TOOL_NAME ? parseProfileLabel(params.label) : undefined;
     if (!parsed) {
+      const own = deps.router.squadFor(ctx?.agentId);
       if (typeof params.agentId === "string") {
         const claim = findNativeAgentClaim(deps.listManifests(), normalizeAgentId(params.agentId));
+        if (claim && claim !== "ambiguous" && "tier" in claim.member && own && claim.manifest.id !== own.id &&
+            (own.modelRouting === "local-only" || claim.manifest.modelRouting === "local-only")) {
+          // Verify only the borrowed host route. A sharing grant does not include private profiles.
+          const id = claim.member.id;
+          if (!isAuthorizedSharedRef(claim.manifest, own, id)) return { block: true, blockReason: `Unauthorized shared member ${id}.` };
+          return checkLocalSpawn({ ...own, modelRouting: "local-only", ephemerals: [],
+            specialists: [...own.specialists, { id, source: "host" }] }, ctx?.agentId, params);
+        }
         if (claim && claim !== "ambiguous" && !("tier" in claim.member)) {
           const agentId = normalizeAgentId(params.agentId);
           const config = deps.readHostConfig?.();
@@ -363,7 +372,6 @@ export function registerEphemeralSpawnHook(
           return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : undefined;
         }
       }
-      const own = deps.router.squadFor(ctx?.agentId);
       if (own?.modelRouting === "local-only") return checkLocalSpawn(own, ctx?.agentId, params);
       if (own?.modelRouting === "prefer-local" && event.toolName === SPAWN_TOOL_NAME && ctx?.agentId) {
         const model = preferredSpawnModel(own, params, deps.readHostConfig?.(), ctx.agentId);

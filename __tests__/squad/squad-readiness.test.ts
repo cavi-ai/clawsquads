@@ -33,6 +33,28 @@ async function studio() {
 }
 
 describe("squad readiness", () => {
+  it("initializes the model once and leaves OpenClaw selections and fallbacks intact on reapply", async () => {
+    const { manifest, config, entries, plan, apply } = await studio();
+    const id = "studio-audio";
+    expect(plan.patch.agents.entries[id]?.model).toBe("local/audio");
+    apply();
+    expect(entries[id]?.model).toBe("local/audio");
+    for (const model of ["provider/changed", { primary: "provider/new", fallbacks: ["provider/backup"] }, undefined]) {
+      entries[id]!.model = structuredClone(model);
+      const again = resolveProvisioning(manifest, buildSquadPlan(manifest), config);
+      expect(again.patch.agents.entries[id]).not.toHaveProperty("model");
+      applyMemberConfigPatch(config, again.patch);
+      expect(entries[id]!.model).toEqual(model);
+    }
+  });
+
+  it("keeps a primary chosen after the plan was built", async () => {
+    const { entries, apply } = await studio();
+    entries["studio-audio"] = { model: "provider/new" };
+    apply();
+    expect(entries["studio-audio"]!.model).toBe("provider/new");
+  });
+
   it("uses the same planned grants in setup and the live panel, with private profiles on their own rows", async () => {
     const { plan, compare, apply, config } = await studio();
     const before = structuredClone(config);

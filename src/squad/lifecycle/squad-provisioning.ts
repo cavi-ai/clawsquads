@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
 
 import { parseJsonOutput } from "../../cli/cli-output.js";
+import { configuredAgentModel } from "../../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { agentEntry, hostDefaultBackend, hostSandboxFacts, OPEN_SHELL_IMAGE, OPEN_SHELL_SETUP, openshellPlugin, usesOpenShell } from "../../host/host-sandbox.js";
 import {
@@ -27,6 +28,8 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
   const missingBackings = backings.filter((entry) => !agentEntry(hostConfig, entry.agentId));
   const defaultBackend = hostDefaultBackend(hostConfig);
   const patch = buildMemberConfigPatch(actions, {
+    // Local-only policy pins every route after checking for a conflicting primary.
+    hasModel: (id) => manifest.modelRouting !== "local-only" && Boolean(agentEntry(hostConfig, id) && configuredAgentModel(hostConfig, id)),
     sandboxEnabled: manifest.sandbox.enabled,
     hostSandboxed: (id) => hostSandboxFacts(hostConfig, id).sandboxed,
     hostBackend: (id) => attachedIds.has(id) ? hostSandboxFacts(hostConfig, id).backend : defaultBackend,
@@ -54,6 +57,19 @@ export function resolveProvisioning(manifest: SquadManifest, plan: SquadPlan, ho
 type Provisioning = ReturnType<typeof resolveProvisioning>;
 const probe = openshellProbe();
 
+function checkLocalPrimaries(plan: Provisioning, config: unknown): void {
+  if (plan.manifest.modelRouting !== "local-only") return;
+  for (const member of listFirstClassMembers(plan.manifest)) {
+    if (member.source === "host" || !agentEntry(config, member.id)) continue;
+    // A newly installed template brings its own default until its first configuration.
+    if (member.source === "template" && !agentEntry(plan.hostConfig, member.id)) continue;
+    const current = configuredAgentModel(config, member.id);
+    if (current && current !== member.model) {
+      throw new Error(`The OpenClaw model for ${member.id} differs from its local-only assignment. Review the model before applying.`);
+    }
+  }
+}
+
 function assertSharedMemberGrants(manifest: SquadManifest, registry: SquadRegistry): void {
   for (const ref of listSharedMembers(manifest)) {
     const home = registry.byMember(ref.id)?.manifest;
@@ -76,6 +92,7 @@ export async function checkProvisioning(plan: Provisioning, run: ClawCommandRunn
   assertUniqueAgentClaims(manifest, registry);
   assertSharedMemberGrants(manifest, registry);
   if (!hostConfig || typeof hostConfig !== "object") throw new Error("Unable to read Gateway settings. Check the Gateway and retry.");
+  checkLocalPrimaries(plan, hostConfig);
   const hostAgents = listHostAgentsFromConfig(hostConfig) ?? undefined;
   if (manifest.sandbox.enabled && !manifest.sandbox.backend && !["docker", "openshell"].includes(plan.defaultBackend)
     && (plan.backings.length || Object.keys(plan.patch.agents.entries).some((id) => !plan.attachedIds.has(id)))) {
@@ -137,6 +154,7 @@ export async function commitProvisioning(
       assertUniqueAgentClaims(manifest, registry);
       assertSharedMemberGrants(manifest, registry);
       const draft = config as HostConfigDraft;
+      checkLocalPrimaries(plan, draft);
       if (hostDefaultBackend(draft) !== defaultBackend && !manifest.sandbox.backend) {
         throw new Error("The Gateway sandbox default changed. Review the plan again.");
       }

@@ -1,6 +1,6 @@
 import { capitalize, manifestSpecialist, nextStepsModel } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, squadTitle, state, switcherOptions } from "../core/01-squad-query.js";
-import { memberCard, stripFor } from "../forms/02-form-for-host-agent.js";
+import { memberCard, selectedMemberModel, stripFor } from "../forms/02-form-for-host-agent.js";
 import { bindRefusedText, bindSettingName, boardList, cardBeat, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
 import { displayNameOf, journeyMotionOn } from "../journey/03-card-retry-button.js";
 import { journeyHeroClass, journeyHeroLead, journeyHeroTone } from "../journey/03b-journey-battle.js";
@@ -501,7 +501,9 @@ export function renderMemberFacts(m) {
     rows += "<span>" + esc(label) + "</span><span" + (cls ? ' class="' + cls + '"' : "") + ">" + value + "</span>";
   }
   row("Tier", esc(word(m.tier)));
-  row("Model", esc(m.model || "Default"));
+  var selected = selectedMemberModel(m);
+  row("Model", esc(selected || "Unknown"));
+  if (m.model && selected !== m.model) row("Manifest model", esc(m.model));
   if (m.effort) row("Effort", esc(m.effort));
   if (m.skills && m.skills.length) row("Skills", esc(String(m.skills.length) + " (" + m.skills.join(", ") + ")"));
   row("Source", esc(word(m.source)));
@@ -509,7 +511,6 @@ export function renderMemberFacts(m) {
   if (origin) row("Template", esc(origin));
   if (u && u.budget) row("Budget", esc(budgetLine(u.budget)), u.budget.paused ? "warn" : "");
   row("Workspace", esc(word(m.workspaceState)), m.workspaceState === "present" ? "ok" : "warn");
-  if (g && g.known && g.model) row("Runs on", esc(g.model));
   row("Cost, 30 days", costText, costCls);
 
   var lede = [];

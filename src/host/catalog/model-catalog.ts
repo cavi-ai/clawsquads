@@ -21,6 +21,16 @@ export function configuredModel(value: unknown): string | undefined {
   return typeof primary === "string" ? primary.trim() || undefined : undefined;
 }
 
+/** Change only the primary. An object may also carry a fallback chain. */
+export function setAgentPrimary(entry: Record<string, unknown>, model: string | undefined): void {
+  if (entry.model && typeof entry.model === "object" && !Array.isArray(entry.model)) {
+    const route = entry.model as Record<string, unknown>;
+    if (model) route.primary = model;
+    else delete route.primary;
+  } else if (model) entry.model = model;
+  else delete entry.model;
+}
+
 export function configuredAgentModel(hostConfig: unknown, agentId: string): string | undefined {
   if (!hostConfig || typeof hostConfig !== "object") return;
   return resolveAgentEffectiveModelPrimary(hostConfig as Parameters<typeof resolveAgentEffectiveModelPrimary>[0], agentId);

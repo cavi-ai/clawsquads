@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { CLAWSQUADS_GATEWAY_METHODS } from "../../src/control-ui/gateway-methods.js";
 import { activate } from "../../src/control-ui/native/entry.js";
+import { mountSquadPanel } from "../../src/control-ui/native/squad-panel.js";
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -147,6 +148,31 @@ describe("official OpenClaw plugin manifest contract", () => {
 });
 
 describe("native Control UI plugin", () => {
+  it("shows a shared model without chat or assignment controls and removes it when access ends", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    const controller = new AbortController();
+    try {
+      const container = makeNode("div");
+      const member = { id: "scout", name: "Scout", role: "research", homeSquad: "research", model: "provider/search" };
+      const squad = { id: "studio", name: "Studio", members: [member], workflows: [], ephemerals: [] };
+      let refresh!: (value: unknown) => void;
+      const status = new Promise(resolve => { refresh = resolve; });
+      mountSquadPanel(container as unknown as HTMLElement, {
+        host: { request: async (method: string) => method === "clawsquads.squad.status" ? status : { squad, squads: [] } },
+        props: { agentId: "scout" }, signal: controller.signal,
+      } as unknown as Parameters<typeof mountSquadPanel>[1]);
+      const models = () => findAll(container, node => node.textContent === "search");
+      await vi.waitFor(() => expect(models()).toHaveLength(1));
+      expect(findAll(container, node => node.attrs["aria-label"]?.includes("Scout") || node.value === "scout")).toHaveLength(0);
+      refresh({ squad: { ...squad, members: [] } });
+      await vi.waitFor(() => expect(models()).toHaveLength(0));
+    } finally {
+      controller.abort();
+      globalThis.document = prevDoc;
+    }
+  });
+
   it("keeps a newer widget target when an older squad request finishes last", async () => {
     const prevDoc = globalThis.document;
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;

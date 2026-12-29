@@ -93,8 +93,8 @@ export function setupModelIssue(
 
 function routedMembers(manifest: SquadManifest) {
   return [
-    ...listFirstClassMembers(manifest).map((m) => ({ id: m.id, host: m.source === "host", model: m.model })),
-    ...listEphemeralBackings(manifest).map((m) => ({ id: m.agentId, host: false, model: m.model })),
+    ...listFirstClassMembers(manifest).map((m) => ({ id: m.id, host: m.source === "host", model: m.model, standing: true })),
+    ...listEphemeralBackings(manifest).map((m) => ({ id: m.agentId, host: false, model: m.model, standing: false })),
   ];
 }
 
@@ -156,7 +156,8 @@ export async function verifyModelRoutes(
     if ((route.host || active) && route.model && route.model !== owner?.model) {
       throw new Error(`Agent ${route.id} uses ${owner?.model ?? "an unknown model"}. Check its OpenClaw route before using ${route.model}.`);
     }
-    const primary = route.host ? owner?.model : route.model;
+    const retained = !strict && route.standing && route.model && owner?.model;
+    const primary = route.host ? owner?.model : retained || route.model;
     if (strict && !primary) throw new Error(`Local only requires a verified local model for ${route.id}.`);
     const keys = new Set([...(primary ? [primary] : []), ...profileModels(manifest, route.id)]);
     const child = configuredChildModel(hostConfig, route.id);
@@ -299,11 +300,11 @@ export async function verifyBoardDispatch(
 }
 
 /** The native per-agent override policy and strict model chains cover ordinary turns and retries. */
-export function enforceLocalRoutes(draft: unknown, manifest: SquadManifest): void {
+export function enforceLocalRoutes(draft: unknown, manifest: SquadManifest, selected?: ReadonlySet<string>): void {
   if (manifest.modelRouting !== "local-only") return;
   const entries = (draft as { agents?: { entries?: Record<string, Record<string, unknown>> } }).agents?.entries;
   for (const member of routedMembers(manifest)) {
-    if (member.host) continue;
+    if (member.host || (selected && !selected.has(member.id))) continue;
     const entry = entries?.[member.id];
     if (!entry || !member.model) throw new Error(`Missing local assignment for ${member.id}.`);
     const strict = { primary: member.model, fallbacks: [] };

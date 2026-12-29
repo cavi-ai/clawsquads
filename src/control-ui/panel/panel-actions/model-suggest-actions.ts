@@ -8,12 +8,13 @@ import { savedManifestDigest, writeManifestAtomic } from "../../../manifest/mani
 import { manifestReadDigest } from "../../../manifest/squad-manifest-file.js";
 import { parseSquadManifest, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { recommendSquadModels } from "../../../squad/routing/model-advisor.js";
+import { prepareMemberModels } from "../../../squad/routing/member-model-write.js";
 import { recordOrEmpty } from "../../../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
 
-async function readModels(deps: Pick<PanelActionDeps, "readModelCatalog">) {
+async function readModels(deps: Pick<PanelActionDeps, "readModelCatalog">, agentId?: string) {
   if (!deps.readModelCatalog) throw new Error("The host model catalog is unavailable.");
-  return deps.readModelCatalog();
+  return deps.readModelCatalog(agentId);
 }
 
 function humanizeId(id: string, squadId: string): string {
@@ -78,7 +79,7 @@ function parseUpdates(raw: unknown): { ok: true; updates: ModelUpdate[] } | { ok
 
 /** Validates every requested update against the manifest and cached catalog, then writes atomically with history. */
 export async function runModelSuggestApply(
-  deps: Pick<PanelActionDeps, "readModelCatalog" | "manifestPath" | "writeManifest" | "approvalVia">,
+  deps: Pick<PanelActionDeps, "readModelCatalog" | "manifestPath" | "writeManifest" | "approvalVia" | "readHostConfig" | "mutateConfig" | "registry">,
   manifest: SquadManifest,
   args: Record<string, unknown>,
 ): Promise<PanelActionResult> {
@@ -126,7 +127,12 @@ export async function runModelSuggestApply(
   if (!parsedManifest.ok) return { ok: false, errors: parsedManifest.errors };
 
   const write = deps.writeManifest ?? writeManifestAtomic;
+  let sync;
   try {
+    sync = await prepareMemberModels(manifest, parsedManifest.manifest, parsedUpdates.updates.map(update => update.id), {
+      hostConfig: deps.readHostConfig?.(), registry: deps.registry, mutateConfig: deps.mutateConfig,
+      catalog: id => readModels(deps, id),
+    });
     await write(deps.manifestPath, parsedManifest.manifest, {
       actor: deps.approvalVia ?? "tab",
       baseDigest,
@@ -134,6 +140,11 @@ export async function runModelSuggestApply(
     });
   } catch (error) {
     return { ok: false, errors: [`Could not save model updates: ${formatErrorMessage(error)}`] };
+  }
+  try {
+    await sync?.();
+  } catch (error) {
+    return { ok: false, errors: [`Squad saved. OpenClaw model update failed: ${formatErrorMessage(error)}`] };
   }
   return { ok: true, applied: parsedUpdates.updates, updatedCount: parsedUpdates.updates.length };
 }

@@ -196,9 +196,8 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
 }
 
 /** The roster, with model/lane chips and Chat and New for each member. */
-function membersSection(view: SquadPanelView, squad: SquadPayload) {
-  const membersCard = el("section", "cs-native-card");
-  membersCard.append(el("h3", "cs-native-section-title", "Members"));
+function membersSection(view: SquadPanelView, squad: SquadPayload, membersCard = el("section", "cs-native-card")) {
+  membersCard.replaceChildren(el("h3", "cs-native-section-title", "Members"));
   const membersList = el("ul", "cs-native-list");
   const chatStatus = el("p", "cs-native-status");
   chatStatus.setAttribute("role", "status");
@@ -228,6 +227,12 @@ function membersSection(view: SquadPanelView, squad: SquadPayload) {
     };
     updateMember(member);
     memberUpdates.set(member.id, updateMember);
+    if (member.homeSquad) {
+      top.append(el("span", "cs-native-muted", member.homeSquad));
+      li.append(info);
+      membersList.append(li);
+      continue;
+    }
     const memberActions = el("div", "cs-native-member-actions");
     const chatBtn = el("button", "cs-native-btn cs-native-btn--sm", "Chat");
     chatBtn.type = "button";
@@ -262,7 +267,10 @@ function membersSection(view: SquadPanelView, squad: SquadPayload) {
   return {
     element: membersCard,
     updateMembers(members: SquadPayload["members"]) {
+      if (members.length !== squad.members.length || members.some((member, i) =>
+        member.id !== squad.members[i]?.id || member.homeSquad !== squad.members[i]?.homeSquad)) return false;
       for (const member of members) memberUpdates.get(member.id)?.(member);
+      return true;
     },
   };
 }
@@ -424,6 +432,7 @@ function assignSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
   const memberSelect = el("select", "cs-native-select");
   memberSelect.setAttribute("aria-label", "Assign to member");
   for (const member of squad.members) {
+    if (member.homeSquad) continue;
     const opt = el("option", undefined, member.name);
     opt.value = member.id;
     memberSelect.append(opt);
@@ -568,7 +577,9 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
         ...(workboardChange ? { workboardChange } : {}),
       });
       if (isCurrent(seq) && result?.squad?.id === squadId) {
-        roster?.updateMembers(result.squad.members);
+        if (roster && !roster.updateMembers(result.squad.members)) {
+          roster = membersSection(view, result.squad, roster.element);
+        }
         renderLive(result.squad);
       }
     } catch {

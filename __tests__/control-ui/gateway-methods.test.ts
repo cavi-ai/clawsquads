@@ -14,6 +14,8 @@ import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { SquadRegistry } from "../../src/squad/squad-registry.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
+import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
+import { baseSquads } from "../helpers/multi-team-squads.js";
 
 function sampleManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
   return {
@@ -149,6 +151,52 @@ describe("every clawsquads gateway method answers the same protocol errors", () 
 });
 
 describe("gateway-methods", () => {
+  const { writeRegistry } = createMultiTeamHarness();
+
+  it("keeps host, inherited and changed agent models on a cold session lookup", async () => {
+    const h = harness(sampleManifest({
+      coordinator: { id: "director", role: "lead", model: "provider/old" },
+      specialists: [
+        { id: "writer", role: "writer", source: "host" },
+        { id: "editor", role: "editor", source: "host" },
+      ],
+    }), {
+      getLiveCached: () => undefined,
+      readHostConfig: () => ({ agents: {
+        defaults: { model: { primary: "provider/default" } },
+        entries: { director: { model: { primary: "provider/current" } }, writer: { model: "provider/text" }, editor: {} },
+      } }),
+    });
+    expect(await h.call("clawsquads.squad.forSession", { agentId: "writer", preferCachedLive: true }))
+      .toMatchObject({ ok: true, payload: { squad: { members: [
+        { id: "director", model: "provider/current" },
+        { id: "writer", model: "provider/text" },
+        { id: "editor", model: "provider/default" },
+      ] } } });
+  });
+
+  it("follows shared work to the authorized squad without redirecting revoked work home", async () => {
+    const { home, alpha, beta } = baseSquads();
+    const h = harness(home, {
+      registry: await writeRegistry([home, alpha, beta]),
+      readHostConfig: () => ({ agents: { entries: { scout: { model: "provider/current" } } } }),
+    });
+    const lookup = (key: string) => h.call("clawsquads.squad.forSession", { sessionKey: "agent:scout:" + key });
+    expect(await lookup("main")).toMatchObject({ payload: { matched: true, squad: { id: home.id } } });
+    expect(await h.call("clawsquads.squad.forSession", { agentId: "beta-lead", sessionKey: "agent:scout:clawsquads:alpha-team:card:c1" }))
+      .toMatchObject({ payload: { agentId: "scout", squad: { id: alpha.id, members: expect.arrayContaining([
+        expect.objectContaining({ id: "scout", homeSquad: home.id, model: "provider/current", laneCount: 0 }),
+      ]) } } });
+    expect(await h.call("clawsquads.squad.status", { squadId: beta.id }))
+      .toMatchObject({ payload: { squad: { members: expect.not.arrayContaining([expect.objectContaining({ id: "scout" })]) } } });
+    for (const key of ["clawsquads:alpha-team:card:c1", "clawsquads:alpha-team:wf:test", "subagent:workboard-alpha-team-c1"]) {
+      expect(await lookup(key)).toMatchObject({ payload: { matched: true, squad: { id: alpha.id } } });
+    }
+    for (const key of ["clawsquads:beta-team:card:c1", "clawsquads:missing:card:c1", "subagent:workboard-beta-team-c1"]) {
+      expect(await lookup(key)).toMatchObject({ payload: { matched: false, squad: null } });
+    }
+  });
+
   it("registers all 13 clawsquads gateway methods with correct scopes", () => {
     const h = harness();
     expect([...h.entries.keys()]).toEqual([...CLAWSQUADS_GATEWAY_METHODS]);

@@ -12,6 +12,7 @@ import { isManifestHistoryAction } from "../panel/panel-actions/history-actions.
 import { listConfiguredMcpServers, runMcpProfilePreview, runMcpServerProbe } from "../../actions/mcp-actions.js";
 import { isVoiceAction, runVoiceAction } from "../voice/voice-actions.js";
 import { liveSwapRefusal } from "../../host/gateway-active-work.js";
+import { listHostModelsFull } from "../../squad/health/squad-doctor.js";
 import { generateSquadOpenShellPolicies } from "../../host/openshell/openshell-policy.js";
 import { ASYNC_PANEL_ACTIONS, MAX_EDIT_BODY_BYTES } from "./constants.js";
 import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
@@ -188,7 +189,8 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
         run,
         callGateway: ctx.directGateway,
         readAgentSkills,
-        readModelCatalog: async () => {
+        readModelCatalog: async (agentId) => {
+          if (agentId) return listHostModelsFull(run, { agentId, callGateway: ctx.directGateway });
           const { models } = await ctx.getCatalog(getManifest());
           if (!models.ok) throw new Error(models.reason);
           return models.data;
@@ -235,6 +237,10 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
           for (const failure of failures) ctx.warn(`clawsquads: member docs not updated: ${failure}`);
           return { ...saved, warnings: failures.map((failure) => `Saved. Member docs not updated: ${failure}`) };
         }
+      } else if (parsed.action === "model-suggest-apply") {
+        registry.invalidate();
+        ctx.expireCatalog();
+        ctx.expireLive(current);
       } else if (saved.ok) {
         registry.invalidate();
       }

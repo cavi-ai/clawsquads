@@ -15,6 +15,7 @@ type SquadMemberPayload = {
   role: string;
   domain: string | null;
   model?: string | null;
+  homeSquad?: string;
   laneCount?: number;
   known: boolean | null;
 };

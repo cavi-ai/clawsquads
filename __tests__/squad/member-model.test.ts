@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { explainMemberModel, preferredSpawnModel, recommendRoleModel, roleModelInputs } from "../../src/squad/routing/member-model.js";
+import { prepareMemberModels } from "../../src/squad/routing/member-model-write.js";
 
 const parsed = parseSquadManifest({
   schemaVersion: 1, id: "crew", sharedDir: "/srv/crew/shared", privateRoot: "/srv/crew/private",
@@ -26,7 +27,61 @@ const host = {
   },
 };
 
+describe("explicit model changes", () => {
+  function setup() {
+    const hostConfig = structuredClone(host);
+    const deps = {
+      hostConfig,
+      catalog: async () => [{ key: "local/planned", available: true, local: true }],
+      mutateConfig: async ({ mutate }: { mutate: (draft: Record<string, unknown>) => void }) => mutate(hostConfig),
+    };
+    return { deps, entries: hostConfig.agents.entries };
+  }
+
+  it("refuses an attached member, an unavailable model and a concurrent primary change", async () => {
+    const { deps, entries } = setup();
+    await expect(prepareMemberModels(manifest, manifest, ["reader"], deps)).rejects.toThrow(/Cannot change/);
+    await expect(prepareMemberModels(manifest, manifest, ["lead"], { ...deps, catalog: async () => [] })).rejects.toThrow(/unavailable/);
+    const write = await prepareMemberModels(manifest, manifest, ["lead"], deps);
+    entries.lead.model.primary = "local/newer";
+    await expect(write!()).rejects.toThrow(/changed/);
+    expect(entries.lead.model.primary).toBe("local/newer");
+  });
+
+  it("clears only the primary on an explicit return to inheritance", async () => {
+    const { deps, entries } = setup();
+    Object.assign(entries.lead.model, { fallbacks: ["local/backup"] });
+    const next = structuredClone(manifest);
+    delete next.coordinator.model;
+    const write = await prepareMemberModels(manifest, next, ["lead"], deps);
+    await write!();
+    expect(entries.lead.model).toEqual({ fallbacks: ["local/backup"] });
+    expect(explainMemberModel(next, "lead", deps.hostConfig).model).toBe("host/default");
+  });
+
+  it("pins local-only model, utility and child routes only for the selected agent", async () => {
+    const { deps, entries } = setup();
+    const strict = { ...manifest, modelRouting: "local-only" as const };
+    const write = await prepareMemberModels(strict, strict, ["lead"], deps);
+    await write!();
+    const route = { primary: "local/planned", fallbacks: [] };
+    expect(entries.lead).toMatchObject({ model: route, utilityModel: route, subagents: { model: route.primary } });
+    expect(entries.reader).toEqual({});
+    expect(entries["crew-eph-lookup"]).toEqual(host.agents.entries["crew-eph-lookup"]);
+  });
+});
+
 describe("configured and requested models", () => {
+  it("uses the specialist's current primary when the role model has changed in OpenClaw", () => {
+    const squad = { ...manifest, modelRouting: "prefer-local" as const };
+    const config = { agents: {
+      defaults: { subagents: { model: "provider/global" } },
+      entries: { builder: { model: { primary: "provider/current" } } },
+    } };
+    expect(preferredSpawnModel(squad, { agentId: "builder" }, config, "lead")).toBe("provider/current");
+    expect(explainMemberModel(squad, "builder", config, { spawn: true }).model).toBe("provider/current");
+  });
+
   it("keeps a managed specialist's assigned model ahead of inherited child defaults", () => {
     const squad = { ...manifest, modelRouting: "prefer-local" as const };
     const cfg = { agents: {
