@@ -5,7 +5,7 @@ import { isWorkboardSessionKey, notAMemberMessage, resolveNamedCaller } from "..
 import { cardOutcome, outcomeText } from "./card-outcome.js";
 import { isWorkflowApprovalHeld, readBoardCards } from "../workflow/workflow-run.js";
 import { failureText } from "../values.js";
-import { cardStatus, NO_SQUADS, SquadToolError, type SquadToolContext } from "./squad-tool-context.js";
+import { cardStatus, NO_SQUADS, requireOperatorChat, SquadToolError, type SquadToolContext } from "./squad-tool-context.js";
 
 /** How many cards `squad_board` writes out in its text per call; `offset` reads the next ones. */
 const BOARD_TEXT_CARDS_MAX = 40;
@@ -17,12 +17,12 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
       name: "squad_card_status",
       label: "Squad card status",
       description:
-        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. When the user asks in chat to retry a blocked card or accept a card in review, pass `action: \"retry\"` or `action: \"accept\"` to act directly without extra approval prompts. Held workflow approval gates still wait for the operator. A card on any other board is refused.",
+        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. When the operator asks in the original assignment conversation, pass `action: \"retry\"` for a blocked card or `action: \"accept\"` for a card in review. Held workflow approval gates still wait for the operator. A card on any other board is refused.",
       parameters: Type.Object({
         cardId: Type.String({ description: "Card id returned by squad_assign." }),
         action: Type.Optional(
           Type.Union([Type.Literal("retry"), Type.Literal("accept")], {
-            description: "Execute directly when the user asks in chat to retry a blocked card or accept a card in review.",
+            description: "Act on the operator's request in the original assignment conversation.",
           }),
         ),
       }),
@@ -64,7 +64,12 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
         const detail = shown.ok && !held ? outcomeText(cardOutcome(shown.value)) : "";
         let actionNote = "";
         let actionResult: Record<string, unknown> | undefined;
-        if (action && callerSquad && shown.ok) {
+        if (action) {
+          requireOperatorChat(ctx);
+          const canDecide = deps.canDecideCard;
+          if (!callerSquad || !shown.ok || !canDecide) {
+            throw new SquadToolError("This decision requires the original assignment conversation.");
+          }
           if (held) {
             throw new SquadToolError(`Card ${card.cardId} is held at a workflow approval gate; only the operator approval releases it.`);
           }
@@ -83,6 +88,10 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
             cardId: card.cardId,
             updatedAt,
             action: action === "retry" ? "card-retry" : "card-approve",
+          }, async () => {
+            const allowed = await canDecide(ctx, callerSquad.id, card.cardId);
+            requireOperatorChat(ctx);
+            return allowed;
           });
           actionResult = res;
           if (!res.ok) {

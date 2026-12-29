@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import type { OpenClawPluginApi } from "../../api.js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
+import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
+import { openLedger } from "../../src/ledger/store.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { routerFor } from "../../src/squad/squad-registry.js";
 import { registerSquadWorkflowRunTool } from "../../src/workflow/workflow-run-tool.js";
+import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
+import { boardList, harness } from "../helpers/panel-actions-harness.js";
 
 function squadManifest(): SquadManifest {
   return {
@@ -14,6 +18,7 @@ function squadManifest(): SquadManifest {
     coordinator: { id: "margaret", role: "Coordinator" },
     specialists: [{ id: "rev", role: "Recovery" }],
     ephemerals: [],
+    sandbox: { enabled: false },
     workflows: [
       {
         id: "shift-pipeline",
@@ -28,34 +33,53 @@ function squadManifest(): SquadManifest {
   };
 }
 
-function setup(startWorkflow = vi.fn(async () => ({
-  ok: true as const,
-  workflowId: "shift-pipeline",
-  run: 2,
-  created: [{ stepId: "run", cardId: "c-run", runner: "margaret", parents: [] }],
-  reused: [{ stepId: "record", cardId: "c-rec", runner: "rev", parents: ["c-run"] }],
-  started: ["run"],
-  startFailures: [],
-}))) {
+function setup() {
   const manifest = squadManifest();
+  const workflow = manifest.workflows![0]!;
+  manifest.ephemerals = [{ id: "manual", purpose: "Check the recorded results" }];
+  workflow.steps.push({ id: "check", title: "Check results", runner: "manual" });
+  const consumer = { ...squadManifest(), id: "consumer", coordinator: { id: "lead" },
+    sharedMembers: [{ id: "margaret", homeSquad: "career" }], workflows: [] };
+  manifest.coordinator.sharedWith = [consumer.id];
   const registry = {
-    get: (id: string) => (id === manifest.id ? { manifest, path: "/tmp/squad.json" } : undefined),
+    get: (id: string) => id === manifest.id ? { manifest } : id === consumer.id ? { manifest: consumer } : undefined,
     byMember: (id: string) => (id === "margaret" || id === "rev" ? { manifest, path: "/tmp/squad.json" } : undefined),
-    list: () => [{ id: manifest.id, manifest, path: "/tmp/squad.json" }],
+    list: () => [{ id: manifest.id, manifest }, { id: consumer.id, manifest: consumer }],
   };
   const router = routerFor(registry as never);
-  const onAssignment = vi.fn(async () => {});
-  let factory: ((ctx: { agentId?: string; sessionKey?: string; sessionId?: string }) => {
+  const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
+  const ledger = openLedger(":memory:");
+  onTestFinished(() => ledger.close());
+  const notices = ledger.notificationState()!;
+  const initial = { id: "c-run", status: "todo", agentId: "margaret", labels: workflowCardLabels(workflow, "run", false),
+    metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "run") } } };
+  const startCard = vi.fn(async (cardId: string) => {
+    expect(notices.target(`card:${cardId}`, manifest.id)).toMatchObject({ target });
+    expect(notices.target("card:c-record", manifest.id)).toMatchObject({ target });
+    return { ok: true as const };
+  });
+  const { deps } = harness({
+    run: async () => boardList(initial),
+    readHostConfig: () => ({ agents: { list: [{ id: "margaret" }, { id: "rev" }] } }),
+    createLinkedCard: async () => ({ ok: true, cardId: "c-record" }),
+    startCard, ledger,
+  }, manifest);
+  const startWorkflow = vi.fn<Parameters<typeof registerSquadWorkflowRunTool>[1]["startWorkflow"]>(
+    (squad, workflowId, authorizeAssignment) =>
+      runPanelAction({ ...deps, authorizeAssignment }, "workflow-start", { workflowId }),
+  );
+  let factory: ((ctx: OpenClawPluginToolContext) => {
     name: string;
     execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown> }>;
   }) | undefined;
   const api = {
     registerTool(f: typeof factory) { factory = f; },
   } as unknown as OpenClawPluginApi;
-  registerSquadWorkflowRunTool(api, { router, startWorkflow, onAssignment });
-  const call = (agentId: string | undefined, params: unknown) =>
-    factory!({ agentId, sessionKey: "agent:margaret:main", sessionId: "chat-1" }).execute("t1", params);
-  return { call, startWorkflow, onAssignment };
+  registerSquadWorkflowRunTool(api, { router, startWorkflow, captureSession: async () => target });
+  const call = (agentId: string | undefined, params: unknown, sessionKey = target.sessionKey) =>
+    factory!({ agentId, sessionKey, sessionId: target.sessionId, senderIsOwner: true,
+      inputProvenance: { kind: "external_user" } }).execute("t1", params);
+  return { call, startWorkflow, startCard };
 }
 
 describe("squad_workflow_run", () => {
@@ -72,25 +96,19 @@ describe("squad_workflow_run", () => {
   it("starts a saved workflow immediately and binds created/reused cards to the calling session", async () => {
     const h = setup();
     const res = await h.call("margaret", { workflowId: "shift-pipeline" });
-    expect(h.startWorkflow).toHaveBeenCalledWith(expect.objectContaining({ id: "career" }), "shift-pipeline");
-    expect(h.onAssignment).toHaveBeenCalledTimes(2);
-    expect(h.onAssignment).toHaveBeenNthCalledWith(
-      1,
-      { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1" },
-      "career",
-      "c-run",
-      expect.any(Number),
-      undefined,
-    );
-    expect(h.onAssignment).toHaveBeenNthCalledWith(
-      2,
-      { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1" },
-      "career",
-      "c-rec",
-      expect.any(Number),
-      ["c-run"],
-    );
-    expect(res.content[0]!.text).toContain("run 2 is active: 1 started (run), 1 created, 1 reused.");
+    expect(h.startCard).toHaveBeenCalledOnce();
+    expect(res.content[0]!.text).toContain("run 1 is active: 1 started (run), 1 created, 1 reused.");
+    expect(res.details.guidance).toMatchObject([{ stepId: "check", runner: "manual" }]);
+  });
+
+  it("resolves a borrowed worker's consumer squad and refuses to start from a worker session", async () => {
+    const h = setup();
+    const session = "agent:margaret:clawsquads:consumer:card:assigned";
+    expect((await h.call("margaret", {}, session)).details).toMatchObject({ squad: "consumer", workflows: [] });
+    await expect(h.call("margaret", { workflowId: "shift-pipeline" }, session)).rejects.toThrow(/No workflow.*consumer/);
+    await expect(h.call("margaret", { workflowId: "shift-pipeline" },
+      "agent:margaret:clawsquads:career:card:assigned")).rejects.toThrow(/operator conversation/);
+    expect(h.startWorkflow).not.toHaveBeenCalled();
   });
 
   it("refuses unknown workflows and non-members cleanly", async () => {

@@ -389,11 +389,22 @@ function summarizeStepDiff(prev: SquadWorkflowStep, next: SquadWorkflowStep): st
   const prevNeeds = (prev.needs ?? []).join(", ");
   const nextNeeds = (next.needs ?? []).join(", ");
   if (prevNeeds !== nextNeeds) diffs.push(`needs [${prevNeeds || "none"}] → [${nextNeeds || "none"}]`);
-  if ((prev.check ?? "") !== (next.check ?? "")) diffs.push(`check updated`);
+  if (prev.notes !== next.notes) diffs.push(next.notes ? "instructions updated" : "instructions removed");
+  if (prev.priority !== next.priority) diffs.push(`priority ${prev.priority ?? "default"} → ${next.priority ?? "default"}`);
+  if (prev.ephemeral !== next.ephemeral || prev.ephemeralMode !== next.ephemeralMode) {
+    diffs.push(`profile ${describeStepProfile(prev) ?? "none"} → ${describeStepProfile(next) ?? "none"}`);
+  }
+  if (JSON.stringify(prev.inputs ?? []) !== JSON.stringify(next.inputs ?? [])) diffs.push(next.inputs?.length ? "inputs updated" : "inputs removed");
+  if (JSON.stringify(prev.outputs ?? []) !== JSON.stringify(next.outputs ?? [])) diffs.push(next.outputs?.length ? "outputs updated" : "outputs removed");
+  if (prev.check !== next.check) diffs.push(next.check ? "check updated" : "check removed");
   if ((prev.approval?.prompt ?? "") !== (next.approval?.prompt ?? "")) {
     diffs.push(next.approval ? (prev.approval ? "approval prompt updated" : "added approval gate") : "REMOVED approval gate");
   }
   return diffs;
+}
+
+function describeStepProfile(step: SquadWorkflowStep): string | undefined {
+  return step.ephemeral && `${step.ephemeral} (${step.ephemeralMode ?? "delegate"})`;
 }
 
 /** Human-readable workflow change summary for native OpenClaw approvals and notices. */
@@ -409,10 +420,15 @@ export function formatWorkflowProposalDetail(
   if (submittedBy) lines.push(`Submitted by: ${submittedBy}`);
   if (workflow.goal) lines.push(`Goal: ${workflow.goal}`);
   if (workflow.project) lines.push(`Project: ${workflow.project}`);
+  if (workflow.engine) lines.push(`Engine: ${workflow.engine}`);
   if (previous) {
     const prevById = new Map(previous.steps.map((s) => [s.id, s]));
     const nextById = new Map(workflow.steps.map((s) => [s.id, s]));
     const changes: string[] = [];
+    if (previous.name !== workflow.name) changes.push(workflow.name ? "Workflow name updated" : "Workflow name removed");
+    if (previous.goal !== workflow.goal) changes.push(workflow.goal ? "Goal updated" : "Goal removed");
+    if (previous.project !== workflow.project) changes.push(`Project ${previous.project ?? "squad-wide"} → ${workflow.project ?? "squad-wide"}`);
+    if (previous.engine !== workflow.engine) changes.push(`Engine ${previous.engine ?? "default"} → ${workflow.engine ?? "default"}`);
     for (const step of workflow.steps) {
       const old = prevById.get(step.id);
       if (!old) changes.push(`+ step "${step.id}" (${step.runner}): ${step.title}`);
@@ -433,9 +449,12 @@ export function formatWorkflowProposalDetail(
       step.inputs?.length ? `inputs: ${step.inputs.join(", ")}` : undefined,
       step.outputs?.length ? `outputs: ${step.outputs.join(", ")}` : undefined,
       step.check ? `verify: ${step.check}` : undefined,
-      step.approval ? "approval gate" : undefined,
+      step.priority ? `priority: ${step.priority}` : undefined,
+      step.ephemeral ? `profile: ${describeStepProfile(step)}` : undefined,
+      step.approval ? `approval gate: ${step.approval.prompt}` : undefined,
     ].filter(Boolean);
     lines.push(`${idx + 1}. ${step.title} (${step.runner})${tags.length ? ` [${tags.join("; ")}]` : ""}`);
+    if (step.notes) lines.push(`   Instructions: ${JSON.stringify(step.notes)}`);
   });
   return lines.join("\n");
 }

@@ -67,12 +67,16 @@ export function assignmentAuthority(input: unknown, authorize: GatewayRequestHan
 export function runBoardWrite(
   deps: SquadGatewayMethodDeps, manifest: SquadManifest, action: "workflow-start" | "workflow-approve" | "assign" | "card-approve" | "card-retry",
   args: Record<string, unknown>, options: Pick<PanelActionDeps, "approvalVia" | "clipIngest" | "authorizeAssignment"> = {},
+  authorizeCardDecision?: () => Promise<boolean>,
 ) {
   const write = async () => {
     const latest = deps.registry.get(manifest.id)?.manifest;
     if (!latest) return { ok: false as const, errors: ["This squad is no longer available"] };
     if (options.approvalVia === "prompt" && latest.modelRouting === "local-only") {
       return { ok: false as const, errors: ["Review local-only workflow approvals in ClawSquads."] };
+    }
+    if (authorizeCardDecision && !await authorizeCardDecision()) {
+      return { ok: false as const, errors: ["This decision requires the original assignment conversation."] };
     }
     try {
       return await runPanelAction({ ...panelDepsFor(deps, latest), ...options }, action, args);

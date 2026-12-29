@@ -229,7 +229,7 @@ describe("squad_workflow_propose tool", () => {
     const { call, store } = setup();
     const result = await call("scout", { workflow: workflow() });
     expect(result.details).toEqual({ ok: true, squad: "career", workflowId: "job-hunt", pending: true });
-    expect(result.content[0]!.text).toMatch(/approval request showing the workflow changes was sent in OpenClaw/);
+    expect(result.content[0]!.text).toContain("Review the proposal in the Workshop.");
     const [entry] = await store.list("career");
     expect(entry).toMatchObject({ submittedBy: "scout" });
     expect(entry!.workflow.id).toBe("job-hunt");

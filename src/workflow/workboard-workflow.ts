@@ -197,6 +197,15 @@ async function startVerifiedWorkflow(
   if (!holds.ok) return holds;
   const { heldSteps, awaitingApproval, pendingApprovals, unavailableApproval } = holds;
 
+  const origin = await deps.authorizeAssignment?.();
+  if (deps.authorizeAssignment && !origin) return fail("OpenClaw could not verify this conversation. Reopen it and try again.");
+  const notices = origin && deps.ledger?.notificationState();
+  if (origin && !notices) return fail("Session notifications are unavailable.");
+  const assignedAt = (deps.now ?? Date.now)();
+  const rememberCard = (cardId: string) => {
+    if (origin && notices) notices.rememberAssignment(manifest.id, cardId, origin, manifest.modelRouting === "local-only" || !!origin.localOnly, assignedAt);
+  };
+
   // Restore existing holds even when the approval record cannot be read.
   for (const stepId of awaitingApproval) {
     const card = state.cards.get(stepId);
@@ -232,6 +241,7 @@ async function startVerifiedWorkflow(
       if (existing) {
         cardIdByStep.set(stepId, existing.id);
         reused.push(stepId);
+        if (!existing.archived && !doneCardIds.has(existing.id)) rememberCard(existing.id);
         if (held || existing.archived) continue;
         if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
         const card = byCardId.get(existing.id);
@@ -267,6 +277,7 @@ async function startVerifiedWorkflow(
       if (!result.ok) {
         return { ok: false, errors: [`step ${stepId}: ${failureText(result)}`] };
       }
+      rememberCard(result.cardId);
       cardIdByStep.set(stepId, result.cardId);
       const entry = { stepId, cardId: result.cardId, runner: step.runner, parents };
       created.push(entry);
