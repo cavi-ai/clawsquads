@@ -308,6 +308,58 @@ describe("adapter-first workflow engine UX", () => {
     expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 3 });
   });
 
+  it("refuses to rebind a held card after its project workspace changes", async ({ onTestFinished }) => {
+    const { dir, manifest, workflow } = await makeSquad();
+    manifest.projects = [{ id: "first", path: path.join(dir, "first") }, { id: "second", path: path.join(dir, "second") }];
+    workflow.project = "first";
+    workflow.steps[0]!.approval = { prompt: "Start the plan?" };
+    const ledger = openLedger(":memory:");
+    onTestFinished(() => ledger.close());
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "planned" }] } }), stderr: "" });
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    const { deps } = harness({ run, ledger, workboard: board }, manifest);
+    expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id, engine: "workboard" })).toMatchObject({ ok: true });
+    const listed = await board.listCards(manifest.id);
+    if (!listed.ok || !listed.value[0]) throw new Error("Missing held card");
+    const cardId = String(listed.value[0].id);
+    const labels = (listed.value[0].labels as string[]).filter(label => !label.startsWith("clawsquads:v:"));
+    expect(await board.updateCard({ id: cardId, patch: { labels } })).toMatchObject({ ok: true });
+    const before = await buildLiveData(manifest, {}, { run, workboard: board });
+    const gate = before.cards.ok && before.cards.data.pendingApprovals?.[0];
+    if (!gate) throw new Error("Missing approval for the original workspace");
+
+    workflow.project = "second";
+    const after = await buildLiveData(manifest, {}, { run, workboard: board });
+    expect.soft(after.cards).toMatchObject({ ok: true, data: { pendingApprovals: [] } });
+    expect(await runPanelAction(deps, "workflow-approve", { ...gate, revision: workflowRevision(workflow) })).toMatchObject({ ok: false });
+    expect(await board.showCard(cardId)).toMatchObject({ ok: true, value: { status: "blocked", labels } });
+  });
+
+  it("offers fresh review for a scheduled OpenShell handoff after its parent completes", async ({ onTestFinished }) => {
+    const { dir, manifest, workflow } = await makeSquad();
+    workflow.steps.push({ id: "release", title: "Release", runner: "dev", needs: ["plan"],
+      outputs: ["release.md"], approval: { prompt: "Release?" } });
+    const ledger = openLedger(":memory:");
+    onTestFinished(() => ledger.close());
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "planned" }] } }), stderr: "" });
+    const board = createInternalBoardPort({ stateDir: dir, run });
+    const { deps } = harness({ run, ledger, workboard: board }, manifest);
+    expect(await runPanelAction(deps, "workflow-start", { workflowId: workflow.id, engine: "workboard" })).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(manifest.id);
+    const listed = await board.listCards(manifest.id);
+    const held = listed.ok && listed.value.find(card => card.title === "Release");
+    if (!held) throw new Error("Missing held card");
+    expect(held).toMatchObject({ status: "scheduled", notes: expect.stringContaining("squad_handoff") });
+    const cardId = String(held.id);
+    const labels = (held.labels as string[]).filter(label => !label.startsWith("clawsquads:v:"));
+    expect(await board.updateCard({ id: cardId, patch: { labels } })).toMatchObject({ ok: true });
+    const live = await buildLiveData(manifest, {}, { run, workboard: board });
+    const gate = live.cards.ok && live.cards.data.pendingApprovals?.[0];
+    expect(gate).toMatchObject({ cardId, stepId: "release", rebind: true });
+    if (!gate) throw new Error("Missing approval after prerequisite completion");
+    expect(await runPanelAction(deps, "workflow-approve", gate)).toMatchObject({ ok: true, started: ["release"] });
+  });
+
   it("resumes the saved Direct approval from fresh live data and updates its original mirror", async () => {
     const { dir, manifest, workflow } = await makeSquad();
     workflow.id = "review";
@@ -339,6 +391,8 @@ describe("adapter-first workflow engine UX", () => {
     expect(workflowReviewQueue(undefined, loaded.directApprovals).all).toEqual([approval]);
     expect(workflowReviewQueue([mirroredGate], loaded.directApprovals).all).toEqual([approval]);
     expect(workflowReviewQueue([mirroredGate], [{ ...approval, stale: true }]).all).toEqual([]);
+    const independentGate = { ...mirroredGate, cardId: "independent-workboard-card" };
+    expect(workflowReviewQueue([independentGate], [{ ...approval, cardId: undefined }]).workboard).toEqual([independentGate]);
 
     expect(loaded.cards).toMatchObject({
       ok: true,

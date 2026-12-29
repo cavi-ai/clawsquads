@@ -5,7 +5,6 @@ import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
-import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
 import { authorizedSharedHome } from "../squad/squad-registry.js";
@@ -31,6 +30,7 @@ import {
   isQueuedStatus,
   readBoardCards,
   releaseWorkflowStepCard,
+  workflowCardHandoff,
   workflowHoldStatus,
   withWorkflowRunLock,
 } from "./workflow-run.js";
@@ -173,11 +173,7 @@ async function startVerifiedWorkflow(
 
   const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
   const orderedSteps = waves.flat().map((id) => stepById.get(id)!);
-  const handoff = !usesOpenShellHandoff(manifest, hostConfig, workflow)
-    ? false
-    : adapterId === "openclaw"
-      ? "workboard"
-      : "internal";
+  const handoff = workflowCardHandoff(manifest, workflow, hostConfig, adapterId);
   const byCardId = new Map(board.cards.map((card) => [card.id, card]));
   const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
   const manualSteps = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));
@@ -328,10 +324,11 @@ async function decideWorkflowGate(
   if (approve && (!ledger || ledger.unavailable)) {
     return { ok: false, errors: [`The approval record is unavailable: ${ledger?.unavailable ?? "no ledger"}`] };
   }
-  const { port } = resolveBoardPort(manifest, {
+  const hostConfig = deps.readHostConfig?.();
+  const { adapterId, port } = resolveBoardPort(manifest, {
     run: deps.run,
     callGateway: deps.callGateway,
-    hostConfig: deps.readHostConfig?.(),
+    hostConfig,
     readHostConfig: deps.readHostConfig,
     squadForMember: (id) => deps.registry?.byMember(id)?.manifest,
     workboard: deps.workboard,
@@ -352,7 +349,8 @@ async function decideWorkflowGate(
   const current = deps.getManifest();
   const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
   const binding = approvalBinding(workflow, state, step.id);
-  const held = reviewableApproval(workflow, state, step, binding.revision);
+  const held = current && reviewableApproval(current, workflow, state, step, binding.revision,
+    workflowCardHandoff(current, workflow, hostConfig, adapterId));
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision ||
       args.cardId !== binding.cardId || args.updatedAt !== binding.updatedAt ||

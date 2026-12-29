@@ -606,6 +606,11 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     approvalChanged = true;
     scheduleRefresh();
   });
+  const settled = ctx.host.onEvent?.("plugin.clawsquads.approval-settled", (payload) => {
+    if ((payload as { squadId?: string } | null)?.squadId !== activeSquadId) return;
+    approvalChanged = true;
+    scheduleRefresh();
+  });
   const onAbort = () => {
     if (disposed) return;
     disposed = true;
@@ -613,6 +618,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     unsubscribe?.();
     approval?.();
     resolved?.();
+    settled?.();
     root.remove();
   };
   ctx.signal.addEventListener("abort", onAbort, { once: true });

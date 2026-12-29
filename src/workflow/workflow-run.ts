@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { resolveStateDir } from "../../api.js";
 import { workboardPort, type WorkboardPort } from "../host/host-port.js";
+import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import type { TaskLink } from "../ledger/quality.js";
 import type { LedgerWorkflowApproval } from "../ledger/store.js";
 import { withWriteLock } from "../memory/fact-file.js";
@@ -14,8 +15,9 @@ import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
+import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
-import { fail, type Failure } from "../values.js";
+import { asRecord, fail, type Failure } from "../values.js";
 import { isDirectWorkflowCard, parseWorkflowCardKey, workflowCardKey, workflowLinkOfCard, type WorkflowBoardCard } from "./workflow-card-link.js";
 import { recordedWorkflowRevision, workflowRevision, workflowRevisionTags, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
 
@@ -87,7 +89,7 @@ export async function readBoardCards(
 export type WorkflowStepCard = {
   id: string; createdAt?: number; completedAt?: number; updatedAt?: number;
   status: unknown; archived: boolean; labels: string[]; awaitingApproval: boolean; direct?: true;
-  unversioned?: Pick<WorkflowBoardCard, "agentId" | "title" | "notes">;
+  unversioned?: Pick<WorkflowBoardCard, "agentId" | "title" | "notes" | "workspace">;
 };
 type WorkflowCards = { run: number; cards: Map<string, WorkflowStepCard> };
 export type WorkflowRunState = { run: number; cards: Map<string, WorkflowStepCard>; doneCardIds: Set<string>; stale?: string };
@@ -120,7 +122,8 @@ export function latestWorkflowCards(squadId: string, cards: readonly WorkflowBoa
       labels,
       awaitingApproval,
       ...(awaitingApproval && !direct && !workflowRevisionTags(card).length ? {
-        unversioned: { agentId: card.agentId, title: card.title, notes: card.notes },
+        unversioned: { agentId: card.agentId, title: card.title, notes: card.notes,
+          workspace: asRecord(asRecord(card.metadata)?.automation)?.workspace },
       } : {}),
       ...(direct ? { direct: true as const } : {}),
     });
@@ -273,15 +276,28 @@ export function heldApproval(workflow: SquadWorkflow, state: WorkflowCards, step
   };
 }
 
-/** Only an explicit new decision can bind a matching, still-blocked card without a revision.
+function workflowProject(manifest: SquadManifest, workflow: SquadWorkflow) {
+  return workflow.project ? listProjects(manifest).find((project) => project.id === workflow.project) : undefined;
+}
+
+export function workflowCardHandoff(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig: unknown, adapterId = resolveBoardAdapterId(manifest, hostConfig)): HandoffInstructionMode {
+  return usesOpenShellHandoff(manifest, hostConfig, workflow) && (adapterId === "openclaw" ? "workboard" : "internal");
+}
+
+/** Only an explicit new decision can bind a matching, still-held card without a revision.
  * Keep heldApproval strict for dispatch, tool calls and replay of earlier approvals. */
-export function reviewableApproval(workflow: SquadWorkflow, state: WorkflowCards, step: SquadWorkflowStep, revision: string) {
+export function reviewableApproval(manifest: SquadManifest, workflow: SquadWorkflow, state: WorkflowCards, step: SquadWorkflowStep, revision: string, handoff: HandoffInstructionMode) {
   const card = state.cards.get(step.id);
   const brief = card?.unversioned;
   if (!card || !brief) return heldApproval(workflow, state, step, revision);
-  if (!step.approval || card.archived || card.status !== "blocked" || card.updatedAt === undefined ||
+  if (!step.approval || card.archived || (card.status !== "blocked" && card.status !== "scheduled") || card.updatedAt === undefined ||
       !card.labels.includes(workflowStepLabel(workflow.id, step.id)) || brief.agentId !== step.runner ||
-      brief.title !== step.title || (brief.notes ?? "") !== (formatStepCardNotes(step) ?? "")) return undefined;
+      brief.title !== step.title || (brief.notes ?? "") !== (formatStepCardNotes(step, manifest, handoff)?.trim() ?? "")) return undefined;
+  const project = workflowProject(manifest, workflow);
+  const workspace = asRecord(brief.workspace);
+  if (workflow.project) {
+    if (!project || project.isolate === "worktree" || workspace?.kind !== "dir" || workspace.path !== path.resolve(project.path.trim())) return undefined;
+  } else if (brief.workspace !== undefined) return undefined;
   return {
     workflowId: workflow.id, stepId: step.id, run: state.run, revision, cardId: card.id, updatedAt: card.updatedAt,
     title: step.title, prompt: step.approval.prompt, agentId: step.runner, rebind: true,
@@ -289,7 +305,7 @@ export function reviewableApproval(workflow: SquadWorkflow, state: WorkflowCards
 }
 
 /** Held cards the operator can release now, including a retry after a recorded approval failed to release its card. */
-export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflows: ReadonlyMap<string, WorkflowCards>): PendingWorkflowApproval[] {
+export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflows: ReadonlyMap<string, WorkflowCards>, hostConfig?: unknown): PendingWorkflowApproval[] {
   const pending: PendingWorkflowApproval[] = [];
   const ephemerals = new Set(manifest.ephemerals.map(({ id }) => id));
   const approved = new Set<string>();
@@ -298,10 +314,11 @@ export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflow
     if (!latest || workboardDependencyErrors(workflow.steps, ephemerals).length) continue;
     const state = currentRun(latest, workflow);
     if (state.stale) continue;
+    const handoff = workflowCardHandoff(manifest, workflow, hostConfig);
     let revision: string | undefined;
     for (const step of workflow.steps) {
       if (!step.approval || !state.cards.get(step.id)?.awaitingApproval || ephemerals.has(step.runner)) continue;
-      const held = reviewableApproval(workflow, state, step, revision ??= workflowRevision(workflow));
+      const held = reviewableApproval(manifest, workflow, state, step, revision ??= workflowRevision(workflow), handoff);
       if (!held) continue;
       if (workflowStepGate({ manifest, workflow, step, state, approved }).state === "waiting") continue;
       const times = [state.cards.get(step.id)?.createdAt, ...(step.needs ?? []).map(id => state.cards.get(id)?.completedAt)];
@@ -339,7 +356,7 @@ export function buildWorkflowStepCardSpec(input: {
   engine?: "direct";
 }): BuildSquadCardSpecResult {
   const { manifest, workflow, step, run, parents, holdStatus } = input;
-  const project = workflow.project ? listProjects(manifest).find((entry) => entry.id === workflow.project) : undefined;
+  const project = workflowProject(manifest, workflow);
   const built = buildSquadCardSpec({
     manifest,
     sharedHome: input.sharedHome,

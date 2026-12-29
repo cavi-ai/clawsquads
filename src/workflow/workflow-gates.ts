@@ -7,8 +7,8 @@ import { approvedSteps, workflowRunState, workflowStepGate, type PendingWorkflow
 
 /** A checkpoint owns its mirror even if the workflow was edited. Never release the mirror separately. */
 export function workflowReviewQueue(board: PendingWorkflowApproval[] = [], checkpoints: SavedDirectApproval[] = []) {
-  const workboard = board.filter(gate => !checkpoints.some(item =>
-    item.workflowId === gate.workflowId && item.run === gate.run && item.stepId === gate.stepId));
+  const mirrors = new Set(checkpoints.map(item => item.cardId));
+  const workboard = board.filter(gate => !mirrors.has(gate.cardId));
   const direct = checkpoints.filter(item => !item.stale);
   return { workboard, all: [...workboard, ...direct] };
 }

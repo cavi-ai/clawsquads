@@ -67,7 +67,7 @@ function gated(manifest: SquadManifest) {
 }
 
 /** A host-confirmed unchanged revision returns the same cards, including on a closed panel. */
-export function createNotificationReconciler() {
+export function createNotificationReconciler(readHostConfig?: () => unknown) {
   let cursor: string | undefined;
   const observed = new WeakMap<WorkflowBoardCard[], SquadManifest>();
   return {
@@ -86,7 +86,7 @@ export function createNotificationReconciler() {
       // New routes and expired requests must be checked even at the same board revision.
       if (force) observed.delete(cards);
       else if (observed.get(cards) === manifest) return undefined;
-      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard")) : []);
+      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard"), readHostConfig?.()) : []);
     },
     complete(manifest: SquadManifest, cards: WorkflowBoardCard[]) {
       observed.set(cards, manifest);
@@ -125,6 +125,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
   const warn = (message: string) => api.logger.warn(`clawsquads: ${message}`);
   const state = () => deps.ledger.notificationState();
   let stopped = false;
+  let signalApprovalSettled: ((squadId: string) => void) | undefined;
 
   function retry(key: string, delay: number, action: () => void) {
     if (stopped || retries.has(key)) return;
@@ -311,6 +312,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       }
       db.settled(key);
       deps.expireLive(latest);
+      signalApprovalSettled?.(squad);
     } catch (error) {
       if (!stopped) {
         review();
@@ -347,10 +349,11 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     if (manifest.modelRouting === "local-only" || route.localOnly) return "Local-only review required.";
     let gate: Decision | undefined;
     if (hasWorkflowApprovalLabel(card)) {
-      const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+      const hostConfig = deps.readHostConfig?.();
+      const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig });
       const result = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board });
       if (!result.ok) return "Could not verify the pending step.";
-      gate = pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, result.cards, "workboard"))
+      gate = pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, result.cards, "workboard"), hostConfig)
         .find((entry) => entry.cardId === card.id && entry.updatedAt === card.updatedAt);
     } else gate = taskPrompt(manifest, card);
     if (!gate || decided(manifest.id, gate)) return "No eligible decision for this task.";
@@ -432,7 +435,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     if (stale) queue(id, stale);
   }
 
-  const reconciler = createNotificationReconciler();
+  const reconciler = createNotificationReconciler(deps.readHostConfig);
   async function observeBoard(
     manifest: SquadManifest, cards: WorkflowBoardCard[] | undefined, pending?: PendingWorkflowApproval[], force = false,
     direct?: SavedDirectApproval[],
@@ -500,6 +503,8 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     id: "clawsquads-board-notifications",
     apiVersion: 2,
     start(ctx) {
+      const events = ctx.gatewayEvents;
+      signalApprovalSettled = events && (squadId => events.emit("approval-settled", { squadId }, { scope: "operator.read" }));
       const scope = ctx.scheduler.scope();
       stopScope = () => scope.stop();
       scope.schedule({
@@ -510,6 +515,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       });
     },
     async stop() {
+      signalApprovalSettled = undefined;
       await stopScope?.();
       stopScope = undefined;
     },

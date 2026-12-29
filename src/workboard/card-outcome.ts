@@ -13,6 +13,15 @@ function excerpt(value: unknown, limit = 1200) {
   return text.length <= limit ? text : text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
+function internalFailure(card: WorkflowBoardCard) {
+  const execution = asRecord(card.execution);
+  if (typeof execution?.finishedAt !== "number" || !Array.isArray(card.events)) return undefined;
+  const transition = card.events.map(asRecord).filter(event => event?.kind === "moved").at(-1);
+  if (transition?.fromStatus === "running" && transition.toStatus === "blocked" && transition.at === execution.finishedAt) {
+    return { result: excerpt(execution.error), at: execution.finishedAt };
+  }
+}
+
 /** Use Workboard's result, never the task instructions, a worker transcript or a dispatcher log. */
 export function cardOutcome(card: WorkflowBoardCard) {
   const metadata = asRecord(card.metadata);
@@ -31,9 +40,11 @@ export function cardOutcome(card: WorkflowBoardCard) {
       ? excerpt(attempt.error) : undefined;
   const comment = Array.isArray(metadata?.comments) ? metadata.comments.at(-1) : undefined;
   const note = comment && comment.createdAt >= started ? excerpt(comment.body) : undefined;
-  const result = summary ?? (generic ? undefined : message);
+  const internal = !current && card.status === "blocked" ? internalFailure(card) : undefined;
+  const result = summary ?? (generic ? undefined : message) ?? internal?.result;
+  const resultAt = current?.createdAt ?? internal?.at;
   // A manual move to Done can precede the worker's final reply. A comment is an update, never proof of completion.
-  const update = note && (!result || (current && comment.createdAt > current.createdAt && note !== result)) ? note : undefined;
+  const update = note && (!result || (resultAt !== undefined && comment.createdAt > resultAt && note !== result)) ? note : undefined;
   return {
     title: excerpt(card.title, 240) ?? "Untitled task",
     event: current, result, update, updateAt: update ? comment.createdAt as number : undefined,

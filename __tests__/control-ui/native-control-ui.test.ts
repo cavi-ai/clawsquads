@@ -473,6 +473,53 @@ describe("native Control UI plugin", () => {
     }
   });
 
+  it("removes a Direct approval after the plugin settles it without a Workboard event", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    try {
+      const panels = new Map<string, { mount: Function }>();
+      const noop = () => () => {};
+      const events = new EventEmitter();
+      let pending = true;
+      const request = vi.fn(async () => ({
+        matched: true, agentId: "writer", squads: [],
+        squad: {
+          id: "studio", name: "Studio", members: [{ id: "writer", name: "Editor" }], workflows: [], ephemerals: [],
+          live: { cardsInFlight: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0 },
+          pendingApprovals: pending ? [{ workflowId: "write", stepId: "publish", runId: "write-r1", run: 1,
+            title: "Publish report", prompt: "Publish?", runner: "writer", approvalId: "plugin:publish" }] : [],
+        },
+      }));
+      const host = { request, connection: { canGrant: true }, onEvent(event: string, listener: (payload: unknown) => void) {
+        events.on(event, listener);
+        return () => events.off(event, listener);
+      }, ui: {
+        registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
+        registerAccessory: noop, registerWidget: noop,
+      } } as unknown as ControlUiHost;
+      const dispose = activate(host);
+      const container = makeNode("div");
+      const handle = panels.get("squad")!.mount(container, {
+        host, signal: new AbortController().signal, props: { agentId: "writer", sessionKey: "agent:writer:main" },
+      });
+      const gate = () => findAll(container, (node) => node.textContent === "Publish report");
+      try {
+        await vi.waitFor(() => expect(gate()).toHaveLength(1));
+        events.emit("plugin.approval.resolved", { id: "plugin:publish" });
+        await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+        expect(gate()).toHaveLength(1);
+        pending = false;
+        events.emit("plugin.clawsquads.approval-settled", { squadId: "studio" });
+        await vi.waitFor(() => expect(gate()).toHaveLength(0));
+      } finally {
+        handle.dispose();
+        dispose();
+      }
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
   it("hides Guard KPI on unsandboxed host runtime squads with zero guard blocks", async () => {
     const prevDoc = globalThis.document;
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;

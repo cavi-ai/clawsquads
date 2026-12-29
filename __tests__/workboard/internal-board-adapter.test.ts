@@ -8,6 +8,7 @@ import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
 import { cardDetail } from "../../src/control-ui/register/card-detail.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { cardOutcome } from "../../src/workboard/card-outcome.js";
 import { createBoardAdapterRegistry } from "../../src/workboard/board-adapter.js";
 import {
   boardPortFor,
@@ -174,6 +175,13 @@ describe("squad-internal board store & WorkboardPort contract", () => {
     await drainInternalBoardRuns("os-board");
     const after = await port.showCard(held.value.cardId);
     expect(after.ok && after.value.status).toBe("blocked");
+    expect(after.ok && cardOutcome(after.value).result).toContain("boom");
+
+    for (const status of ["todo", "blocked"]) {
+      expect(await port.moveCard({ id: held.value.cardId, status })).toMatchObject({ ok: true });
+    }
+    const manuallyBlocked = await port.showCard(held.value.cardId);
+    expect(manuallyBlocked.ok && cardOutcome(manuallyBlocked.value).result).toBeUndefined();
   });
 
   it("checks a dependent card's current local route before auto-dispatch", async () => {

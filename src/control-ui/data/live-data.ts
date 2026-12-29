@@ -241,8 +241,9 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
   const langGraph = readLangGraphApprovals(manifest);
   const cards = source("workboard", deps, async () => {
     type Card = { id?: unknown; title?: unknown; status?: unknown; priority?: unknown; agentId?: unknown; updatedAt?: unknown; createdAt?: unknown; labels?: unknown; parents?: unknown; events?: Array<{ at?: unknown }>; metadata?: { links?: Array<{ type?: unknown; targetCardId?: unknown }>; diagnostics?: Array<{ kind?: unknown }>; archivedAt?: unknown; automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } } }; sessionKey?: unknown; runId?: unknown; startedAt?: unknown; completedAt?: unknown; execution?: { model?: unknown } };
+    const hostConfig = deps.hostConfig?.();
     const port = boardPortFor(manifest, {
-      run: deps.run, hostConfig: deps.hostConfig?.(), readHostConfig: deps.hostConfig, workboard: deps.workboard,
+      run: deps.run, hostConfig, readHostConfig: deps.hostConfig, workboard: deps.workboard,
     });
     const listed = await port.listCards(manifest.id, { share: true });
     if (!listed.ok) throw new Error(failureText(listed));
@@ -334,7 +335,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
     const latestWorkflows = latestWorkflowCards(manifest.id, parsed.cards ?? []);
     const latestWorkboard = latestWorkflowCards(manifest.id, parsed.cards ?? [], "workboard");
     const { workboard: pendingApprovals } = workflowReviewQueue(
-      pendingWorkflowApprovals(manifest, latestWorkboard), direct.ok ? direct.data.approvals : []);
+      pendingWorkflowApprovals(manifest, latestWorkboard, hostConfig), direct.ok ? direct.data.approvals : []);
     for (const gate of pendingApprovals) {
       const workboard = latestWorkboard.get(gate.workflowId);
       if (workboard) latestWorkflows.set(gate.workflowId, workboard);

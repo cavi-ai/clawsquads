@@ -22,7 +22,8 @@ function harness(decision = "allow-once") {
   db.remember("card:task", manifest.id, target, 1);
   const captureSessionGeneration = vi.fn(async () => ({ ...target, storePath: "/store" }));
   const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
-  const api = { on: vi.fn(), logger: { warn: vi.fn() }, runtime: { system: { captureSessionGeneration, postSessionNotice } } };
+  const registerService = vi.fn<OpenClawPluginApi["registerService"]>();
+  const api = { on: vi.fn(), registerService, logger: { warn: vi.fn() }, runtime: { system: { captureSessionGeneration, postSessionNotice } } };
   const callGateway = vi.fn(async (method: string) => {
     if (method === "plugin.approval.request") return { status: "accepted", id: "plugin:one" };
     if (method === "plugin.approval.waitDecision") return { id: "plugin:one", decision };
@@ -36,7 +37,8 @@ function harness(decision = "allow-once") {
     callGateway, decideCard, approveGate, expireLive: vi.fn(),
   };
   const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, deps as unknown as Parameters<typeof registerSquadNotifications>[1]);
-  return { service, postSessionNotice, captureSessionGeneration, callGateway, decideCard, approveGate };
+  return { service, postSessionNotice, captureSessionGeneration, callGateway, decideCard, approveGate,
+    registration: registerService.mock.calls[0]?.[0], expireLive: deps.expireLive };
 }
 
 const base = { id: "task", title: "Publish report", agentId: "editor", updatedAt: 50, notes: "Private instructions" };
@@ -147,5 +149,23 @@ describe("assignment session", () => {
     expect(cardOutcome({ ...blocked, status: "running" }).event).toBeUndefined();
     const card = { ...base, status: "done", metadata: { automation: { summary: "a".repeat(3000) } } };
     expect(cardOutcome(card).result).toHaveLength(1200);
+  });
+
+  it("refreshes clients only after a Direct approval has settled and invalidated live data", async () => {
+    const h = harness();
+    const settled = Promise.withResolvers<{ ok: true }>();
+    h.approveGate.mockReturnValueOnce(settled.promise);
+    const emit = vi.fn(() => expect(h.expireLive).toHaveBeenCalledWith(manifest));
+    if (h.registration?.apiVersion !== 2) throw new Error("Missing notification service");
+    await h.registration.start({
+      scheduler: { scope: () => ({ schedule() {}, stop: async () => {} }) }, gatewayEvents: { emit },
+    } as Parameters<typeof h.registration.start>[0]);
+    const gate = { workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Send the report?",
+      runner: "editor", stale: false, requestedAt: 50 };
+    h.service.onBoardRead(manifest, [], [], [gate]);
+    await vi.waitFor(() => expect(h.approveGate).toHaveBeenCalledWith(manifest, gate));
+    expect(emit).not.toHaveBeenCalled();
+    settled.resolve({ ok: true });
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledWith("approval-settled", { squadId: manifest.id }, { scope: "operator.read" }));
   });
 });
