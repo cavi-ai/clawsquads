@@ -355,17 +355,52 @@ describe("native Workboard session board lookup", () => {
   const sessionKey = `agent:scout:subagent:workboard-studio-${cardId}`;
   const page = { cards: [{ id: cardId, sessionKey, metadata: { automation: { boardId: "studio" } } }] };
 
-  it("reads a verified card's board once until it expires", async () => {
+  it("shares concurrent reads and reuses a board only after Workboard confirms its revision", async () => {
     let now = 0;
-    const call = vi.fn(async () => page);
-    const lookup = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller, () => now);
+    const revision = { epoch: "first", revision: 1, sessionKey };
+    const call = vi.fn<GatewayRpcCaller>().mockResolvedValue({ ...page, revision });
+    const lookup = workboardSessionBoardLookup(call, () => now);
     expect(await Promise.all([lookup(sessionKey, cardId), lookup(sessionKey, cardId)])).toEqual(["studio", "studio"]);
-    call.mockRejectedValue(new Error("gateway timeout"));
-    expect(await lookup(sessionKey, cardId)).toBe("studio");
     expect(call).toHaveBeenCalledTimes(1);
+
+    now = 1_000;
+    call.mockResolvedValueOnce({ unchanged: true, revision });
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenNthCalledWith(2, "workboard.cards.list", { sessionKey, sinceRevision: revision }, expect.anything());
+
     now = 5 * 60_000;
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenNthCalledWith(3, "workboard.cards.list", { sessionKey }, expect.anything());
+
+    call.mockRejectedValue(new Error("gateway timeout"));
     expect(await lookup(sessionKey, cardId)).toBeNull();
-    expect(call).toHaveBeenCalledTimes(3);
+    expect(call).toHaveBeenCalledTimes(5);
+
+    call.mockResolvedValue({ cards: [] });
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    expect(call).toHaveBeenNthCalledWith(6, "workboard.cards.list", { sessionKey }, expect.anything());
+  });
+
+  it("requests the full card if the clock goes backward", async () => {
+    let now = 300_000;
+    const revision = { epoch: "first", revision: 1, sessionKey };
+    const call = vi.fn<GatewayRpcCaller>().mockResolvedValueOnce({ ...page, revision }).mockResolvedValue({ cards: [] });
+    const lookup = workboardSessionBoardLookup(call, () => now);
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+
+    now = 0;
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    expect(call).toHaveBeenNthCalledWith(2, "workboard.cards.list", { sessionKey }, expect.anything());
+  });
+
+  it("rejects an unchanged response for a different revision", async () => {
+    const revision = { epoch: "first", revision: 1, sessionKey };
+    const call = vi.fn<GatewayRpcCaller>()
+      .mockResolvedValueOnce({ ...page, revision })
+      .mockResolvedValueOnce({ unchanged: true, revision: { ...revision, epoch: "second" } });
+    const lookup = workboardSessionBoardLookup(call);
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(await lookup(sessionKey, cardId)).toBeNull();
   });
 
   it("asks again after a refused or failed lookup", async () => {

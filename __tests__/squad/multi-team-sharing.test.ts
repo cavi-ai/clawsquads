@@ -126,6 +126,13 @@ describe("Option B multi-team shared specialists", () => {
       expect((await recall()).details.hits).toMatchObject([{ id: shared.id }]);
       expect(await prompt()).toMatchObject({ appendSystemContext: expect.stringContaining("consumer squad `shared--services`") });
       expect(call).toHaveBeenCalledWith("workboard.cards.list", { sessionKey }, expect.anything());
+
+      call.mockResolvedValue({ cards: [] });
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      expect(await prompt()).toBeUndefined();
+      expect(await supplement.search({ query: "token42", agentId: "scout", agentSessionKey: sessionKey })).toEqual([]);
+      call.mockResolvedValue({ cards: [sessionCard] });
+
       await fs.unlink(registry.get(consumer.id)!.path);
       registry.invalidate();
       expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
