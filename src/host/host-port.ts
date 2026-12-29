@@ -190,7 +190,8 @@ type Page = {
   unchanged?: boolean;
 };
 
-export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null>;
+/** The card's board; null when the card is not this session's; undefined when Workboard could not be read. */
+export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null | undefined>;
 
 /** Read the persisted card association because the session key encodes a sanitized board ID. */
 export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSessionBoardLookup {
@@ -203,7 +204,8 @@ export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSe
       const boardId = asRecord(asRecord(card.metadata)?.automation)?.boardId;
       return typeof boardId === "string" ? boardId : "default";
     } catch {
-      return null;
+      // An unread card is not a mismatch: callers fall back to the session key.
+      return undefined;
     }
   };
 }
