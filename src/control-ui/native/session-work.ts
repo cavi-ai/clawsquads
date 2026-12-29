@@ -1,0 +1,72 @@
+import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
+import type { SquadLiveCardPayload, SquadPayload } from "./payloads.js";
+import { el, errorText } from "./dom.js";
+
+function cardStatusDisplay(card: SquadLiveCardPayload): { label: string; modifier: string } {
+  if (card.status === "done") return { label: "Done", modifier: "done" };
+  if (card.status === "running") return { label: "Running", modifier: "running" };
+  if (card.awaitingApproval) return { label: "Approval", modifier: "review" };
+  if (card.status === "blocked") return { label: "Blocked", modifier: "blocked" };
+  if (card.status === "review") return { label: "Review", modifier: "review" };
+  return { label: "Queued", modifier: "queued" };
+}
+
+export function acceptRequest(host: ControlUiHost, id: string) {
+  return host.request("approval.resolve", { id, kind: "plugin", decision: "allow-once" });
+}
+
+/** The same results and decisions the operator gets in the conversation. */
+export function workSection(host: ControlUiHost, squad: SquadPayload): HTMLElement | undefined {
+  const gates = new Set(squad.pendingApprovals?.map((gate) => "cardId" in gate ? gate.cardId : undefined));
+  const activeCards = (squad.live?.activeCards ?? []).filter((item) => !gates.has(item.id));
+  const recent = squad.live?.recent ?? [];
+  if (!activeCards.length && !recent.length) return undefined;
+  const card = el("section", "cs-native-card");
+  const head = el("div", "cs-native-section-head");
+  const boardLink = el("a", "cs-native-link", "View board");
+  boardLink.href = `${squad.panelUrl}#cabinet`;
+  boardLink.target = "_blank";
+  boardLink.rel = "noopener";
+  head.append(el("h3", "cs-native-section-title", "Board"), boardLink);
+  const memberNames = new Map(squad.members.map((m) => [m.id, m.name]));
+  const list = el("ul", "cs-native-list");
+  for (const item of [...activeCards, ...recent]) {
+    const li = el("li", "cs-native-list-item");
+    const info = el("div", "cs-native-wf-info");
+    const { label, modifier } = cardStatusDisplay(item);
+    const pill = el("span", `cs-native-status-pill cs-native-status-pill--${modifier}`, label);
+    const assignee = item.agentId ? (memberNames.get(item.agentId) ?? item.agentId) : null;
+    const titleRow = el("div", "cs-native-member-info");
+    titleRow.append(pill, el("strong", "cs-native-member-name", item.title));
+    info.append(titleRow);
+    const at = item.eventAt ?? item.updatedAt;
+    const stamp = at ? new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
+    if (assignee || stamp) info.append(el("span", "cs-native-muted", [assignee, stamp].filter(Boolean).join(" · ")));
+    if (item.result) info.append(el("span", "cs-native-result", item.result));
+    if (item.update) info.append(el("span", "cs-native-result", `Latest update — ${item.update}`));
+    const approvalId = item.approvalId;
+    if (approvalId && host.connection.canGrant) {
+      const button = el("button", "cs-native-btn cs-native-btn--sm", item.status === "review" ? "Accept result" : "Retry once");
+      button.type = "button";
+      const status = el("span", "cs-native-muted");
+      status.setAttribute("role", "status");
+      button.addEventListener("click", async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          await acceptRequest(host, approvalId);
+          status.textContent = "Decision sent";
+          button.remove();
+        } catch (error) {
+          status.textContent = errorText(error, "Could not confirm this request.");
+          button.disabled = false;
+        }
+      });
+      info.append(button, status);
+    }
+    li.append(info);
+    list.append(li);
+  }
+  card.append(head, list);
+  return card;
+}

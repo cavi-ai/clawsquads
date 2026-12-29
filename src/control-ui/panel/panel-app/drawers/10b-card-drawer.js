@@ -4,6 +4,7 @@ import { bindRefusedText, bindSettingName, cardBeat, guardSectionMarkup, readine
 import { displayNameOf } from "../journey/03-card-retry-button.js";
 import { journeyLiveCard } from "../journey/03b-journey-battle.js";
 import { findMember } from "../squad/04b-empty-catalog.js";
+import { approvalTime, needsGate, workflowApprovalButton, workflowStartEntry } from "../workflows/07c-workflow-width-for-chars.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { kanbanLabel } from "../forms/09b-restyle-card-markup.js";
 import { KANBAN_DOTS, agoSaid, cardDrawerButtons, cardEventWords, cardReturnMarkup, cardStory, renderTeachForm } from "../results/10a-render-roi-strip.js";
@@ -69,6 +70,25 @@ function cardHistoryMarkup(c) {
   if (!items) return "";
   return '<details class="chist"' + (state.cardHistoryOpen ? " open" : "") + '><summary data-card-history="1">History</summary><ol class="cevents">' + items + "</ol></details>";
 }
+function cardApprovalMarkup(c, now) {
+  if (!c.awaitingApproval) return "";
+  var gate = needsGate(state.live, c.id, c.updatedAt);
+  var created = c.createdAt ? '<div class="dim">Task created <time datetime="' + esc(new Date(c.createdAt).toISOString()) +
+    '" title="' + esc(new Date(c.createdAt).toLocaleString()) + '">' + esc(agoSaid(c.createdAt, now)) + "</time></div>" : "";
+  if (!gate) {
+    var current = state.live?.cards;
+    var message = !current?.ok || current.staleSince ? "Waiting for the board to reconnect." :
+      "Check the workflow for unfinished prerequisites or a changed step.";
+    return created + '<p class="dim">' + message + "</p>";
+  }
+  var entry = workflowStartEntry(gate.workflowId);
+  var revisionChanged = !gate.runId && SNAPSHOT.workflowRevisions?.[gate.workflowId] !== gate.revision;
+  return '<section class="wf-gate-card"><p class="wf-gate-prompt">' + esc(gate.prompt) + "</p>" +
+    approvalTime(gate) + created + '<div class="wf-gate-actions">' +
+    (revisionChanged ? '<span class="warn">The workflow changed. Reload to review it.</span>' :
+      workflowApprovalButton(gate, entry.busy, false)) +
+    '</div>' + errorsMarkup("work") + "</section>";
+}
 /** The card drawer: status and facts, the title, who has it and where it stands, what the member
  * answered, the brief, the buttons for its status and the History. It opens from the board's own row
  * while the detail loads. */
@@ -98,6 +118,7 @@ export function renderCardDrawer() {
     '<div class="cdraw"><div class="ctop">' + cardStatusPill(c) + cardFactsMarkup(c) + "</div>" +
     "<h2>" + esc(c.title || c.id) + "</h2>" +
     cardOwnerMarkup(c, story) +
+    cardApprovalMarkup(c, now) +
     (beat ? '<p class="cbeat"><i></i>' + esc(beat) + "</p>" : "") +
     (refused ? '<p class="warn">' + esc(refused) + '</p><div class="row"><button type="button" class="btn ghost sm" data-copy="' + esc(bindSettingName(c.agentId)) + '">Copy setting name</button></div>' : "") +
     (c.answer ? '<section class="csec"><div class="lbl">What ' + esc(name) + ' said</div><div class="canswer cprose">' + renderMarkdown(c.answer) + "</div></section>" : "") +
@@ -117,11 +138,12 @@ var CARD_DETAILS = new Map();
 var CARD_DETAIL_LOADING = new Set();
 /** What marks a card as changed: its status and its last update. */
 function cardDetailKey(card) {
-  return card ? String(card.status || "") + "|" + String(card.updatedAt || 0) : "";
+  return card ? String(card.status || "") + "|" + String(card.updatedAt || 0) + "|" + !!card.awaitingApproval : "";
 }
 /** Reads one card's detail and keeps it. The drawer takes it when that card is still open. */
 function loadCardDetail(id) {
   var squad = squadQuery();
+  var snapshot = state.live?.at;
   var key = JSON.stringify([squad, id]);
   if (CARD_DETAIL_LOADING.has(key)) return;
   CARD_DETAIL_LOADING.add(key);
@@ -130,13 +152,14 @@ function loadCardDetail(id) {
     .catch(function (e) { return { ok: false, errors: [String((e && e.message) || e)] }; })
     .then(function (body) {
       CARD_DETAIL_LOADING.delete(key);
-      if (body && body.ok && !body.card.answerUnavailable) {
+      var card = body?.ok && body.card?.id === id ? body.card : null;
+      if (card && !card.answerUnavailable) {
         CARD_DETAILS.delete(key);
-        CARD_DETAILS.set(key, body.card);
+        CARD_DETAILS.set(key, card);
         if (CARD_DETAILS.size > 200) CARD_DETAILS.delete(CARD_DETAILS.keys().next().value);
       }
       if (state.cardView !== id || squad !== squadQuery()) return;
-      if (body && body.ok) state.cardDetail = { id: id, card: body.card };
+      if (card) state.cardDetail = { id: id, card: card, ...(card.answerUnavailable && snapshot ? { retryAt: snapshot } : {}) };
       else if (!state.cardDetail || !state.cardDetail.card) state.cardDetail = { id: id, error: (body && body.errors && body.errors[0]) || "no answer" };
       render();
     });
@@ -161,5 +184,11 @@ export function refreshOpenCard() {
   var d = state.cardDetail;
   if (!state.cardView || !d || !d.card) return;
   var known = journeyLiveCard(state.cardView);
-  if (known && (d.card.answerUnavailable || cardDetailKey(known) !== cardDetailKey(d.card))) loadCardDetail(state.cardView);
+  if (!known || state.live?.cards?.staleSince) return;
+  var changed = cardDetailKey(known) !== cardDetailKey(d.card);
+  if (!changed && !d.card.answerUnavailable) return;
+  var snapshot = state.live?.at;
+  if (!changed && snapshot && d.retryAt === snapshot) return;
+  d.retryAt = snapshot;
+  loadCardDetail(state.cardView);
 }

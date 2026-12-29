@@ -2,7 +2,7 @@ import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
 import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
 import { SNAPSHOT, esc, fmtTokens, state } from "../core/01-squad-query.js";
 import { displayNameOf } from "../journey/03-card-retry-button.js";
-import { renderInterruptedDirectRuns, renderSavedDirectApprovals, renderWorkflowApprovalGates, renderWorkflowInspect, renderWorkflowStartResult, renderWorkflowStepsTable, workflowCardIdMap, workflowCardStatusMap, workflowEngineOccupied, workflowFindingsMarkup, workflowGraphSvg, workflowStartEntry } from "./07c-workflow-width-for-chars.js";
+import { needsGate, renderInterruptedDirectRuns, renderSavedDirectApprovals, renderWorkflowApprovalGates, renderWorkflowInspect, renderWorkflowStartResult, renderWorkflowStepsTable, workflowCardIdMap, workflowCardStatusMap, workflowEngineOccupied, workflowFindingsMarkup, workflowGraphSvg, workflowStartEntry } from "./07c-workflow-width-for-chars.js";
 import { renderWorkflowEngineCompareResult } from "./08a-workflow-engine-compare.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { durationWords } from "../results/10-dash-task-rows.js";
@@ -568,15 +568,16 @@ function renderWorkflowPick(workflows, picked) {
     metaHtml += '<span class="chip">' + esc(cSteps + (cSteps === 1 ? " step" : " steps")) + "</span>";
     if (cGates) metaHtml += '<span class="chip wf-st-warn">' + esc("🔒 " + cGates + (cGates === 1 ? " gate" : " gates")) + "</span>";
     var statuses = typeof workflowCardStatusMap === "function" ? workflowCardStatusMap(current) : {};
+    var ids = workflowCardIdMap(current);
     var runningN = 0, doneN = 0, blockedN = 0, waitN = 0;
     for (var sk in statuses) {
       if (statuses[sk] === "running") runningN++;
       else if (statuses[sk] === "done") doneN++;
       else if (statuses[sk] === "blocked") blockedN++;
-      else if (statuses[sk] === "awaiting-approval") waitN++;
+      else if (statuses[sk] === "awaiting-approval" && needsGate(state.live, ids[sk], null)) waitN++;
     }
     if (blockedN) metaHtml += '<span class="chip wf-st-bad">' + esc("! " + blockedN + " blocked") + "</span>";
-    else if (waitN) metaHtml += '<span class="chip wf-st-warn">' + esc("🔒 " + waitN + " needs you") + "</span>";
+    if (waitN) metaHtml += '<span class="chip wf-st-warn">' + esc("🔒 " + waitN + (waitN === 1 ? " needs you" : " need you")) + "</span>";
     else if (runningN) metaHtml += '<span class="chip wf-st-run">' + esc("● " + runningN + " running") + "</span>";
     else if (cSteps > 0 && doneN >= cSteps) metaHtml += '<span class="chip wf-st-done">✓ all done</span>';
     else if (doneN > 0) metaHtml += '<span class="chip wf-st-done">' + esc("✓ " + doneN + "/" + cSteps + " done") + "</span>";

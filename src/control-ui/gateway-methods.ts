@@ -2,13 +2,18 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
 import { currentBuildInfo } from "../build-info.js";
+import type { NotificationState } from "../ledger/ports/notification-state.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
+import { workflowReviewQueue } from "../workflow/workflow-gates.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
-import type { SquadRegistry } from "../squad/squad-registry.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad, isAuthorizedConsumer, type SquadRegistry } from "../squad/squad-registry.js";
+import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { cardDecision, cardOutcome } from "../workboard/card-outcome.js";
+import { bindingFor } from "../notifications.js";
 import { computeWaves } from "../squad/squad-workflow.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import type { KeyedMutex } from "../util/concurrency.js";
@@ -19,7 +24,7 @@ import {
   resolveSquadSkin,
   seedSquadDashboard,
 } from "../squad/lifecycle/dashboard-seed.js";
-import { summarizeBoardCards, type LiveData } from "./data/live-data.js";
+import { liveCardRecord, summarizeBoardCards, type LiveData } from "./data/live-data.js";
 import { panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
 import { runPanelAction, type PanelActionResult } from "./panel/panel-actions.js";
 import { resolveSkinShape } from "../manifest/skins.js";
@@ -46,6 +51,8 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
 export type ClawsquadsGatewayMethod = (typeof CLAWSQUADS_GATEWAY_METHODS)[number];
 
 export type SquadGatewayMethodDeps = {
+  readApprovalRequest?: NotificationState["prompt"];
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   callGateway?: GatewayRpcCaller;
   squadWriteMutex?: KeyedMutex;
   checkBoard?: (squadId: string) => void;
@@ -84,10 +91,28 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
-function summarizeLive(live: LiveData | undefined) {
+function activeRequest(readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"], squad: string, gate: Parameters<typeof bindingFor>[1]) {
+  const prompt = readApprovalRequest?.(bindingFor(squad, gate));
+  return prompt?.id && prompt.expires > Date.now() ? { approvalId: prompt.id } : {};
+}
+
+function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"]) {
   if (!live) return null;
   const cards = live.cards.ok ? live.cards.data : undefined;
   const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? [], cards?.pendingApprovals);
+  const describe = (item: typeof summary.activeCards[number]) => {
+    if (item.awaitingApproval || !["done", "review", "blocked"].includes(item.status)) return item;
+    const raw = liveCardRecord(live, item.id);
+    if (!raw) return item;
+    const { result, update, event } = cardOutcome(raw);
+    const decision = cardDecision(raw);
+    return { ...item, result, update, eventAt: event?.createdAt,
+      ...(decision ? activeRequest(readApprovalRequest, manifest.id, decision) : {}) };
+  };
+  // The complete list is already ordered by last change. Keep the active preview independent of the result limit.
+  const recent = (cards?.list ?? []).filter((card) => card.status === "done").slice(0, 3).map(
+    ({ id, title, status, agentId, updatedAt }) => describe({ id, title, status, agentId, updatedAt }),
+  );
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {
@@ -98,6 +123,8 @@ function summarizeLive(live: LiveData | undefined) {
   return {
     cardsInFlight: summary.cardsRunning,
     ...summary,
+    activeCards: summary.activeCards.map(describe),
+    recent,
     guardBlocked,
     memberStates,
   };
@@ -134,7 +161,7 @@ async function serializeSquad(
       live = undefined;
     }
   }
-  const liveSummary = summarizeLive(live);
+  const liveSummary = summarizeLive(live, manifest, deps.readApprovalRequest);
   const members = listFirstClassMembers(manifest).map((m) => ({
     id: m.id,
     name: m.identity?.name ?? m.id,
@@ -175,7 +202,7 @@ async function serializeSquad(
         : {}),
     };
   });
-  const pendingApprovals = live?.cards.ok ? live.cards.data.pendingApprovals ?? [] : [];
+  const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
   const approvalError = live && !live.cards.ok && workflows.some((wf) => wf.hasApproval)
     ? live.cards.errorSummary
     : undefined;
@@ -199,7 +226,7 @@ async function serializeSquad(
       toolCount: e.tools?.allow?.length ?? 0,
     })),
     workflows,
-    pendingApprovals,
+    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...activeRequest(deps.readApprovalRequest, manifest.id, gate) })),
     ...(approvalError ? { approvalError } : {}),
     live: liveSummary
       ? {
@@ -211,6 +238,7 @@ async function serializeSquad(
           cardsDone: liveSummary.cardsDone,
           guardBlocked: liveSummary.guardBlocked,
           activeCards: liveSummary.activeCards,
+          recent: liveSummary.recent,
         }
       : null,
   };
@@ -297,6 +325,17 @@ function summarizeUsage(manifest: SquadManifest, ledger: Ledger) {
   return { squadId: manifest.id, available: true, windowDays: 30, runs, tokens, byMember };
 }
 
+async function sessionSquad(deps: SquadGatewayMethodDeps, agentId: string | undefined, sessionKey?: string) {
+  if (!agentId) return null;
+  const home = deps.registry.byMember(agentId)?.manifest;
+  if (!home) return null;
+  return memberSessionSquad(home, agentId, sessionKey, {
+    squadForId: (id) => deps.registry.get(id)?.manifest,
+    squadIds: () => deps.registry.list().map((entry) => entry.id),
+    isAuthorizedConsumer: (id, squad) => isAuthorizedConsumer(deps.registry, id, squad),
+  }, await lookupNativeWorkboardBoard(sessionKey, deps.workboardSessionBoard));
+}
+
 /** Registers ClawSquads' official Gateway RPC methods for native Sessions panels and dashboard widgets. */
 export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadGatewayMethodDeps): void {
   if (typeof api.registerGatewayMethod !== "function") return;
@@ -325,7 +364,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
 
   method("clawsquads.squad.forSession", "operator.read", async (params) => {
     const agentId = extractAgentId(params);
-    const matched = agentId ? deps.registry.byMember(agentId)?.manifest ?? null : null;
+    const matched = await sessionSquad(deps, agentId, trimmedString(params?.sessionKey));
     const squadId = trimmedString(params?.squadId);
     const manifest = squadId ? squad(squadId) : matched ?? resolveTargetManifest(deps.registry, undefined);
     return {
@@ -399,6 +438,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     }
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
       workflowId, stepId, cardId, run, revision, updatedAt,
+      ...(params?.rebind === true ? { rebind: true } : {}),
       ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
       ...(params?.cancel === true ? { cancel: true } : {}),
     }));

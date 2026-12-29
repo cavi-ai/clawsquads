@@ -2,8 +2,16 @@
 // place squad_assign, the tool-call gate, the tab and the Lobster export decide whether a step may run.
 import type { LedgerWorkflowApproval } from "../ledger/store.js";
 import type { SquadManifest, SquadWorkflow, SquadWorkflowStep } from "../manifest/squad-manifest.js";
-import { latestDirectRunNumber } from "./direct/direct-state.js";
-import { approvedSteps, workflowRunState, workflowStepGate, type WorkflowBoardCard, type WorkflowRunState, type WorkflowStepGate } from "./workflow-run.js";
+import { latestDirectRunNumber, type SavedDirectApproval } from "./direct/direct-state.js";
+import { approvedSteps, workflowRunState, workflowStepGate, type PendingWorkflowApproval, type WorkflowBoardCard, type WorkflowRunState, type WorkflowStepGate } from "./workflow-run.js";
+
+/** A checkpoint owns its mirror even if the workflow was edited. Never release the mirror separately. */
+export function workflowReviewQueue(board: PendingWorkflowApproval[] = [], checkpoints: SavedDirectApproval[] = []) {
+  const mirrors = new Set(checkpoints.map(item => item.cardId));
+  const workboard = board.filter(gate => !mirrors.has(gate.cardId));
+  const direct = checkpoints.filter(item => !item.stale);
+  return { workboard, all: [...workboard, ...direct] };
+}
 
 /** Where approval decisions are read from; `unavailable` says why they cannot be. */
 export type WorkflowApprovalRecord = {

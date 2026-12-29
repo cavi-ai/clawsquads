@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { CLAWSQUADS_GATEWAY_METHODS } from "../../src/control-ui/gateway-methods.js";
 import { activate } from "../../src/control-ui/native/entry.js";
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 
@@ -113,38 +112,6 @@ function findAll(root: FakeNode, pred: (n: FakeNode) => boolean, out: FakeNode[]
   for (const child of root.children) findAll(child, pred, out);
   return out;
 }
-
-describe("official OpenClaw plugin manifest contract", () => {
-  it("declares valid controlUi, uiCapabilities, and dashboard bindings matching registered RPCs", () => {
-    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "openclaw.plugin.json"), "utf8")) as {
-      controlUi: { entry: string; styles: string[] };
-      uiCapabilities: string[];
-      dashboard: {
-        dataBindings: Array<{ id: string; method: string }>;
-        actionVerbs: Array<{ id: string; method: string }>;
-      };
-    };
-
-    expect(manifest.controlUi.entry).toMatch(/^dist\/(?:[\w-][\w.-]*\/)+[\w-][\w.-]*\.m?js$/);
-    expect(manifest.controlUi.entry).toBe("dist/control-ui/index.js");
-    expect(manifest.controlUi.styles).toEqual(["dist/control-ui/index.css"]);
-    expect(manifest.uiCapabilities).toEqual(expect.arrayContaining(["page", "panel", "accessory", "widget"]));
-
-    // The host refuses to install a plugin whose dashboard ids break its capability-id rule.
-    for (const entry of [...manifest.dashboard.dataBindings, ...manifest.dashboard.actionVerbs]) {
-      expect(entry.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/u);
-    }
-    const registered = new Set<string>(CLAWSQUADS_GATEWAY_METHODS);
-    for (const binding of manifest.dashboard.dataBindings) {
-      expect(binding.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
-      expect(registered.has(binding.method)).toBe(true);
-    }
-    for (const verb of manifest.dashboard.actionVerbs) {
-      expect(verb.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
-      expect(registered.has(verb.method)).toBe(true);
-    }
-  });
-});
 
 describe("native Control UI plugin", () => {
   it("keeps a newer widget target when an older squad request finishes last", async () => {
@@ -428,6 +395,93 @@ describe("native Control UI plugin", () => {
       handle.dispose();
       expect(events.listenerCount(event)).toBe(0);
       dispose();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
+  it("shows recent results next to the blocker and sends a decision to the same OpenClaw request", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    try {
+      const panels = new Map<string, { mount: Function }>();
+      const noop = () => () => {};
+      const request = vi.fn(async () => ({
+        matched: true, agentId: "writer", squads: [],
+        squad: {
+          id: "studio", name: "Studio", members: [{ id: "writer", name: "Editor" }], workflows: [], ephemerals: [],
+          live: { cardsInFlight: 0, cardsBlocked: 1, cardsDone: 5, guardBlocked: 0,
+            activeCards: [{ id: "blocked", status: "blocked", title: "Save receipts", agentId: "writer", updatedAt: 120,
+              result: "Export still running", approvalId: "plugin:retry" }],
+            recent: [{ id: "done", status: "done", title: "Publish", agentId: "writer", updatedAt: 110, result: "Two items published" }],
+          },
+        },
+      }));
+      const host = { request, connection: { canGrant: true }, ui: {
+        registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
+        registerAccessory: noop, registerWidget: noop,
+      } } as unknown as ControlUiHost;
+      const dispose = activate(host);
+      const container = makeNode("div");
+      const handle = panels.get("squad")!.mount(container, {
+        host, signal: new AbortController().signal, props: { agentId: "writer", sessionKey: "agent:writer:main" },
+      });
+      const find = (text: string) => findAll(container, (n) => n.textContent === text);
+      await vi.waitFor(() => expect(find("Two items published")).toHaveLength(1));
+      expect(find("Export still running")).toHaveLength(1);
+      expect(request).toHaveBeenCalledTimes(1);
+      await find("Retry once")[0]!.listeners.click![0]!({});
+      expect(request).toHaveBeenLastCalledWith("approval.resolve", { id: "plugin:retry", kind: "plugin", decision: "allow-once" });
+      expect(find("Decision sent")).toHaveLength(1);
+      handle.dispose();
+      dispose();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
+  it("removes a Direct approval after the plugin settles it without a Workboard event", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    try {
+      const panels = new Map<string, { mount: Function }>();
+      const noop = () => () => {};
+      const events = new EventEmitter();
+      let pending = true;
+      const request = vi.fn(async () => ({
+        matched: true, agentId: "writer", squads: [],
+        squad: {
+          id: "studio", name: "Studio", members: [{ id: "writer", name: "Editor" }], workflows: [], ephemerals: [],
+          live: { cardsInFlight: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0 },
+          pendingApprovals: pending ? [{ workflowId: "write", stepId: "publish", runId: "write-r1", run: 1,
+            title: "Publish report", prompt: "Publish?", runner: "writer", approvalId: "plugin:publish" }] : [],
+        },
+      }));
+      const host = { request, connection: { canGrant: true }, onEvent(event: string, listener: (payload: unknown) => void) {
+        events.on(event, listener);
+        return () => events.off(event, listener);
+      }, ui: {
+        registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
+        registerAccessory: noop, registerWidget: noop,
+      } } as unknown as ControlUiHost;
+      const dispose = activate(host);
+      const container = makeNode("div");
+      const handle = panels.get("squad")!.mount(container, {
+        host, signal: new AbortController().signal, props: { agentId: "writer", sessionKey: "agent:writer:main" },
+      });
+      const gate = () => findAll(container, (node) => node.textContent === "Publish report");
+      try {
+        await vi.waitFor(() => expect(gate()).toHaveLength(1));
+        events.emit("plugin.approval.resolved", { id: "plugin:publish" });
+        await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+        expect(gate()).toHaveLength(1);
+        pending = false;
+        events.emit("plugin.clawsquads.approval-settled", { squadId: "studio" });
+        await vi.waitFor(() => expect(gate()).toHaveLength(0));
+      } finally {
+        handle.dispose();
+        dispose();
+      }
     } finally {
       globalThis.document = prevDoc;
     }

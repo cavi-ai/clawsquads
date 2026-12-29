@@ -1,0 +1,171 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OpenClawPluginApi } from "../../api.js";
+import { openNotificationState } from "../../src/ledger/ports/notification-state.js";
+import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { registerSquadNotifications } from "../../src/notifications.js";
+import { cardOutcome } from "../../src/workboard/card-outcome.js";
+import { WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
+
+const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
+const manifest = { schemaVersion: 1, id: "studio", name: "Studio", coordinator: { id: "lead" }, specialists: [] } as unknown as SquadManifest;
+const database = new Set<DatabaseSync>();
+afterEach(() => {
+  for (const db of database) db.close();
+  database.clear();
+});
+
+function harness(decision = "allow-once") {
+  const sqlite = new DatabaseSync(":memory:");
+  database.add(sqlite);
+  const db = openNotificationState(sqlite);
+  db.remember("card:task", manifest.id, target, 1);
+  const captureSessionGeneration = vi.fn(async () => ({ ...target, storePath: "/store" }));
+  const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
+  const registerService = vi.fn<OpenClawPluginApi["registerService"]>();
+  const api = { on: vi.fn(), registerService, logger: { warn: vi.fn() }, runtime: { system: { captureSessionGeneration, postSessionNotice } } };
+  const callGateway = vi.fn(async (method: string) => {
+    if (method === "plugin.approval.request") return { status: "accepted", id: "plugin:one" };
+    if (method === "plugin.approval.waitDecision") return { id: "plugin:one", decision };
+    throw new Error(method);
+  });
+  const decideCard = vi.fn(async () => ({ ok: true, started: true }));
+  const approveGate = vi.fn(async () => ({ ok: true }));
+  const deps = {
+    registry: { get: () => ({ manifest }) },
+    ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [] },
+    callGateway, decideCard, approveGate, expireLive: vi.fn(),
+  };
+  const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, deps as unknown as Parameters<typeof registerSquadNotifications>[1]);
+  return { service, postSessionNotice, captureSessionGeneration, callGateway, decideCard, approveGate,
+    registration: registerService.mock.calls[0]?.[0], expireLive: deps.expireLive };
+}
+
+const base = { id: "task", title: "Publish report", agentId: "editor", updatedAt: 50, notes: "Private instructions" };
+const completed = { id: "one", kind: "completed", createdAt: 40, message: "Workboard card moved to done." };
+const failed = { id: "two", kind: "failed", createdAt: 50, message: "Waiting for the export" };
+const blocked = { ...base, status: "blocked", metadata: { notifications: [failed] } };
+
+describe("assignment session", () => {
+  it("reports a manual move accurately, then sends the worker update once even as the board refreshes", async () => {
+    const h = harness();
+    const task = { ...base, status: "done", completedAt: 40, runId: "next",
+      metadata: { notifications: [{ ...completed, runId: "first" }], comments: [{ createdAt: 30, body: "Still exporting" }] } };
+    h.service.onBoardRead(manifest, [task], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: expect.objectContaining(target), systemEvent: expect.stringContaining("squad_card_status"),
+      notice: expect.objectContaining({ text: "editor · Marked done — Publish report\nLatest update — Still exporting" }),
+    }));
+    const updated = { ...task, metadata: { ...task.metadata, comments: [{ createdAt: 55, body: "Two exports ready" }] } };
+    h.service.onBoardRead(manifest, [updated], []);
+    h.service.onBoardRead(manifest, [updated], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(2));
+    expect(h.postSessionNotice).toHaveBeenLastCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({ text: "editor · Update — Publish report\nTwo exports ready" }),
+      systemEvent: expect.not.stringContaining("Two exports ready"),
+    }));
+    expect(h.callGateway).not.toHaveBeenCalled();
+  });
+
+  it("retains the blocker and latest note without leaking instructions or retrying until requested and approved", async () => {
+    const h = harness();
+    const task = { ...blocked, metadata: { ...blocked.metadata, comments: [{ createdAt: 55, body: "One file left" }] } };
+    h.service.onBoardRead(manifest, [task], []);
+    h.service.onBoardRead(manifest, [task], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({ text: "editor · Blocked — Publish report\nWaiting for the export\nLatest update — One file left" }),
+      systemEvent: expect.stringContaining("task"),
+    }));
+    await h.service.requestDecision({ ...target, sessionId: "other" }, manifest, task);
+    expect(h.callGateway).not.toHaveBeenCalled();
+    expect(h.decideCard).not.toHaveBeenCalled();
+    await h.service.requestDecision(target, manifest, task);
+    await vi.waitFor(() => expect(h.decideCard).toHaveBeenCalledWith(manifest,
+      expect.objectContaining({ cardId: "task", updatedAt: 50, action: "card-retry" })));
+    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
+      sessionKey: target.sessionKey, agentId: target.agentId, allowedDecisions: ["allow-once", "deny"],
+      detail: expect.stringContaining(failed.message),
+    }), { scopes: ["operator.approvals"], fallbackToCli: false });
+  });
+
+  it("binds a single global review request to the assignment session and respects denial", async () => {
+    const h = harness("deny");
+    const review = { ...base, startedAt: 10, status: "review", metadata: { comments: [{ createdAt: 20, body: "Draft ready" }] } };
+    h.service.onBoardRead(manifest, [review], []);
+    h.service.onBoardRead(manifest, [review], []);
+    h.service.onBoardRead(manifest, [{ ...review, updatedAt: 60 }], []);
+    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(2));
+    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
+      sessionKey: target.sessionKey, title: "Approve: Accept Publish report", detail: expect.stringContaining("Draft ready"),
+    }), expect.anything());
+    expect(h.decideCard).not.toHaveBeenCalled();
+    expect(h.approveGate).not.toHaveBeenCalled();
+  });
+
+  it("does not route a same-id card from another board or a restarted attempt", async () => {
+    const h = harness();
+    h.service.onBoardRead({ ...manifest, id: "different" }, [blocked], []);
+    h.service.onBoardRead(manifest, [{ ...blocked, startedAt: 100, status: "running" }], []);
+    await h.service.requestDecision(target, { ...manifest, id: "different" }, blocked);
+    expect(h.callGateway).not.toHaveBeenCalled();
+    expect(h.postSessionNotice).not.toHaveBeenCalled();
+  });
+
+  it("keeps workflow holds on the workflow path and refuses stale session decisions", async () => {
+    const h = harness();
+    h.captureSessionGeneration.mockResolvedValueOnce({ ...target, storePath: "/store" })
+      .mockResolvedValue({ ...target, storePath: "/store", lifecycleRevision: "v2" });
+    h.service.onBoardRead(manifest, [{ ...blocked, labels: [WORKFLOW_APPROVAL_LABEL] }], [{
+      stepId: "ship", title: "Publish", prompt: "Send the report?", workflowId: "write", run: 1, revision: "rev",
+      cardId: "task", agentId: "editor", updatedAt: 50,
+    }]);
+    await vi.waitFor(() => expect(h.captureSessionGeneration).toHaveBeenCalledTimes(2));
+    expect(h.callGateway).toHaveBeenCalledTimes(2);
+    expect(h.approveGate).not.toHaveBeenCalled();
+    expect(h.decideCard).not.toHaveBeenCalled();
+    expect(h.postSessionNotice).not.toHaveBeenCalled();
+  });
+
+  it("releases only the requested workflow step and returns the decision to the conversation", async () => {
+    const h = harness();
+    const gate = { stepId: "ship", title: "Publish", prompt: "Send the report?", workflowId: "write",
+      run: 1, revision: "rev", cardId: "task", agentId: "editor", updatedAt: 50 };
+    h.service.onBoardRead(manifest, [{ ...blocked, labels: [WORKFLOW_APPROVAL_LABEL] }], [gate]);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
+      sessionKey: target.sessionKey, agentId: target.agentId, title: "Approve: Publish", detail: gate.prompt,
+    }), expect.anything());
+    expect(h.approveGate).toHaveBeenCalledWith(manifest, gate);
+    expect(h.decideCard).not.toHaveBeenCalled();
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: expect.objectContaining(target), notice: expect.objectContaining({ text: "Approved · Publish" }),
+    }));
+  });
+
+  it("ignores old failures and bounds worker text", () => {
+    expect(cardOutcome({ ...blocked, startedAt: 100 }).event).toBeUndefined();
+    expect(cardOutcome({ ...blocked, status: "running" }).event).toBeUndefined();
+    const card = { ...base, status: "done", metadata: { automation: { summary: "a".repeat(3000) } } };
+    expect(cardOutcome(card).result).toHaveLength(1200);
+  });
+
+  it("refreshes clients only after a Direct approval has settled and invalidated live data", async () => {
+    const h = harness();
+    const settled = Promise.withResolvers<{ ok: true }>();
+    h.approveGate.mockReturnValueOnce(settled.promise);
+    const emit = vi.fn(() => expect(h.expireLive).toHaveBeenCalledWith(manifest));
+    if (h.registration?.apiVersion !== 2) throw new Error("Missing notification service");
+    await h.registration.start({
+      scheduler: { scope: () => ({ schedule() {}, stop: async () => {} }) }, gatewayEvents: { emit },
+    } as Parameters<typeof h.registration.start>[0]);
+    const gate = { workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Send the report?",
+      runner: "editor", stale: false, requestedAt: 50 };
+    h.service.onBoardRead(manifest, [], [], [gate]);
+    await vi.waitFor(() => expect(h.approveGate).toHaveBeenCalledWith(manifest, gate));
+    expect(emit).not.toHaveBeenCalled();
+    settled.resolve({ ok: true });
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledWith("approval-settled", { squadId: manifest.id }, { scope: "operator.read" }));
+  });
+});

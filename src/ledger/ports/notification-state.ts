@@ -5,7 +5,7 @@ import { withImmediateTx } from "../sqlite-tx.js";
 export type NoticeGeneration = NonNullable<Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["captureSessionGeneration"]>>>;
 // The host always resolves the current store. Never pass a persisted file path back to it.
 export type NoticeTarget = Omit<NoticeGeneration, "storePath"> & { localOnly?: boolean };
-export type PendingNotice = { target: NoticeTarget; text: string; local: boolean; squad?: string };
+export type PendingNotice = { target: NoticeTarget; text: string; local: boolean; squad?: string; systemEvent?: string };
 export type NoticeDelivery = "channel" | "transcript" | "skipped" | "superseded";
 export type NotificationState = ReturnType<typeof openNotificationState>;
 
@@ -22,7 +22,7 @@ export function openNotificationState(db: DatabaseSync) {
       id TEXT PRIMARY KEY, pending TEXT, created INTEGER NOT NULL, delivery TEXT
     );
     CREATE TABLE IF NOT EXISTS gate_prompts (
-      binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL
+      binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL, requested_at INTEGER
     );
   `);
   const hasDelivery = db.prepare("SELECT 1 FROM pragma_table_info('session_notices') WHERE name = 'delivery'");
@@ -31,8 +31,14 @@ export function openNotificationState(db: DatabaseSync) {
       if (!hasDelivery.get()) db.exec("ALTER TABLE session_notices ADD COLUMN delivery TEXT");
     });
   }
-  const existing = db.prepare("SELECT target, created FROM notice_targets WHERE ref = ?");
-  const receipt = db.prepare("SELECT approval, expires, attempts FROM gate_prompts WHERE binding = ?");
+  const hasRequestedAt = db.prepare("SELECT 1 FROM pragma_table_info('gate_prompts') WHERE name = 'requested_at'");
+  if (!hasRequestedAt.get()) {
+    withImmediateTx(db, () => {
+      if (!hasRequestedAt.get()) db.exec("ALTER TABLE gate_prompts ADD COLUMN requested_at INTEGER");
+    });
+  }
+  const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
+  const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
   return {
@@ -48,8 +54,9 @@ export function openNotificationState(db: DatabaseSync) {
       // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
       db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now);
     },
-    target(ref: string) {
+    target(ref: string, board?: string) {
       const row = existing.get(ref);
+      if (board !== undefined && row?.board !== board) return undefined;
       return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
     },
     watching(board: string) {
@@ -60,6 +67,9 @@ export function openNotificationState(db: DatabaseSync) {
     },
     hasNotice(id: string) {
       return !!posted.get(id);
+    },
+    included(id: string, now: number) {
+      db.prepare("INSERT OR IGNORE INTO session_notices (id, created, delivery) VALUES (?, ?, 'superseded')").run(id, now);
     },
     delivery(id: string) {
       return posted.get(id)?.delivery as NoticeDelivery | null | undefined;
@@ -83,19 +93,26 @@ export function openNotificationState(db: DatabaseSync) {
     },
     prompt(binding: string) {
       const row = receipt.get(binding);
-      return row && { id: row.approval as string | null, expires: Number(row.expires), attempts: Number(row.attempts) };
+      return row && {
+        id: row.approval as string | null, expires: Number(row.expires), attempts: Number(row.attempts),
+        ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}),
+      };
     },
     reserve(binding: string, expires: number, now: number) {
       // An interrupted request may have reached the host. Allow a single retry only after it expires.
-      return db.prepare(`INSERT INTO gate_prompts VALUES (?, NULL, ?, 1)
+      return db.prepare(`INSERT INTO gate_prompts (binding, approval, expires, attempts) VALUES (?, NULL, ?, 1)
         ON CONFLICT(binding) DO UPDATE SET expires = excluded.expires, attempts = 2
         WHERE approval IS NULL AND attempts = 1 AND expires <= ?`).run(binding, expires, now).changes === 1;
     },
-    accepted(binding: string, id: string) {
-      db.prepare("UPDATE gate_prompts SET approval = ? WHERE binding = ?").run(id, binding);
+    accepted(binding: string, id: string, requestedAt?: number) {
+      db.prepare("UPDATE gate_prompts SET approval = ?, requested_at = ? WHERE binding = ?").run(id, requestedAt ?? null, binding);
     },
     settled(binding: string) {
       db.prepare("UPDATE gate_prompts SET approval = NULL, attempts = 0 WHERE binding = ?").run(binding);
+    },
+    reopen(binding: string, now: number) {
+      // Only an explicit request in the original conversation may renew an expired prompt.
+      db.prepare("DELETE FROM gate_prompts WHERE binding = ? AND expires <= ?").run(binding, now);
     },
   };
 }

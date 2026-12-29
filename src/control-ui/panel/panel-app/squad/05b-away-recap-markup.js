@@ -77,7 +77,7 @@ var LIVE_STALE_MS = 20000;
 var POLL_STALE_READS = 8;
 /** True when the gateway answered with board data it is refreshing behind that answer. */
 export function liveIsStale(live) {
-  return !!(live && live.servedAt && live.at && live.servedAt - live.at > LIVE_STALE_MS);
+  return !!(live && (live.refreshAfterMs === 0 || (live.servedAt && live.at && live.servedAt - live.at > LIVE_STALE_MS)));
 }
 /** How long until the next live read: two seconds while the gateway refreshes what it just served,
  * five while a card runs and the tab is in view, thirty otherwise. */
@@ -85,7 +85,9 @@ function pollDelay(live, hidden, staleReads) {
   if (hidden) return POLL_IDLE_MS;
   if (liveIsStale(live) && (staleReads || 0) <= POLL_STALE_READS) return POLL_STALE_MS;
   var rows = inFlightModel(live);
-  for (var i = 0; i < rows.length; i++) if (rows[i].status === "running") return POLL_FAST_MS;
+  for (var i = 0; i < rows.length; i++) if (rows[i].status === "running") {
+    return live.refreshAfterMs && state.view === "#workflows" ? Math.max(POLL_FAST_MS, live.refreshAfterMs) : POLL_FAST_MS;
+  }
   return POLL_IDLE_MS;
 }
 /** @type {ReturnType<typeof setTimeout> | 0} */

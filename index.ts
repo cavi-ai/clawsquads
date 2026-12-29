@@ -202,6 +202,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const notifications = registerSquadNotifications(api, {
       registry, ledger, run, callGateway, readHostConfig,
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
+      decideCard: (manifest, decision) => panel.decideCard(manifest, decision),
       expireLive: (manifest) => panel.expireLive(manifest),
     });
     registerSquadWorkflowTool(api, { router, registry, store: workflowProposals, apply: applyWorkflow, mode: workshopMode, notifications, readHostConfig });
@@ -384,6 +385,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       host,
       proposalOutcome: notifications.outcome,
       onBoardRead: notifications.onBoardRead,
+      workboardSessionBoard,
       checkBoard: notifications.checkBoard,
       registry,
       memoryDir: pluginConfig.memoryDir,
@@ -416,6 +418,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
     registerSquadWorkboardTools(api, {
       onAssignment: notifications.onAssignment,
+      requestDecision: notifications.requestDecision,
       workboardSessionBoard,
       readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? null,
