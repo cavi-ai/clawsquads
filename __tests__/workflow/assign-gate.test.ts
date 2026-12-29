@@ -79,7 +79,7 @@ describe("workflow assign gate", () => {
     const { call, ledger } = await gate();
     const asked = await call(release);
     expect(asked!.requireApproval).toMatchObject({
-      title: "Approve: Release",
+      title: "Approve: release",
       description: "crew · ship · Run 1. Approve once to release this step.",
       detail: "Release it?",
       allowedDecisions: ["allow-once", "deny"],
