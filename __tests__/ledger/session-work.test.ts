@@ -226,6 +226,43 @@ describe("assignment session", () => {
     expect(h.approveGate).not.toHaveBeenCalled();
   });
 
+  it("requests review once per attempt even when the card retains its first start", async () => {
+    const h = harness("deny");
+    const review = { ...base, startedAt: 10, status: "review", execution: { startedAt: 10 } };
+    h.service.onBoardRead(manifest, [review], []);
+    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(2));
+    const retry = { ...review, updatedAt: 70, execution: { startedAt: 60 },
+      metadata: { comments: [{ createdAt: 65, body: "Revised draft" }] } };
+    h.service.onBoardRead(manifest, [retry], []);
+    h.service.onBoardRead(manifest, [{ ...retry, updatedAt: 80 }], []);
+    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(4));
+    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request",
+      expect.objectContaining({ detail: expect.stringContaining("Revised draft") }), expect.anything());
+    expect(h.decideCard).not.toHaveBeenCalled();
+  });
+
+  it("ignores previous failures, stale signals and comments when a retry loses its execution record", async () => {
+    const h = harness();
+    const retry = { ...blocked, startedAt: 10, updatedAt: 75, metadata: { ...blocked.metadata,
+      attempts: [{ startedAt: 10 }, { startedAt: 60 }], stale: { detectedAt: 45 },
+      comments: [{ createdAt: 47, body: "Old status" }] } };
+    h.service.onBoardRead(manifest, [retry], []);
+    expect(cardOutcome(retry)).toMatchObject({ event: undefined, result: undefined, update: undefined });
+    const latest = { ...failed, id: "retry", createdAt: 80, message: "Second attempt failed" };
+    const current = { ...retry, updatedAt: 80, metadata: { ...retry.metadata, notifications: [failed, latest] } };
+    h.service.onBoardRead(manifest, [current], []);
+    h.service.onBoardRead(manifest, [current], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({
+        text: "editor · Blocked — Publish report: Second attempt failed",
+        type: "squad-notice", viewVersion: 1,
+        data: expect.objectContaining({ kind: "card", status: "Blocked", title: "Publish report", tone: "danger" }),
+      }),
+    })));
+    expect(h.postSessionNotice).toHaveBeenCalledTimes(1);
+    expect(h.callGateway).not.toHaveBeenCalled();
+  });
+
   it("does not route a same-id card from another board or a restarted attempt", async () => {
     const h = harness();
     h.service.onBoardRead({ ...manifest, id: "different" }, [blocked], []);
@@ -331,6 +368,15 @@ describe("assignment session", () => {
     h.service.onBoardRead(manifest, [staleTask], []);
     await vi.waitFor(() => expect(h.enqueueSystemEvent).toHaveBeenCalledTimes(2));
     expect(h.postSessionNotice).not.toHaveBeenCalled();
+  });
+
+  it("does not present a retained automation brief as a result after a manual move", () => {
+    const task = { ...base, status: "done", startedAt: 10, execution: { startedAt: 35 },
+      metadata: { automation: { summary: "Original brief" }, notifications: [completed],
+        comments: [{ createdAt: 30, body: "Previous attempt" }] } };
+    expect(cardOutcome(task)).toMatchObject({ event: completed, result: undefined, update: undefined });
+    expect(cardOutcome({ ...task, execution: { startedAt: 55 } }))
+      .toMatchObject({ event: undefined, result: undefined, update: undefined });
   });
 
   it("ignores old failures and bounds worker text", () => {

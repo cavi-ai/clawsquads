@@ -20,6 +20,27 @@ export function workboardExecution(card: WorkboardCardRecord) {
   return { sessionKey: card.sessionKey ?? execution?.sessionKey, runId: card.runId ?? execution?.runId };
 }
 
+/** Workboard retains the first start on retries and can clear the execution on failure. */
+export function runStartedAt(card: WorkboardCardRecord): number | undefined {
+  let latest: number | undefined;
+  function include(at: unknown) {
+    if (typeof at === "number" && Number.isSafeInteger(at) && at >= 0 && (latest === undefined || at > latest)) latest = at;
+  }
+  const metadata = asRecord(card.metadata);
+  include(card.startedAt);
+  include(asRecord(card.execution)?.startedAt);
+  include(asRecord(metadata?.claim)?.claimedAt);
+  if (Array.isArray(metadata?.attempts)) {
+    for (const attempt of metadata.attempts) include(asRecord(attempt)?.startedAt);
+  }
+  if (Array.isArray(card.events)) {
+    for (const event of card.events) {
+      if (event?.kind === "moved" && event.fromStatus !== "running" && event.toStatus === "running") include(event.at);
+    }
+  }
+  return latest;
+}
+
 export type WorkboardBoardRecord = Record<string, unknown>;
 export type WorkboardDispatchReply = { started?: unknown[]; startFailures?: unknown[] };
 /** With `expectedUpdatedAt` the host refuses the change when the card has moved on since that revision. */

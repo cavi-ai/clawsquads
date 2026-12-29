@@ -110,18 +110,22 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         const reply = read.json;
         if (!manifest) return reply(200, fail(reasonFor(picked) ?? "no squad"));
         const live = await getLive(manifest);
-        const onBoard = live.cards.ok && live.cards.data.list.some((c) => c.id === cardId);
-        if (!onBoard) return reply(404, fail(`card ${cardId} is not on board ${manifest.id}`));
+        // Workflow links can point beyond the latest 200 rows. The scoped record map excludes archived cards.
         const card = liveCardRecord(live, cardId);
-        if (!card) return reply(502, fail(`the board read holds no record of card ${cardId}`));
+        if (!live.cards.ok || live.cards.data.boardId !== manifest.id || !card) {
+          return reply(404, fail(`card ${cardId} is not on board ${manifest.id}`));
+        }
         const detail = cardDetail(card);
         if (typeof detail.sessionKey === "string" && (detail.status === "review" || detail.status === "done" || detail.status === "blocked")) {
           // A transcript can advance independently of its card.
-          const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}`;
+          const startedAt = typeof detail.startedAt === "number" ? detail.startedAt : undefined;
+          const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}\0${startedAt ?? ""}`;
           const key = JSON.stringify([manifest.id, cardId]);
           let kept = answers.get(key);
           if (kept?.stamp !== stamp) {
-            kept = { sessionKey: detail.sessionKey, stamp, read: callGateway("chat.history", { sessionKey: detail.sessionKey, limit: 30 }).then(lastAssistantAnswer) };
+            const read = callGateway("chat.history", { sessionKey: detail.sessionKey, limit: 30 })
+              .then((history) => lastAssistantAnswer(history, startedAt));
+            kept = { sessionKey: detail.sessionKey, stamp, read };
             answers.delete(key);
             answers.set(key, kept);
             if (answers.size > ANSWERS_KEPT) answers.delete(answers.keys().next().value!);

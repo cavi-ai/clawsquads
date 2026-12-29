@@ -495,6 +495,16 @@ describe("buildLiveData workflow runs", () => {
 });
 
 describe("runStartedAt", () => {
+  it("uses the same retry start in the visible card and the finished run sent to the ledger", async () => {
+    const task = { id: "draft", status: "done", agentId: "vale", sessionKey: "s", startedAt: 10,
+      completedAt: 90, metadata: { attempts: [{ startedAt: 10 }, { startedAt: 60 }] } };
+    const { run } = runner({ "workboard list": ok({ cards: [task] }) });
+    const live = await buildLiveData(manifest(), workspaces, { run });
+    if (!live.cards.ok) throw new Error(live.cards.reason);
+    expect(live.cards.data.list[0]?.startedAt).toBe(60);
+    expect(live.cards.data.finished[0]?.startedAt).toBe(60);
+  });
+
   it("takes the newest attempt's start over the first attempt's time the host keeps on the card", () => {
     expect(runStartedAt({ startedAt: 1000, execution: { startedAt: 9000 } })).toBe(9000);
     expect(runStartedAt({ startedAt: 1000 })).toBe(1000);

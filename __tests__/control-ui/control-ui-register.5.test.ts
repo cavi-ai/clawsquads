@@ -486,6 +486,18 @@ describe("?card=<id>", () => {
     expect(historyCalls(calls)).toEqual([]);
   });
 
+  it("opens an older workflow card outside the latest 200 rows only for its own board", async () => {
+    const calls: string[][] = [];
+    const cards = [record("held", { boardId: "squad-alpha", status: "running" }),
+      record("foreign", { boardId: "different" }),
+      ...Array.from({ length: 201 }, (_, n) => record(`task-${n}`, { updatedAt: n + 100 }))];
+    const { routes } = boardPanel({ cards }, calls);
+    expect(await open(routes, "held")).toMatchObject({ status: 200, body: { ok: true, card: { id: "held" } } });
+    expect((await open(routes, "foreign")).status).toBe(404);
+    expect(historyCalls(calls)).toEqual([]);
+    expect(calls.some((args) => args[0] === "workboard" && args[1] === "show")).toBe(false);
+  });
+
   it("answers a card's detail from the board read itself: no workboard show, the notes read into a brief, without the claim", async () => {
     const calls: string[][] = [];
     const { routes } = boardPanel({ cards: [record("c1")] }, calls);
@@ -515,6 +527,28 @@ describe("?card=<id>", () => {
       expect("brief" in body.card).toBe(false);
       expect("labels" in body.card).toBe(id === "blank");
     }
+  });
+
+  it("keeps the current review summary available even if the transcript is offline", async () => {
+    const { routes } = boardPanel({ cards: [record("draft", { metadata: { automation: { summary: "Draft ready" } } })] }, [], 1);
+    expect((await open(routes, "draft")).body.card).toMatchObject({ summary: "Draft ready", answerUnavailable: true });
+  });
+
+  it("does not carry the old summary or assistant answer into a retry in the same session", async () => {
+    const card = record("retry", { status: "done", execution: { startedAt: 25 }, metadata: {
+      automation: { summary: "Earlier draft" },
+      notifications: [{ kind: "completed", id: "first", createdAt: 20, message: "Earlier draft" }],
+    } });
+    const run: ClawCommandRunner = async (args) => {
+      const result = args[0] === "workboard" ? { cards: [card] } :
+        { messages: [{ role: "assistant", timestamp: 20, content: "Previous answer" }] };
+      return { code: 0, stdout: JSON.stringify(result), stderr: "" };
+    };
+    const { routes } = harness(one(), { run, getLive: (m) => buildLiveData(m, {}, { run }) });
+    const { body } = await open(routes, "retry");
+    expect(body.card.startedAt).toBe(25);
+    expect(body.card.summary).toBeUndefined();
+    expect(body.card.answer).toBeUndefined();
   });
 
   it("reads the member's answer once per change of the card, however often the card is opened", async () => {

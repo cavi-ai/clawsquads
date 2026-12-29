@@ -45,6 +45,18 @@ export const bindingFor = (squad: string, gate: ReviewGate | CardDecision) => "a
   ? JSON.stringify([squad, gate.action, gate.cardId, gate.updatedAt])
   : JSON.stringify([squad, gate.workflowId, gate.stepId, decisionKey(gate)]);
 
+/** Candidate IDs only. The current card must still match the entire binding before exposing an action. */
+export function pendingTaskIds(squad: string, bindings: Iterable<string>) {
+  const ids = new Set<string>();
+  for (const key of bindings) {
+    let parts: unknown;
+    try { parts = JSON.parse(key); } catch { continue; }
+    if (!Array.isArray(parts) || parts[0] !== squad || typeof parts[2] !== "string" || typeof parts[3] !== "number") continue;
+    if (parts[1] === "card-approve" || parts[1] === "card-retry") ids.add(parts[2]);
+  }
+  return ids;
+}
+
 function approvalRequest(squad: string, gate: Decision) {
   if (!("action" in gate)) return workflowApprovalRequest(squad, gate);
   const retry = gate.action === "card-retry";
@@ -461,7 +473,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       const task = taskPrompt(manifest, card, outcome);
       const receipt = task && db.prompt(bindingFor(manifest.id, task));
       const review = card.status === "review";
-      const attempt = `review-sent:${card.id}:${card.startedAt ?? card.runId ?? card.updatedAt}`;
+      const attempt = `review-sent:${card.id}:${outcome.startedAt ?? outcome.runId ?? card.createdAt ?? card.updatedAt}`;
       // Progress comments bump updatedAt. Keep the request bound to its original version and
       // let the user ask for a fresh decision instead of opening prompts on every comment.
       if (review && !receipt && db.hasNotice(attempt)) return;
@@ -504,7 +516,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
       return;
     }
     const at = metadata?.stale?.detectedAt;
-    if (!at || at < route.created) return;
+    if (!at || at < route.created || at < (outcome.startedAt ?? 0)) return;
     if (adapter() !== "openclaw") return;
     const id = `stale:${card.id}:${at}`;
     if (db.hasNotice(id)) return;

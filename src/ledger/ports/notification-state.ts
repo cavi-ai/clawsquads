@@ -34,6 +34,7 @@ export function openNotificationState(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS gate_prompts (
       binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL, requested_at INTEGER
     );
+    CREATE INDEX IF NOT EXISTS active_gate_prompts ON gate_prompts(expires) WHERE approval IS NOT NULL;
   `);
   const hasDelivery = db.prepare("SELECT 1 FROM pragma_table_info('session_notices') WHERE name = 'delivery'");
   if (!hasDelivery.get()) {
@@ -49,6 +50,13 @@ export function openNotificationState(db: DatabaseSync) {
   }
   const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
+  const active = db.prepare("SELECT binding, approval, expires, attempts, requested_at FROM gate_prompts WHERE approval IS NOT NULL AND expires > ?");
+  function prompt(row: NonNullable<ReturnType<typeof receipt.get>>) {
+    return {
+      id: row.approval as string | null, expires: Number(row.expires), attempts: Number(row.attempts),
+      ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}),
+    };
+  }
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
   function remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
@@ -107,10 +115,10 @@ export function openNotificationState(db: DatabaseSync) {
     },
     prompt(binding: string) {
       const row = receipt.get(binding);
-      return row && {
-        id: row.approval as string | null, expires: Number(row.expires), attempts: Number(row.attempts),
-        ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}),
-      };
+      return row && prompt(row);
+    },
+    activePrompts(now: number) {
+      return new Map(active.all(now).map((row) => [String(row.binding), prompt(row)]));
     },
     reserve(binding: string, expires: number, now: number) {
       // An interrupted request may have reached the host. Allow a single retry only after it expires.

@@ -519,7 +519,8 @@ export function renderCreate() {
     }
   }
   var presetObj = presetSelected ? presets.find(function (p) { return p.name === d.preset; }) : null;
-  var stepperHtml =
+  var routing = newSandboxField('data-f="backend"', d.backend, !presetSelected) + modelRoutingFields("data-f", d, presetSelected);
+  var stepperHtml = !presets.length ? "" :
     '<ol class="create-steps" aria-label="Squad creation steps">' +
     '<li class="is-active"><span>1</span> Goal &amp; preset</li>' +
     '<li class="' + (presetSelected || d.members.length ? "is-active" : "") + '"><span>2</span> Roster</li>' +
@@ -531,19 +532,17 @@ export function renderCreate() {
     '<div class="create-options">' +
     (typeof askAgentMarkup === "function" ? '<section class="panel w-choice">' + askAgentMarkup() + "</section>" : "") +
     '<section class="panel create"><h2>New squad</h2>' + stepperHtml + '<div class="form">' +
-    '<div class="create-step-head"><strong>Step 1 · Goal &amp; preset</strong></div>' +
+    (presets.length ? '<div class="create-step-head"><strong>Step 1 · Goal &amp; preset</strong></div>' : "") +
     '<label>Name<input data-f="name" value="' + esc(d.name) + '" placeholder="Alpha Squad"></label>' +
-    (presets.length ? '<label>Start from<select data-f="preset">' + optHtml + "</select></label>" : "") +
+    (presets.length ? '<label>Start from<select data-f="preset">' + optHtml + "</select></label>" : routing) +
     '<p class="dim" data-create-files>Files: ' + esc(home) + "/{squad.json, shared, private}</p>" +
     strandedHtml +
-    '<div class="create-step-head"><strong>Step 2 · Roster</strong> <span class="dim">' +
+    (presets.length ? '<div class="create-step-head"><strong>Step 2 · Roster</strong> <span class="dim">' +
     (presetSelected ? "Preset slots active — optionally check existing gateway agents to attach alongside the preset." : "Pick gateway agents to form the squad.") +
-    "</span></div>" +
+    "</span></div>" : "") +
     '<div class="field"><span class="lbl">' + (presetSelected ? "Attach existing host agents (hybrid)" : "Members") + "</span>" + membersHtml + "</div>" +
     (presetSelected && typeof presetPersonalizationFields === "function" ? presetPersonalizationFields(d, presetObj) : "") +
-    '<div class="create-step-head"><strong>Step 3 · Routing &amp; launch</strong></div>' +
-    newSandboxField('data-f="backend"', d.backend, !presetSelected) +
-    modelRoutingFields("data-f", d, presetSelected) +
+    (presets.length ? '<div class="create-step-head"><strong>Step 3 · Routing &amp; launch</strong></div>' + routing : "") +
     (presetSelected ? explicitSetupModelFields(d, presetObj, "data-f") : "") +
     errorsMarkup("create") +
     '<div class="row"><button type="button" class="btn" data-create="1"' + (state.createBusy ? " disabled" : "") + ">" + (state.createBusy ? "Creating…" : "Create &amp; start") + "</button></div>" +

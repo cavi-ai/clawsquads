@@ -4,7 +4,7 @@
 // and each degrades on its own: a disabled Workboard must not hide the roster.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
-import { workboardExecution, type WorkboardPort } from "../../host/host-port.js";
+import { runStartedAt, workboardExecution, type WorkboardPort } from "../../host/host-port.js";
 import { boardPortFor } from "../../workboard/adapters/index.js";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { byStamp, summarize, type ModelLocality, type StampSummary, type SummarizeResult } from "../../ledger/report.js";
@@ -29,7 +29,7 @@ import type { GuardData } from "../../host/openshell/openshell-guard.js";
 import { parentIds, stringList } from "../../workboard/card-links.js";
 import type { PanelReviewItem } from "../../workboard/review-queue.js";
 import { readRunReadiness, type ImageProbe, type OpenShellProbe, type RunReadiness } from "../../host/run-readiness.js";
-import { failureText } from "../../values.js";
+import { asRecord, failureText } from "../../values.js";
 import { SQUAD_IDLE_MS, suggestIdleMembers } from "../../workshop/squad-suggest.js";
 
 /** A failed source keeps the raw host message in `reason` and adds `errorSummary`, the plain sentence the tab shows. */
@@ -271,7 +271,10 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
       return { run: `${parsed.workflowId}:r${parsed.run}`, runName: parsed.run > 1 ? `${name}, run ${parsed.run}` : name };
     };
     for (const c of parsed.cards ?? []) {
+      const boardId = asRecord(c.metadata?.automation)?.boardId;
+      if ((boardId !== undefined && boardId !== manifest.id) || ("boardId" in c && c.boardId !== manifest.id)) continue;
       const { sessionKey, runId } = workboardExecution(c);
+      const startedAt = runStartedAt(c);
       // `workboard list --json` also returns archived cards; the kanban shows the live board only.
       if (typeof c.id === "string" && typeof c.status === "string" && c.metadata?.archivedAt === undefined) {
         records.set(c.id, c as Record<string, unknown>);
@@ -284,7 +287,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
           ...(typeof c.agentId === "string" ? { agentId: c.agentId } : {}),
           updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : 0,
           ...(typeof c.createdAt === "number" ? { createdAt: c.createdAt } : {}),
-          ...(runStartedAt(c) !== undefined ? { startedAt: runStartedAt(c) } : {}),
+          ...(startedAt !== undefined ? { startedAt } : {}),
           ...(typeof c.completedAt === "number" ? { completedAt: c.completedAt } : {}),
           ...(stringList(c.labels) ? { labels: stringList(c.labels) } : {}),
           ...(held ? { awaitingApproval: true } : {}),
@@ -307,7 +310,7 @@ export async function buildLiveData(manifest: SquadManifest, workspaces: Record<
             status: c.status,
             sessionKey,
             ...(typeof runId === "string" ? { runId } : {}),
-            ...(typeof c.startedAt === "number" ? { startedAt: c.startedAt } : {}),
+            ...(startedAt !== undefined ? { startedAt } : {}),
             ...(typeof c.completedAt === "number" ? { completedAt: c.completedAt } : {}),
             ...(typeof c.execution?.model === "string" ? { model: c.execution.model } : {}),
           },
@@ -578,13 +581,7 @@ export function cardActivity(live: LiveData, inFlight: RunActivity[]): Record<st
   return out;
 }
 
-/** When a card's current run began: the newest attempt's start, since the host keeps the first attempt's time on the card. */
-export function runStartedAt(card: { startedAt?: unknown; execution?: unknown }): number | undefined {
-  const first = typeof card.startedAt === "number" ? card.startedAt : undefined;
-  const latest = (card.execution as { startedAt?: unknown } | null | undefined)?.startedAt;
-  if (typeof latest !== "number") return first;
-  return first === undefined || latest > first ? latest : first;
-}
+export { runStartedAt };
 
 export function createLiveDataCache(ttlMs: number, build: (m: SquadManifest) => Promise<LiveData>, now: () => number = Date.now) {
   // The build closes over the manifest of the call that triggered it: a stale rebuild is keyed by
