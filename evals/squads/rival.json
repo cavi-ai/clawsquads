@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "rival",
+  "name": "Rival",
+  "coordinator": {
+    "id": "rival-lead",
+    "role": "coordinator",
+    "source": "host"
+  },
+  "specialists": [
+    {
+      "id": "rival-dev",
+      "role": "builder",
+      "domain": "delivery",
+      "source": "host"
+    }
+  ],
+  "sharedMembers": [
+    {
+      "id": "scout",
+      "homeSquad": "platform",
+      "role": "researcher"
+    }
+  ]
+}

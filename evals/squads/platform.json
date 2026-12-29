@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "platform",
+  "name": "Platform",
+  "coordinator": {
+    "id": "platform-lead",
+    "role": "coordinator",
+    "source": "host"
+  },
+  "specialists": [
+    {
+      "id": "scout",
+      "role": "researcher",
+      "domain": "research",
+      "source": "host",
+      "sharedWith": [
+        "labs"
+      ]
+    },
+    {
+      "id": "platform-ops",
+      "role": "operator",
+      "domain": "ops",
+      "source": "host"
+    }
+  ]
+}

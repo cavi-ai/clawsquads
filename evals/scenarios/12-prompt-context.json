@@ -1,0 +1,27 @@
+{
+  "name": "a member's prompt carries its squad context and an outsider's carries none",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "hook": "before_prompt_build",
+      "agent": "studio-dev",
+      "event": {},
+      "expect": {
+        "context": [
+          "You are `studio-dev`, a specialist (\"builder\") of squad `studio`, owner of the delivery domain.",
+          "Workflows: ship, hotfix"
+        ]
+      }
+    },
+    {
+      "hook": "before_prompt_build",
+      "agent": "stranger",
+      "event": {},
+      "expect": {
+        "silent": true
+      }
+    }
+  ]
+}

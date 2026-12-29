@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "lanes",
+  "name": "Lanes",
+  "coordinator": {
+    "id": "lanes-lead",
+    "role": "planner",
+    "source": "host"
+  },
+  "specialists": [
+    {
+      "id": "lanes-dev",
+      "role": "builder",
+      "domain": "delivery",
+      "source": "host"
+    },
+    {
+      "id": "lanes-qa",
+      "role": "tester",
+      "domain": "quality",
+      "source": "host"
+    }
+  ],
+  "ephemerals": [
+    {
+      "id": "surveyor",
+      "purpose": "survey the codebase",
+      "model": "openai/gpt-5.4-mini",
+      "tools": {
+        "allow": [
+          "read"
+        ]
+      }
+    }
+  ]
+}

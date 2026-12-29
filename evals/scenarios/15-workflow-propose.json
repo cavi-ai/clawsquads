@@ -1,0 +1,152 @@
+{
+  "name": "a coordinator's workflow is saved, a specialist's waits, and dropping an approval waits for the operator",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_workflow_propose",
+      "agent": "studio-dev",
+      "params": {
+        "workflow": {
+          "id": "docs",
+          "steps": [
+            {
+              "id": "write",
+              "title": "Write docs",
+              "runner": "studio-dev"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "text": [
+          "Workflow docs is pending for squad studio"
+        ],
+        "details": {
+          "pending": true
+        }
+      }
+    },
+    {
+      "call": "squad_workflow_propose",
+      "agent": "studio-lead",
+      "params": {
+        "workflow": {
+          "id": "ghostly",
+          "steps": [
+            {
+              "id": "haunt",
+              "title": "Haunt",
+              "runner": "ghost"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": "\"ghost\" is not a standing member of squad studio"
+      }
+    },
+    {
+      "call": "squad_workflow_propose",
+      "agent": "studio-lead",
+      "params": {
+        "workflow": {
+          "id": "loop",
+          "steps": [
+            {
+              "id": "a",
+              "title": "A",
+              "runner": "studio-dev",
+              "needs": [
+                "b"
+              ]
+            },
+            {
+              "id": "b",
+              "title": "B",
+              "runner": "studio-qa",
+              "needs": [
+                "a"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": "dependency cycle a -> b -> a"
+      }
+    },
+    {
+      "call": "squad_workflow_propose",
+      "agent": "studio-lead",
+      "params": {
+        "workflow": {
+          "id": "hotfix",
+          "steps": [
+            {
+              "id": "patch",
+              "title": "Patch production",
+              "runner": "studio-dev"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "text": [
+          "It removes the approval on step patch"
+        ],
+        "details": {
+          "pending": true,
+          "needsApproval": [
+            "patch"
+          ]
+        }
+      }
+    },
+    {
+      "call": "squad_workflow_propose",
+      "agent": "studio-lead",
+      "params": {
+        "workflow": {
+          "id": "docs",
+          "goal": "Keep docs current",
+          "steps": [
+            {
+              "id": "write",
+              "title": "Write docs",
+              "runner": "studio-dev"
+            },
+            {
+              "id": "review",
+              "title": "Review docs",
+              "runner": "studio-qa",
+              "needs": [
+                "write"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "text": [
+          "Workflow docs is saved to squad studio"
+        ],
+        "details": {
+          "applied": true
+        }
+      }
+    },
+    {
+      "call": "squad_roster",
+      "agent": "studio-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "2. review, run by studio-qa: Review docs (needs write)",
+          "1. patch, run by studio-dev: Patch production (waits for approval)"
+        ]
+      }
+    }
+  ]
+}

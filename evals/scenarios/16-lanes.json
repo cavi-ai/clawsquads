@@ -1,0 +1,87 @@
+{
+  "name": "a lane is started with sessions_spawn, never given a card, and only its own squad can start it",
+  "squads": [
+    "lanes",
+    "studio"
+  ],
+  "steps": [
+    {
+      "call": "squad_roster",
+      "agent": "lanes-lead",
+      "params": {},
+      "expect": {
+        "text": [
+          "surveyor: survey the codebase [runtime-scoped tools, model openai/gpt-5.4-mini]"
+        ]
+      }
+    },
+    {
+      "call": "squad_assign",
+      "agent": "lanes-lead",
+      "params": {
+        "member": "surveyor",
+        "task": "Survey"
+      },
+      "expect": {
+        "error": "\"surveyor\" is a lane of your squad, not a standing member"
+      }
+    },
+    {
+      "call": "squad_ephemeral_profile",
+      "agent": "lanes-lead",
+      "params": {
+        "profile": "surveyor"
+      },
+      "expect": {
+        "text": [
+          "Spawn it: sessions_spawn with label \"eph:surveyor\"."
+        ],
+        "details": {
+          "runtimeTools": {
+            "allow": [
+              "read"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_ephemeral_profile",
+      "agent": "lanes-lead",
+      "params": {
+        "profile": "nobody"
+      },
+      "expect": {
+        "text": [
+          "Profile \"nobody\" is unavailable. Choose from surveyor."
+        ]
+      }
+    },
+    {
+      "hook": "before_tool_call",
+      "tool": "sessions_spawn",
+      "agent": "lanes-lead",
+      "params": {
+        "label": "eph:surveyor",
+        "task": "Survey the repo"
+      },
+      "expect": {
+        "params": {
+          "model": "openai/gpt-5.4-mini"
+        }
+      }
+    },
+    {
+      "hook": "before_tool_call",
+      "tool": "sessions_spawn",
+      "agent": "studio-lead",
+      "params": {
+        "label": "eph:surveyor",
+        "task": "Survey the repo"
+      },
+      "expect": {
+        "block": "No ephemeral profile \"surveyor\" in squad studio."
+      }
+    }
+  ]
+}
