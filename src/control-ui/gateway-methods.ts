@@ -1,4 +1,5 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import type { GatewayRequestHandlerOptions } from "openclaw/plugin-sdk/gateway-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
 import { currentBuildInfo } from "../build-info.js";
@@ -12,6 +13,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
 import { workboardSessionBoardLookup, type WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { agentEntry } from "../host/host-sandbox.js";
+import { configuredAgentModel } from "../host/catalog/model-catalog.js";
 import { explainMemberModel } from "../squad/routing/member-model.js";
 import { authorizedSharedHome, authorizedSharedIds, lookupNativeWorkboardBoard, memberSessionSquad, routerFor, sessionSquadId, type SquadRegistry } from "../squad/squad-registry.js";
 import { cardDecision, cardOutcome } from "../workboard/card-outcome.js";
@@ -27,7 +29,7 @@ import {
   seedSquadDashboard,
 } from "../squad/lifecycle/dashboard-seed.js";
 import { liveCardRecord, summarizeBoardCards, type LiveData } from "./data/live-data.js";
-import { panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
+import { assignmentAuthority, panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
 import { runPanelAction, type PanelActionResult } from "./panel/panel-actions.js";
 import { resolveSkinShape } from "../manifest/skins.js";
 import { failureText, handlerError, trimmedString } from "../values.js";
@@ -91,7 +93,8 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
 
 function activeRequest(readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"], squad: string, gate: Parameters<typeof bindingFor>[1]) {
   const prompt = readApprovalRequest?.(bindingFor(squad, gate));
-  return prompt?.id && prompt.expires > Date.now() ? { approvalId: prompt.id } : {};
+  if (!prompt?.id || prompt.expires <= Date.now()) return {};
+  return { approvalId: prompt.id, ...(prompt.requestedAt ? { requestedAt: prompt.requestedAt } : {}) };
 }
 
 function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"]) {
@@ -140,17 +143,25 @@ function listSquadSummaries(registry: SquadRegistry) {
     }));
 }
 
+/** The session header needs the match and its appearance, without starting a board read. */
+async function squadHeader(manifest: SquadManifest) {
+  const skin = await resolveSquadSkin(manifest);
+  return {
+    id: manifest.id,
+    name: manifest.name ?? manifest.id,
+    skin: { id: skin.id, label: skin.label, tokens: skin.tokens, shape: resolveSkinShape(skin) },
+  };
+}
+
 async function serializeSquad(
   manifest: SquadManifest,
   deps: SquadGatewayMethodDeps,
   options?: { preferCachedLive?: boolean },
 ) {
-  const skin = await resolveSquadSkin(manifest);
-  const shape = resolveSkinShape(skin);
+  const header = await squadHeader(manifest);
   let live: LiveData | undefined;
   if (options?.preferCachedLive && deps.getLiveCached) {
     live = deps.getLiveCached(manifest);
-    void deps.getLive?.(manifest).catch(() => undefined);
   } else if (deps.getLive) {
     try {
       live = await deps.getLive(manifest);
@@ -168,8 +179,8 @@ async function serializeSquad(
   }
   const modelFor = (owner: SquadManifest, id: string) => {
     const observed = live?.gateway.ok ? live.gateway.data[id]?.model : undefined;
-    if (observed && (!options?.preferCachedLive || !agentEntry(hostConfig, id))) return observed;
-    return explainMemberModel(owner, id, hostConfig).model ?? observed ?? null;
+    if (agentEntry(hostConfig, id)) return configuredAgentModel(hostConfig, id) ?? null;
+    return observed ?? explainMemberModel(owner, id, hostConfig).model ?? null;
   };
   const owned = listFirstClassMembers(manifest).map((m) => ({
     id: m.id,
@@ -226,10 +237,8 @@ async function serializeSquad(
     ? live.cards.errorSummary
     : undefined;
   return {
-    id: manifest.id,
-    name: manifest.name ?? manifest.id,
+    ...header,
     panelUrl: `/plugins/clawsquads/panel?squad=${encodeURIComponent(manifest.id)}`,
-    skin: { id: skin.id, label: skin.label, tokens: skin.tokens, shape },
     sandbox: manifest.sandbox,
     matrix: live?.matrix,
     members,
@@ -294,12 +303,13 @@ function accepted(result: PanelActionResult): Extract<PanelActionResult, { ok: t
 function methodKit(api: OpenClawPluginApi, registry: SquadRegistry) {
   return {
     /** Registers one method: it answers what `run` returns, and what `run` throws picks the error code. */
-    method(name: ClawsquadsGatewayMethod, scope: "operator.read" | "operator.write", run: (params: MethodParams) => Promise<unknown>): void {
+    method(name: ClawsquadsGatewayMethod, scope: "operator.read" | "operator.write",
+      run: (params: MethodParams, authorize: GatewayRequestHandlerOptions["withSessionTurnAuthority"]) => Promise<unknown>): void {
       api.registerGatewayMethod?.(
         name,
-        async ({ params, respond }) => {
+        async ({ params, respond, withSessionTurnAuthority }) => {
           try {
-            respond(true, await run(params));
+            respond(true, await run(params, withSessionTurnAuthority));
           } catch (error) {
             if (error instanceof MethodFailure) return respond(false, undefined, { code: error.code, message: error.message });
             api.logger?.warn?.(`clawsquads: ${name} did not finish: ${formatErrorMessage(error)}`);
@@ -379,6 +389,9 @@ function registerSquadStatusMethods(
     const matched = !squadId && home && agentId
       ? memberSessionSquad(home, agentId, sessionKey, router, await lookupNativeWorkboardBoard(sessionKey, boardFor))
       : home;
+    if (!squadId && params?.headerOnly === true) {
+      return { matched: Boolean(matched), squad: matched ? await squadHeader(matched) : null };
+    }
     const fallback = !squadId && !home && !sessionSquadId(sessionKey);
     const manifest = squadId ? squad(squadId) : fallback ? resolveTargetManifest(deps.registry, undefined) : matched;
     return {
@@ -512,13 +525,14 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     return accepted(await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision }));
   });
 
-  method("clawsquads.card.assign", "operator.write", async (params) => {
+  method("clawsquads.card.assign", "operator.write", async (params, authorize) => {
     const squadId = trimmedString(params?.squadId);
     const member = trimmedString(params?.member);
     const task = trimmedString(params?.task);
     const notes = trimmedString(params?.notes);
     if (!squadId || !member || !task) throw invalid("squadId, member, and task are required");
-    return accepted(await runBoardWrite(deps, squad(squadId), "assign", { member, task, ...(notes ? { notes } : {}) }));
+    const options = params?.session === undefined ? {} : { authorizeAssignment: assignmentAuthority(params.session, authorize) };
+    return accepted(await runBoardWrite(deps, squad(squadId), "assign", { member, task, ...(notes ? { notes } : {}) }, options));
   });
 
   method("clawsquads.dashboard.design", "operator.write", async (params) => {

@@ -5,7 +5,19 @@
   "coordinator": {
     "id": "lanes-lead",
     "role": "planner",
-    "source": "host"
+    "source": "host",
+    "tools": {
+      "rules": [
+        {
+          "tool": "sessions_spawn",
+          "params": {
+            "task": {
+              "notIn": ["Survey private files"]
+            }
+          }
+        }
+      ]
+    }
   },
   "specialists": [
     {

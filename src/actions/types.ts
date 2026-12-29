@@ -25,6 +25,8 @@ export type LiveCardBrief = { id: string; title: string; status: string; /** The
 export type PanelActionDeps = {
   run: ClawCommandRunner;
   approvalVia?: "prompt";
+  /** Supplied only by a session-bound gateway request. */
+  authorizeAssignment?: () => Promise<import("../ledger/ports/notification-state.js").NoticeTarget | undefined>;
   queueGuardRetry?: (denial: import("../ledger/ledger-types.js").LedgerGuardDenial) => boolean;
   /** Set by the clip storage owner, never accepted from action arguments. */
   clipIngest?: { idempotencyKey: string; reconcile: boolean };
