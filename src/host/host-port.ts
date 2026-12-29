@@ -190,22 +190,25 @@ type Page = {
   unchanged?: boolean;
 };
 
-/** The card's board; null when the card is not this session's; undefined when Workboard could not be read. */
-export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null | undefined>;
+/** The persisted board for this card and session, or null if the association cannot be verified. */
+export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null>;
 
 /** Read the persisted card association because the session key encodes a sanitized board ID. */
 export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSessionBoardLookup {
   return async (sessionKey, cardId) => {
+    const readSession = () => call<Page>("workboard.cards.list", { sessionKey }, { timeoutMs: 3_000, fallbackToCli: false });
     try {
-      const page = await call<Page>("workboard.cards.list", { sessionKey }, { timeoutMs: 3_000, fallbackToCli: false });
+      const page = await readSession().catch((error: unknown) => {
+        if (isGatewayClientRequestError(error)) throw error;
+        return readSession();
+      });
       const card = page.cards?.[0];
       if (!card || card.id !== cardId || page.cards?.length !== 1 || page.nextCursor ||
           workboardExecution(card).sessionKey !== sessionKey) return null;
       const boardId = asRecord(asRecord(card.metadata)?.automation)?.boardId;
       return typeof boardId === "string" ? boardId : "default";
     } catch {
-      // An unread card is not a mismatch: callers fall back to the session key.
-      return undefined;
+      return null;
     }
   };
 }

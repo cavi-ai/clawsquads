@@ -243,18 +243,16 @@ function encodeWorkboardBoardId(id: string): string {
   return id.replace(/[^a-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 }
 
-/** When the native card can be read, use its actual board to disambiguate sanitized IDs. When it
- * cannot, resolve undefined so callers use the session key, which accepts only a unique exact match. */
+/** Verify native card scope against the persisted board because the key's board segment is lossy. */
 export function lookupNativeWorkboardBoard(
   sessionKey: string | undefined,
-  lookup?: (sessionKey: string, cardId: string) => Promise<string | null | undefined>,
-): Promise<string | null | undefined> | undefined {
+  lookup?: (sessionKey: string, cardId: string) => Promise<string | null>,
+): Promise<string | null> | undefined {
   if (!sessionKey || !lookup) return undefined;
   const match = NATIVE_WORKBOARD_CARD_RE.exec(sessionKey.toLowerCase());
   if (!match) return undefined;
   const [, segment, cardId] = match;
-  return lookup(sessionKey, cardId!).then((board) =>
-    board === undefined ? undefined : board && encodeWorkboardBoardId(board) === segment ? board : null);
+  return lookup(sessionKey, cardId!).then((board) => board && encodeWorkboardBoardId(board) === segment ? board : null);
 }
 
 /**
