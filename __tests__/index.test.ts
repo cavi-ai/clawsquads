@@ -184,6 +184,7 @@ describe("plugin entry", () => {
       "squad_swarm_export",
       "squad_swarm_sync",
       "squad_workflow_propose",
+      "squad_workflow_run",
     ]);
   });
 

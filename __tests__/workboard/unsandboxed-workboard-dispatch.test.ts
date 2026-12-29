@@ -14,7 +14,7 @@ const RESTRICTED_DISPATCH = ["operator.write", "operator.read"];
 const mixedHostConfig = {
   agents: {
     defaults: { sandbox: { mode: "non-main", backend: "docker" } },
-    list: [{ id: "atlas", sandbox: { mode: "off" } }],
+    list: [{ id: "atlas", sandbox: { mode: "off" } }, { id: "nova" }],
   },
 };
 
@@ -252,7 +252,7 @@ describe("unsandboxed Workboard dispatch", () => {
 
   it("does not widen a restricted card for a sandboxed agent", async () => {
     const m = makeManifest(true);
-    const hostConfig = { agents: { defaults: { sandbox: { mode: "non-main", backend: "docker" } }, list: [] } };
+    const hostConfig = { agents: { defaults: { sandbox: { mode: "non-main", backend: "docker" } }, list: [{ id: "atlas" }] } };
     const card = {
       id: "c-sandboxed",
       agentId: "atlas",

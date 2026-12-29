@@ -65,7 +65,8 @@ describe("renderMemberSkill", () => {
     const m = manifest();
     const coordinator = renderMemberSkill(m, member(m, "chief"));
     expect(coordinator).toContain("`squad_workflow_propose`");
-    expect(coordinator).toContain('"saved" means the workflow is live on the ClawSquads tab, "pending" means it waits for the operator');
+    expect(coordinator).toContain("`squad_workflow_run`");
+    expect(coordinator).toContain('"saved" means the workflow is live and ready to run with `squad_workflow_run`, "pending" means an approval request showing the changes was sent directly in OpenClaw.');
     expect(coordinator).toContain("To change a saved workflow, submit it again under the same id: the new one replaces it. You cannot delete a workflow.");
     expect(coordinator).toContain("`openclaw clawsquads workflow remove`");
     expect(renderMemberSkill(m, member(m, "scribe"))).not.toContain("squad_workflow_propose");

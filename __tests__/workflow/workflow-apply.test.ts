@@ -273,6 +273,22 @@ describe("applyCoordinatorProposals", () => {
     expect(result).toMatchObject({ ok: false, errors: [expect.stringMatching(/could not be verified/)] });
   });
 
+  it("refuses a native approval after the reviewed saved workflow is removed", async () => {
+    const { registry, store, apply, manifestPath, manifestWorkflows } = await setup();
+    expect((await apply("career", workflow())).ok).toBe(true);
+    const manifest = registry.get("career")!.manifest!;
+    const expectedRevision = workflowRevision(manifest.workflows![0]!);
+    const draft = { ...workflow(), name: "Replacement" };
+    const stored = await store.put("career", draft, "scout");
+    if (!stored.ok) throw new Error(stored.errors.join("\n"));
+    await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, workflows: [] }));
+    await expect(apply("career", draft, {
+      actor: "operator", operatorApproved: true, expectedRevision, pending: { store, digest: proposalDigest(stored.entry) },
+    })).resolves.toMatchObject({ ok: false, errors: [expect.stringContaining("saved workflow changed")] });
+    expect(await manifestWorkflows()).toEqual([]);
+    expect(await store.list("career")).toEqual([stored.entry]);
+  });
+
   it("moves the coordinator's pending entries into squad.json and leaves everyone else's pending", async () => {
     const { registry, store, apply, manifestWorkflows } = await setup();
     await store.put("career", workflow("from-lead") as never, "mira");
@@ -323,7 +339,7 @@ describe("squad_workflow_propose: Workshop auto mode", () => {
     }, "auto");
     const result = await call("scout", { workflow: workflow() });
     expect(result.details).toEqual({ ok: true, squad: "career", workflowId: "job-hunt", pending: true });
-    expect(result.content[0]!.text).toContain("(disk full); it waits for the operator in the Workshop on the ClawSquads tab.");
+    expect(result.content[0]!.text).toContain("(disk full). Review the proposal in the Workshop.");
     expect((await store.list("career")).map((entry) => entry.workflow.id)).toEqual(["job-hunt"]);
   });
 
@@ -348,7 +364,7 @@ describe("squad_workflow_propose: a coordinator's replacement that removes an ap
     await call("mira", { workflow: gated() });
     const result = await call("mira", { workflow: workflow() });
     expect(result.details).toEqual({ ok: true, squad: "career", workflowId: "job-hunt", pending: true, needsApproval: ["apply"] });
-    expect(result.content[0]!.text).toContain("operator");
+    expect(result.content[0]!.text).toContain("Review the proposal in the Workshop.");
     expect(savedApproval(registry)).toMatchObject({ prompt: "Send the application?" });
     expect((await store.list("career")).map((entry) => entry.workflow.id)).toEqual(["job-hunt"]);
     await applyCoordinatorProposals({ registry, store, apply });

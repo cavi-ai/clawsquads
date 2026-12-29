@@ -43,7 +43,7 @@ export function openNotificationState(db: DatabaseSync) {
     WHERE approval IS NOT NULL AND expires > ? AND json_valid(binding) AND json_extract(binding, '$[0]') = ?
   `);
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
-  const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
+  const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'card:*' LIMIT 1");
   function remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
     // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
     return db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now).changes === 1;

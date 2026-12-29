@@ -1,13 +1,10 @@
 import path from "node:path";
-import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { z } from "zod";
 import { askAgentForJson } from "../../../runners/ask-coordinator.js";
 import { commandErrorMessage } from "../../../runners/claws-add-runner.js";
-import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../../../cli/cli-output.js";
 import { listFirstClassMembers, listProjects, squadEphemeralSchema, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { buildProposalDraft, buildTeachPrompt, teachReplySchema, workshopChangesArgs, type TeachPromptInput } from "../../../workshop/propose.js";
-import { readSkillChanges, skillUndoMode } from "../../data/views/skill-change-view.js";
 import { str, strArray } from "../../../actions/helpers.js";
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
 
@@ -183,49 +180,4 @@ export async function teachMemberSkill(deps: Pick<PanelActionDeps, "run" | "now"
     return { ok: false, errors: [`${member} reported ${taught.data.action} ${taught.data.skill} but Workshop recorded no change`], sessionKey: taught.sessionKey };
   }
   return { ok: true, skill: taught.data.skill, changes, sessionKey: taught.sessionKey };
-}
-
-/** Undo of the member's newest change to the skill. A skill with no earlier version to go back to (it
- * was created, or restored from the archive) is archived; any other change restores the copy the
- * host saved before it. `change` names the change the page showed as the newest: when the skill
- * has a newer one, nothing is undone. */
-export async function runWorkshopUndo(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
-  if (args.confirm !== true) {
-    return { ok: false, errors: ["workshop-undo needs confirm:true"] };
-  }
-  const skill = str(args.skill)?.trim();
-  const member = str(args.member)?.trim();
-  if (!skill || !member) {
-    return { ok: false, errors: ["workshop-undo needs skill, member"] };
-  }
-  if (!listFirstClassMembers(manifest).some((m) => m.id === member)) {
-    return { ok: false, errors: ["workshop-undo member must be a squad member"] };
-  }
-  const shown = str(args.change)?.trim();
-  if (!shown) return { ok: false, errors: ["Choose a change before undoing it."] };
-  const call = deps.callGateway ?? createGatewayRpcCaller({ run: deps.run });
-  const changes = await readSkillChanges(call, member, skill).catch(() => null);
-  if (changes === null) {
-    return { ok: false, errors: [`Not undone: the host could not list the changes to ${skill}.`] };
-  }
-  const [newest] = changes;
-  if (newest?.id !== shown) {
-    return { ok: false, errors: [`Not undone: ${skill} changed after this page read it. Its changes are read again below.`] };
-  }
-  const mode = skillUndoMode(newest);
-  if (!mode) return { ok: false, errors: [`Not undone: the host has no saved copy for this change to ${skill}.`] };
-  const target = { agentId: member, name: skill };
-  try {
-    const options = { scopes: ["operator.admin" as const], fallbackToCli: false };
-    if (mode === "archive") {
-      await call("skills.workshop.archive", {
-        ...target, reason: "Undo from the squad tab", ...(newest.action === "restore" ? { undoRestoreChangeId: newest.id } : {}),
-      }, options);
-    } else {
-      await call("skills.workshop.restore", { ...target, versionId: newest.versionId }, options);
-    }
-  } catch (error) {
-    return { ok: false, errors: [formatErrorMessage(error)] };
-  }
-  return { ok: true, skill };
 }

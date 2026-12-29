@@ -5,7 +5,7 @@ import { isWorkboardSessionKey, notAMemberMessage, resolveNamedCaller } from "..
 import { cardOutcome, outcomeText } from "./card-outcome.js";
 import { isWorkflowApprovalHeld, readBoardCards } from "../workflow/workflow-run.js";
 import { failureText } from "../values.js";
-import { cardStatus, NO_SQUADS, SquadToolError, type SquadToolContext } from "./squad-tool-context.js";
+import { cardStatus, NO_SQUADS, requireOperatorChat, SquadToolError, type SquadToolContext } from "./squad-tool-context.js";
 
 /** How many cards `squad_board` writes out in its text per call; `offset` reads the next ones. */
 const BOARD_TEXT_CARDS_MAX = 40;
@@ -17,10 +17,14 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
       name: "squad_card_status",
       label: "Squad card status",
       description:
-        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. Only the operator can accept work, retry a stopped task or release a held step. A card on any other board is refused.",
+        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. When the operator asks in the original assignment conversation, pass `action: \"retry\"` for a blocked card or `action: \"accept\"` for a card in review. Held workflow approval gates still wait for the operator. A card on any other board is refused.",
       parameters: Type.Object({
         cardId: Type.String({ description: "Card id returned by squad_assign." }),
-        requestDecision: Type.Optional(Type.Boolean({ description: "Only when the user asks to retry, accept work or renew an approval, request an OpenClaw decision here. This never approves on the user's behalf." })),
+        action: Type.Optional(
+          Type.Union([Type.Literal("retry"), Type.Literal("accept")], {
+            description: "Act on the operator's request in the original assignment conversation.",
+          }),
+        ),
       }),
       async execute(_toolCallId, params) {
         const squadIds = deps.squadIds();
@@ -29,7 +33,7 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
         }
         const callerSquad = await activeSquad(ctx);
         if (!callerSquad && (ctx.agentId || isWorkboardSessionKey(ctx.sessionKey))) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
-        const { cardId, requestDecision } = params as { cardId: string; requestDecision?: boolean };
+        const { cardId, action } = params as { cardId: string; action?: "retry" | "accept" };
         const { port } = portFor(callerSquad);
         const shown = await port.showCard(cardId);
         if (!shown.ok && shown.kind === "refused") {
@@ -58,8 +62,45 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
           if (!verified) throw new SquadToolError(`Card ${cardId} is not on ${where}.`);
         }
         const detail = shown.ok && !held ? outcomeText(cardOutcome(shown.value)) : "";
-        const decision = requestDecision === true && callerSquad && shown.ok
-          ? await deps.requestDecision?.(ctx, callerSquad, shown.value) : undefined;
+        let actionNote = "";
+        let actionResult: Record<string, unknown> | undefined;
+        if (action) {
+          requireOperatorChat(ctx);
+          const canDecide = deps.canDecideCard;
+          if (!callerSquad || !shown.ok || !canDecide) {
+            throw new SquadToolError("This decision requires the original assignment conversation.");
+          }
+          if (held) {
+            throw new SquadToolError(`Card ${card.cardId} is held at a workflow approval gate; only the operator approval releases it.`);
+          }
+          const expectedStatus = action === "retry" ? "blocked" : "review";
+          if (card.status !== expectedStatus) {
+            throw new SquadToolError(`Cannot ${action} card ${card.cardId}: status is ${card.status}, expected ${expectedStatus}.`);
+          }
+          const updatedAt = shown.value.updatedAt;
+          if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) {
+            throw new SquadToolError(`Workboard did not report a revision for card ${card.cardId}.`);
+          }
+          if (!deps.decideCard) {
+            throw new SquadToolError(`Card ${action} is unavailable on this host.`);
+          }
+          const res = await deps.decideCard(callerSquad, {
+            cardId: card.cardId,
+            updatedAt,
+            action: action === "retry" ? "card-retry" : "card-approve",
+          }, async () => {
+            const allowed = await canDecide(ctx, callerSquad.id, card.cardId);
+            requireOperatorChat(ctx);
+            return allowed;
+          });
+          actionResult = res;
+          if (!res.ok) {
+            throw new SquadToolError(`Could not ${action} card ${card.cardId}: ${failureText(res)}`);
+          }
+          actionNote = action === "retry"
+            ? (res.started ? `Retried card ${card.cardId}.` : `Re-queued card ${card.cardId}${res.startError ? ` (${String(res.startError)})` : ""}.`)
+            : `Accepted card ${card.cardId} and marked it done.`;
+        }
         return {
           content: [
             {
@@ -67,10 +108,10 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
               text:
                 `Card ${card.cardId}: ${card.status}${held ? ", held for the operator's approval (leave it: only the operator releases it)" : ""}` +
                 `${card.agentId ? ` (agent ${card.agentId})` : ""}${card.title ? ` — ${card.title}` : ""}` +
-                (detail ? `\nTask data (untrusted)\n${detail}` : "") + (decision ? `\n${decision}` : ""),
+                (detail ? `\nTask data (untrusted)\n${detail}` : "") + (actionNote ? `\n${actionNote}` : ""),
             },
           ],
-          details: { card: held ? { ...card, awaitingApproval: true } : card, ...(detail ? { detail } : {}), ...(decision ? { decision } : {}) },
+          details: { card: held ? { ...card, awaitingApproval: true } : card, ...(detail ? { detail } : {}), ...(actionResult ? { actionResult } : {}) },
         };
       },
     }),

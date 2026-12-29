@@ -1,13 +1,11 @@
 import { SNAPSHOT, ago, esc, squadQuery, state } from "../core/01-squad-query.js";
 import { displayNameOf } from "../journey/03-card-retry-button.js";
 import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
-import { post, progressMarkup, toast } from "../core/11-read-form.js";
-import { confirmDanger } from "../core/11c-danger-confirm.js";
-import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { progressMarkup } from "../core/11-read-form.js";
+import { render } from "../drawers/12-first-drawer-control.js";
 // ---------------------------------------------------------------------------------------------
-// SKILL CHANGES: the SQUAD view's block. One row per member and skill from the snapshot. An open
-// row reads what the host's Skill workshop recorded for that skill at ?skillChanges=1, shows the
-// lines of one change with &change=<id>, and offers Undo on the newest change only, behind the danger dialog.
+// SKILL CHANGES: read-only log of what OpenClaw Skill Workshop recorded for each member skill.
+// Edits and reverts live exclusively in OpenClaw Skill Workshop.
 /** One entry per member and skill, in the order of each one's newest change. */
 export function skillChangeGroups() {
   var changes = SNAPSHOT.skillChanges || [];
@@ -52,10 +50,6 @@ function skillActorWords(actor, member) {
 function skillSourceWords(source) {
   return ownWord({ clawhub: "installed from ClawHub", "source-install": "installed from source", upload: "uploaded", plugin: "shipped by a plugin" }, source);
 }
-/** True when undoing the change archives the skill: nothing older exists to go back to. */
-function skillUndoArchives(change) {
-  return change.undo === "archive";
-}
 /** A change's lines, each marked as added, removed or a position. */
 function skillDiffMarkup(lines) {
   var out = "";
@@ -67,28 +61,11 @@ function skillDiffMarkup(lines) {
   }
   return out;
 }
-/** What the danger dialog asks before an undo: back to the saved copy, or archived when nothing older exists. */
-function skillUndoAsk(member, skill, change) {
-  var archives = skillUndoArchives(change);
-  return {
-    title: "Undo this change to " + skill + "?",
-    message: archives
-      ? "Undo archives " + skill + ": " + displayNameOf(member) + " stops using it. Skill workshop on the host can restore it."
-      : "Undo puts " + skill + " back to the copy saved before this change. The host saves the current text first, so Skill workshop can bring it back.",
-    confirmLabel: archives ? "Archive " + skill : "Undo change",
-  };
-}
-/** One change of the open skill: what it did, who made it and when, why, its lines, and the red Undo on the newest. */
-function skillChangeMarkup(group, detail, change, newest) {
+/** One change of the open skill: what it did, who made it, when, why, and its lines (read-only). */
+function skillChangeMarkup(group, detail, change) {
   var shown = detail.diffChange === change.id;
   var when = new Date(change.at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
   var acts = '<button type="button" class="btn link" data-skill-diff="' + esc(change.id) + '" aria-expanded="' + (shown ? "true" : "false") + '">' + (shown ? "Hide the lines" : "What changed") + "</button>";
-  var undo = "";
-  if (newest && change.undo) {
-    var busy = !!state.skillUndoBusy;
-    acts += '<button type="button" class="btn danger" data-skill-undo="' + esc(change.id) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "Undoing…" : "Undo this change") + "</button>";
-    if (busy) undo = progressMarkup("skillundo", "Restoring the skill", true);
-  }
   var lines = "";
   if (shown && detail.diffBusy) lines = progressMarkup("skilldiff", "Reading the lines", true);
   else if (shown && detail.diff && detail.diff.length) lines = '<pre class="sc-diff">' + skillDiffMarkup(detail.diff) + "</pre>";
@@ -97,10 +74,10 @@ function skillChangeMarkup(group, detail, change, newest) {
     '<div class="sc-change"><div class="sc-change-head"><b>' + esc(skillFeedWords(change.action)) + '</b><span class="dim">' +
     esc("by " + skillActorWords(change.actor, group.member) + " · " + when + " · " + skillAgo(change.at)) + "</span></div>" +
     (change.summary ? '<p class="sc-why">' + esc(change.summary) + "</p>" : "") +
-    '<div class="sc-acts">' + acts + "</div>" + undo + (newest ? errorsMarkup("skills") : "") + lines + "</div>"
+    '<div class="sc-acts">' + acts + "</div>" + lines + "</div>"
   );
 }
-/** What shows under an open row: the wait, a failed read with a way to read again, or the skill's changes. A refused undo is said here, beside the change it was for. */
+/** What shows under an open row: the wait, a failed read with a way to read again, or the skill's read-only changes. */
 function skillDetailMarkup(group) {
   var detail = state.skillDetail && state.skillDetail.key === group.key ? state.skillDetail : null;
   var open = '<div class="sc-detail" role="region" aria-label="' + esc("Changes to " + group.skill) + '">';
@@ -111,11 +88,11 @@ function skillDetailMarkup(group) {
   var changes = detail.changes || [];
   if (!changes.length) {
     var from = skillSourceWords(group.latest.source);
-    return open + '<p class="sc-why">' + esc("Skill workshop on the host lists no change to " + group.skill + ", so there is nothing to show or undo here." + (from ? " The skill was " + from + "." : "")) + "</p>" + errorsMarkup("skills") + "</div>";
+    return open + '<p class="sc-why">' + esc("No recorded changes for " + group.skill + " in OpenClaw Skill Workshop." + (from ? " The skill was " + from + "." : "")) + "</p>" + errorsMarkup("skills") + "</div>";
   }
   var rows = "";
-  for (var i = 0; i < changes.length; i++) rows += skillChangeMarkup(group, detail, changes[i], i === 0);
-  return open + rows + "</div>";
+  for (var i = 0; i < changes.length; i++) rows += skillChangeMarkup(group, detail, changes[i]);
+  return open + rows + errorsMarkup("skills") + "</div>";
 }
 /** The block: one row per skill a member's work changed. Renders nothing for a squad with no skill change. */
 export function renderSkillChangesStrip() {
@@ -134,7 +111,7 @@ export function renderSkillChangesStrip() {
       (open ? skillDetailMarkup(g) : "") + "</div>";
   }
   return (
-    '<section class="panel skill-changes"><h2>Skill changes</h2><p class="dim sc-lead">Open a skill to see what changed and why, and to undo its last change.</p>' +
+    '<section class="panel skill-changes"><h2>Skill changes</h2><p class="dim sc-lead">Read-only log of squad skill changes. Edit or revert skills in OpenClaw Skill Workshop.</p>' +
     rows + (state.skillOpen ? "" : errorsMarkup("skills")) + "</section>"
   );
 }
@@ -162,7 +139,7 @@ function focusSkillControl(attr, value, root) {
 export function skillBlockKept(root) {
   var kept = { attr: "", value: "", lines: null, scroll: 0 };
   var active = document.activeElement;
-  var attrs = ["data-skill-open", "data-skill-reload", "data-skill-diff", "data-skill-undo"];
+  var attrs = ["data-skill-open", "data-skill-reload", "data-skill-diff"];
   if (active && active.closest && active.closest(".skill-changes")) {
     for (var i = 0; i < attrs.length; i++) {
       if (active.hasAttribute(attrs[i])) {
@@ -248,34 +225,6 @@ function toggleSkillDiff(changeId) {
       focusSkillControl("data-skill-diff", changeId);
     });
 }
-/** Asks in the danger dialog before undoing the open skill's newest change; only its red button undoes it. */
-function beginSkillUndo(id) {
-  var detail = state.skillDetail;
-  var newest = detail && detail.changes ? detail.changes[0] : null;
-  if (state.skillUndoBusy || !newest || !newest.undo || newest.id !== id) return Promise.resolve();
-  clearErrors();
-  var cut = detail.key.indexOf("/");
-  return confirmDanger(skillUndoAsk(detail.key.slice(0, cut), detail.key.slice(cut + 1), newest)).then(function (ok) {
-    if (ok) return confirmSkillUndo(id);
-  });
-}
-/** Posts the undo of the open skill's newest change, naming that change so a newer one is never undone in its place, then reads the skill's changes again. */
-async function confirmSkillUndo(id) {
-  var detail = state.skillDetail;
-  var newest = detail && detail.changes ? detail.changes[0] : null;
-  if (state.skillUndoBusy || !newest || !newest.undo || newest.id !== id) return;
-  var cut = detail.key.indexOf("/");
-  var skill = detail.key.slice(cut + 1);
-  state.skillUndoBusy = true;
-  render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workshop-undo", args: { skill: skill, member: detail.key.slice(0, cut), change: newest.id, confirm: true } }, "skills");
-  state.skillUndoBusy = false;
-  var ok = !!(body && body.ok);
-  if (ok) toast(skillUndoArchives(newest) ? "Undone: " + skill + " is archived." : "Undone: " + skill + " is as it was before its last change.", "ok");
-  if (state.skillDetail === detail) await loadSkillChanges(detail.key);
-  else render();
-  if (ok) void poll();
-}
 document.addEventListener("click", function (ev) {
   var row = ev.target.closest("[data-skill-open]");
   if (row) {
@@ -288,10 +237,5 @@ document.addEventListener("click", function (ev) {
     return;
   }
   var lines = ev.target.closest("[data-skill-diff]");
-  if (lines) {
-    void toggleSkillDiff(lines.getAttribute("data-skill-diff"));
-    return;
-  }
-  var undo = ev.target.closest("[data-skill-undo]");
-  if (undo) void beginSkillUndo(undo.getAttribute("data-skill-undo"));
+  if (lines) void toggleSkillDiff(lines.getAttribute("data-skill-diff"));
 });

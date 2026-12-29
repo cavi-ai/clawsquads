@@ -3,7 +3,6 @@ import type { GatewayRequestHandlerOptions } from "openclaw/plugin-sdk/gateway-r
 import type { OpenClawPluginApi } from "../../api.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
 import { currentBuildInfo } from "../build-info.js";
-import type { NotificationState } from "../ledger/ports/notification-state.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { workflowReviewQueue } from "../workflow/workflow-gates.js";
@@ -16,7 +15,7 @@ import { agentEntry } from "../host/host-sandbox.js";
 import { configuredAgentModel } from "../host/catalog/model-catalog.js";
 import { explainMemberModel } from "../squad/routing/member-model.js";
 import { authorizedSharedHome, authorizedSharedIds, lookupNativeWorkboardBoard, memberSessionSquad, routerFor, sessionSquadId, type SquadRegistry } from "../squad/squad-registry.js";
-import { cardDecision, cardOutcome } from "../workboard/card-outcome.js";
+import { cardOutcome } from "../workboard/card-outcome.js";
 import { bindingFor } from "../notifications.js";
 import { computeWaves } from "../squad/squad-workflow.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
@@ -91,32 +90,15 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
-type ActivePrompts = ReturnType<NotificationState["activePrompts"]>;
-
-function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, prompts: ActivePrompts | undefined) {
+function summarizeLive(live: LiveData | undefined) {
   if (!live) return null;
   const summary = live.cards.ok ? live.cards.data.summary : summarizeBoardCards([]);
   const describe = (item: SquadLiveCardPayload, raw = liveCardRecord(live, item.id)): SquadLiveCardPayload => {
     if (item.awaitingApproval || !["done", "review", "blocked"].includes(item.status)) return item;
     if (!raw) return item;
     const { title, result, update, event } = cardOutcome(raw);
-    const decision = cardDecision(raw);
-    return { ...item, title: item.title || title, result, update, eventAt: event?.createdAt,
-      ...(decision && prompts?.byBinding.get(bindingFor(manifest.id, decision))) };
+    return { ...item, title: item.title || title, result, update, eventAt: event?.createdAt };
   };
-  // Both the six-card preview and the 200-row board can omit decisions. Look up only the
-  // pending IDs in the same snapshot, and never let an older binding promote a changed card.
-  const preview = summary.activeCards.map((item) => describe(item));
-  const decisions = preview.filter((item) => item.approvalId);
-  for (const id of prompts?.taskIds ?? []) {
-    if (preview.some((item) => item.id === id)) continue;
-    const raw = liveCardRecord(live, id);
-    if (!raw || typeof raw.updatedAt !== "number" || (raw.status !== "blocked" && raw.status !== "review")) continue;
-    const item = describe({ id, title: typeof raw.title === "string" ? raw.title : "", status: raw.status, updatedAt: raw.updatedAt,
-      ...(typeof raw.agentId === "string" ? { agentId: raw.agentId } : {}) }, raw);
-    if (item.approvalId) decisions.push(item);
-  }
-  const other = preview.filter((item) => !item.approvalId);
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {
@@ -126,7 +108,7 @@ function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, prom
   const guardBlocked = live.guard?.ok ? live.guard.data.events.length : 0;
   return {
     ...summary,
-    activeCards: [...decisions, ...other.slice(0, Math.max(0, preview.length - decisions.length))],
+    activeCards: summary.activeCards.map((item) => describe(item)),
     recent: summary.recent.map((item) => describe(item)),
     guardBlocked,
     memberStates,
@@ -173,10 +155,9 @@ async function serializeSquad(
     }
   }
   const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
-  const counts = live?.cards.ok ? live.cards.data.summary : undefined;
-  const prompts = pendingApprovals.length || counts?.cardsReview || counts?.cardsBlocked
+  const prompts = pendingApprovals.length
     ? deps.ledger.notificationState()?.activePrompts(manifest.id, Date.now()) : undefined;
-  const liveSummary = summarizeLive(live, manifest, prompts);
+  const liveSummary = summarizeLive(live);
   let hostConfig: unknown;
   try {
     hostConfig = deps.readHostConfig?.();

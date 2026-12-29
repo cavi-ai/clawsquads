@@ -4,6 +4,7 @@ import { str } from "../actions/helpers.js";
 import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
+import { deletedHostAgentReason } from "../host/host-sandbox.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
@@ -37,10 +38,17 @@ import {
 export const WORKFLOW_PROJECT_ID_MAX = 48;
 
 async function workflowRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow): Promise<PanelActionResult | undefined> {
-  const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
+  const manualRunners = new Set(manifest.ephemerals.map((profile) => profile.id));
+  const errors = workboardDependencyErrors(workflow.steps, manualRunners);
   if (errors.length) return { ok: false, errors };
+  const hostConfig = deps.readHostConfig?.();
+  for (const step of workflow.steps) {
+    if (manualRunners.has(step.runner)) continue;
+    const missingAgent = deletedHostAgentReason(hostConfig, step.runner);
+    if (missingAgent) return { ok: false, errors: [`step ${step.id}: ${missingAgent}`] };
+  }
   try {
-    await verifyWorkflowRoutes(manifest, workflow, deps.run, deps.readHostConfig?.(), deps.callGateway, deps.registry);
+    await verifyWorkflowRoutes(manifest, workflow, deps.run, hostConfig, deps.callGateway, deps.registry);
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
@@ -193,6 +201,15 @@ async function startVerifiedWorkflow(
   if (!holds.ok) return holds;
   const { heldSteps, awaitingApproval, pendingApprovals, unavailableApproval } = holds;
 
+  const origin = await deps.authorizeAssignment?.();
+  if (deps.authorizeAssignment && !origin) return fail("OpenClaw could not verify this conversation. Reopen it and try again.");
+  const notices = origin && deps.ledger?.notificationState();
+  if (origin && !notices) return fail("Session notifications are unavailable.");
+  const assignedAt = (deps.now ?? Date.now)();
+  const rememberCard = (cardId: string) => {
+    if (origin && notices) notices.rememberAssignment(manifest.id, cardId, origin, manifest.modelRouting === "local-only" || !!origin.localOnly, assignedAt);
+  };
+
   // Restore existing holds even when the approval record cannot be read.
   for (const stepId of awaitingApproval) {
     const card = state.cards.get(stepId);
@@ -228,6 +245,7 @@ async function startVerifiedWorkflow(
       if (existing) {
         cardIdByStep.set(stepId, existing.id);
         reused.push(stepId);
+        if (!existing.archived && !doneCardIds.has(existing.id)) rememberCard(existing.id);
         if (held || existing.archived) continue;
         if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
         const card = byCardId.get(existing.id);
@@ -263,6 +281,7 @@ async function startVerifiedWorkflow(
       if (!result.ok) {
         return { ok: false, errors: [`step ${stepId}: ${failureText(result)}`] };
       }
+      rememberCard(result.cardId);
       cardIdByStep.set(stepId, result.cardId);
       const entry = { stepId, cardId: result.cardId, runner: step.runner, parents };
       created.push(entry);

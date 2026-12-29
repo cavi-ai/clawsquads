@@ -73,13 +73,17 @@ describe("Quick Assign in a conversation", () => {
     }));
   });
 
-  it("uses the original session for the OpenClaw review and honors denial", async () => {
+  it("posts a Ready for review notice directly to the original session without firing a duplicate approval prompt", async () => {
     const h = panel("review");
     expect((await h.assign()).ok).toBe(true);
-    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request",
-      expect.objectContaining({ sessionKey: session.sessionKey, agentId: session.agentId, pluginId: "clawsquads" }),
-      expect.objectContaining({ scopes: ["operator.approvals"] })));
-    expect(h.callGateway.mock.calls.filter(([method]) => method === "plugin.approval.request")).toHaveLength(1);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: { ...session, storePath: "/private/store" },
+      notice: expect.objectContaining({
+        type: "squad-notice",
+        data: expect.objectContaining({ status: "Ready for review", tone: "info" }),
+      }),
+    })));
+    expect(h.callGateway.mock.calls.filter(([method]) => method === "plugin.approval.request")).toHaveLength(0);
     expect(h.decideCard).not.toHaveBeenCalled();
   });
 

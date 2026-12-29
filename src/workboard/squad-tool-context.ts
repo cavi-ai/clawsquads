@@ -1,14 +1,17 @@
 // What the squad Workboard tools share: their deps, the error a failed call throws, and the caller's squad and board port.
+import type { OpenClawPluginToolContext } from "../../api.js";
 import type { WorkboardPort, WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { resolveBoardPort } from "./adapters/index.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
-import { lookupNativeWorkboardBoard, memberSessionSquad, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { isChatSessionKey, lookupNativeWorkboardBoard, memberSessionSquad, resolveSessionSquadId } from "../squad/squad-registry.js";
 import type { GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
+import type { PanelActionResult } from "../actions/types.js";
+import type { CardDecision } from "./card-outcome.js";
 import { defaultWorkboardRunner } from "./workboard-runner.js";
 
 export type SquadWorkboardToolDeps = {
@@ -31,8 +34,9 @@ export type SquadWorkboardToolDeps = {
   workboard?: WorkboardPort;
   /** Optional state dir override for the squad-internal board store. */
   boardStateDir?: string;
-  onAssignment?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, squadId: string, cardId: string, assignedAt?: number) => Promise<void>;
-  requestDecision?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, manifest: SquadManifest, card: Record<string, unknown>) => Promise<string>;
+  onAssignment?: (origin: OpenClawPluginToolContext, squadId: string, cardId: string, assignedAt?: number, parents?: readonly string[]) => Promise<void>;
+  canDecideCard?: (origin: OpenClawPluginToolContext, squadId: string, cardId: string) => Promise<boolean>;
+  decideCard?: (manifest: SquadManifest, decision: CardDecision, authorize: () => Promise<boolean>) => Promise<PanelActionResult>;
   /** The in-process gateway call for Workboard operations. */
   callGateway?: GatewayRpcCaller;
 };
@@ -52,6 +56,15 @@ export class SquadToolError extends Error {
     super(message);
     this.name = "ToolInputError";
   }
+}
+
+export function requireOperatorChat(ctx: OpenClawPluginToolContext): void {
+  if (ctx.senderIsOwner !== true || ctx.inputProvenance?.kind !== "external_user" ||
+      !ctx.agentId || !ctx.sessionId || ctx.backgroundRun || !isChatSessionKey(ctx.sessionKey)) {
+    throw new SquadToolError("This action requires a direct turn in an operator conversation.");
+  }
+  ctx.assertInvocationCurrent?.();
+  ctx.assertInputCommitAllowed?.();
 }
 
 export type SquadCardStatus = { cardId: string; status: string; agentId?: string; title?: string; boardId?: string };

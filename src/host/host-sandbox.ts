@@ -61,6 +61,14 @@ export function agentEntry(hostConfig: unknown, agentId: string): Record<string,
   return Array.isArray(list) ? list.map(asRecord).find((agent) => typeof agent?.id === "string" && agent.id.trim().toLowerCase() === wanted) : undefined;
 }
 
+/** Returns a refusal message when the host config declares an agent registry and `agentId` is absent. */
+export function deletedHostAgentReason(hostConfig: unknown, agentId: string): string | undefined {
+  const agents = asRecord(asRecord(hostConfig)?.agents);
+  const hasRegistry = asRecord(agents?.entries) !== undefined || Array.isArray(agents?.list);
+  if (!hasRegistry || agentEntry(hostConfig, agentId)) return undefined;
+  return `Agent ${JSON.stringify(agentId)} is no longer configured in OpenClaw (deleted or missing from agents config); update the squad roster or assign an active member.`;
+}
+
 function insideDir(target: string, dir: string): boolean {
   const relative = path.relative(path.resolve(dir), path.resolve(target));
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);

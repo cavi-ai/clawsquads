@@ -30,7 +30,7 @@ import { runManifestBump, runManifestRestore, runManifestUndo } from "./panel-ac
 import { runMemoryForget } from "./panel-actions/memory-actions.js";
 import { runModelSuggest, runModelSuggestApply } from "./panel-actions/model-suggest-actions.js";
 import { runProposerGrant, runSystemAgentSetup } from "./panel-actions/proposer-actions.js";
-import { runScanPropose, runWorkshopTeach, runWorkshopUndo } from "./panel-actions/scan-and-workshop-actions.js";
+import { runScanPropose, runWorkshopTeach } from "./panel-actions/scan-and-workshop-actions.js";
 import { runSwarmExport, runSwarmSync } from "./panel-actions/swarm-actions.js";
 import { runWorkshopApply, runWorkshopDiscard, runWorkshopSuggest } from "./panel-actions/workshop-actions.js";
 import {
@@ -186,8 +186,6 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runReconcile(deps, manifest);
     case "workshop-teach":
       return runWorkshopTeach(deps, manifest, a);
-    case "workshop-undo":
-      return runWorkshopUndo(deps, manifest, a);
     case "workshop-suggest":
       return runWorkshopSuggest(deps, manifest);
     case "workshop-item-apply":

@@ -30,7 +30,7 @@ function fixture(backend = "openshell") {
   squad.privateRoot = join(root, "private");
   squad.board = { adapter: "openclaw" };
   const sandbox = { mode: "all", backend: "openshell" };
-  const config = { agents: { defaults: { sandbox }, entries: { "member-two": { sandbox: { backend } } } } };
+  const config = { agents: { defaults: { sandbox }, entries: { scout: {}, "member-one": {}, "member-two": { sandbox: { backend } } } } };
   return harness({ readHostConfig: () => config, manifestPath: join(root, "squad.json") }, squad);
 }
 

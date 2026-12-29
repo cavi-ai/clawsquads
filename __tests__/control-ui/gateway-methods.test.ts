@@ -523,14 +523,6 @@ describe("gateway-methods", () => {
       recent: [{ id: "closed", result: "Three exports ready" }],
     } } } });
     expect(JSON.stringify(response)).not.toContain("Private instructions");
-    const requested = harness(manifest, { getLive: async () => live });
-    const receipts = requested.ledger.notificationState()!;
-    const key = bindingFor(manifest.id, { action: "card-retry", cardId: "blocked", updatedAt: 20 });
-    expect(receipts.reserve(key, Date.now() + 5000, Date.now())).toBe(true);
-    receipts.accepted(key, "plugin:retry", 30);
-    expect(await requested.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
-      payload: { squad: { live: { activeCards: [{ id: "blocked", approvalId: "plugin:retry", requestedAt: 30, eventAt: 15 }] } } },
-    });
     expect(run.mock.calls).toHaveLength(reads);
   });
 

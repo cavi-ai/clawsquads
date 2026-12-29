@@ -254,7 +254,7 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       ? await executeAllow()
       : parsed.action === "set-identity" || isManifestHistoryAction(parsed.action) || parsed.action === "workshop-item-apply" || parsed.action === "model-suggest-apply"
         ? await executeIdentity()
-        : parsed.action === "remove-squad" || parsed.action === "workshop-item-discard" || parsed.action === "workshop-undo"
+        : parsed.action === "remove-squad" || parsed.action === "workshop-item-discard"
           ? await inManifestOrder(executePanel)
           : workflowRequest
             ? (await workflowRunFlight.run(workflowRequest, () =>
@@ -314,7 +314,7 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
     const snapshot = stamp(await snapshotFor({ manifest: nextManifest, manifestPath: nextEntry?.path }));
     return { status: 200, body: { ...result, nonce: snapshot.nonce, snapshot } };
   }
-  if (parsed.action === "workshop-teach" || parsed.action === "workshop-undo") {
+  if (parsed.action === "workshop-teach") {
     const member = typeof args.member === "string" ? args.member.trim() : "";
     if (member) expireAgentSkills(member);
   } else if (

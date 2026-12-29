@@ -461,89 +461,10 @@ describe("runPanelAction: workshop-teach", () => {
   });
 });
 
-describe("runPanelAction: workshop-undo", () => {
-  it("needs confirm:true", async () => {
+describe("runPanelAction: removed workshop mutation actions", () => {
+  it("treats workshop-undo, workshop-apply, and workshop-reject as unknown actions", async () => {
     const { deps } = harness();
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two" });
-    expect(result).toEqual({ ok: false, errors: ["workshop-undo needs confirm:true"] });
-  });
-
-  it("refuses a non-member", async () => {
-    const { deps } = harness();
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "ghost", confirm: true });
-    expect(result).toEqual({ ok: false, errors: ["workshop-undo member must be a squad member"] });
-  });
-
-  const request = (method: string, params: Record<string, unknown>) => ["gateway", "call", method, "--params", JSON.stringify(params), "--json"];
-  const target = { agentId: "member-two", name: "triage" };
-  const changesMethod = "skills.workshop.changes";
-
-  it("refuses requests without the displayed change ID", async () => {
-    const run = vi.fn(async () => ok("{}"));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", confirm: true });
-    expect(result).toEqual({ ok: false, errors: ["Choose a change before undoing it."] });
-    expect(run).not.toHaveBeenCalled();
-  });
-
-  const named = (...changes: Record<string, unknown>[]) => ok(JSON.stringify({ changes }));
-  const patchThenCreate = [
-    { id: "h2", skillName: "triage", action: "patch", versionId: "v-before-h2", createdAtMs: 2 },
-    { id: "h1", skillName: "triage", action: "create", createdAtMs: 1 },
-  ];
-
-  it("restores the copy the host saved before the change the page showed as the newest", async () => {
-    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named(...patchThenCreate) : ok("{}")));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
-    expect(result).toEqual({ ok: true, skill: "triage" });
-    expect(run).toHaveBeenLastCalledWith(request("skills.workshop.restore", { ...target, versionId: "v-before-h2" }));
-  });
-
-  it("undoes nothing when the skill has a newer change than the one the page showed", async () => {
-    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named(...patchThenCreate) : ok("{}")));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h1", confirm: true });
-    expect(result).toEqual({ ok: false, errors: ["Not undone: triage changed after this page read it. Its changes are read again below."] });
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenLastCalledWith(request(changesMethod, { agentId: "member-two", limit: 500 }));
-  });
-
-  it("undoes nothing, and says so, when the host cannot list the skill's changes", async () => {
-    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? fail("", "gateway closed") : ok("{}")));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
-    expect(result).toEqual({ ok: false, errors: ["Not undone: the host could not list the changes to triage."] });
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["create", "restore"])("archives a skill whose newest change is %s", async (action) => {
-    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named({ id: "h3", skillName: "triage", action, createdAtMs: 3 }) : ok("{}")));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h3", confirm: true });
-    expect(result).toEqual({ ok: true, skill: "triage" });
-    expect(run).toHaveBeenLastCalledWith(request("skills.workshop.archive", {
-      ...target, reason: "Undo from the squad tab", ...(action === "restore" ? { undoRestoreChangeId: "h3" } : {}),
-    }));
-  });
-
-  it("refuses a patch when the saved version is missing", async () => {
-    const run = vi.fn(async () => named({ id: "h2", skillName: "triage", action: "patch", createdAtMs: 2 }));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
-    expect(result).toEqual({ ok: false, errors: ["Not undone: the host has no saved copy for this change to triage."] });
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it("fails when the restore exits non-zero", async () => {
-    const run = vi.fn(async (args: string[]) => (args[2] === changesMethod ? named(...patchThenCreate) : fail("", "no saved version")));
-    const { deps } = harness({ run });
-    const result = await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", change: "h2", confirm: true });
-    expect((result as { ok: false }).ok).toBe(false);
-  });
-
-  it("the removed apply and reject actions are unknown", async () => {
-    const { deps } = harness();
+    expect(await runPanelAction(deps, "workshop-undo", { skill: "triage", member: "member-two", confirm: true })).toEqual({ ok: false, errors: ["unknown action"] });
     expect(await runPanelAction(deps, "workshop-apply", { proposalId: "p", member: "member-two", confirm: true })).toEqual({ ok: false, errors: ["unknown action"] });
     expect(await runPanelAction(deps, "workshop-reject", { proposalId: "p", member: "member-two", confirm: true })).toEqual({ ok: false, errors: ["unknown action"] });
   });

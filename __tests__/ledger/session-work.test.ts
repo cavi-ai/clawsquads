@@ -11,7 +11,8 @@ import { bindingFor, registerSquadNotifications } from "../../src/notifications.
 import { cardOutcome } from "../../src/workboard/card-outcome.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/internal-board-store.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
-import { WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
+import { proposalDigest } from "../../src/workflow/workflow-proposals.js";
+import { WORKFLOW_APPROVAL_LABEL, workflowRevision } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
 const manifest = { schemaVersion: 1, id: "studio", name: "Studio", coordinator: { id: "lead" }, specialists: [], sandbox: { enabled: false } } as unknown as SquadManifest;
@@ -36,15 +37,16 @@ function harness(decision = "allow-once", current = manifest, run?: ClawCommandR
     if (method === "plugin.approval.waitDecision") return { id: "plugin:one", decision };
     throw new Error(method);
   });
-  const decideCard = vi.fn(async () => ({ ok: true, started: true }));
   const approveGate = vi.fn(async () => ({ ok: true }));
+  const approveWorkflowProposal = vi.fn(async () => ({ ok: true }));
+  const rejectWorkflowProposal = vi.fn(async () => true);
   const deps = {
     registry: { get: () => ({ manifest: current }) }, run,
     ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [] },
-    callGateway, decideCard, approveGate, expireLive: vi.fn(),
+    callGateway, approveGate, approveWorkflowProposal, rejectWorkflowProposal, expireLive: vi.fn(),
   };
   const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, deps as unknown as Parameters<typeof registerSquadNotifications>[1]);
-  return { service, db, postSessionNotice, enqueueSystemEvent, captureSessionGeneration, callGateway, decideCard, approveGate,
+  return { service, db, postSessionNotice, enqueueSystemEvent, captureSessionGeneration, callGateway, approveGate, approveWorkflowProposal, rejectWorkflowProposal,
     registration: registerService.mock.calls[0]?.[0], expireLive: deps.expireLive };
 }
 
@@ -177,7 +179,7 @@ describe("assignment session", () => {
     expect(h.callGateway).not.toHaveBeenCalled();
   });
 
-  it("retains the blocker and latest note without leaking instructions or retrying until requested and approved", async () => {
+  it("retains the blocker and latest note without firing an approval prompt", async () => {
     const h = harness();
     const task = { ...blocked, metadata: { ...blocked.metadata, comments: [{ createdAt: 55, body: "One file left" }] } };
     h.service.onBoardRead(manifest, [task], []);
@@ -200,45 +202,124 @@ describe("assignment session", () => {
       }),
       systemEvent: expect.stringContaining("task"),
     }));
-    await h.service.requestDecision({ ...target, sessionId: "other" }, manifest, task);
     expect(h.callGateway).not.toHaveBeenCalled();
-    expect(h.decideCard).not.toHaveBeenCalled();
-    await h.service.requestDecision(target, manifest, task);
-    await vi.waitFor(() => expect(h.decideCard).toHaveBeenCalledWith(manifest,
-      expect.objectContaining({ cardId: "task", updatedAt: 50, action: "card-retry" })));
-    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
-      sessionKey: target.sessionKey, agentId: target.agentId, allowedDecisions: ["allow-once", "deny"],
-      detail: expect.stringContaining(failed.message),
-    }), { scopes: ["operator.approvals"], fallbackToCli: false });
   });
 
-  it("binds a single global review request to the assignment session and respects denial", async () => {
+  it("posts Ready for review notices without extra approval prompts and notifies blocked cards without notification events", async () => {
     const h = harness("deny");
     const review = { ...base, startedAt: 10, status: "review", metadata: { comments: [{ createdAt: 20, body: "Draft ready" }] } };
     h.service.onBoardRead(manifest, [review], []);
     h.service.onBoardRead(manifest, [review], []);
-    h.service.onBoardRead(manifest, [{ ...review, updatedAt: 60 }], []);
-    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(2));
-    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
-      sessionKey: target.sessionKey, title: "Approve: Accept Publish report", detail: expect.stringContaining("Draft ready"),
-    }), expect.anything());
-    expect(h.decideCard).not.toHaveBeenCalled();
-    expect(h.approveGate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({
+        data: expect.objectContaining({ status: "Ready for review", tone: "info" }),
+      }),
+    }));
+    expect(h.callGateway).not.toHaveBeenCalled();
+
+    const silentBlock = { id: "child", title: "Follow up", agentId: "editor", status: "blocked", updatedAt: 80 };
+    await h.service.onAssignment({ agentId: "editor", sessionKey: "agent:editor:clawsquads:studio:card:task" }, manifest.id, "child", 60, ["task"]);
+    h.service.onBoardRead(manifest, [silentBlock], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(2));
+    expect(h.postSessionNotice).toHaveBeenLastCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({
+        data: expect.objectContaining({ status: "Blocked", tone: "danger", cardId: "child" }),
+      }),
+    }));
   });
 
-  it("requests review once per attempt even when the card retains its first start", async () => {
+  it("does not route unrelated cards or children with parents from different conversations", async () => {
+    const h = harness();
+    const other = { ...target, sessionKey: "agent:lead:webchat:other", sessionId: "other" };
+    h.db.remember("card:other", manifest.id, other, 1);
+    await h.service.onAssignment(target, manifest.id, "assigned", 2);
+    await h.service.onAssignment({ agentId: "editor", sessionKey: "agent:editor:clawsquads:studio:card:task" },
+      manifest.id, "mixed", 2, ["task", "other"]);
+    expect(h.db.target("card:mixed", manifest.id)).toBeUndefined();
+    h.service.onBoardRead(manifest, [blocked, { ...blocked, id: "panel" }], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({ data: expect.objectContaining({ cardId: "task" }) }),
+    }));
+  });
+
+  it("limits even an operator turn to the card's current assignment conversation", async () => {
+    const h = harness();
+    await expect(h.service.canDecideCard(target, manifest.id, "task")).resolves.toBe(true);
+    await expect(h.service.canDecideCard({ ...target, sessionKey: "agent:lead:webchat:other" }, manifest.id, "task")).resolves.toBe(false);
+    await expect(h.service.canDecideCard(target, manifest.id, "unrouted")).resolves.toBe(false);
+    h.captureSessionGeneration.mockResolvedValue({ ...target, lifecycleRevision: "v2", storePath: "/store" });
+    await expect(h.service.canDecideCard(target, manifest.id, "task")).resolves.toBe(false);
+  });
+
+  it("routes workflow proposal changes through native plugin.approval.request with diff details", async () => {
+    const prev = { id: "ship", name: "Ship", steps: [{ id: "build", title: "Build", runner: "lead", notes: "Draft locally" }] };
+    const next = { ...prev, steps: [{ ...prev.steps[0]!, runner: "editor", notes: "Publish the draft", priority: "high" as const, ephemeral: "reviewer" }] };
+    const entry = { workflow: next, submittedBy: "editor", submittedAt: new Date().toISOString() };
+
+    const approved = harness("allow-once");
+    await approved.service.workflow(target, entry, manifest, prev);
+    await vi.waitFor(() => expect(approved.approveWorkflowProposal).toHaveBeenCalledTimes(1));
+    expect(approved.approveWorkflowProposal).toHaveBeenCalledWith(manifest, entry, expect.any(String), workflowRevision(prev));
+    expect(approved.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
+      title: "Approve: Workflow change: Ship",
+      detail: expect.stringContaining('runner lead → editor'),
+    }), { scopes: ["operator.approvals"], fallbackToCli: false });
+    const detail = (approved.callGateway.mock.calls[0] as unknown as [string, { detail: string }])[1].detail;
+    expect(detail).toContain('Instructions: "Publish the draft"');
+    expect(detail).toContain("priority default → high");
+    expect(detail).toContain("profile none → reviewer (delegate)");
+
+    const denied = harness("deny");
+    await denied.service.workflow({ agentId: "editor", sessionKey: "agent:editor:clawsquads:studio:card:task" }, entry, manifest, prev);
+    await vi.waitFor(() => expect(denied.rejectWorkflowProposal).toHaveBeenCalledTimes(1));
+    expect(denied.approveWorkflowProposal).not.toHaveBeenCalled();
+  });
+
+  it.each(["rotated", "local-only"])("returns before the decision and discards approvals after a %s change", async (change) => {
+    const current = { ...manifest };
+    const h = harness("allow-once", current);
+    const decision = Promise.withResolvers<{ id: string; decision: string }>();
+    h.callGateway.mockImplementation(async (method) => method === "plugin.approval.request"
+      ? { status: "accepted", id: "plugin:one" }
+      : await decision.promise);
+    const entry = { workflow: { id: "ship", steps: [{ id: "build", title: "Build", runner: "lead" }] },
+      submittedBy: "lead", submittedAt: new Date().toISOString() };
+    await expect(h.service.workflow(target, entry, current)).resolves.toBe("requested");
+    expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
+    if (change === "rotated") h.captureSessionGeneration.mockResolvedValue({ ...target, lifecycleRevision: "v2", storePath: "/store" });
+    else current.modelRouting = "local-only";
+    decision.resolve({ id: "plugin:one", decision: "allow-once" });
+    await vi.waitFor(() => expect(h.db.hasNotice(`workflow:${manifest.id}:${proposalDigest(entry)}`)).toBe(true));
+    expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
+  });
+
+  it("reports Workshop fallback when native approval creation fails", async () => {
+    const h = harness();
+    h.callGateway.mockRejectedValueOnce(new Error("gateway unavailable"));
+    const workflow = { id: "ship", steps: [{ id: "build", title: "Build", runner: "lead" }] };
+    await expect(h.service.workflow(target, { workflow, submittedBy: "lead", submittedAt: new Date().toISOString() }, manifest))
+      .resolves.toBe("workshop");
+    expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
+  });
+  it("posts Ready for review once per attempt even when the card retains its first start", async () => {
     const h = harness("deny");
     const review = { ...base, startedAt: 10, status: "review", execution: { startedAt: 10 } };
     h.service.onBoardRead(manifest, [review], []);
-    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
     const retry = { ...review, updatedAt: 70, execution: { startedAt: 60 },
       metadata: { comments: [{ createdAt: 65, body: "Revised draft" }] } };
     h.service.onBoardRead(manifest, [retry], []);
     h.service.onBoardRead(manifest, [{ ...retry, updatedAt: 80 }], []);
-    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(4));
-    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request",
-      expect.objectContaining({ detail: expect.stringContaining("Revised draft") }), expect.anything());
-    expect(h.decideCard).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(2));
+    expect(h.postSessionNotice).toHaveBeenLastCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({
+        data: expect.objectContaining({ status: "Ready for review", tone: "info" }),
+        text: expect.stringContaining("Revised draft"),
+      }),
+    }));
+    expect(h.callGateway).not.toHaveBeenCalled();
   });
 
   it("ignores previous failures, stale signals and comments when a retry loses its execution record", async () => {
@@ -267,7 +348,6 @@ describe("assignment session", () => {
     const h = harness();
     h.service.onBoardRead({ ...manifest, id: "different" }, [blocked], []);
     h.service.onBoardRead(manifest, [{ ...blocked, startedAt: 100, status: "running" }], []);
-    await h.service.requestDecision(target, { ...manifest, id: "different" }, blocked);
     expect(h.callGateway).not.toHaveBeenCalled();
     expect(h.postSessionNotice).not.toHaveBeenCalled();
   });
@@ -283,7 +363,6 @@ describe("assignment session", () => {
     await vi.waitFor(() => expect(h.captureSessionGeneration).toHaveBeenCalledTimes(2));
     expect(h.callGateway).toHaveBeenCalledTimes(2);
     expect(h.approveGate).not.toHaveBeenCalled();
-    expect(h.decideCard).not.toHaveBeenCalled();
     expect(h.postSessionNotice).not.toHaveBeenCalled();
   });
 
@@ -297,7 +376,6 @@ describe("assignment session", () => {
       sessionKey: target.sessionKey, agentId: target.agentId, title: "Approve: Publish", detail: gate.prompt,
     }), expect.anything());
     expect(h.approveGate).toHaveBeenCalledWith(manifest, gate);
-    expect(h.decideCard).not.toHaveBeenCalled();
     expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
       generation: expect.objectContaining(target),
       notice: expect.objectContaining({
