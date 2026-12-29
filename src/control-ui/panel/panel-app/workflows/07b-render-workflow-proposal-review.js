@@ -48,20 +48,23 @@ function renderWorkflowProposalReview() {
   var coordinatorId = (SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.coordinator && SNAPSHOT.manifest.coordinator.id) || (SNAPSHOT && SNAPSHOT.members && SNAPSHOT.members[0] && SNAPSHOT.members[0].id) || "coordinator";
   var refineBusy = !!(state && state.workflowRefineBusy);
   var wholeRefine =
-    '<div class="wf-refine-bar" style="margin-top:10px">' +
+    '<div class="wf-refine-bar wf-refine-bar--whole">' +
     '<input type="text" data-wf-refine-input="__all__" aria-label="Workflow refinement instructions" placeholder="Ask ' + esc(coordinatorId) + ' to revise the whole workflow…" value="' + esc((state.workflowRefineDrafts && state.workflowRefineDrafts.__all__) || "") + '"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" +
     '<button type="button" class="btn ghost sm" data-wf-refine-all="1"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" + (refineBusy ? "Revising…" : "Ask agent to revise") + "</button>" +
     "</div>";
+  var reviewMetaParts = [];
+  if (pendingEntry) reviewMetaParts.push('<p class="dim wfpending-by">Submitted by ' + esc(pendingEntry.submittedBy || "an agent") + " " + ago(Date.parse(pendingEntry.submittedAt)) + ". Nothing is saved until you approve.</p>");
+  if (proposal.goal) reviewMetaParts.push('<p class="wf-review-goal">' + esc(proposal.goal) + "</p>");
+  if (workflowProjectOf(proposal)) reviewMetaParts.push('<p class="dim wf-review-project">Project: ' + esc(workflowProjectOf(proposal).name || proposal.project) + " — " + esc(workflowProjectOf(proposal).path) + "</p>");
+  var reviewMeta = reviewMetaParts.length ? '<div class="wf-review-meta">' + reviewMetaParts.join("") + "</div>" : "";
   return (
-    (pendingEntry ? '<p class="dim wfpending-by" style="margin:0 0 10px">Submitted by ' + esc(pendingEntry.submittedBy || "an agent") + " " + ago(Date.parse(pendingEntry.submittedAt)) + ". Nothing is saved until you approve.</p>" : "") +
-    (proposal.goal ? '<p class="dim" style="margin:0 0 10px">' + esc(proposal.goal) + "</p>" : "") +
-    (workflowProjectOf(proposal) ? '<p class="dim" style="margin:0 0 10px">Project: ' + esc(workflowProjectOf(proposal).name || proposal.project) + " — " + esc(workflowProjectOf(proposal).path) + "</p>" : "") +
+    reviewMeta +
     '<div class="form"><div class="field"><span class="lbl">Workflow name (optional)</span><input data-f="wfName" value="' + esc(proposal.name || "") + '"></div>' +
     stepper + rows + "</div>" +
     wholeRefine +
     sessionKeyLine(state.workflowSessionKey) +
     errorsMarkup("drawer") +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
+    '<div class="wf-drawer-actions">' +
     '<button type="button" class="btn" data-workflow-approve="1"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" + (state.workflowSaveBusy ? "Saving…" : "Approve and save") + "</button>" +
     (state.workflowPendingId
       ? '<button type="button" class="btn ghost" data-wfpending-reject="' + esc(state.workflowPendingId) + '"' + (state.workflowSaveBusy ? " disabled" : "") + ">Reject</button>" +

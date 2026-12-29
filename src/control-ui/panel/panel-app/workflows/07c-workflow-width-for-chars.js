@@ -545,13 +545,22 @@ export async function addWorkflowPattern(patternId) {
   toast("Added workflow pattern: " + (chosen.name || chosen.patternId), "ok");
   render();
 }
-export function workflowStepDetailsMarkup(step) {
-  var lines = [];
-  if (step.ephemeral) lines.push((step.ephemeralMode === "context" ? "Private notes: " : "Profile: ") + step.ephemeral);
-  if (step.inputs && step.inputs.length) lines.push("Inputs: " + step.inputs.join(", "));
-  if (step.outputs && step.outputs.length) lines.push("Outputs: " + step.outputs.join(", "));
-  if (step.check) lines.push("Verify: " + step.check);
-  return lines.map(function (line) { return '<div class="dim why-model">' + esc(line) + "</div>"; }).join("");
+export function workflowStepDetailsMarkup(step, options) {
+  var skipEditable = !!(options && options.skipEditable);
+  var rows = [];
+  if (!skipEditable && step.ephemeral) {
+    rows.push("<div><dt>" + (step.ephemeralMode === "context" ? "Private notes" : "Profile") + '</dt><dd><span class="cchip eph">' + esc(step.ephemeral) + "</span></dd></div>");
+  }
+  if (step.inputs && step.inputs.length) {
+    rows.push("<div><dt>Inputs</dt><dd>" + step.inputs.map(function (p) { return '<code class="cfile">' + esc(p) + "</code>"; }).join("") + "</dd></div>");
+  }
+  if (step.outputs && step.outputs.length) {
+    rows.push("<div><dt>Outputs</dt><dd>" + step.outputs.map(function (p) { return '<code class="cfile">' + esc(p) + "</code>"; }).join("") + "</dd></div>");
+  }
+  if (!skipEditable && step.check) {
+    rows.push('<div><dt>Verify</dt><dd class="wf-step-io-text">' + esc(step.check) + "</dd></div>");
+  }
+  return rows.length ? '<dl class="wf-step-io">' + rows.join("") + "</dl>" : "";
 }
 export function renderWorkflowStepsTable(workflow) {
   var rows = "";

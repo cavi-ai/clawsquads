@@ -229,7 +229,7 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
     appearance: auto; background-image: none; padding-right: 14px;
   }
 }
-#drawer .errs { color: var(--red); font-size: 12px; margin: 8px 0; padding-left: 16px; }
+#drawer .errs { color: var(--red); font-size: 13px; line-height: 1.45; margin: 12px 0; padding: 10px 14px 10px 28px; background: color-mix(in srgb, var(--red) 10%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent); border-radius: calc(var(--radius) * 0.75); overflow-wrap: anywhere; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .panel-head h2 { margin: 0; padding: 0; border: 0; }
 .mcp-lede { margin: 0 0 14px; font-size: 13px; line-height: 1.45; }
@@ -300,7 +300,6 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
   .mcp-controls { grid-template-columns: 1fr; }
   .mcp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-#drawer .form .wf-step-focus { border-left: 3px solid var(--gold); padding-left: 10px; }
 
 /* Archetype picker grid, opened in the drawer from SELECT's "?" tile. Same tile look as the SELECT
    view's roster grid, sized down for the drawer's width. */
