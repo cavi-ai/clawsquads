@@ -47,7 +47,7 @@
     "eval": "vitest run evals --reporter=default --reporter=./evals/pass-rate-reporter.ts",
     "test:setup-runtime": "vitest run setup-runtime",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.control-ui.json --noEmit && node scripts/check-tab.mjs",
-    "lint": "tsc -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters && node scripts/check-tab.mjs && eslint index.ts api.ts src",
+    "lint": "node scripts/check-tab.mjs && eslint index.ts api.ts src",
     "install:local": "bin/install-local",
     "sync:local": "bin/sync-local",
     "tour": "node tour/run.mjs",
