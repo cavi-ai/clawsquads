@@ -10,7 +10,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
-import { approvalBinding, approvalKey, approvalTitle, heldApproval, readBoardCards, workflowRevision, type PendingWorkflowApproval } from "./workflow-run.js";
+import { approvalBinding, approvalKey, heldApproval, readBoardCards, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval } from "./workflow-run.js";
 
 /** Kept under the host's 15 second limit on an awaited before_tool_call hook. */
 const BOARD_READ_LIMIT_MS = 10_000;
@@ -83,10 +83,7 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       const previous = rows.filter((row) => row.step === step.id).at(-1)?.id;
       return {
         requireApproval: {
-          title: approvalTitle(step.id),
-          description: `Review ${manifest.id} / ${workflow.id} / ${step.id} (run ${state.run}) in ClawSquads.`,
-          severity: "warning",
-          allowedDecisions: ["allow-once", "deny"],
+          ...workflowApprovalRequest(manifest.id, { workflowId: workflow.id, stepId: step.id, run: state.run, prompt: step.approval.prompt }),
           onResolution: (decision) => {
             if (decision !== "allow-once" && decision !== "deny") return;
             const current = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);

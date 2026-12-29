@@ -81,9 +81,9 @@ function createLiveViews(wiring: PanelWiring, deps: ControlUiPanelDeps, checkSou
       ),
     );
   const readLive = deps.getLive ?? liveCache!;
-  const getLive = (manifest: SquadManifest) => {
+  const getLive = (manifest: SquadManifest, fresh = false) => {
     checkSources(manifest);
-    return readLive(manifest);
+    return fresh && liveCache ? liveCache.getFresh(manifest) : readLive(manifest);
   };
   const expireBoard = (manifest: SquadManifest): void => {
     if (wiring.directGateway) invalidateBoardRead(wiring.directGateway, manifest.id);

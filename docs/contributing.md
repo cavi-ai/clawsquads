@@ -8,7 +8,7 @@ order: 12
 
 ## Setup
 
-Requirements: Node.js 22 or later and pnpm 10.
+Requirements: Node.js 24.16 or later on 24.x, or 26.1 or later (CI runs 26), and pnpm 10.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,11 +20,13 @@ pnpm install --frozen-lockfile
 | --- | --- |
 | `pnpm build` | Compiles the plugin, bundles the Control UI and writes build info |
 | `pnpm typecheck` | Type-checks the plugin and the Control UI |
-| `pnpm lint` | Type-checks with unused-code errors on, then runs ESLint |
+| `pnpm lint` | Type-checks the tab modules, then runs ESLint |
 | `pnpm test` | Runs the test suite with Vitest |
 | `pnpm sync:local` | Builds and installs the plugin into the local OpenClaw Gateway without restarting it |
 | `pnpm tour` | Runs the scripted UI tour |
 | `pnpm preview` | Builds and serves a local preview of the Control UI |
+
+`pnpm typecheck` and `pnpm build` both report unused local variables and parameters in the root TypeScript project.
 
 CI runs on pull requests unless all changes are limited to the root `README.md`, `CHANGELOG.md` and `LICENSE`.
 

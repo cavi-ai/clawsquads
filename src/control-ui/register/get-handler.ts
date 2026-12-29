@@ -24,6 +24,7 @@ import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ep
 import { readBranchDiff } from "../../workboard/branch-diff.js";
 import { fail } from "../../values.js";
 import type { PanelRouteContext, RouteHandler } from "./types.js";
+import { LIVE_TTL_MS } from "./constants.js";
 
 export function createPanelGetHandler(ctx: PanelRouteContext) {
   const {
@@ -213,11 +214,13 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
         // ungated behaviour: the gateway auth on this route is the only check.
         const read = guardRead(ctx, req, res, url);
         if (!read) return true;
-        let body: (LiveData & { servedAt: number; dashboards: ResolvedDashboard[]; workflowProposals: PendingWorkflowView[];
+        let body: (LiveData & { servedAt: number; refreshAfterMs: number; dashboards: ResolvedDashboard[]; workflowProposals: PendingWorkflowView[];
           authorizedSharedMembers: string[]; voices: Awaited<ReturnType<typeof getVoices>>; trophies: Trophy[] }) |
           { configured: false; reason: string; squads: ReturnType<typeof items> };
         if (manifest) {
-          const [live, extras] = await Promise.all([getLive(manifest), getLiveExtras(manifest)]);
+          // First paint can use a stale snapshot. A visible board can wait for the same
+          // in-flight refresh as the native panel instead of polling for its completion.
+          const [live, extras] = await Promise.all([getLive(manifest, url.searchParams.get("refresh") === "1"), getLiveExtras(manifest)]);
           const { defs, dashboardSnapshot, voices } = extras;
           const dashboards: ResolvedDashboard[] = selectEnabledDashboards(manifest, defs).map((d) =>
             resolveDashboard(d, dashboardSnapshot, live),
@@ -226,7 +229,9 @@ export function createPanelGetHandler(ctx: PanelRouteContext) {
           // submit one while the tab is open, and the next poll shows it.
           // A read writes nothing: the shelf is what is saved plus the bosses beaten since. The page's camp-seen action saves them.
           const trophies = live.cards.ok ? await camp.shelf(manifest.id, trophiesWon(live.cards.data.list)) : (await camp.read(manifest.id)).trophies;
-          body = { ...live, servedAt: Date.now(), ...(deps.runActivity ? { activity: cardActivity(live, deps.runActivity()) } : {}), dashboards, voices,
+          const servedAt = Date.now();
+          const refreshAfterMs = Math.max(0, LIVE_TTL_MS - (servedAt - live.at));
+          body = { ...live, servedAt, refreshAfterMs, ...(deps.runActivity ? { activity: cardActivity(live, deps.runActivity()) } : {}), dashboards, voices,
             workflowProposals: await workflowProposalsFor(manifest), authorizedSharedMembers: authorizedSharedIds(registry, manifest), trophies };
         } else {
           body = { configured: false, reason: reasonFor(picked) ?? "no squad", squads: items() };

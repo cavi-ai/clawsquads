@@ -14,6 +14,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 
 import type { OpenClawPluginApi } from "../../api.js";
+import type { CardDecision } from "../workboard/card-outcome.js";
 import { CLIP_PATH, createClipHandler } from "../clip/route.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import type { BlockedAllow } from "../host/openshell/openshell-ask.js";
@@ -24,7 +25,7 @@ import { SKILLS_TTL_MS } from "./data/catalog.js";
 import { WORKSHOP_TTL_MS } from "./data/views/workshop-view.js";
 import type { InferenceDeps } from "./inference/inference.js";
 import { LIBRARY_TTL_MS } from "./library/library-data.js";
-import type { PendingWorkflowApproval } from "../workflow/workflow-run.js";
+import type { ReviewGate } from "../notifications.js";
 import { createActionPostHandler } from "./register/action-handler.js";
 import { lastAssistantAnswer } from "./register/card-detail.js";
 import {
@@ -208,7 +209,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
   const { presets, nativeVoiceSetup, getVoices, squadWriteMutex, workflowRunFlight } = wiring;
   const { select, reasonFor, readAllowed, stamp } = createPanelAccess(wiring, deps);
   const views = createPanelViews(wiring, deps);
-  const { workshop, expireWorkshop, getWorkshop, liveCache, readLive, getLive, expireLive, hostAgentsFor, getLiveExtras } = views;
+  const { workshop, expireWorkshop, getWorkshop, liveCache, getLive, expireLive, hostAgentsFor, getLiveExtras } = views;
   const { getLibrary, expireLibrary, resetLibraryCache, getCatalog, expireCatalog, peekHostModels } = views;
   const { expireAgentSkills, invalidateSkillViews, checkSources } = views;
   const { doctorFor, workflowProposalsFor, skillChangesFor, workflowGradesFor } = createPanelReaders(wiring, deps);
@@ -316,11 +317,10 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
 
   const gatewayDeps: SquadGatewayMethodDeps = {
     readHostConfig, registry: deps.registry, ledger, workflowProposals, run,
-    getLive: (manifest) => {
-      checkSources(manifest);
-      return liveCache ? liveCache.getFresh(manifest) : readLive(manifest);
-    },
+    readApprovalRequest: (key) => ledger.notificationState()?.prompt(key),
+    getLive: (manifest) => getLive(manifest, true),
     callGateway: directGateway, squadWriteMutex, checkBoard: deps.checkBoard,
+    workboardSessionBoard: deps.workboardSessionBoard,
     ...(liveCache ? { getLiveCached: (manifest: SquadManifest) => {
       checkSources(manifest);
       return liveCache.peekFresh(manifest);
@@ -349,8 +349,14 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
   registerPanelDescriptors(api);
   return {
     invalidateSkillViews, expireLive: views.expireBoard,
-    approveGate: (manifest: SquadManifest, gate: PendingWorkflowApproval) =>
-      runBoardWrite(gatewayDeps, manifest, "workflow-approve", gate, { approvalVia: "prompt" }),
+    decideCard: (manifest: SquadManifest, decision: CardDecision) =>
+      runBoardWrite(gatewayDeps, manifest, decision.action, {
+        cardId: decision.cardId, expectedUpdatedAt: decision.updatedAt,
+      }, { approvalVia: "prompt" }),
+    approveGate: (manifest: SquadManifest, gate: ReviewGate) =>
+      runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
+        ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId }
+        : gate, { approvalVia: "prompt" }),
     allowBlocked: (manifest: SquadManifest, args: BlockedAllow) =>
       runGuardAllow({ ...gatewayDeps, writeManifest, readGuard: deps.readGuard, enforcement: deps.enforcement }, manifest, args),
   };

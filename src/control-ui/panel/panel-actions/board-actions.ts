@@ -156,6 +156,9 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   const cards = listed.ok ? (listed.value as BoardCard[]) : [];
   const card = cards.find((c) => c.id === cardId && (allowArchived || !c.metadata?.archivedAt));
   if (!card) return { errors: ["card is not on this squad's board"] };
+  if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== card.updatedAt) {
+    return { errors: ["The task changed after the request. Check its latest status before deciding."] };
+  }
   const link = workflowLinkOfCard(card);
   const dispatching = ["card-start", "card-retry", "card-return"].includes(action);
   if (dispatching && isDirectWorkflowCard(card, link)) return { errors: ["Manage this card through its Direct workflow run."] };
@@ -259,6 +262,7 @@ async function approveCard(deps: PanelActionDeps, manifest: SquadManifest, args:
   // A card with its own branch is accepted by merging that branch first; a merge that fails leaves the card in review.
   const ledger = deps.ledger;
   const branch = ledger?.listCardBranches({ squad: manifest.id, cardId: found.cardId })[0];
+  if (branch && deps.approvalVia === "prompt") return { ok: false, errors: ["This review requires a branch merge."] };
   if (branch && ledger) {
     const merged = await mergeCardBranch({ git: deps.git ?? cliGitPort(), ledger, now: deps.now }, branch);
     if (!merged.ok) return { ok: false, errors: merged.errors };

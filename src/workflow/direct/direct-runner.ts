@@ -14,6 +14,8 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { extractAgentReply } from "../../runners/ask-coordinator.js";
 import { executionOwner } from "../../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
+import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
+import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
 import { usesOpenShellHandoff } from "../../host/host-sandbox.js";
@@ -91,6 +93,8 @@ export type DirectWorkflowOptions = {
   stateDir?: string;
   timeoutSeconds?: number;
   now?: () => number;
+  /** Token use for budget checks. A budgeted squad refuses to start or resume without it. */
+  ledger?: AgentRunPort & LedgerStatus;
 };
 
 export type ResumeDirectWorkflowOptions = DirectWorkflowOptions & {
@@ -339,10 +343,16 @@ export async function runDirectWorkflowStep(
   }
 }
 
-async function preflight(options: DirectWorkflowOptions): Promise<{ waves: string[][] } | { errors: string[] }> {
+/** `done` holds steps a resumed run already finished; their runners are not charged again. */
+async function preflight(options: DirectWorkflowOptions, done: Record<string, unknown> = {}): Promise<{ waves: string[][] } | { errors: string[] }> {
   const { manifest, workflow } = options;
   const checked = validateDirectWorkflow(manifest, workflow);
   if (!checked.ok) return { errors: checked.errors };
+  // Direct steps call agents without squad_assign, so the assign gate's budget check never sees them.
+  const stepById = new Map(workflow.steps.map((step) => [step.id, step]));
+  const runners = new Set(checked.runnableSteps.filter((id) => !Object.hasOwn(done, id)).map((id) => stepById.get(id)!.runner));
+  const budget = squadBudgetRefusal(manifest, options.ledger, (options.now ?? Date.now)(), runners, (id) => options.registry?.byMember(id)?.manifest);
+  if (budget) return { errors: [budget] };
   const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board });
   if (transfer) return { errors: [transfer.message] };
   try {
@@ -650,7 +660,7 @@ async function claimDirectWorkflow(
       guidance: [],
     };
   }
-  const checked = await preflight(options);
+  const checked = await preflight(options, state.steps);
   if ("errors" in checked) return { ok: false, engine: "direct", errors: checked.errors };
   state.approvedSteps = [...new Set([...state.approvedSteps, pending!.stepId])];
   delete state.pendingApproval;

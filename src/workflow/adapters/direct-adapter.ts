@@ -1,5 +1,6 @@
 // Built-in WorkflowEngineAdapter that executes waves directly via OpenClaw agent sessions
 // with zero Workboard dependency (works natively on OpenShell, Docker, Podman, or host).
+import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
 import { boardPortFor, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import { resumeDirectWorkflow, runDirectWorkflow, validateDirectWorkflow } from "../direct/direct-runner.js";
 import type {
@@ -21,6 +22,11 @@ function directBoardFor(ctx: WorkflowEngineRunContext | WorkflowEngineResumeCont
     stateDir: ctx.panelDeps?.boardStateDir,
     now: ctx.panelDeps?.now,
   });
+}
+
+/** The panel and gateway pass the ledger in panelDeps; the CLI passes it in args. */
+function directLedger(ctx: WorkflowEngineRunContext | WorkflowEngineResumeContext): (AgentRunPort & LedgerStatus) | undefined {
+  return ctx.panelDeps?.ledger ?? (ctx.args?.ledger as (AgentRunPort & LedgerStatus) | undefined);
 }
 
 export const directEngineAdapter: WorkflowEngineAdapter = {
@@ -53,6 +59,8 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
       hostConfig,
       board,
       stateDir: ctx.stateDir,
+      ledger: directLedger(ctx),
+      now: ctx.panelDeps?.now,
     });
     if (!res.ok) return { ok: false, engine: "direct", errors: res.errors };
     return { ...res };
@@ -81,6 +89,8 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
       hostConfig,
       board,
       stateDir: ctx.stateDir,
+      ledger: directLedger(ctx),
+      now: ctx.panelDeps?.now,
     });
     if (!res.ok) return { ok: false, engine: "direct", errors: res.errors };
     return { ...res };

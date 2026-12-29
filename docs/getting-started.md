@@ -11,7 +11,7 @@ order: 2
 | Requirement | Notes |
 | --- | --- |
 | OpenClaw `>= 2026.12.15` | The plugin's peer dependency |
-| Node.js `>= 22` | ClawSquads uses `node:sqlite` and has no native addons |
+| Node.js 24.16 or later on 24.x, or 26.1 or later | ClawSquads uses `node:sqlite` and has no native addons |
 | pnpm | Needed to build from source |
 | `openshell` and `workboard` plugins | Enabled on the Gateway. OpenShell is the default sandbox; Workboard dispatches work and handoffs |
 | A working model route | Any model your OpenClaw Gateway can reach |

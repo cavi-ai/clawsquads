@@ -24,7 +24,7 @@ export type DirectStepState = {
 
 export type DirectPendingApproval = { stepId: string; title: string; prompt: string; runner: string };
 export type DirectRunIdentity = { workflowId: string; runId: string; run: number };
-export type SavedDirectApproval = DirectPendingApproval & DirectRunIdentity & { stale: boolean };
+export type SavedDirectApproval = DirectPendingApproval & DirectRunIdentity & { stale: boolean; requestedAt: number; cardId?: string };
 
 export type DirectWorkflowRunState = DirectRunIdentity & {
   squadId: string;
@@ -167,7 +167,7 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
     if (state.status === "interrupted") interrupted.push(identity);
     if (state.status === "needs_approval" && state.pendingApproval) {
       const stale = directRunStale(state, binding);
-      approvals.push({ ...state.pendingApproval, ...identity, stale });
+      approvals.push({ ...state.pendingApproval, ...identity, stale, requestedAt: state.updatedAt });
       if (!stale && state.mirrorBoard !== false) pendingMirrorRuns.push({ ...state, pendingApproval: state.pendingApproval });
     }
   }

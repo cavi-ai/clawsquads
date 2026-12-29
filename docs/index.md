@@ -46,7 +46,7 @@ for cross-squad members, **Members → Staffing & Health** for staffing diagnost
 ## Requirements
 
 - OpenClaw 2026.12.15 or later
-- Node.js 22 or later
+- Node.js 24.16 or later on 24.x, or 26.1 or later
 - The `openshell` and `workboard` plugins enabled on the Gateway
 
 ClawSquads does not replace OpenClaw's agent runner, Workboard dispatcher or Lobster engine. It orchestrates who runs what, with which tools and boundaries, and gives operators one surface to approve, inspect and iterate.
