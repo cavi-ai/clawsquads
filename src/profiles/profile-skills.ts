@@ -21,7 +21,7 @@ const NATIVE_TOOL_REFS = new Set(["session_status", "conversations_send"]);
 
 const KNOWN_TOOL_PREFIXES = new Set([
   "squad", "workboard", "sessions", "memory", "github", "git", "web", "x",
-  "file", "dir", "codex", "wiki", "lcm", "browser", "bobby", "video", "image", "audio",
+  "file", "dir", "codex", "wiki", "lcm", "browser", "video", "image", "audio",
   "music", "sandbox", "exec", "shell", "bash", "run", "apply", "deep", "talk", "node",
   "view", "agents", "get", "list", "set", "create", "update", "delete", "remove",
   "read", "write", "edit", "search", "fetch", "send", "post", "check", "verify", "validate",

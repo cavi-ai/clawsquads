@@ -22,15 +22,15 @@ const SAMPLE_CONFIG = {
           include: ["list_labels", "search_messages", "get_message"],
           exclude: ["delete_message"],
         },
-        codex: { agents: ["margaret"] },
+        codex: { agents: ["wren"] },
       },
-      "bobby-browser": {
+      "web-browser": {
         enabled: true,
         transport: "stdio",
-        command: "/usr/local/bin/bobby",
+        command: "/usr/local/bin/browser-mcp",
         args: ["mcp-stdio"],
         env: { API_KEY: "do-not-leak" },
-        codex: { agents: ["bobby-digital", "machine"] },
+        codex: { agents: ["atlas", "nova"] },
       },
       "remote-http": {
         enabled: true,
@@ -44,18 +44,18 @@ const SAMPLE_CONFIG = {
 
 describe("listConfiguredMcpServers", () => {
   it("sorts squad-assigned enabled servers first and never leaks secrets or launch commands", () => {
-    const list = listConfiguredMcpServers(SAMPLE_CONFIG, ["bobby-digital"]);
+    const list = listConfiguredMcpServers(SAMPLE_CONFIG, ["atlas"]);
     expect(list.map((s) => s.name)).toEqual([
-      "bobby-browser",
+      "web-browser",
       "gmail",
       "remote-http",
       "disabled-srv",
     ]);
     expect(list[0]).toMatchObject({
-      name: "bobby-browser",
+      name: "web-browser",
       enabled: true,
       transport: "stdio",
-      inSquadAgents: ["bobby-digital"],
+      inSquadAgents: ["atlas"],
       canProbe: true,
       filterCount: 0,
     });
@@ -74,7 +74,7 @@ describe("listConfiguredMcpServers", () => {
     expect(serialized).not.toContain("do-not-leak");
     expect(serialized).not.toContain("super-secret-value");
     expect(serialized).not.toContain("Bearer secret");
-    expect(serialized).not.toContain("/usr/local/bin/bobby");
+    expect(serialized).not.toContain("/usr/local/bin/browser-mcp");
   });
 });
 
@@ -82,16 +82,16 @@ describe("runMcpServerProbe", () => {
   it("skips disabled servers in a mixed selection and still reports enabled tools", async () => {
     const probeStdio = vi.fn(async () => ["list"]);
     const result = await runMcpServerProbe(
-      { servers: ["disabled-srv", "bobby-browser"] },
+      { servers: ["disabled-srv", "web-browser"] },
       SAMPLE_CONFIG,
       { probeStdio },
     );
     expect(result.ok).toBe(true);
     expect(probeStdio).toHaveBeenCalledTimes(1);
-    expect(probeStdio).toHaveBeenCalledWith(expect.objectContaining({ command: "/usr/local/bin/bobby" }));
+    expect(probeStdio).toHaveBeenCalledWith(expect.objectContaining({ command: "/usr/local/bin/browser-mcp" }));
     expect(result.servers).toMatchObject([
       { name: "disabled-srv", ok: false, tools: [], error: "MCP server is disabled." },
-      { name: "bobby-browser", ok: true, tools: ["mcp__bobby-browser__list"] },
+      { name: "web-browser", ok: true, tools: ["mcp__web-browser__list"] },
     ]);
   });
 
@@ -128,9 +128,9 @@ describe("runMcpServerProbe", () => {
     const configWithExclude = {
       mcp: {
         servers: {
-          "bobby-browser": {
+          "web-browser": {
             transport: "stdio",
-            command: "/usr/local/bin/bobby",
+            command: "/usr/local/bin/browser-mcp",
             args: ["mcp-stdio"],
             toolFilter: { exclude: ["dangerous_drop"] },
           },
@@ -138,7 +138,7 @@ describe("runMcpServerProbe", () => {
       },
     };
     const result = await runMcpServerProbe(
-      { servers: ["bobby-browser"], maxPerProfile: 2, prefix: "dev" },
+      { servers: ["web-browser"], maxPerProfile: 2, prefix: "dev" },
       configWithExclude,
       { probeStdio },
     );
@@ -147,7 +147,7 @@ describe("runMcpServerProbe", () => {
     const plan = result.plan as { summary: { totalTools: number; maxToolsPerProfile: number }; profiles: Array<{ id: string; tools: string[] }> };
     expect(plan.summary.totalTools).toBe(3);
     expect(plan.summary.maxToolsPerProfile).toBeLessThanOrEqual(2);
-    expect(plan.profiles.flatMap((p) => p.tools)).not.toContain("mcp__bobby-browser__dangerous_drop");
+    expect(plan.profiles.flatMap((p) => p.tools)).not.toContain("mcp__web-browser__dangerous_drop");
     expect(plan.profiles.every((p) => p.id.startsWith("dev-"))).toBe(true);
   });
 

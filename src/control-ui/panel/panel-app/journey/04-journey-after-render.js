@@ -443,10 +443,7 @@ function presetPersonalizationFields(draft, preset) {
     "<summary>Personalize look &amp; names (optional)</summary>" +
     '<div class="preset-personalize-body">' +
     '<label>Look<select data-f="skin">' + skinOpts + "</select></label>" +
-    '<div class="preset-theme-row" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">' +
-    '<label style="flex:1;min-width:160px">Naming theme<select data-f="namingTheme">' + themeOpts + "</select></label>" +
-    '<button type="button" class="btn ghost sm" data-generate-theme-names="1">🎲 Generate themed names</button>' +
-    "</div>" +
+    '<label>Naming theme<select data-f="namingTheme">' + themeOpts + "</select></label>" +
     '<p class="dim">Personal names stay separate from roles — you can rename any member later without changing its ID.</p>' +
     '<div class="preset-names">' + roleInputs + "</div>" +
     "</div></details>"

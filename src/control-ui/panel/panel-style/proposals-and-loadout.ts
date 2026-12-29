@@ -198,8 +198,5 @@ button.chip-btn { font-family: inherit; cursor: pointer; }
 .studio-brief { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .studio-member { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--tile2); border-radius: var(--radius); font-size: 12px; }
 .studio-member .face.avatar.sm { width: 24px; height: 24px; }
-.name-row { display: flex; gap: 6px; align-items: center; }
-.name-row input { flex: 1 1 auto; min-width: 0; }
-.fun-name-btn { flex: none; white-space: nowrap; }
 @media (max-width: 860px) { .srow { grid-template-columns: minmax(0, 1fr) auto; } .srow .show { grid-column: 1 / -1; order: 3; } }
 `;

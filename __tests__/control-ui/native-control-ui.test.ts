@@ -442,14 +442,14 @@ describe("native Control UI plugin", () => {
       const host = {
         request: vi.fn(async () => ({
           matched: true,
-          agentId: "machine",
+          agentId: "atlas",
           squads: [{ id: "media", name: "Media", memberCount: 1, workflowCount: 0 }],
           squad: {
             id: "media",
             name: "Media",
             panelUrl: "/plugins/clawsquads/panel?squad=media",
             sandbox: { enabled: false },
-            members: [{ id: "machine", name: "Machine", emoji: null, tier: "coordinator", role: "Orchestrator", domain: null, known: true }],
+            members: [{ id: "atlas", name: "Atlas", emoji: null, tier: "coordinator", role: "Orchestrator", domain: null, known: true }],
             ephemerals: [],
             workflows: [],
             live: { cardsInFlight: 0, cardsRunning: 0, cardsQueued: 18, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0, activeCards: [] },
@@ -468,7 +468,7 @@ describe("native Control UI plugin", () => {
       const handle = panels.get("squad")!.mount(container, {
         host,
         signal: ac.signal,
-        props: { agentId: "machine", sessionKey: "agent:machine:main" },
+        props: { agentId: "atlas", sessionKey: "agent:atlas:main" },
       });
       await vi.waitFor(() => expect(findAll(container, (n) => n.textContent === "18")).toHaveLength(1));
       expect(findAll(container, (n) => n.textContent === "Running")).toHaveLength(1);

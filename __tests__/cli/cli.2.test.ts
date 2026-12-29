@@ -351,23 +351,23 @@ describe("clawsquads identity set", () => {
   it("allows name and emoji on an ephemeral profile while refusing avatar and theme", async () => {
     const root = await tempRoot();
     const manifestPath = await writeManifest(root, {
-      ephemerals: [{ id: "method-man", purpose: "Frontend UI" }],
+      ephemerals: [{ id: "nova", purpose: "Frontend UI" }],
     });
     const cli = buildCli();
     await cli.run("clawsquads identity set", {
       manifest: manifestPath,
-      member: "method-man",
-      name: "Method Man",
+      member: "nova",
+      name: "Nova",
       emoji: "🧐",
       json: true,
     });
     const updated = await readSquadManifest(manifestPath);
-    expect(updated.ephemerals[0]?.identity).toEqual({ name: "Method Man", emoji: "🧐" });
+    expect(updated.ephemerals[0]?.identity).toEqual({ name: "Nova", emoji: "🧐" });
     await expect(
-      cli.run("clawsquads identity set", { manifest: manifestPath, member: "method-man", avatar: "https://example.com/a.png" }),
+      cli.run("clawsquads identity set", { manifest: manifestPath, member: "nova", avatar: "https://example.com/a.png" }),
     ).rejects.toThrow(/ephemeral profiles accept only --name and --emoji/);
     await expect(
-      cli.run("clawsquads identity set", { manifest: manifestPath, member: "method-man", theme: "dark" }),
+      cli.run("clawsquads identity set", { manifest: manifestPath, member: "nova", theme: "dark" }),
     ).rejects.toThrow(/ephemeral profiles accept only --name and --emoji/);
   });
 

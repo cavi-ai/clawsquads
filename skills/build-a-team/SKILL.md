@@ -24,7 +24,7 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 ### 3. Design a lean, least-privilege roster
 - Default to `specialists: []` when one `source: "host"` lead coordinates runtime-scoped `ephemerals`.
 - Default to **runtime-scoped ephemerals** (`isolation: "runtime"`). Use `isolation: "backing"` (with `backingWhy` and explicit operator approval of backing IDs) ONLY when a lane needs its own persistent workspace, `memory: "private"`, or `openshellPolicy`.
-- Give every new member/ephemeral a thematic personal `name` separate from its `role` (e.g., `Maya` / `"marketing lead"`, never `"Lead"` or `"Backend Dev"`).
+- Invent a distinct personal `name` for each new member and ephemeral. Use the operator's theme if provided, or choose one that fits the goal. Keep display names separate from roles and preserve the names of existing agents.
 - Give managed coordinators/directors a lean `tools.allow` starting from `DIRECTOR_ORCHESTRATOR_TOOLS` (`["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"]`).
 - Give every ephemeral explicit least-privilege `tools.allow` (never unscoped defaults), explicit `skills[]`, and an explicit positive `runTimeoutSeconds`. Split large plugin/MCP catalogs (>25 tools) with `squad_profile_mcp` (`clawsquads profile-mcp`).
 

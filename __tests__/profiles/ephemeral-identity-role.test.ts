@@ -25,12 +25,12 @@ describe("ephemeral personal names and roles", () => {
       squad: {
         id: "dev",
         name: "Dev",
-        coordinator: { id: "bobby-digital", role: "planner", source: "host", why: "Leads dev" },
+        coordinator: { id: "atlas", role: "planner", source: "host", why: "Leads dev" },
         specialists: [],
         ephemerals: [
           {
-            id: "method-man",
-            name: "Method Man",
+            id: "nova",
+            name: "Nova",
             emoji: "🧐",
             role: "Frontend",
             purpose: "React 19, Vite, Tailwind, shadcn/ui portal UI.",
@@ -52,10 +52,10 @@ describe("ephemeral personal names and roles", () => {
     if (!parsed.ok) return;
 
     const eph = parsed.manifest.ephemerals[0]!;
-    expect(eph.identity).toEqual({ name: "Method Man", emoji: "🧐" });
+    expect(eph.identity).toEqual({ name: "Nova", emoji: "🧐" });
     expect(eph.role).toBe("Frontend");
     expect(resolveEphemeralProfile(parsed.manifest, eph).role).toBe("Frontend");
-    expect(resolveEphemeralProfile(parsed.manifest, eph).identity).toEqual({ name: "Method Man" });
+    expect(resolveEphemeralProfile(parsed.manifest, eph).identity).toEqual({ name: "Nova" });
 
     const portable = ephemeralToPortableProfile(eph);
     expect(portable.role).toBe("Frontend");
@@ -68,22 +68,22 @@ describe("ephemeral personal names and roles", () => {
       id: "dev",
       sharedDir: "/tmp/dev/shared",
       privateRoot: "/tmp/dev/private",
-      coordinator: { id: "bobby-digital", role: "planner", source: "host" },
+      coordinator: { id: "atlas", role: "planner", source: "host" },
       specialists: [],
       ephemerals: [
         {
-          id: "gza",
+          id: "cipher",
           role: "Blockchain",
           purpose: "Solidity, Foundry, Base L2 contracts.",
-          identity: { name: "GZA", emoji: "⛓️" },
+          identity: { name: "Cipher", emoji: "⛓️" },
         },
       ],
     });
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     const snapshot = { manifest: parsed.manifest, members: [], ephemerals: [], skin: {} };
-    const form = formForEphemeral(snapshot, "gza");
+    const form = formForEphemeral(snapshot, "cipher");
     expect(form.fields).toMatchObject({
-      name: "GZA",
+      name: "Cipher",
       emoji: "⛓️",
       role: "Blockchain",
       purpose: "Solidity, Foundry, Base L2 contracts.",
@@ -91,72 +91,72 @@ describe("ephemeral personal names and roles", () => {
 
     const edited = buildProposedManifest(snapshot, {
       ...form,
-      fields: { ...form.fields, name: "The GZA", role: "Smart Contracts", domain: "web3" },
+      fields: { ...form.fields, name: "Cipher Prime", role: "Smart Contracts", domain: "web3" },
     });
     expect("manifest" in edited).toBe(true);
     if (!("manifest" in edited)) return;
     expect(edited.manifest.ephemerals[0]).toMatchObject({
-      id: "gza",
+      id: "cipher",
       role: "Smart Contracts",
       domain: "web3",
-      identity: { name: "The GZA", emoji: "⛓️" },
+      identity: { name: "Cipher Prime", emoji: "⛓️" },
     });
   });
 
   it("renders personal name and role instead of 'Spawns on demand' in memberCard, cardRoleLine, and displayNameOf", () => {
     const snapshot = {
       manifest: {
-        coordinator: { id: "bobby-digital" },
+        coordinator: { id: "atlas" },
         specialists: [],
         ephemerals: [
           {
-            id: "gza",
+            id: "cipher",
             role: "Blockchain",
             purpose: "Solidity, Foundry, Base L2 contracts.",
-            identity: { name: "GZA" },
+            identity: { name: "Cipher" },
           },
           {
-            id: "ghostface",
-            purpose: "DevOps: AKS, Kustomize, GitHub Actions. Skill reference: /tmp/ghostface/SKILL.md",
+            id: "kestrel",
+            purpose: "DevOps: AKS, Kustomize, GitHub Actions. Skill reference: /tmp/kestrel/SKILL.md",
           },
         ],
       },
       members: [],
       ephemerals: [
         {
-          id: "gza",
+          id: "cipher",
           role: "Blockchain",
           purpose: "Solidity, Foundry, Base L2 contracts.",
-          identity: { name: "GZA" },
+          identity: { name: "Cipher" },
           applied: { model: "openai/gpt-6.2-sol" },
         },
         {
-          id: "ghostface",
-          purpose: "DevOps: AKS, Kustomize, GitHub Actions. Skill reference: /tmp/ghostface/SKILL.md",
+          id: "kestrel",
+          purpose: "DevOps: AKS, Kustomize, GitHub Actions. Skill reference: /tmp/kestrel/SKILL.md",
           applied: { model: "openai/gpt-6.2-sol" },
         },
       ],
     };
     const { memberCard, cardRoleLine, displayNameOf } = loadUiHelpers()(snapshot);
 
-    expect(displayNameOf("gza")).toBe("GZA");
-    expect(displayNameOf("ghostface")).toBe("Ghostface");
+    expect(displayNameOf("cipher")).toBe("Cipher");
+    expect(displayNameOf("kestrel")).toBe("Kestrel");
 
-    const gzaCard = memberCard(snapshot, {}, [], "gza")!;
-    expect(gzaCard.name).toBe("GZA");
-    expect(cardRoleLine(gzaCard)).toBe("Blockchain");
+    const cipherCard = memberCard(snapshot, {}, [], "cipher")!;
+    expect(cipherCard.name).toBe("Cipher");
+    expect(cardRoleLine(cipherCard)).toBe("Blockchain");
 
-    const ghostCard = memberCard(snapshot, {}, [], "ghostface")!;
-    expect(ghostCard.name).toBe("Ghostface");
-    expect(cardRoleLine(ghostCard)).toBe("DevOps");
-    expect(cardRoleLine(ghostCard)).not.toContain("Spawns on demand");
+    const kestrelCard = memberCard(snapshot, {}, [], "kestrel")!;
+    expect(kestrelCard.name).toBe("Kestrel");
+    expect(cardRoleLine(kestrelCard)).toBe("DevOps");
+    expect(cardRoleLine(kestrelCard)).not.toContain("Spawns on demand");
   });
 
   it("keeps an explicit ephemeral name that matches its ID", () => {
-    const snapshot = { members: [], ephemerals: [{ id: "gza", identity: { name: "gza" } }] };
+    const snapshot = { members: [], ephemerals: [{ id: "cipher", identity: { name: "cipher" } }] };
     const { memberCard, displayNameOf } = loadUiHelpers()(snapshot);
 
-    expect(memberCard(snapshot, {}, [], "gza")?.name).toBe("gza");
-    expect(displayNameOf("gza")).toBe("gza");
+    expect(memberCard(snapshot, {}, [], "cipher")?.name).toBe("cipher");
+    expect(displayNameOf("cipher")).toBe("cipher");
   });
 });

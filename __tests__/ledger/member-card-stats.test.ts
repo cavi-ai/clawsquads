@@ -28,13 +28,13 @@ describe("computeMemberCardStats", () => {
 
   it("buckets lifetime totals and monthly seasons accurately, deduplicating matching sessionKeys", () => {
     const stats = computeMemberCardStats({
-      memberId: "machine",
+      memberId: "atlas",
       squadId: "media",
       runs: [
         {
           cardId: "c-1",
-          member: "machine",
-          sessionKey: "agent:machine:subagent:c-1",
+          member: "atlas",
+          sessionKey: "agent:atlas:subagent:c-1",
           boardId: "media",
           status: "done",
           model: "google/gemini-4-neon",
@@ -51,8 +51,8 @@ describe("computeMemberCardStats", () => {
         },
         {
           cardId: "c-2",
-          member: "machine",
-          sessionKey: "agent:machine:subagent:c-2",
+          member: "atlas",
+          sessionKey: "agent:atlas:subagent:c-2",
           boardId: "media",
           status: "blocked",
           model: "google/gemini-4-neon",
@@ -72,8 +72,8 @@ describe("computeMemberCardStats", () => {
         // Duplicate of c-1 via sessionKey: must NOT be double-counted.
         {
           runId: "ar-dup",
-          member: "machine",
-          sessionKey: "agent:machine:subagent:c-1",
+          member: "atlas",
+          sessionKey: "agent:atlas:subagent:c-1",
           model: "gemini-4-neon",
           provider: "google",
           startedAt: NOV_15 - 10_000,
@@ -88,8 +88,8 @@ describe("computeMemberCardStats", () => {
         // Distinct direct run: counts toward Dec 2026.
         {
           runId: "ar-direct",
-          member: "machine",
-          sessionKey: "agent:machine:main",
+          member: "atlas",
+          sessionKey: "agent:atlas:main",
           model: "gemini-4-hydrogen",
           provider: "google",
           startedAt: DEC_20 - 5_000,
@@ -104,11 +104,11 @@ describe("computeMemberCardStats", () => {
         },
       ],
       reviews: [
-        { id: "r1", cardId: "c-1", squad: "media", member: "machine", decision: "accepted", at: NOV_15 },
-        { id: "r2", cardId: "c-2", squad: "media", member: "machine", decision: "sent-back", at: DEC_10 },
+        { id: "r1", cardId: "c-1", squad: "media", member: "atlas", decision: "accepted", at: NOV_15 },
+        { id: "r2", cardId: "c-2", squad: "media", member: "atlas", decision: "sent-back", at: DEC_10 },
       ],
       denials: [
-        { id: "d1", member: "machine", sandbox: "media", at: DEC_10, binary: "curl", host: "example.com", port: 443, reason: "denied" },
+        { id: "d1", member: "atlas", sandbox: "media", at: DEC_10, binary: "curl", host: "example.com", port: 443, reason: "denied" },
       ],
       now: DEC_20,
     });
@@ -154,8 +154,8 @@ describe("computeMemberCardStats", () => {
       agentRuns: [
         {
           runId: "ar-eph",
-          member: "butcher",
-          sessionKey: "agent:butcher:subagent:eph:visual-qa:123",
+          member: "nova",
+          sessionKey: "agent:nova:subagent:eph:visual-qa:123",
           model: "gpt-6.2-sol",
           provider: "openai",
           startedAt: DEC_20 - 3_000,
@@ -170,8 +170,8 @@ describe("computeMemberCardStats", () => {
         // Unrelated run must be ignored.
         {
           runId: "ar-other",
-          member: "butcher",
-          sessionKey: "agent:butcher:subagent:eph:visual-animate:456",
+          member: "nova",
+          sessionKey: "agent:nova:subagent:eph:visual-animate:456",
           startedAt: DEC_20 - 3_000,
           endedAt: DEC_20,
           success: true,

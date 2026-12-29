@@ -208,11 +208,11 @@ describe("profile import --dir bulk import", () => {
   it("imports a mixed directory of cavi-producer and capability-v1 profiles and syncs member docs", async () => {
     const root = await tempRoot();
     const profileDir = path.join(root, "profiles");
-    const pacWorkspace = path.join(root, "private/pac");
+    const novaWorkspace = path.join(root, "private/nova");
     await fs.mkdir(profileDir, { recursive: true });
-    await fs.mkdir(pacWorkspace, { recursive: true });
-    await fs.writeFile(path.join(pacWorkspace, "AGENTS.md"), "# Pac\n", "utf8");
-    await fs.writeFile(path.join(pacWorkspace, "IDENTITY.md"), "- **Name:** Pac\n", "utf8");
+    await fs.mkdir(novaWorkspace, { recursive: true });
+    await fs.writeFile(path.join(novaWorkspace, "AGENTS.md"), "# Nova\n", "utf8");
+    await fs.writeFile(path.join(novaWorkspace, "IDENTITY.md"), "- **Name:** Nova\n", "utf8");
 
     await fs.writeFile(path.join(profileDir, "drums.json"), JSON.stringify(DRUMS_SPECIALIST));
     await fs.writeFile(path.join(profileDir, "sample-scout.json"), JSON.stringify(SAMPLE_SCOUT_SPECIALIST));
@@ -230,7 +230,7 @@ describe("profile import --dir bulk import", () => {
     const manifest = await writeManifest(root, {
       specialists: [
         {
-          id: "pac",
+          id: "nova",
           role: "music director",
           domain: "music",
           source: "host",
@@ -248,13 +248,13 @@ describe("profile import --dir bulk import", () => {
         runClawCommand: async () => ({ code: 1, stdout: "", stderr: "stub" }),
       },
       {},
-      { agents: { entries: { pac: { workspace: pacWorkspace } } } },
+      { agents: { entries: { nova: { workspace: novaWorkspace } } } },
     );
     await cli.run("clawsquads profile import", {
       dir: profileDir,
       manifest,
       tier: "ephemeral",
-      owner: "pac",
+      owner: "nova",
       domain: "music",
       model: "google/gemini-4-hydrogen",
       write: true,
@@ -272,7 +272,7 @@ describe("profile import --dir bulk import", () => {
     const updated = await readSquadManifest(manifest);
     expect(updated.ephemerals.map((e) => e.id).sort()).toEqual(["drums", "meme-maker", "sample-scout"]);
     for (const eph of updated.ephemerals) {
-      expect(eph.owner).toBe("pac");
+      expect(eph.owner).toBe("nova");
       expect(eph.domain).toBe("music");
       expect(eph.model).toBe("google/gemini-4-hydrogen");
     }
@@ -284,7 +284,7 @@ describe("profile import --dir bulk import", () => {
     ]);
 
     // Check member docs synced with the imported lane ids.
-    const agentsMd = await fs.readFile(path.join(pacWorkspace, "AGENTS.md"), "utf8");
+    const agentsMd = await fs.readFile(path.join(novaWorkspace, "AGENTS.md"), "utf8");
     expect(agentsMd).toContain("`drums`");
     expect(agentsMd).toContain("`sample-scout`");
     expect(agentsMd).toContain("`meme-maker`");
