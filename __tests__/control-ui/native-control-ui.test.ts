@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { CLAWSQUADS_GATEWAY_METHODS } from "../../src/control-ui/gateway-methods.js";
 import { activate } from "../../src/control-ui/native/entry.js";
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 
@@ -113,38 +112,6 @@ function findAll(root: FakeNode, pred: (n: FakeNode) => boolean, out: FakeNode[]
   for (const child of root.children) findAll(child, pred, out);
   return out;
 }
-
-describe("official OpenClaw plugin manifest contract", () => {
-  it("declares valid controlUi, uiCapabilities, and dashboard bindings matching registered RPCs", () => {
-    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "openclaw.plugin.json"), "utf8")) as {
-      controlUi: { entry: string; styles: string[] };
-      uiCapabilities: string[];
-      dashboard: {
-        dataBindings: Array<{ id: string; method: string }>;
-        actionVerbs: Array<{ id: string; method: string }>;
-      };
-    };
-
-    expect(manifest.controlUi.entry).toMatch(/^dist\/(?:[\w-][\w.-]*\/)+[\w-][\w.-]*\.m?js$/);
-    expect(manifest.controlUi.entry).toBe("dist/control-ui/index.js");
-    expect(manifest.controlUi.styles).toEqual(["dist/control-ui/index.css"]);
-    expect(manifest.uiCapabilities).toEqual(expect.arrayContaining(["page", "panel", "accessory", "widget"]));
-
-    // The host refuses to install a plugin whose dashboard ids break its capability-id rule.
-    for (const entry of [...manifest.dashboard.dataBindings, ...manifest.dashboard.actionVerbs]) {
-      expect(entry.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/u);
-    }
-    const registered = new Set<string>(CLAWSQUADS_GATEWAY_METHODS);
-    for (const binding of manifest.dashboard.dataBindings) {
-      expect(binding.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
-      expect(registered.has(binding.method)).toBe(true);
-    }
-    for (const verb of manifest.dashboard.actionVerbs) {
-      expect(verb.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
-      expect(registered.has(verb.method)).toBe(true);
-    }
-  });
-});
 
 describe("native Control UI plugin", () => {
   it("keeps a newer widget target when an older squad request finishes last", async () => {

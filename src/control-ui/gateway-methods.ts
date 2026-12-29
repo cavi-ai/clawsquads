@@ -2,6 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
 import { currentBuildInfo } from "../build-info.js";
+import type { NotificationState } from "../ledger/ports/notification-state.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { workflowReviewQueue } from "../workflow/workflow-gates.js";
@@ -50,6 +51,7 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
 export type ClawsquadsGatewayMethod = (typeof CLAWSQUADS_GATEWAY_METHODS)[number];
 
 export type SquadGatewayMethodDeps = {
+  readApprovalRequest?: NotificationState["prompt"];
   workboardSessionBoard?: WorkboardSessionBoardLookup;
   callGateway?: GatewayRpcCaller;
   squadWriteMutex?: KeyedMutex;
@@ -89,12 +91,12 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
-function activeRequest(ledger: Ledger, squad: string, gate: Parameters<typeof bindingFor>[1]) {
-  const prompt = ledger.notificationState?.()?.prompt(bindingFor(squad, gate));
+function activeRequest(readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"], squad: string, gate: Parameters<typeof bindingFor>[1]) {
+  const prompt = readApprovalRequest?.(bindingFor(squad, gate));
   return prompt?.id && prompt.expires > Date.now() ? { approvalId: prompt.id } : {};
 }
 
-function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, ledger: Ledger) {
+function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"]) {
   if (!live) return null;
   const cards = live.cards.ok ? live.cards.data : undefined;
   const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? [], cards?.pendingApprovals);
@@ -105,7 +107,7 @@ function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, ledg
     const { result, update, event } = cardOutcome(raw);
     const decision = cardDecision(raw);
     return { ...item, result, update, eventAt: event?.createdAt,
-      ...(decision ? activeRequest(ledger, manifest.id, decision) : {}) };
+      ...(decision ? activeRequest(readApprovalRequest, manifest.id, decision) : {}) };
   };
   // The complete list is already ordered by last change. Keep the active preview independent of the result limit.
   const recent = (cards?.list ?? []).filter((card) => card.status === "done").slice(0, 3).map(
@@ -159,7 +161,7 @@ async function serializeSquad(
       live = undefined;
     }
   }
-  const liveSummary = summarizeLive(live, manifest, deps.ledger);
+  const liveSummary = summarizeLive(live, manifest, deps.readApprovalRequest);
   const members = listFirstClassMembers(manifest).map((m) => ({
     id: m.id,
     name: m.identity?.name ?? m.id,
@@ -224,7 +226,7 @@ async function serializeSquad(
       toolCount: e.tools?.allow?.length ?? 0,
     })),
     workflows,
-    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...activeRequest(deps.ledger, manifest.id, gate) })),
+    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...activeRequest(deps.readApprovalRequest, manifest.id, gate) })),
     ...(approvalError ? { approvalError } : {}),
     live: liveSummary
       ? {

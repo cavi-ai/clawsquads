@@ -436,6 +436,24 @@ function assignSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
   return assignForm;
 }
 
+function subscribeToApprovalChanges(view: SquadPanelView, displayedRequests: () => ReadonlySet<string>, onChange: () => void) {
+  const { host } = view.ctx;
+  const requested = host.onEvent?.("plugin.approval.requested", (payload) => {
+    if ((payload as { request?: { pluginId?: string } })?.request?.pluginId === "clawsquads") onChange();
+  });
+  const resolved = host.onEvent?.("plugin.approval.resolved", (payload) => {
+    if (displayedRequests().has((payload as { id: string })?.id)) onChange();
+  });
+  const settled = host.onEvent?.("plugin.clawsquads.approval-settled", (payload) => {
+    if ((payload as { squadId?: string } | null)?.squadId === view.activeSquadId) onChange();
+  });
+  return () => {
+    requested?.();
+    resolved?.();
+    settled?.();
+  };
+}
+
 export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewContext) {
   let ctx = initialCtx;
   let activeSquadId: string | null = null;
@@ -596,18 +614,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   };
 
   const unsubscribe = ctx.host.onEvent?.("plugin.workboard.changed", onChange);
-  const approval = ctx.host.onEvent?.("plugin.approval.requested", (payload) => {
-    if ((payload as { request?: { pluginId?: string } })?.request?.pluginId !== "clawsquads") return;
-    approvalChanged = true;
-    scheduleRefresh();
-  });
-  const resolved = ctx.host.onEvent?.("plugin.approval.resolved", (payload) => {
-    if (!displayedRequests.has((payload as { id: string })?.id)) return;
-    approvalChanged = true;
-    scheduleRefresh();
-  });
-  const settled = ctx.host.onEvent?.("plugin.clawsquads.approval-settled", (payload) => {
-    if ((payload as { squadId?: string } | null)?.squadId !== activeSquadId) return;
+  const unsubscribeApprovals = subscribeToApprovalChanges(view, () => displayedRequests, () => {
     approvalChanged = true;
     scheduleRefresh();
   });
@@ -616,9 +623,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     disposed = true;
     clearTimeout(refreshTimer);
     unsubscribe?.();
-    approval?.();
-    resolved?.();
-    settled?.();
+    unsubscribeApprovals();
     root.remove();
   };
   ctx.signal.addEventListener("abort", onAbort, { once: true });

@@ -339,12 +339,18 @@ export function render(discardDrawerDraft) {
   state.draft = draft;
   ensureCatalog();
   document.getElementById("drawer").classList.toggle("wf-wide", state.add === "workflow" || state.add === "mcp");
-  var drawer = document.getElementById("drawer");
-  var markup = renderDrawer();
-  var sameCard = state.cardView && drawerKey === state._drawerKey && state._cardMarkup === markup &&
-    state._cardSquad === squadKey && discardDrawerDraft !== true && drawer.firstElementChild;
-  if (!sameCard) drawer.innerHTML = markup;
-  state._cardMarkup = state.cardView ? markup : null;
+  var sameCard = false;
+  if (state.cardView) {
+    var drawer = document.getElementById("drawer");
+    var markup = renderDrawer();
+    sameCard = drawerKey === state._drawerKey && state._cardMarkup === markup &&
+      state._cardSquad === squadKey && discardDrawerDraft !== true && !!drawer.firstElementChild;
+    if (!sameCard) drawer.innerHTML = markup;
+    state._cardMarkup = markup;
+  } else {
+    document.getElementById("drawer").innerHTML = renderDrawer();
+    state._cardMarkup = null;
+  }
   state._cardSquad = squadKey;
   applyDraft();
   var skinPick = document.querySelector('#drawer select[data-f="skin"]');
