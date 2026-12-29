@@ -269,10 +269,12 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
     const otherCompletion = (["workboard_release", "workboard_move"].includes(event.toolName) && event.params.status === "done") ||
       (event.toolName === "workboard_decompose" && event.params.completeParent !== false);
     if ((!otherCompletion && event.toolName !== "workboard_complete") || !ctx.agentId) return;
-    const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+    const lookup = lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+    const nativeBoard = await lookup;
     const manifest = activeSquad(ctx, nativeBoard);
     if (!manifest) {
-      if (nativeBoard !== undefined && deps.squadForMember(ctx.agentId)) {
+      // A native card session that resolves to no squad stays blocked even when its board could not be read.
+      if (lookup && deps.squadForMember(ctx.agentId)) {
         return { block: true, blockReason: "This session is not authorized to complete a squad card." };
       }
       return;

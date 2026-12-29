@@ -1,4 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import { workboardSessionBoardLookup } from "../../src/host/host-port.js";
+import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
+import type { GatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
+import { routerFor } from "../../src/squad/squad-registry.js";
+import { createMultiTeamHarness, fakeToolApi } from "../helpers/multi-team-harness.js";
+import { baseSquads } from "../helpers/multi-team-squads.js";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
@@ -208,5 +215,47 @@ describe("squad context", () => {
     const specialist = squadContextFor(deps(squad), "scout")!;
     expect(specialist.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
     expect(specialist).toMatch(/Workflows: .*\(\+\d+ more\)/);
+  });
+});
+
+describe("native Workboard card sessions", () => {
+  const { makeTempDir, writeRegistry } = createMultiTeamHarness();
+
+  it("recovers prompt and memory scope when the native card lookup succeeds on retry", async () => {
+    const { home, alpha } = baseSquads();
+    const registry = await writeRegistry([home, alpha]);
+    const router = routerFor(registry);
+    const cardId = "12345678-1234-4234-8234-123456789abc";
+    const sessionKey = `agent:scout:subagent:workboard-${home.id}-${cardId}`;
+    const card = { id: cardId, sessionKey, metadata: { automation: { boardId: home.id } } };
+    const call = vi.fn(async () => ({ cards: [card] }));
+    const workboardSessionBoard = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
+    const { api, tools, emit } = fakeToolApi(() => ({ agentId: "scout", sessionKey }));
+    const storeFor = createSquadMemoryStoreResolver({ memoryDir: await makeTempDir("clawsquads-native-fallback-") });
+    const homeStore = storeFor(home);
+    try {
+      await homeStore.remember({ text: "private fallback token43", scope: { domain: "research", member: "scout" } });
+      registerSquadMemoryTools(api, { router, storeFor, workboardSessionBoard });
+      registerSquadContextHook(api, {
+        squadIds: router.squadIds, workboardSessionBoard, squadForId: (id) => registry.get(id)?.manifest ?? undefined,
+        squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined, readHostConfig: () => ({}),
+      });
+      const recall = () => tools.get("squad_memory_recall")!.execute("recall", { query: "token43" });
+      const prompt = () => emit("before_prompt_build", {}, { agentId: "scout", sessionKey });
+      call.mockRejectedValueOnce(new Error("gateway timeout"));
+      expect((await recall()).details.hits).toMatchObject([{ text: "private fallback token43" }]);
+      call.mockRejectedValueOnce(new Error("gateway timeout"));
+      expect(await prompt()).toMatchObject({
+        appendSystemContext: expect.stringContaining(home.id),
+      });
+      expect(call).toHaveBeenCalledWith("workboard.cards.list", { sessionKey }, expect.anything());
+      expect(call).toHaveBeenCalledTimes(4);
+
+      call.mockRejectedValue(new Error("gateway timeout"));
+      expect((await recall()).details).toMatchObject({ ok: false, hits: [] });
+      expect(await prompt()).toBeUndefined();
+    } finally {
+      homeStore.close();
+    }
   });
 });

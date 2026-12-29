@@ -243,7 +243,7 @@ function encodeWorkboardBoardId(id: string): string {
   return id.replace(/[^a-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 }
 
-/** When the native card can be read, use its actual board to disambiguate sanitized IDs. */
+/** Verify native card scope against the persisted board because the key's board segment is lossy. */
 export function lookupNativeWorkboardBoard(
   sessionKey: string | undefined,
   lookup?: (sessionKey: string, cardId: string) => Promise<string | null>,
