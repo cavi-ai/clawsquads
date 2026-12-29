@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { findUngradedCompletedRuns } from "../../src/audit/audit-scheduler.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { findUngradedCompletedRuns, registerWorkflowAuditService } from "../../src/audit/audit-scheduler.js";
 import { buildAuditEvidencePacket, buildWorkflowRunRecordFromBoard, runWorkflowAudit } from "../../src/audit/workflow-auditor.js";
 import { isCompatibleReturnedModel } from "../../src/runners/ask-model.js";
 import { compareWorkflowGrades } from "../../src/audit/workflow-trends.js";
@@ -192,5 +192,234 @@ describe("isCompatibleReturnedModel", () => {
     expect(isCompatibleReturnedModel("anthropic/claude-opus-4-7", "anthropic/claude-haiku-4-5")).toBe(false);
     expect(isCompatibleReturnedModel("openai/gpt-5", "openai/gpt-5-mini")).toBe(false);
     expect(isCompatibleReturnedModel("google/gemini-3.1-pro-preview", "google/gemini-3-flash-preview")).toBe(false);
+  });
+});
+
+describe("registerWorkflowAuditService", () => {
+  it("does not starve squad B when squad A fails on the same tick and triggers after-run audits", async () => {
+    const ledger = await tempLedger();
+    const mkSquad = (id: string, schedule: "daily" | "after-run"): SquadManifest => {
+      const parsed = parseSquadManifest({
+        schemaVersion: 1,
+        id,
+        sharedDir: `/tmp/${id}/shared`,
+        privateRoot: `/tmp/${id}/private`,
+        coordinator: { id: `${id}-lead`, role: "director" },
+        specialists: [{ id: `${id}-worker`, role: "worker", domain: "work" }],
+        workflows: [{ id: "wf", steps: [{ id: "s1", title: "Step 1", runner: `${id}-worker` }] }],
+        audit: { enabled: true, schedule, maxAuditsPerDay: 2 },
+      });
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+      return parsed.manifest;
+    };
+    const squadA = mkSquad("squad-a", "daily");
+    const squadB = mkSquad("squad-b", "after-run");
+    const record = (squadId: string, cardId: string, member: string) => {
+      ledger.recordRun({
+        cardId,
+        member,
+        boardId: squadId,
+        sessionKey: `agent:${member}:${cardId}`,
+        status: "completed",
+        model: "openai/gpt-5",
+        startedAt: 100,
+        completedAt: 200,
+        durationMs: 100,
+        tokens: 100,
+        inputTokens: 50,
+        outputTokens: 50,
+        cost: 0.001,
+        missingCost: false,
+        toolCalls: 1,
+        sampledAt: 200,
+      });
+    };
+    record("squad-a", "card-a1", "squad-a-worker");
+    record("squad-b", "card-b1", "squad-b-worker");
+
+    let scheduledRun: (() => Promise<void>) | undefined;
+    const api = {
+      registerService: (service: { start: (ctx: unknown) => void }) => {
+        service.start({
+          scheduler: {
+            scope: () => ({
+              signal: new AbortController().signal,
+              stop: async () => undefined,
+              schedule: (opts: { run: () => Promise<void> }) => {
+                scheduledRun = opts.run;
+              },
+            }),
+          },
+        });
+      },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    };
+
+    const runCalls: string[] = [];
+    let secondRunComplete = false;
+    const run = async (args: string[], input?: string) => {
+      if (args[0] === "workboard" && args[1] === "list") {
+        const boardIdx = args.indexOf("--board");
+        const boardId = boardIdx >= 0 ? args[boardIdx + 1] : "";
+        const cardId = boardId === "squad-a" ? "card-a1" : "card-b1";
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            cards: [
+              { id: cardId, status: "done", metadata: { automation: { idempotencyKey: workflowCardKey(boardId!, "wf", 1, "s1") } } },
+              ...(boardId === "squad-b" && secondRunComplete ? [
+                { id: "card-b2", status: "done", metadata: { automation: { idempotencyKey: workflowCardKey(boardId, "wf", 2, "s1") } } },
+              ] : []),
+            ],
+          }),
+        };
+      }
+      if (args[0] === "models") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({ models: [{ key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000 }] }),
+        };
+      }
+      if (args[0] === "infer") {
+        const isA = (input ?? "").includes("squad-a");
+        runCalls.push(isA ? "squad-a" : "squad-b");
+        if (isA) return { code: 1, stdout: "", stderr: "provider timeout" };
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({
+            ok: true,
+            provider: "anthropic",
+            model: "claude-opus-4-6",
+            outputs: [{
+              text: JSON.stringify({
+                overallScore: 90,
+                summary: "Clean run.",
+                rubric: {
+                  quality: { score: 90, rationale: "ok" },
+                  completeness: { score: 90, rationale: "ok" },
+                  efficiency: { score: 90, rationale: "ok" },
+                  adherence: { score: 90, rationale: "ok" },
+                  reliability: { score: 90, rationale: "ok" },
+                },
+                findings: [],
+                suggestions: [],
+              }),
+            }],
+          }),
+        };
+      }
+      return { code: 0, stdout: "{}", stderr: "" };
+    };
+
+    const scheduler = registerWorkflowAuditService(api as never, {
+      ledger,
+      listManifests: () => [squadA, squadB],
+      run,
+      now: () => 50_000,
+    });
+    expect(scheduledRun).toBeDefined();
+    await scheduledRun!();
+    expect(runCalls).toEqual(["squad-a", "squad-b"]);
+
+    // Verify trigger() schedules an after-run audit promptly.
+    record("squad-b", "card-b2", "squad-b-worker");
+    secondRunComplete = true;
+    vi.useFakeTimers();
+    try {
+      scheduler.trigger("squad-b");
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(runCalls.length).toBeGreaterThanOrEqual(2);
+      expect(runCalls).toEqual(["squad-a", "squad-b", "squad-b"]);
+      expect(ledger.workflowAuditHistory("squad-b", 0)?.graded.get("wf")?.has(2)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    ledger.close();
+  });
+
+  it.each(["expired failure backoff", "overlapping trigger"] as const)("respects run order and the daily cap during %s", async (scenario) => {
+    const ledger = await tempLedger();
+    const manifest = sampleManifest();
+    manifest.audit = { enabled: true, schedule: "after-run", maxAuditsPerDay: 1 };
+    const workflow = manifest.workflows![0]!;
+    const cards = [1, 2].flatMap((runNumber) => workflow.steps.map((step) => {
+      const id = `${step.id}-${runNumber}`;
+      const at = runNumber * 100;
+      ledger.recordRun({
+        cardId: id, member: step.runner, boardId: manifest.id, sessionKey: `agent:${step.runner}:${id}`,
+        status: "completed", model: "openai/gpt-5", startedAt: at - 10, completedAt: at, durationMs: 10,
+        tokens: 20, inputTokens: 10, outputTokens: 10, cost: 0, missingCost: false, toolCalls: 0, sampledAt: at,
+      });
+      return { id, status: "done", metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, runNumber, step.id) } } };
+    }));
+    const abort = new AbortController();
+    let tick!: () => Promise<void>;
+    let now = 50_000;
+    const inferred: number[] = [];
+    const firstInference = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const rubricEntry = { score: 90, rationale: "Good" };
+    const grade = {
+      overallScore: 90, summary: "Clean run.", findings: [], suggestions: [],
+      rubric: { quality: rubricEntry, completeness: rubricEntry, efficiency: rubricEntry, adherence: rubricEntry, reliability: rubricEntry },
+    };
+    const finished = { ok: true, provider: "anthropic", model: "claude-opus-4-6", outputs: [{ text: JSON.stringify(grade) }] };
+    const scheduler = registerWorkflowAuditService({
+      registerService: (service: { start: (ctx: unknown) => void }) => service.start({
+        scheduler: { scope: () => ({
+          signal: abort.signal,
+          schedule: (opts: { run: () => Promise<void> }) => { tick = opts.run; },
+        }) },
+      }),
+    } as never, {
+      ledger, listManifests: () => [manifest], now: () => now,
+      async run(args, input) {
+        if (args[0] === "workboard") return { code: 0, stdout: JSON.stringify({ cards }), stderr: "" };
+        if (args[0] === "models") {
+          return { code: 0, stdout: JSON.stringify({ models: [{
+            key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000,
+          }] }), stderr: "" };
+        }
+        if (args[0] === "infer") {
+          const runNumber = Number(input?.match(/Workflow: .* — Run #(\d+)/)?.[1]);
+          inferred.push(runNumber);
+          if (runNumber === 1 && scenario === "expired failure backoff") return { code: 1, stdout: "", stderr: "provider timeout" };
+          if (inferred.length === 1 && scenario === "overlapping trigger") {
+            firstInference.resolve();
+            await release.promise;
+          }
+          return { code: 0, stdout: JSON.stringify(finished), stderr: "" };
+        }
+        return { code: 0, stdout: "{}", stderr: "" };
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      if (scenario === "expired failure backoff") {
+        await tick();
+        now += 60 * 60 * 1_000;
+        await tick();
+        expect(inferred).toEqual([1, 2]);
+        expect(ledger.workflowAuditHistory(manifest.id, 0)?.graded.get(workflow.id)?.has(2)).toBe(true);
+      } else {
+        const running = tick();
+        await firstInference.promise;
+        scheduler.trigger(manifest.id);
+        await vi.advanceTimersByTimeAsync(2_100);
+        release.resolve();
+        await running;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(inferred).toEqual([1]);
+        expect(ledger.workflowAuditHistory(manifest.id, 0)?.auditsToday).toBe(1);
+      }
+    } finally {
+      abort.abort();
+      release.resolve();
+      vi.useRealTimers();
+      ledger.close();
+    }
   });
 });

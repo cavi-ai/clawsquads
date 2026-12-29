@@ -7,6 +7,8 @@ import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
 import { cardDetail } from "../../src/control-ui/register/card-detail.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { openLedger, type Ledger } from "../../src/ledger/store.js";
+import { withWriteLock } from "../../src/memory/fact-file.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { cardOutcome } from "../../src/workboard/card-outcome.js";
 import { createBoardAdapterRegistry } from "../../src/workboard/board-adapter.js";
@@ -383,5 +385,87 @@ describe("board adapter resolution & Control UI integration", () => {
     });
     expect(live2.cards.ok && live2.cards.data.workflowStatuses?.["clawsquads:os-board:ship:plan"]).toBe("todo");
     expect(run.mock.calls.some(([argv]) => argv.some((part) => part.includes("workboard")))).toBe(false);
+  });
+
+  it("enforces squad budget via canStartCard on startCard and caches card-to-board lookups across boards", async () => {
+    const dir = await makeTempDir("cs-ib-budget-");
+    const ledger: Ledger = openLedger(path.join(dir, "ledger.sqlite"));
+    try {
+      const now = 10_000_000;
+      const manifest = makeManifest(dir, { budget: { tokens: 100, period: "day" } });
+      ledger.recordAgentRun({
+        runId: "spent-1",
+        member: "lead",
+        startedAt: now - 2_000,
+        endedAt: now - 1_000,
+        success: true,
+        inputTokens: 120,
+        outputTokens: 0,
+        tokens: 120,
+        calls: 1,
+      });
+      const run = vi.fn(async () => agentOk("should-not-run"));
+      const port = boardPortFor(manifest, {
+        run,
+        hostConfig: { agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } },
+        boardStateDir: dir,
+        ledger,
+        now: () => now,
+      });
+      const created = await port.createCard({ boardId: "os-board", agentId: "lead", title: "Blocked by budget", priority: "normal" });
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const started = await port.startCard(created.value.cardId);
+      expect(started.ok).toBe(false);
+      expect(!started.ok && started.errors[0]).toMatch(/over its budget/i);
+      expect(run).not.toHaveBeenCalled();
+
+      // Multi-board lookup stays correct after caching board membership.
+      const second = await port.createCard({ boardId: "other-board", agentId: "dev", title: "Second board card", priority: "normal" });
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      const listedOther = await port.listCards("other-board");
+      expect(listedOther.ok && listedOther.value).toHaveLength(1);
+      const shown = await port.showCard(second.value.cardId);
+      expect(shown.ok && shown.value.title).toBe("Second board card");
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("removes the attachment file if the card disappears before the board transaction commits", async () => {
+    const dir = await makeTempDir("cs-ib-attach-");
+    const boardsDir = path.join(dir, "boards");
+    const port = createInternalBoardPort({ stateDir: boardsDir, run: async () => agentOk("unused") });
+    const created = await port.createCard({ boardId: "os-board", agentId: "lead", title: "Transient", priority: "normal" });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const boardFile = path.join(boardsDir, "os-board.json");
+    const attDir = path.join(boardsDir, "attachments");
+    const targetCardId = created.value.cardId;
+
+    // Hold the real board write lock while putAttachment reads locateCard and saves its blob,
+    // then remove the card from the board file before releasing the lock.
+    let putPromise!: Promise<{ ok: boolean }>;
+    const lockTask = withWriteLock(boardFile, async () => {
+      putPromise = port.putAttachment!({
+        cardId: targetCardId,
+        fileName: "report.md",
+        contentBase64: Buffer.from("hello world", "utf8").toString("base64"),
+      });
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) {
+        const files = await fs.readdir(attDir).catch(() => []);
+        if (files.some((f) => f.endsWith(".json"))) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await fs.writeFile(boardFile, JSON.stringify([]), "utf8");
+    });
+
+    await lockTask;
+    const result = await putPromise;
+    expect(result.ok).toBe(false);
+    const entries = await fs.readdir(attDir).catch(() => []);
+    expect(entries).toEqual([]);
   });
 });

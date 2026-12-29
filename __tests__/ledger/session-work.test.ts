@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { normalizeMessagePresentation } from "openclaw/plugin-sdk/interactive-runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { openNotificationState } from "../../src/ledger/ports/notification-state.js";
@@ -13,7 +14,7 @@ import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
-const manifest = { schemaVersion: 1, id: "studio", name: "Studio", coordinator: { id: "lead" }, specialists: [] } as unknown as SquadManifest;
+const manifest = { schemaVersion: 1, id: "studio", name: "Studio", coordinator: { id: "lead" }, specialists: [], sandbox: { enabled: false } } as unknown as SquadManifest;
 const database = new Set<DatabaseSync>();
 afterEach(() => {
   for (const db of database) db.close();
@@ -27,8 +28,9 @@ function harness(decision = "allow-once", current = manifest, run?: ClawCommandR
   db.remember("card:task", manifest.id, target, 1);
   const captureSessionGeneration = vi.fn(async () => ({ ...target, storePath: "/store" }));
   const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
+  const enqueueSystemEvent = vi.fn(() => true);
   const registerService = vi.fn<OpenClawPluginApi["registerService"]>();
-  const api = { on: vi.fn(), registerService, logger: { warn: vi.fn() }, runtime: { system: { captureSessionGeneration, postSessionNotice } } };
+  const api = { on: vi.fn(), registerService, logger: { warn: vi.fn() }, runtime: { system: { captureSessionGeneration, postSessionNotice, enqueueSystemEvent } } };
   const callGateway = vi.fn(async (method: string) => {
     if (method === "plugin.approval.request") return { status: "accepted", id: "plugin:one" };
     if (method === "plugin.approval.waitDecision") return { id: "plugin:one", decision };
@@ -42,7 +44,7 @@ function harness(decision = "allow-once", current = manifest, run?: ClawCommandR
     callGateway, decideCard, approveGate, expireLive: vi.fn(),
   };
   const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, deps as unknown as Parameters<typeof registerSquadNotifications>[1]);
-  return { service, db, postSessionNotice, captureSessionGeneration, callGateway, decideCard, approveGate,
+  return { service, db, postSessionNotice, enqueueSystemEvent, captureSessionGeneration, callGateway, decideCard, approveGate,
     registration: registerService.mock.calls[0]?.[0], expireLive: deps.expireLive };
 }
 
@@ -137,24 +139,41 @@ describe("assignment session", () => {
     expect(h.approveGate).not.toHaveBeenCalled();
   });
 
-  it("reports a manual move accurately, then sends the worker update once even as the board refreshes", async () => {
+  it("reports a manual move accurately, then sends follow-up comment updates quietly as system events", async () => {
     const h = harness();
     const task = { ...base, status: "done", completedAt: 40, runId: "next",
       metadata: { notifications: [{ ...completed, runId: "first" }], comments: [{ createdAt: 30, body: "Still exporting" }] } };
     h.service.onBoardRead(manifest, [task], []);
     await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
     expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
-      generation: expect.objectContaining(target), systemEvent: expect.stringContaining("squad_card_status"),
-      notice: expect.objectContaining({ text: "editor · Marked done — Publish report\nLatest update — Still exporting" }),
+      generation: expect.objectContaining(target),
+      systemEvent: expect.stringContaining("squad_card_status"),
+      notice: expect.objectContaining({
+        type: "squad-notice",
+        viewVersion: 1,
+        text: "editor · Completed — Publish report: Still exporting",
+        data: expect.objectContaining({ kind: "card", tone: "success", status: "Completed", title: "Publish report", cardId: "task" }),
+      }),
     }));
+    const firstCall = h.postSessionNotice.mock.calls[0]?.[0] as unknown as { deliver?: unknown; notice: { presentation?: unknown } };
+    expect(firstCall.deliver).toBeUndefined();
+    expect(normalizeMessagePresentation(firstCall.notice.presentation)).toBeDefined();
+
     const updated = { ...task, metadata: { ...task.metadata, comments: [{ createdAt: 55, body: "Two exports ready" }] } };
     h.service.onBoardRead(manifest, [updated], []);
     h.service.onBoardRead(manifest, [updated], []);
-    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(2));
-    expect(h.postSessionNotice).toHaveBeenLastCalledWith(expect.objectContaining({
-      notice: expect.objectContaining({ text: "editor · Update — Publish report\nTwo exports ready" }),
-      systemEvent: expect.not.stringContaining("Two exports ready"),
-    }));
+    await vi.waitFor(() => expect(h.enqueueSystemEvent).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).toHaveBeenCalledTimes(1);
+    expect(h.enqueueSystemEvent).toHaveBeenCalledWith(
+      expect.stringContaining("squad_card_status"),
+      expect.objectContaining({
+        agentId: target.agentId,
+        sessionKey: target.sessionKey,
+        contextKey: "clawsquads:card:task:update",
+        replace: true,
+      }),
+    );
+    expect(h.enqueueSystemEvent.mock.calls[0]?.[0]).not.toContain("Two exports ready");
     expect(h.callGateway).not.toHaveBeenCalled();
   });
 
@@ -165,7 +184,20 @@ describe("assignment session", () => {
     h.service.onBoardRead(manifest, [task], []);
     await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
     expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
-      notice: expect.objectContaining({ text: "editor · Blocked — Publish report\nWaiting for the export\nLatest update — One file left" }),
+      notice: expect.objectContaining({
+        type: "squad-notice",
+        viewVersion: 1,
+        text: "editor · Blocked — Publish report: Waiting for the export",
+        data: expect.objectContaining({
+          kind: "card",
+          tone: "danger",
+          status: "Blocked",
+          title: "Publish report",
+          sections: expect.arrayContaining([
+            expect.objectContaining({ label: "Latest update" }),
+          ]),
+        }),
+      }),
       systemEvent: expect.stringContaining("task"),
     }));
     await h.service.requestDecision({ ...target, sessionId: "other" }, manifest, task);
@@ -230,8 +262,75 @@ describe("assignment session", () => {
     expect(h.approveGate).toHaveBeenCalledWith(manifest, gate);
     expect(h.decideCard).not.toHaveBeenCalled();
     expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
-      generation: expect.objectContaining(target), notice: expect.objectContaining({ text: "Approved · Publish" }),
+      generation: expect.objectContaining(target),
+      notice: expect.objectContaining({
+        type: "squad-notice",
+        viewVersion: 1,
+        text: "Studio · Approved — Publish",
+        data: expect.objectContaining({ kind: "gate", tone: "success", status: "Approved", title: "Publish" }),
+      }),
     }));
+    expect((h.postSessionNotice.mock.calls[0]?.[0] as unknown as { deliver?: unknown }).deliver).toBeUndefined();
+  });
+
+  it("formats Markdown tables and lists into structured notice data and valid MessagePresentation without raw pipes in summary", async () => {
+    const h = harness();
+    const markdown = [
+      "Shift summary complete. Two roles confirmed.",
+      "",
+      "| Company | Role | State |",
+      "| --- | --- | --- |",
+      "| Rise Technical | Back End Developer | confirmed |",
+      "| Pangram | Sr DevOps | HELD |",
+      "",
+      "- Held: **Pangram** (`no-AI posting`)",
+      "- Recovery card `2fd677df` owns sign-in",
+    ].join("\n");
+    const task = {
+      ...base,
+      status: "done",
+      completedAt: 40,
+      metadata: { notifications: [{ id: "m1", kind: "completed", createdAt: 40, message: markdown }] },
+    };
+    h.service.onBoardRead(manifest, [task], []);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
+    const call = h.postSessionNotice.mock.calls[0]?.[0] as unknown as {
+      notice: {
+        type: string;
+        viewVersion: number;
+        text: string;
+        data: { sections?: Array<{ blocks: Array<{ type: string; headers?: string[]; rows?: string[][]; items?: string[] }> }> };
+        presentation?: unknown;
+      };
+    };
+    expect(call.notice.type).toBe("squad-notice");
+    expect(call.notice.viewVersion).toBe(1);
+    expect(call.notice.text).not.toContain("|");
+    expect(call.notice.text).not.toContain("\n");
+    expect(call.notice.text).toContain("Shift summary complete. Two roles confirmed.");
+
+    const blocks = call.notice.data.sections?.[0]?.blocks ?? [];
+    expect(blocks.some((b) => b.type === "table" && b.headers?.length === 3 && b.rows?.length === 2)).toBe(true);
+    expect(blocks.some((b) => b.type === "list" && b.items?.length === 2)).toBe(true);
+
+    const normalized = normalizeMessagePresentation(call.notice.presentation);
+    expect(normalized?.blocks.some((b) => b.type === "table")).toBe(true);
+  });
+
+  it("routes empty generic completions and stale nudges through enqueueSystemEvent without posting chat bubbles", async () => {
+    const h = harness();
+    const emptyDone = { ...base, status: "done", completedAt: 40, metadata: { notifications: [completed] } };
+    h.service.onBoardRead(manifest, [emptyDone], []);
+    await vi.waitFor(() => expect(h.enqueueSystemEvent).toHaveBeenCalledTimes(1));
+    expect(h.postSessionNotice).not.toHaveBeenCalled();
+
+    const staleTask = { ...base, status: "running", metadata: { stale: { detectedAt: 60 } } };
+    h.callGateway.mockImplementationOnce(async () => ({
+      events: [{ id: "st1", kind: "stale", createdAt: 60 }],
+    }) as never);
+    h.service.onBoardRead(manifest, [staleTask], []);
+    await vi.waitFor(() => expect(h.enqueueSystemEvent).toHaveBeenCalledTimes(2));
+    expect(h.postSessionNotice).not.toHaveBeenCalled();
   });
 
   it("ignores old failures and bounds worker text", () => {

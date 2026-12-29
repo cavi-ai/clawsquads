@@ -19,6 +19,35 @@ afterEach(async () => {
   while (ledgerRoots.length) await fs.rm(ledgerRoots.pop()!, { recursive: true, force: true });
 });
 
+it("refuses to start or dispatch a queued internal card after the squad spends its budget", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "panel-dispatch-budget-"));
+  ledgerRoots.push(root);
+  const ledger = openLedger(path.join(root, "ledger.sqlite"));
+  const now = Date.now();
+  const team = manifest();
+  team.board = { adapter: "internal" };
+  team.budget = { tokens: 100, period: "day" };
+  const { deps, run } = harness({ ledger, boardStateDir: root, now: () => now }, team);
+  const board = createInternalBoardPort({ run, stateDir: root });
+  try {
+    const created = await board.createCard({ boardId: team.id, agentId: "member-one", title: "Queued card", priority: "normal" });
+    if (!created.ok) throw new Error(created.errors.join("; "));
+    const { cardId } = created.value;
+    ledger.recordAgentRun({
+      runId: "spent", member: "member-one", squadId: team.id, startedAt: now - 2_000, endedAt: now - 1_000,
+      success: true, inputTokens: 100, outputTokens: 0, tokens: 100, calls: 1,
+    });
+    expect(await runPanelAction(deps, "card-start", { cardId }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("over its budget")] });
+    expect(await runPanelAction(deps, "dispatch", { confirm: true }))
+      .toMatchObject({ ok: true, started: 0, failures: 1 });
+    expect(await board.showCard(cardId)).toMatchObject({ ok: true, value: { status: "todo" } });
+  } finally {
+    await drainInternalBoardRuns(team.id);
+    ledger.close();
+  }
+});
+
 describe("runPanelAction: assign", () => {
   it.each(["squad", "member"])("preflights new assignments and the whole workflow against the %s budget", async (scope) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "panel-budget-"));

@@ -1,0 +1,50 @@
+import { parseHTML } from "linkedom";
+import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
+import { expect, it, vi } from "vitest";
+import { mountWorkflowWidget } from "../../src/control-ui/native/workflow-widget.js";
+import type { WorkflowStartResponse } from "../../src/control-ui/native/payloads.js";
+
+it("blocks stale workflow buttons and preserves an in-flight start across a refresh", async () => {
+  const { document } = parseHTML("<html><body></body></html>");
+  vi.stubGlobal("document", document);
+  const squad = { id: "studio", name: "Studio" };
+  const refresh = Promise.withResolvers<{ squad: typeof squad }>();
+  const start = Promise.withResolvers<WorkflowStartResponse>();
+  const request = vi.fn(async (method: string) => {
+    if (method === "clawsquads.squad.status") return refresh.promise;
+    if (method === "clawsquads.workflows.list") return { workflows: [{ id: "release", name: "Release", waves: [] }] };
+    if (method === "clawsquads.workflow.start") return start.promise;
+    throw new Error(method);
+  });
+  request.mockResolvedValueOnce({ squad });
+  const ctx = {
+    host: { request } as unknown as ControlUiHost,
+    signal: new AbortController().signal,
+    props: { widget: { name: "workflow-dag", props: { squadId: squad.id } } },
+    presented: true,
+    mountDefault: () => () => {},
+  };
+  const widget = mountWorkflowWidget(document.body, ctx);
+  try {
+    await vi.waitFor(() => expect(document.querySelector("button")?.textContent).toBe("Start Release"));
+    const oldButton = document.querySelector("button")!;
+    oldButton.click();
+    expect(request).toHaveBeenCalledWith("clawsquads.workflow.start", { squadId: "studio", workflowId: "release" });
+
+    widget.update(ctx);
+    expect(oldButton.disabled).toBe(true);
+    oldButton.click();
+    refresh.resolve({ squad });
+    await vi.waitFor(() => expect(document.querySelector("button")).not.toBe(oldButton));
+    expect(document.querySelector("button")?.disabled).toBe(true);
+    expect(document.body.textContent).toContain("Starting Release");
+
+    start.resolve({ started: ["release"] });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Started 1 step(s)."));
+    expect(document.querySelector("button")?.disabled).toBe(false);
+    expect(request.mock.calls.filter(([method]) => method === "clawsquads.workflow.start")).toHaveLength(1);
+  } finally {
+    widget.dispose();
+    vi.unstubAllGlobals();
+  }
+});

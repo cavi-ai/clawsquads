@@ -44,7 +44,9 @@ export type SquadMemoryToolDeps = {
   };
 };
 
-export type SquadMemoryStoreResolver = (manifest: SquadManifest) => MemoryStore;
+export type SquadMemoryStoreResolver = ((manifest: SquadManifest) => MemoryStore) & {
+  closeAll?: () => void;
+};
 
 /**
  * One store per resolved directory, kept across calls so the SQLite handle and its WAL are not
@@ -56,7 +58,7 @@ export function createSquadMemoryStoreResolver(deps: {
   readHostConfig?: () => unknown;
 }): SquadMemoryStoreResolver {
   const stores = new Map<MemoryAdapter | undefined, Map<string, MemoryStore>>();
-  return (manifest: SquadManifest): MemoryStore => {
+  const resolve: SquadMemoryStoreResolver = (manifest: SquadManifest): MemoryStore => {
     const baseDir = resolveSquadMemoryDir(manifest, deps.memoryDir);
     const adapter = deps.createStore ? undefined : resolveMemoryAdapter(manifest);
     let adapterStores = stores.get(adapter);
@@ -78,6 +80,16 @@ export function createSquadMemoryStoreResolver(deps: {
     adapterStores.set(baseDir, created);
     return created;
   };
+  resolve.closeAll = () => {
+    for (const adapterStores of stores.values()) {
+      for (const store of adapterStores.values()) {
+        (store as MemoryStore & { close?: () => void }).close?.();
+      }
+      adapterStores.clear();
+    }
+    stores.clear();
+  };
+  return resolve;
 }
 
 const AGENT_FIELD = Type.Optional(

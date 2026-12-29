@@ -307,6 +307,8 @@ export type ClawsquadsCliDeps = {
   readStdin?: () => Promise<string>;
   /** How long `list`/`status` wait on the host's `agents list`; defaults to HOST_ROSTER_TIMEOUT_MS. */
   hostRosterTimeoutMs?: number;
+  /** Reads the live host config snapshot instead of startup api.config. */
+  readHostConfig?: () => unknown;
 };
 
 export async function readProcessStdin(): Promise<string> {
@@ -338,6 +340,7 @@ export type CliContext = {
   ledger: Ledger;
   workflowProposals: WorkflowProposalStore;
   canWriteBindAllowlist: (patch: SquadMemberConfigPatch) => Promise<boolean>;
+  readHostConfig: () => unknown;
 };
 
 export type CliProgram = Parameters<Parameters<OpenClawPluginApi["registerCli"]>[0]>[0]["program"];

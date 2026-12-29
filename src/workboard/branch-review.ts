@@ -11,7 +11,7 @@ import { resolveBoardPort } from "./adapters/index.js";
 import { availableLocalModel, strictHostRoute } from "../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import { REVIEW_PRIORITIES, type BranchReviewComment, type CardBranchPort, type LedgerCardBranch } from "../ledger/ports/card-branches.js";
-import type { LedgerStatus, RunPort } from "../ledger/ledger-types.js";
+import type { AgentRunPort, LedgerStatus, RunPort } from "../ledger/ledger-types.js";
 import type { ReviewOutcomePort } from "../ledger/ports/review-outcomes.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
 import { askModelForJson, isCompatibleReturnedModel } from "../runners/ask-model.js";
@@ -48,9 +48,10 @@ export type ReviewCard = { id?: unknown; status?: unknown; updatedAt?: unknown; 
 export type BranchReviewDeps = {
   run: ClawCommandRunner;
   git: GitPort;
-  ledger: CardBranchPort & ReviewOutcomePort & RunPort & LedgerStatus;
+  ledger: AgentRunPort & CardBranchPort & ReviewOutcomePort & RunPort & LedgerStatus;
   callGateway?: GatewayRpcCaller;
   readHostConfig?: () => unknown;
+  squadForMember?: (id: string) => SquadManifest | null | undefined;
   loadCatalog?: () => Promise<CatalogModel[]>;
   startCard?: typeof startSquadCardViaGateway;
   now?: () => number;
@@ -212,6 +213,7 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
   const { adapterId, port } = resolveBoardPort(manifest, {
     run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), readHostConfig: deps.readHostConfig,
+    ledger: deps.ledger, squadForMember: deps.squadForMember, now: deps.now,
   });
   const returned = await returnCardWithNotes(port, { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
   if (!returned.ok) {
@@ -219,8 +221,15 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
     return fail(...returned.errors);
   }
   deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: row.member, decision: "sent-back", note: review.summary, at: now() });
-  if (adapterId !== "openclaw") await port.startCard(row.cardId);
-  else await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway);
+  const restarted = adapterId !== "openclaw"
+    ? await port.startCard(row.cardId)
+    : await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway);
+  if (!restarted.ok) {
+    const error = `the card was sent back but could not be restarted: ${failureText(restarted)}`;
+    const updated = { ...reviewed, error, failedState: await branch.settledHead() };
+    deps.ledger.saveCardBranch(updated);
+    return fail(error);
+  }
   return { ok: true, row: reviewed };
 }
 
@@ -233,7 +242,10 @@ export async function reviewWaitingBranches(deps: BranchReviewDeps, manifest: Sq
     .listCardBranches({ squad: manifest.id, ...(onlyCardId ? { cardId: onlyCardId } : {}) })
     .filter((row) => row.state === "open" || row.state === "changes");
   if (!rows.length) return out;
-  const port = resolveBoardPort(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() }).port;
+  const { port } = resolveBoardPort(manifest, {
+    run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), readHostConfig: deps.readHostConfig,
+    ledger: deps.ledger, squadForMember: deps.squadForMember, now: deps.now,
+  });
   const listed = await port.listCards(manifest.id, { share: true });
   if (!listed.ok) {
     out.errors.push(...listed.errors);

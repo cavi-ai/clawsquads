@@ -393,4 +393,18 @@ describe("registerLedgerHooks", () => {
     expect(() => emit("agent_end", { runId: "r1", messages: [], success: true }, ctx())).not.toThrow();
     store.close();
   });
+
+  it("registers before_tool_call at priority -20 so higher-priority blockers run first", async () => {
+    const store = await tempLedger();
+    const hookOpts: Record<string, unknown> = {};
+    const api = {
+      on: (name: string, _fn: Handler, opts?: unknown) => {
+        hookOpts[name] = opts;
+      },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    } as unknown as OpenClawPluginApi;
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+    expect(hookOpts.before_tool_call).toEqual({ priority: -20 });
+    store.close();
+  });
 });

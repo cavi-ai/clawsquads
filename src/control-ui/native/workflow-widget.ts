@@ -3,6 +3,12 @@ import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 import type { ForSessionResponse, SquadStatusResponse, WorkflowsListResponse, WorkflowStartResponse } from "./payloads.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens } from "./dom.js";
 
+type WorkflowStartFeedback = {
+  pending: boolean;
+  note: HTMLParagraphElement;
+  button?: HTMLButtonElement;
+};
+
 export function mountWorkflowWidget(
   container: HTMLElement,
   initialCtx: ControlUiViewContext<{
@@ -15,11 +21,16 @@ export function mountWorkflowWidget(
   let runSeq = 0;
   let disposed = false;
   let selection: { squadId: string; requestedId?: string; workflowId: string } | undefined;
+  const feedback = new Map<string, WorkflowStartFeedback>();
   const root = el("section", "cs-native-root cs-native-widget");
   container.append(root);
 
   const load = async () => {
     const seq = ++runSeq;
+    for (const start of feedback.values()) {
+      if (start.button) start.button.disabled = true;
+      start.button = undefined;
+    }
     const requestedSquadId =
       typeof ctx.props.widget?.props?.squadId === "string" ? ctx.props.widget.props.squadId : undefined;
     try {
@@ -32,6 +43,7 @@ export function mountWorkflowWidget(
       if (disposed || seq !== runSeq || ctx.signal.aborted) return;
       const squad = status?.squad;
       if (!squad) {
+        feedback.clear();
         root.replaceChildren(el("p", "cs-native-muted", "No ClawSquad configured."));
         return;
       }
@@ -39,6 +51,10 @@ export function mountWorkflowWidget(
       const wfRes = await ctx.host.request<WorkflowsListResponse>("clawsquads.workflows.list", { squadId: squad.id });
       if (disposed || seq !== runSeq || ctx.signal.aborted) return;
       const workflows = wfRes?.workflows ?? [];
+      if (selection?.squadId !== squad.id) feedback.clear();
+      for (const id of feedback.keys()) {
+        if (!workflows.some((workflow) => workflow.id === id)) feedback.delete(id);
+      }
       const header = el("header", "cs-native-header");
       header.append(el("h3", "cs-native-title", `${squad.name} workflows`));
       if (!workflows.length) {
@@ -59,6 +75,7 @@ export function mountWorkflowWidget(
       const body = el("div", "cs-native-wf-body");
       const views = new Map<string, HTMLElement>();
       const renderSelected = () => {
+        if (disposed || seq !== runSeq || ctx.signal.aborted) return;
         const wf = workflows.find((item) => item.id === active.workflowId) ?? workflows[0];
         const cached = views.get(wf.id);
         if (cached) {
@@ -87,19 +104,28 @@ export function mountWorkflowWidget(
         });
         const startBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", `Start ${wf.name}`);
         startBtn.type = "button";
-        const note = el("p", "cs-native-status");
+        const start = feedback.get(wf.id) ?? { pending: false, note: el("p", "cs-native-status") };
+        feedback.set(wf.id, start);
+        start.button = startBtn;
+        startBtn.disabled = start.pending;
+        const { note } = start;
         startBtn.addEventListener("click", async () => {
+          if (disposed || ctx.signal.aborted || seq !== runSeq || start.pending) return;
+          start.pending = true;
           startBtn.disabled = true;
           note.classList.remove("cs-native-status--error");
           note.textContent = `Starting ${wf.name}…`;
           try {
             const result = await ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId: squad.id, workflowId: wf.id });
+            if (disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
             showWorkflowStart(note, result);
           } catch (error) {
+            if (disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
             note.classList.add("cs-native-status--error");
             note.textContent = errorText(error, "Could not start workflow.");
           } finally {
-            startBtn.disabled = false;
+            start.pending = false;
+            if (!disposed && !ctx.signal.aborted && start.button) start.button.disabled = false;
           }
         });
         const footer = el("div", "cs-native-row");
@@ -137,8 +163,20 @@ export function mountWorkflowWidget(
   void load();
   return {
     update(nextCtx: typeof initialCtx) {
+      const prevSquad = typeof ctx.props.widget?.props?.squadId === "string" ? ctx.props.widget.props.squadId : undefined;
+      const nextSquad = typeof nextCtx.props.widget?.props?.squadId === "string" ? nextCtx.props.widget.props.squadId : undefined;
+      const prevWf = typeof ctx.props.widget?.props?.workflowId === "string" ? ctx.props.widget.props.workflowId : undefined;
+      const nextWf = typeof nextCtx.props.widget?.props?.workflowId === "string" ? nextCtx.props.widget.props.workflowId : undefined;
+      const changed =
+        nextCtx.props.agentId !== ctx.props.agentId ||
+        nextCtx.props.sessionKey !== ctx.props.sessionKey ||
+        nextSquad !== prevSquad ||
+        nextWf !== prevWf;
       ctx = nextCtx;
-      root.replaceChildren(el("p", "cs-native-muted", "Loading workflows…"));
+      if (changed) {
+        feedback.clear();
+        root.replaceChildren(el("p", "cs-native-muted", "Loading workflows…"));
+      }
       void load();
     },
     dispose() {

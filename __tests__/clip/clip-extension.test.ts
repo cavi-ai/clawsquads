@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { describe, expect, it } from "vitest";
+import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
 
 const dir = path.join(import.meta.dirname, "..", "..", "clawclip");
 const context: Record<string, unknown> = { URL, fetch, btoa, AbortSignal };
@@ -124,6 +125,44 @@ describe("ClawClip extension files", () => {
     }
   });
 
+  it("submits different routing intents for Auto-route and a squad named auto", async () => {
+    const { document, Event } = parseHTML(readFileSync(path.join(dir, "popup.html"), "utf8"));
+    document.querySelector<HTMLElement>("#result")!.scrollIntoView = () => {};
+    const page = { title: "Release notes", url: "https://site.test/notes", markdown: "Notes", media: [] };
+    const submitted: unknown[] = [];
+    const remember = vi.fn();
+    vm.runInNewContext(readFileSync(path.join(dir, "popup.js"), "utf8"), {
+      document,
+      chrome: {
+        storage: { local: { get: async () => ({ gateway: "https://gateway.test", token: "clip-token" }), set: remember } },
+        tabs: { query: async () => [{ id: 1 }] },
+        scripting: { executeScript: async () => [{ result: page }] },
+      },
+      ClawClipAttachments: attachments,
+      fetch: async (url: string, options: RequestInit) => {
+        if (url.endsWith("?squads=1")) return Response.json([{ id: "auto", name: "Automation" }]);
+        submitted.push(JSON.parse(String(options.body)));
+        return Response.json({ ok: true, relPath: "notes.md" });
+      },
+    });
+    const button = document.querySelector<HTMLButtonElement>("#go")!;
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("#title")?.value).toBe(page.title));
+    const [automatic, explicit] = [...document.querySelectorAll<HTMLOptionElement>("#squad option")];
+    expect(automatic.value).toBeTruthy();
+    expect(explicit.value).not.toBe(automatic.value);
+    for (const option of [automatic, explicit]) {
+      option.selected = true;
+      document.querySelector("#clip")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await vi.waitFor(() => expect(button.disabled).toBe(false));
+    }
+    expect(submitted).toMatchObject([
+      { squad: "auto", autoRoute: true },
+      { squad: "auto", autoRoute: false },
+    ]);
+    expect(remember).toHaveBeenNthCalledWith(1, expect.objectContaining({ squad: "" }));
+    expect(remember).toHaveBeenNthCalledWith(2, expect.objectContaining({ squad: "auto" }));
+  });
+
   it("ships valid PNG icons referenced by manifest.json and wires the #ingest toggle", () => {
     const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as {
       icons: Record<string, string>;
@@ -144,5 +183,9 @@ describe("ClawClip extension files", () => {
     expect(popupHtml).toContain('<script src="attachments.js"></script>');
     expect(popupHtml).toContain("Create ingest card");
     expect(popupJs).toContain("ingest: $(\"ingest\").checked");
+    expect(popupJs).toContain('autoOpt.value = "auto"');
+    expect(popupJs).toContain('url.protocol !== "http:" && url.protocol !== "https:"');
+    expect(popupJs).toContain('if (!page) { say("No page content available to clip.", true); return; }');
+    expect(popupJs).toContain('$("go").disabled = true;');
   });
 });

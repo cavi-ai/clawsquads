@@ -236,6 +236,8 @@ describe("clip route auto-routing and canonical dedup", () => {
     expect(duplicate.json).toEqual({ ok: true, existing: true, path: prior.path, relPath: prior.relPath });
     const newClip = await post(handler, { ...clip, url: "https://example.com/another-policy" });
     expect(newClip.json).toMatchObject({ ok: true, routedSquad: "auto" });
+    const routed = await post(handler, { ...clip, autoRoute: true, url: "https://example.com/routed-policy", ingest: true });
+    expect(routed.json).toMatchObject({ ok: true, routedSquad: "library", card: { member: "sage" } });
   });
 
   it("answers a save that throws 500 with one plain sentence, and logs the message", async () => {

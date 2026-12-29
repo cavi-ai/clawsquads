@@ -4,6 +4,7 @@ import { mountSquadPanel } from "./squad-panel.js";
 import { mountSquadChip } from "./squad-chip.js";
 import { mountOverviewWidget } from "./overview-widget.js";
 import { mountWorkflowWidget } from "./workflow-widget.js";
+import { mountNoticeView, SQUAD_NOTICE_VIEW_ID, SQUAD_NOTICE_VIEW_VERSION } from "./notice-view.js";
 
 export function activate(host: ControlUiHost) {
   const disposers = [
@@ -28,6 +29,15 @@ export function activate(host: ControlUiHost) {
       label: "Workflow DAG",
       mount: (container, ctx) => mountWorkflowWidget(container, ctx),
     }),
+    ...(typeof host.ui.registerNoticeView === "function"
+      ? [
+          host.ui.registerNoticeView({
+            id: SQUAD_NOTICE_VIEW_ID,
+            version: SQUAD_NOTICE_VIEW_VERSION,
+            mount: (container, ctx) => mountNoticeView(container, ctx, host),
+          }),
+        ]
+      : []),
   ];
   return () => {
     for (const dispose of disposers) dispose();

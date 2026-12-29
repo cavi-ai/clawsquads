@@ -443,4 +443,52 @@ describe("adapter-first routing & artifact handoff fixes", () => {
     expect(argv1.slice(-2)).toEqual(["--engine", "lobster"]);
     expect(workflowStartArgs(manifest.id, "wf-direct", "direct").slice(-2)).toEqual(["--engine", "direct"]);
   });
+
+  it("throws ToolInputError on caller-fixable squad_handoff errors", async () => {
+    const dir = await makeTempDir();
+    const prevState = process.env.OPENCLAW_STATE_DIR;
+    process.env.OPENCLAW_STATE_DIR = dir;
+    try {
+      const manifest = makeOpenShellManifest(dir);
+      const boardsDir = path.join(dir, "clawsquads", "boards");
+      const run = async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "ok" }] } }), stderr: "" });
+      const board = createInternalBoardPort({ stateDir: boardsDir, run });
+      const created = await board.createCard({
+        title: "Handoff check",
+        agentId: "lead",
+        boardId: manifest.id,
+        priority: "normal",
+        handoffOutputs: { text: ["declared.json"], references: [] },
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+
+      const factories = new Map<string, (ctx: { agentId?: string; sessionKey?: string }) => { execute: (id: string, p: Record<string, unknown>) => Promise<unknown> }>();
+      const api = {
+        registerTool: (factory: (ctx: { agentId?: string; sessionKey?: string }) => { execute: (id: string, p: Record<string, unknown>) => Promise<unknown> }, meta: { name: string }) => {
+          factories.set(meta.name, factory);
+        },
+        on: () => {},
+      } as unknown as OpenClawPluginApi;
+      registerHandoff(api, {
+        call: async () => { throw new Error("unexpected RPC"); },
+        run,
+        squadForMember: () => manifest,
+        readHostConfig: () => OPENSHELL_CFG,
+      });
+
+      const missingSessionTool = factories.get("squad_handoff")!({ agentId: "stranger" });
+      await expect(missingSessionTool.execute("e1", { action: "read", cardId: created.value.cardId, fileName: "declared.json" }))
+        .rejects.toMatchObject({ name: "ToolInputError" });
+
+      const validTool = factories.get("squad_handoff")!({ agentId: "lead", sessionKey: `agent:lead:clawsquads:${manifest.id}:card:${created.value.cardId}` });
+      await expect(validTool.execute("e2", { action: "write", cardId: created.value.cardId, fileName: "undeclared.json", content: "{}" }))
+        .rejects.toMatchObject({ name: "ToolInputError" });
+      await expect(validTool.execute("e3", { action: "read", cardId: created.value.cardId, fileName: "missing.json" }))
+        .rejects.toMatchObject({ name: "ToolInputError" });
+    } finally {
+      if (prevState === undefined) delete process.env.OPENCLAW_STATE_DIR;
+      else process.env.OPENCLAW_STATE_DIR = prevState;
+    }
+  });
 });

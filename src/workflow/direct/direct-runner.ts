@@ -3,13 +3,7 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { WorkboardCardRecord, WorkboardPort } from "../../host/host-port.js";
 import { withWriteLock } from "../../memory/fact-file.js";
-import {
-  listFirstClassMembers,
-  listProjects,
-  type SquadManifest,
-  type SquadWorkflow,
-  type SquadWorkflowStep,
-} from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listProjects, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { extractAgentReply } from "../../runners/ask-coordinator.js";
 import { executionOwner } from "../../runners/execution-owner.js";
@@ -26,28 +20,14 @@ import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, IN
 import { directProjectIsolationError, isDirectApprovalStep, validateDirectWorkflow } from "./direct-validation.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
-  DEFAULT_STEP_TIMEOUT_SECONDS,
-  DIRECT_INTERRUPTED_MESSAGE,
-  SAFE_RUN_ID_RE,
-  directRunBinding,
-  directRunStale,
-  latestDirectRunNumber,
-  loadDirectWorkflowRun,
-  recoverDirectRun,
-  runStatePath,
-  saveRunState,
-  type DirectPendingApproval,
-  type DirectStepState,
-  type DirectWorkflowRunState,
+  DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
+  directRunBinding, directRunStale, latestDirectRunNumber, loadDirectWorkflowRun,
+  recoverDirectRun, runStatePath, saveRunState,
+  type DirectPendingApproval, type DirectStepState, type DirectWorkflowRunState,
 } from "./direct-state.js";
 import {
-  WORKFLOW_APPROVAL_LABEL,
-  buildWorkflowStepCardSpec,
-  isWorkflowApprovalHeld,
-  latestWorkflowCards,
-  recordedWorkflowRevision,
-  withWorkflowRunLock,
-  workflowCardLabels,
+  WORKFLOW_APPROVAL_LABEL, buildWorkflowStepCardSpec, isWorkflowApprovalHeld,
+  latestWorkflowCards, recordedWorkflowRevision, withWorkflowRunLock, workflowCardLabels,
 } from "../workflow-run.js";
 
 export { directRunsDir, latestDirectRunNumber, loadDirectWorkflowRun } from "./direct-state.js";
@@ -364,6 +344,89 @@ async function preflight(options: DirectWorkflowOptions, done: Record<string, un
   return { waves: checked.waves };
 }
 
+function cancelledRunResult(
+  state: DirectWorkflowRunState,
+  workflowId: string,
+  guidance: Array<{ stepId: string; runner: string; reason: string }>,
+): DirectWorkflowResult {
+  return {
+    ok: true,
+    engine: "direct",
+    status: "cancelled",
+    runId: state.runId,
+    run: state.run,
+    workflowId,
+    steps: { ...state.steps },
+    completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
+    pendingApprovals: [],
+    guidance,
+  };
+}
+
+async function saveRunStateIfActive(state: DirectWorkflowRunState, stateDir?: string): Promise<boolean> {
+  const file = runStatePath(state.squadId, state.runId, stateDir);
+  return withWriteLock(file, async () => {
+    const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, stateDir).catch(() => undefined);
+    if (onDisk?.status === "cancelled") {
+      state.status = "cancelled";
+      delete state.pendingApproval;
+      return false;
+    }
+    await saveRunState(state, stateDir);
+    return true;
+  });
+}
+
+async function holdForApproval(
+  options: DirectWorkflowOptions,
+  state: DirectWorkflowRunState,
+  step: SquadWorkflowStep,
+  remaining: string[],
+  stepById: Map<string, SquadWorkflowStep>,
+  boardCardIds: Map<string, string>,
+  guidance: Array<{ stepId: string; runner: string; reason: string }>,
+  now: () => number,
+): Promise<DirectWorkflowResult> {
+  const pendingApproval: DirectPendingApproval = {
+    stepId: step.id,
+    title: step.title,
+    prompt: step.approval!.prompt,
+    runner: step.runner,
+  };
+  state.status = "needs_approval";
+  state.pendingApproval = pendingApproval;
+  state.updatedAt = now();
+  const file = runStatePath(state.squadId, state.runId, options.stateDir);
+  const saved = await withWriteLock(file, async () => {
+    const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, options.stateDir).catch(() => undefined);
+    if (onDisk?.status === "cancelled") {
+      state.status = "cancelled";
+      delete state.pendingApproval;
+      return false;
+    }
+    await saveRunState(state, options.stateDir);
+    const previous = state.approvedSteps.at(-1);
+    if (previous && remaining.includes(previous)) {
+      await syncDirectStepCard(options, state, stepById.get(previous)!, { status: "blocked" }, boardCardIds);
+    }
+    await syncDirectStepCard(options, state, step, { status: "blocked", held: true }, boardCardIds);
+    return true;
+  });
+  if (!saved) return cancelledRunResult(state, options.workflow.id, guidance);
+  return {
+    ok: true,
+    engine: "direct",
+    status: "needs_approval",
+    runId: state.runId,
+    run: state.run,
+    workflowId: options.workflow.id,
+    steps: { ...state.steps },
+    completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
+    pendingApprovals: [pendingApproval],
+    guidance,
+  };
+}
+
 async function executeWaves(
   options: DirectWorkflowOptions,
   state: DirectWorkflowRunState,
@@ -388,40 +451,7 @@ async function executeWaves(
       return isDirectApprovalStep(step, ephemeralIds) && !approved.has(id);
     });
     if (gated) {
-      const step = stepById.get(gated)!;
-      const pendingApproval: DirectPendingApproval = {
-        stepId: step.id,
-        title: step.title,
-        prompt: step.approval!.prompt,
-        runner: step.runner,
-      };
-      state.status = "needs_approval";
-      state.pendingApproval = pendingApproval;
-      state.updatedAt = now();
-      // A resume can see this checkpoint immediately. Finish mirroring the hold before
-      // letting it claim the step, or a slow board can overwrite the completed card.
-      const file = runStatePath(state.squadId, state.runId, options.stateDir);
-      await withWriteLock(file, async () => {
-        await saveRunState(state, options.stateDir);
-        // Another gate can hold this wave after a peer was already approved.
-        const previous = state.approvedSteps.at(-1);
-        if (previous && remaining.includes(previous)) {
-          await syncDirectStepCard(options, state, stepById.get(previous)!, { status: "blocked" }, boardCardIds);
-        }
-        await syncDirectStepCard(options, state, step, { status: "blocked", held: true }, boardCardIds);
-      });
-      return {
-        ok: true,
-        engine: "direct",
-        status: "needs_approval",
-        runId: state.runId,
-        run: state.run,
-        workflowId: workflow.id,
-        steps: { ...state.steps },
-        completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
-        pendingApprovals: [pendingApproval],
-        guidance,
-      };
+      return holdForApproval(options, state, stepById.get(gated)!, remaining, stepById, boardCardIds, guidance, now);
     }
 
     const runnable: SquadWorkflowStep[] = [];
@@ -540,16 +570,16 @@ async function executeWaves(
     if (errors.length) {
       state.status = "failed";
       delete state.pendingApproval;
-      await saveRunState(state, options.stateDir);
+      if (!(await saveRunStateIfActive(state, options.stateDir))) return cancelledRunResult(state, workflow.id, guidance);
       return { ok: false, engine: "direct", errors, runId: state.runId, steps: { ...state.steps } };
     }
-    await saveRunState(state, options.stateDir);
+    if (!(await saveRunStateIfActive(state, options.stateDir))) return cancelledRunResult(state, workflow.id, guidance);
   }
 
   state.status = "ok";
   delete state.pendingApproval;
   state.updatedAt = now();
-  await saveRunState(state, options.stateDir);
+  if (!(await saveRunStateIfActive(state, options.stateDir))) return cancelledRunResult(state, workflow.id, guidance);
   return {
     ok: true,
     engine: "direct",
@@ -647,18 +677,7 @@ async function claimDirectWorkflow(
     state.updatedAt = now;
     await saveRunState(state, options.stateDir);
     await cancelDirectMirror(options.board, mirrorId);
-    return {
-      ok: true,
-      engine: "direct",
-      status: "cancelled",
-      runId: state.runId,
-      run: state.run,
-      workflowId: options.workflow.id,
-      steps: { ...state.steps },
-      completedSteps: Object.keys(state.steps).filter((id) => state.steps[id]?.status === "done"),
-      pendingApprovals: [],
-      guidance: [],
-    };
+    return cancelledRunResult(state, options.workflow.id, []);
   }
   const checked = await preflight(options, state.steps);
   if ("errors" in checked) return { ok: false, engine: "direct", errors: checked.errors };
