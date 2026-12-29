@@ -10,7 +10,7 @@
 // ephemerals through the ADD wizard and asserts the saved manifest, clicks Start workflow in the
 // Workflows tab (the rig seeds a manifest workflow first) to confirm the dependent card lands in
 // the kanban's To do column, and Teaches from a done card (the rig seeds one): the member changes its
-// skill through Workshop, the SQUAD view's SKILL CHANGES strip shows the change, and Undo restores it. With --project-dir <existing dir> it
+// skill through Workshop, and the Workshop view's read-only Skill changes strip shows the change. With --project-dir <existing dir> it
 // also saves a project through the squad drawer's Projects editor, and Teaches from a done card of a
 // project-scoped workflow (the rig seeds one) to confirm the skill lands in <project>/.agents/skills/.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
 import { createTourHarness } from "./lib/harness.mjs";
 import { runPhase9Checks } from "./lib/phase9.mjs";
-import { runBoardChecks } from "./lib/board-checks.mjs";
+import { runBoardChecks, runWorkshopChecks } from "./lib/board-checks.mjs";
 import { runCreationChecks } from "./lib/creation-checks.mjs";
 import { runStudioChecks } from "./lib/studio-checks.mjs";
 import { PLUGIN_ROUTE, isPanelRead } from "./lib/requests.mjs";
@@ -176,6 +176,7 @@ try {
     await openView(frame, hash, id, `view:${name}`);
     if (name === "workshop") {
       await frame.waitForSelector("#view-workshop .ws-list:not([aria-busy])", { timeout: 30000 });
+      await runWorkshopChecks(frame, check);
       if (snap.workflowProposals?.some(p => !p.errors.length)) {
         const proposal = frame.locator("#view-workshop [data-ws-item]:has(.ws-diff)").first();
         check("view:workshop", "a proposed revision shows the diff, Apply and Discard together",

@@ -9,7 +9,6 @@ import { applySkin } from "./11b-resume-job.js";
 import { cancelDangerConfirm } from "./11c-danger-confirm.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { go } from "./13b-on-browse-click.js";
-import { skillChangeGroups } from "../views/18-skill-changes.js";
 export var SNAPSHOT = JSON.parse(document.getElementById("snapshot").textContent);
 export var PANEL_NAMING_THEMES = JSON.parse(document.getElementById("naming-themes")?.textContent || "[]");
 export var VIEWS = ["#fight", "#journey", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];

@@ -11,7 +11,7 @@ import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import type { Ledger } from "../ledger/store.js";
 import { configGet } from "../host/catalog/host-catalog.js";
 import type { WorkboardPort } from "../host/host-port.js";
-import { hasSharedBind } from "../host/host-sandbox.js";
+import { deletedHostAgentReason, hasSharedBind } from "../host/host-sandbox.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
 import { InvalidSeedPathError, seedFile, seedFileExists } from "../squad/lifecycle/squad-apply.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
@@ -192,7 +192,8 @@ export async function pingMembers(
       continue;
     }
     // Guide cards go to the squad's own members, so no home squad elsewhere sets their budget.
-    const issue = squadBudgetRefusal(manifest, options?.ledger, Date.now(), member, () => undefined)
+    const issue = deletedHostAgentReason(hostConfig, member)
+      ?? squadBudgetRefusal(manifest, options?.ledger, Date.now(), member, () => undefined)
       ?? await acpDispatchIssue(manifest, [member], hostConfig, "config");
     if (issue) {
       out.failed.push({ member, error: issue });
