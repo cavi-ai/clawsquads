@@ -9,7 +9,7 @@ import { fail, type Failure } from "../../../values.js";
 /** The most the host's change feed returns in one read. */
 const FEED_LIMIT = 500;
 
-export type SkillChangeEntry = { id: string; action: string; actor: string; summary: string; at: number; versionId?: string; undo?: "archive" | "restore" };
+export type SkillChangeEntry = { id: string; action: string; actor: string; summary: string; at: number; versionId?: string };
 
 export type SkillChangeView =
   | { ok: true; member: string; skill: string; changes: SkillChangeEntry[] }
@@ -17,12 +17,6 @@ export type SkillChangeView =
   | Failure;
 
 type FeedChange = { id?: unknown; skillName?: unknown; action?: unknown; actor?: unknown; summary?: unknown; versionId?: unknown; createdAtMs?: unknown };
-
-export function skillUndoMode(change: SkillChangeEntry): "archive" | "restore" | undefined {
-  if (change.action === "create" || (change.action === "restore" && !change.versionId)) return "archive";
-  if (change.versionId && ["patch", "write_file", "remove_file", "archive", "restore"].includes(change.action)) return "restore";
-  return undefined;
-}
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -79,7 +73,7 @@ export async function skillChangeView(
   } catch (error) {
     return fail(`The host could not list the changes to ${skill}: ${formatErrorMessage(error)}`);
   }
-  if (changeId === null) return { ok: true, member, skill, changes: changes.map((change) => ({ ...change, undo: skillUndoMode(change) })) };
+  if (changeId === null) return { ok: true, member, skill, changes };
 
   const at = changes.findIndex((change) => change.id === changeId);
   const change = changes[at];

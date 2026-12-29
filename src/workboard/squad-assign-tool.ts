@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import { Type } from "typebox";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
 import type { WorkboardPort } from "../host/host-port.js";
-import { usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { deletedHostAgentReason, usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { isAuthorizedSharedRef } from "../squad/squad-registry.js";
 import { cliGitPort } from "../host/git-port.js";
@@ -279,6 +279,8 @@ async function assignCard(
   // A fast worker can finish before create returns. Replays retain the original route.
   const assignedAt = existing ? undefined : Date.now();
   if (assignedAt !== undefined) {
+    const missingAgent = deletedHostAgentReason(deps.readHostConfig(), built.spec.agentId);
+    if (missingAgent) throw new SquadToolError(missingAgent);
     const refusal = squadBudgetRefusal(manifest, deps.ledger, assignedAt, built.spec.agentId, deps.squadForMember);
     if (refusal) throw new SquadToolError(refusal);
   }

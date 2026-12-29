@@ -203,8 +203,12 @@ describe("Two-Tier sub-tab bar and live badges", () => {
     expect(wfBar).toContain('role="tab" aria-selected="true" class="sub-pill on" data-subtab="workflows:swarm"');
     expect(wfBar).toContain("Workflow DAG");
     expect(wfBar).toContain('Swarm Runs<span class="sub-count accent">2</span>');
-    // 1 proposal + 2 unique member/skill groups
-    expect(wfBar).toContain('Workshop<span class="sub-count warn">3</span>');
+    // Only actionable workflowProposals count; read-only skillChanges never trigger a warning badge.
+    expect(wfBar).toContain('Workshop<span class="sub-count warn">1</span>');
+    expect(
+      loadTier2(makeSnapshot({ workflowProposals: [], skillChanges: snap.skillChanges }), { view: "#workshop" })
+        .tier2BadgeCount("workflows", "workshop"),
+    ).toEqual({ count: 0, tone: "" });
 
     const resBar = api.renderTier2Bar("results");
     expect(resBar).toContain("Overview");

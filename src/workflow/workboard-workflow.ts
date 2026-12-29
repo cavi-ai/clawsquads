@@ -4,6 +4,7 @@ import { str } from "../actions/helpers.js";
 import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
+import { deletedHostAgentReason } from "../host/host-sandbox.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
@@ -39,8 +40,13 @@ export const WORKFLOW_PROJECT_ID_MAX = 48;
 async function workflowRouteFailure(deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow): Promise<PanelActionResult | undefined> {
   const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
   if (errors.length) return { ok: false, errors };
+  const hostConfig = deps.readHostConfig?.();
+  for (const step of workflow.steps) {
+    const missingAgent = deletedHostAgentReason(hostConfig, step.runner);
+    if (missingAgent) return { ok: false, errors: [`step ${step.id}: ${missingAgent}`] };
+  }
   try {
-    await verifyWorkflowRoutes(manifest, workflow, deps.run, deps.readHostConfig?.(), deps.callGateway, deps.registry);
+    await verifyWorkflowRoutes(manifest, workflow, deps.run, hostConfig, deps.callGateway, deps.registry);
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }

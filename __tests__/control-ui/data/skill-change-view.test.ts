@@ -63,9 +63,9 @@ describe("what the host recorded for a member's skill", () => {
       member: "scout",
       skill: "triage",
       changes: [
-        { id: "c3", action: "patch", actor: "review", summary: "why c3", at: 3_000, versionId: "v-before-c3", undo: "restore" },
-        { id: "c2", action: "patch", actor: "agent", summary: "why c2", at: 2_000, versionId: "v-before-c2", undo: "restore" },
-        { id: "c1", action: "create", actor: "agent", summary: "why c1", at: 1_000, undo: "archive" },
+        { id: "c3", action: "patch", actor: "review", summary: "why c3", at: 3_000, versionId: "v-before-c3" },
+        { id: "c2", action: "patch", actor: "agent", summary: "why c2", at: 2_000, versionId: "v-before-c2" },
+        { id: "c1", action: "create", actor: "agent", summary: "why c1", at: 1_000 },
       ],
     });
     expect(calls).toEqual([["skills.workshop.changes", { agentId: "scout", limit: 500 }]]);

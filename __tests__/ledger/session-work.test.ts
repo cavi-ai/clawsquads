@@ -247,19 +247,23 @@ describe("assignment session", () => {
     expect(denied.approveWorkflowProposal).not.toHaveBeenCalled();
   });
 
-  it("requests review once per attempt even when the card retains its first start", async () => {
+  it("posts Ready for review once per attempt even when the card retains its first start", async () => {
     const h = harness("deny");
     const review = { ...base, startedAt: 10, status: "review", execution: { startedAt: 10 } };
     h.service.onBoardRead(manifest, [review], []);
-    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(1));
     const retry = { ...review, updatedAt: 70, execution: { startedAt: 60 },
       metadata: { comments: [{ createdAt: 65, body: "Revised draft" }] } };
     h.service.onBoardRead(manifest, [retry], []);
     h.service.onBoardRead(manifest, [{ ...retry, updatedAt: 80 }], []);
-    await vi.waitFor(() => expect(h.callGateway).toHaveBeenCalledTimes(4));
-    expect(h.callGateway).toHaveBeenCalledWith("plugin.approval.request",
-      expect.objectContaining({ detail: expect.stringContaining("Revised draft") }), expect.anything());
-    expect(h.decideCard).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledTimes(2));
+    expect(h.postSessionNotice).toHaveBeenLastCalledWith(expect.objectContaining({
+      notice: expect.objectContaining({
+        data: expect.objectContaining({ status: "Ready for review", tone: "info" }),
+        text: expect.stringContaining("Revised draft"),
+      }),
+    }));
+    expect(h.callGateway).not.toHaveBeenCalled();
   });
 
   it("ignores previous failures, stale signals and comments when a retry loses its execution record", async () => {

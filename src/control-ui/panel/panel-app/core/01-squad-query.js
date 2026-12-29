@@ -279,9 +279,9 @@ export var state = {
   // Workshop only edits a skill it generated.
   teachFor: null, teachBusy: false, teachResult: null,
   teachSkill: "__new__", teachNewSkillName: "", teachNewSkillDescription: "",
-  // SKILL CHANGES (SQUAD view): skillOpen is the open row's "member/skill" key and skillDetail what
-  // the host recorded for it; skillUndoBusy guards the undo POST the danger dialog let through.
-  skillOpen: null, skillDetail: null, skillUndoBusy: false,
+  // SKILL CHANGES (SQUAD/WORKSHOP view): skillOpen is the open row's "member/skill" key and
+  // skillDetail holds the read-only change log from OpenClaw Skill Workshop.
+  skillOpen: null, skillDetail: null,
   // WELCOME / START / PROPOSALS: welcome is the starter form's draft ({ id, name }), welcomeMode "custom" shows the
   // CREATE form instead; up is the start step ({ phase, plan, ack, ... }, null when closed); stock and proposals
   // are kept from the last catalog read (a navigation drops the catalog, not these); proposalOpen shows the
@@ -321,18 +321,7 @@ function tier2BadgeCount(group, id) {
   }
   if (group === "workflows" && id === "workshop") {
     var proposals = Array.isArray(SNAPSHOT.workflowProposals) ? SNAPSHOT.workflowProposals.length : 0;
-    var skillCount = 0;
-    if (typeof skillChangeGroups === "function") skillCount = skillChangeGroups().length;
-    else if (Array.isArray(SNAPSHOT.skillChanges)) {
-      var seen = Object.create(null);
-      for (var si = 0; si < SNAPSHOT.skillChanges.length; si++) {
-        var sc = SNAPSHOT.skillChanges[si];
-        var sk = sc.member + "/" + sc.skillName;
-        if (!seen[sk]) { seen[sk] = 1; skillCount++; }
-      }
-    }
-    var pending = proposals + skillCount;
-    return { count: pending, tone: pending > 0 ? "warn" : "" };
+    return { count: proposals, tone: proposals > 0 ? "warn" : "" };
   }
   if (group === "members" && id === "shared") {
     var sharedN = sharedServicesCount();

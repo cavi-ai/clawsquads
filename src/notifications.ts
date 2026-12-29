@@ -287,26 +287,11 @@ async function processCardEvents(rt: NoticeRuntime, db: NotificationState, manif
     kind: "card" as const, title: outcome.title, squadId: manifest.id, squadName,
     memberId, memberName: owner, cardId: card.id, body: outcome.result, update: outcome.update,
   };
-<<<<<<< HEAD
-  if (card.status === "review" || card.status === "blocked") {
-    const task = taskPromptFor(rt.deps, manifest, card, outcome);
-    const receipt = task && db.prompt(bindingFor(manifest.id, task));
-    const review = card.status === "review";
-    const attempt = `review-sent:${card.id}:${outcome.startedAt ?? outcome.runId ?? card.createdAt ?? card.updatedAt}`;
-    if (review && !receipt && db.hasNotice(attempt)) return;
-    if (task && task.updatedAt >= route.created && (review || receipt?.id)) {
-      if (review && !receipt) db.included(attempt, Date.now());
-      void promptForGate(rt, db, manifest, task).catch(() => rt.warn("task approval unavailable"));
-    } else if (!task && review && typeof card.updatedAt === "number" && card.updatedAt >= route.created) {
-      rt.postFormatted(db, attempt, route.target, local, {
-        ...cardNoticeBase, tone: "warning", status: "Ready for review",
-=======
   if (card.status === "review") {
-    const attempt = `review-sent:${card.id}:${card.startedAt ?? card.runId ?? card.updatedAt}`;
+    const attempt = `review-sent:${card.id}:${outcome.startedAt ?? outcome.runId ?? card.createdAt ?? card.updatedAt}`;
     if (!db.hasNotice(attempt) && typeof card.updatedAt === "number" && card.updatedAt >= route.created) {
       rt.postFormatted(db, attempt, route.target, true, {
         ...cardNoticeBase, tone: "info", status: "Ready for review",
->>>>>>> d8a0159 (feat: run workflows and card actions from chat and route workflow approvals natively)
       }, { squad: manifest.id, systemEvent: cardContext(manifest.id, card.id, "review") });
     }
   }
@@ -335,7 +320,7 @@ async function processCardEvents(rt: NoticeRuntime, db: NotificationState, manif
     await queue(id, event);
     return;
   }
-  if (card.status === "blocked" && !internalResult) {
+  if (card.status === "blocked" && !internalResult && !metadata?.notifications?.length) {
     const at = typeof card.updatedAt === "number" ? card.updatedAt : (typeof card.startedAt === "number" ? card.startedAt : 0);
     const id = `blocked:${cardId}:${at}`;
     if (at >= route.created && !db.hasNotice(id)) {

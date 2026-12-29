@@ -3,7 +3,6 @@ import type { GatewayRequestHandlerOptions } from "openclaw/plugin-sdk/gateway-r
 import type { OpenClawPluginApi } from "../../api.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../audit/workflow-trends.js";
 import { currentBuildInfo } from "../build-info.js";
-import type { NotificationState } from "../ledger/ports/notification-state.js";
 import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { workflowReviewQueue } from "../workflow/workflow-gates.js";

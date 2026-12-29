@@ -2,7 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
 import { squadBudgetRefusal } from "../../../ledger/member-budget.js";
-import { usesOpenShellHandoff } from "../../../host/host-sandbox.js";
+import { deletedHostAgentReason, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRoute, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
@@ -96,6 +96,8 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
         : { ok: false, errors: ["Workboard returned a clip card without an id."] };
     }
   }
+  const missingAgent = deletedHostAgentReason(deps.readHostConfig?.(), built.spec.agentId);
+  if (missingAgent) return fail(missingAgent);
   const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), built.spec.agentId, squadForMember);
   if (refusal) return fail(refusal);
   const issue = await acpDispatchIssue(manifest, [built.spec.agentId], deps.readHostConfig?.());
@@ -217,6 +219,10 @@ export async function runCardStart(deps: PanelActionDeps, manifest: SquadManifes
   const found = await boardCard(deps, manifest, "card-start", args);
   if ("errors" in found) return { ok: false, errors: found.errors };
   const ops = boardOps(deps, manifest);
+  if (typeof found.card.agentId === "string") {
+    const missingAgent = deletedHostAgentReason(ops.hostConfig, found.card.agentId);
+    if (missingAgent) return fail(missingAgent);
+  }
   const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
   if (reconcile) {
     const updated = await ops.port.updateCard({
@@ -296,6 +302,10 @@ export async function runCardRetry(deps: PanelActionDeps, manifest: SquadManifes
   const expectedUpdatedAt = found.card.updatedAt;
   if (typeof expectedUpdatedAt !== "number" || !Number.isSafeInteger(expectedUpdatedAt)) return { ok: false, errors: ["Workboard did not report the stopped card's revision."] };
   const ops = boardOps(deps, manifest);
+  if (typeof found.card.agentId === "string") {
+    const missingAgent = deletedHostAgentReason(ops.hostConfig, found.card.agentId);
+    if (missingAgent) return fail(missingAgent);
+  }
   const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
   const moved = reconcile
     ? await ops.port.updateCard({

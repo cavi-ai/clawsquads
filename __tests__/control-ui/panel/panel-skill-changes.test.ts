@@ -54,8 +54,9 @@ describe("the Skill changes block", () => {
     expect(page({ skillOpen: KEY, skillDetail: { key: "rue/testing", changes: feed } })).toContain("[wait: Reading the changes]");
   });
 
-  it("lists the open skill's changes with what each did, who made it, when and why, and offers Undo on the newest only", () => {
+  it("lists the open skill's changes read-only with what each did, who made it, when and why, pointing edits to Skill Workshop", () => {
     const html = page({ skillOpen: KEY, skillDetail: { key: KEY, changes: feed } });
+    expect(html).toContain("Read-only log of squad skill changes. Edit or revert skills in OpenClaw Skill Workshop.");
     expect(html).toContain("<b>Changed its instructions</b>");
     expect(html).toMatch(/by a learning review · [^<]*2026[^<]* · \d+ d ago/);
     expect(html).toContain('<p class="sc-why">Tightened &lt;the&gt; steps</p>');
@@ -63,15 +64,8 @@ describe("the Skill changes block", () => {
     expect(html).toContain("by Vale · ");
     expect(html).toContain('data-skill-diff="h2" aria-expanded="false">What changed<');
     expect(html).toContain('data-skill-diff="h1"');
-    expect(html.split("data-skill-undo=")).toHaveLength(2);
-    expect(html).toContain('<button type="button" class="btn danger" data-skill-undo="h2">Undo this change</button>');
-    expect(html).not.toContain("Confirm undo");
-  });
-
-  it("shows the undo in flight on its disabled button, with the wait under the change", () => {
-    const busy = page({ skillOpen: KEY, skillUndoBusy: true, skillDetail: { key: KEY, changes: feed } });
-    expect(busy).toContain('<button type="button" class="btn danger" data-skill-undo="h2" disabled>Undoing…</button>');
-    expect(busy).toContain("[wait: Restoring the skill]");
+    expect(html).not.toContain("data-skill-undo");
+    expect(html).not.toContain("Undo this change");
   });
 
   it("shows the lines of the change that is open, each marked as added, removed or a position, or the host's note when it has none", () => {
@@ -84,11 +78,11 @@ describe("the Skill changes block", () => {
     expect(page({ skillOpen: KEY, skillDetail: { key: KEY, changes: feed, diffChange: "h1", diff: [], diffNote: "The host keeps no copy <x>" } })).toContain('<p class="sc-why dim">The host keeps no copy &lt;x&gt;</p>');
   });
 
-  it("says so when the host lists no change to the skill, with where the skill came from, and offers no Undo", () => {
+  it("says so when the host lists no change to the skill, with where the skill came from", () => {
     const html = page({ skillOpen: "rue/testing", skillDetail: { key: "rue/testing", changes: [] } });
-    expect(html).toContain("Skill workshop on the host lists no change to testing, so there is nothing to show or undo here. The skill was installed from ClawHub.");
+    expect(html).toContain("No recorded changes for testing in OpenClaw Skill Workshop. The skill was installed from ClawHub.");
     expect(html).not.toContain("data-skill-undo");
-    expect(page({ skillOpen: KEY, skillDetail: { key: KEY, changes: [] } })).toContain("nothing to show or undo here.</p>");
+    expect(page({ skillOpen: KEY, skillDetail: { key: KEY, changes: [] } })).toContain("No recorded changes for debugging in OpenClaw Skill Workshop.</p>");
   });
 
   it("shows why a read failed and offers to read again", () => {
@@ -97,32 +91,30 @@ describe("the Skill changes block", () => {
     expect(html).toContain('data-skill-reload="vale/debugging">Read again<');
   });
 
-  it("says a refused undo once, beside the newest change of the open skill, or at the foot of the block when no skill is open", () => {
-    const open = page({ skillOpen: KEY, skillDetail: { key: KEY, changes: feed } }, undefined, "not undone");
-    expect(open.split("[refused: not undone]")).toHaveLength(2);
-    expect(open.indexOf("[refused: not undone]")).toBeGreaterThan(open.indexOf('data-skill-undo="h2"'));
-    expect(open.indexOf("[refused: not undone]")).toBeLessThan(open.indexOf("<b>Created the skill</b>"));
+  it("shows a read error once inside the open skill detail, or at the foot of the block when closed", () => {
+    const open = page({ skillOpen: KEY, skillDetail: { key: KEY, changes: feed } }, undefined, "read failed");
+    expect(open.split("[refused: read failed]")).toHaveLength(2);
     for (const detail of [{ key: KEY, busy: true }, { key: KEY, failed: "no answer" }, { key: KEY, changes: [] }]) {
-      expect(page({ skillOpen: KEY, skillDetail: detail }, undefined, "not undone").split("[refused: not undone]")).toHaveLength(2);
+      expect(page({ skillOpen: KEY, skillDetail: detail }, undefined, "read failed").split("[refused: read failed]")).toHaveLength(2);
     }
-    const closed = page({}, undefined, "not undone");
-    expect(closed.split("[refused: not undone]")).toHaveLength(2);
-    expect(closed.endsWith("[refused: not undone]</section>")).toBe(true);
+    const closed = page({}, undefined, "read failed");
+    expect(closed.split("[refused: read failed]")).toHaveLength(2);
+    expect(closed.endsWith("[refused: read failed]</section>")).toBe(true);
   });
 
-  it("wires every control once, and keeps one definition of each function", () => {
-    for (const attr of ["data-skill-open", "data-skill-reload", "data-skill-diff", "data-skill-undo"]) {
+  it("wires every read-only control once, keeps no undo handlers, and keeps one definition of each function", () => {
+    for (const attr of ["data-skill-open", "data-skill-reload", "data-skill-diff"]) {
       expect(PANEL_APP_SOURCE.split('closest("[' + attr + ']")')).toHaveLength(2);
     }
-    expect(PANEL_APP_SOURCE).not.toContain("data-skill-undo-confirm");
-    expect(PANEL_APP_SOURCE).not.toContain("skillUndoConfirm");
-    for (const name of ["renderSkillChangesStrip", "skillUndoAsk", "beginSkillUndo", "confirmSkillUndo", "openSkillChanges", "toggleSkillDiff"]) {
+    expect(PANEL_APP_SOURCE).not.toContain("data-skill-undo");
+    expect(PANEL_APP_SOURCE).not.toContain("workshop-undo");
+    for (const name of ["renderSkillChangesStrip", "openSkillChanges", "toggleSkillDiff"]) {
       expect(PANEL_APP_SOURCE.split("function " + name + "(")).toHaveLength(2);
     }
   });
 });
 
-describe("reading and undoing from the Skill changes block", () => {
+describe("reading from the Skill changes block", () => {
   const SNAPSHOT = { nonce: "n1", readToken: "t 1" };
   const document = { activeElement: null, body: null, querySelectorAll: () => [] };
 
@@ -197,79 +189,6 @@ describe("reading and undoing from the Skill changes block", () => {
     expect(urls).toHaveLength(1);
   });
 
-  it("undoes the change it showed as the newest, by name, then reads the skill's changes again", async () => {
-    const state: Record<string, any> = { skillOpen: KEY, skillDetail: { key: KEY, changes: feed } };
-    const { ctx, urls, posts, toasts, polls } = world(state, [{ ok: true, changes: feed.slice(1) }]);
-    const undo = load("confirmSkillUndo", { ...ctx, post: async (path: string, body: Record<string, unknown>, at: string) => { posts.push([path, body, at]); return { ok: true }; } }, "async ");
-    await undo("h2");
-    expect(posts).toEqual([["/plugins/clawsquads/panel/action", { nonce: "n1", action: "workshop-undo", args: { skill: "debugging", member: "vale", change: "h2", confirm: true } }, "skills"]]);
-    expect(toasts).toEqual(["Undone: debugging is as it was before its last change."]);
-    expect(urls).toHaveLength(1);
-    expect(state.skillDetail.changes).toEqual(feed.slice(1));
-    expect(state.skillUndoBusy).toBe(false);
-    expect(polls()).toBe(1);
-  });
-
-  it("reads the changes again after a refused undo, without saying it was undone", async () => {
-    const state: Record<string, any> = { skillOpen: KEY, skillDetail: { key: KEY, changes: feed } };
-    const { ctx, urls, toasts, polls } = world(state, [{ ok: true, changes: feed }]);
-    await load("confirmSkillUndo", { ...ctx, post: async () => null }, "async ")("h2");
-    expect(toasts).toEqual([]);
-    expect(urls).toHaveLength(1);
-    expect(polls()).toBe(0);
-  });
-
-  it("posts nothing when the change it was asked for is not the newest one, or an undo is in flight", async () => {
-    const posts: unknown[] = [];
-    const post = async (...args: unknown[]) => { posts.push(args); return { ok: true }; };
-    const stale: Record<string, any> = { skillDetail: { key: KEY, changes: feed } };
-    await load("confirmSkillUndo", { ...world(stale, []).ctx, post }, "async ")("h1");
-    const busy: Record<string, any> = { skillUndoBusy: true, skillDetail: { key: KEY, changes: feed } };
-    await load("confirmSkillUndo", { ...world(busy, []).ctx, post }, "async ")("h2");
-    expect(posts).toEqual([]);
-  });
-
-  it("asks in the danger dialog what Undo does before it runs: back to the saved copy, or archived when nothing older exists", () => {
-    const ask = load("skillUndoAsk", { displayNameOf: (id: string) => id.charAt(0).toUpperCase() + id.slice(1) });
-    expect(ask("vale", "debugging", feed[0])).toEqual({
-      title: "Undo this change to debugging?",
-      message: "Undo puts debugging back to the copy saved before this change. The host saves the current text first, so Skill workshop can bring it back.",
-      confirmLabel: "Undo change",
-    });
-    expect(ask("vale", "debugging", feed[1])).toEqual({
-      title: "Undo this change to debugging?",
-      message: "Undo archives debugging: Vale stops using it. Skill workshop on the host can restore it.",
-      confirmLabel: "Archive debugging",
-    });
-  });
-
-  it("undoes nothing when the dialog is cancelled, and undoes the newest change when its red button is pressed", async () => {
-    for (const answer of [false, true]) {
-      const state: Record<string, any> = { skillOpen: KEY, skillDetail: { key: KEY, changes: feed } };
-      const asked: unknown[] = [];
-      const undone: string[] = [];
-      const ctx = {
-        state,
-        displayNameOf: (id: string) => id,
-        clearErrors: () => {},
-        confirmDanger: async (opts: unknown) => { asked.push(opts); return answer; },
-        confirmSkillUndo: async (id: string) => { undone.push(id); },
-        skillUndoAsk: (_member: string, skill: string) => ({ title: skill + "?" }),
-      };
-      await load("beginSkillUndo", ctx)("h2");
-      expect(asked).toEqual([{ title: "debugging?" }]);
-      expect(undone).toEqual(answer ? ["h2"] : []);
-    }
-  });
-
-  it("asks nothing for a change that is not the newest one, or while an undo is in flight", async () => {
-    const asked: unknown[] = [];
-    const ctx = (state: Record<string, unknown>) => ({ state, displayNameOf: (id: string) => id, clearErrors: () => {}, confirmDanger: async (opts: unknown) => { asked.push(opts); return true; }, confirmSkillUndo: async () => {} });
-    await load("beginSkillUndo", ctx({ skillDetail: { key: KEY, changes: feed } }))("h1");
-    await load("beginSkillUndo", ctx({ skillUndoBusy: true, skillDetail: { key: KEY, changes: feed } }))("h2");
-    expect(asked).toEqual([]);
-  });
-
   it("keeps the keyboard on the block's control and the shown lines where they were scrolled through a rebuild of the view", () => {
     const focused: string[] = [];
     const oldButton = { closest: (selector: string) => (selector === ".skill-changes" ? {} : null), hasAttribute: (name: string) => name === "data-skill-diff", getAttribute: (name: string) => (name === "data-skill-diff" ? "h2" : null) };
@@ -303,14 +222,7 @@ describe("reading and undoing from the Skill changes block", () => {
     const focused: string[] = [];
     const held = { id: "elsewhere" };
     const page = { activeElement: held, body: null, querySelectorAll: () => [{ disabled: false, getAttribute: () => "h2", focus: () => { focused.push("moved"); } }] };
-    load("focusSkillControl", { document: page })("data-skill-undo", "h2");
+    load("focusSkillControl", { document: page })("data-skill-diff", "h2");
     expect(focused).toEqual([]);
-  });
-
-  it("says a created skill was archived", async () => {
-    const state: Record<string, any> = { skillOpen: KEY, skillDetail: { key: KEY, changes: feed.slice(1) } };
-    const { ctx, toasts } = world(state, [{ ok: true, changes: [] }]);
-    await load("confirmSkillUndo", { ...ctx, post: async () => ({ ok: true }) }, "async ")("h1");
-    expect(toasts).toEqual(["Undone: debugging is archived."]);
   });
 });

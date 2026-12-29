@@ -74,7 +74,7 @@ function tools(
   const squads = [...(squad ? [squad] : []), ...others];
   const has = (s: SquadManifest, m: string) => s.coordinator.id === m || s.specialists.some((l) => l.id === m);
   registerSquadWorkboardTools(api, {
-    readHostConfig: () => ({ agents: { entries: { "member-two": {} } } }),
+    readHostConfig: () => ({ agents: { entries: { "member-one": {}, "member-two": {} } } }),
     squadForMember: (m) => squads.find((s) => has(s, m)) ?? null,
     squadIds: () => squads.map((s) => s.id),
     run,
