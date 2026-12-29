@@ -22,7 +22,6 @@ const LONG_FUNCTIONS: string[] = [
   "src/ledger/sampler.ts: createLedgerSampler",
   "src/notifications.ts: registerSquadNotifications",
   "src/squad/lifecycle/squad-apply-tool.ts: registerSquadApplyTool",
-  "src/workboard/tools.ts: registerSquadWorkboardTools",
 ];
 
 function sourceFiles(dir: string): string[] {

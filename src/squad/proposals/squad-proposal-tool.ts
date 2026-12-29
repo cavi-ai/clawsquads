@@ -17,7 +17,7 @@ import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { SquadApply } from "../lifecycle/squad-apply-tool.js";
 import { evaluateProposal, parseSquadProposalInput, type SquadProposalStore } from "./squad-proposals.js";
 import type { SquadRegistry } from "../squad-registry.js";
-import { SquadToolError } from "../../workboard/tools.js";
+import { SquadToolError } from "../../workboard/squad-tool-context.js";
 
 export type SquadProposalToolDeps = {
   registry: SquadRegistry;

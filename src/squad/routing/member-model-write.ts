@@ -3,8 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { availableLocalModel, configuredModel, setAgentPrimary, type ModelFact } from "../../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { agentEntry } from "../../host/host-sandbox.js";
+import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { resolveMemberWorkspace } from "../lifecycle/squad-plan.js";
 import { assertUniqueAgentClaims, doctorContextFrom, type SquadRegistry } from "../squad-registry.js";
 import { enforceLocalRoutes, managedModelKeys } from "./model-routing.js";
 
