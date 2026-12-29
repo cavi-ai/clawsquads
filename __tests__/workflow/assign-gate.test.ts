@@ -127,7 +127,7 @@ describe("member token budget", () => {
     roots.push(root);
     const ledger = openLedger(path.join(root, "ledger.sqlite"));
     runs.forEach((entry, index) =>
-      ledger.recordAgentRun({ runId: `r${index}`, member: "dev", startedAt: entry.endedAt - 1000, endedAt: entry.endedAt, success: true, inputTokens: entry.tokens, outputTokens: 0, tokens: entry.tokens, calls: 1 }),
+      ledger.recordAgentRun({ runId: `r${index}`, member: "dev", squadId: budgeted.manifest.id, startedAt: entry.endedAt - 1000, endedAt: entry.endedAt, success: true, inputTokens: entry.tokens, outputTokens: 0, tokens: entry.tokens, calls: 1 }),
     );
     const run = vi.fn(async (_args: string[]) => ({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" }));
     let handler: Handler | undefined;
@@ -173,7 +173,7 @@ describe("squad token budget", () => {
     roots.push(root);
     const ledger = openLedger(path.join(root, "ledger.sqlite"));
     runs.forEach((entry, index) =>
-      ledger.recordAgentRun({ runId: `r${index}`, member: entry.member, startedAt: entry.endedAt - 1000, endedAt: entry.endedAt, success: true, inputTokens: entry.tokens, outputTokens: 0, tokens: entry.tokens, calls: 1 }),
+      ledger.recordAgentRun({ runId: `r${index}`, member: entry.member, squadId: parsedSquad.manifest.id, startedAt: entry.endedAt - 1000, endedAt: entry.endedAt, success: true, inputTokens: entry.tokens, outputTokens: 0, tokens: entry.tokens, calls: 1 }),
     );
     const run = vi.fn(async (_args: string[]) => ({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" }));
     let handler: Handler | undefined;

@@ -396,6 +396,7 @@ describe("board adapter resolution & Control UI integration", () => {
       ledger.recordAgentRun({
         runId: "spent-1",
         member: "lead",
+        squadId: manifest.id,
         startedAt: now - 2_000,
         endedAt: now - 1_000,
         success: true,

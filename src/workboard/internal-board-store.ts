@@ -7,7 +7,6 @@ import path from "node:path";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
 import { resolveStateDir } from "../../api.js";
-import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import type {
   BoardAttachmentRecord,
   HostReply,
@@ -25,14 +24,11 @@ import {
   validateTextAttachmentBase64,
 } from "./internal-board-attachments.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
-import { listFirstClassMembers, listWorkflows } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers } from "../manifest/squad-manifest.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
-import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
 import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
 import { asRecord, fail } from "../values.js";
-import { transferNames } from "../workflow/artifact-names.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
-import { recordedWorkflowRevision, workflowRevision } from "../workflow/workflow-revision.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";
@@ -43,7 +39,6 @@ const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
 const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const BOARDS_INDEX_FILE = "_boards.json";
 const DEFAULT_CARD_TIMEOUT_SECONDS = 600;
-const LEGACY_RUN_RECOVERY_MS = cliCommandTimeoutMs(["agent", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS)]);
 const APPROVAL_HOLD_LABEL = "clawsquads:awaiting-approval";
 const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
@@ -172,13 +167,12 @@ function appendEvent(card: WorkboardCardRecord, event: Record<string, unknown>):
   return [...existing, event];
 }
 
-function interruptedInternalRun(card: WorkboardCardRecord, now: number): boolean {
+function interruptedInternalRun(card: WorkboardCardRecord): boolean {
   if (card.status !== "running" || asRecord(card.metadata)?.archivedAt !== undefined) return false;
   const execution = asRecord(card.execution);
   if (!execution || typeof execution.runId !== "string" || !/^run_[a-f0-9]{12}$/.test(execution.runId)) return false;
   if (isDirectWorkflowCard(card)) return false;
-  return executionOwnerExited(execution) ??
-    (typeof execution.startedAt === "number" && now - execution.startedAt > LEGACY_RUN_RECOVERY_MS);
+  return executionOwnerExited(execution) === true;
 }
 
 function blockInterruptedRun(card: WorkboardCardRecord, at: number): WorkboardCardRecord {
@@ -215,11 +209,10 @@ async function recoverBoardCards(
   if (released) advance?.();
   if (failure) return refused(`Could not record finished card: ${failure.join("; ")}`);
   const scanned = await readBoardCardsFile(boardsDir, boardId);
-  const cutoff = now();
-  if (!scanned.some((card) => interruptedInternalRun(card, cutoff))) return { ok: true, value: scanned };
+  if (!scanned.some((card) => interruptedInternalRun(card))) return { ok: true, value: scanned };
   return withBoard(boardId, async (cards) => {
     const at = now();
-    const recovered = cards.map((card) => interruptedInternalRun(card, at) ? blockInterruptedRun(card, at) : card);
+    const recovered = cards.map((card) => interruptedInternalRun(card) ? blockInterruptedRun(card, at) : card);
     return { result: { ok: true, value: recovered }, save: recovered };
   });
 }
@@ -263,16 +256,6 @@ function applyCardMutation(
   });
 }
 
-function legacyHandoffInputs(ctx: BoardAdapterContext, card: WorkboardCardRecord): string[] | undefined {
-  const { manifest, hostConfig } = ctx;
-  if (!manifest || asRecord(asRecord(card.metadata)?.automation)?.requiredInputs !== undefined) return;
-  const link = workflowLinkOfCard(card);
-  if (!link || link.squadId !== manifest.id) return;
-  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
-  if (!workflow || recordedWorkflowRevision([card]) !== workflowRevision(workflow) || !usesOpenShellHandoff(manifest, hostConfig, workflow)) return;
-  return transferNames(manifest, workflow.steps.find((step) => step.id === link.stepId)?.inputs);
-}
-
 async function runInternalCard(
   ctx: BoardAdapterContext,
   boardsDir: string,
@@ -305,7 +288,7 @@ async function runInternalCard(
     const execution = asRecord(card.execution) ?? {};
     const startedAt = typeof execution.startedAt === "number" ? execution.startedAt : 0;
     const missing = outcome.ok ? missingRequiredOutputs(card, startedAt) : [];
-    const unread = outcome.ok ? missingHandoffInputs(card, legacyHandoffInputs(ctx, card)) : [];
+    const unread = outcome.ok ? missingHandoffInputs(card) : [];
     finalOutcome ??= unread.length
       ? { ok: false as const, error: `Read required handoff input(s) with squad_handoff: ${unread.join(", ")}.` }
       : missing.length
@@ -600,7 +583,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
         const found = await locateCard(cardId);
         if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
         if (!pendingCompletions.has(boardFilePath(boardsDir, found.boardId)) &&
-            !interruptedInternalRun(found.card, now())) return { ok: true, value: found.card };
+            !interruptedInternalRun(found.card)) return { ok: true, value: found.card };
         const recovered = await readRecoverableCards(found.boardId);
         if (!recovered.ok) return recovered;
         const card = recovered.value.find((entry) => entry.id === cardId);

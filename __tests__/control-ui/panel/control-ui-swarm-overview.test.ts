@@ -131,11 +131,20 @@ describe("swarm path safety and screenshot parsing", () => {
     await fs.symlink(secretShot, path.join(runDir, "escape.png"));
     await fs.symlink(outsideDir, path.join(sharedDir, "swarms", "run-escape"));
 
-    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({ goal: "Check previews" }));
-    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ text: "Screenshot: ok.png\nScreenshot: escape.png" }));
+    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({
+      schema: "swarm-plan-v1",
+      squadId: "squad-alpha",
+      runId: "run-safe",
+      lead: "lead",
+      goal: { title: "Check previews", line: "Check previews" },
+      tasks: {},
+      threads: [],
+      steps: [],
+    }));
+    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ seq: 1, agent: "lead", text: "Screenshot: ok.png\nScreenshot: escape.png" }));
     const overview = await readSwarmOverview(fixtureManifest(sharedDir));
+    expect(overview.active!.screenshots).toHaveLength(1);
     const ref = overview.active!.screenshots[0]!.url.slice("?swarmShot=".length);
-    expect(overview.active!.screenshots[1]!.available).toBe(false);
     const ok = await readSwarmScreenshot(sharedDir, ref);
     expect(ok.ok).toBe(true);
     if (ok.ok) {
@@ -180,17 +189,20 @@ describe("readSwarmOverview status derivation", () => {
     await fs.writeFile(
       path.join(runDir, "plan.json"),
       JSON.stringify({
-        goal: "Ship Swarm Overview",
-        engine: "acp-swarm",
+        schema: "swarm-plan-v1",
+        squadId: "squad-alpha",
+        runId: "wave-17",
         lead: "lead",
+        goal: { title: "Ship Swarm Overview", line: "Ship Swarm Overview" },
+        tasks: { "ui-dev": "Render threads and timeline modal", "qa-bot": "Responsive audit" },
         threads: [
-          { id: "ui", title: "Overview UI", owner: "ui-dev", taskIds: ["t1", "t2"] },
-          { id: "qa", title: "Verification", owner: "qa-bot", taskIds: ["t3"] },
+          { id: "ui", title: "Overview UI", goal: "Render overview", tasks: ["t1", "t2"] },
+          { id: "qa", title: "Verification", goal: "Audit layout", tasks: ["t3"] },
         ],
-        tasks: [
-          { id: "t1", title: "Render threads", owner: "ui-dev", status: "waiting" },
-          { id: "t2", title: "Timeline modal", owner: "ui-dev", status: "waiting" },
-          { id: "t3", title: "Responsive audit", owner: "qa-bot", status: "waiting" },
+        steps: [
+          { id: "t1", title: "Render threads", worker: "ui-dev", thread: "ui", needs: [] },
+          { id: "t2", title: "Timeline modal", worker: "ui-dev", thread: "ui", needs: [] },
+          { id: "t3", title: "Responsive audit", worker: "qa-bot", thread: "qa", needs: [] },
         ],
       }),
     );
@@ -198,10 +210,10 @@ describe("readSwarmOverview status derivation", () => {
     await fs.writeFile(
       path.join(runDir, "workers.json"),
       JSON.stringify({
-        syncedAt: "2026-12-24T05:25:00.000Z",
+        schema: "swarm-plan-v1",
         workers: [
-          { name: "ui-dev", model: "anthropic/claude-sonnet-4", workspace: "share", status: "waiting" },
-          { name: "qa-bot", model: "openai/gpt-5", workspace: "inherit", status: "waiting" },
+          { name: "ui-dev", kind: "specialist", model: "anthropic/claude-sonnet-4", workspace: "share" },
+          { name: "qa-bot", kind: "specialist", model: "openai/gpt-5", workspace: "inherit" },
         ],
       }),
     );
@@ -373,19 +385,17 @@ describe("swarm-export and swarm-sync panel actions", () => {
     expect(bad.ok).toBe(false);
   });
 
-  it("keeps standalone exports and refuses to sync empty or read-only runs", async () => {
+  it("keeps standalone exports and ignores non-canonical runs", async () => {
     const sharedDir = await makeTempDir();
     const manifest = { ...fixtureManifest(sharedDir), workflows: [] };
     const deps = actionHarness(sharedDir, manifest);
     await expect(runPanelAction(deps, "swarm-sync", {})).resolves.toMatchObject({ ok: false });
-    const runDir = path.join(sharedDir, "swarms", "legacy");
-    const oldPlan = JSON.stringify({ schemaVersion: 1, runId: "legacy", goal: "Existing run" });
+    const runDir = path.join(sharedDir, "swarms", "old-run");
+    const oldPlan = JSON.stringify({ schemaVersion: 1, runId: "old-run", goal: "Existing run" });
     await fs.mkdir(runDir, { recursive: true });
     await fs.writeFile(path.join(runDir, "plan.json"), oldPlan);
-    await expect(readSwarmOverview(manifest)).resolves.toMatchObject({
-      active: { runId: "legacy", goal: "Existing run", canSync: false, syncIssue: expect.stringContaining("Read-only") },
-    });
-    await expect(runPanelAction(deps, "swarm-sync", { runId: "legacy" })).resolves.toMatchObject({ ok: false });
+    await expect(readSwarmOverview(manifest)).resolves.toMatchObject({ runs: [], active: null });
+    await expect(runPanelAction(deps, "swarm-sync", { runId: "old-run" })).resolves.toMatchObject({ ok: false });
     await expect(fs.readdir(runDir)).resolves.toEqual(["plan.json"]);
     await expect(fs.readFile(path.join(runDir, "plan.json"), "utf8")).resolves.toBe(oldPlan);
     await expect(runPanelAction(deps, "swarm-export", { runId: "standalone" })).resolves.toMatchObject({
@@ -400,9 +410,18 @@ describe("GET ?swarm=1 and ?swarmShot= routes", () => {
     const sharedDir = await makeTempDir();
     const runDir = path.join(sharedDir, "swarms", "run-http");
     await fs.mkdir(runDir, { recursive: true });
-    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({ goal: "HTTP test", threads: [], tasks: [] }));
+    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({
+      schema: "swarm-plan-v1",
+      squadId: "squad-alpha",
+      runId: "run-http",
+      lead: "lead",
+      goal: { title: "HTTP test", line: "HTTP test" },
+      tasks: {},
+      threads: [],
+      steps: [],
+    }));
     await fs.writeFile(path.join(runDir, "view.png"), TINY_PNG);
-    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ text: "Screenshot: view.png" }));
+    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ seq: 1, agent: "lead", text: "Screenshot: view.png" }));
 
     const manifest = fixtureManifest(sharedDir);
     const readAllowed = vi.fn(() => true);

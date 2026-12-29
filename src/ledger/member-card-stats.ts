@@ -57,7 +57,6 @@ export type ComputeMemberCardStatsInput = {
   squadId: string;
   backingId?: string;
   isEphemeral?: boolean;
-  legacyMemberIds?: readonly string[];
   runs: readonly LedgerRun[];
   agentRuns: readonly LedgerAgentRun[];
   reviews: readonly LedgerReviewOutcome[];
@@ -103,14 +102,6 @@ function careerTier(totalRuns: number): LifetimeStats["tierLabel"] {
   return "Rookie";
 }
 
-function isLegacyProfileRun(run: LedgerAgentRun, profileId: string): boolean {
-  if (run.squadId !== undefined || !run.sessionKey) return false;
-  const [scope, member, kind, marker, id] = run.sessionKey.toLowerCase().split(":");
-  const target = profileId.toLowerCase();
-  return scope === "agent" && member === run.member.toLowerCase() && kind === "subagent" &&
-    ((marker === "eph" && id === target) || marker === `eph-${target}`);
-}
-
 type UnifiedRun = {
   at: number;
   completed: boolean;
@@ -139,8 +130,7 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
 
   const matchedAgentRuns = input.agentRuns.filter((run) => {
     const memberMatch = input.isEphemeral
-      ? (run.squadId === input.squadId && run.profileId === input.memberId) ||
-        (isLegacyProfileRun(run, input.memberId) && (!input.legacyMemberIds || input.legacyMemberIds.includes(run.member)))
+      ? run.squadId === input.squadId && run.profileId === input.memberId
       : memberIds.has(run.member) && run.profileId === undefined &&
         (run.squadId === undefined || run.squadId === input.squadId);
     if (!memberMatch) return false;
@@ -312,7 +302,6 @@ export function readMemberCardStats(
     squadId: string;
     backingId?: string;
     isEphemeral?: boolean;
-    legacyMemberIds?: readonly string[];
     recentCards?: ReadonlyArray<{ id: string; title: string; status: string; updatedAt: number }>;
     now?: number;
   },
@@ -320,11 +309,7 @@ export function readMemberCardStats(
   const memberIds = options.isEphemeral ? (options.backingId ? [options.backingId] : []) : [options.memberId];
   const runs = memberIds.flatMap((id) => ledger.listRuns({ member: id }));
   const agentRuns = options.isEphemeral
-    ? [
-      ...ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId }),
-      ...(options.legacyMemberIds ?? []).flatMap((member) =>
-        ledger.listAgentRuns({ member }).filter((run) => isLegacyProfileRun(run, options.memberId))),
-    ]
+    ? ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId })
     : memberIds.flatMap((id) => ledger.listAgentRuns({ member: id }));
   const reviews = ledger.listReviewOutcomes({ squad: options.squadId });
   const guardDenialCount = ledger.countGuardDenials(memberIds, 0);

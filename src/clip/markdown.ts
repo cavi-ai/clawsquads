@@ -28,8 +28,6 @@ export type Clip = {
   title: string;
   markdown: string;
   selection?: string;
-  /** Incoming text before normalization, used to match an existing saved clip. */
-  legacyText?: ClipText;
   tags: string[];
   media: ClipMedia[];
   files: ClipFile[];
@@ -138,10 +136,7 @@ export function parseClipBody(input: unknown): ClipParse {
       files.push({ name: unique, mime: typeof item.mime === "string" ? item.mime : "application/octet-stream", data });
     }
   }
-  const legacyText = markdown !== rawMarkdown || selection !== rawSelection
-    ? { markdown: rawMarkdown, ...(rawSelection ? { selection: rawSelection } : {}) }
-    : undefined;
-  return { ok: true, clip: { squad, url, sourceKind, title, markdown, ...(selection ? { selection } : {}), ...(legacyText ? { legacyText } : {}), tags, media, files, ingest: body.ingest !== false } };
+  return { ok: true, clip: { squad, url, sourceKind, title, markdown, ...(selection ? { selection } : {}), tags, media, files, ingest: body.ingest !== false } };
 }
 
 /** The same page, text, media links and attachments hash the same, whatever the title and tags. */
@@ -150,12 +145,12 @@ export function clipHash(clip: Clip): string {
 }
 
 /** Reuses attachment digests while comparing the incoming clip to saved notes. */
-export function clipHasher(clip: Clip): (url?: string, text?: ClipText, format?: "legacy") => string {
+export function clipHasher(clip: Clip): (url?: string, text?: ClipText) => string {
   const files = clip.files.map((f) => `${f.name}:${createHash("sha256").update(f.data).digest("hex")}`);
   const media = clip.media.map((item) => item.url.trim());
-  return (url = clip.url, { markdown, selection } = clip, format) =>
+  return (url = clip.url, { markdown, selection } = clip) =>
     createHash("sha256").update(JSON.stringify({
       url, markdown, selection: selection ?? "", files,
-      ...(media.length && format !== "legacy" ? { media } : {}),
+      ...(media.length ? { media } : {}),
     })).digest("hex");
 }

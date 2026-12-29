@@ -376,6 +376,8 @@ describe("agent card routes & rename synchronization", () => {
     ledger.recordAgentRun({
       runId: "eph-run-1",
       member: "nova",
+      squadId: "media",
+      profileId: "music-compose",
       sessionKey: "agent:nova:subagent:eph:music-compose:1",
       model: "gemini-4-neon",
       provider: "google",
@@ -390,7 +392,8 @@ describe("agent card routes & rename synchronization", () => {
     });
     for (const [member, marker] of [["nova", "music-compose-extra"], ["foreign", "music-compose"]] as const) {
       ledger.recordAgentRun({
-        runId: `foreign-${member}`, member, sessionKey: `agent:${member}:subagent:eph:${marker}:1`,
+        runId: `foreign-${member}`, member, squadId: member === "nova" ? "media" : "other", profileId: marker,
+        sessionKey: `agent:${member}:subagent:eph:${marker}:1`,
         startedAt: dec - 2_000, endedAt: dec, success: true,
         inputTokens: 20, outputTokens: 0, tokens: 20, calls: 1,
       });

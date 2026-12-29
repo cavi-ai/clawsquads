@@ -7,10 +7,18 @@ import { openNotificationState } from "../../src/ledger/ports/notification-state
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createNotificationReconciler, recordNoticeResult, sessionNotice } from "../../src/notifications.js";
+import { buildSquadNotice, SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION } from "../../src/workboard/notice-format.js";
 import { workflowCardKey, workflowCardLabels, type WorkflowBoardCard } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
-const notice = { target, local: true, text: "Review the pending proposal." };
+const built = buildSquadNotice({ kind: "proposal", tone: "info", status: "Pending review", title: "proposal", body: "Review the pending proposal." });
+const notice = {
+  target,
+  local: true,
+  text: built.text,
+  data: built.data,
+  presentation: built.presentation as unknown as Record<string, unknown>,
+};
 const day = 86_400_000;
 
 describe("notification receipts", () => {
@@ -18,7 +26,16 @@ describe("notification receipts", () => {
     const generation = { ...target, storePath: "/session-store" };
     const routed = { ...notice, local: false };
     expect(sessionNotice("event", routed, generation)).toEqual({
-      generation, idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/), notice: { type: "clawsquads", text: notice.text, data: {} }, deliver: {},
+      generation,
+      idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
+      notice: {
+        type: SQUAD_NOTICE_TYPE,
+        viewVersion: SQUAD_NOTICE_VIEW_VERSION,
+        text: notice.text,
+        data: notice.data,
+        presentation: notice.presentation,
+      },
+      deliver: {},
     });
     expect(sessionNotice("event", notice, generation)).not.toHaveProperty("deliver");
     expect(sessionNotice("event", { ...routed, target: { ...target, localOnly: true } }, generation)).not.toHaveProperty("deliver");
@@ -26,23 +43,6 @@ describe("notification receipts", () => {
     for (const field of ["agentId", "sessionKey", "sessionId", "lifecycleRevision"]) {
       expect(sessionNotice("event", routed, { ...generation, [field]: "other" })).toBeUndefined();
     }
-    const structured = {
-      ...routed,
-      noticeType: "squad-notice",
-      viewVersion: 1,
-      data: { version: 1, kind: "card", tone: "success", status: "Completed", title: "Ship" },
-      presentation: { title: "Completed — Ship", tone: "success", blocks: [{ type: "text", text: "Done" }] },
-    };
-    expect(sessionNotice("structured", structured, generation)).toMatchObject({
-      notice: {
-        type: "squad-notice",
-        viewVersion: 1,
-        text: notice.text,
-        data: structured.data,
-        presentation: structured.presentation,
-      },
-      deliver: {},
-    });
   });
 
   it("pins the initiating session and resumes only unfinished deliveries after reopening the ledger", async () => {
@@ -87,9 +87,8 @@ describe("notification receipts", () => {
   it("keeps the host's request time after expiry without inventing one for undelivered requests", () => {
     const database = new DatabaseSync(":memory:");
     try {
-      database.exec("CREATE TABLE gate_prompts (binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL)");
-      database.prepare("INSERT INTO gate_prompts VALUES (?, NULL, ?, 1)").run("held", 800);
       const db = openNotificationState(database);
+      expect(db.reserve("held", 800, 100)).toBe(true);
       expect(db.prompt("held")?.requestedAt).toBeUndefined();
       db.accepted("held", "approval-id", 230);
       expect(db.prompt("held")).toMatchObject({ id: "approval-id", requestedAt: 230 });
@@ -102,13 +101,12 @@ describe("notification receipts", () => {
     }
   });
 
-  it("migrates queued notices and preserves a transcript fallback while channel delivery is pending", () => {
+  it("preserves a transcript fallback while channel delivery is pending", () => {
     const database = new DatabaseSync(":memory:");
     try {
-      database.exec("CREATE TABLE session_notices (id TEXT PRIMARY KEY, pending TEXT, created INTEGER NOT NULL)");
       const routed = { ...notice, local: false };
-      database.prepare("INSERT INTO session_notices VALUES (?, ?, ?)").run("event", JSON.stringify(routed), 100);
       const db = openNotificationState(database);
+      db.queue("event", routed, 100);
       const failed = { status: "failed", stage: "delivery", error: "offline" } as const;
       expect(recordNoticeResult(db, "event", failed, "channel")).toBe("fallback");
       expect(recordNoticeResult(db, "event", { status: "posted", delivered: false }, "fallback")).toBe("retry");

@@ -1,8 +1,7 @@
 // Agent runs: one row per agent run with its model, time and tokens.
 import { rowToAgentRun, toAgentRunRow, type AgentRunRow } from "../ledger-rows.js";
 import type { AgentRunPort, AgentUsageByMember, LedgerAgentRun, ListAgentRunsFilter, SessionUsage } from "../ledger-types.js";
-import { withImmediateTx, withLedger, type LedgerConnection } from "../sqlite-tx.js";
-import type { DatabaseSync } from "node:sqlite";
+import { withLedger, type LedgerConnection } from "../sqlite-tx.js";
 import { UNKNOWN_MODEL, usageModelKey } from "../model-key.js";
 
 type ModelPair = [string | null, string | null];
@@ -40,20 +39,8 @@ export const AGENT_RUNS_DDL = `
         );
         CREATE INDEX IF NOT EXISTS idx_agent_runs_member_ended ON agent_runs(member, ended_at);
         CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs(session_key);
+        CREATE INDEX IF NOT EXISTS idx_agent_runs_profile ON agent_runs(squad_id, profile_id, ended_at);
 `;
-
-export function ensureAgentRunAttribution(db: DatabaseSync): void {
-  const hasColumn = db.prepare("SELECT 1 FROM pragma_table_info('agent_runs') WHERE name = ?");
-  const columns = [["squad_id", "TEXT"], ["profile_id", "TEXT"], ["tool_calls", "INTEGER"]] as const;
-  if (columns.some(([name]) => !hasColumn.get(name))) {
-    withImmediateTx(db, () => {
-      for (const [name, type] of columns) {
-        if (!hasColumn.get(name)) db.exec(`ALTER TABLE agent_runs ADD COLUMN ${name} ${type}`);
-      }
-    });
-  }
-  db.exec("CREATE INDEX IF NOT EXISTS idx_agent_runs_profile ON agent_runs(squad_id, profile_id, ended_at)");
-}
 
 export function agentRunPort(connect: LedgerConnection): AgentRunPort {
   const recordAgentRun = (run: LedgerAgentRun): void => withLedger(connect, undefined, (handle) => {
@@ -161,11 +148,9 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
     const windows = [...new Set(options?.tokenWindows)].filter((start) => start > since);
     const extraTokens = windows.map((_, i) => `SUM(tokens) FILTER (WHERE ended_at >= ?) AS window_${i},`).join(" ");
     const roster = options ? "AND member IN (SELECT value FROM json_each(?))" : "";
-    const scope = options?.squad;
-    const scopeClause = (table: "agent_runs" | "r2") => scope
-      ? `AND (${table}.squad_id = ? OR (${table}.squad_id IS NULL AND ${table}.member IN (SELECT value FROM json_each(?))))`
-      : "";
-    const scopeArgs = scope ? [scope.id, JSON.stringify(scope.includeLegacyFor)] : [];
+    const squadId = options?.squadId;
+    const scopeClause = (table: "agent_runs" | "r2") => squadId !== undefined ? `AND ${table}.squad_id = ?` : "";
+    const scopeArgs = squadId !== undefined ? [squadId] : [];
     const rows = handle
       .prepare(
         `SELECT

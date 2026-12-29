@@ -155,6 +155,8 @@ describe("computeMemberCardStats", () => {
         {
           runId: "ar-eph",
           member: "nova",
+          squadId: "media",
+          profileId: "visual-qa",
           sessionKey: "agent:nova:subagent:eph:visual-qa:123",
           model: "gpt-6.2-sol",
           provider: "openai",
@@ -171,6 +173,8 @@ describe("computeMemberCardStats", () => {
         {
           runId: "ar-other",
           member: "nova",
+          squadId: "media",
+          profileId: "visual-animate",
           sessionKey: "agent:nova:subagent:eph:visual-animate:456",
           startedAt: DEC_20 - 3_000,
           endedAt: DEC_20,

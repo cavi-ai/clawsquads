@@ -107,20 +107,15 @@ async function writeClipInRoot(shared: SharedRoot, clip: Clip, now: Date, prepar
   const hash = hashFor();
   const url = canonicalizeClipUrl(clip.url);
   const media = clip.media.map((item) => item.url.trim());
-  const hashesByUrl = new Map<string, Set<string>>();
+  const hashesByUrl = new Map<string, string>();
   const matches = (key: ClipKey) => {
     if (canonicalizeClipUrl(key.url) !== url) return false;
-    let hashes = hashesByUrl.get(key.url);
-    if (!hashes) {
-      hashes = new Set([key.url === clip.url ? hash : hashFor(key.url)]);
-      if (media.length) hashes.add(hashFor(key.url, undefined, "legacy"));
-      if (clip.legacyText) {
-        hashes.add(hashFor(key.url, clip.legacyText));
-        if (media.length) hashes.add(hashFor(key.url, clip.legacyText, "legacy"));
-      }
-      hashesByUrl.set(key.url, hashes);
+    let expected = hashesByUrl.get(key.url);
+    if (!expected) {
+      expected = key.url === clip.url ? hash : hashFor(key.url);
+      hashesByUrl.set(key.url, expected);
     }
-    return hashes.has(key.hash);
+    return expected === key.hash;
   };
   const files = entries.filter((entry) => entry.isFile && !entry.isSymbolicLink && entry.name.endsWith(".md"));
   const index = await loadClipIndex(shared, files);
@@ -128,7 +123,6 @@ async function writeClipInRoot(shared: SharedRoot, clip: Clip, now: Date, prepar
   const saveIndex = () => shared.write(CLIP_INDEX_PATH, `${JSON.stringify({ clips: Object.fromEntries(index.clips) })}\n`).catch(() => undefined);
   for (const [name, key] of index.clips) {
     if (!matches(key)) continue;
-    // Older hashes omit media. Confirm the saved URL list before deduplicating either format.
     const current = await readClipKey(shared, name);
     if (current && matches(current)) {
       if (current.media.length !== media.length || current.media.some((link, i) => link !== media[i])) continue;

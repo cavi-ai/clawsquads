@@ -121,7 +121,6 @@ export const SWARM_MIME_BY_EXT: Readonly<Record<string, string>> = {
 
 export const SWARM_MAX_SHOT_BYTES = 8 * 1024 * 1024;
 const SWARM_MAX_JSON_BYTES = 1024 * 1024;
-const SWARM_MAX_EVENTS_BYTES = 4 * 1024 * 1024;
 const SWARM_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 const SWARM_SHOT_FILE_RE = /^[a-z0-9][a-z0-9._-]{0,191}\.(png|jpe?g|webp|gif)$/i;
 const MENTION_RE = /@([a-z0-9][a-z0-9_-]{0,47})/gi;
@@ -244,34 +243,6 @@ export function extractScreenshotLines(text: string): { cleanText: string; shots
   return { cleanText: sanitizeSwarmText(stripped), shots };
 }
 
-function parseJsonLines(raw: string): Array<Pick<SwarmBoardEvent, "seq" | "agent" | "text" | "time" | "kind">> {
-  const out: Array<Pick<SwarmBoardEvent, "seq" | "agent" | "text" | "time" | "kind">> = [];
-  const lines = raw.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.trim();
-    if (!line) continue;
-    try {
-      const obj = asRecord(JSON.parse(line));
-      if (!obj) continue;
-      const text = typeof obj.text === "string" ? obj.text : typeof obj.message === "string" ? obj.message : "";
-      const agent = asString(obj.agent) ?? asString(obj.author) ?? asString(obj.from) ?? "worker";
-      const seqNum = typeof obj.seq === "number" && Number.isFinite(obj.seq) ? obj.seq : out.length + 1;
-      const time = asString(obj.time) ?? asString(obj.timestamp) ?? asString(obj.at);
-      out.push({ seq: seqNum, agent, text, ...(time ? { time } : {}), ...(obj.kind === "initialization" ? { kind: "initialization" } : {}) });
-    } catch {
-      // Skip malformed JSONL lines without breaking the rest of the feed.
-    }
-  }
-  out.sort((a, b) => a.seq - b.seq);
-  return out;
-}
-
-function normalizeWorkspaceMode(raw: unknown): string {
-  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  if (value === "share" || value === "branch" || value === "inherit") return value;
-  return "inherit";
-}
-
 function shortModelLabel(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   const slash = raw.lastIndexOf("/");
@@ -294,178 +265,6 @@ async function availableShot(folder: MemberFolder, file: string): Promise<boolea
 function buildSwarmShotUrl(sharedDir: string, runId: string, file: string): string {
   const encoded = Buffer.from(file).toString("base64url");
   return `?swarmShot=${runId}/${encoded}.${shotSignature(sharedDir, runId, encoded)}`;
-}
-
-type RawPlanTask = { id: string; title: string; thread?: string; owner?: string; status: SwarmStatus };
-type RawPlanThread = { id: string; title: string; summary?: string; owner?: string; taskIds: string[]; status?: SwarmStatus };
-
-function parsePlanDoc(plan: Record<string, unknown> | null, runId: string) {
-  const goal = sanitizeSwarmText(asString(plan?.goal) ?? asString(plan?.title) ?? captionFromFile(runId));
-  const engine = asString(plan?.engine) ?? "acp-swarm";
-  const lead = asString(plan?.lead) ?? asString(plan?.coordinator);
-  const createdAt = asString(plan?.createdAt);
-  const syncedAt = asString(plan?.syncedAt) ?? asString(plan?.updatedAt);
-
-  const rawTasks = Array.isArray(plan?.tasks) ? plan.tasks : [];
-  const tasks: RawPlanTask[] = [];
-  for (let i = 0; i < rawTasks.length; i++) {
-    const t = asRecord(rawTasks[i]);
-    if (!t) continue;
-    const id = asString(t.id) ?? `task-${i + 1}`;
-    const title = sanitizeSwarmText(asString(t.title) ?? asString(t.name) ?? id);
-    const thread = asString(t.thread) ?? asString(t.threadId);
-    const owner = asString(t.owner) ?? asString(t.worker) ?? asString(t.assignee);
-    const status = normalizeSwarmStatus(t.status);
-    tasks.push({ id, title, ...(thread ? { thread } : {}), ...(owner ? { owner } : {}), status });
-  }
-
-  const rawThreads = Array.isArray(plan?.threads) ? plan.threads : [];
-  const threads: RawPlanThread[] = [];
-  for (let i = 0; i < rawThreads.length; i++) {
-    const th = asRecord(rawThreads[i]);
-    if (!th) continue;
-    const id = asString(th.id) ?? `thread-${i + 1}`;
-    const title = sanitizeSwarmText(asString(th.title) ?? asString(th.name) ?? id);
-    const summary = asString(th.summary) ?? asString(th.description);
-    const owner = asString(th.owner) ?? asString(th.lead);
-    const taskIds = Array.isArray(th.taskIds)
-      ? th.taskIds.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((s) => s.trim())
-      : [];
-    const status = th.status !== undefined ? normalizeSwarmStatus(th.status) : undefined;
-    threads.push({
-      id,
-      title,
-      ...(summary ? { summary: sanitizeSwarmText(summary) } : {}),
-      ...(owner ? { owner } : {}),
-      taskIds,
-      ...(status ? { status } : {}),
-    });
-  }
-
-  return { goal, engine, lead, createdAt, syncedAt, tasks, threads };
-}
-
-function parseWorkersDoc(workersDoc: Record<string, unknown> | null): { syncedAt?: string; engine?: string; workers: SwarmWorker[] } {
-  const syncedAt = asString(workersDoc?.syncedAt) ?? asString(workersDoc?.updatedAt);
-  const engine = asString(workersDoc?.engine);
-  const list = Array.isArray(workersDoc?.workers) ? workersDoc.workers : Array.isArray(workersDoc?.roster) ? workersDoc.roster : [];
-  const workers: SwarmWorker[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const w = asRecord(list[i]);
-    if (!w) continue;
-    const name = asString(w.name) ?? asString(w.id);
-    if (!name) continue;
-    const role = asString(w.role);
-    const model = shortModelLabel(asString(w.model));
-    const workspace = normalizeWorkspaceMode(w.workspace ?? w.workspaceMode);
-    const status = normalizeSwarmStatus(w.status ?? w.state);
-    const lastActiveAt = asString(w.lastActiveAt) ?? asString(w.updatedAt);
-    workers.push({
-      name,
-      ...(role ? { role } : {}),
-      ...(model ? { model } : {}),
-      workspace,
-      status,
-      ...(lastActiveAt ? { lastActiveAt } : {}),
-    });
-  }
-  return { ...(syncedAt ? { syncedAt } : {}), ...(engine ? { engine } : {}), workers };
-}
-
-function deriveWorkersAndThreads(
-  parsedPlan: ReturnType<typeof parsePlanDoc>,
-  parsedWorkers: ReturnType<typeof parseWorkersDoc>,
-  events: SwarmBoardEvent[],
-): { workers: SwarmWorker[]; threads: SwarmThread[] } {
-  const workerMap = new Map<string, SwarmWorker>();
-  for (const w of parsedWorkers.workers) {
-    workerMap.set(w.name.toLowerCase(), { ...w });
-  }
-  for (const ev of events) {
-    if (ev.kind === "initialization") continue;
-    const key = ev.agent.toLowerCase();
-    let entry = workerMap.get(key);
-    if (!entry) {
-      entry = { name: ev.agent, workspace: "inherit", status: "waiting" };
-      workerMap.set(key, entry);
-    }
-    entry.lastSeq = ev.seq;
-    if (ev.time) entry.lastActiveAt = ev.time;
-    if (ev.statusTag === "done") entry.status = "done";
-    else if (ev.statusTag === "blocked") entry.status = "blocked";
-    else if (entry.status === "waiting") entry.status = "working";
-  }
-
-  const taskStatusOverrides = new Map<string, SwarmStatus>();
-  for (const task of parsedPlan.tasks) {
-    let status = task.status;
-    for (const ev of events) {
-      if (!ev.statusTag || ev.kind === "initialization") continue;
-      if (ev.text.toLowerCase().includes(task.id.toLowerCase())) {
-        status = ev.statusTag;
-      }
-    }
-    if (status === "waiting" && task.owner) {
-      const ownerStatus = workerMap.get(task.owner.toLowerCase())?.status;
-      if (ownerStatus === "working" || ownerStatus === "done" || ownerStatus === "blocked") {
-        status = ownerStatus;
-      }
-    }
-    taskStatusOverrides.set(task.id, status);
-  }
-
-  const threads: SwarmThread[] = parsedPlan.threads.map((th) => {
-    const memberTasks = parsedPlan.tasks
-      .filter((t) => th.taskIds.includes(t.id) || t.thread === th.id)
-      .map((t) => ({ ...t, status: taskStatusOverrides.get(t.id) ?? t.status }));
-    const totalTasks = memberTasks.length;
-    const doneTasks = memberTasks.filter((t) => t.status === "done").length;
-    const blockedTasks = memberTasks.filter((t) => t.status === "blocked").length;
-    const workingTasks = memberTasks.filter((t) => t.status === "working").length;
-    let status: SwarmStatus = th.status ?? "waiting";
-    if (blockedTasks > 0) status = "blocked";
-    else if (totalTasks > 0 && doneTasks === totalTasks) status = "done";
-    else if (workingTasks > 0 || doneTasks > 0) status = "working";
-    else if (th.owner) {
-      const ownerStatus = workerMap.get(th.owner.toLowerCase())?.status;
-      if (ownerStatus) status = ownerStatus;
-    }
-    const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : status === "done" ? 100 : 0;
-    return {
-      id: th.id,
-      title: th.title,
-      ...(th.summary ? { summary: th.summary } : {}),
-      ...(th.owner ? { owner: th.owner } : {}),
-      status,
-      totalTasks,
-      doneTasks,
-      blockedTasks,
-      workingTasks,
-      progress,
-      tasks: memberTasks,
-    };
-  });
-
-  if (!threads.length && parsedPlan.tasks.length) {
-    const fallbackTasks = parsedPlan.tasks.map((t) => ({ ...t, status: taskStatusOverrides.get(t.id) ?? t.status }));
-    const doneTasks = fallbackTasks.filter((t) => t.status === "done").length;
-    const blockedTasks = fallbackTasks.filter((t) => t.status === "blocked").length;
-    const workingTasks = fallbackTasks.filter((t) => t.status === "working").length;
-    const status: SwarmStatus = blockedTasks > 0 ? "blocked" : doneTasks === fallbackTasks.length ? "done" : workingTasks > 0 || doneTasks > 0 ? "working" : "waiting";
-    threads.push({
-      id: "main-thread",
-      title: parsedPlan.goal,
-      status,
-      totalTasks: fallbackTasks.length,
-      doneTasks,
-      blockedTasks,
-      workingTasks,
-      progress: Math.round((doneTasks / fallbackTasks.length) * 100),
-      tasks: fallbackTasks,
-    });
-  }
-
-  return { workers: [...workerMap.values()], threads };
 }
 
 function projectSwarmState(state: SwarmRunState): { workers: SwarmWorker[]; threads: SwarmThread[] } {
@@ -510,28 +309,15 @@ function projectSwarmState(state: SwarmRunState): { workers: SwarmWorker[]; thre
   return { workers, threads };
 }
 
-async function readLegacyRun(folder: MemberFolder, runDir: string, runId: string) {
-  const plan = await readSwarmJson(folder, `${runDir}/${SWARM_FILES.plan}`);
-  if (!plan || plan.schema !== undefined || (plan.schemaVersion !== undefined && plan.schemaVersion !== 1)) return;
-  const [workers, rawEvents, viewState] = await Promise.all([
-    readSwarmJson(folder, `${runDir}/${SWARM_FILES.workers}`),
-    folder.readText(`${runDir}/${SWARM_FILES.events}`, { maxBytes: SWARM_MAX_EVENTS_BYTES }).catch(() => ""),
-    readSwarmJson(folder, `${runDir}/view-state.json`),
-  ]);
-  return { plan: parsePlanDoc(plan, runId), workers: parseWorkersDoc(workers), rawEntries: parseJsonLines(rawEvents), syncedAt: asString(viewState?.syncedAt) };
-}
-
 async function readSingleRun(folder: MemberFolder, manifest: SquadManifest, runId: string, synced?: SwarmRunState): Promise<SwarmRunDetail | undefined> {
   const runDir = `swarms/${runId}`;
   const canonical = synced?.runId === runId ? { ok: true as const, state: synced } : await readSquadSwarmState(manifest, runId);
-  const view = canonical.ok
-    ? { state: canonical.state, rawEntries: canonical.state.feed }
-    : await readLegacyRun(folder, runDir, runId);
-  if (!view) return;
+  if (!canonical.ok) return;
+  const state = canonical.state;
 
   // Canonical captures come from the validated, full transcript. The compact
   // feed is only the most recent window, and sequence numbers can repeat.
-  const events: SwarmBoardEvent[] = view.rawEntries.map(entry => {
+  const events: SwarmBoardEvent[] = state.feed.map(entry => {
     const cleanText = sanitizeSwarmText(entry.text.replace(SCREENSHOT_LINE_RE, ""));
     return {
       seq: entry.seq,
@@ -544,14 +330,10 @@ async function readSingleRun(folder: MemberFolder, manifest: SquadManifest, runI
       shots: [],
     };
   });
-  const eventCount = "state" in view ? view.state.eventCount : events.length;
-  const captures = "state" in view ? view.state.screenshots : view.rawEntries.flatMap((entry, eventIndex) =>
-    extractScreenshotLines(entry.text).shots.map(({ file, caption }) => ({
-      eventIndex, seq: entry.seq, agent: entry.agent, time: entry.time, caption, path: file,
-    })));
+  const eventCount = state.eventCount;
   const screenshots: SwarmShotRef[] = [];
   const availability = new Map<string, boolean>();
-  for (const capture of captures) {
+  for (const capture of state.screenshots) {
     const target = path.resolve(manifest.sharedDir, runDir, capture.path);
     if (!isInside(manifest.sharedDir, target)) continue;
     const file = path.relative(manifest.sharedDir, target);
@@ -566,17 +348,8 @@ async function readSingleRun(folder: MemberFolder, manifest: SquadManifest, runI
     event?.shots.push({ id, caption, url, available });
   }
 
-  const syncIssue = "state" in view ? swarmSyncIssue(manifest, view.state.plan) : "Read-only run. Export a new run to sync.";
-  const details = "state" in view
-    ? await canonicalRunDetail(folder, runDir, view.state)
-    : {
-      goal: view.plan.goal,
-      engine: view.workers.engine ?? view.plan.engine,
-      lead: view.plan.lead,
-      createdAt: view.plan.createdAt,
-      syncedAt: view.syncedAt ?? view.workers.syncedAt ?? view.plan.syncedAt,
-      ...deriveWorkersAndThreads(view.plan, view.workers, events),
-    };
+  const syncIssue = swarmSyncIssue(manifest, state.plan);
+  const details = await canonicalRunDetail(folder, runDir, state);
   const { workers, threads } = details;
 
   return {
@@ -615,12 +388,10 @@ async function canonicalRunDetail(folder: MemberFolder, runDir: string, state: S
 async function readRunSummary(folder: MemberFolder, runId: string): Promise<SwarmRunSummary | undefined> {
   const runDir = `swarms/${runId}`;
   const plan = await readSwarmJson(folder, `${runDir}/${SWARM_FILES.plan}`);
-  if (!plan) return;
-  const canonical = plan.schema === SWARM_PLAN_SCHEMA;
-  if (canonical ? plan.runId !== runId : plan.schema !== undefined || (plan.schemaVersion !== undefined && plan.schemaVersion !== 1)) return;
+  if (!plan || plan.schema !== SWARM_PLAN_SCHEMA || plan.runId !== runId) return;
   const goal = asRecord(plan.goal);
-  const name = asString(goal?.line) ?? asString(goal?.title) ?? asString(plan.goal) ?? asString(plan.title);
-  const saved = await folder.stat(`${runDir}/${canonical ? SWARM_FILES.state : "view-state.json"}`).catch(() => undefined);
+  const name = asString(goal?.line) ?? asString(goal?.title);
+  const saved = await folder.stat(`${runDir}/${SWARM_FILES.state}`).catch(() => undefined);
   return {
     runId,
     goal: sanitizeSwarmText(name ?? captionFromFile(runId)),

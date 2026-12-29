@@ -155,6 +155,7 @@ describe("native Control UI plugin", () => {
         ui: {
           registerPanel: noop,
           registerAccessory: noop,
+          registerNoticeView: noop,
           registerWidget: (widget: { id: string; mount: Function }) => {
             widgets.set(widget.id, widget.mount);
             return () => widgets.delete(widget.id);
@@ -197,7 +198,7 @@ describe("native Control UI plugin", () => {
       const noop = () => () => {};
       const host = {
         request: (_method: string, params: { squadId: string }) => Promise.resolve({ squad: { id: params.squadId, name: params.squadId, members: [], workflows: [], skin: skins[params.squadId] } }),
-        ui: { registerPanel: noop, registerAccessory: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
+        ui: { registerPanel: noop, registerAccessory: noop, registerNoticeView: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
       } as unknown as ControlUiHost;
       const dispose = activate(host);
       const container = makeNode("div");
@@ -318,6 +319,7 @@ describe("native Control UI plugin", () => {
             accessories.set(a.id, a);
             return () => accessories.delete(a.id);
           },
+          registerNoticeView: () => () => {},
           registerWidget: (w: { id: string; label: string; mount: Function }) => {
             widgets.set(w.id, w);
             return () => widgets.delete(w.id);
@@ -443,7 +445,7 @@ describe("native Control UI plugin", () => {
       }));
       const host = { request, connection: { canGrant: true }, ui: {
         registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
-        registerAccessory: noop, registerWidget: noop,
+        registerAccessory: noop, registerNoticeView: noop, registerWidget: noop,
       } } as unknown as ControlUiHost;
       const dispose = activate(host);
       const container = makeNode("div");
@@ -486,7 +488,7 @@ describe("native Control UI plugin", () => {
         return () => events.off(event, listener);
       }, ui: {
         registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
-        registerAccessory: noop, registerWidget: noop,
+        registerAccessory: noop, registerNoticeView: noop, registerWidget: noop,
       } } as unknown as ControlUiHost;
       const dispose = activate(host);
       const container = makeNode("div");
@@ -537,6 +539,7 @@ describe("native Control UI plugin", () => {
         ui: {
           registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
           registerAccessory: noop,
+          registerNoticeView: noop,
           registerWidget: noop,
         },
       } as unknown as ControlUiHost;
@@ -595,6 +598,7 @@ describe("native Control UI plugin", () => {
         ui: {
           registerPanel: () => () => {},
           registerAccessory: () => () => {},
+          registerNoticeView: () => () => {},
           registerWidget: (w: { id: string; label: string; mount: Function }) => {
             widgets.set(w.id, w);
             return () => widgets.delete(w.id);

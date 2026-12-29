@@ -16,7 +16,7 @@ describe("buildLiveData: member budgets", () => {
   it("carries each budgeted member's use in its period and whether new cards are paused", async () => {
     const r = runner({ "agents list": async () => ok({ agents: [] }), "workboard list": async () => ok({ cards: [] }) });
     const store = testLedger();
-    store.recordAgentRun({ runId: "run-1", member: "atlas", startedAt: 1, endedAt: 99, success: true, inputTokens: 60, outputTokens: 40, tokens: 100, calls: 1 });
+    store.recordAgentRun({ runId: "run-1", member: "atlas", squadId: "delivery-team", startedAt: 1, endedAt: 99, success: true, inputTokens: 60, outputTokens: 40, tokens: 100, calls: 1 });
     const budgeted = manifest();
     budgeted.coordinator.budget = { tokens: 100, period: "week" };
     const live = await buildLiveData(budgeted, workspaces, { run: r.run, now: () => 1234, ledger: ledgerDeps(store, r.run, () => 1234) });
@@ -29,8 +29,8 @@ describe("buildLiveData: squad budget", () => {
   const budgetOf = async (budget: { tokens: number; period: "day" | "week" | "month"; warnAt?: number } | undefined) => {
     const r = runner({ "agents list": async () => ok({ agents: [] }), "workboard list": async () => ok({ cards: [] }) });
     const store = testLedger();
-    store.recordAgentRun({ runId: "run-1", member: "atlas", startedAt: 1, endedAt: 99, success: true, inputTokens: 60, outputTokens: 40, tokens: 100, calls: 1 });
-    store.recordAgentRun({ runId: "run-2", member: "vale", startedAt: 1, endedAt: 99, success: true, inputTokens: 30, outputTokens: 20, tokens: 50, calls: 1 });
+    store.recordAgentRun({ runId: "run-1", member: "atlas", squadId: "delivery-team", startedAt: 1, endedAt: 99, success: true, inputTokens: 60, outputTokens: 40, tokens: 100, calls: 1 });
+    store.recordAgentRun({ runId: "run-2", member: "vale", squadId: "delivery-team", startedAt: 1, endedAt: 99, success: true, inputTokens: 30, outputTokens: 20, tokens: 50, calls: 1 });
     store.recordAgentRun({ runId: "run-3", member: "stranger", startedAt: 1, endedAt: 99, success: true, inputTokens: 900, outputTokens: 0, tokens: 900, calls: 1 });
     const squad = manifest();
     if (budget) squad.budget = budget;
@@ -57,7 +57,7 @@ describe("buildLiveData", () => {
       ] }); },
     });
     const store = testLedger();
-    store.recordAgentRun({ runId: "run-1", member: "atlas", model: "m1", startedAt: 1, endedAt: 99, success: true, inputTokens: 60, outputTokens: 40, tokens: 100, calls: 2 });
+    store.recordAgentRun({ runId: "run-1", member: "atlas", squadId: "delivery-team", model: "m1", startedAt: 1, endedAt: 99, success: true, inputTokens: 60, outputTokens: 40, tokens: 100, calls: 2 });
     const live = await buildLiveData(manifest(), workspaces, { run: r.run, now: () => 1234, ledger: ledgerDeps(store, r.run, () => 1234) });
     expect(live.at).toBe(1234);
     expect(live.gateway).toMatchObject({ ok: true, data: { atlas: { known: true, workspaceMatches: true, model: "m1", workspace: "/s/private/atlas" }, vale: { known: false, workspaceMatches: false } } });

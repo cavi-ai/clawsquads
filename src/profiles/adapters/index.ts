@@ -253,7 +253,7 @@ export const capabilityV1ProfileAdapter: ProfileAdapter = {
     });
   },
   toExternal(profile: PortableProfile) {
-    const { providers: sourceProviders, servers, hostTools: nativeTools, host_tools: legacyTools, ...fields } = profile;
+    const { providers: sourceProviders, servers, hostTools: nativeTools, ...fields } = profile;
     const providers: Record<string, Record<string, Record<string, never>>> = Object.create(null);
     for (const [server, tools] of Object.entries(sourceProviders ?? {})) {
       const names = Array.isArray(tools) ? tools : Object.keys(tools);
@@ -275,7 +275,7 @@ export const capabilityV1ProfileAdapter: ProfileAdapter = {
         }
       }
     }
-    const hostTools = [...new Set([...(nativeTools ?? []), ...(legacyTools ?? [])])];
+    const hostTools = [...new Set(nativeTools ?? [])];
     return {
       ...fields,
       providers,

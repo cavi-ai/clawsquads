@@ -270,7 +270,7 @@ export function lookupNativeWorkboardBoard(
  * - internal board card (`agent:<id>:clawsquads:<squadId>:card:<cardId>`)
  * - OpenClaw Workboard card (`agent:<id>:subagent:workboard-<boardId>-<cardId>`)
  *
- * Native card UUIDs delimit the board ID. Legacy keys use the longest known board prefix.
+ * Native card UUIDs delimit the board ID. Non-UUID card keys use the longest known board prefix.
  */
 export function sessionSquadId(
   sessionKey: string | undefined,

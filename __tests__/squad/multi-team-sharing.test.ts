@@ -589,7 +589,7 @@ describe("Option B multi-team shared specialists", () => {
 
     const old = now - 40 * 86_400_000;
     ledger.recordStamp({ member: "sage", at: old, skills: [] });
-    ledger.recordAgentRun({ runId: "legacy", member: "private-ops", startedAt: old - 1000, endedAt: old,
+    ledger.recordAgentRun({ runId: "prior", member: "private-ops", squadId: home.id, startedAt: old - 1000, endedAt: old,
       success: true, inputTokens: 2, outputTokens: 1, tokens: 3, calls: 1 });
 
     const homeLive = await buildLiveData(home, {}, {

@@ -27,7 +27,7 @@ import {
 } from "./direct-state.js";
 import {
   WORKFLOW_APPROVAL_LABEL, buildWorkflowStepCardSpec, isWorkflowApprovalHeld,
-  latestWorkflowCards, recordedWorkflowRevision, withWorkflowRunLock, workflowCardLabels,
+  latestWorkflowCards, withWorkflowRunLock, workflowCardLabels,
 } from "../workflow-run.js";
 
 export { directRunsDir, latestDirectRunNumber, loadDirectWorkflowRun } from "./direct-state.js";
@@ -147,17 +147,14 @@ async function ensureBoardReady(options: DirectWorkflowOptions): Promise<void> {
   }
 }
 
-/** Find mirrors owned by this checkpoint. A legacy held card was written after the checkpoint. */
+/** Find mirrors owned by this checkpoint. */
 export function directRunMirrorCards(state: DirectWorkflowRunState, cards: readonly WorkboardCardRecord[]): Map<string, string> {
   const ids = new Map<string, string>();
   for (const card of cards) {
     if ((card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) continue;
     const link = workflowLinkOfCard(card);
     if (!link || link.squadId !== state.squadId || link.workflowId !== state.workflowId || link.run !== state.run || typeof card.id !== "string") continue;
-    const legacyHold = state.pendingApproval?.stepId === link.stepId && card.agentId === state.pendingApproval.runner &&
-      isWorkflowApprovalHeld(card) && typeof card.createdAt === "number" && card.createdAt >= state.updatedAt &&
-      recordedWorkflowRevision([card]) === state.revision;
-    if (isDirectWorkflowCard(card, link) || (legacyHold && !ids.has(link.stepId))) ids.set(link.stepId, card.id);
+    if (isDirectWorkflowCard(card, link)) ids.set(link.stepId, card.id);
   }
   return ids;
 }

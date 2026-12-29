@@ -51,6 +51,14 @@ Run `pnpm typecheck` and `pnpm lint` before you push.
 | `__tests__/` | Tests |
 | `openclaw.plugin.json` | Plugin manifest and configuration schema |
 
+## Engineering standards
+
+- Zero legacy fallbacks, backwards-compatibility shims, or SQLite `ALTER TABLE` / `pragma_table_info` schema migrations in `src/` or `index.ts`.
+- Every file under `src/`, `scripts/`, `bin/`, `__tests__/`, and `tour/` stays at 700 lines or fewer.
+- Every function under `src/` stays at 200 lines or fewer.
+- Every test proves real behavior, a failure mode, or a contract boundary. Delete tests that only cover removed code.
+- Enforced automatically by `__tests__/file-size.test.ts` and CI.
+
 ## Making a change
 
 1. Branch from `main`.

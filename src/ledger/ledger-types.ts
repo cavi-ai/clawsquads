@@ -164,7 +164,7 @@ export type AgentRunPort = {
   usageByMember(since: number, options?: {
     members: readonly string[];
     tokenWindows?: readonly number[];
-    squad?: { id: string; includeLegacyFor: readonly string[] };
+    squadId?: string;
   }): AgentUsageByMember;
 };
 

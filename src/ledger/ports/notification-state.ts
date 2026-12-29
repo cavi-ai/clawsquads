@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OpenClawPluginApi } from "../../../api.js";
+import type { SquadNoticeData } from "../../workboard/notice-format.js";
 import { withImmediateTx } from "../sqlite-tx.js";
 
 export type NoticeGeneration = NonNullable<Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["captureSessionGeneration"]>>>;
@@ -11,10 +12,8 @@ export type PendingNotice = {
   local: boolean;
   squad?: string;
   systemEvent?: string;
-  noticeType?: string;
-  viewVersion?: number;
-  data?: Record<string, unknown>;
-  presentation?: Record<string, unknown>;
+  data: SquadNoticeData;
+  presentation: Record<string, unknown>;
 };
 export type NoticeDelivery = "channel" | "transcript" | "skipped" | "superseded";
 export type NotificationState = ReturnType<typeof openNotificationState>;
@@ -35,18 +34,6 @@ export function openNotificationState(db: DatabaseSync) {
       binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL, requested_at INTEGER
     );
   `);
-  const hasDelivery = db.prepare("SELECT 1 FROM pragma_table_info('session_notices') WHERE name = 'delivery'");
-  if (!hasDelivery.get()) {
-    withImmediateTx(db, () => {
-      if (!hasDelivery.get()) db.exec("ALTER TABLE session_notices ADD COLUMN delivery TEXT");
-    });
-  }
-  const hasRequestedAt = db.prepare("SELECT 1 FROM pragma_table_info('gate_prompts') WHERE name = 'requested_at'");
-  if (!hasRequestedAt.get()) {
-    withImmediateTx(db, () => {
-      if (!hasRequestedAt.get()) db.exec("ALTER TABLE gate_prompts ADD COLUMN requested_at INTEGER");
-    });
-  }
   const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");

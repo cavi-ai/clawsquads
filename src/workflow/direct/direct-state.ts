@@ -3,7 +3,6 @@ import path from "node:path";
 import { resolveStateDir } from "../../../api.js";
 import { listProjects, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
-import { cliCommandTimeoutMs } from "../../runners/claws-add-runner.js";
 import { executionOwnerExited } from "../../runners/execution-owner.js";
 import { workflowRevision } from "../workflow-run.js";
 
@@ -11,7 +10,6 @@ export const DEFAULT_STEP_TIMEOUT_SECONDS = 600;
 export const DIRECT_INTERRUPTED_MESSAGE = "The run stopped before its result was recorded. Review its agent sessions before starting again.";
 export const SAFE_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
-const LEGACY_RECOVERY_MS = 2 * cliCommandTimeoutMs(["agent", "--timeout", String(DEFAULT_STEP_TIMEOUT_SECONDS)]);
 
 export type DirectStepState = {
   status: "done" | "failed" | "skipped";
@@ -110,14 +108,13 @@ export async function saveRunState(state: DirectWorkflowRunState, stateDir?: str
   if (terminal(state)) await archiveRunFile(file);
 }
 
-function wasInterrupted(state: DirectWorkflowRunState, now: number): boolean {
-  return state.status === "running" &&
-    (executionOwnerExited(state) ?? now - state.updatedAt > LEGACY_RECOVERY_MS);
+function wasInterrupted(state: DirectWorkflowRunState): boolean {
+  return state.status === "running" && executionOwnerExited(state) === true;
 }
 
 /** Called with the checkpoint lock held. An uncertain step is never replayed. */
 export async function recoverDirectRun(state: DirectWorkflowRunState, now: number, stateDir?: string): Promise<void> {
-  if (!wasInterrupted(state, now)) return;
+  if (!wasInterrupted(state)) return;
   state.status = "interrupted";
   state.updatedAt = now;
   await saveRunState(state, stateDir);
@@ -155,7 +152,7 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
     }
     const binding = workflows.get(state.workflowId);
     if (!binding) continue;
-    if (wasInterrupted(state, now)) {
+    if (wasInterrupted(state)) {
       state = await withWriteLock(file, async () => {
         const current = await readRunFile(file);
         if (current) await recoverDirectRun(current, now, stateDir);

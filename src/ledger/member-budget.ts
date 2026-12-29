@@ -31,7 +31,7 @@ export function readBudgetUsage(
   const since = Math.min(...windows);
   const owned = roster.map((member) => member.id);
   const ids = [...new Set([...owned, ...listSharedMembers(manifest).map((ref) => ref.id)])];
-  const usage = ledger.usageByMember(since, { members: ids, tokenWindows: windows, squad: { id: manifest.id, includeLegacyFor: owned } });
+  const usage = ledger.usageByMember(since, { members: ids, tokenWindows: windows, squadId: manifest.id });
   if (!manifest.budget) return { usage, members };
   const { tokens, period, warnAt } = manifest.budget;
   const used = ids.reduce((sum, id) => sum + tokensFrom(usage, id, since, now - PERIOD_MS[period]), 0);

@@ -108,11 +108,6 @@ function renderBlock(block: NoticeBlock): HTMLElement {
   return pre;
 }
 
-function readNoticeData(raw: Record<string, unknown>): SquadNoticeData | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  return raw as SquadNoticeData;
-}
-
 export function mountNoticeView(
   container: HTMLElement,
   initialContext: ControlUiViewContext<NoticeProps>,
@@ -135,63 +130,52 @@ export function mountNoticeView(
   const render = (ctx: ControlUiViewContext<NoticeProps>) => {
     if (disposed) return;
     disposeHandles();
-    const data = readNoticeData(ctx.props.data);
-    const tone: NoticeTone = data?.tone && VALID_TONES.has(data.tone) ? data.tone : "neutral";
+    const data = ctx.props.data as SquadNoticeData;
+    const tone: NoticeTone = data.tone && VALID_TONES.has(data.tone) ? data.tone : "neutral";
     const card = el("div", "cs-native-notice");
 
-    if (data && (typeof data.title === "string" || typeof data.status === "string" || Array.isArray(data.sections))) {
-      const header = el("div", "cs-native-notice__header");
-      if (typeof data.memberId === "string" && data.memberId && typeof host.components?.mountAgentAvatar === "function") {
-        const avatarSlot = el("div", "cs-native-notice__avatar");
-        const handle = host.components.mountAgentAvatar(avatarSlot, {
-          agentId: data.memberId,
-          label: typeof data.memberName === "string" && data.memberName ? data.memberName : data.memberId,
-        });
-        handles.push(handle as ControlUiComponentHandle<never>);
-        header.append(avatarSlot);
-      }
+    const header = el("div", "cs-native-notice__header");
+    if (data.memberId) {
+      const avatarSlot = el("div", "cs-native-notice__avatar");
+      const handle = host.components.mountAgentAvatar(avatarSlot, {
+        agentId: data.memberId,
+        label: data.memberName || data.memberId,
+      });
+      handles.push(handle as ControlUiComponentHandle<never>);
+      header.append(avatarSlot);
+    }
 
-      const heading = el("div", "cs-native-notice__title-wrap");
-      if (typeof data.status === "string" && data.status) {
-        heading.append(el("span", `cs-native-notice__badge cs-native-notice__badge--${tone}`, data.status));
-      }
-      if (typeof data.title === "string" && data.title) {
-        heading.append(el("h4", "cs-native-notice__title", data.title));
-      }
-      header.append(heading);
-      card.append(header);
+    const heading = el("div", "cs-native-notice__title-wrap");
+    if (data.status) {
+      heading.append(el("span", `cs-native-notice__badge cs-native-notice__badge--${tone}`, data.status));
+    }
+    if (data.title) {
+      heading.append(el("h4", "cs-native-notice__title", data.title));
+    }
+    header.append(heading);
+    card.append(header);
 
-      const metaParts = [
-        typeof data.squadName === "string" ? data.squadName : data.squadId,
-        typeof data.memberName === "string" ? data.memberName : data.memberId,
-        typeof data.cardId === "string" ? `card ${data.cardId}` : undefined,
-      ].filter((part): part is string => typeof part === "string" && part.length > 0);
-      if (metaParts.length > 0) {
-        card.append(el("div", "cs-native-notice__meta", metaParts.join(" · ")));
-      }
+    const metaParts = [
+      data.squadName ?? data.squadId,
+      data.memberName ?? data.memberId,
+      data.cardId ? `card ${data.cardId}` : undefined,
+    ].filter((part): part is string => Boolean(part));
+    if (metaParts.length > 0) {
+      card.append(el("div", "cs-native-notice__meta", metaParts.join(" · ")));
+    }
 
-      const sections = Array.isArray(data.sections) ? data.sections : [];
-      if (sections.length > 0) {
-        const body = el("div", "cs-native-notice__body");
-        for (const section of sections) {
-          if (typeof section.label === "string" && section.label) {
-            body.append(el("div", "cs-native-notice__section-label", section.label));
-          }
-          if (Array.isArray(section.blocks)) {
-            for (const block of section.blocks) body.append(renderBlock(block));
-          }
+    const sections = data.sections ?? [];
+    if (sections.length > 0) {
+      const body = el("div", "cs-native-notice__body");
+      for (const section of sections) {
+        if (section.label) {
+          body.append(el("div", "cs-native-notice__section-label", section.label));
         }
-        card.append(body);
-      } else if (typeof data.summary === "string" && data.summary) {
-        card.append(el("p", "cs-native-notice__para", data.summary));
+        for (const block of section.blocks) body.append(renderBlock(block));
       }
-    } else {
-      const fallbackText = typeof data?.summary === "string"
-        ? data.summary
-        : typeof data?.title === "string"
-          ? data.title
-          : "Squad notification recorded.";
-      card.append(el("p", "cs-native-notice__para", fallbackText));
+      card.append(body);
+    } else if (data.summary) {
+      card.append(el("p", "cs-native-notice__para", data.summary));
     }
 
     const footer = el("div", "cs-native-notice__footer");
