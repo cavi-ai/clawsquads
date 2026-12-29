@@ -1,0 +1,29 @@
+{
+  "name": "without a system agent squad_apply is refused and the proposal waits in the tab",
+  "squads": [
+    "studio"
+  ],
+  "steps": [
+    {
+      "hook": "before_tool_call",
+      "tool": "squad_apply",
+      "agent": "studio-lead",
+      "params": {
+        "proposalId": "any"
+      },
+      "expect": {
+        "block": "No system agent is set on this gateway, so squad_apply is unavailable."
+      }
+    },
+    {
+      "call": "squad_apply",
+      "agent": "studio-lead",
+      "params": {
+        "proposalId": "any"
+      },
+      "expect": {
+        "error": "No system agent is set on this gateway, so squad_apply is unavailable."
+      }
+    }
+  ]
+}

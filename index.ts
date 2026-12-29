@@ -386,7 +386,10 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
         auditScheduler?.trigger(squadId);
         const manifest = registry.list().find((entry) => entry.manifest?.id === squadId)?.manifest;
         if (!manifest) return;
-        const result = await reviewWaitingBranches({ run, git: cliGitPort(), ledger, callGateway, readHostConfig }, manifest);
+        const result = await reviewWaitingBranches({
+          run, git: cliGitPort(), ledger, callGateway, readHostConfig,
+          squadForMember: (id) => registry.byMember(id)?.manifest,
+        }, manifest);
         for (const error of result.errors) api.logger.warn(`clawsquads: branch review for ${squadId}: ${error.slice(0, 300)}`);
       },
     });

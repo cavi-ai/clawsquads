@@ -8,7 +8,6 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
 import { resolveStateDir } from "../../api.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
-import { listWorkflows } from "../manifest/squad-manifest.js";
 import type {
   BoardAttachmentRecord,
   HostReply,
@@ -26,7 +25,7 @@ import {
   validateTextAttachmentBase64,
 } from "./internal-board-attachments.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
-import { listFirstClassMembers } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listWorkflows } from "../manifest/squad-manifest.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { cliCommandTimeoutMs } from "../runners/claws-add-runner.js";
 import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
@@ -38,6 +37,7 @@ import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";
 import { missingHandoffInputs } from "./handoff-receipts.js";
+import { signalWrite } from "./internal-board-observers.js";
 
 const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
 const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -525,12 +525,14 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
   const withBoard: BoardTx = async (boardId, fn) => {
     if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
     try {
-      return await withBoardFileLock(boardFilePath(boardsDir, boardId), async () => {
+      const committed = await withBoardFileLock(boardFilePath(boardsDir, boardId), async () => {
         const cards = await readBoardCardsFile(boardsDir, boardId);
         const { result, save } = await fn(cards);
         if (save) await writeBoardCardsFile(boardsDir, boardId, save);
-        return result;
+        return { result, save, cards };
       });
+      if (committed.save) signalWrite(ctx.run, boardId, committed.cards, committed.save);
+      return committed.result;
     } catch (error) {
       return refused(formatErrorMessage(error));
     }

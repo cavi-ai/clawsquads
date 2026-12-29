@@ -1,0 +1,73 @@
+{
+  "name": "an assigned card is read back by its squad; another squad, a missing card and an outsider are refused",
+  "squads": [
+    "studio",
+    "mint"
+  ],
+  "steps": [
+    {
+      "call": "squad_assign",
+      "agent": "studio-lead",
+      "params": {
+        "member": "studio-dev",
+        "task": "Write the changelog"
+      },
+      "save": {
+        "card": "card.cardId"
+      },
+      "expect": {
+        "text": [
+          "for studio-dev on board studio: Write the changelog"
+        ]
+      }
+    },
+    {
+      "call": "squad_card_status",
+      "agent": "studio-dev",
+      "params": {
+        "cardId": "$card"
+      },
+      "expect": {
+        "text": [
+          ": todo (agent studio-dev) — Write the changelog"
+        ],
+        "details": {
+          "card": {
+            "status": "todo",
+            "boardId": "studio"
+          }
+        }
+      }
+    },
+    {
+      "call": "squad_card_status",
+      "agent": "mint-lead",
+      "params": {
+        "cardId": "$card"
+      },
+      "expect": {
+        "error": "is not on squad mint's board."
+      }
+    },
+    {
+      "call": "squad_card_status",
+      "agent": "studio-lead",
+      "params": {
+        "cardId": "missing-card"
+      },
+      "expect": {
+        "error": "Card missing-card was not found"
+      }
+    },
+    {
+      "call": "squad_card_status",
+      "agent": "stranger",
+      "params": {
+        "cardId": "$card"
+      },
+      "expect": {
+        "error": "Agent \"stranger\" is not a member of any squad"
+      }
+    }
+  ]
+}

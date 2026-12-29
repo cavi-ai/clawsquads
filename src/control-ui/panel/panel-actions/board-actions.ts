@@ -30,6 +30,7 @@ function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
     hostConfig,
     readHostConfig: deps.readHostConfig,
     squadForMember,
+    ledger: deps.ledger,
     workboard: deps.workboard,
     boardRegistry: deps.boardAdapters,
     stateDir: deps.boardStateDir,
@@ -99,6 +100,11 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
   if (refusal) return fail(refusal);
   const issue = await acpDispatchIssue(manifest, [built.spec.agentId], deps.readHostConfig?.());
   if (issue) return { ok: false, errors: [issue] };
+  const origin = await deps.authorizeAssignment?.();
+  if (deps.authorizeAssignment && !origin) return fail("OpenClaw could not verify this conversation. Reopen it and try again.");
+  const notices = origin && deps.ledger?.notificationState();
+  if (origin && !notices) return fail("Session notifications are unavailable. No task was created.");
+  const assignedAt = (deps.now ?? Date.now)();
   const created = usePort
     ? await port.createCard(built.spec)
     : deps.createCard === createSquadCard
@@ -108,6 +114,16 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
     return { ok: false, errors: created.errors };
   }
   const cardId = usePort ? (created as { ok: true; value: { cardId: string } }).value.cardId : (created as { ok: true; cardId: string }).cardId;
+  if (origin && notices) {
+    // A fast worker can finish inside startCard. Bind the host-approved generation first.
+    try {
+      if (!notices.rememberAssignment(manifest.id, cardId, origin, manifest.modelRouting === "local-only", assignedAt)) {
+        return { ok: true, cardId, started: false, startError: "This task already belongs to a conversation." };
+      }
+    } catch {
+      return { ok: true, cardId, started: false, startError: "Could not save the conversation for this task." };
+    }
+  }
   // Best-effort, same as the CLI: Workboard already created the board implicitly, so a failure here
   // never fails the assign — the board just keeps its bare id as a name.
   const boardSpec = buildBoardUpsert(manifest, built.spec.boardId);
@@ -404,6 +420,7 @@ export async function runBranchReview(deps: PanelActionDeps, manifest: SquadMani
       ledger,
       callGateway: deps.callGateway,
       readHostConfig: deps.readHostConfig,
+      squadForMember: (id) => deps.registry?.byMember(id)?.manifest,
       startCard: deps.startCard,
       now: deps.now,
     },

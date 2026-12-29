@@ -1,7 +1,7 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
 import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
-import { acceptRequest, workSection } from "./session-work.js";
+import { acceptRequest, assignmentSession, workSection } from "./session-work.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 
@@ -124,16 +124,21 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
     const since = gate.requestedAt ?? gate.readyAt;
     if (since) meta.append(el("span", "cs-native-muted", (gate.requestedAt ? "Requested " : "Ready ") +
       new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
+    li.append(meta);
+    apprList.append(li);
+    const allowed = () => gate.approvalId ? view.ctx.host.connection?.canGrant : view.ctx.host.connection?.canWrite !== false;
+    if (!allowed()) continue;
     const approveBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", gate.rebind ? "Approve current step" : "Approve");
     approveBtn.type = "button";
     approveBtn.setAttribute("aria-label", `Approve ${gate.title}${gate.rebind ? " with the current workflow" : ""}`);
     approveBtn.addEventListener("click", async () => {
+      if (approveBtn.disabled || !allowed()) return;
       const seq = view.runSeq;
       approveBtn.disabled = true;
       apprStatus.classList.remove("cs-native-status--error");
       apprStatus.textContent = `Approving ${gate.title}…`;
       try {
-        if (gate.approvalId && view.ctx.host.connection.canGrant) {
+        if (gate.approvalId) {
           await acceptRequest(view.ctx.host, gate.approvalId);
           apprStatus.textContent = "Decision sent";
           return;
@@ -158,8 +163,7 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
         approveBtn.disabled = false;
       }
     });
-    li.append(meta, approveBtn);
-    apprList.append(li);
+    li.append(approveBtn);
   }
   if (pendingApprovals.length) apprCard.append(apprList);
   apprCard.append(apprStatus);
@@ -238,8 +242,11 @@ function membersSection(view: SquadPanelView, squad: SquadPayload, membersCard =
   return {
     element: membersCard,
     updateMembers(members: SquadPayload["members"]) {
-      if (members.length !== squad.members.length || members.some((member, i) =>
-        member.id !== squad.members[i]?.id || member.homeSquad !== squad.members[i]?.homeSquad)) return false;
+      if (members.length !== squad.members.length || members.some((member, i) => {
+        const prev = squad.members[i];
+        return !prev || member.id !== prev.id || member.homeSquad !== prev.homeSquad || member.name !== prev.name ||
+          member.role !== prev.role || member.emoji !== prev.emoji || member.laneCount !== prev.laneCount;
+      })) return false;
       for (const member of members) memberUpdates.get(member.id)?.(member);
       return true;
     },
@@ -392,7 +399,7 @@ function workflowsSection(view: SquadPanelView, squad: SquadPayload): HTMLElemen
 }
 
 /** The quick-assign form: one task for one member. */
-function assignSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
+function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () => void) {
   const assignForm = el("form", "cs-native-card cs-native-assign");
   assignForm.append(el("h3", "cs-native-section-title", "Quick assign"));
   const assignInput = el("input", "cs-native-input");
@@ -402,12 +409,29 @@ function assignSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
   const assignRow = el("div", "cs-native-assign__row");
   const memberSelect = el("select", "cs-native-select");
   memberSelect.setAttribute("aria-label", "Assign to member");
-  for (const member of squad.members) {
-    if (member.homeSquad) continue;
-    const opt = el("option", undefined, member.name);
-    opt.value = member.id;
-    memberSelect.append(opt);
-  }
+  memberSelect.required = true;
+  const updateMembers = (members: SquadPayload["members"], initial = false) => {
+    const selected = memberSelect.value;
+    const choices = members.filter(member => !member.homeSquad);
+    memberSelect.replaceChildren(...choices.map(member => {
+      const opt = el("option", undefined, member.name);
+      opt.value = member.id;
+      return opt;
+    }));
+    // A disappearing assignee must never redirect a draft to the first remaining member.
+    if (!initial) {
+      const retained = choices.some(member => member.id === selected);
+      if (!retained) {
+        const empty = el("option", undefined, "Choose a member");
+        empty.value = "";
+        empty.disabled = true;
+        memberSelect.append(empty);
+      }
+      memberSelect.value = retained ? selected : "";
+    }
+    assignForm.hidden = !choices.length || view.ctx.host.connection?.canWrite === false;
+  };
+  updateMembers(squad.members, true);
   const assignBtn = el("button", "cs-native-btn cs-native-btn--sm", "Assign");
   assignBtn.type = "submit";
   const assignStatus = el("p", "cs-native-status");
@@ -416,7 +440,10 @@ function assignSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
   assignForm.append(assignInput, assignRow, assignStatus);
   assignForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const task = assignInput.value.trim();
+    if (assignBtn.disabled || !memberSelect.value || view.ctx.host.connection?.canWrite === false) return;
+    const seq = view.runSeq;
+    const draft = assignInput.value;
+    const task = draft.trim();
     if (!task) {
       assignInput.focus();
       return;
@@ -426,26 +453,30 @@ function assignSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
     assignStatus.classList.remove("cs-native-status--error");
     assignStatus.textContent = "Assigning…";
     try {
+      const origin = await assignmentSession(view.ctx.host, view.ctx.props);
+      if (!view.isCurrent(seq)) return;
+      if (member !== memberSelect.value) throw new Error("The recipient changed. Check the selected member and try again.");
       const result = await view.ctx.host.request<{ started?: boolean; startError?: string }>("clawsquads.card.assign", {
-        squadId: squad.id,
-        member,
-        task,
+        squadId: squad.id, member, task, ...origin,
       });
-      assignInput.value = "";
+      if (!view.isCurrent(seq)) return;
+      if (assignInput.value === draft) assignInput.value = "";
       assignStatus.textContent = result.started === false && result.startError
         ? `Assigned to ${member}. Could not start: ${result.startError}`
         : `Assigned to ${member}.`;
+      refresh();
     } catch (error) {
+      if (!view.isCurrent(seq)) return;
       assignStatus.classList.add("cs-native-status--error");
       assignStatus.textContent = errorText(error, "Could not assign task.");
     } finally {
       assignBtn.disabled = false;
     }
   });
-  return assignForm;
+  return { element: assignForm, updateMembers };
 }
 
-function subscribeToApprovalChanges(view: SquadPanelView, displayedRequests: () => ReadonlySet<string>, onChange: () => void) {
+function subscribeToSquadChanges(view: SquadPanelView, displayedRequests: () => ReadonlySet<string>, onChange: () => void) {
   const { host } = view.ctx;
   const requested = host.onEvent?.("plugin.approval.requested", (payload) => {
     if ((payload as { request?: { pluginId?: string } })?.request?.pluginId === "clawsquads") onChange();
@@ -453,13 +484,16 @@ function subscribeToApprovalChanges(view: SquadPanelView, displayedRequests: () 
   const resolved = host.onEvent?.("plugin.approval.resolved", (payload) => {
     if (displayedRequests().has((payload as { id: string })?.id)) onChange();
   });
-  const settled = host.onEvent?.("plugin.clawsquads.approval-settled", (payload) => {
+  const changed = (payload: unknown) => {
     if ((payload as { squadId?: string } | null)?.squadId === view.activeSquadId) onChange();
-  });
+  };
+  const settled = host.onEvent?.("plugin.clawsquads.approval-settled", changed);
+  const board = host.onEvent?.("plugin.clawsquads.board-changed", changed);
   return () => {
     requested?.();
     resolved?.();
     settled?.();
+    board?.();
   };
 }
 
@@ -469,12 +503,13 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   let runSeq = 0;
   let disposed = false;
   let pendingChange: WorkboardChange | undefined;
-  let approvalChanged = false;
+  let needsRefresh = false;
   let displayedRequests = new Set<string>();
   let lastChange: WorkboardChange | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshing = false;
   let roster: ReturnType<typeof membersSection> | undefined;
+  let assignment: ReturnType<typeof assignSection> | undefined;
 
   const root = el("section", "cs-native-root cs-native-panel");
   const body = el("div", "cs-native-stack");
@@ -519,7 +554,12 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   };
 
   // Workboard events must leave in-progress assignment, rating and dashboard forms intact.
+  let liveKey: string | undefined;
   const renderLive = (squad: SquadPayload) => {
+    // Workboard revisions are global. Keep focus and pending buttons when this preview did not change.
+    const key = JSON.stringify([runSeq, squad.live, squad.pendingApprovals, squad.approvalError, squad.sandbox?.backend,
+      squad.members.map(m => [m.id, m.name]), ctx.host.connection?.canGrant, ctx.host.connection?.canWrite]);
+    if (key === liveKey) return;
     const pieces: HTMLElement[] = [];
     displayedRequests = new Set([...(squad.pendingApprovals ?? []), ...(squad.live?.activeCards ?? [])]
       .flatMap((item) => item.approvalId ? [item.approvalId] : []));
@@ -531,6 +571,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     if (work) pieces.push(work);
     liveRegion.replaceChildren(...pieces);
     liveRegion.hidden = !pieces.length;
+    liveKey = key;
   };
 
   const renderForms = (squad: SquadPayload, pieces: HTMLElement[]) => {
@@ -538,7 +579,8 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     pieces.push(roster.element);
     if (squad.ephemerals.length > 0) pieces.push(ephemeralsSection(squad));
     if (squad.workflows.length > 0) pieces.push(workflowsSection(view, squad));
-    pieces.push(assignSection(view, squad));
+    assignment = assignSection(view, squad, requestRefresh);
+    pieces.push(assignment.element);
     pieces.push(
       mountDashboardDesigner(
         ctx.host,
@@ -549,7 +591,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   };
 
   const scheduleRefresh = () => {
-    if (disposed || !activeSquadId || refreshing || (!pendingChange && !approvalChanged) || refreshTimer !== undefined) return;
+    if (disposed || !activeSquadId || refreshing || (!pendingChange && !needsRefresh) || refreshTimer !== undefined) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
       void refreshLive();
@@ -562,7 +604,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     const seq = runSeq;
     const workboardChange = pendingChange;
     pendingChange = undefined;
-    approvalChanged = false;
+    needsRefresh = false;
     refreshing = true;
     try {
       const result = await ctx.host.request<SquadStatusResponse>("clawsquads.squad.status", {
@@ -572,6 +614,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
       if (isCurrent(seq) && result?.squad?.id === squadId) {
         if (roster && !roster.updateMembers(result.squad.members)) {
           roster = membersSection(view, result.squad, roster.element);
+          assignment?.updateMembers(result.squad.members);
         }
         renderLive(result.squad);
       }
@@ -625,16 +668,17 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   };
 
   const unsubscribe = ctx.host.onEvent?.("plugin.workboard.changed", onChange);
-  const unsubscribeApprovals = subscribeToApprovalChanges(view, () => displayedRequests, () => {
-    approvalChanged = true;
+  const requestRefresh = () => {
+    needsRefresh = true;
     scheduleRefresh();
-  });
+  };
+  const unsubscribeSquad = subscribeToSquadChanges(view, () => displayedRequests, requestRefresh);
   const onAbort = () => {
     if (disposed) return;
     disposed = true;
     clearTimeout(refreshTimer);
     unsubscribe?.();
-    unsubscribeApprovals();
+    unsubscribeSquad();
     root.remove();
   };
   ctx.signal.addEventListener("abort", onAbort, { once: true });

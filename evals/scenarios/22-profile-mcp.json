@@ -1,0 +1,248 @@
+{
+  "name": "squad_profile_mcp splits a large MCP catalog into lanes that squad_propose accepts and squad_apply leaves to the operator",
+  "squads": [
+    "studio"
+  ],
+  "systemAgent": "ops",
+  "steps": [
+    {
+      "call": "squad_profile_mcp",
+      "agent": "studio-lead",
+      "params": {
+        "tools": [
+          "github__tool_0",
+          "github__tool_1",
+          "github__tool_2",
+          "github__tool_3",
+          "github__tool_4",
+          "github__tool_5",
+          "github__tool_6",
+          "github__tool_7",
+          "github__tool_8",
+          "github__tool_9",
+          "github__tool_10",
+          "github__tool_11",
+          "slack__tool_0",
+          "slack__tool_1",
+          "slack__tool_2",
+          "slack__tool_3",
+          "slack__tool_4",
+          "slack__tool_5",
+          "slack__tool_6",
+          "slack__tool_7",
+          "slack__tool_8",
+          "slack__tool_9",
+          "slack__tool_10",
+          "slack__tool_11",
+          "jira__tool_0",
+          "jira__tool_1",
+          "jira__tool_2",
+          "jira__tool_3",
+          "jira__tool_4",
+          "jira__tool_5",
+          "jira__tool_6",
+          "jira__tool_7",
+          "jira__tool_8",
+          "jira__tool_9",
+          "jira__tool_10",
+          "jira__tool_11"
+        ],
+        "maxPerProfile": 5,
+        "maxProfiles": 2
+      },
+      "expect": {
+        "error": "36 tools require at least 8 profiles at 5 tools per profile."
+      }
+    },
+    {
+      "call": "squad_profile_mcp",
+      "agent": "studio-lead",
+      "params": {
+        "tools": [
+          "github__tool_0",
+          "github__tool_1",
+          "github__tool_2",
+          "github__tool_3",
+          "github__tool_4",
+          "github__tool_5",
+          "github__tool_6",
+          "github__tool_7",
+          "github__tool_8",
+          "github__tool_9",
+          "github__tool_10",
+          "github__tool_11",
+          "slack__tool_0",
+          "slack__tool_1",
+          "slack__tool_2",
+          "slack__tool_3",
+          "slack__tool_4",
+          "slack__tool_5",
+          "slack__tool_6",
+          "slack__tool_7",
+          "slack__tool_8",
+          "slack__tool_9",
+          "slack__tool_10",
+          "slack__tool_11",
+          "jira__tool_0",
+          "jira__tool_1",
+          "jira__tool_2",
+          "jira__tool_3",
+          "jira__tool_4",
+          "jira__tool_5",
+          "jira__tool_6",
+          "jira__tool_7",
+          "jira__tool_8",
+          "jira__tool_9",
+          "jira__tool_10",
+          "jira__tool_11"
+        ],
+        "maxPerProfile": 10,
+        "prefix": "mcp",
+        "model": "openai/gpt-5.4-mini",
+        "modelWhy": "Small, fast model for scoped tool calls."
+      },
+      "save": {
+        "lanes": "ephemerals"
+      },
+      "expect": {
+        "text": [
+          "Partitioned 36 tool(s) into 6 profile(s) (max 10/profile, ~72.2% fewer tool tokens/turn: 6480 -> 1800).",
+          "- mcp-github-tool-2 (2): github__tool_8, github__tool_9"
+        ],
+        "details": {
+          "summary": {
+            "totalTools": 36,
+            "profileCount": 6,
+            "maxToolsPerProfile": 10,
+            "reductionPct": 72.2
+          },
+          "ephemerals": [
+            {
+              "id": "mcp-github-tool-1",
+              "tools": {
+                "allow": [
+                  "github__tool_0",
+                  "github__tool_1",
+                  "github__tool_10",
+                  "github__tool_11",
+                  "github__tool_2",
+                  "github__tool_3",
+                  "github__tool_4",
+                  "github__tool_5",
+                  "github__tool_6",
+                  "github__tool_7"
+                ]
+              }
+            },
+            {
+              "id": "mcp-github-tool-2",
+              "tools": { "allow": ["github__tool_8", "github__tool_9"] }
+            },
+            {
+              "id": "mcp-jira-tool-1",
+              "tools": {
+                "allow": [
+                  "jira__tool_0",
+                  "jira__tool_1",
+                  "jira__tool_10",
+                  "jira__tool_11",
+                  "jira__tool_2",
+                  "jira__tool_3",
+                  "jira__tool_4",
+                  "jira__tool_5",
+                  "jira__tool_6",
+                  "jira__tool_7"
+                ]
+              }
+            },
+            {
+              "id": "mcp-jira-tool-2",
+              "tools": { "allow": ["jira__tool_8", "jira__tool_9"] }
+            },
+            {
+              "id": "mcp-slack-tool-1",
+              "tools": {
+                "allow": [
+                  "slack__tool_0",
+                  "slack__tool_1",
+                  "slack__tool_10",
+                  "slack__tool_11",
+                  "slack__tool_2",
+                  "slack__tool_3",
+                  "slack__tool_4",
+                  "slack__tool_5",
+                  "slack__tool_6",
+                  "slack__tool_7"
+                ]
+              }
+            },
+            {
+              "id": "mcp-slack-tool-2",
+              "tools": { "allow": ["slack__tool_8", "slack__tool_9"] }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "call": "squad_propose",
+      "agent": "studio-lead",
+      "params": {
+        "goal": "Work the MCP catalog",
+        "squad": {
+          "id": "toolbox",
+          "name": "Toolbox",
+          "sandbox": {
+            "enabled": false
+          },
+          "coordinator": {
+            "id": "box-lead",
+            "name": "Lead",
+            "role": "planner",
+            "source": "agent",
+            "why": "Routes each request to a lane."
+          },
+          "specialists": [
+            {
+              "id": "box-qa",
+              "name": "Reviewer",
+              "role": "reviewer",
+              "domain": "review",
+              "source": "agent",
+              "why": "Checks lane output."
+            },
+            {
+              "id": "box-dev",
+              "name": "Builder",
+              "role": "builder",
+              "domain": "delivery",
+              "source": "agent",
+              "why": "Builds the fixes."
+            }
+          ],
+          "ephemerals": "$lanes"
+        }
+      },
+      "save": {
+        "proposal": "proposalId"
+      },
+      "expect": {
+        "ok": true,
+        "text": [
+          "for squad toolbox is pending"
+        ]
+      }
+    },
+    {
+      "hook": "before_tool_call",
+      "tool": "squad_apply",
+      "agent": "ops",
+      "params": {
+        "proposalId": "$proposal"
+      },
+      "expect": {
+        "block": "Review and approve persistent backing agent IDs directly in the ClawSquads tab."
+      }
+    }
+  ]
+}

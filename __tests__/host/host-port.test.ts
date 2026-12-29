@@ -1,12 +1,12 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
 import { PANEL_PATH, registerControlUiPanel } from "../../src/control-ui/register.js";
 import { hostPort } from "../../src/host/host.js";
-import { cliWorkboardPort, gatewayWorkboardPort, workboardPort } from "../../src/host/host-port.js";
+import { cliWorkboardPort, gatewayWorkboardPort, workboardPort, workboardSessionBoardLookup } from "../../src/host/host-port.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
@@ -347,5 +347,68 @@ describe("host reads on a tab load", () => {
       expect(body.length, query).toBeGreaterThan(0);
     }
     expect(started).toEqual([]);
+  });
+});
+
+describe("native Workboard session board lookup", () => {
+  const cardId = "12345678-1234-4234-8234-123456789abc";
+  const sessionKey = `agent:scout:subagent:workboard-studio-${cardId}`;
+  const page = { cards: [{ id: cardId, sessionKey, metadata: { automation: { boardId: "studio" } } }] };
+
+  it("shares concurrent reads and reuses a board only after Workboard confirms its revision", async () => {
+    let now = 0;
+    const revision = { epoch: "first", revision: 1, sessionKey };
+    const call = vi.fn<GatewayRpcCaller>().mockResolvedValue({ ...page, revision });
+    const lookup = workboardSessionBoardLookup(call, () => now);
+    expect(await Promise.all([lookup(sessionKey, cardId), lookup(sessionKey, cardId)])).toEqual(["studio", "studio"]);
+    expect(call).toHaveBeenCalledTimes(1);
+
+    now = 1_000;
+    call.mockResolvedValueOnce({ unchanged: true, revision });
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenNthCalledWith(2, "workboard.cards.list", { sessionKey, sinceRevision: revision }, expect.anything());
+
+    now = 5 * 60_000;
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenNthCalledWith(3, "workboard.cards.list", { sessionKey }, expect.anything());
+
+    call.mockRejectedValue(new Error("gateway timeout"));
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    expect(call).toHaveBeenCalledTimes(5);
+
+    call.mockResolvedValue({ cards: [] });
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    expect(call).toHaveBeenNthCalledWith(6, "workboard.cards.list", { sessionKey }, expect.anything());
+  });
+
+  it("requests the full card if the clock goes backward", async () => {
+    let now = 300_000;
+    const revision = { epoch: "first", revision: 1, sessionKey };
+    const call = vi.fn<GatewayRpcCaller>().mockResolvedValueOnce({ ...page, revision }).mockResolvedValue({ cards: [] });
+    const lookup = workboardSessionBoardLookup(call, () => now);
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+
+    now = 0;
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    expect(call).toHaveBeenNthCalledWith(2, "workboard.cards.list", { sessionKey }, expect.anything());
+  });
+
+  it("rejects an unchanged response for a different revision", async () => {
+    const revision = { epoch: "first", revision: 1, sessionKey };
+    const call = vi.fn<GatewayRpcCaller>()
+      .mockResolvedValueOnce({ ...page, revision })
+      .mockResolvedValueOnce({ unchanged: true, revision: { ...revision, epoch: "second" } });
+    const lookup = workboardSessionBoardLookup(call);
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+  });
+
+  it("asks again after a refused or failed lookup", async () => {
+    const call = vi.fn(async () => ({ cards: [] as unknown[] }));
+    const lookup = workboardSessionBoardLookup(call as unknown as GatewayRpcCaller);
+    expect(await lookup(sessionKey, cardId)).toBeNull();
+    call.mockResolvedValue(page);
+    expect(await lookup(sessionKey, cardId)).toBe("studio");
+    expect(call).toHaveBeenCalledTimes(2);
   });
 });

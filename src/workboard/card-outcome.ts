@@ -59,13 +59,19 @@ export function summarizeBody(body: string | undefined, maxChars = 120): string 
   return undefined;
 }
 
-function internalFailure(card: WorkflowBoardCard) {
+/** Internal runs persist a move and execution, without a Workboard notification feed. */
+function internalOutcome(card: WorkflowBoardCard, started: number) {
+  if (card.status !== "done" && card.status !== "blocked") return;
   const execution = asRecord(card.execution);
-  if (typeof execution?.finishedAt !== "number" || !Array.isArray(card.events)) return undefined;
+  if (typeof execution?.finishedAt !== "number" || execution.finishedAt < started || !Array.isArray(card.events)) return;
   const transition = card.events.map(asRecord).filter(event => event?.kind === "moved").at(-1);
-  if (transition?.fromStatus === "running" && transition.toStatus === "blocked" && transition.at === execution.finishedAt) {
-    return { result: bodyExcerpt(execution.error), at: execution.finishedAt };
-  }
+  if (transition?.fromStatus !== "running" || transition.toStatus !== card.status || transition.at !== execution.finishedAt) return;
+  return {
+    id: `internal:${execution.runId ?? started}:${execution.finishedAt}`,
+    kind: card.status === "done" ? "completed" : "failed",
+    createdAt: execution.finishedAt,
+    message: card.status === "blocked" ? trimmedString(execution.error) : undefined,
+  };
 }
 
 /** Use Workboard's result, never the task instructions, a worker transcript or a dispatcher log. */
@@ -77,7 +83,7 @@ export function cardOutcome(card: WorkflowBoardCard) {
   const current = event && event.createdAt >= started &&
     (!event.runId || !card.runId || event.runId === card.runId || event.createdAt === card.completedAt)
     && ((card.status === "done" && event.kind === "completed") || (card.status === "blocked" && event.kind === "failed"))
-    ? event : undefined;
+    ? event : !event ? internalOutcome(card, started) : undefined;
   const message = bodyExcerpt(current?.message);
   const generic = !message || /^Workboard card (?:completed|failed|moved to \w+)\.?$/i.test(message);
   const attempt = Array.isArray(metadata?.attempts) ? metadata.attempts.at(-1) : undefined;
@@ -86,9 +92,8 @@ export function cardOutcome(card: WorkflowBoardCard) {
       ? bodyExcerpt(attempt.error) : undefined;
   const comment = Array.isArray(metadata?.comments) ? metadata.comments.at(-1) : undefined;
   const note = comment && comment.createdAt >= started ? bodyExcerpt(comment.body) : undefined;
-  const internal = !current && card.status === "blocked" ? internalFailure(card) : undefined;
-  const result = summary ?? (generic ? undefined : message) ?? internal?.result;
-  const resultAt = current?.createdAt ?? internal?.at;
+  const result = summary ?? (generic ? undefined : message);
+  const resultAt = current?.createdAt;
   // A manual move to Done can precede the worker's final reply. A comment is an update, never proof of completion.
   const update = note && (!result || (resultAt !== undefined && comment.createdAt > resultAt && note !== result)) ? note : undefined;
   return {

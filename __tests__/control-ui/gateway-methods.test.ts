@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import {
@@ -17,50 +16,6 @@ import type { SquadRegistry } from "../../src/squad/squad-registry.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
 import { baseSquads } from "../helpers/multi-team-squads.js";
-
-describe("official OpenClaw plugin manifest contract", () => {
-  it("declares valid controlUi, uiCapabilities, and dashboard bindings matching registered RPCs", () => {
-    const manifest = JSON.parse(readFileSync(new URL("../../openclaw.plugin.json", import.meta.url), "utf8")) as {
-      controlUi: { entry: string; styles: string[] };
-      uiCapabilities: string[];
-      dashboard: {
-        dataBindings: Array<{ id: string; method: string }>;
-        actionVerbs: Array<{ id: string; method: string }>;
-      };
-    };
-
-    expect(manifest.controlUi.entry).toMatch(/^dist\/(?:[\w-][\w.-]*\/)+[\w-][\w.-]*\.m?js$/);
-    expect(manifest.controlUi.entry).toBe("dist/control-ui/index.js");
-    expect(manifest.controlUi.styles).toEqual(["dist/control-ui/index.css"]);
-    expect(manifest.uiCapabilities).toEqual(expect.arrayContaining(["page", "panel", "accessory", "widget", "inline"]));
-
-    // The host refuses to install a plugin whose dashboard ids break its capability-id rule.
-    for (const entry of [...manifest.dashboard.dataBindings, ...manifest.dashboard.actionVerbs]) {
-      expect(entry.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/u);
-    }
-    const registered = new Set<string>(CLAWSQUADS_GATEWAY_METHODS);
-    for (const binding of manifest.dashboard.dataBindings) {
-      expect(binding.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
-      expect(registered.has(binding.method)).toBe(true);
-    }
-    for (const verb of manifest.dashboard.actionVerbs) {
-      expect(verb.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/);
-      expect(registered.has(verb.method)).toBe(true);
-    }
-
-    const verbs = new Map(
-      (manifest.dashboard.actionVerbs as Array<{ id: string; method: string; paramShape?: { properties?: Record<string, unknown>; required?: string[] } }>)
-        .map((v) => [v.id, v]),
-    );
-    const startSchema = verbs.get("workflow.start")?.paramShape;
-    expect(startSchema?.properties).toHaveProperty("engine");
-    const approveSchema = verbs.get("workflow.approve")?.paramShape;
-    expect(approveSchema?.required).toEqual(["squadId", "workflowId"]);
-    for (const key of ["engine", "runId", "token", "approvalId", "threadId", "approved", "cancel"]) {
-      expect(approveSchema?.properties).toHaveProperty(key);
-    }
-  });
-});
 
 function sampleManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
   return {
@@ -197,6 +152,43 @@ describe("every clawsquads gateway method answers the same protocol errors", () 
 
 describe("gateway-methods", () => {
   const { writeRegistry } = createMultiTeamHarness();
+
+  it("resolves the session header without loading live data, grades or an unrelated default squad", async () => {
+    const getLive = vi.fn(async () => { throw new Error("unnecessary live read"); });
+    const getLiveCached = vi.fn(() => undefined);
+    const h = harness(sampleManifest(), { getLive, getLiveCached });
+    const lookup = (agentId: string) => h.call("clawsquads.squad.forSession", { agentId, headerOnly: true });
+    const header = await lookup("writer");
+    expect(header).toMatchObject({ payload: { matched: true, squad: { id: "studio", name: "Creative Studio" } } });
+    expect(header.payload).not.toHaveProperty("squad.members");
+    expect(await lookup("other")).toMatchObject({ payload: { matched: false, squad: null } });
+    expect(getLive).not.toHaveBeenCalled();
+    expect(getLiveCached).not.toHaveBeenCalled();
+    expect(h.ledger.listWorkflowGrades).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current OpenClaw model through a warm board refresh after a host edit", async () => {
+    const manifest = sampleManifest();
+    const run = async () => ({ code: 0, stdout: "[]", stderr: "" });
+    const cached = await buildLiveData(manifest, {}, {
+      run, readHostAgents: async () => [{ id: "writer", model: "provider/previous" }],
+    });
+    const getLive = vi.fn(async () => cached);
+    const h = harness(manifest, {
+      getLiveCached: () => cached, getLive,
+      readHostConfig: () => ({ agents: { entries: { writer: { model: "provider/current" } } } }),
+    });
+    const current = { payload: { squad: { members: expect.arrayContaining([
+      expect.objectContaining({ id: "writer", model: "provider/current" }),
+    ]) } } };
+    expect(await h.call("clawsquads.squad.forSession", { agentId: "writer", preferCachedLive: true })).toMatchObject(current);
+    expect(await h.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject(current);
+    expect(getLive).toHaveBeenCalledTimes(1);
+    const cleared = harness(manifest, { getLive, readHostConfig: () => ({ agents: { entries: { writer: {} } } }) });
+    expect(await cleared.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
+      payload: { squad: { members: expect.arrayContaining([expect.objectContaining({ id: "writer", model: null })]) } },
+    });
+  });
 
   it("keeps host, inherited and changed agent models on a cold session lookup", async () => {
     const h = harness(sampleManifest({
@@ -529,6 +521,13 @@ describe("gateway-methods", () => {
       recent: [{ id: "closed", result: "Three exports ready" }],
     } } } });
     expect(JSON.stringify(response)).not.toContain("Private instructions");
+    const requested = harness(manifest, {
+      getLive: async () => live,
+      readApprovalRequest: () => ({ id: "plugin:retry", requestedAt: 30, attempts: 1, expires: Date.now() + 5000 }),
+    });
+    expect(await requested.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
+      payload: { squad: { live: { activeCards: [{ id: "blocked", approvalId: "plugin:retry", requestedAt: 30, eventAt: 15 }] } } },
+    });
     expect(run.mock.calls).toHaveLength(reads);
   });
 

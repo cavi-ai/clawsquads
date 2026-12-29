@@ -54,7 +54,11 @@ import {
 } from "../helpers.js";
 import { failureText } from "../../values.js";
 
-export function registerOpsCommands(command: CliCommand, ctx: CliContext): void {
+export function registerOpsCommands(
+  command: CliCommand,
+  context: Omit<CliContext, "readHostConfig"> & { readHostConfig?: CliContext["readHostConfig"] },
+): void {
+  const ctx: CliContext = { ...context, readHostConfig: context.readHostConfig ?? (() => context.api.config) };
   registerApply(command, ctx);
   registerUp(command, ctx);
   registerAssign(command, ctx);

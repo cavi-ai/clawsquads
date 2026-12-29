@@ -1,6 +1,6 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
-import type { ForSessionResponse } from "./payloads.js";
+import type { SquadPayload } from "./payloads.js";
 import { el, applyThemeTokens } from "./dom.js";
 
 export function mountSquadChip(
@@ -27,11 +27,12 @@ export function mountSquadChip(
 
   const load = async () => {
     const seq = ++runSeq;
+    chip.hidden = true;
     try {
-      const result = await ctx.host.request<ForSessionResponse>("clawsquads.squad.forSession", {
+      const result = await ctx.host.request<{ matched: boolean; squad: Pick<SquadPayload, "name" | "skin"> | null }>("clawsquads.squad.forSession", {
         ...(ctx.props.agentId ? { agentId: ctx.props.agentId } : {}),
         ...(ctx.props.sessionKey ? { sessionKey: ctx.props.sessionKey } : {}),
-        preferCachedLive: true,
+        headerOnly: true,
       });
       if (disposed || seq !== runSeq || ctx.signal.aborted) return;
       if (result?.matched && result.squad) {

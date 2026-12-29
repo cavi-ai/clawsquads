@@ -32,6 +32,7 @@ export type SquadLiveCardPayload = {
   update?: string;
   eventAt?: number;
   approvalId?: string;
+  requestedAt?: number;
 };
 
 type SquadWorkflowGradeSummary = {

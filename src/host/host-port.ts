@@ -182,7 +182,7 @@ export function cliWorkboardPort(run: ClawCommandRunner): WorkboardPort {
   };
 }
 
-type BoardRevision = { epoch: string; revision: number; boardId?: string; references?: string };
+type BoardRevision = { epoch: string; revision: number; boardId?: string; references?: string; sessionKey?: string };
 type Page = {
   cards?: WorkboardCardRecord[];
   nextCursor?: { position: number; createdAt: number; id: string };
@@ -193,23 +193,53 @@ type Page = {
 /** The persisted board for this card and session, or null if the association cannot be verified. */
 export type WorkboardSessionBoardLookup = (sessionKey: string, cardId: string) => Promise<string | null>;
 
+/** How long to use conditional reads before requesting the full card again. */
+const SESSION_BOARD_TTL_MS = 5 * 60_000;
+const SESSION_BOARD_CACHE_MAX = 256;
+
 /** Read the persisted card association because the session key encodes a sanitized board ID. */
-export function workboardSessionBoardLookup(call: GatewayRpcCaller): WorkboardSessionBoardLookup {
-  return async (sessionKey, cardId) => {
-    const readSession = () => call<Page>("workboard.cards.list", { sessionKey }, { timeoutMs: 3_000, fallbackToCli: false });
+export function workboardSessionBoardLookup(call: GatewayRpcCaller, now: () => number = () => performance.now()): WorkboardSessionBoardLookup {
+  const verified = new Map<string, { board: string; revision: BoardRevision; at: number }>();
+  const pending = new Map<string, Promise<string | null>>();
+  const read = async (sessionKey: string, cardId: string, key: string): Promise<string | null> => {
+    const hit = verified.get(key);
+    const age = hit ? now() - hit.at : Infinity;
+    const previous = age >= 0 && age < SESSION_BOARD_TTL_MS ? hit : undefined;
+    const readSession = () => call<Page>("workboard.cards.list", {
+      sessionKey, ...(previous ? { sinceRevision: previous.revision } : {}),
+    }, { timeoutMs: 3_000, fallbackToCli: false });
     try {
       const page = await readSession().catch((error: unknown) => {
         if (isGatewayClientRequestError(error)) throw error;
         return readSession();
       });
+      if (page.unchanged && previous && !page.nextCursor && isDeepStrictEqual(page.revision, previous.revision)) {
+        return previous.board;
+      }
+      verified.delete(key);
       const card = page.cards?.[0];
-      if (!card || card.id !== cardId || page.cards?.length !== 1 || page.nextCursor ||
+      if (page.unchanged || !card || card.id !== cardId || page.cards?.length !== 1 || page.nextCursor ||
           workboardExecution(card).sessionKey !== sessionKey) return null;
       const boardId = asRecord(asRecord(card.metadata)?.automation)?.boardId;
-      return typeof boardId === "string" ? boardId : "default";
+      const board = typeof boardId === "string" ? boardId : "default";
+      const revision = page.revision;
+      if (revision?.sessionKey === sessionKey && typeof revision.epoch === "string" && Number.isSafeInteger(revision.revision)) {
+        if (verified.size >= SESSION_BOARD_CACHE_MAX) verified.delete(verified.keys().next().value!);
+        verified.set(key, { board, revision, at: now() });
+      }
+      return board;
     } catch {
+      verified.delete(key);
       return null;
     }
+  };
+  return (sessionKey, cardId) => {
+    const key = `${sessionKey}\n${cardId}`;
+    const inFlight = pending.get(key);
+    if (inFlight) return inFlight;
+    const next = read(sessionKey, cardId, key).finally(() => pending.delete(key));
+    pending.set(key, next);
+    return next;
   };
 }
 
