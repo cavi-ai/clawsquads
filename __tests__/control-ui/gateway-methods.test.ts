@@ -194,6 +194,19 @@ describe("gateway-methods", () => {
     expect(unmatched.payload).toMatchObject({ matched: false, agentId: "other", squad: { id: "studio" } });
   });
 
+  it("matches the consumer board in an authorized shared member session and keeps main on the home squad", async () => {
+    const studio = sampleManifest({ specialists: [{ id: "writer", role: "writer", sharedWith: ["lab"] }] });
+    const lab = sampleManifest({ id: "lab", coordinator: { id: "lead" }, specialists: [],
+      sharedMembers: [{ id: "writer", homeSquad: "studio" }] });
+    const registry = createStaticRegistry([studio, lab].map((manifest) => ({
+      id: manifest.id, path: `/tmp/${manifest.id}/squad.json`, manifest,
+    })));
+    const h = harness(studio, { registry });
+    const resolve = (sessionKey: string) => h.call("clawsquads.squad.forSession", { sessionKey });
+    expect(await resolve("agent:writer:clawsquads:lab:card:one")).toMatchObject({ payload: { matched: true, squad: { id: "lab" } } });
+    expect(await resolve("agent:writer:main")).toMatchObject({ payload: { matched: true, squad: { id: "studio" } } });
+  });
+
   it("honors an explicit squad selection even when the session belongs to another squad", async () => {
     const studio = sampleManifest();
     const lab = sampleManifest({ id: "lab", coordinator: { id: "lead" }, specialists: [] });
@@ -388,6 +401,28 @@ describe("gateway-methods", () => {
     expect(await h.call("clawsquads.workflow.approve", { ...decision, cancel: false })).toMatchObject({ ok: false });
     expect(await h.call("clawsquads.workflow.start", start)).toMatchObject({ ok: true, payload: { run: 1, started: [] } });
     expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
+  });
+
+  it("reads results and blockers from one live snapshot without loading individual cards", async () => {
+    const manifest = sampleManifest();
+    const cards = [
+      { id: "closed", title: "Produce report", status: "done", updatedAt: 10, notes: "Private instructions",
+        metadata: { automation: { summary: "Three exports ready" } } },
+      { id: "blocked", title: "Archive", status: "blocked", updatedAt: 20,
+        metadata: { notifications: [{ id: "event", kind: "failed", message: "Drive unavailable", createdAt: 15 }] } },
+    ];
+    const run = vi.fn(async (args: string[]) => ({ code: 0, stderr: "",
+      stdout: args[0] === "workboard" && args[1] === "list" ? JSON.stringify({ cards }) : "[]" }));
+    const live = await buildLiveData(manifest, {}, { run });
+    const h = harness(manifest, { run, getLive: async () => live });
+    const reads = run.mock.calls.length;
+    const response = await h.call("clawsquads.squad.status", { squadId: "studio" });
+    expect(response).toMatchObject({ payload: { squad: { live: {
+      activeCards: [{ id: "blocked", result: "Drive unavailable", eventAt: 15 }],
+      recent: [{ id: "closed", result: "Three exports ready" }],
+    } } } });
+    expect(JSON.stringify(response)).not.toContain("Private instructions");
+    expect(run.mock.calls).toHaveLength(reads);
   });
 
   it("counts the full board and includes older urgent cards in the native preview", async () => {

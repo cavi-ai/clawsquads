@@ -14,6 +14,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 
 import type { OpenClawPluginApi } from "../../api.js";
+import type { CardDecision } from "../workboard/card-outcome.js";
 import { CLIP_PATH, createClipHandler } from "../clip/route.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import type { BlockedAllow } from "../host/openshell/openshell-ask.js";
@@ -318,6 +319,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
     readHostConfig, registry: deps.registry, ledger, workflowProposals, run,
     getLive: (manifest) => getLive(manifest, true),
     callGateway: directGateway, squadWriteMutex, checkBoard: deps.checkBoard,
+    workboardSessionBoard: deps.workboardSessionBoard,
     ...(liveCache ? { getLiveCached: (manifest: SquadManifest) => {
       checkSources(manifest);
       return liveCache.peekFresh(manifest);
@@ -346,6 +348,10 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
   registerPanelDescriptors(api);
   return {
     invalidateSkillViews, expireLive: views.expireBoard,
+    decideCard: (manifest: SquadManifest, decision: CardDecision) =>
+      runBoardWrite(gatewayDeps, manifest, decision.action, {
+        cardId: decision.cardId, expectedUpdatedAt: decision.updatedAt,
+      }, { approvalVia: "prompt" }),
     approveGate: (manifest: SquadManifest, gate: ReviewGate) =>
       runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
         ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId }

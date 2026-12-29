@@ -526,6 +526,14 @@ describe("squad_assign: who may assign, and where the card may run", () => {
 });
 
 describe("squad_card_status", () => {
+  it("gives the member the same blocker the operator sees, without private task instructions", async () => {
+    const card = { id: "card-1", status: "blocked", boardId: "squad-alpha", notes: "Private instructions",
+      metadata: { notifications: [{ id: "event", createdAt: 42, kind: "failed", message: "Missing input" }] } };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(ok(JSON.stringify({ card })));
+    const result = await tools(manifest(), run).call("squad_card_status", { cardId: "card-1" }, "member-one");
+    expect(result.content[0]!.text).toContain("Missing input");
+    expect(result.content[0]!.text).not.toContain("Private instructions");
+  });
   it("reads the card's status from Workboard", async () => {
     const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(
       ok('{"card":{"id":"card-1","status":"done","boardId":"squad-alpha","agentId":"member-one","title":"triage inbox"}}'),

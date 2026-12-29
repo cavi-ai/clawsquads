@@ -5,7 +5,7 @@ import { withImmediateTx } from "../sqlite-tx.js";
 export type NoticeGeneration = NonNullable<Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["captureSessionGeneration"]>>>;
 // The host always resolves the current store. Never pass a persisted file path back to it.
 export type NoticeTarget = Omit<NoticeGeneration, "storePath"> & { localOnly?: boolean };
-export type PendingNotice = { target: NoticeTarget; text: string; local: boolean; squad?: string };
+export type PendingNotice = { target: NoticeTarget; text: string; local: boolean; squad?: string; systemEvent?: string };
 export type NoticeDelivery = "channel" | "transcript" | "skipped" | "superseded";
 export type NotificationState = ReturnType<typeof openNotificationState>;
 
@@ -37,7 +37,7 @@ export function openNotificationState(db: DatabaseSync) {
       if (!hasRequestedAt.get()) db.exec("ALTER TABLE gate_prompts ADD COLUMN requested_at INTEGER");
     });
   }
-  const existing = db.prepare("SELECT target, created FROM notice_targets WHERE ref = ?");
+  const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
@@ -54,8 +54,9 @@ export function openNotificationState(db: DatabaseSync) {
       // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
       db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now);
     },
-    target(ref: string) {
+    target(ref: string, board?: string) {
       const row = existing.get(ref);
+      if (board !== undefined && row?.board !== board) return undefined;
       return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
     },
     watching(board: string) {
@@ -66,6 +67,9 @@ export function openNotificationState(db: DatabaseSync) {
     },
     hasNotice(id: string) {
       return !!posted.get(id);
+    },
+    included(id: string, now: number) {
+      db.prepare("INSERT OR IGNORE INTO session_notices (id, created, delivery) VALUES (?, ?, 'superseded')").run(id, now);
     },
     delivery(id: string) {
       return posted.get(id)?.delivery as NoticeDelivery | null | undefined;
@@ -105,6 +109,10 @@ export function openNotificationState(db: DatabaseSync) {
     },
     settled(binding: string) {
       db.prepare("UPDATE gate_prompts SET approval = NULL, attempts = 0 WHERE binding = ?").run(binding);
+    },
+    reopen(binding: string, now: number) {
+      // Only an explicit request in the original conversation may renew an expired prompt.
+      db.prepare("DELETE FROM gate_prompts WHERE binding = ? AND expires <= ?").run(binding, now);
     },
   };
 }

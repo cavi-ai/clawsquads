@@ -27,6 +27,10 @@ export type SquadLiveCardPayload = {
   awaitingApproval?: boolean;
   runName?: string;
   updatedAt: number;
+  result?: string;
+  update?: string;
+  eventAt?: number;
+  approvalId?: string;
 };
 
 type SquadWorkflowGradeSummary = {
@@ -53,6 +57,7 @@ type SquadWorkflowPayload = {
 };
 
 type PendingApprovalPayload = {
+  approvalId?: string;
   workflowId: string;
   stepId: string;
   run: number;
@@ -94,6 +99,7 @@ export type SquadPayload = {
     cardsDone: number;
     guardBlocked: number;
     activeCards?: SquadLiveCardPayload[];
+    recent?: SquadLiveCardPayload[];
   } | null;
 };
 

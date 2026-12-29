@@ -151,6 +151,13 @@ describe("runPanelAction: card-approve and card-retry", () => {
     }
   });
 
+  it.each([["card-approve", "review"], ["card-retry", "blocked"]])("rejects a stale chat %s before changing the board", async (action, status) => {
+    const run = mock().mockResolvedValue(boardList({ id: "c-1", status, updatedAt: 43 }));
+    const result = await runPanelAction({ ...harness({ run }).deps, approvalVia: "prompt" }, action, { cardId: "c-1", expectedUpdatedAt: 42 });
+    expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("task changed")] });
+    expect(run.mock.calls).toHaveLength(1);
+  });
+
   it("approve refuses a card that is not in review", async () => {
     const run = mock().mockResolvedValue(boardList({ id: "c-1", status: "running" }));
     expect(await runPanelAction(harness({ run }).deps, "card-approve", { cardId: "c-1" })).toEqual({ ok: false, errors: ["this card is not waiting for review"] });

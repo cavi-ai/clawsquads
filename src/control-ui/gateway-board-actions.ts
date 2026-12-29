@@ -37,7 +37,7 @@ export function panelDepsFor(deps: SquadGatewayMethodDeps, manifest: SquadManife
 
 /** Native RPCs, clip assignments and prompt decisions share the tab's per-squad write lock. */
 export function runBoardWrite(
-  deps: SquadGatewayMethodDeps, manifest: SquadManifest, action: "workflow-start" | "workflow-approve" | "assign",
+  deps: SquadGatewayMethodDeps, manifest: SquadManifest, action: "workflow-start" | "workflow-approve" | "assign" | "card-approve" | "card-retry",
   args: Record<string, unknown>, options: Pick<PanelActionDeps, "approvalVia" | "clipIngest"> = {},
 ) {
   const write = async () => {

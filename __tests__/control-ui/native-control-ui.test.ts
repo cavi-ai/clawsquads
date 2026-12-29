@@ -433,6 +433,46 @@ describe("native Control UI plugin", () => {
     }
   });
 
+  it("shows recent results next to the blocker and sends a decision to the same OpenClaw request", async () => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
+    try {
+      const panels = new Map<string, { mount: Function }>();
+      const noop = () => () => {};
+      const request = vi.fn(async () => ({
+        matched: true, agentId: "writer", squads: [],
+        squad: {
+          id: "studio", name: "Studio", members: [{ id: "writer", name: "Editor" }], workflows: [], ephemerals: [],
+          live: { cardsInFlight: 0, cardsBlocked: 1, cardsDone: 5, guardBlocked: 0,
+            activeCards: [{ id: "blocked", status: "blocked", title: "Save receipts", agentId: "writer", updatedAt: 120,
+              result: "Export still running", approvalId: "plugin:retry" }],
+            recent: [{ id: "done", status: "done", title: "Publish", agentId: "writer", updatedAt: 110, result: "Two items published" }],
+          },
+        },
+      }));
+      const host = { request, connection: { canGrant: true }, ui: {
+        registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
+        registerAccessory: noop, registerWidget: noop,
+      } } as unknown as ControlUiHost;
+      const dispose = activate(host);
+      const container = makeNode("div");
+      const handle = panels.get("squad")!.mount(container, {
+        host, signal: new AbortController().signal, props: { agentId: "writer", sessionKey: "agent:writer:main" },
+      });
+      const find = (text: string) => findAll(container, (n) => n.textContent === text);
+      await vi.waitFor(() => expect(find("Two items published")).toHaveLength(1));
+      expect(find("Export still running")).toHaveLength(1);
+      expect(request).toHaveBeenCalledTimes(1);
+      await find("Retry once")[0]!.listeners.click![0]!({});
+      expect(request).toHaveBeenLastCalledWith("approval.resolve", { id: "plugin:retry", kind: "plugin", decision: "allow-once" });
+      expect(find("Decision sent")).toHaveLength(1);
+      handle.dispose();
+      dispose();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
   it("hides Guard KPI on unsandboxed host runtime squads with zero guard blocks", async () => {
     const prevDoc = globalThis.document;
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;

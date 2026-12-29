@@ -36,6 +36,7 @@
 }
 
 .cs-native-panel {
+  container-type: inline-size;
   height: 100%;
   overflow-y: auto;
   border-radius: 0;
@@ -126,6 +127,12 @@
   color: var(--cs-dim);
 }
 
+@container (max-width: 395px) {
+  .cs-native-kpis { gap: 4px; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); }
+  .cs-native-kpi { padding: 6px 2px; align-items: center; }
+  .cs-native-kpi__lbl { font-size: 11px; }
+}
+
 .cs-native-kpi--active {
   border-color: color-mix(in srgb, var(--cs-cyan) 45%, transparent);
 }
@@ -178,6 +185,18 @@
   background: var(--cs-bg2);
   color: var(--cs-dim);
   border: 1px solid color-mix(in srgb, var(--cs-ink) 12%, transparent);
+}
+
+.cs-native-result {
+  color: var(--cs-ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+
+.cs-native-status-pill--done {
+  color: var(--cs-lime);
+  background: color-mix(in srgb, var(--cs-lime) 12%, transparent);
 }
 
 .cs-native-status-pill--running {

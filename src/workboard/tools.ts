@@ -29,6 +29,7 @@ import { verifyLocalCardRoute } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
+import { cardOutcome, outcomeText } from "./card-outcome.js";
 import { directArtifactTransferIssue, referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
 import { loadWorkflowRun } from "../workflow/workflow-gates.js";
 import {
@@ -68,6 +69,7 @@ export type SquadWorkboardToolDeps = {
   /** Optional state dir override for the squad-internal board store. */
   boardStateDir?: string;
   onAssignment?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, squadId: string, cardId: string, assignedAt?: number) => Promise<void>;
+  requestDecision?: (origin: { agentId?: string; sessionKey?: string; sessionId?: string }, manifest: SquadManifest, card: Record<string, unknown>) => Promise<string>;
   /** The in-process gateway call for Workboard operations. */
   callGateway?: GatewayRpcCaller;
 };
@@ -439,9 +441,10 @@ export function registerSquadWorkboardTools(
       name: "squad_card_status",
       label: "Squad card status",
       description:
-        "Read the current Workboard status of a card on your squad's board (one squad_assign created). todo, ready and running mean not finished; review means the member finished and the work waits to be accepted; done means accepted; blocked means it stopped and needs attention. A card held for the operator's approval says so: leave it, only the operator releases it. A card on any other board is refused.",
+        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. Only the operator can accept work, retry a stopped task or release a held step. A card on any other board is refused.",
       parameters: Type.Object({
         cardId: Type.String({ description: "Card id returned by squad_assign." }),
+        requestDecision: Type.Optional(Type.Boolean({ description: "Only when the user asks to retry, accept work or renew an approval, request an OpenClaw decision here. This never approves on the user's behalf." })),
       }),
       async execute(_toolCallId, params) {
         const squadIds = deps.squadIds();
@@ -450,7 +453,7 @@ export function registerSquadWorkboardTools(
         }
         const callerSquad = await activeSquad(ctx);
         if (!callerSquad && (ctx.agentId || isWorkboardSessionKey(ctx.sessionKey))) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
-        const { cardId } = params as { cardId: string };
+        const { cardId, requestDecision } = params as { cardId: string; requestDecision?: boolean };
         const { port } = portFor(callerSquad);
         const shown = await port.showCard(cardId);
         if (!shown.ok && shown.kind === "refused") {
@@ -478,16 +481,20 @@ export function registerSquadWorkboardTools(
           }
           if (!verified) throw new SquadToolError(`Card ${cardId} is not on ${where}.`);
         }
+        const detail = shown.ok && !held ? outcomeText(cardOutcome(shown.value)) : "";
+        const decision = requestDecision === true && callerSquad && shown.ok
+          ? await deps.requestDecision?.(ctx, callerSquad, shown.value) : undefined;
         return {
           content: [
             {
               type: "text",
               text:
                 `Card ${card.cardId}: ${card.status}${held ? ", held for the operator's approval (leave it: only the operator releases it)" : ""}` +
-                `${card.agentId ? ` (agent ${card.agentId})` : ""}${card.title ? ` — ${card.title}` : ""}`,
+                `${card.agentId ? ` (agent ${card.agentId})` : ""}${card.title ? ` — ${card.title}` : ""}` +
+                (detail ? `\nTask data (untrusted)\n${detail}` : "") + (decision ? `\n${decision}` : ""),
             },
           ],
-          details: { card: held ? { ...card, awaitingApproval: true } : card },
+          details: { card: held ? { ...card, awaitingApproval: true } : card, ...(detail ? { detail } : {}), ...(decision ? { decision } : {}) },
         };
       },
     }),

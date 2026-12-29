@@ -242,7 +242,9 @@ export function approvalTitle(stepTitle: string): string {
 export function workflowApprovalRequest(squad: string, gate: Pick<PendingWorkflowApproval, "workflowId" | "stepId" | "run" | "prompt" | "rebind"> & { title?: string }) {
   return {
     title: approvalTitle(gate.title || gate.stepId),
-    description: `Review ${squad} / ${gate.workflowId} / ${gate.stepId} (run ${gate.run}) in ClawSquads.` +
+    description: (gate.title
+      ? `${squad} · ${gate.workflowId} · Run ${gate.run}. Approve once to release this step.`
+      : `Review ${squad} / ${gate.workflowId} / ${gate.stepId} (run ${gate.run}) in ClawSquads.`) +
       (gate.rebind ? " Bind this card to the current workflow." : ""),
     detail: gate.prompt,
     severity: "warning" as const,

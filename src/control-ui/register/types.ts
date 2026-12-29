@@ -44,6 +44,7 @@ export type ControlUiPanelDeps = {
   /** The host port; built from run, callGateway and readHostConfig when absent. */
   host?: HostPort;
   checkBoard?: (squadId: string) => void;
+  workboardSessionBoard?: import("../../host/host-port.js").WorkboardSessionBoardLookup;
   onBoardRead?: import("../../notifications.js").SquadNotifications["onBoardRead"];
   proposalOutcome?: (id: string, text: string, local: boolean) => Promise<void>;
   nativeVoiceSetup?: NativeVoiceSetup;
