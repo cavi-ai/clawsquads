@@ -25,7 +25,7 @@
 <!--
 - Describe what could break and who is affected.
 - State how to revert (for example, revert this PR, or disable the affected flag).
-- Note any config, migration, or sandbox/network policy change.
+- Note any config or sandbox/network policy change. Do not add legacy fallbacks or schema migrations.
 -->
 
 ## Issue reference

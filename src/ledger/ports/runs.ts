@@ -101,8 +101,9 @@ export function runPort(connect: LedgerConnection): RunPort {
       params.push(JSON.stringify(filter.cardIds));
     }
     if (filter.records) {
+      const { boardId, since } = filter.records;
       sql += " AND board_id = ? AND COALESCE(completed_at, sampled_at) >= ?";
-      params.push(filter.records.boardId, filter.records.since);
+      params.push(boardId, since);
     }
     if (filter.panel) {
       const { members, boardId, since, stampIds } = filter.panel;

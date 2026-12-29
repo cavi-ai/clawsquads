@@ -201,7 +201,7 @@ describe("sampleCards", () => {
 
   it("skips a card already fully sampled", async () => {
     const store = await tempLedger();
-    store.recordRun({ cardId: "c1", member: "atlas", status: "completed", tokens: 5, completedAt: 100, sampledAt: 1 });
+    store.recordRun({ cardId: "c1", member: "atlas", boardId: "delivery-team", status: "completed", tokens: 5, completedAt: 100, sampledAt: 1 });
     const r = runner({});
     const sampler = createLedgerSampler({ run: r.run, store, now: () => 1, readFile: async () => "" });
 

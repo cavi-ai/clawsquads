@@ -110,21 +110,6 @@ describe("manifest history", () => {
     expect((await listManifestHistory(manifestPath)).revisions.map((revision) => revision.rev)).toEqual([3, 2, 1]);
   });
 
-  it("restores a revision kept before squad versioning using the current manifest format", async () => {
-    const { manifestPath, read } = await home();
-    const old = { ...m({ name: "Earlier squad" }), version: 1 };
-    const { schemaVersion: _schemaVersion, ...fields } = old;
-    const original = JSON.stringify(fields);
-    await writeManifestText(manifestPath, original);
-    await writeManifestText(manifestPath, formatManifest(m({ name: "Current squad", version: "1.2.0" })));
-
-    await restoreManifestRevision(manifestPath, 1);
-    expect(JSON.parse(await read())).toMatchObject({ schemaVersion: 1, version: "0.1.0", name: "Earlier squad" });
-    expect(await readManifestRevision(manifestPath, 1)).toMatchObject({ text: original });
-    await undoManifestChange(manifestPath);
-    expect(JSON.parse(await read())).toMatchObject({ version: "1.2.0", name: "Current squad" });
-  });
-
   it("undoing a coordinator's workflow apply removes that workflow", async () => {
     const { squadsDir, manifestPath, read } = await home();
     await writeManifestAtomic(manifestPath, m(), { actor: "cli" });

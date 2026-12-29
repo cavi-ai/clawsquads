@@ -88,6 +88,28 @@ describe("renderWorkflowStepRow / renderWorkflowProposalReview — runner is a s
     expect(html).toContain("Ship the billing feature");
     expect(html).toContain('data-workflow-approve="1"');
     expect(html).toContain('data-workflow-discard="1"');
+    expect(html).toContain('class="wf-review-meta"');
+    expect(html).toContain('class="wf-drawer-actions"');
+  });
+
+  it("renders check and notes as textareas and inputs/outputs as structured chips without duplicating Verify or why-model", () => {
+    const { renderWorkflowStepRow } = loadWorkflowHelpers(workflowSnapshot(), baseWorkflowState(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
+    const step = workflowStep("run", "Run pipeline", "atlas", {
+      inputs: [".tmp/pipeline/runner.md"],
+      outputs: ["output/pipeline/submitted.md"],
+      check: "Every queued role is confirmed.",
+      notes: "Runs only when submitted.",
+      ephemeral: "scout",
+    });
+    const html = renderWorkflowStepRow(step, 0, [step]);
+    expect(html).toContain('<textarea data-f="wfCheck0" rows="2"');
+    expect(html).toContain('<textarea data-f="wfNotes0" rows="3"');
+    expect(html).toContain('<dl class="wf-step-io">');
+    expect(html).toContain('<code class="cfile">.tmp/pipeline/runner.md</code>');
+    expect(html).toContain('<code class="cfile">output/pipeline/submitted.md</code>');
+    expect(html).not.toContain("why-model");
+    expect(html).not.toContain("<dt>Verify</dt>");
+    expect(html).not.toContain("<dt>Profile</dt>");
   });
 });
 

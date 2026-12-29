@@ -307,7 +307,7 @@ export function readMemberCardStats(
   const runs = memberIds.flatMap((id) => ledger.listRuns({ member: id }));
   const agentRuns = options.isEphemeral
     ? ledger.listAgentRuns({ squadId: options.squadId, profileId: options.memberId })
-    : ledger.listAgentRuns({ squadId: options.squadId, member: options.memberId });
+    : memberIds.flatMap((id) => ledger.listAgentRuns({ member: id, squadId: options.squadId }));
   const reviews = ledger.listReviewOutcomes({ squad: options.squadId });
   const guardDenialCount = ledger.countGuardDenials(memberIds, 0);
   return computeMemberCardStats({

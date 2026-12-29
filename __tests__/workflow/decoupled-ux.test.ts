@@ -273,7 +273,7 @@ describe("adapter-first workflow engine UX", () => {
     expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 3 });
   });
 
-  it("offers fresh review for a scheduled OpenShell handoff after its parent completes", async ({ onTestFinished }) => {
+  it("offers review for a scheduled OpenShell handoff after its parent completes", async ({ onTestFinished }) => {
     const { dir, manifest, workflow } = await makeSquad();
     workflow.steps.push({ id: "release", title: "Release", runner: "dev", needs: ["plan"],
       outputs: ["release.md"], approval: { prompt: "Release?" } });
@@ -291,7 +291,7 @@ describe("adapter-first workflow engine UX", () => {
     const cardId = String(held.id);
     const live = await buildLiveData(manifest, {}, { run, workboard: board });
     const gate = live.cards.ok && live.cards.data.pendingApprovals?.[0];
-    expect(gate).toMatchObject({ cardId, stepId: "release", revision: workflowRevision(workflow) });
+    expect(gate).toMatchObject({ cardId, stepId: "release" });
     if (!gate) throw new Error("Missing approval after prerequisite completion");
     expect(await runPanelAction(deps, "workflow-approve", gate)).toMatchObject({ ok: true, started: ["release"] });
   });

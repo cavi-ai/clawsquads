@@ -105,6 +105,8 @@ describe("card drawer: the story, the answer and the buttons", () => {
   it("shows What <Name> said only when the card carries an answer, as formatted text with its markup escaped", () => {
     const withAnswer = drawer("review", { answer: "Two typos <fixed>.\n\n- intro\n- **outro**" });
     expect(withAnswer).toContain('<div class="lbl">What Vale said</div><div class="canswer cprose"><p>Two typos &lt;fixed&gt;.</p><ul><li>intro</li><li><strong>outro</strong></li></ul></div>');
+    expect(drawer("blocked", { answer: "Stopped." })).toContain('<div class="canswer hot cprose"><p>Stopped.</p></div>');
+    expect(drawer("done", { answer: "Shipped." })).toContain('<div class="canswer lime cprose"><p>Shipped.</p></div>');
     expect(drawer("review")).not.toContain("What Vale said");
   });
 
@@ -125,7 +127,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
   it("lays the card's brief out as its words, then what the step spawns, reads, writes and checks, and never shows the raw notes", () => {
     const brief = { text: "Draft the **plan**.\n\n1. Read the spec\n2. List the risks", profile: "scout", inputs: ["docs/spec.md", "src/a.ts"], outputs: ["docs/plan.md"], check: "The plan names every <risk>." };
     const html = drawer("todo", { notes: laneLine("scout") + "\nDraft the **plan**.\nInputs: docs/spec.md, src/a.ts\nOutputs: docs/plan.md\nVerify: The plan names every <risk>.", brief });
-    expect(html).toContain('<section class="csec"><div class="lbl">Brief</div><div class="cprose"><p>Draft the <strong>plan</strong>.</p><ol><li>Read the spec</li><li>List the risks</li></ol></div><dl class="cspec">');
+    expect(html).toContain('<section class="csec"><div class="lbl">Brief</div><div class="cbrief cprose"><p>Draft the <strong>plan</strong>.</p><ol><li>Read the spec</li><li>List the risks</li></ol></div><dl class="cspec">');
     expect(html).toContain('<div><dt>Profile</dt><dd><span class="cchip eph">scout</span><small>Reads the repo</small></dd></div>');
     expect(html).toContain('<div><dt>Reads</dt><dd><code class="cfile">docs/spec.md</code><code class="cfile">src/a.ts</code></dd></div>');
     expect(html).toContain('<div><dt>Writes</dt><dd><code class="cfile">docs/plan.md</code></dd></div>');
@@ -135,11 +137,53 @@ describe("card drawer: the story, the answer and the buttons", () => {
 
   it("shows a brief of words alone without the rows, a profile the squad no longer lists as spawned for this card, and no Brief for a card without one", () => {
     const words = drawer("todo", { brief: { text: "Fix the typo." } });
-    expect(words).toContain('<div class="lbl">Brief</div><div class="cprose"><p>Fix the typo.</p></div></section>');
+    expect(words).toContain('<div class="lbl">Brief</div><div class="cbrief cprose"><p>Fix the typo.</p></div></section>');
     expect(words).not.toContain("cspec");
+    expect(words).not.toContain("cbrief-more");
     expect(drawer("todo", { brief: { text: "", profile: "ghost" } })).toContain('<span class="cchip eph">ghost</span><small>Spawned for this card</small>');
     expect(drawer("todo")).not.toContain(">Brief<");
     expect(drawer("todo", { brief: { text: "" } })).not.toContain(">Brief<");
+  });
+
+  it("renders JSON briefs as structured key-value rows and arrays without raw JSON dumps, with HTML escaped", () => {
+    const raw = JSON.stringify({
+      shiftId: "20261229-s1",
+      tags: ["<pipeline>", "urgent"],
+      doneWhen: "workboard_complete with /Volumes/MIRZA/teams/ops/workspace/.tmp/record.md",
+      owner: "margaret",
+      extraNote: "Verify sweep",
+    });
+    const html = drawer("blocked", { brief: { text: raw } });
+    expect(html).toContain('<dl class="cbrief-kv">');
+    expect(html).toContain("<dt>Shift id</dt>");
+    expect(html).toContain('<span class="cchip">&lt;pipeline&gt;</span>');
+    expect(html).toContain("<code>workboard_complete</code>");
+    expect(html).toContain('<code class="cpath" title="/Volumes/MIRZA/teams/ops/workspace/.tmp/record.md">…/.tmp/record.md</code>');
+    expect(html).toContain('<details class="cbrief-more"><summary>Show full brief (2 more fields)</summary>');
+    expect(html).not.toContain('{"shiftId"');
+  });
+
+  it("splits dense labeled plain-text briefs into scannable rows, keeps 2-clause semicolon sentences intact, and folds overflow", () => {
+    const dense =
+      "Shift id: 20261229-s1. Reads .tmp/pipeline/20261229-s1/submitted.md and run card 3274bb00. " +
+      "Next shift id: 20261229-s2, created only under record.md conditions. " +
+      "Done when: workboard_complete with the shift table, workspace-lock verify, and HANDOFF.md updated. " +
+      "Full rules: /Volumes/MIRZA/teams/career-ops/workspace-career-ops/.tmp/pipeline/record.md. " +
+      "Open form and confirm PNGs only for flagged lanes or a confirm that does not name the exact role; clean lanes rely on their own view_image check. " +
+      "Last receipt pass; careerctl stats; HANDOFF.md backup. " +
+      "Next shift only when this shift confirmed 3 or more before 22:00 ET.";
+    const html = drawer("blocked", { brief: { text: dense } });
+    expect(html).toContain('<dl class="cbrief-kv">');
+    expect(html).toContain("<dt>Shift id</dt>");
+    expect(html).toContain("<dt>Next shift id</dt>");
+    expect(html).toContain("<dt>Done when</dt>");
+    expect(html).toContain('<code class="cpath">.tmp/pipeline/20261229-s1/submitted.md</code>');
+    expect(html).toContain("<code>workboard_complete</code>");
+    expect(html).toContain('<code class="cpath" title="/Volumes/MIRZA/teams/career-ops/workspace-career-ops/.tmp/pipeline/record.md">…/pipeline/record.md</code>');
+    expect(html).toContain('<details class="cbrief-more"><summary>Show full brief</summary>');
+    expect(html).toContain("<li>Open form and confirm PNGs only for flagged lanes or a confirm that does not name the exact role; clean lanes rely on their own <code>view_image</code> check.</li>");
+    expect(html).toContain("<li>Last receipt pass</li><li>careerctl stats</li><li><code class=\"cpath\">HANDOFF.md</code> backup.</li>");
+    expect(html).toContain("<li>Next shift only when this shift confirmed 3 or more before 22:00 ET.</li>");
   });
 
   it("Send back opens a note for the member in place of its button, keeps what was typed, and locks while it sends", () => {

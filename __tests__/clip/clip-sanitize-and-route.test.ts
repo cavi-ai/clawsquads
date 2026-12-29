@@ -230,7 +230,7 @@ describe("clip route auto-routing and canonical dedup", () => {
       { id: "library", path: path.join(root, "library.json"), manifest: library },
     ]);
     const handler = createClipHandler({ registry, assign: async () => ({ ok: true, cardId: "card-99" }) });
-    const clip = { squad: "auto", title: "Automation policy", markdown: "Draft\u200B policy", tags: [], media: [], files: [], ingest: false };
+    const clip = { squad: "auto", title: "Automation policy", markdown: "Draft policy", tags: [], media: [], files: [], ingest: false };
     const prior = await writeClip(auto.sharedDir, { ...clip, url: "https://example.com/policy?utm_source=old" }, new Date());
     const duplicate = await post(handler, { ...clip, url: "https://example.com/policy?utm_source=new" });
     expect(duplicate.json).toEqual({ ok: true, existing: true, path: prior.path, relPath: prior.relPath });

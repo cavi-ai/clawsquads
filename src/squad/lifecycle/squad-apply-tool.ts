@@ -177,14 +177,140 @@ function resultMessage(proposalId: string, squadId: string, result: PanelActionR
   ].join("\n");
 }
 
-export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyDeps): SquadApply {
+const blockToolCall = (blockReason: string) => ({ block: true, blockReason });
+const applyCallKey = (agentId: string, sessionKey: string, toolCallId: string): string => JSON.stringify([agentId, sessionKey, toolCallId]);
+
+function systemCallerRefusal(hostConfig: unknown, agentId: string | undefined): string | undefined {
+  const system = systemAgentId(hostConfig);
+  if (!system) return "No system agent is set on this gateway, so squad_apply is unavailable. The proposal waits in the ClawSquads tab.";
+  if (agentId !== system) return `squad_apply runs only for this gateway's system agent (${system}). The proposal waits in the ClawSquads tab.`;
+  return undefined;
+}
+
+async function readTemplateWarnings(deps: SquadApplyDeps, manifestPath: string, manifest: SquadManifest): Promise<string[] | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), PLAN_READ_LIMIT_MS);
+  });
+  try {
+    const plan = await Promise.race([deps.proposals.squadUp.plan(manifestPath, manifest), limit]);
+    return plan ? (plan.templateRisk?.warnings ?? []) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function prepareApplyApproval(
+  deps: SquadApplyDeps,
+  approved: Map<string, Approval>,
+  track: (work: Promise<void>) => void,
+  now: () => number,
+  event: { toolName: string; toolCallId?: string; params?: unknown },
+  ctx: { agentId?: string; sessionKey?: string; toolCallId?: string; runId?: string } | undefined,
+) {
+  const agentId = ctx?.agentId;
+  const hostConfig = deps.readHostConfig();
+  const refusal = systemCallerRefusal(hostConfig, agentId);
+  if (refusal || !agentId) return blockToolCall(refusal ?? "squad_apply needs a calling agent");
+  const sessionKey = ctx.sessionKey;
+  const toolCallId = event.toolCallId ?? ctx.toolCallId;
+  if (!sessionKey || !toolCallId) return blockToolCall("squad_apply needs an identifiable tool call and session.");
+  const key = applyCallKey(agentId, sessionKey, toolCallId);
+  const raw = (event.params as { proposalId?: unknown } | undefined)?.proposalId;
+  const id = typeof raw === "string" ? raw.trim() : "";
+  if (!id) return blockToolCall("squad_apply needs proposalId");
+  const proposal = await deps.proposals.proposals.get(id);
+  if (!proposal) return blockToolCall(`No pending squad proposal ${JSON.stringify(id.slice(0, 80))}.`);
+  if (proposal.squad.ephemerals?.some((profile) => profile.tools?.allow?.length)) {
+    return blockToolCall("Review and approve persistent backing agent IDs directly in the ClawSquads tab.");
+  }
+  if (proposal.squad.modelRouting === "local-only") {
+    return blockToolCall("Approve local-only squad proposals directly in the ClawSquads tab.");
+  }
+  const evaluation = await evaluateProposal(proposal.squad, {
+    registry: deps.proposals.registry,
+    proposedBy: proposal.proposedBy,
+    allowResume: true,
+    hostConfig,
+  });
+  const manifest = evaluation.manifest;
+  if (evaluation.errors.length || !manifest) {
+    return blockToolCall(
+      [`Proposal ${id} cannot be applied until these errors are fixed:`, ...evaluation.errors.map((issue) => `- ${issue.code}: ${issue.message}`)].join("\n"),
+    );
+  }
+  const manifestPath = squadManifestPathFor(deps.proposals.registry, proposal.squad.id);
+  const review = configReview(manifest, manifestPath, hostConfig);
+  const warnings = await readTemplateWarnings(deps, manifestPath, manifest);
+  const prompt = promptText(proposal, manifest, review.text, warnings);
+  return {
+    requireApproval: {
+      title: clipText(oneLine(`Create squad ${proposal.squad.name}`, 400), TITLE_MAX),
+      description: prompt.description,
+      severity: "warning" as const,
+      timeoutMs: APPROVAL_MS,
+      allowedDecisions: ["allow-once" as const, "deny" as const],
+      onResolution: (decision: string) => {
+        if (decision !== "allow-once") {
+          approved.delete(key);
+          if (deps.notifications) track(deps.notifications.outcome(id,
+            `Squad ${proposal.squad.id} was not approved. The proposal remains in ClawSquads.`, false, "pending-review"));
+          return;
+        }
+        for (const [previous, approval] of approved) if (approval.expiresAt <= now()) approved.delete(previous);
+        approved.set(key, {
+          agentId,
+          sessionKey,
+          ...(ctx.runId ? { runId: ctx.runId } : {}),
+          proposalId: id,
+          squadId: proposal.squad.id,
+          digest: digestOf(proposal),
+          manifest,
+          isolationDigest: review.digest,
+          ...(prompt.templateWarnings ? { templateWarnings: prompt.templateWarnings } : {}),
+          expiresAt: now() + APPROVAL_MS,
+        });
+      },
+    },
+  };
+}
+
+async function applyApprovedProposal(
+  deps: SquadApplyDeps,
+  now: () => number,
+  sleep: (ms: number) => Promise<void>,
+  id: string,
+  approval: Approval,
+): Promise<PanelActionResult> {
   const { registry, run } = deps.proposals;
+  const busy = deps.proposals.liveSwapRefusal ?? (() => liveSwapRefusal(run));
+  for (let check = 1; check < IDLE_CHECKS && (await busy()); check += 1) await sleep(IDLE_WAIT_MS);
+  const refusal = systemCallerRefusal(deps.readHostConfig(), approval.agentId);
+  if (refusal || approval.expiresAt <= now()) return { ok: false, errors: [refusal ?? "The approval expired before the gateway became idle."] };
+  return runSquadProposalAction({
+    ...deps.proposals, hostConfig: deps.readHostConfig, proposalOutcome: deps.notifications?.outcome ?? deps.proposals.proposalOutcome,
+  }, "squad-proposal-approve", { id, confirm: true }, {
+    refusal: (proposal) => {
+      if (digestOf(proposal) !== approval.digest) return `proposal ${id} changed after it was approved`;
+      if (approval.expiresAt <= now()) return "The approval expired before provisioning.";
+      const manifestPath = squadManifestPathFor(registry, proposal.squad.id);
+      if (configReview(approval.manifest, manifestPath, deps.readHostConfig()).digest !== approval.isolationDigest) {
+        return "Gateway isolation settings changed after approval. Review the plan again.";
+      }
+      return systemCallerRefusal(deps.readHostConfig(), approval.agentId);
+    },
+    templateWarnings: approval.templateWarnings,
+  });
+}
+
+export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyDeps): SquadApply {
+  const { run } = deps.proposals;
   const store = deps.proposals.proposals;
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  /** Prompts the operator allowed, until squad_apply takes them. */
   const approved = new Map<string, Approval>();
-  /** Approved proposals waiting for the system agent's turn to end. */
   const queued = new Map<string, Approval>();
   const running = new Set<Promise<void>>();
 
@@ -196,101 +322,12 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
     void guarded.finally(() => running.delete(guarded));
   };
 
-  const block = (blockReason: string) => ({ block: true, blockReason });
-  const callKey = (agentId: string, sessionKey: string, toolCallId: string): string => JSON.stringify([agentId, sessionKey, toolCallId]);
-
-  function callerRefusal(agentId: string | undefined): string | undefined {
-    const system = systemAgentId(deps.readHostConfig());
-    if (!system) return "No system agent is set on this gateway, so squad_apply is unavailable. The proposal waits in the ClawSquads tab.";
-    if (agentId !== system) return `squad_apply runs only for this gateway's system agent (${system}). The proposal waits in the ClawSquads tab.`;
-    return undefined;
-  }
-
-  async function templateWarnings(manifestPath: string, manifest: SquadManifest): Promise<string[] | undefined> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const limit = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), PLAN_READ_LIMIT_MS);
-    });
-    try {
-      const plan = await Promise.race([deps.proposals.squadUp.plan(manifestPath, manifest), limit]);
-      return plan ? (plan.templateRisk?.warnings ?? []) : undefined;
-    } catch {
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   api.on("before_tool_call", async (event, ctx) => {
     if (event.toolName !== TOOL) return undefined;
     try {
-      const agentId = ctx?.agentId;
-      const refusal = callerRefusal(agentId);
-      if (refusal || !agentId) return block(refusal ?? "squad_apply needs a calling agent");
-      const sessionKey = ctx.sessionKey;
-      const toolCallId = event.toolCallId ?? ctx.toolCallId;
-      if (!sessionKey || !toolCallId) return block("squad_apply needs an identifiable tool call and session.");
-      const key = callKey(agentId, sessionKey, toolCallId);
-      const raw = (event.params as { proposalId?: unknown } | undefined)?.proposalId;
-      const id = typeof raw === "string" ? raw.trim() : "";
-      if (!id) return block("squad_apply needs proposalId");
-      const proposal = await store.get(id);
-      if (!proposal) return block(`No pending squad proposal ${JSON.stringify(id.slice(0, 80))}.`);
-      if (proposal.squad.ephemerals?.some((profile) => profile.tools?.allow?.length)) {
-        return block("Review and approve persistent backing agent IDs directly in the ClawSquads tab.");
-      }
-      if (proposal.squad.modelRouting === "local-only") {
-        return block("Approve local-only squad proposals directly in the ClawSquads tab.");
-      }
-      const hostConfig = deps.readHostConfig();
-      const evaluation = await evaluateProposal(proposal.squad, {
-        registry,
-        proposedBy: proposal.proposedBy,
-        allowResume: true,
-        hostConfig,
-      });
-      const manifest = evaluation.manifest;
-      if (evaluation.errors.length || !manifest) {
-        return block(
-          [`Proposal ${id} cannot be applied until these errors are fixed:`, ...evaluation.errors.map((issue) => `- ${issue.code}: ${issue.message}`)].join("\n"),
-        );
-      }
-      const manifestPath = squadManifestPathFor(registry, proposal.squad.id);
-      const review = configReview(manifest, manifestPath, hostConfig);
-      const warnings = await templateWarnings(manifestPath, manifest);
-      const prompt = promptText(proposal, manifest, review.text, warnings);
-      return {
-        requireApproval: {
-          title: clipText(oneLine(`Create squad ${proposal.squad.name}`, 400), TITLE_MAX),
-          description: prompt.description,
-          severity: "warning" as const,
-          timeoutMs: APPROVAL_MS,
-          allowedDecisions: ["allow-once" as const, "deny" as const],
-          onResolution: (decision: string) => {
-            if (decision !== "allow-once") {
-              approved.delete(key);
-              if (deps.notifications) track(deps.notifications.outcome(id,
-                `Squad ${proposal.squad.id} was not approved. The proposal remains in ClawSquads.`, false, "pending-review"));
-              return;
-            }
-            for (const [previous, approval] of approved) if (approval.expiresAt <= now()) approved.delete(previous);
-            approved.set(key, {
-              agentId,
-              sessionKey,
-              ...(ctx.runId ? { runId: ctx.runId } : {}),
-              proposalId: id,
-              squadId: proposal.squad.id,
-              digest: digestOf(proposal),
-              manifest,
-              isolationDigest: review.digest,
-              ...(prompt.templateWarnings ? { templateWarnings: prompt.templateWarnings } : {}),
-              expiresAt: now() + APPROVAL_MS,
-            });
-          },
-        },
-      };
+      return await prepareApplyApproval(deps, approved, track, now, event, ctx);
     } catch (error) {
-      return block(`Could not prepare this approval: ${formatErrorMessage(error)}`);
+      return blockToolCall(`Could not prepare this approval: ${formatErrorMessage(error)}`);
     }
   });
 
@@ -304,10 +341,10 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
         proposalId: Type.String({ description: "The pending proposal's id, as the handoff message gives it." }),
       }),
       async execute(toolCallId, params) {
-        const refusal = callerRefusal(ctx.agentId);
+        const refusal = systemCallerRefusal(deps.readHostConfig(), ctx.agentId);
         if (refusal) throw new SquadToolError(refusal);
         const id = String((params as { proposalId?: unknown }).proposalId ?? "").trim();
-        const key = ctx.agentId && ctx.sessionKey ? callKey(ctx.agentId, ctx.sessionKey, toolCallId) : undefined;
+        const key = ctx.agentId && ctx.sessionKey ? applyCallKey(ctx.agentId, ctx.sessionKey, toolCallId) : undefined;
         const approval = key ? approved.get(key) : undefined;
         if (key) approved.delete(key);
         if (!approval || approval.proposalId !== id || (approval.runId && approval.runId !== ctx.runId) || approval.expiresAt <= now()) {
@@ -315,15 +352,7 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
         }
         queued.set(id, approval);
         return {
-          content: [
-            {
-              type: "text",
-              text: [
-                `Approved. ClawSquads creates squad ${approval.squadId} when this turn ends and sends you the result.`,
-                "End your turn now; do not call squad_apply again.",
-              ].join("\n"),
-            },
-          ],
+          content: [{ type: "text", text: [`Approved. ClawSquads creates squad ${approval.squadId} when this turn ends and sends you the result.`, "End your turn now; do not call squad_apply again."].join("\n") }],
           details: { ok: true, proposalId: id, squad: approval.squadId, state: "approved" },
         };
       },
@@ -331,40 +360,12 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
     { name: TOOL },
   );
 
-  async function apply(id: string, approval: Approval): Promise<PanelActionResult> {
-    const busy = deps.proposals.liveSwapRefusal ?? (() => liveSwapRefusal(run));
-    for (let check = 1; check < IDLE_CHECKS && (await busy()); check += 1) await sleep(IDLE_WAIT_MS);
-    const refusal = callerRefusal(approval.agentId);
-    if (refusal || approval.expiresAt <= now()) return { ok: false, errors: [refusal ?? "The approval expired before the gateway became idle."] };
-    return runSquadProposalAction({
-      ...deps.proposals, hostConfig: deps.readHostConfig, proposalOutcome: deps.notifications?.outcome ?? deps.proposals.proposalOutcome,
-    }, "squad-proposal-approve", {
-      id,
-      confirm: true,
-    }, {
-      refusal: (proposal) => {
-        if (digestOf(proposal) !== approval.digest) return `proposal ${id} changed after it was approved`;
-        if (approval.expiresAt <= now()) return "The approval expired before provisioning.";
-        const manifestPath = squadManifestPathFor(registry, proposal.squad.id);
-        if (configReview(approval.manifest, manifestPath, deps.readHostConfig()).digest !== approval.isolationDigest) {
-          return "Gateway isolation settings changed after approval. Review the plan again.";
-        }
-        return callerRefusal(approval.agentId);
-      },
-      templateWarnings: approval.templateWarnings,
-    });
-  }
-
   async function finish(id: string, approval: Approval): Promise<void> {
-    const result = await apply(id, approval).catch((error: unknown): PanelActionResult => ({ ok: false, errors: [formatErrorMessage(error)] }));
+    const result = await applyApprovedProposal(deps, now, sleep, id, approval).catch((error: unknown): PanelActionResult => ({ ok: false, errors: [formatErrorMessage(error)] }));
     if (!result.ok && !result.missing) {
       await deps.notifications?.outcome(id, `Squad ${approval.squadId} could not be created. Review the proposal in ClawSquads.`, false, "apply-failed");
     }
-    const turn = await systemAgentTurn(run, {
-      agentId: approval.agentId,
-      squadId: approval.squadId,
-      message: resultMessage(id, approval.squadId, result),
-    });
+    const turn = await systemAgentTurn(run, { agentId: approval.agentId, squadId: approval.squadId, message: resultMessage(id, approval.squadId, result) });
     if (turn.code !== 0) {
       deps.logger?.warn?.(`clawsquads: the system agent's report turn for ${approval.squadId} failed: ${commandErrorMessage(turn)}`);
     }
@@ -386,24 +387,16 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
       const proposal = await store.get(input.proposalId);
       if (!proposal || proposal.squad.id !== input.squadId || proposal.proposedBy !== input.proposedBy) return undefined;
       const local = proposal.squad.modelRouting === "local-only";
-      await deps.notifications?.proposal(
-        { agentId: input.proposedBy, sessionKey: input.sessionKey, sessionId: input.sessionId },
-        proposal.id, proposal.squad.id, local,
-      );
-      // The system agent is outside the proposed squad's approved inference boundary.
+      await deps.notifications?.proposal({ agentId: input.proposedBy, sessionKey: input.sessionKey, sessionId: input.sessionId }, proposal.id, proposal.squad.id, local);
       if (local) return undefined;
       const hostConfig = deps.readHostConfig();
       const agentId = systemAgentId(hostConfig);
       if (!agentId || agentId === input.proposedBy || !systemAgentAccess(hostConfig, agentId).ready) return undefined;
       const workspace = deps.workspaceFor(agentId);
       if (!workspace || !(await applySkillInstalled(workspace))) return undefined;
-      track(
-        systemAgentTurn(run, { agentId, squadId: input.squadId, message: handoffMessage(input) }).then((turn) => {
-          if (turn.code !== 0) {
-            deps.logger?.warn?.(`clawsquads: the system agent's turn for proposal ${input.proposalId} failed: ${commandErrorMessage(turn)}`);
-          }
-        }),
-      );
+      track(systemAgentTurn(run, { agentId, squadId: input.squadId, message: handoffMessage(input) }).then((turn) => {
+        if (turn.code !== 0) deps.logger?.warn?.(`clawsquads: the system agent's turn for proposal ${input.proposalId} failed: ${commandErrorMessage(turn)}`);
+      }));
       return agentId;
     },
     async idle() {

@@ -206,9 +206,9 @@ describe("readRecordView", () => {
     expect(from.run).not.toHaveBeenCalled();
   });
 
-  it("requires the recorded board even if the current board lists the same card", async () => {
+  it.each([undefined, "another"])("requires the recorded board even when the current board lists the card (recorded board: %s)", async (boardId) => {
     const ledger = ledgerWithTasks();
-    ledger.recordRun(run("shared-card", "brick", NOW - HOUR, 1_000, { boardId: "another" }));
+    ledger.recordRun(run("shared-card", "brick", NOW - HOUR, 1_000, { boardId }));
     const board = { ...BOARD, stdout: JSON.stringify({ cards: [{ id: "shared-card", status: "done" }] }) };
     const from = sources(ledger, board);
     const view = await readRecordsView(from, squad());

@@ -118,6 +118,11 @@ async function readBoard(sources: RecordsSources, manifest: SquadManifest, snaps
 /** When a task ended: its finish time, or for a card that never finished the moment it was recorded. */
 const endedAt = (run: LedgerRun): number => run.completedAt ?? run.sampledAt;
 
+/** The squad's recorded runs that ended at or after since. */
+function squadRuns(sources: RecordsSources, squadId: string, since: number): LedgerRun[] {
+  return sources.ledger.listRuns({ records: { boardId: squadId, since } });
+}
+
 function entriesOf(sources: RecordsSources, runs: readonly LedgerRun[], board: Board): Entry[] {
   const records = readTaskSummaries(sources.ledger, runs, board.links);
   return runs
@@ -199,7 +204,7 @@ export async function readRecordsView(sources: RecordsSources, manifest: SquadMa
   const now = sources.now();
   const nameOf = sources.nameOf ?? ((member: string) => member);
   const board = await readBoard(sources, manifest);
-  const runs = sources.ledger.listRuns({ records: { boardId: manifest.id, since: now - RECORDS_WINDOW_DAYS * DAY_MS } });
+  const runs = squadRuns(sources, manifest.id, now - RECORDS_WINDOW_DAYS * DAY_MS);
   const entries = entriesOf(sources, runs, board);
   const period = `in the last ${RECORDS_WINDOW_DAYS} days`;
   if (!entries.length) {
@@ -242,7 +247,7 @@ function runRecordOf(sources: RecordsSources, manifest: SquadManifest, board: Bo
   const byCard = new Map(rows.map((run) => [run.cardId, run]));
   const runs = runLinks.flatMap(([cardId]) => {
     const run = byCard.get(cardId);
-    return run?.boardId === manifest.id ? [run] : [];
+    return run && run.boardId === manifest.id ? [run] : [];
   });
   const tasks = readTaskSummaries(sources.ledger, runs, board.links);
   const workflow = listWorkflows(manifest).find((entry) => entry.id === workflowId);

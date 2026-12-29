@@ -267,10 +267,10 @@ export function renderWorkflowStepRow(step, index, steps, lockedIds) {
     '<div class="wf-step-adv-body">' +
     '<label>Step ID<input data-f="wfStepId' + index + '" value="' + esc(step.id) + '" maxlength="48"' + (lockedIds && lockedIds.has(step.id) ? " readonly" : "") + "></label>" +
     '<label>Approval gate prompt (optional)<input data-f="wfApproval' + index + '" value="' + esc((step.approval && step.approval.prompt) || "") + '" placeholder="Ask operator before running this phase"></label>' +
-    '<label>Verification check (optional)<input data-f="wfCheck' + index + '" value="' + esc(step.check || "") + '" placeholder="Command or check proving this phase succeeded"></label>' +
-    '<label>Notes (optional)<input data-f="wfNotes' + index + '" value="' + esc(step.notes || "") + '" placeholder="Instructions for this phase"></label>' +
+    '<label>Verification check (optional)<textarea data-f="wfCheck' + index + '" rows="2" placeholder="Command or check proving this phase succeeded">' + esc(step.check || "") + '</textarea></label>' +
+    '<label>Notes (optional)<textarea data-f="wfNotes' + index + '" rows="3" placeholder="Instructions for this phase">' + esc(step.notes || "") + '</textarea></label>' +
     "</div></details>" +
-    workflowStepDetailsMarkup(step) +
+    workflowStepDetailsMarkup(step, { skipEditable: true }) +
     '<div class="wf-refine-bar">' +
     '<input type="text" data-wf-refine-input="' + esc(step.id) + '" aria-label="Phase refinement instructions" placeholder="Ask ' + esc(coordinatorId) + ' to adjust this phase…" value="' + esc((state.workflowRefineDrafts && state.workflowRefineDrafts[step.id]) || "") + '"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" +
     '<button type="button" class="btn ghost sm" data-wf-refine-step="' + esc(step.id) + '"' + (refineBusy || state.workflowSaveBusy ? " disabled" : "") + ">" + (refineBusy ? "Refining…" : "Ask agent") + "</button>" +
@@ -281,8 +281,11 @@ export function renderWorkflowStepRow(step, index, steps, lockedIds) {
     return (
       '<div class="wf-phase-collapsed">' +
       '<button type="button" class="wf-phase-summary" data-wf-phase-select="' + esc(step.id) + '">' +
-      '<span class="wf-phase-summary-main"><b>Phase ' + (index + 1) + "</b><span>" + esc(step.title || step.id) + '</span><span class="chip">' + esc(runnerLabel) + "</span>" + gateBadge + needsBadge + "</span>" +
-      '<span class="dim">Edit</span></button>' +
+      '<span class="wf-phase-summary-main">' +
+      '<span class="wf-phase-summary-copy"><b>Phase ' + (index + 1) + "</b><span>" + esc(step.title || step.id) + "</span></span>" +
+      '<span class="wf-phase-summary-meta"><span class="chip">' + esc(runnerLabel) + "</span>" + gateBadge + needsBadge + "</span>" +
+      "</span>" +
+      '<span class="wf-phase-edit">Edit</span></button>' +
       fieldsMarkup +
       "</div>"
     );

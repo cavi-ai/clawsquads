@@ -120,8 +120,258 @@ async function readPointer(file: string): Promise<string> {
   }
 }
 
+type GitRunner = (args: string[], trim?: boolean) => Promise<HostReply<string>>;
+type DirGit = (dir: string, args: string[], trim?: boolean) => Promise<HostReply<string>>;
+
+async function commonDirOf(git: DirGit, repo: string): Promise<HostReply<string>> {
+  const common = await git(repo, ["rev-parse", "--git-common-dir"]);
+  if (!common.ok) return common;
+  return { ok: true, value: path.resolve(repo, common.value) };
+}
+
+const headOfBranch = (git: DirGit, repo: string, branch: string) =>
+  git(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]);
+
+async function listChangedFiles(git: DirGit, repo: string, compared: string): Promise<HostReply<string[]>> {
+  const names = await git(repo, [...FILE_DIFF, "--name-only", "-z", compared, "--"], false);
+  return names.ok ? { ok: true, value: names.value.split("\0").filter(Boolean) } : names;
+}
+
+/** The real path of the worktree at `dir` and the git directory the project's repository keeps for it. */
+async function keptForWorktree(git: DirGit, { repo, dir }: GitWorktree): Promise<HostReply<{ workTree: string; gitDir: string }>> {
+  const common = await commonDirOf(git, repo);
+  if (!common.ok) return common;
+  const workTree = await fs.realpath(dir).catch(() => undefined);
+  if (!workTree) return refused(`${dir} is missing`);
+  const admin = path.join(common.value, "worktrees");
+  for (const id of await fs.readdir(admin).catch(() => [] as string[])) {
+    const gitDir = path.join(admin, id);
+    const entry = (await fs.readFile(path.join(gitDir, "gitdir"), "utf8").catch(() => "")).trim();
+    if (entry && (await fs.realpath(path.dirname(entry)).catch(() => undefined)) === workTree) {
+      return { ok: true, value: { workTree, gitDir } };
+    }
+  }
+  return refused(`${dir} is not a worktree of ${repo}`);
+}
+
+/** Runs git in a card's worktree with the git directory the project's repository keeps for it,
+ * never the one the worktree's own `.git` entry names. */
+async function openWorktreeGit(run: GitRunner, git: DirGit, worktree: GitWorktree): Promise<HostReply<WorktreeGit>> {
+  const kept = await keptForWorktree(git, worktree);
+  if (!kept.ok) return kept;
+  const { workTree, gitDir } = kept.value;
+  const pointer = await readPointer(path.join(workTree, ".git"));
+  const named = pointer.startsWith("gitdir: ") ? await fs.realpath(path.resolve(workTree, pointer.slice("gitdir: ".length))).catch(() => undefined) : undefined;
+  if (!named || named !== (await fs.realpath(gitDir).catch(() => undefined))) {
+    return refused(`${worktree.dir} no longer has the git entry of its worktree`);
+  }
+  return { ok: true, value: (args) => run(["-C", workTree, "--git-dir", gitDir, "--work-tree", workTree, ...args]) };
+}
+
+/** Keeps the worktrees folder out of the project's own status, in the checkout's private exclude file. */
+async function ignoreWorktreesDir(git: DirGit, repo: string): Promise<HostReply<undefined>> {
+  const common = await commonDirOf(git, repo);
+  if (!common.ok) return common;
+  const info = path.join(common.value, "info");
+  const line = `${WORKTREES_DIR}/`;
+  try {
+    await fs.mkdir(info, { recursive: true });
+    if ((await fs.realpath(info)) !== path.join(await fs.realpath(common.value), "info")) return refused(`${info} is a link`);
+    const handle = await fs.open(path.join(info, "exclude"), fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_APPEND | NO_FOLLOW | (fsConstants.O_NONBLOCK ?? 0), 0o644);
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.nlink !== 1) return refused(`${info}/exclude must be a regular file with one link`);
+      const current = await handle.readFile("utf8");
+      if (!current.split("\n").includes(line)) await handle.appendFile(`${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`);
+    } finally {
+      await handle.close();
+    }
+    return { ok: true, value: undefined };
+  } catch (error) {
+    return refused(formatErrorMessage(error));
+  }
+}
+
+/** Commits everything in the worktree. Refused when the member left a git repository of its own in it. */
+async function commitInWorktree(inside: WorktreeGit, message: string, author: string): Promise<HostReply<{ committed: boolean }>> {
+  const untracked = await inside(["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!untracked.ok) return untracked;
+  // Git lists an embedded repository as a directory even without --directory.
+  const embedded = untracked.value.split("\0").filter((file) => file.endsWith("/"));
+  if (embedded.length) return refused(`the worktree holds a git repository of its own at ${embedded.join(", ")}; remove it before the review`);
+  const staged = await inside(["add", "-A"]);
+  if (!staged.ok) return staged;
+  // A git repository inside the worktree is the member's own: staging it records a link to commits
+  // the project does not have, and git would run that repository's commands to look inside it.
+  const changes = await inside(["diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"]);
+  if (!changes.ok) return changes;
+  const entries = changes.value.split("\0");
+  const nested = entries.flatMap((meta, index) => index % 2 === 0 && meta.split(" ")[1] === "160000" ? [entries[index + 1]] : []);
+  if (nested.length) return refused(`the worktree holds a git repository of its own at ${nested.join(", ")}; remove it before the review`);
+  if (!changes.value) return { ok: true, value: { committed: false } };
+  const committed = await inside(["-c", "diff.ignoreSubmodules=all", "commit", "-m", message, "--author", author]);
+  return committed.ok ? { ok: true, value: { committed: true } } : committed;
+}
+
+/** Merges a card branch into its base branch while it is at `expectedHead`. */
+async function mergeBranchIntoBase(git: DirGit, repo: string, branch: string, base: string, expectedHead: string, message: string): Promise<HostReply<{ commit: string }>> {
+  const on = await git(repo, ["symbolic-ref", "--short", "HEAD"]);
+  if (!on.ok) return on;
+  if (on.value !== base) return refused(`${repo} is on ${on.value}, not ${base}; check out ${base} to merge ${branch}`);
+  const ongoing = await git(repo, ["rev-parse", "--verify", "MERGE_HEAD"]);
+  if (ongoing.ok) return refused("Finish the project's existing merge before merging a card branch.");
+  const pending = await git(repo, [...STATUS, "--ignore-submodules=none"]);
+  if (!pending.ok) return pending;
+  if (pending.value) return refused("The project checkout has local changes. Clear them before merging a card branch.");
+  const head = await git(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]);
+  if (!head.ok) return head;
+  if (expectedHead && head.value !== expectedHead) {
+    return refused("The card branch changed after it was reviewed. Review the current commit before merging.");
+  }
+  const merged = await git(repo, ["merge", "--no-autostash", "--no-ff", "-m", message, head.value]);
+  if (!merged.ok) {
+    const inProgress = await git(repo, ["rev-parse", "--verify", "MERGE_HEAD"]);
+    const aborted = inProgress.ok && inProgress.value === head.value ? await git(repo, ["merge", "--abort"]) : undefined;
+    const cleanup = aborted && !aborted.ok ? ` The merge could not be aborted: ${failureText(aborted)}` : "";
+    return refused(`could not merge ${branch} into ${base}: ${failureText(merged)}${cleanup}`);
+  }
+  const commit = await git(repo, ["rev-parse", "HEAD"]);
+  return commit.ok ? { ok: true, value: { commit: commit.value } } : commit;
+}
+
+async function discardCardWorktree(run: GitRunner, git: DirGit, { repo, branch, worktree: dir }: CardBranchRef): Promise<HostReply<undefined>> {
+  if (!branch.startsWith("squad/") || path.basename(path.dirname(dir)) !== WORKTREES_DIR) return refused(`${dir} is not a card worktree`);
+  const stat = (file: string) => fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  const entry = await stat(dir);
+  if (entry) {
+    if (!entry.isDirectory()) return refused(`${dir} is not a folder`);
+    const kept = await keptForWorktree(git, { repo, dir });
+    if (!kept.ok) return kept;
+    const { workTree, gitDir } = kept.value;
+    if (path.basename(path.dirname(workTree)) !== WORKTREES_DIR) return refused(`${dir} is not a card worktree`);
+    const current = await run(["--git-dir", gitDir, "symbolic-ref", "HEAD"]);
+    if (!current.ok || current.value !== `refs/heads/${branch}`) return refused(`${dir} is not on its recorded branch`);
+    if (await stat(path.join(gitDir, "locked"))) return refused(`${dir} is locked; unlock the worktree before discarding it`);
+    // `--force` skips git's own look for uncommitted work, which reads the worktree's `.git` entry.
+    const removed = await git(repo, ["worktree", "remove", "--force", "--", workTree]);
+    if (!removed.ok) {
+      const pointer = await readPointer(path.join(workTree, ".git"));
+      const named = pointer.startsWith("gitdir: ") ? await fs.realpath(path.resolve(workTree, pointer.slice("gitdir: ".length))).catch(() => undefined) : undefined;
+      if (named && named === await fs.realpath(gitDir)) return removed;
+      // This folder and its registered branch were already verified. Remove the replaced
+      // entry with the folder, then ask Git to remove only this worktree's registration.
+      await fs.rm(workTree, { recursive: true, force: true });
+      const forgotten = await git(repo, ["worktree", "remove", "--force", "--", workTree]);
+      if (!forgotten.ok) return forgotten;
+    }
+  }
+  const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (!exists.ok) return { ok: true, value: undefined };
+  const deleted = await git(repo, ["branch", "-D", branch]);
+  return deleted.ok ? { ok: true, value: undefined } : deleted;
+}
+
+function createCardBranch(run: GitRunner, git: DirGit, ref: CardBranchRef): CardBranch {
+  const { repo, branch, base, worktree: dir } = ref;
+  const onBranch = async (): Promise<HostReply<WorktreeGit>> => {
+    const inside = await openWorktreeGit(run, git, { repo, dir });
+    if (!inside.ok) return refused(`The card worktree cannot be used: ${failureText(inside)}`);
+    const current = await inside.value(["symbolic-ref", "--short", "HEAD"]);
+    if (!current.ok) return refused(`The card worktree cannot be used: ${failureText(current)}`);
+    if (current.value !== branch) return refused(`The card worktree is on ${current.value}, not its recorded branch ${branch}.`);
+    return inside;
+  };
+  const status = (inside: WorktreeGit) => inside([...STATUS, "--ignore-submodules=dirty"]);
+  const range = ({ base: from, head }: CardRevision) => `${from}...${head}`;
+  const revision = async (head?: string): Promise<HostReply<CardRevision>> => {
+    const [from, to] = await Promise.all([headOfBranch(git, repo, base), head ? Promise.resolve({ ok: true as const, value: head }) : headOfBranch(git, repo, branch)]);
+    if (!from.ok) return from;
+    return to.ok ? { ok: true, value: { base: from.value, head: to.value } } : to;
+  };
+  const remove = async (): Promise<HostReply<{ branchRemoved: boolean }>> => {
+    const inside = await onBranch();
+    if (!inside.ok) return inside;
+    const removed = await git(repo, ["worktree", "remove", "--", dir]);
+    if (!removed.ok) return removed;
+    const deleted = await git(repo, ["branch", "-d", branch]);
+    return { ok: true, value: { branchRemoved: deleted.ok } };
+  };
+
+  return {
+    async settledHead() {
+      const inside = await onBranch();
+      if (!inside.ok) return undefined;
+      const head = await headOfBranch(git, repo, branch);
+      const pending = await status(inside.value);
+      return head.ok && pending.ok && !pending.value ? head.value : undefined;
+    },
+    async isClean() {
+      const inside = await onBranch();
+      if (!inside.ok) return inside;
+      const pending = await status(inside.value);
+      return pending.ok ? { ok: true, value: !pending.value } : pending;
+    },
+    async commitPending({ message, author }) {
+      const inside = await onBranch();
+      if (!inside.ok) return inside;
+      const committed = await commitInWorktree(inside.value, message, author);
+      if (!committed.ok) return refused(`could not commit the member's work: ${failureText(committed)}`);
+      const head = await headOfBranch(git, repo, branch);
+      return head.ok ? { ok: true, value: { committed: committed.value.committed, head: head.value } } : head;
+    },
+    revision,
+    async diff({ head, maxChars }) {
+      const at = await revision(head);
+      if (!at.ok) return at;
+      const compared = range(at.value);
+      const names = await listChangedFiles(git, repo, compared);
+      if (!names.ok) return names;
+      const patch = await git(repo, [...FILE_DIFF, compared, "--"], false);
+      if (!patch.ok) return patch;
+      return { ok: true, value: { files: names.value, patch: patch.value.slice(0, maxChars), truncated: patch.value.length > maxChars } };
+    },
+    async changedFiles(at) {
+      if (at) return listChangedFiles(git, repo, range(at));
+      const current = await revision();
+      return current.ok ? listChangedFiles(git, repo, range(current.value)) : current;
+    },
+    async fileDiffs({ revision: at, maxFiles, maxBytesPerFile }) {
+      const current = at ? { ok: true as const, value: at } : await revision();
+      if (!current.ok) return current;
+      const compared = range(current.value);
+      const names = await listChangedFiles(git, repo, compared);
+      if (!names.ok) return names;
+      const files: GitFileDiff[] = [];
+      for (const file of names.value.slice(0, maxFiles)) {
+        const patch = await git(repo, [...FILE_DIFF, compared, "--", `:(top,literal)${file}`], false);
+        if (!patch.ok) return patch;
+        files.push({ file, ...cutAtLine(patch.value, maxBytesPerFile) });
+      }
+      return { ok: true, value: { files, more: Math.max(0, names.value.length - maxFiles) } };
+    },
+    async merge({ reviewedHead, message }) {
+      const inside = await onBranch();
+      if (!inside.ok) return { ...refused(failureText(inside)), reason: "worktree" };
+      const pending = await status(inside.value);
+      const head = await headOfBranch(git, repo, branch);
+      if (!pending.ok || pending.value || !head.ok || (reviewedHead && head.value !== reviewedHead)) {
+        return { ...refused("The card branch has changed. Review its current work before merging."), reason: "changed" };
+      }
+      const merged = await mergeBranchIntoBase(git, repo, branch, base, head.value, message);
+      if (!merged.ok) return { ...refused(failureText(merged)), reason: "merge" };
+      const removed = await remove();
+      return { ok: true, value: { commit: merged.value.commit, ...(removed.ok ? {} : { leftover: failureText(removed) }) } };
+    },
+    discard: () => discardCardWorktree(run, git, ref),
+    remove,
+  };
+}
+
 export function cliGitPort(exec: ProbeExec = defaultExec): GitPort {
-  const run = async (args: string[], trim = true): Promise<HostReply<string>> => {
+  const run: GitRunner = async (args, trim = true) => {
     try {
       const { stdout } = await exec("git", [...NO_REPOSITORY_COMMANDS, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER });
       return { ok: true, value: trim ? stdout.trim() : stdout };
@@ -129,252 +379,7 @@ export function cliGitPort(exec: ProbeExec = defaultExec): GitPort {
       return refused(gitFailure(error));
     }
   };
-  const git = (dir: string, args: string[], trim = true) => run(["-C", dir, ...args], trim);
-  const commonDir = async (repo: string): Promise<HostReply<string>> => {
-    const common = await git(repo, ["rev-parse", "--git-common-dir"]);
-    if (!common.ok) return common;
-    return { ok: true, value: path.resolve(repo, common.value) };
-  };
-
-  const headOf = (repo: string, branch: string) => git(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]);
-  const changedFiles = async (repo: string, compared: string): Promise<HostReply<string[]>> => {
-    const names = await git(repo, [...FILE_DIFF, "--name-only", "-z", compared, "--"], false);
-    return names.ok ? { ok: true, value: names.value.split("\0").filter(Boolean) } : names;
-  };
-
-  /** The real path of the worktree at `dir` and the git directory the project's repository keeps for it. */
-  const keptFor = async ({ repo, dir }: GitWorktree): Promise<HostReply<{ workTree: string; gitDir: string }>> => {
-    const common = await commonDir(repo);
-    if (!common.ok) return common;
-    const workTree = await fs.realpath(dir).catch(() => undefined);
-    if (!workTree) return refused(`${dir} is missing`);
-    const admin = path.join(common.value, "worktrees");
-    for (const id of await fs.readdir(admin).catch(() => [] as string[])) {
-      const gitDir = path.join(admin, id);
-      const entry = (await fs.readFile(path.join(gitDir, "gitdir"), "utf8").catch(() => "")).trim();
-      if (entry && (await fs.realpath(path.dirname(entry)).catch(() => undefined)) === workTree) return { ok: true, value: { workTree, gitDir } };
-    }
-    return refused(`${dir} is not a worktree of ${repo}`);
-  };
-
-  /** Runs git in a card's worktree with the git directory the project's repository keeps for it,
-   * never the one the worktree's own `.git` entry names. */
-  const inWorktree = async (worktree: GitWorktree): Promise<HostReply<(args: string[]) => Promise<HostReply<string>>>> => {
-    const kept = await keptFor(worktree);
-    if (!kept.ok) return kept;
-    const { workTree, gitDir } = kept.value;
-    const pointer = await readPointer(path.join(workTree, ".git"));
-    const named = pointer.startsWith("gitdir: ") ? await fs.realpath(path.resolve(workTree, pointer.slice("gitdir: ".length))).catch(() => undefined) : undefined;
-    if (!named || named !== (await fs.realpath(gitDir).catch(() => undefined))) return refused(`${worktree.dir} no longer has the git entry of its worktree`);
-    return { ok: true, value: (args) => run(["-C", workTree, "--git-dir", gitDir, "--work-tree", workTree, ...args]) };
-  };
-
-  /** Keeps the worktrees folder out of the project's own status, in the checkout's private exclude file. */
-  const ignoreWorktrees = async (repo: string): Promise<HostReply<undefined>> => {
-    const common = await commonDir(repo);
-    if (!common.ok) return common;
-    const info = path.join(common.value, "info");
-    const line = `${WORKTREES_DIR}/`;
-    try {
-      await fs.mkdir(info, { recursive: true });
-      if ((await fs.realpath(info)) !== path.join(await fs.realpath(common.value), "info")) return refused(`${info} is a link`);
-      const handle = await fs.open(path.join(info, "exclude"), fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_APPEND | NO_FOLLOW | (fsConstants.O_NONBLOCK ?? 0), 0o644);
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile() || stat.nlink !== 1) return refused(`${info}/exclude must be a regular file with one link`);
-        const current = await handle.readFile("utf8");
-        if (!current.split("\n").includes(line)) await handle.appendFile(`${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`);
-      } finally {
-        await handle.close();
-      }
-      return { ok: true, value: undefined };
-    } catch (error) {
-      return refused(formatErrorMessage(error));
-    }
-  };
-
-  /** Commits everything in the worktree. Refused when the member left a git repository of its own in it. */
-  const commitIn = async (inside: WorktreeGit, message: string, author: string): Promise<HostReply<{ committed: boolean }>> => {
-    const untracked = await inside(["ls-files", "--others", "--exclude-standard", "-z"]);
-    if (!untracked.ok) return untracked;
-    // Git lists an embedded repository as a directory even without --directory.
-    const embedded = untracked.value.split("\0").filter((file) => file.endsWith("/"));
-    if (embedded.length) return refused(`the worktree holds a git repository of its own at ${embedded.join(", ")}; remove it before the review`);
-    const staged = await inside(["add", "-A"]);
-    if (!staged.ok) return staged;
-    // A git repository inside the worktree is the member's own: staging it records a link to commits
-    // the project does not have, and git would run that repository's commands to look inside it.
-    const changes = await inside(["diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", "HEAD", "--"]);
-    if (!changes.ok) return changes;
-    const entries = changes.value.split("\0");
-    const nested = entries.flatMap((meta, index) => index % 2 === 0 && meta.split(" ")[1] === "160000" ? [entries[index + 1]] : []);
-    if (nested.length) return refused(`the worktree holds a git repository of its own at ${nested.join(", ")}; remove it before the review`);
-    if (!changes.value) return { ok: true, value: { committed: false } };
-    const committed = await inside(["-c", "diff.ignoreSubmodules=all", "commit", "-m", message, "--author", author]);
-    return committed.ok ? { ok: true, value: { committed: true } } : committed;
-  };
-
-  const card = ({ repo, branch, base, worktree: dir }: CardBranchRef): CardBranch => {
-    /** Git in the worktree, once it is the project's own and on the card's branch. */
-    const onBranch = async (): Promise<HostReply<WorktreeGit>> => {
-      const inside = await inWorktree({ repo, dir });
-      if (!inside.ok) return refused(`The card worktree cannot be used: ${failureText(inside)}`);
-      const current = await inside.value(["symbolic-ref", "--short", "HEAD"]);
-      if (!current.ok) return refused(`The card worktree cannot be used: ${failureText(current)}`);
-      if (current.value !== branch) return refused(`The card worktree is on ${current.value}, not its recorded branch ${branch}.`);
-      return inside;
-    };
-    const status = (inside: WorktreeGit) => inside([...STATUS, "--ignore-submodules=dirty"]);
-    const range = ({ base, head }: CardRevision) => `${base}...${head}`;
-    const revision = async (head?: string): Promise<HostReply<CardRevision>> => {
-      const [from, to] = await Promise.all([headOf(repo, base), head ? Promise.resolve({ ok: true as const, value: head }) : headOf(repo, branch)]);
-      if (!from.ok) return from;
-      return to.ok ? { ok: true, value: { base: from.value, head: to.value } } : to;
-    };
-
-    /** Merges the branch into the base while it is at `expectedHead`. */
-    const mergeInto = async (expectedHead: string, message: string): Promise<HostReply<{ commit: string }>> => {
-      const on = await git(repo, ["symbolic-ref", "--short", "HEAD"]);
-      if (!on.ok) return on;
-      if (on.value !== base) {
-        return refused(`${repo} is on ${on.value}, not ${base}; check out ${base} to merge ${branch}`);
-      }
-      const ongoing = await git(repo, ["rev-parse", "--verify", "MERGE_HEAD"]);
-      if (ongoing.ok) return refused("Finish the project's existing merge before merging a card branch.");
-      const pending = await git(repo, [...STATUS, "--ignore-submodules=none"]);
-      if (!pending.ok) return pending;
-      if (pending.value) return refused("The project checkout has local changes. Clear them before merging a card branch.");
-      const head = await git(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]);
-      if (!head.ok) return head;
-      if (expectedHead && head.value !== expectedHead) {
-        return refused("The card branch changed after it was reviewed. Review the current commit before merging.");
-      }
-      const merged = await git(repo, ["merge", "--no-autostash", "--no-ff", "-m", message, head.value]);
-      if (!merged.ok) {
-        const inProgress = await git(repo, ["rev-parse", "--verify", "MERGE_HEAD"]);
-        const aborted = inProgress.ok && inProgress.value === head.value ? await git(repo, ["merge", "--abort"]) : undefined;
-        const cleanup = aborted && !aborted.ok ? ` The merge could not be aborted: ${failureText(aborted)}` : "";
-        return refused(`could not merge ${branch} into ${base}: ${failureText(merged)}${cleanup}`);
-      }
-      const commit = await git(repo, ["rev-parse", "HEAD"]);
-      return commit.ok ? { ok: true, value: { commit: commit.value } } : commit;
-    };
-
-    const remove = async (): Promise<HostReply<{ branchRemoved: boolean }>> => {
-      const inside = await onBranch();
-      if (!inside.ok) return inside;
-      const removed = await git(repo, ["worktree", "remove", "--", dir]);
-      if (!removed.ok) return removed;
-      const deleted = await git(repo, ["branch", "-d", branch]);
-      return { ok: true, value: { branchRemoved: deleted.ok } };
-    };
-
-    return {
-      async settledHead() {
-        const inside = await onBranch();
-        if (!inside.ok) return undefined;
-        const head = await headOf(repo, branch);
-        const pending = await status(inside.value);
-        return head.ok && pending.ok && !pending.value ? head.value : undefined;
-      },
-      async isClean() {
-        const inside = await onBranch();
-        if (!inside.ok) return inside;
-        const pending = await status(inside.value);
-        return pending.ok ? { ok: true, value: !pending.value } : pending;
-      },
-      async commitPending({ message, author }) {
-        const inside = await onBranch();
-        if (!inside.ok) return inside;
-        const committed = await commitIn(inside.value, message, author);
-        if (!committed.ok) return refused(`could not commit the member's work: ${failureText(committed)}`);
-        const head = await headOf(repo, branch);
-        return head.ok ? { ok: true, value: { committed: committed.value.committed, head: head.value } } : head;
-      },
-      revision,
-      async diff({ head, maxChars }) {
-        const at = await revision(head);
-        if (!at.ok) return at;
-        const compared = range(at.value);
-        const names = await changedFiles(repo, compared);
-        if (!names.ok) return names;
-        const patch = await git(repo, [...FILE_DIFF, compared, "--"], false);
-        if (!patch.ok) return patch;
-        return {
-          ok: true,
-          value: { files: names.value, patch: patch.value.slice(0, maxChars), truncated: patch.value.length > maxChars },
-        };
-      },
-      async changedFiles(at) {
-        if (at) return changedFiles(repo, range(at));
-        const current = await revision();
-        return current.ok ? changedFiles(repo, range(current.value)) : current;
-      },
-      async fileDiffs({ revision: at, maxFiles, maxBytesPerFile }) {
-        const current = at ? { ok: true as const, value: at } : await revision();
-        if (!current.ok) return current;
-        const compared = range(current.value);
-        const names = await changedFiles(repo, compared);
-        if (!names.ok) return names;
-        const files: GitFileDiff[] = [];
-        for (const file of names.value.slice(0, maxFiles)) {
-          const patch = await git(repo, [...FILE_DIFF, compared, "--", `:(top,literal)${file}`], false);
-          if (!patch.ok) return patch;
-          files.push({ file, ...cutAtLine(patch.value, maxBytesPerFile) });
-        }
-        return { ok: true, value: { files, more: Math.max(0, names.value.length - maxFiles) } };
-      },
-      async merge({ reviewedHead, message }) {
-        const inside = await onBranch();
-        if (!inside.ok) return { ...refused(failureText(inside)), reason: "worktree" };
-        const pending = await status(inside.value);
-        const head = await headOf(repo, branch);
-        if (!pending.ok || pending.value || !head.ok || (reviewedHead && head.value !== reviewedHead)) {
-          return { ...refused("The card branch has changed. Review its current work before merging."), reason: "changed" };
-        }
-        const merged = await mergeInto(head.value, message);
-        if (!merged.ok) return { ...refused(failureText(merged)), reason: "merge" };
-        const removed = await remove();
-        return { ok: true, value: { commit: merged.value.commit, ...(removed.ok ? {} : { leftover: failureText(removed) }) } };
-      },
-      async discard() {
-        if (!branch.startsWith("squad/") || path.basename(path.dirname(dir)) !== WORKTREES_DIR) return refused(`${dir} is not a card worktree`);
-        const stat = (file: string) => fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return undefined;
-          throw error;
-        });
-        const entry = await stat(dir);
-        if (entry) {
-          if (!entry.isDirectory()) return refused(`${dir} is not a folder`);
-          const kept = await keptFor({ repo, dir });
-          if (!kept.ok) return kept;
-          const { workTree, gitDir } = kept.value;
-          if (path.basename(path.dirname(workTree)) !== WORKTREES_DIR) return refused(`${dir} is not a card worktree`);
-          const current = await run(["--git-dir", gitDir, "symbolic-ref", "HEAD"]);
-          if (!current.ok || current.value !== `refs/heads/${branch}`) return refused(`${dir} is not on its recorded branch`);
-          if (await stat(path.join(gitDir, "locked"))) return refused(`${dir} is locked; unlock the worktree before discarding it`);
-          // `--force` skips git's own look for uncommitted work, which reads the worktree's `.git` entry.
-          const removed = await git(repo, ["worktree", "remove", "--force", "--", workTree]);
-          if (!removed.ok) {
-            const pointer = await readPointer(path.join(workTree, ".git"));
-            const named = pointer.startsWith("gitdir: ") ? await fs.realpath(path.resolve(workTree, pointer.slice("gitdir: ".length))).catch(() => undefined) : undefined;
-            if (named && named === await fs.realpath(gitDir)) return removed;
-            // This folder and its registered branch were already verified. Remove the replaced
-            // entry with the folder, then ask Git to remove only this worktree's registration.
-            await fs.rm(workTree, { recursive: true, force: true });
-            const forgotten = await git(repo, ["worktree", "remove", "--force", "--", workTree]);
-            if (!forgotten.ok) return forgotten;
-          }
-        }
-        const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-        if (!exists.ok) return { ok: true, value: undefined };
-        const deleted = await git(repo, ["branch", "-D", branch]);
-        return deleted.ok ? { ok: true, value: undefined } : deleted;
-      },
-      remove,
-    };
-  };
-
+  const git: DirGit = (dir, args, trim = true) => run(["-C", dir, ...args], trim);
   return {
     async checkout(dir) {
       const branch = await git(dir, ["symbolic-ref", "--short", "HEAD"]);
@@ -386,12 +391,12 @@ export function cliGitPort(exec: ProbeExec = defaultExec): GitPort {
       return { ok: true, value: { branch: branch.value, root: root.value, prefix: prefix.value } };
     },
     async addCard({ repo, folder, branch, base }) {
-      const ignored = await ignoreWorktrees(repo);
+      const ignored = await ignoreWorktreesDir(git, repo);
       if (!ignored.ok) return ignored;
       const dir = path.join(folder, WORKTREES_DIR, branch.replace(/^squad\//, "").replace(/\//g, "-"));
       const added = await git(repo, ["worktree", "add", "-b", branch, dir, base]);
       return added.ok ? { ok: true, value: { repo, branch, base, worktree: await fs.realpath(dir).catch(() => dir) } } : added;
     },
-    card,
+    card: (ref) => createCardBranch(run, git, ref),
   };
 }

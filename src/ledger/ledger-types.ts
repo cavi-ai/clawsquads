@@ -54,7 +54,9 @@ export type LedgerStamp = {
 export type ListRunsFilter = {
   member?: string;
   cardIds?: readonly string[];
+  /** Scope records reads strictly to one board id and minimum end time. */
   records?: { boardId: string; since: number };
+  /** Limit panel reads to one roster and board id. */
   panel?: { members: string[]; boardId: string; since: number; stampIds: string[] };
   since?: number;
   until?: number;

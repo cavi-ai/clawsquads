@@ -10,7 +10,7 @@ const render = (records: unknown, snapshot: unknown = { squad: { id: "crew" } })
 describe("the Records view in the tab", () => {
   it("is a view of its own, after Results", () => {
     expect(PANEL_APP_SOURCE).toContain('"#results", "#records", "#library"');
-    expect(PANEL_APP_SOURCE).toContain('document.getElementById("view-records").innerHTML = viewHead("Records"');
+    expect(PANEL_APP_SOURCE).toContain('setViewHtmlIfChanged(document.getElementById("view-records"), viewHead("Records"');
   });
 
   it("says it is reading until the records arrive, also after another squad is picked", () => {

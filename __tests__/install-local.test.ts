@@ -4,8 +4,10 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { openLedger } from "../src/ledger/store.js";
 
 const run = promisify(execFile);
 const INSTALLER = path.resolve(__dirname, "..", "bin", "install-local");
@@ -190,10 +192,14 @@ describe("bin/install-local: live-gateway guard", () => {
   type Reply = { activeWork?: Record<string, number>; junk?: boolean };
 
   /** A host build that logs every call to <dir>/calls and answers status from <dir>/status.json. */
-  async function fakeHost(dir: string, port: number, reply: Reply): Promise<string> {
+  async function fakeHost(dir: string, port: number, reply: Reply, ledgerPath?: string): Promise<string> {
     await fs.mkdir(dir, { recursive: true });
     const status = reply.junk ? "not json" : JSON.stringify({ shutdownBudget: { activeWork: reply.activeWork ?? {} } });
     await fs.writeFile(path.join(dir, "status.json"), status);
+    const setting = "plugins.entries.clawsquads.config.ledgerPath";
+    await fs.writeFile(path.join(dir, "ledger-config.json"), JSON.stringify(ledgerPath ?? {
+      ok: false, error: { message: `Config path is valid but unset: ${setting}.` },
+    }));
     const bin = path.join(dir, "openclaw");
     await fs.writeFile(
       bin,
@@ -203,6 +209,7 @@ describe("bin/install-local: live-gateway guard", () => {
         'case "$*" in',
         '  "--version") echo "OpenClaw fake 0.0.0" ;;',
         '  "config file") echo "/tmp/fake-openclaw-config.json" ;;',
+        `  "config get ${setting} --json") cat "${dir}/ledger-config.json"; exit ${ledgerPath === undefined ? 1 : 0} ;;`,
         `  "config get gateway.port") echo ${port} ;;`,
         `  "gateway call status --json --timeout 8000") cat "${dir}/status.json" ;;`,
         '  "plugins install"*) echo "Installed plugin: clawsquads" ;;',
@@ -234,7 +241,7 @@ describe("bin/install-local: live-gateway guard", () => {
   async function install(root: string, bin: string, extra: string[] = [], env: NodeJS.ProcessEnv = {}) {
     const src = await fakeCheckout(root);
     return run("bash", [INSTALLER, "--no-build", "--no-restart", "--source", src, ...extra], {
-      env: { ...process.env, OPENCLAW_BIN: bin, CLAWSQUADS_STAGE_DIR: path.join(root, "stage"), ...env },
+      env: { ...process.env, OPENCLAW_BIN: bin, OPENCLAW_STATE_DIR: path.join(root, "state"), CLAWSQUADS_STAGE_DIR: path.join(root, "stage"), ...env },
     }).then(
       (r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }),
       (e: { code: number; stdout: string; stderr: string }) => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }),
@@ -242,6 +249,50 @@ describe("bin/install-local: live-gateway guard", () => {
   }
 
   const calls = async (root: string) => (await fs.readFile(path.join(root, "host", "calls"), "utf8")).trim().split("\n");
+
+  it.each([false, true])("protects an incompatible ledger and staged installation (custom ledger path: %s)", { timeout: 120_000 }, async (custom) => {
+    const root = await tempRoot();
+    const ledgerPath = path.join(root, custom ? "custom" : "state/clawsquads", "ledger.sqlite");
+    await fs.mkdir(path.dirname(ledgerPath), { recursive: true });
+    const db = new DatabaseSync(ledgerPath);
+    db.exec(`
+      CREATE TABLE agent_runs (
+        run_id TEXT PRIMARY KEY, member TEXT NOT NULL, session_key TEXT,
+        model TEXT, provider TEXT, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
+        duration_ms INTEGER, success INTEGER NOT NULL, error TEXT, input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL, tokens INTEGER NOT NULL, calls INTEGER NOT NULL
+      );
+      INSERT INTO agent_runs (run_id, member, started_at, ended_at, success, input_tokens, output_tokens, tokens, calls)
+        VALUES ('run-1', 'member-one', 1000, 2000, 1, 10, 5, 15, 1);
+    `);
+    db.close();
+    const bytes = await fs.readFile(ledgerPath);
+
+    const installedEntry = path.join(root, "stage", "dist", "index.js");
+    await fs.mkdir(path.dirname(installedEntry), { recursive: true });
+    await fs.writeFile(installedEntry, "export default { installed: true };\n");
+    const bin = await fakeHost(path.join(root, "host"), await freePort(), {}, custom ? ledgerPath : undefined);
+    const r = await install(root, bin, ["--link"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(ledgerPath);
+    expect(r.stderr).toContain("agent_runs");
+    expect((await calls(root)).some((c) => c.startsWith("plugins install"))).toBe(false);
+    expect(await fs.readFile(installedEntry, "utf8")).toBe("export default { installed: true };\n");
+    expect(await fs.readFile(ledgerPath)).toEqual(bytes);
+  });
+
+  it("installs with an existing ledger that meets the current schema", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const ledgerPath = path.join(root, "my ledger.sqlite");
+    const ledger = openLedger(ledgerPath);
+    expect(ledger.unavailable).toBeUndefined();
+    ledger.close();
+
+    const bin = await fakeHost(path.join(root, "host"), await freePort(), {}, ledgerPath);
+    const r = await install(root, bin);
+    expect(r.code).toBe(0);
+    expect((await calls(root)).filter((c) => c.startsWith("plugins install"))).toHaveLength(1);
+  });
 
   it("refuses to swap while work is in flight: exit 3, one REFUSED line, plugins install never called, files staged", { timeout: 120_000 }, async () => {
     const root = await tempRoot();

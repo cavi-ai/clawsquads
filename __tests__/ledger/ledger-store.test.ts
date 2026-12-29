@@ -71,13 +71,13 @@ describe("openLedger", () => {
     ledger.close();
   });
 
-  it("scopes records by end time and board", () => {
+  it("scopes records strictly by board id and end time", () => {
     const ledger = openLedger(":memory:");
     ledger.recordRun(run({ cardId: "old", boardId: "one", completedAt: 1_000, sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "recent", boardId: "one", sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "foreign", boardId: "two", sampledAt: 2_000 }));
-    ledger.recordRun(run({ cardId: "active", boardId: "one", sampledAt: 2_000 }));
-    ledger.recordRun(run({ cardId: "missing", sampledAt: 2_000 }));
+    ledger.recordRun(run({ cardId: "active", boardId: "one", sampledAt: 2_000, status: "running" }));
+    ledger.recordRun(run({ cardId: "boardless", sampledAt: 2_000 }));
     const records = { boardId: "one", since: 2_000 };
     expect(ledger.listRuns({ records }).map((row) => row.cardId).sort()).toEqual(["active", "recent"]);
     expect(ledger.listRuns({ cardIds: [] })).toEqual([]);
@@ -95,6 +95,7 @@ describe("openLedger", () => {
     ledger.recordRun(run({ cardId: "retained", completedAt: 2_010, stampId: current.id, boardId: "one" }));
     ledger.recordRun(run({ cardId: "other-board", boardId: "two", completedAt: 3_000 }));
     ledger.recordRun(run({ cardId: "other-member", boardId: "one", member: "two", completedAt: 3_000 }));
+    ledger.recordRun(run({ cardId: "boardless", sampledAt: 3_000, status: "running" }));
     const panel = { members: ["member-one"], boardId: "one", since: 3_000, stampIds: [current.id] };
     expect(ledger.listRuns({ panel }).map((row) => row.cardId)).toEqual(["open", "retained"]);
     expect(ledger.listRuns({ panel: { ...panel, members: [] } })).toEqual([]);

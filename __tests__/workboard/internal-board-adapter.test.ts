@@ -397,6 +397,7 @@ describe("board adapter resolution & Control UI integration", () => {
         runId: "spent-1",
         squadId: manifest.id,
         member: "lead",
+        squadId: manifest.id,
         startedAt: now - 2_000,
         endedAt: now - 1_000,
         success: true,

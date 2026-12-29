@@ -93,7 +93,7 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
       const calls: string[][] = [];
       const run = async (argv: string[]) => { calls.push(argv); return agentOk("done"); };
       const spend = (tokens: number) => ledger.recordAgentRun({
-        runId: `spent-${tokens}`, squadId: manifest.id, member: "builder", startedAt: NOW - 2_000, endedAt: NOW - 1_000,
+        runId: `spent-${tokens}`, member: "builder", squadId: manifest.id, startedAt: NOW - 2_000, endedAt: NOW - 1_000,
         success: true, inputTokens: tokens, outputTokens: 0, tokens, calls: 1,
       });
       const deps = source === "panel"

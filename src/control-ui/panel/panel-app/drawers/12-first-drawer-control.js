@@ -55,7 +55,7 @@ function restoreDrawerFocus(focusKey, focusCaret) {
   var again = focusKey ? document.querySelector(drawerFocusSelector(focusKey)) : null;
   var restored = false;
   if (again && typeof again.focus === "function") {
-    again.focus();
+    again.focus({ preventScroll: true });
     restored = document.activeElement === again;
     if (restored && focusCaret && typeof again.setSelectionRange === "function") {
       try { again.setSelectionRange(focusCaret[0], focusCaret[1]); } catch (e) { /* a select or number input has no caret */ }
@@ -63,7 +63,7 @@ function restoreDrawerFocus(focusKey, focusCaret) {
   }
   if (!restored) {
     var fallback = firstDrawerControl();
-    if (fallback && typeof fallback.focus === "function") fallback.focus();
+    if (fallback && typeof fallback.focus === "function") fallback.focus({ preventScroll: true });
   }
 }
 /** The positions of the drawer's <details> blocks that are open now (read before the drawer is rebuilt). */
@@ -238,21 +238,31 @@ function refreshSquadView() {
   campSettle();
   trophySettle();
 }
-export function render(discardDrawerDraft) {
+var VIEW_HTML = Object.create(null);
+function setViewHtmlIfChanged(el, html) {
+  if (!el) return;
+  if (VIEW_HTML[el.id] === html && el.firstElementChild) return;
+  VIEW_HTML[el.id] = html;
+  el.innerHTML = html;
+}
+export function render(discardDrawerDraft, fromPoll) {
   // Only carry drawer field values across a re-render of the *same* target (an error retry, a
   // live poll tick while a form is open) — never across a navigation to a different node, where
   // field names can collide (two specialists both have "role") and stale text would leak in.
   var drawerKey = drawerKeyOf(state);
-  var draft = drawerKey === state._drawerKey && discardDrawerDraft !== true ? readForm() : null;
+  var drawer = document.getElementById("drawer");
+  var drawerScrollTop = drawerKey === state._drawerKey && drawer ? drawer.scrollTop : 0;
+  var preserveOpenDrawer = !!(fromPoll && drawerKey && drawerKey === state._drawerKey && !state.cardView && drawer && drawer.firstElementChild && discardDrawerDraft !== true);
+  var draft = !preserveOpenDrawer && drawerKey === state._drawerKey && discardDrawerDraft !== true ? readForm() : null;
   // A same-drawer rebuild must not fold Advanced (or any other <details>) the operator opened: a click
   // on "Change folder…" inside it re-renders, and the editor it just revealed would vanish.
-  var openDetails = drawerKey === state._drawerKey ? drawerOpenDetails() : [];
+  var openDetails = !preserveOpenDrawer && drawerKey === state._drawerKey ? drawerOpenDetails() : [];
   // Same-drawer re-renders (a poll tick, the catalog landing, an error retry) must not drop the
   // operator's keyboard position: remember which drawer control has focus, and its caret.
   var focusedEl = document.activeElement;
   var focusedSubtab = focusedEl?.matches?.(".sub-pill");
   // Read before the drawer is rebuilt: afterwards focusedEl is detached and closest() finds nothing.
-  var focusInDrawer = !!(drawerKey === state._drawerKey && focusedEl && focusedEl.closest && focusedEl.closest("#drawer"));
+  var focusInDrawer = !!(!preserveOpenDrawer && drawerKey === state._drawerKey && focusedEl && focusedEl.closest && focusedEl.closest("#drawer"));
   var focusKey = focusInDrawer ? drawerFocusKey(focusedEl) : null;
   var focusCaret = focusKey && typeof focusedEl.selectionStart === "number" ? [focusedEl.selectionStart, focusedEl.selectionEnd] : null;
   var squadKey = SNAPSHOT.configured === false ? "" : SNAPSHOT.squad.id;
@@ -261,7 +271,7 @@ export function render(discardDrawerDraft) {
     var sec = document.getElementById("view-" + v.slice(1));
     if (!sec) continue;
     // Do not carry a draft, selection or cached view into another squad.
-    if (state._renderedSquad !== squadKey) sec.textContent = "";
+    if (state._renderedSquad !== squadKey) { sec.textContent = ""; delete VIEW_HTML[sec.id]; }
     sec.hidden = v !== state.view;
   }
   state._renderedSquad = squadKey;
@@ -314,12 +324,12 @@ export function render(discardDrawerDraft) {
   if (state.view === "#workflows") renderWorkflowsInto(document.getElementById("view-workflows"));
   mountSwarmOverview();
   if (state.view === "#workshop") renderWorkshopInto(document.getElementById("view-workshop"));
-  if (state.view === "#cabinet") document.getElementById("view-cabinet").innerHTML =
+  if (state.view === "#cabinet") setViewHtmlIfChanged(document.getElementById("view-cabinet"),
     viewHead("Board", (state.boardSubtab === "dashboards" ? "Live metrics and custom dashboards for the squad." : "Every card the squad has, by status.")) +
     (typeof renderTier2Bar === "function" ? renderTier2Bar("board") : "") +
-    degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"], [state.live && state.live.usage, "Usage"]]) + renderCabinet();
-  if (state.view === "#results") document.getElementById("view-results").innerHTML = viewHead("Results", "What the squad finished, and what it took.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + renderResults();
-  if (state.view === "#records") document.getElementById("view-records").innerHTML = viewHead("Records", "Every finished task: how it ended, its review, its time and its tokens.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + recordsViewMarkup();
+    degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"], [state.live && state.live.usage, "Usage"]]) + renderCabinet());
+  if (state.view === "#results") setViewHtmlIfChanged(document.getElementById("view-results"), viewHead("Results", "What the squad finished, and what it took.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + renderResults());
+  if (state.view === "#records") setViewHtmlIfChanged(document.getElementById("view-records"), viewHead("Records", "Every finished task: how it ended, its review, its time and its tokens.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + recordsViewMarkup());
   if (state.view !== "#journey") {
     state.journeyReplay = null;
     if (state.journeyBattle) journeyCutClear();
@@ -338,25 +348,27 @@ export function render(discardDrawerDraft) {
   restoreDetailsOpen(keptOpen);
   state.draft = draft;
   ensureCatalog();
-  document.getElementById("drawer").classList.toggle("wf-wide", state.add === "workflow" || state.add === "mcp");
+  drawer.classList.toggle("wf-wide", state.add === "workflow" || state.add === "mcp");
   var sameCard = false;
-  if (state.cardView) {
-    var drawer = document.getElementById("drawer");
-    var markup = renderDrawer();
-    sameCard = drawerKey === state._drawerKey && state._cardMarkup === markup &&
-      state._cardSquad === squadKey && discardDrawerDraft !== true && !!drawer.firstElementChild;
-    if (!sameCard) drawer.innerHTML = markup;
-    state._cardMarkup = markup;
-  } else {
-    document.getElementById("drawer").innerHTML = renderDrawer();
-    state._cardMarkup = null;
+  if (!preserveOpenDrawer) {
+    if (state.cardView) {
+      var markup = renderDrawer();
+      sameCard = drawerKey === state._drawerKey && state._cardMarkup === markup &&
+        state._cardSquad === squadKey && discardDrawerDraft !== true && !!drawer.firstElementChild;
+      if (!sameCard) drawer.innerHTML = markup;
+      state._cardMarkup = markup;
+    } else {
+      document.getElementById("drawer").innerHTML = renderDrawer();
+      state._cardMarkup = null;
+    }
+    state._cardSquad = squadKey;
+    applyDraft();
+    var skinPick = document.querySelector('#drawer select[data-f="skin"]');
+    if (skinPick && skinPick.value === SKIN_CUSTOMIZE_SENTINEL) syncSkinEditor(true);
+    syncRunsIn();
+    reopenDrawerDetails(openDetails);
+    if (drawerKey === state._drawerKey && drawer && !sameCard) drawer.scrollTop = drawerScrollTop;
   }
-  state._cardSquad = squadKey;
-  applyDraft();
-  var skinPick = document.querySelector('#drawer select[data-f="skin"]');
-  if (skinPick && skinPick.value === SKIN_CUSTOMIZE_SENTINEL) syncSkinEditor(true);
-  syncRunsIn();
-  reopenDrawerDetails(openDetails);
   ensureHostScan(drawerHostAgent());
   ensureFullDoctor();
   if (state.add && state.add.indexOf("scan:") === 0 && !state.discover && !state.discoverBusy) void fetchDiscoverEphemerals();
@@ -366,14 +378,14 @@ export function render(discardDrawerDraft) {
   // picker have tiles instead of fields — a disabled tile (the Existing-agent tile while the
   // catalog is unusable) is never focusable, so the query skips it and falls through the same as it
   // would to a plain [data-f].
-  if (drawerKey && drawerKey !== state._drawerKey) {
+  if (!preserveOpenDrawer && drawerKey && drawerKey !== state._drawerKey) {
     // The dispatch confirm strip has no [data-f] field (no typed input to land keyboard focus
     // on) — its Cancel button is the safe, non-confirming fallback.
     // A drawer with none of those (SCAN SKILLS, a proposal review) still takes focus on its first
     // enabled control: with focus left on <body> the drawer's own Escape/Enter keys never fire.
     var first = firstDrawerControl();
     if (first && typeof first.focus === "function") first.focus();
-  } else if (drawerKey && focusInDrawer && !sameCard) {
+  } else if (!preserveOpenDrawer && drawerKey && focusInDrawer && !sameCard) {
     // Same drawer rebuilt under the operator (a scan answering, a catalog landing): put focus back on
     // the control it was on, or — when that control is gone — on the drawer's first control, never
     // on <body>, where the drawer's Escape/Enter keys stop working.
@@ -469,6 +481,6 @@ export async function poll() {
   if (banner && !banner.quiet) victory(mode, null, banner, journeyCutTakes(journeyEvents));
   else if (markFired) victory(mode, newestDoneCardDetail(state.live));
   else if (banner) victory(mode, null, banner);
-  render();
+  render(false, true);
 }
 

@@ -7,21 +7,14 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const MAX_LINES = 700;
 const SOURCE_DIRS = ["src", "scripts", "bin", "__tests__", "tour"];
 const MAX_FUNCTION_LINES = 200;
-/** The functions in src over the limit. A function leaves this list when it is split; nothing is added to it. */
-const LONG_FUNCTIONS: string[] = [
-  "src/cli/commands/cmd-host.ts: registerHostCommands",
-  "src/cli/commands/cmd-ledger.ts: registerLedgerCommands",
-  "src/cli/commands/cmd-profile.ts: registerProfileCommands",
-  "src/control-ui/data/live-data.ts: buildLiveData",
-  "src/control-ui/register/get-handler.ts: createPanelGetHandler",
-  "src/control-ui/register/get-handler.ts: createPanelGetHandler > handler",
-  "src/control-ui/register/manifest-handler.ts: createManifestPostHandler",
-  "src/control-ui/register/manifest-handler.ts: createManifestPostHandler > (anonymous)",
-  "src/control-ui/register/manifest-handler.ts: createManifestPostHandler > (anonymous) > (anonymous)",
-  "src/host/git-port.ts: cliGitPort",
-  "src/ledger/sampler.ts: createLedgerSampler",
-  "src/notifications.ts: registerSquadNotifications",
-  "src/squad/lifecycle/squad-apply-tool.ts: registerSquadApplyTool",
+/** The functions in src over the limit. This list stays empty. */
+const LONG_FUNCTIONS: string[] = [];
+
+const FORBIDDEN_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
+  { label: "legacy reference", pattern: /\blegacy\b/i },
+  { label: "backwards-compatibility shim", pattern: /\bbackwards[- ]?compat/i },
+  { label: "SQLite ALTER TABLE migration", pattern: /\bALTER\s+TABLE\b/i },
+  { label: "SQLite pragma_table_info migration", pattern: /pragma_table_info/i },
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -53,9 +46,28 @@ function longFunctions(file: string): string[] {
 }
 
 describe("file size", () => {
-  it("keeps every function in src at 200 lines or fewer, apart from the listed ones", () => {
+  it("keeps every function in src at 200 lines or fewer", () => {
     const found = sourceFiles(path.join(ROOT, "src")).filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts")).flatMap(longFunctions);
     expect(found.sort()).toEqual([...LONG_FUNCTIONS].sort());
+  });
+
+  it("forbids legacy shims and schema migrations in plugin source", () => {
+    const files = [
+      ...sourceFiles(path.join(ROOT, "src")).filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts")),
+      path.join(ROOT, "index.ts"),
+    ];
+    const violations: string[] = [];
+    for (const file of files) {
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        for (const { label, pattern } of FORBIDDEN_PATTERNS) {
+          if (pattern.test(lines[i]!)) {
+            violations.push(`${path.relative(ROOT, file)}:${i + 1} (${label}): ${lines[i]!.trim()}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
   });
 
 

@@ -149,8 +149,8 @@ export function agentRunPort(connect: LedgerConnection): AgentRunPort {
     const extraTokens = windows.map((_, i) => `SUM(tokens) FILTER (WHERE ended_at >= ?) AS window_${i},`).join(" ");
     const roster = options ? "AND member IN (SELECT value FROM json_each(?))" : "";
     const squadId = options?.squadId;
-    const scopeClause = (table: "agent_runs" | "r2") => squadId === undefined ? "" : `AND ${table}.squad_id = ?`;
-    const scopeArgs = squadId === undefined ? [] : [squadId];
+    const scopeClause = (table: "agent_runs" | "r2") => squadId !== undefined ? `AND ${table}.squad_id = ?` : "";
+    const scopeArgs = squadId !== undefined ? [squadId] : [];
     const rows = handle
       .prepare(
         `SELECT
