@@ -1,18 +1,8 @@
-import { workboardExecution, type WorkboardCardRecord, type WorkboardPort } from "../host/host-port.js";
+import { runStartedAt, workboardExecution, type WorkboardCardRecord, type WorkboardPort } from "../host/host-port.js";
 import { asRecord } from "../values.js";
 
-// A retry can keep the first startedAt and old uploads. Include the latest
-// claim, execution and transition into running.
 export function handoffAttemptStart(card: WorkboardCardRecord): number {
-  const metadata = card.metadata as { claim?: { claimedAt: number }; attempts?: { startedAt: number }[] } | undefined;
-  const execution = card.execution as { startedAt?: number } | undefined;
-  const events = card.events as { kind: string; fromStatus?: string; toStatus?: string; at: number }[] | undefined;
-  const times = [
-    card.startedAt, execution?.startedAt, metadata?.claim?.claimedAt,
-    ...(metadata?.attempts ?? []).map((attempt) => attempt.startedAt),
-    ...(events ?? []).filter((event) => event.kind === "moved" && event.fromStatus !== "running" && event.toStatus === "running").map((event) => event.at),
-  ];
-  return Math.max(0, ...times.filter((time): time is number => typeof time === "number" && Number.isSafeInteger(time)));
+  return runStartedAt(card) ?? 0;
 }
 
 export function handoffAttemptKey(card: WorkboardCardRecord): string {

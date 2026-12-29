@@ -9,9 +9,9 @@ import path from "node:path";
 import { memberFolder, type MemberFolder } from "../host/member/member-folder.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import { createKeyedMutex } from "../util/concurrency.js";
-import { clipHasher, slugify, type Clip } from "./markdown.js";
+import { clipHash, slugify, type Clip } from "./markdown.js";
 import { buildClipDocument, readClipNote } from "./note.js";
-import { canonicalizeClipUrl, isClipLibrarian } from "./sanitize-and-route.js";
+import { canonicalizeClipUrl, isClipLibrarian, sanitizeClipMarkdown } from "./sanitize-and-route.js";
 import { failureText, type Failure } from "../values.js";
 
 export type WriteClipResult = { path: string; relPath: string; existing: boolean; mediaSaved: number };
@@ -97,32 +97,25 @@ async function openSharedFolder(dir: string): Promise<MemberFolder> {
 export async function writeClip(sharedDir: string, clip: Clip, now: Date, openRoot: (dir: string) => Promise<MemberFolder> = openSharedFolder): Promise<WriteClipResult> {
   const sharedPath = path.resolve(sharedDir);
   const shared = await openRoot(sharedPath);
-  return pendingWrites.runExclusive(shared.rootReal, () => writeClipInRoot(shared, clip, now));
+  return pendingWrites.runExclusive(shared.rootReal, () => writeClipInRoot(shared, {
+    ...clip, url: canonicalizeClipUrl(clip.url), markdown: sanitizeClipMarkdown(clip.markdown),
+    ...(clip.selection ? { selection: sanitizeClipMarkdown(clip.selection) } : {}),
+  }, now));
 }
 
 async function writeClipInRoot(shared: SharedRoot, clip: Clip, now: Date, prepareIngest?: (hash: string, existing: boolean) => Promise<void>): Promise<WriteClipResult> {
   await shared.mkdir("clips");
   const entries = await shared.list("clips", { withFileTypes: true });
-  const hashFor = clipHasher(clip);
-  const hash = hashFor();
-  const url = canonicalizeClipUrl(clip.url);
+  const hash = clipHash(clip);
   const media = clip.media.map((item) => item.url.trim());
-  const hashesByUrl = new Map<string, string>();
-  const matches = (key: ClipKey) => {
-    if (canonicalizeClipUrl(key.url) !== url) return false;
-    let expected = hashesByUrl.get(key.url);
-    if (!expected) {
-      expected = key.url === clip.url ? hash : hashFor(key.url);
-      hashesByUrl.set(key.url, expected);
-    }
-    return expected === key.hash;
-  };
+  const matches = (key: ClipKey) => key.url === clip.url && key.hash === hash;
   const files = entries.filter((entry) => entry.isFile && !entry.isSymbolicLink && entry.name.endsWith(".md"));
   const index = await loadClipIndex(shared, files);
   // The index only makes the next save faster, so a save never fails on it.
   const saveIndex = () => shared.write(CLIP_INDEX_PATH, `${JSON.stringify({ clips: Object.fromEntries(index.clips) })}\n`).catch(() => undefined);
   for (const [name, key] of index.clips) {
     if (!matches(key)) continue;
+    // Confirm the saved content before trusting the index.
     const current = await readClipKey(shared, name);
     if (current && matches(current)) {
       if (current.media.length !== media.length || current.media.some((link, i) => link !== media[i])) continue;

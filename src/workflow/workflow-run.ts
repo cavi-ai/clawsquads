@@ -19,7 +19,7 @@ import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
 import { fail, type Failure } from "../values.js";
 import { isDirectWorkflowCard, parseWorkflowCardKey, workflowCardKey, workflowLinkOfCard, type WorkflowBoardCard } from "./workflow-card-link.js";
-import { recordedWorkflowRevision, workflowRevision, workflowRevisionTags, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
+import { recordedWorkflowRevision, workflowRevision, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
 
 export { parseWorkflowCardKey, workflowCardKey, type WorkflowBoardCard } from "./workflow-card-link.js";
 export { recordedWorkflowRevision, workflowRevision } from "./workflow-revision.js";
@@ -149,8 +149,7 @@ const isDone = (card: WorkflowStepCard): boolean => typeof card.status === "stri
 function currentRun(latest: WorkflowCards, workflow: SquadWorkflow): WorkflowRunState {
   const cards = [...latest.cards.values()];
   const state: WorkflowRunState = { ...latest, doneCardIds: new Set(cards.filter(isDone).map((card) => card.id)) };
-  const tagged = cards.filter(card => workflowRevisionTags(card).length);
-  if (tagged.length && recordedWorkflowRevision(tagged) !== workflowRevision(workflow)) {
+  if (recordedWorkflowRevision(cards) !== workflowRevision(workflow)) {
     state.stale = `Run ${latest.run} of ${workflow.id} no longer matches this workflow. Restore its revision or archive the remaining cards before restarting.`;
   }
   return state;
@@ -172,7 +171,7 @@ export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflo
   if (states.some((card) => card.archived && !isDone(card))) return next();
   // A newly approved step belongs to a fresh run. Never append it to the finished baseline.
   const revision = recordedWorkflowRevision(states);
-  if (revision && revision !== workflowRevision(workflow)) return next();
+  if (revision !== workflowRevision(workflow)) return next();
   const manual = ephemeralStepIds(manifest, workflow);
   return workflow.steps.every((step) => manual.has(step.id) || found.has(step.id)) ? next() : currentRun(latest, workflow);
 }
@@ -184,15 +183,7 @@ export type WorkflowStepGate =
   | { state: "stale"; error: string }
   | { state: "unavailable"; error: string };
 
-/** A tagged card can only restart against its own definition. A queued card
- * without provenance still cannot inherit a new or changed approval gate. */
 export function staleWorkflowCard(workflow: SquadWorkflow | undefined, step: SquadWorkflowStep | undefined, card: WorkflowBoardCard): string | undefined {
-  if (!workflowRevisionTags(card).length) {
-    if (step?.approval && (isQueuedStatus(card.status) || card.status === "blocked")) {
-      return `The card for step ${step.id} no longer matches this workflow approval.`;
-    }
-    return;
-  }
   if (!workflow || !step || recordedWorkflowRevision([card]) !== workflowRevision(workflow)) {
     return "This card no longer matches the saved workflow. Restore its revision before restarting.";
   }
@@ -237,12 +228,10 @@ export function approvalTitle(stepTitle: string): string {
 }
 
 /** Share the decision policy and displayed context between tool hooks and saved workflow holds. */
-export function workflowApprovalRequest(squad: string, gate: Pick<PendingWorkflowApproval, "workflowId" | "stepId" | "run" | "prompt"> & { title?: string }) {
+export function workflowApprovalRequest(squad: string, gate: Pick<PendingWorkflowApproval, "workflowId" | "run" | "prompt" | "title">) {
   return {
-    title: approvalTitle(gate.title || gate.stepId),
-    description: gate.title
-      ? `${squad} · ${gate.workflowId} · Run ${gate.run}. Approve once to release this step.`
-      : `Review ${squad} / ${gate.workflowId} / ${gate.stepId} (run ${gate.run}) in ClawSquads.`,
+    title: approvalTitle(gate.title),
+    description: `${squad} · ${gate.workflowId} · Run ${gate.run}. Approve once to release this step.`,
     detail: gate.prompt,
     severity: "warning" as const,
     allowedDecisions: ["allow-once", "deny"] as ("allow-once" | "deny")[],
@@ -279,7 +268,7 @@ export function workflowCardHandoff(manifest: SquadManifest, workflow: SquadWork
 }
 
 /** Held cards the operator can release now, including a retry after a recorded approval failed to release its card. */
-export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflows: ReadonlyMap<string, WorkflowCards>, _hostConfig?: unknown): PendingWorkflowApproval[] {
+export function pendingWorkflowApprovals(manifest: SquadManifest, latestWorkflows: ReadonlyMap<string, WorkflowCards>): PendingWorkflowApproval[] {
   const pending: PendingWorkflowApproval[] = [];
   const ephemerals = new Set(manifest.ephemerals.map(({ id }) => id));
   const approved = new Set<string>();

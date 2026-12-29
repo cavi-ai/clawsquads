@@ -5,7 +5,7 @@ import { el, errorText } from "./dom.js";
 /** Pin the panel's own conversation, even if a different chat is selected elsewhere. */
 export async function assignmentSession(host: ControlUiHost, props: { sessionKey?: string; agentId?: string }) {
   const { sessionKey, agentId } = props;
-  if (!sessionKey || !host.sessions) return {};
+  if (!sessionKey) return {};
   const key = host.sessions.normalizeKey(sessionKey);
   const matches = (row: ControlUiSession) => host.sessions.normalizeKey(row.key) === key &&
     (!agentId || !row.agentId || agentId === row.agentId);

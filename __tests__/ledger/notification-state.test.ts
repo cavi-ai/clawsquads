@@ -7,18 +7,13 @@ import { openNotificationState } from "../../src/ledger/ports/notification-state
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createNotificationReconciler, recordNoticeResult, sessionNotice } from "../../src/notifications.js";
-import { buildSquadNotice, SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION } from "../../src/workboard/notice-format.js";
+import { buildSquadNotice } from "../../src/workboard/notice-format.js";
 import { workflowCardKey, workflowCardLabels, type WorkflowBoardCard } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
-const built = buildSquadNotice({ kind: "proposal", tone: "info", status: "Pending review", title: "proposal", body: "Review the pending proposal." });
-const notice = {
-  target,
-  local: true,
-  text: built.text,
-  data: built.data,
-  presentation: built.presentation as unknown as Record<string, unknown>,
-};
+const notice = { target, local: true, ...buildSquadNotice({
+  kind: "proposal", tone: "info", status: "Pending", title: "Review the pending proposal.",
+}) };
 const day = 86_400_000;
 
 describe("notification receipts", () => {
@@ -26,15 +21,8 @@ describe("notification receipts", () => {
     const generation = { ...target, storePath: "/session-store" };
     const routed = { ...notice, local: false };
     expect(sessionNotice("event", routed, generation)).toEqual({
-      generation,
-      idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
-      notice: {
-        type: SQUAD_NOTICE_TYPE,
-        viewVersion: SQUAD_NOTICE_VIEW_VERSION,
-        text: notice.text,
-        data: notice.data,
-        presentation: notice.presentation,
-      },
+      generation, idempotencyKey: expect.stringMatching(/^[0-9a-f]{64}$/),
+      notice: { type: "squad-notice", viewVersion: 1, text: notice.text, data: notice.data, presentation: notice.presentation },
       deliver: {},
     });
     expect(sessionNotice("event", notice, generation)).not.toHaveProperty("deliver");
@@ -43,6 +31,20 @@ describe("notification receipts", () => {
     for (const field of ["agentId", "sessionKey", "sessionId", "lifecycleRevision"]) {
       expect(sessionNotice("event", routed, { ...generation, [field]: "other" })).toBeUndefined();
     }
+    const structured = {
+      ...routed,
+      ...buildSquadNotice({ kind: "card", tone: "success", status: "Completed", title: "Ship", body: "Done" }),
+    };
+    expect(sessionNotice("structured", structured, generation)).toMatchObject({
+      notice: {
+        type: "squad-notice",
+        viewVersion: 1,
+        text: structured.text,
+        data: structured.data,
+        presentation: structured.presentation,
+      },
+      deliver: {},
+    });
   });
 
   it("pins the initiating session and resumes only unfinished deliveries after reopening the ledger", async () => {
@@ -50,7 +52,7 @@ describe("notification receipts", () => {
     const file = path.join(root, "ledger.sqlite");
     let ledger = openLedger(file);
     try {
-      const db = ledger.notificationState!()!;
+      const db = ledger.notificationState()!;
       db.remember("card:one", "writing", target, 100);
       db.remember("card:one", "other", { ...target, sessionId: "second" }, 200);
       expect(db.watching("writing")).toBe(true);
@@ -63,7 +65,7 @@ describe("notification receipts", () => {
       db.accepted("gate", "native-id");
       ledger.close();
       ledger = openLedger(file);
-      const reopened = ledger.notificationState!()!;
+      const reopened = ledger.notificationState()!;
       expect(reopened.target("card:one")).toEqual({ target, created: 100 });
       expect(reopened.target("card:missing")).toBeUndefined();
       expect(reopened.pending()).toEqual([{ id: "one", notice }]);
@@ -101,12 +103,12 @@ describe("notification receipts", () => {
     }
   });
 
-  it("preserves a transcript fallback while channel delivery is pending", () => {
+  it("preserves a transcript copy while channel delivery is pending", () => {
     const database = new DatabaseSync(":memory:");
     try {
       const routed = { ...notice, local: false };
       const db = openNotificationState(database);
-      db.queue("event", routed, 100);
+      expect(db.queue("event", routed, 100)).toBe(true);
       const failed = { status: "failed", stage: "delivery", error: "offline" } as const;
       expect(recordNoticeResult(db, "event", failed, "channel")).toBe("fallback");
       expect(recordNoticeResult(db, "event", { status: "posted", delivered: false }, "fallback")).toBe("retry");

@@ -208,8 +208,8 @@ type WorkflowGradeRow = {
   findings_json: string;
   suggestions_json: string;
   summary: string;
-  root_cause?: WorkflowGradeRootCause | null;
-  model_assessment_json?: string | null;
+  root_cause: WorkflowGradeRootCause | null;
+  model_assessment_json: string | null;
   stamp_digest: string | null;
   user_score: number | null;
   user_comment: string | null;

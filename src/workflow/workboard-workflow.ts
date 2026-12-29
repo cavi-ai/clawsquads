@@ -350,7 +350,7 @@ async function decideWorkflowGate(
   const current = deps.getManifest();
   const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
   const binding = approvalBinding(workflow, state, step.id);
-  const held = current && heldApproval(workflow, state, step, binding.revision);
+  const held = heldApproval(workflow, state, step, binding.revision);
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision ||
       args.cardId !== binding.cardId || args.updatedAt !== binding.updatedAt ||

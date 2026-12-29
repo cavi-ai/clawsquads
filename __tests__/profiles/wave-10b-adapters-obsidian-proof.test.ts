@@ -106,8 +106,7 @@ describe("canonical profile adapters", () => {
     const parsed = parsePortableProfile({
       version: 1,
       id: "scout",
-      hostTools: ["Read", "Glob"],
-      host_tools: ["Glob", "Grep"],
+      hostTools: ["Read", "Glob", "Glob", "Grep"],
       tools: { deny: ["Glob"] },
     });
     if (!parsed.ok) throw new Error("profile parsing failed");

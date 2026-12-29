@@ -29,6 +29,7 @@ import {
   seedSquadDashboard,
 } from "../squad/lifecycle/dashboard-seed.js";
 import { liveCardRecord, summarizeBoardCards, type LiveData } from "./data/live-data.js";
+import type { SquadLiveCardPayload } from "./native/payloads.js";
 import { assignmentAuthority, panelDepsFor, runBoardWrite } from "./gateway-board-actions.js";
 import { runPanelAction, type PanelActionResult } from "./panel/panel-actions.js";
 import { resolveSkinShape } from "../manifest/skins.js";
@@ -55,7 +56,6 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
 export type ClawsquadsGatewayMethod = (typeof CLAWSQUADS_GATEWAY_METHODS)[number];
 
 export type SquadGatewayMethodDeps = {
-  readApprovalRequest?: NotificationState["prompt"];
   workboardSessionBoard?: WorkboardSessionBoardLookup;
   callGateway?: GatewayRpcCaller;
   squadWriteMutex?: KeyedMutex;
@@ -91,29 +91,32 @@ function safeComputeWaves(steps: SquadManifest["workflows"] extends Array<{ step
   }
 }
 
-function activeRequest(readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"], squad: string, gate: Parameters<typeof bindingFor>[1]) {
-  const prompt = readApprovalRequest?.(bindingFor(squad, gate));
-  if (!prompt?.id || prompt.expires <= Date.now()) return {};
-  return { approvalId: prompt.id, ...(prompt.requestedAt ? { requestedAt: prompt.requestedAt } : {}) };
-}
+type ActivePrompts = ReturnType<NotificationState["activePrompts"]>;
 
-function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, readApprovalRequest: SquadGatewayMethodDeps["readApprovalRequest"]) {
+function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, prompts: ActivePrompts | undefined) {
   if (!live) return null;
-  const cards = live.cards.ok ? live.cards.data : undefined;
-  const summary = cards?.summary ?? summarizeBoardCards(cards?.list ?? [], cards?.pendingApprovals);
-  const describe = (item: typeof summary.activeCards[number]) => {
+  const summary = live.cards.ok ? live.cards.data.summary : summarizeBoardCards([]);
+  const describe = (item: SquadLiveCardPayload, raw = liveCardRecord(live, item.id)): SquadLiveCardPayload => {
     if (item.awaitingApproval || !["done", "review", "blocked"].includes(item.status)) return item;
-    const raw = liveCardRecord(live, item.id);
     if (!raw) return item;
-    const { result, update, event } = cardOutcome(raw);
+    const { title, result, update, event } = cardOutcome(raw);
     const decision = cardDecision(raw);
-    return { ...item, result, update, eventAt: event?.createdAt,
-      ...(decision ? activeRequest(readApprovalRequest, manifest.id, decision) : {}) };
+    return { ...item, title: item.title || title, result, update, eventAt: event?.createdAt,
+      ...(decision && prompts?.byBinding.get(bindingFor(manifest.id, decision))) };
   };
-  // The complete list is already ordered by last change. Keep the active preview independent of the result limit.
-  const recent = (cards?.list ?? []).filter((card) => card.status === "done").slice(0, 3).map(
-    ({ id, title, status, agentId, updatedAt }) => describe({ id, title, status, agentId, updatedAt }),
-  );
+  // Both the six-card preview and the 200-row board can omit decisions. Look up only the
+  // pending IDs in the same snapshot, and never let an older binding promote a changed card.
+  const preview = summary.activeCards.map((item) => describe(item));
+  const decisions = preview.filter((item) => item.approvalId);
+  for (const id of prompts?.taskIds ?? []) {
+    if (preview.some((item) => item.id === id)) continue;
+    const raw = liveCardRecord(live, id);
+    if (!raw || typeof raw.updatedAt !== "number" || (raw.status !== "blocked" && raw.status !== "review")) continue;
+    const item = describe({ id, title: typeof raw.title === "string" ? raw.title : "", status: raw.status, updatedAt: raw.updatedAt,
+      ...(typeof raw.agentId === "string" ? { agentId: raw.agentId } : {}) }, raw);
+    if (item.approvalId) decisions.push(item);
+  }
+  const other = preview.filter((item) => !item.approvalId);
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {
     for (const [id, entry] of Object.entries(live.gateway.data)) {
@@ -122,10 +125,9 @@ function summarizeLive(live: LiveData | undefined, manifest: SquadManifest, read
   }
   const guardBlocked = live.guard?.ok ? live.guard.data.events.length : 0;
   return {
-    cardsInFlight: summary.cardsRunning,
     ...summary,
-    activeCards: summary.activeCards.map(describe),
-    recent,
+    activeCards: [...decisions, ...other.slice(0, Math.max(0, preview.length - decisions.length))],
+    recent: summary.recent.map((item) => describe(item)),
     guardBlocked,
     memberStates,
   };
@@ -170,7 +172,11 @@ async function serializeSquad(
       live = undefined;
     }
   }
-  const liveSummary = summarizeLive(live, manifest, deps.readApprovalRequest);
+  const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
+  const counts = live?.cards.ok ? live.cards.data.summary : undefined;
+  const prompts = pendingApprovals.length || counts?.cardsReview || counts?.cardsBlocked
+    ? deps.ledger.notificationState()?.activePrompts(manifest.id, Date.now()) : undefined;
+  const liveSummary = summarizeLive(live, manifest, prompts);
   let hostConfig: unknown;
   try {
     hostConfig = deps.readHostConfig?.();
@@ -232,7 +238,6 @@ async function serializeSquad(
         : {}),
     };
   });
-  const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
   const approvalError = live && !live.cards.ok && workflows.some((wf) => wf.hasApproval)
     ? live.cards.errorSummary
     : undefined;
@@ -254,11 +259,10 @@ async function serializeSquad(
       toolCount: e.tools?.allow?.length ?? 0,
     })),
     workflows,
-    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...activeRequest(deps.readApprovalRequest, manifest.id, gate) })),
+    pendingApprovals: pendingApprovals.map((gate) => ({ ...gate, ...prompts?.byBinding.get(bindingFor(manifest.id, gate)) })),
     ...(approvalError ? { approvalError } : {}),
     live: liveSummary
       ? {
-          cardsInFlight: liveSummary.cardsInFlight,
           cardsRunning: liveSummary.cardsRunning,
           cardsQueued: liveSummary.cardsQueued,
           cardsReview: liveSummary.cardsReview,

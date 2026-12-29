@@ -5,14 +5,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  extractScreenshotLines,
-  isValidSwarmSegment,
-  isValidSwarmShotFile,
   parseSwarmShotParam,
   readSwarmOverview,
   readSwarmScreenshot,
   sanitizeSwarmText,
 } from "../../../src/control-ui/data/views/swarm-data.js";
+import { checkArtifactPath, isSafeRunId } from "../../../src/swarm/swarm-paths.js";
 import { runPanelAction, type PanelActionDeps } from "../../../src/control-ui/panel/panel-actions.js";
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { STYLE_SWARM_OVERVIEW } from "../../../src/control-ui/panel/panel-style/swarm-overview.js";
@@ -84,12 +82,13 @@ function actionHarness(sharedDir: string, manifest: SquadManifest): PanelActionD
 
 describe("swarm path safety and screenshot parsing", () => {
   it("rejects traversal segments, backslashes, hidden files, and non-image extensions", () => {
-    expect(isValidSwarmSegment("run-2026-12-24")).toBe(true);
-    expect(isValidSwarmSegment("../escape")).toBe(false);
-    expect(isValidSwarmSegment("a/b")).toBe(false);
-    expect(isValidSwarmSegment(".hidden")).toBe(false);
-    expect(isValidSwarmSegment("a..b")).toBe(false);
+    expect(isSafeRunId("run-2026-12-24")).toBe(true);
+    expect(isSafeRunId("../escape")).toBe(false);
+    expect(isSafeRunId("a/b")).toBe(false);
+    expect(isSafeRunId(".hidden")).toBe(false);
+    expect(isSafeRunId("a..b")).toBe(false);
 
+    const isValidSwarmShotFile = (file: string) => checkArtifactPath(file, "/shared/run", ["/shared/run"]).ok;
     expect(isValidSwarmShotFile("overview-1280.png")).toBe(true);
     expect(isValidSwarmShotFile("shot.JPG")).toBe(true);
     expect(isValidSwarmShotFile("shot.webp")).toBe(true);
@@ -102,20 +101,24 @@ describe("swarm path safety and screenshot parsing", () => {
     }
   });
 
-  it("extracts Screenshot lines and strips raw host paths from prose", () => {
+  it("extracts Screenshot lines and strips raw host paths from prose", async () => {
+    const sharedDir = await makeTempDir();
+    const manifest = fixtureManifest(sharedDir);
+    const runId = "caption";
+    expect((await runPanelAction(actionHarness(sharedDir, manifest), "swarm-export", { runId })).ok).toBe(true);
     const raw = [
       "[done] Finished responsive pass @verifier",
       "Screenshot: /tmp/secret/host/desktop-openclaw.png | Desktop OpenClaw layout",
-      "Screenshot: mobile-campfire.webp",
+      "Screenshot: mobile-campfire.webp | Mobile campfire",
       "Checked output in /Users/example/private/report.html.",
     ].join("\n");
-    const parsed = extractScreenshotLines(raw);
-    expect(parsed.shots).toEqual([
-      { file: "mobile-campfire.webp", caption: "Mobile campfire" },
-    ]);
-    expect(parsed.cleanText).not.toContain("/tmp/secret");
-    expect(parsed.cleanText).not.toContain("/Users/example");
-    expect(parsed.cleanText).toContain("report.html");
+    await fs.appendFile(path.join(sharedDir, "swarms", runId, "events.jsonl"), JSON.stringify({ seq: 2, agent: "ui-dev", text: raw }) + "\n");
+    const { active } = await readSwarmOverview(manifest, runId);
+    expect(active!.screenshots).toMatchObject([{ file: "mobile-campfire.webp", caption: "Mobile campfire" }]);
+    const text = active!.events.at(-1)!.text;
+    expect(text).not.toContain("/tmp/secret");
+    expect(text).not.toContain("/Users/example");
+    expect(text).toContain("report.html");
     expect(sanitizeSwarmText("Saved C:\\Users\\demo\\out.png ok")).toBe("Saved out.png ok");
   });
 
@@ -126,25 +129,19 @@ describe("swarm path safety and screenshot parsing", () => {
     await fs.writeFile(secretShot, TINY_PNG);
 
     const runDir = path.join(sharedDir, "swarms", "run-safe");
-    await fs.mkdir(runDir, { recursive: true });
+    const manifest = fixtureManifest(sharedDir);
+    expect((await runPanelAction(actionHarness(sharedDir, manifest), "swarm-export", { runId: "run-safe" })).ok).toBe(true);
     await fs.writeFile(path.join(runDir, "ok.png"), TINY_PNG);
     await fs.symlink(secretShot, path.join(runDir, "escape.png"));
     await fs.symlink(outsideDir, path.join(sharedDir, "swarms", "run-escape"));
 
-    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({
-      schema: "swarm-plan-v1",
-      squadId: "squad-alpha",
-      runId: "run-safe",
-      lead: "lead",
-      goal: { title: "Check previews", line: "Check previews" },
-      tasks: {},
-      threads: [],
-      steps: [],
-    }));
-    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ seq: 1, agent: "lead", text: "Screenshot: ok.png\nScreenshot: escape.png" }));
-    const overview = await readSwarmOverview(fixtureManifest(sharedDir));
-    expect(overview.active!.screenshots).toHaveLength(1);
+    await fs.appendFile(path.join(runDir, "events.jsonl"), JSON.stringify({
+      seq: 2, agent: "ui-dev", text: "Screenshot: ok.png\nScreenshot: escape.png\nScreenshot: missing.png",
+    }) + "\n");
+    const overview = await readSwarmOverview(manifest);
+    expect(overview.active!.screenshots.map(shot => shot.file)).toEqual(["ok.png", "missing.png"]);
     const ref = overview.active!.screenshots[0]!.url.slice("?swarmShot=".length);
+    expect(overview.active!.screenshots[1]!.available).toBe(false);
     const ok = await readSwarmScreenshot(sharedDir, ref);
     expect(ok.ok).toBe(true);
     if (ok.ok) {
@@ -183,41 +180,19 @@ describe("readSwarmOverview status derivation", () => {
   it("derives thread progress, worker states, mentions, tags, and safe screenshot URLs", async () => {
     const sharedDir = await makeTempDir();
     const runDir = path.join(sharedDir, "swarms", "wave-17");
+
+    const manifest = fixtureManifest(sharedDir);
+    const workflow = manifest.workflows![0]!;
+    workflow.goal = "Ship Swarm Overview";
+    workflow.steps = [
+      { id: "t1", title: "Render threads", runner: "ui-dev" },
+      { id: "t2", title: "Timeline modal", runner: "ui-dev" },
+      { id: "t3", title: "Responsive audit", runner: "qa-bot", needs: ["t1", "t2"] },
+    ];
+    manifest.ephemerals.push({ id: "qa-bot", purpose: "Verification", domain: "qa", model: "openai/gpt-5", tools: { allow: ["read"] } });
+    expect((await runPanelAction(actionHarness(sharedDir, manifest), "swarm-export", { runId: "wave-17" })).ok).toBe(true);
     await fs.mkdir(path.join(runDir, "screenshots"), { recursive: true });
     await fs.writeFile(path.join(runDir, "screenshots", "desktop.png"), TINY_PNG);
-
-    await fs.writeFile(
-      path.join(runDir, "plan.json"),
-      JSON.stringify({
-        schema: "swarm-plan-v1",
-        squadId: "squad-alpha",
-        runId: "wave-17",
-        lead: "lead",
-        goal: { title: "Ship Swarm Overview", line: "Ship Swarm Overview" },
-        tasks: { "ui-dev": "Render threads and timeline modal", "qa-bot": "Responsive audit" },
-        threads: [
-          { id: "ui", title: "Overview UI", goal: "Render overview", tasks: ["t1", "t2"] },
-          { id: "qa", title: "Verification", goal: "Audit layout", tasks: ["t3"] },
-        ],
-        steps: [
-          { id: "t1", title: "Render threads", worker: "ui-dev", thread: "ui", needs: [] },
-          { id: "t2", title: "Timeline modal", worker: "ui-dev", thread: "ui", needs: [] },
-          { id: "t3", title: "Responsive audit", worker: "qa-bot", thread: "qa", needs: [] },
-        ],
-      }),
-    );
-
-    await fs.writeFile(
-      path.join(runDir, "workers.json"),
-      JSON.stringify({
-        schema: "swarm-plan-v1",
-        workers: [
-          { name: "ui-dev", kind: "specialist", model: "anthropic/claude-sonnet-4", workspace: "share" },
-          { name: "qa-bot", kind: "specialist", model: "openai/gpt-5", workspace: "inherit" },
-        ],
-      }),
-    );
-
     const events = [
       { seq: 1, agent: "ui-dev", text: "Started t1 layout grid", time: "2026-12-24T05:20:00.000Z" },
       { seq: 2, agent: "ui-dev", text: "[done] Completed t1 and t2 @qa-bot\nScreenshot: /private/host/desktop.png | Invalid\nScreenshot: screenshots/desktop.png | Desktop preview", time: "2026-12-24T05:22:00.000Z" },
@@ -225,7 +200,7 @@ describe("readSwarmOverview status derivation", () => {
     ];
     await fs.writeFile(path.join(runDir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
 
-    const overview = await readSwarmOverview(fixtureManifest(sharedDir));
+    const overview = await readSwarmOverview(manifest);
     expect(overview.runs).toHaveLength(1);
     const active = overview.active!;
     expect(active.goal).toBe("Ship Swarm Overview");
@@ -235,8 +210,8 @@ describe("readSwarmOverview status derivation", () => {
     expect(uiWorker).toMatchObject({ model: "claude-sonnet-4", workspace: "share", status: "done", lastSeq: 2 });
     expect(qaWorker).toMatchObject({ model: "gpt-5", workspace: "inherit", status: "blocked", lastSeq: 3 });
 
-    const uiThread = active.threads.find((t) => t.id === "ui")!;
-    const qaThread = active.threads.find((t) => t.id === "qa")!;
+    const uiThread = active.threads.find((t) => t.id === "wave-1")!;
+    const qaThread = active.threads.find((t) => t.id === "wave-2")!;
     expect(uiThread).toMatchObject({ status: "done", doneTasks: 2, totalTasks: 2, progress: 100 });
     expect(qaThread).toMatchObject({ status: "blocked", blockedTasks: 1, totalTasks: 1, progress: 0 });
 
@@ -385,19 +360,11 @@ describe("swarm-export and swarm-sync panel actions", () => {
     expect(bad.ok).toBe(false);
   });
 
-  it("keeps standalone exports and ignores non-canonical runs", async () => {
+  it("keeps standalone exports and refuses to sync empty runs", async () => {
     const sharedDir = await makeTempDir();
     const manifest = { ...fixtureManifest(sharedDir), workflows: [] };
     const deps = actionHarness(sharedDir, manifest);
     await expect(runPanelAction(deps, "swarm-sync", {})).resolves.toMatchObject({ ok: false });
-    const runDir = path.join(sharedDir, "swarms", "old-run");
-    const oldPlan = JSON.stringify({ schemaVersion: 1, runId: "old-run", goal: "Existing run" });
-    await fs.mkdir(runDir, { recursive: true });
-    await fs.writeFile(path.join(runDir, "plan.json"), oldPlan);
-    await expect(readSwarmOverview(manifest)).resolves.toMatchObject({ runs: [], active: null });
-    await expect(runPanelAction(deps, "swarm-sync", { runId: "old-run" })).resolves.toMatchObject({ ok: false });
-    await expect(fs.readdir(runDir)).resolves.toEqual(["plan.json"]);
-    await expect(fs.readFile(path.join(runDir, "plan.json"), "utf8")).resolves.toBe(oldPlan);
     await expect(runPanelAction(deps, "swarm-export", { runId: "standalone" })).resolves.toMatchObject({
       ok: true, swarm: { active: { runId: "standalone", threads: [{ status: "waiting" }] } },
     });
@@ -409,21 +376,11 @@ describe("GET ?swarm=1 and ?swarmShot= routes", () => {
   it("guards reads and serves cache-control: private for JSON and image bytes", async () => {
     const sharedDir = await makeTempDir();
     const runDir = path.join(sharedDir, "swarms", "run-http");
-    await fs.mkdir(runDir, { recursive: true });
-    await fs.writeFile(path.join(runDir, "plan.json"), JSON.stringify({
-      schema: "swarm-plan-v1",
-      squadId: "squad-alpha",
-      runId: "run-http",
-      lead: "lead",
-      goal: { title: "HTTP test", line: "HTTP test" },
-      tasks: {},
-      threads: [],
-      steps: [],
-    }));
-    await fs.writeFile(path.join(runDir, "view.png"), TINY_PNG);
-    await fs.writeFile(path.join(runDir, "events.jsonl"), JSON.stringify({ seq: 1, agent: "lead", text: "Screenshot: view.png" }));
-
     const manifest = fixtureManifest(sharedDir);
+    manifest.workflows![0]!.goal = "HTTP test";
+    expect((await runPanelAction(actionHarness(sharedDir, manifest), "swarm-export", { runId: "run-http" })).ok).toBe(true);
+    await fs.writeFile(path.join(runDir, "view.png"), TINY_PNG);
+    await fs.appendFile(path.join(runDir, "events.jsonl"), JSON.stringify({ seq: 2, agent: "ui-dev", text: "Screenshot: view.png" }) + "\n");
     const readAllowed = vi.fn(() => true);
     const ctx = {
       select: () => ({ entry: { id: manifest.id, path: path.join(sharedDir, "squad.json"), manifest }, unknown: false }),

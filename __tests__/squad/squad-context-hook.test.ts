@@ -194,7 +194,7 @@ describe("squad context", () => {
     expect(spawned).toContain("started with sessions_spawn under the agent id `atlas`");
     expect(spawned).toContain("you are not that member and you hold no Workboard card");
     expect(spawned).not.toContain("the coordinator");
-    expect(squadContextFor(deps(), "atlas", undefined, "agent:atlas:subagent:workboard-studio-squad-card-1")).toContain("You are `atlas`, the coordinator");
+    expect(squadContextFor(deps(), "atlas", undefined, "agent:atlas:subagent:workboard-studio-squad-12345678-1234-4234-8234-123456789abc")).toContain("You are `atlas`, the coordinator");
     expect(handler()({}, { agentId: "atlas", sessionKey: "agent:atlas:subagent:6f1c2d3e-0000-4000-8000-000000000001" })).toEqual({ appendSystemContext: spawned });
   });
 

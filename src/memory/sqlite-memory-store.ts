@@ -249,7 +249,7 @@ export class SquadMemoryStore implements MemoryStore {
       CREATE TABLE IF NOT EXISTS index_meta (
         source_file TEXT PRIMARY KEY,
         source_mtime REAL NOT NULL,
-        source_identity TEXT
+        source_identity TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS facts_source_file ON facts(source_file);
       CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(

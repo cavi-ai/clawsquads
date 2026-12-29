@@ -269,8 +269,6 @@ export function lookupNativeWorkboardBoard(
  * - active ephemeral lane (`activeLane.squadId`)
  * - internal board card (`agent:<id>:clawsquads:<squadId>:card:<cardId>`)
  * - OpenClaw Workboard card (`agent:<id>:subagent:workboard-<boardId>-<cardId>`)
- *
- * Native card UUIDs delimit the board ID. Non-UUID card keys use the longest known board prefix.
  */
 export function sessionSquadId(
   sessionKey: string | undefined,
@@ -281,61 +279,21 @@ export function sessionSquadId(
   if (!sessionKey) return undefined;
   const internal = SQUAD_WORK_SESSION_RE.exec(sessionKey);
   if (internal) return internal[1]!.toLowerCase();
-  const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
-  if (!wb) return undefined;
   const nativeBoard = nativeWorkboardBoardSegment(sessionKey);
-  if (nativeBoard) {
-    if (!knownSquadIds) return nativeBoard;
-    const matches = knownSquadIds.filter((id) => encodeWorkboardBoardId(id) === nativeBoard);
-    return matches.length === 1 && matches[0] === nativeBoard ? nativeBoard : undefined;
-  }
-  const rest = wb[1]!.toLowerCase();
-  if (knownSquadIds?.length) {
-    let best: string | undefined;
-    for (const id of knownSquadIds) {
-      const lower = id.toLowerCase();
-      if (rest.startsWith(`${lower}-`) && (!best || lower.length > best.length)) best = id;
-    }
-    return best;
-  }
-  const cardMarker = /^([a-z0-9][a-z0-9._-]*?)-card-[a-z0-9._-]+$/.exec(rest);
-  if (cardMarker) return cardMarker[1];
-  const firstDash = rest.indexOf("-");
-  return firstDash > 0 ? rest.slice(0, firstDash) : undefined;
+  if (!nativeBoard || !knownSquadIds) return nativeBoard;
+  const matches = knownSquadIds.filter((id) => encodeWorkboardBoardId(id) === nativeBoard);
+  return matches.length === 1 && matches[0] === nativeBoard ? nativeBoard : undefined;
 }
 
-/**
- * Resolves the active squad id from a session key, probing hyphen boundaries from longest to
- * shortest against `squadForId` when `knownSquadIds` is omitted.
- */
 export function resolveSessionSquadId(
   sessionKey: string | undefined,
   squadForId?: (squadId: string) => SquadManifest | null | undefined,
   knownSquadIds?: readonly string[],
   activeLane?: { squadId: string },
 ): string | undefined {
-  if (activeLane?.squadId) return activeLane.squadId;
-  if (!sessionKey) return undefined;
-  const internal = SQUAD_WORK_SESSION_RE.exec(sessionKey);
-  if (internal) return internal[1]!.toLowerCase();
-  const nativeBoard = nativeWorkboardBoardSegment(sessionKey);
-  if (nativeBoard) {
-    if (knownSquadIds) return sessionSquadId(sessionKey, knownSquadIds);
-    return !squadForId || squadForId(nativeBoard) ? nativeBoard : undefined;
-  }
-  if (knownSquadIds?.length) return sessionSquadId(sessionKey, knownSquadIds);
-  const wb = WORKBOARD_CARD_SESSION_RE.exec(sessionKey);
-  if (!wb) return undefined;
-  const rest = wb[1]!.toLowerCase();
-  if (squadForId) {
-    for (let i = rest.length - 1; i > 0; i -= 1) {
-      if (rest[i] !== "-") continue;
-      const candidate = rest.slice(0, i);
-      if (squadForId(candidate)) return candidate;
-    }
-    return undefined;
-  }
-  return sessionSquadId(sessionKey);
+  const id = sessionSquadId(sessionKey, knownSquadIds, activeLane);
+  if (!id || activeLane?.squadId || knownSquadIds || !squadForId || !isWorkboardSessionKey(sessionKey)) return id;
+  return squadForId(id) ? id : undefined;
 }
 
 /** True when `consumerSquadId` is the agent's home squad or is authorized by its home `sharedWith` list. */

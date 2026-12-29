@@ -20,7 +20,6 @@ export type ClipMediaKind = (typeof CLIP_MEDIA_KINDS)[number];
 
 export type ClipMedia = { url: string; kind: ClipMediaKind; name?: string };
 export type ClipFile = { name: string; mime: string; data: Buffer };
-type ClipText = { markdown: string; selection?: string };
 export type Clip = {
   squad: string;
   url: string;
@@ -141,16 +140,11 @@ export function parseClipBody(input: unknown): ClipParse {
 
 /** The same page, text, media links and attachments hash the same, whatever the title and tags. */
 export function clipHash(clip: Clip): string {
-  return clipHasher(clip)();
-}
-
-/** Reuses attachment digests while comparing the incoming clip to saved notes. */
-export function clipHasher(clip: Clip): (url?: string, text?: ClipText) => string {
   const files = clip.files.map((f) => `${f.name}:${createHash("sha256").update(f.data).digest("hex")}`);
   const media = clip.media.map((item) => item.url.trim());
-  return (url = clip.url, { markdown, selection } = clip) =>
-    createHash("sha256").update(JSON.stringify({
-      url, markdown, selection: selection ?? "", files,
-      ...(media.length ? { media } : {}),
-    })).digest("hex");
+  const { url, markdown, selection } = clip;
+  return createHash("sha256").update(JSON.stringify({
+    url, markdown, selection: selection ?? "", files,
+    ...(media.length ? { media } : {}),
+  })).digest("hex");
 }

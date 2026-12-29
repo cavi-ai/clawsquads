@@ -44,6 +44,7 @@ describe("approval drawer", () => {
     drawer.innerHTML = tab.renderCardDrawer();
     const button = drawer.querySelector("[data-workflow-approve]");
     expect(button.disabled).toBe(false);
+    expect(button.getAttribute("data-wf-revision")).toBe(gate.revision);
     expect(button.getAttribute("data-wf-card")).toBe(card.id);
     expect(button.getAttribute("data-wf-updated")).toBe("8000");
     expect(drawer.querySelector(".wf-gate-prompt").textContent).toBe(gate.prompt);

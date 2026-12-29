@@ -1,19 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OpenClawPluginApi } from "../../../api.js";
-import type { SquadNoticeData } from "../../workboard/notice-format.js";
+import type { buildSquadNotice } from "../../workboard/notice-format.js";
 import { withImmediateTx } from "../sqlite-tx.js";
 
 export type NoticeGeneration = NonNullable<Awaited<ReturnType<OpenClawPluginApi["runtime"]["system"]["captureSessionGeneration"]>>>;
 // The host always resolves the current store. Never pass a persisted file path back to it.
 export type NoticeTarget = Omit<NoticeGeneration, "storePath"> & { localOnly?: boolean };
-export type PendingNotice = {
+export type PendingNotice = ReturnType<typeof buildSquadNotice> & {
   target: NoticeTarget;
-  text: string;
   local: boolean;
   squad?: string;
   systemEvent?: string;
-  data: SquadNoticeData;
-  presentation: Record<string, unknown>;
 };
 export type NoticeDelivery = "channel" | "transcript" | "skipped" | "superseded";
 export type NotificationState = ReturnType<typeof openNotificationState>;
@@ -33,9 +30,18 @@ export function openNotificationState(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS gate_prompts (
       binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL, requested_at INTEGER
     );
+    CREATE INDEX IF NOT EXISTS active_gate_prompts ON gate_prompts(json_extract(binding, '$[0]'), expires)
+      WHERE approval IS NOT NULL AND json_valid(binding);
   `);
   const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
+  const active = db.prepare(`
+    SELECT binding, approval, requested_at,
+      CASE WHEN json_extract(binding, '$[1]') IN ('card-approve', 'card-retry') AND json_type(binding, '$[3]') = 'integer'
+           THEN json_extract(binding, '$[2]') END AS card_id
+    FROM gate_prompts
+    WHERE approval IS NOT NULL AND expires > ? AND json_valid(binding) AND json_extract(binding, '$[0]') = ?
+  `);
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? LIMIT 1");
   function remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
@@ -98,6 +104,16 @@ export function openNotificationState(db: DatabaseSync) {
         id: row.approval as string | null, expires: Number(row.expires), attempts: Number(row.attempts),
         ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}),
       };
+    },
+    activePrompts(squad: string, now: number) {
+      const byBinding = new Map<string, { approvalId: string; requestedAt?: number }>();
+      const taskIds = new Set<string>();
+      for (const row of active.iterate(now, squad)) {
+        byBinding.set(String(row.binding), { approvalId: String(row.approval),
+          ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}) });
+        if (typeof row.card_id === "string") taskIds.add(row.card_id);
+      }
+      return { byBinding, taskIds };
     },
     reserve(binding: string, expires: number, now: number) {
       // An interrupted request may have reached the host. Allow a single retry only after it expires.

@@ -11,6 +11,7 @@ import {
 import { compareWorkflowGrades } from "../../src/audit/workflow-trends.js";
 import { openLedger } from "../../src/ledger/store.js";
 import {
+  WORKFLOW_GRADES_DDL,
   insertWorkflowGrade,
   selectWorkflowGradeById,
   selectWorkflowGrades,
@@ -318,6 +319,39 @@ describe("model-aware workflow grading", () => {
     expect(promptCheck).toContain("By model:");
     expect(promptCheck).toContain("Model change detected between prior runs:");
     ledger.close();
+  });
+
+  it("rates and lists grades with and without a model assessment", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, "grades.sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec(WORKFLOW_GRADES_DDL);
+    insertWorkflowGrade(db, baseGrade({ id: "grade-1" }));
+    expect(updateWorkflowGradeRating(db, "grade-1", { score: 84, at: 2000 })?.userScore).toBe(84);
+    const first = selectWorkflowGradeById(db, "grade-1");
+    expect(first?.id).toBe("grade-1");
+    expect(first?.rootCause).toBeUndefined();
+    expect(first?.modelAssessment).toBeUndefined();
+
+    const upgraded = baseGrade({
+      id: "new-2",
+      runNumber: 2,
+      scoredAt: 2000,
+      rootCause: "model",
+      modelAssessment: { suspectedModelIssue: true, affectedStepIds: ["draft"], summary: "Model mismatch." },
+      suggestions: [{
+        id: "sug-1", kind: "model_change", target: "writer", summary: "Swap model",
+        rationale: "Better fit.", recommendedModel: "openai/gpt-5.4", status: "pending",
+      }],
+    });
+    insertWorkflowGrade(db, upgraded);
+    const list = selectWorkflowGrades(db, { squad: "studio" });
+    expect(list.map((g) => g.id)).toEqual(["new-2", "grade-1"]);
+    expect(list[0]?.rootCause).toBe("model");
+    expect(list[0]?.modelAssessment?.affectedStepIds).toEqual(["draft"]);
+    expect(list[0]?.suggestions[0]?.recommendedModel).toBe("openai/gpt-5.4");
+    expect(list[1]?.rootCause).toBeUndefined();
+    db.close();
   });
 
   it("aggregates per-model trends and reports modelChanged on both regressions and gains", () => {

@@ -45,6 +45,7 @@ function card(run: number, step: string, status: string, archived = false) {
   return {
     id: `c${run}-${step}`,
     status,
+    labels: workflowCardLabels(workflow, step, false),
     metadata: { ...(archived ? { archivedAt: 1 } : {}), automation: { idempotencyKey: workflowCardKey("crew", "ship", run, step) } },
   };
 }
@@ -149,11 +150,11 @@ describe("workflowStepGate", () => {
     expect(approvedSteps([deny, allow], workflow, state)).toEqual(new Set(["release"]));
   });
 
-  it("does not offer a Workboard approval when a legacy workflow card lacks its ephemeral prerequisite", () => {
-    const legacy = { ...workflow, steps: workflow.steps.map((step) => step.id === "release" ? { ...step, needs: ["plan", "look"] } : step) };
-    const held = { ...card(1, "release", "blocked"), labels: workflowCardLabels(legacy, "release", true), updatedAt: 41 };
+  it("does not offer a Workboard approval when a workflow card lacks its ephemeral prerequisite", () => {
+    const withPrerequisite = { ...workflow, steps: workflow.steps.map((step) => step.id === "release" ? { ...step, needs: ["plan", "look"] } : step) };
+    const held = { ...card(1, "release", "blocked"), labels: workflowCardLabels(withPrerequisite, "release", true), updatedAt: 41 };
     const latest = latestWorkflowCards("crew", [card(1, "plan", "done"), held]);
-    expect(pendingWorkflowApprovals({ ...manifest, workflows: [legacy] }, latest)).toEqual([]);
+    expect(pendingWorkflowApprovals({ ...manifest, workflows: [withPrerequisite] }, latest)).toEqual([]);
   });
 
   it("allows a pre-card decision only before creation and retries only the unchanged held card", () => {

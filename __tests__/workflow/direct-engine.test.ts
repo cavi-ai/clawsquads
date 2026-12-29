@@ -13,7 +13,7 @@ import {
   resumeDirectWorkflow,
   runDirectWorkflow,
 } from "../../src/workflow/direct/direct-runner.js";
-import { isWorkflowApprovalHeld } from "../../src/workflow/workflow-run.js";
+import { isWorkflowApprovalHeld, workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { directEngineAdapter } from "../../src/workflow/adapters/direct-adapter.js";
 import { readDirectRunCheckpoints } from "../../src/workflow/direct/direct-state.js";
 import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
@@ -219,6 +219,34 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect((await readDirectRunCheckpoints(changed.manifest, stateDir)).approvals[0]?.stale).toBe(true);
     expect(await resumeDirectWorkflow({ ...changed, approved: true })).toMatchObject({ ok: false, errors: [expect.stringContaining("changed")] });
     expect(await resumeDirectWorkflow({ ...changed, approved: false })).toMatchObject({ status: "cancelled", steps: {} });
+  });
+
+  it("leaves a Workboard hold untouched when the matching Direct mirror was archived", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-engine-holds-"));
+    dirs.push(stateDir);
+    const workflow: SquadWorkflow = { id: "ship", steps: [
+      { id: "go", title: "Deploy", runner: "lead", approval: { prompt: "Deploy?" } },
+    ] };
+    const manifest = squad({ workflows: [workflow] });
+    const run = async () => { throw new Error("No step should run"); };
+    const board = createInternalBoardPort({ stateDir: path.join(stateDir, "board"), run });
+    const options = { manifest, workflow, run, stateDir, board };
+    expect(await runDirectWorkflow(options)).toMatchObject({ status: "needs_approval", run: 1 });
+    const listed = await board.listCards(manifest.id);
+    if (!listed.ok) throw new Error(listed.errors.join("\n"));
+    expect(listed.value).toHaveLength(1);
+    expect(await board.archiveCard({ id: String(listed.value[0]!.id) })).toMatchObject({ ok: true });
+    const other = await board.createCard({
+      boardId: manifest.id, agentId: "lead", title: "Deploy", priority: "normal", status: "blocked",
+      idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "go"),
+      labels: workflowCardLabels(workflow, "go", true),
+    });
+    if (!other.ok) throw new Error(other.errors.join("\n"));
+    const before = await board.showCard(other.value.cardId);
+    expect(before.ok && isWorkflowApprovalHeld(before.value)).toBe(true);
+    expect(await resumeDirectWorkflow({ ...options, runId: "ship-r1", stepId: "go", approved: false }))
+      .toMatchObject({ status: "cancelled" });
+    expect(await board.showCard(other.value.cardId)).toEqual(before);
   });
 
   it("keeps only the current approval held when several steps share a wave", async () => {

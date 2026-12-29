@@ -395,6 +395,7 @@ describe("board adapter resolution & Control UI integration", () => {
       const manifest = makeManifest(dir, { budget: { tokens: 100, period: "day" } });
       ledger.recordAgentRun({
         runId: "spent-1",
+        squadId: manifest.id,
         member: "lead",
         squadId: manifest.id,
         startedAt: now - 2_000,

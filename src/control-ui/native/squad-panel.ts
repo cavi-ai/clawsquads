@@ -75,9 +75,8 @@ function squadSwitcher(view: SquadPanelView, squad: SquadPayload, squads: SquadL
 function liveKpis(squad: SquadPayload): HTMLElement | undefined {
   if (!squad.live) return undefined;
   const kpis = el("div", "cs-native-kpis");
-  const running = squad.live.cardsRunning ?? squad.live.cardsInFlight;
-  const queued = squad.live.cardsQueued ?? 0;
-  const attention = (squad.live.cardsReview ?? 0) + (squad.live.cardsBlocked ?? 0);
+  const { cardsRunning: running, cardsQueued: queued, cardsReview, cardsBlocked } = squad.live;
+  const attention = cardsReview + cardsBlocked;
   const items: Array<{ label: string; value: string; modifier?: string }> = [
     { label: "Members", value: String(squad.members.length) },
     { label: "Running", value: String(running), ...(running > 0 ? { modifier: "cs-native-kpi--active" } : {}) },
@@ -126,7 +125,7 @@ function approvalsSection(view: SquadPanelView, squad: SquadPayload, pendingAppr
       new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     li.append(meta);
     apprList.append(li);
-    const allowed = () => gate.approvalId ? view.ctx.host.connection?.canGrant : view.ctx.host.connection?.canWrite !== false;
+    const allowed = () => gate.approvalId ? view.ctx.host.connection.canGrant : view.ctx.host.connection.canWrite;
     if (!allowed()) continue;
     const approveBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", "Approve");
     approveBtn.type = "button";
@@ -428,7 +427,7 @@ function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () =>
       }
       memberSelect.value = retained ? selected : "";
     }
-    assignForm.hidden = !choices.length || view.ctx.host.connection?.canWrite === false;
+    assignForm.hidden = !choices.length || !view.ctx.host.connection.canWrite;
   };
   updateMembers(squad.members, true);
   const assignBtn = el("button", "cs-native-btn cs-native-btn--sm", "Assign");
@@ -439,7 +438,7 @@ function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () =>
   assignForm.append(assignInput, assignRow, assignStatus);
   assignForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    if (assignBtn.disabled || !memberSelect.value || view.ctx.host.connection?.canWrite === false) return;
+    if (assignBtn.disabled || !memberSelect.value || !view.ctx.host.connection.canWrite) return;
     const seq = view.runSeq;
     const draft = assignInput.value;
     const task = draft.trim();
@@ -454,6 +453,7 @@ function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () =>
     try {
       const origin = await assignmentSession(view.ctx.host, view.ctx.props);
       if (!view.isCurrent(seq)) return;
+      if (!view.ctx.host.connection.canWrite) throw new Error("You no longer have access to assign tasks.");
       if (member !== memberSelect.value) throw new Error("The recipient changed. Check the selected member and try again.");
       const result = await view.ctx.host.request<{ started?: boolean; startError?: string }>("clawsquads.card.assign", {
         squadId: squad.id, member, task, ...origin,
@@ -477,22 +477,22 @@ function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () =>
 
 function subscribeToSquadChanges(view: SquadPanelView, displayedRequests: () => ReadonlySet<string>, onChange: () => void) {
   const { host } = view.ctx;
-  const requested = host.onEvent?.("plugin.approval.requested", (payload) => {
+  const requested = host.onEvent("plugin.approval.requested", (payload) => {
     if ((payload as { request?: { pluginId?: string } })?.request?.pluginId === "clawsquads") onChange();
   });
-  const resolved = host.onEvent?.("plugin.approval.resolved", (payload) => {
+  const resolved = host.onEvent("plugin.approval.resolved", (payload) => {
     if (displayedRequests().has((payload as { id: string })?.id)) onChange();
   });
   const changed = (payload: unknown) => {
     if ((payload as { squadId?: string } | null)?.squadId === view.activeSquadId) onChange();
   };
-  const settled = host.onEvent?.("plugin.clawsquads.approval-settled", changed);
-  const board = host.onEvent?.("plugin.clawsquads.board-changed", changed);
+  const settled = host.onEvent("plugin.clawsquads.approval-settled", changed);
+  const board = host.onEvent("plugin.clawsquads.board-changed", changed);
   return () => {
-    requested?.();
-    resolved?.();
-    settled?.();
-    board?.();
+    requested();
+    resolved();
+    settled();
+    board();
   };
 }
 
@@ -557,7 +557,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   const renderLive = (squad: SquadPayload) => {
     // Workboard revisions are global. Keep focus and pending buttons when this preview did not change.
     const key = JSON.stringify([runSeq, squad.live, squad.pendingApprovals, squad.approvalError, squad.sandbox?.backend,
-      squad.members.map(m => [m.id, m.name]), ctx.host.connection?.canGrant, ctx.host.connection?.canWrite]);
+      squad.members.map(m => [m.id, m.name]), ctx.host.connection.canGrant, ctx.host.connection.canWrite]);
     if (key === liveKey) return;
     const pieces: HTMLElement[] = [];
     displayedRequests = new Set([...(squad.pendingApprovals ?? []), ...(squad.live?.activeCards ?? [])]
@@ -666,7 +666,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     }
   };
 
-  const unsubscribe = ctx.host.onEvent?.("plugin.workboard.changed", onChange);
+  const unsubscribe = ctx.host.onEvent("plugin.workboard.changed", onChange);
   const requestRefresh = () => {
     needsRefresh = true;
     scheduleRefresh();
@@ -676,7 +676,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     if (disposed) return;
     disposed = true;
     clearTimeout(refreshTimer);
-    unsubscribe?.();
+    unsubscribe();
     unsubscribeSquad();
     root.remove();
   };

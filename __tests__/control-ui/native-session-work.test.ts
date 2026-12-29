@@ -4,6 +4,79 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")("fills OpenClaw's flex slot when the Squad tab opens and resizes", async ({ onTestFinished }) => {
+  const { chromium } = await import("playwright-core");
+  const assets = fs.mkdtempSync(path.join(os.tmpdir(), "squad-slot-"));
+  onTestFinished(() => fs.rmSync(assets, { recursive: true, force: true }));
+  execFileSync(process.execPath, ["scripts/build-control-ui.mjs", assets], { stdio: "pipe" });
+  const hostAssets = path.resolve("node_modules/openclaw/dist/control-ui/assets");
+  const styles = fs.readdirSync(hostAssets).filter(name => /^control-ui-boot-(shared|chat)-styles-.*\.css$/.test(name));
+  await using browser = await chromium.launch({ headless: true, channel: "chrome" });
+  await using page = await browser.newPage({ viewport: { width: 1500, height: 1118 } });
+  await page.route("https://panel.invalid/**", route => {
+    const file = new URL(route.request().url()).pathname.slice(1);
+    if (file) return route.fulfill({ path: path.join(styles.includes(file) ? hostAssets : assets, path.basename(file)) });
+    // OpenClaw's PluginView and its mount point both use display:contents.
+    return route.fulfill({ contentType: "text/html", body: `<!DOCTYPE html>
+      ${styles.map(file => `<link rel="stylesheet" href="/${file}">`).join("")}
+      <link rel="stylesheet" href="/index.css">
+      <div class="side-panel__panel" data-region="side" style="width:790px;height:100vh">
+        <openclaw-plugin-view data-sidebar-panel-host style="display:contents">
+          <div data-plugin-view-root style="display:contents"></div>
+        </openclaw-plugin-view>
+      </div>
+      <script type="module">
+        import { activate } from "/index.js";
+        const noop = () => () => {};
+        const squad = {
+          id: "studio", name: "Studio Ops", panelUrl: "/studio", ephemerals: [],
+          members: [{id: "editor", name: "Editor", role: "planner", known: true}],
+          workflows: [{id: "publish", name: "Publish report", stepCount: 3, hasApproval: true}],
+          live: {cardsRunning: 1, cardsQueued: 0, cardsReview: 1, cardsBlocked: 0, cardsDone: 13,
+            activeCards: [{id: "draft", title: "Review the final report", status: "review", agentId: "editor",
+              updatedAt: 1751968800000, requestedAt: 1751968800000, approvalId: "plugin:review",
+              update: "The report is ready for approval."}]}
+        };
+        const host = {connection: {canGrant: true, canWrite: true}, sessions: {}, onEvent: noop,
+          request: async (method, params) => {
+            if (method === "approval.resolve") document.body.dataset.decision = JSON.stringify(params);
+            return {matched: true, squad, squads: [{id: squad.id, name: squad.name}]};
+          },
+          ui: {registerAccessory: noop, registerWidget: noop, registerNoticeView: noop,
+            registerPanel(panel) {
+              const handle = panel.mount(document.querySelector("[data-plugin-view-root]"), {
+                host, signal: new AbortController().signal, props: {sessionKey: "agent:editor:main", agentId: "editor"}
+              });
+              return () => handle.dispose();
+            }}
+        };
+        activate(host);
+      </script>` });
+  });
+  await page.goto("https://panel.invalid/");
+  const slot = page.locator(".side-panel__panel");
+  const panel = page.locator(".cs-native-panel");
+  const accept = page.getByRole("button", { name: "Accept result" });
+  await accept.waitFor({ timeout: 3000 });
+  expect(await slot.evaluate(node => getComputedStyle(node).display)).toBe("flex");
+  for (const width of [790, 460, 340, 790]) {
+    await slot.evaluate((node, width) => { node.style.width = width + "px"; }, width);
+    await slot.screenshot({ path: `tmp/squad-slot-${width}.png` });
+    const box = (await slot.boundingBox())!;
+    const content = (await panel.boundingBox())!;
+    expect(content.width).toBeCloseTo(box.width, 0);
+    expect(content.height).toBeCloseTo(box.height, 0);
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const title = page.getByText("Studio Ops", { exact: true }).filter({ visible: true }).first();
+    expect(await title.evaluate(node => node.clientHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)))).toBe(true);
+    await accept.click({ trial: true, timeout: 2000 });
+  }
+  await accept.click();
+  expect(JSON.parse((await page.locator("body").getAttribute("data-decision"))!)).toEqual({
+    id: "plugin:review", kind: "plugin", decision: "allow-once",
+  });
+}, 30_000);
+
 it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals inside a narrow session panel in Chrome", async ({ onTestFinished }) => {
   const { chromium } = await import("playwright-core");
   const assets = fs.mkdtempSync(path.join(os.tmpdir(), "session-panel-"));
@@ -59,6 +132,10 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
       signal: new AbortController().signal, props: { agentId: "editor", sessionKey: "agent:editor:main" },
       host: {
         connection,
+        sessions: {
+          rows: [{ key: "agent:editor:main", agentId: "editor", sessionId: "draft-session", lifecycleRevision: "revision" }],
+          normalizeKey: (key: string) => key,
+        },
         onEvent(name: string, cb: (data: unknown) => void) {
           const listen = (e: Event) => cb((e as CustomEvent).detail);
           events.addEventListener(name, listen);
@@ -119,7 +196,8 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
   await page.evaluate(() => window.dispatchEvent(new Event("finish")));
   await page.getByText("Assigned to writer.").waitFor({ timeout: 2000 });
   expect(JSON.parse((await page.locator("body").getAttribute("data-assignments"))!)).toEqual([
-    { member: "writer", task: "Prepare a summary", squadId: "studio" },
+    { member: "writer", task: "Prepare a summary", squadId: "studio",
+      session: { sessionKey: "agent:editor:main", agentId: "editor", sessionId: "draft-session", lifecycleRevision: "revision" } },
   ]);
   expect(await draft.inputValue()).toBe("Next draft");
   const row = await page.getByText("Two entries ready for review.").elementHandle();
@@ -142,6 +220,7 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
       members: [{ id: "writer", name: "Writer", known: true, role: "writer" }] };
     const requests: unknown[] = [];
     const host = {
+      onEvent: () => () => {},
       sessions: { rows, selectedKey: "agent:other:main", normalizeKey: (key: string) => key.toLowerCase() },
       connection: { canWrite: true, canGrant: true },
       request: async (method: string, params: unknown) => {

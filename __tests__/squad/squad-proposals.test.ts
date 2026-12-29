@@ -498,11 +498,14 @@ describe("the tab's route", () => {
   it("resumes a saved proposal after an identity write fails", async () => {
     const w = await routeWorld({ identityFailsOnce: true });
     const input = proposal();
-    const stored = await w.store.put(input, "main");
+    const theme = "a".repeat(75);
+    const stored = await w.store.put({ ...input, squad: { ...input.squad, theme } }, "main");
     const args = { id: stored.id, confirm: true, acknowledgeTemplateRisk: true };
     const first = await w.act((await w.page()).nonce, "squad-proposal-approve", args);
     expect(first.status).toBe(422);
     expect(first.body.errors[0]).toContain("identity write failed");
+    const savedPath = path.join(w.squadsDir, "docs-crew", "squad.json");
+    expect(JSON.parse(await fs.readFile(savedPath, "utf8")).ui.namingTheme).toBe(theme);
     const r = res();
     await w.get.handler({ url: `${PANEL_PATH}?catalog=1`, method: "GET", headers: {} }, r.io);
     expect(JSON.parse(r.out.body).squadProposals[0].doctor.errors).toEqual([]);

@@ -61,17 +61,20 @@ async function handleCardGet(ctx: PanelRouteContext, answers: Map<string, Answer
   const manifest = picked.entry?.manifest ?? null;
   if (!manifest) return read.json(200, fail(ctx.reasonFor(picked) ?? "no squad"));
   const live = await ctx.getLive(manifest);
-  const onBoard = live.cards.ok && live.cards.data.list.some((c) => c.id === cardId);
-  if (!onBoard) return read.json(404, fail(`card ${cardId} is not on board ${manifest.id}`));
   const card = liveCardRecord(live, cardId);
-  if (!card) return read.json(502, fail(`the board read holds no record of card ${cardId}`));
+  if (!live.cards.ok || live.cards.data.boardId !== manifest.id || !card) {
+    return read.json(404, fail(`card ${cardId} is not on board ${manifest.id}`));
+  }
   const detail = cardDetail(card);
   if (typeof detail.sessionKey === "string" && (detail.status === "review" || detail.status === "done" || detail.status === "blocked")) {
-    const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}`;
+    const startedAt = typeof detail.startedAt === "number" ? detail.startedAt : undefined;
+    const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}\0${startedAt ?? ""}`;
     const key = JSON.stringify([manifest.id, cardId]);
     let kept = answers.get(key);
     if (kept?.stamp !== stamp) {
-      kept = { sessionKey: detail.sessionKey, stamp, read: ctx.callGateway("chat.history", { sessionKey: detail.sessionKey, limit: 30 }).then(lastAssistantAnswer) };
+      const answer = ctx.callGateway("chat.history", { sessionKey: detail.sessionKey, limit: 30 })
+        .then((history) => lastAssistantAnswer(history, startedAt));
+      kept = { sessionKey: detail.sessionKey, stamp, read: answer };
       answers.delete(key);
       answers.set(key, kept);
       if (answers.size > ANSWERS_KEPT) answers.delete(answers.keys().next().value!);

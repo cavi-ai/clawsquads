@@ -5,10 +5,10 @@ import path from "node:path";
 import { safeEqualSecret } from "openclaw/plugin-sdk/security-runtime";
 import { memberFolder, type MemberFolder } from "../../../host/member/member-folder.js";
 import type { SquadManifest } from "../../../manifest/squad-manifest.js";
-import { hasSecretSegment, isInside } from "../../../swarm/swarm-paths.js";
+import { hasSecretSegment, isInside, isSafeRunId } from "../../../swarm/swarm-paths.js";
 import type { SwarmStatus } from "../../../swarm/swarm-board.js";
 import { SWARM_PLAN_SCHEMA } from "../../../swarm/swarm-plan.js";
-import { readSquadSwarmState, swarmSyncIssue, SWARM_FILES, SWARM_STATE_SCHEMA, type SwarmRunState } from "../../../swarm/swarm-sync.js";
+import { readSquadSwarmState, readSwarmRunIndex, swarmSyncIssue, SWARM_FILES, SWARM_STATE_SCHEMA, type SwarmRunState } from "../../../swarm/swarm-sync.js";
 import { fail, type Failure } from "../../../values.js";
 
 export type { SwarmStatus };
@@ -78,7 +78,7 @@ export type SwarmRunDetail = {
   runId: string;
   canSync: boolean;
   syncIssue?: string;
-  schema?: typeof SWARM_PLAN_SCHEMA;
+  schema: typeof SWARM_PLAN_SCHEMA;
   goal: string;
   engine: string;
   lead?: string;
@@ -121,26 +121,9 @@ export const SWARM_MIME_BY_EXT: Readonly<Record<string, string>> = {
 
 export const SWARM_MAX_SHOT_BYTES = 8 * 1024 * 1024;
 const SWARM_MAX_JSON_BYTES = 1024 * 1024;
-const SWARM_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
-const SWARM_SHOT_FILE_RE = /^[a-z0-9][a-z0-9._-]{0,191}\.(png|jpe?g|webp|gif)$/i;
 const MENTION_RE = /@([a-z0-9][a-z0-9_-]{0,47})/gi;
 const SCREENSHOT_LINE_RE = /^\s*(?:[-*]\s*)?Screenshot:\s*([^|\r\n]+?)(?:\s*\|\s*([^\r\n]+))?\s*$/gim;
 const HOST_PATH_RE = /(?:^|\s)((?:\/[a-zA-Z0-9._-]+){2,}|[A-Za-z]:\\[^\s]+)/g;
-
-export function isValidSwarmSegment(value: string): boolean {
-  if (!value || value.includes("..") || value.includes("/") || value.includes("\\") || value.includes("\0")) {
-    return false;
-  }
-  return SWARM_SEGMENT_RE.test(value);
-}
-
-export function isValidSwarmShotFile(file: string): boolean {
-  if (!file || file.includes("..") || file.includes("/") || file.includes("\\") || file.includes("\0")) {
-    return false;
-  }
-  if (!SWARM_SHOT_FILE_RE.test(file)) return false;
-  return Object.prototype.hasOwnProperty.call(SWARM_MIME_BY_EXT, path.extname(file).toLowerCase());
-}
 
 // Authenticate the exact relative path from a checked board entry. This avoids
 // replaying the transcript on every image request, and gives no browsing access
@@ -152,20 +135,10 @@ function shotSignature(sharedDir: string, runId: string, encoded: string) {
 
 export function parseSwarmShotParam(raw: string, sharedDir: string): { runId: string; file: string } | null {
   const match = /^([^/]+)\/([\w-]{1,5500})\.([\w-]{43})$/.exec(raw);
-  if (!match || !isValidSwarmSegment(match[1]!)) return null;
+  if (!match || !isSafeRunId(match[1])) return null;
   const runId = match[1]!, encoded = match[2]!, signature = match[3]!;
   if (!safeEqualSecret(signature, shotSignature(sharedDir, runId, encoded))) return null;
   return { runId, file: Buffer.from(encoded, "base64url").toString("utf8") };
-}
-
-export function normalizeSwarmStatus(raw: unknown): SwarmStatus {
-  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  if (value === "done" || value === "completed" || value === "complete" || value === "finished") return "done";
-  if (value === "blocked" || value === "failed" || value === "error" || value === "stalled") return "blocked";
-  if (value === "working" || value === "running" || value === "active" || value === "in_progress" || value === "in-progress") {
-    return "working";
-  }
-  return "waiting";
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -215,32 +188,6 @@ function extractStatusTag(text: string): "done" | "blocked" | null {
 
 function stripStatusTag(text: string): string {
   return text.replace(/^\s*(?:\[(?:done|blocked)\]\s*)+/i, "").trim();
-}
-
-function captionFromFile(file: string): string {
-  const stem = file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
-  return stem ? stem.charAt(0).toUpperCase() + stem.slice(1) : "Captured view";
-}
-
-export type ParsedScreenshotLine = {
-  file: string;
-  caption: string;
-};
-
-export function extractScreenshotLines(text: string): { cleanText: string; shots: ParsedScreenshotLine[] } {
-  const shots: ParsedScreenshotLine[] = [];
-  SCREENSHOT_LINE_RE.lastIndex = 0;
-  const stripped = text.replace(SCREENSHOT_LINE_RE, (_full, rawPath: string, rawCaption?: string) => {
-    const trimmedPath = rawPath.trim();
-    const segments = trimmedPath.split("/");
-    const base = segments.pop()!;
-    if (isValidSwarmShotFile(base) && segments.every(isValidSwarmSegment) && !hasSecretSegment(trimmedPath)) {
-      const caption = rawCaption ? sanitizeSwarmText(rawCaption) : captionFromFile(base);
-      shots.push({ file: trimmedPath, caption: caption || captionFromFile(base) });
-    }
-    return "";
-  });
-  return { cleanText: sanitizeSwarmText(stripped), shots };
 }
 
 function shortModelLabel(raw: string | undefined): string | undefined {
@@ -313,7 +260,7 @@ async function readSingleRun(folder: MemberFolder, manifest: SquadManifest, runI
   const runDir = `swarms/${runId}`;
   const canonical = synced?.runId === runId ? { ok: true as const, state: synced } : await readSquadSwarmState(manifest, runId);
   if (!canonical.ok) return;
-  const state = canonical.state;
+  const { state } = canonical;
 
   // Canonical captures come from the validated, full transcript. The compact
   // feed is only the most recent window, and sequence numbers can repeat.
@@ -330,10 +277,10 @@ async function readSingleRun(folder: MemberFolder, manifest: SquadManifest, runI
       shots: [],
     };
   });
-  const eventCount = state.eventCount;
+  const { eventCount, screenshots: captures } = state;
   const screenshots: SwarmShotRef[] = [];
   const availability = new Map<string, boolean>();
-  for (const capture of state.screenshots) {
+  for (const capture of captures) {
     const target = path.resolve(manifest.sharedDir, runDir, capture.path);
     if (!isInside(manifest.sharedDir, target)) continue;
     const file = path.relative(manifest.sharedDir, target);
@@ -385,21 +332,6 @@ async function canonicalRunDetail(folder: MemberFolder, runDir: string, state: S
   };
 }
 
-async function readRunSummary(folder: MemberFolder, runId: string): Promise<SwarmRunSummary | undefined> {
-  const runDir = `swarms/${runId}`;
-  const plan = await readSwarmJson(folder, `${runDir}/${SWARM_FILES.plan}`);
-  if (!plan || plan.schema !== SWARM_PLAN_SCHEMA || plan.runId !== runId) return;
-  const goal = asRecord(plan.goal);
-  const name = asString(goal?.line) ?? asString(goal?.title);
-  const saved = await folder.stat(`${runDir}/${SWARM_FILES.state}`).catch(() => undefined);
-  return {
-    runId,
-    goal: sanitizeSwarmText(name ?? captionFromFile(runId)),
-    createdAt: asString(plan.createdAt),
-    updatedAt: saved?.isFile && !saved.isSymbolicLink ? saved.mtimeMs : Date.parse(asString(plan.createdAt) ?? "") || 0,
-  };
-}
-
 export async function readSwarmOverview(manifest: SquadManifest, requestedRunId?: string | null, synced?: SwarmRunState): Promise<SwarmOverview> {
   let folder: MemberFolder;
   try {
@@ -408,15 +340,11 @@ export async function readSwarmOverview(manifest: SquadManifest, requestedRunId?
     return { ok: true, runs: [], active: null };
   }
 
-  const entries = await folder.list("swarms", { withFileTypes: true }).catch(() => []);
-  const runs: SwarmRunSummary[] = [];
-  const eligible = entries.filter(entry => entry.isDirectory && !entry.isSymbolicLink && isValidSwarmSegment(entry.name));
-  // Bound simultaneous plan reads. The picker never needs another run's
-  // transcript, workers, screenshot stats or folded state.
-  for (let i = 0; i < eligible.length; i += 4) {
-    const batch = await Promise.all(eligible.slice(i, i + 4).map(entry => readRunSummary(folder, entry.name)));
-    for (const summary of batch) if (summary) runs.push(summary);
-  }
+  const runs = (await readSwarmRunIndex(folder))
+    .filter(run => run.squadId === manifest.id)
+    .map(({ runId, goal, createdAt, updatedAt }) => ({
+      runId, goal: sanitizeSwarmText(goal.line || goal.title), createdAt, updatedAt,
+    }));
   runs.sort((a, b) => b.updatedAt - a.updatedAt || b.runId.localeCompare(a.runId));
   const selected = requestedRunId ? runs.find(r => r.runId === requestedRunId) : runs[0];
   const active = selected ? await readSingleRun(folder, manifest, selected.runId, synced) ?? null : null;

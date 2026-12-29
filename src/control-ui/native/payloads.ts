@@ -92,11 +92,10 @@ export type SquadPayload = {
   pendingApprovals?: PendingApprovalPayload[];
   approvalError?: string;
   live: {
-    cardsInFlight: number;
-    cardsRunning?: number;
-    cardsQueued?: number;
-    cardsReview?: number;
-    cardsBlocked?: number;
+    cardsRunning: number;
+    cardsQueued: number;
+    cardsReview: number;
+    cardsBlocked: number;
     cardsDone: number;
     guardBlocked: number;
     activeCards?: SquadLiveCardPayload[];

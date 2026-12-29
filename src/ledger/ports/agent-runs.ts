@@ -10,7 +10,7 @@ function modelKey([id, provider]: ModelPair): string | undefined {
   return usageModelKey(id ?? undefined, provider ?? undefined);
 }
 
-// Project both fields from one row, including runs recorded before this aggregation.
+// Project both fields from the same run.
 function projectedModel(pair: unknown): { model?: string } {
   if (typeof pair !== "string") return {};
   const model = modelKey(JSON.parse(pair) as ModelPair);

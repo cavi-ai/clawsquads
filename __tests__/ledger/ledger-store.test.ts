@@ -76,11 +76,12 @@ describe("openLedger", () => {
     ledger.recordRun(run({ cardId: "old", boardId: "one", completedAt: 1_000, sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "recent", boardId: "one", sampledAt: 2_000 }));
     ledger.recordRun(run({ cardId: "foreign", boardId: "two", sampledAt: 2_000 }));
+    ledger.recordRun(run({ cardId: "active", boardId: "one", sampledAt: 2_000, status: "running" }));
     ledger.recordRun(run({ cardId: "boardless", sampledAt: 2_000 }));
     const records = { boardId: "one", since: 2_000 };
-    expect(ledger.listRuns({ records }).map((row) => row.cardId)).toEqual(["recent"]);
+    expect(ledger.listRuns({ records }).map((row) => row.cardId).sort()).toEqual(["active", "recent"]);
     expect(ledger.listRuns({ cardIds: [] })).toEqual([]);
-    expect(ledger.countRuns()).toBe(4);
+    expect(ledger.countRuns()).toBe(5);
     ledger.close();
   });
 
@@ -227,6 +228,21 @@ describe("openLedger", () => {
 });
 
 describe("agent_runs", () => {
+  it("keeps unattributed runs distinct from profile runs with zero tool calls across reopens", async () => {
+    const file = path.join(await tempDir(), "ledger.sqlite");
+    const previous = openLedger(file);
+    previous.recordAgentRun(agentRun());
+    previous.close();
+    const ledger = openLedger(file);
+    expect(ledger.listAgentRuns()).toEqual([agentRun()]);
+    const live = agentRun({ runId: "run-2", squadId: "crew", profileId: "scout", toolCalls: 0 });
+    ledger.recordAgentRun(live);
+    ledger.close();
+    const reopened = openLedger(file);
+    expect(reopened.listAgentRuns({ squadId: "crew", profileId: "scout" })).toEqual([live]);
+    reopened.close();
+  });
+
   it("keeps the latest member model without attributing a mixed session to it", () => {
     const ledger = openLedger(":memory:");
     ledger.recordAgentRun(agentRun({ runId: "a", sessionKey: "s", endedAt: 1, provider: "remote", model: "same" }));

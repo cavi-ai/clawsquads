@@ -4,7 +4,7 @@ import { resolveStateDir } from "../../../api.js";
 import { listProjects, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import { executionOwnerExited } from "../../runners/execution-owner.js";
-import { workflowRevision } from "../workflow-run.js";
+import { workflowCardKey, workflowRevision } from "../workflow-run.js";
 
 export const DEFAULT_STEP_TIMEOUT_SECONDS = 600;
 export const DIRECT_INTERRUPTED_MESSAGE = "The run stopped before its result was recorded. Review its agent sessions before starting again.";
@@ -31,8 +31,8 @@ export type DirectWorkflowRunState = DirectRunIdentity & {
   status: "running" | "needs_approval" | "interrupted" | "ok" | "failed" | "cancelled";
   /** This run started without a board and has no mirrors to update. */
   mirrorBoard?: false;
-  ownerPid?: number;
-  ownerStartedAt?: number;
+  ownerPid: number;
+  ownerStartedAt: number;
   approvedSteps: string[];
   pendingApproval?: DirectPendingApproval;
   steps: Record<string, DirectStepState>;
@@ -109,7 +109,7 @@ export async function saveRunState(state: DirectWorkflowRunState, stateDir?: str
 }
 
 function wasInterrupted(state: DirectWorkflowRunState): boolean {
-  return state.status === "running" && executionOwnerExited(state) === true;
+  return state.status === "running" && executionOwnerExited(state);
 }
 
 /** Called with the checkpoint lock held. An uncertain step is never replayed. */
@@ -119,8 +119,6 @@ export async function recoverDirectRun(state: DirectWorkflowRunState, now: numbe
   state.updatedAt = now;
   await saveRunState(state, stateDir);
 }
-
-type PendingDirectRun = DirectWorkflowRunState & { pendingApproval: DirectPendingApproval };
 
 export function directRunBinding(manifest: SquadManifest, workflow: SquadWorkflow) {
   const project = workflow.project && listProjects(manifest).find(entry => entry.id === workflow.project);
@@ -133,14 +131,14 @@ export function directRunStale(state: DirectWorkflowRunState, binding: ReturnTyp
 
 export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir?: string, now = Date.now()): Promise<{
   approvals: SavedDirectApproval[];
-  pendingMirrorRuns: PendingDirectRun[];
+  pendingMirrors: Map<string, SavedDirectApproval>;
   interrupted: DirectRunIdentity[];
 }> {
   const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, directRunBinding(manifest, workflow)]));
   const approvals: SavedDirectApproval[] = [];
-  const pendingMirrorRuns: PendingDirectRun[] = [];
+  const pendingMirrors = new Map<string, SavedDirectApproval>();
   const interrupted: DirectRunIdentity[] = [];
-  if (!workflows.size) return { approvals, pendingMirrorRuns, interrupted };
+  if (!workflows.size) return { approvals, pendingMirrors, interrupted };
   for (const id of await runFiles(directRunsDir(manifest.id, stateDir))) {
     if (!SAFE_RUN_ID_RE.test(id)) continue;
     const file = runStatePath(manifest.id, id, stateDir);
@@ -164,9 +162,12 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
     if (state.status === "interrupted") interrupted.push(identity);
     if (state.status === "needs_approval" && state.pendingApproval) {
       const stale = directRunStale(state, binding);
-      approvals.push({ ...state.pendingApproval, ...identity, stale, requestedAt: state.updatedAt });
-      if (!stale && state.mirrorBoard !== false) pendingMirrorRuns.push({ ...state, pendingApproval: state.pendingApproval });
+      const approval = { ...state.pendingApproval, ...identity, stale, requestedAt: state.updatedAt };
+      approvals.push(approval);
+      if (!stale && state.mirrorBoard !== false) {
+        pendingMirrors.set(workflowCardKey(manifest.id, state.workflowId, state.run, approval.stepId, "direct"), approval);
+      }
     }
   }
-  return { approvals: approvals.sort((a, b) => b.run - a.run), pendingMirrorRuns, interrupted: interrupted.sort((a, b) => b.run - a.run) };
+  return { approvals: approvals.sort((a, b) => b.run - a.run), pendingMirrors, interrupted: interrupted.sort((a, b) => b.run - a.run) };
 }

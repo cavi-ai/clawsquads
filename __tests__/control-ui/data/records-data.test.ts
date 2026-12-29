@@ -206,15 +206,15 @@ describe("readRecordView", () => {
     expect(from.run).not.toHaveBeenCalled();
   });
 
-  it("excludes tasks recorded without a board id", async () => {
+  it.each([undefined, "another"])("requires the recorded board even when the current board lists the card (recorded board: %s)", async (boardId) => {
     const ledger = ledgerWithTasks();
-    ledger.recordRun(run("c-boardless", "brick", NOW - HOUR, 1_000, { boardId: undefined }));
-    const board = { ...BOARD, stdout: JSON.stringify({ cards: [{ id: "c-boardless", status: "done" }] }) };
+    ledger.recordRun(run("shared-card", "brick", NOW - HOUR, 1_000, { boardId }));
+    const board = { ...BOARD, stdout: JSON.stringify({ cards: [{ id: "shared-card", status: "done" }] }) };
     const from = sources(ledger, board);
     const view = await readRecordsView(from, squad());
     expect(view.tasks).toBe(3);
-    expect(view.html).not.toContain('data-record="c-boardless"');
-    expect((await readRecordView(from, squad(), "c-boardless")).ok).toBe(false);
+    expect(view.html).not.toContain('data-record="shared-card"');
+    expect((await readRecordView(from, squad(), "shared-card")).ok).toBe(false);
   });
 
   it("includes recorded steps removed from the workflow since that run", async () => {

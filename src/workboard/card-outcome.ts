@@ -1,4 +1,5 @@
 import { redactSensitiveText } from "openclaw/plugin-sdk/logging-core";
+import { runStartedAt, workboardExecution } from "../host/host-port.js";
 import { asRecord, trimmedString } from "../values.js";
 import { isDirectWorkflowCard, type WorkflowBoardCard } from "../workflow/workflow-card-link.js";
 import { hasWorkflowApprovalLabel } from "../workflow/workflow-run.js";
@@ -75,21 +76,37 @@ function internalOutcome(card: WorkflowBoardCard, started: number) {
 }
 
 /** Use Workboard's result, never the task instructions, a worker transcript or a dispatcher log. */
-export function cardOutcome(card: WorkflowBoardCard) {
+export function cardOutcome(card: WorkflowBoardCard, limit = 1200) {
   const metadata = asRecord(card.metadata);
   const events = Array.isArray(metadata?.notifications) ? metadata.notifications as CardEvent[] : [];
-  const event = events.filter((entry) => entry?.kind === "completed" || entry?.kind === "failed").at(-1);
-  const started = typeof card.startedAt === "number" ? card.startedAt : 0;
+  let event: CardEvent | undefined;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const entry = events[i];
+    if (entry?.kind === "completed" || entry?.kind === "failed") {
+      event = entry;
+      break;
+    }
+  }
+  const startedAt = runStartedAt(card);
+  const started = startedAt ?? 0;
+  const { runId } = workboardExecution(card);
   const current = event && event.createdAt >= started &&
-    (!event.runId || !card.runId || event.runId === card.runId || event.createdAt === card.completedAt)
+    (!event.runId || !runId || event.runId === runId || event.createdAt === card.completedAt)
     && ((card.status === "done" && event.kind === "completed") || (card.status === "blocked" && event.kind === "failed"))
     ? event : !event ? internalOutcome(card, started) : undefined;
-  const message = bodyExcerpt(current?.message);
+  const message = bodyExcerpt(current?.message, limit);
   const generic = !message || /^Workboard card (?:completed|failed|moved to \w+)\.?$/i.test(message);
-  const attempt = Array.isArray(metadata?.attempts) ? metadata.attempts.at(-1) : undefined;
-  const summary = card.status === "done" ? bodyExcerpt(asRecord(metadata?.automation)?.summary)
+  const attempts = Array.isArray(metadata?.attempts) ? metadata.attempts : [];
+  const attempt = attempts.at(-1);
+  const restarted = attempts.length > 1 || (typeof card.startedAt === "number" && started > card.startedAt);
+  // A first review can have a draft in the drawer. It is not a completed result for the session.
+  const reviewSummary = card.status === "review" && !restarted && !events.length
+    ? bodyExcerpt(asRecord(metadata?.automation)?.summary, limit) : undefined;
+  // A manual move preserves the previous automation summary, which may even be the original brief.
+  const summary = card.status === "done" && (current || (!event && !restarted)) && message !== "Workboard card moved to done."
+    ? bodyExcerpt(asRecord(metadata?.automation)?.summary, limit)
     : current && card.status === "blocked" && attempt?.status === "blocked" && attempt.endedAt === current.createdAt
-      ? bodyExcerpt(attempt.error) : undefined;
+      ? bodyExcerpt(attempt.error, limit) : undefined;
   const comment = Array.isArray(metadata?.comments) ? metadata.comments.at(-1) : undefined;
   const note = comment && comment.createdAt >= started ? bodyExcerpt(comment.body) : undefined;
   const result = summary ?? (generic ? undefined : message);
@@ -97,8 +114,8 @@ export function cardOutcome(card: WorkflowBoardCard) {
   // A manual move to Done can precede the worker's final reply. A comment is an update, never proof of completion.
   const update = note && (!result || (resultAt !== undefined && comment.createdAt > resultAt && note !== result)) ? note : undefined;
   return {
-    title: singleLineExcerpt(card.title, 240) ?? "Untitled task",
-    event: current, result, update, updateAt: update ? comment.createdAt as number : undefined,
+    title: singleLineExcerpt(card.title, 240) ?? "Untitled task", startedAt, runId,
+    event: current, result, reviewSummary, update, updateAt: update ? comment.createdAt as number : undefined,
   };
 }
 

@@ -25,7 +25,7 @@ import { saveRunState } from "../../src/workflow/direct/direct-state.js";
 import { langGraphCheckpointPath, loadLangGraphCheckpoint } from "../../src/workflow/adapters/langgraph-checkpoints.js";
 import { workflowLinkOfCard } from "../../src/workflow/workflow-card-link.js";
 import { workflowReviewQueue } from "../../src/workflow/workflow-gates.js";
-import { workflowApprovalRequest, workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
+import { workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import { cliHarness } from "../helpers/cli-harness.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";

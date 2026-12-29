@@ -430,7 +430,8 @@ export async function poll() {
   var live;
   var error = null;
   try {
-    var refresh = state.live && state.view === "#workflows" ? "&refresh=1" : "";
+    // First paint can use stale data. Later reads share the gateway's refresh when the cache expires.
+    var refresh = state.live ? "&refresh=1" : "";
     var r = await fetch(location.pathname + "?live=1" + squadQuery() + refresh + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
     if (r.status === 401) throw new Error(SESSION_EXPIRED);
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -440,11 +441,12 @@ export async function poll() {
   }
   if (request !== state.liveRequest || squad !== SNAPSHOT.squad || state.stale) return;
   state.liveError = error;
+  // A failed refresh also consumes a quick retry while the old snapshot is on screen.
+  state.staleReads = liveIsStale(error === null ? live : state.live) ? (state.staleReads || 0) + 1 : 0;
   if (error === null) {
     keepLastGood(state.live, live, Date.now());
     state.live = live;
     markCampSeen();
-    state.staleReads = liveIsStale(live) ? (state.staleReads || 0) + 1 : 0;
     applyCardPatches();
     reconcileWorkflowResults(live);
     refreshOpenCard();

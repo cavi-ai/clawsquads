@@ -151,6 +151,7 @@ export function enterSquad() {
   state.openshellPresetsDraft = null;
   state.openshellResult = "";
   state.live = null;
+  state.staleReads = 0;
   state.cardPatches = Object.create(null);
   state.liveError = null;
   state.needsSkip = Object.create(null);

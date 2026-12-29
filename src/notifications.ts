@@ -12,7 +12,7 @@ import type { SquadRegistry } from "./squad/squad-registry.js";
 import { boardPortFor, resolveBoardAdapterId } from "./workboard/adapters/index.js";
 import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import { cardContext, cardDecision, cardOutcome, outcomeText, type CardDecision } from "./workboard/card-outcome.js";
-import { buildSquadNotice, SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION, type NoticeTone } from "./workboard/notice-format.js";
+import { buildSquadNotice, type NoticeTone } from "./workboard/notice-format.js";
 import { onInternalBoardWrite } from "./workboard/internal-board-observers.js";
 import { readDirectRunCheckpoints, type SavedDirectApproval } from "./workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "./workflow/workflow-gates.js";
@@ -69,7 +69,7 @@ function gated(manifest: SquadManifest) {
 }
 
 /** A host-confirmed unchanged revision returns the same cards, including on a closed panel. */
-export function createNotificationReconciler(readHostConfig?: () => unknown) {
+export function createNotificationReconciler() {
   let cursor: string | undefined;
   const observed = new WeakMap<WorkflowBoardCard[], SquadManifest>();
   return {
@@ -88,7 +88,7 @@ export function createNotificationReconciler(readHostConfig?: () => unknown) {
       // New routes and expired requests must be checked even at the same board revision.
       if (force) observed.delete(cards);
       else if (observed.get(cards) === manifest) return undefined;
-      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard"), readHostConfig?.()) : []);
+      return pending ?? (gated(manifest) ? pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, cards, "workboard")) : []);
     },
     complete(manifest: SquadManifest, cards: WorkflowBoardCard[]) {
       observed.set(cards, manifest);
@@ -111,7 +111,7 @@ export function recordNoticeResult(db: NotificationState, id: string, result: No
 /** A rotated, deleted or remapped conversation cannot inherit an earlier session's delivery. */
 export function sessionNotice(
   id: string,
-  { target, text, local, systemEvent, data, presentation }: PendingNotice,
+  { target, text, local, systemEvent, noticeType, viewVersion, data, presentation }: PendingNotice,
   generation: NoticeGeneration | undefined,
 ): NoticeParams | undefined {
   if (!generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
@@ -119,13 +119,7 @@ export function sessionNotice(
   return {
     generation,
     idempotencyKey: sha256(`clawsquads:${id}`),
-    notice: {
-      type: SQUAD_NOTICE_TYPE,
-      viewVersion: SQUAD_NOTICE_VIEW_VERSION,
-      text,
-      data: data as unknown as Record<string, unknown>,
-      presentation: presentation as NoticeParams["notice"]["presentation"],
-    },
+    notice: { type: noticeType, viewVersion, text, data, presentation },
     ...(systemEvent ? { systemEvent } : {}),
     ...(local || target.localOnly ? {} : { deliver: {} }),
   };
@@ -317,7 +311,7 @@ async function processCardEvents(rt: NoticeRuntime, db: NotificationState, manif
     const task = taskPromptFor(rt.deps, manifest, card, outcome);
     const receipt = task && db.prompt(bindingFor(manifest.id, task));
     const review = card.status === "review";
-    const attempt = `review-sent:${card.id}:${card.startedAt ?? card.runId ?? card.updatedAt}`;
+    const attempt = `review-sent:${card.id}:${outcome.startedAt ?? outcome.runId ?? card.createdAt ?? card.updatedAt}`;
     if (review && !receipt && db.hasNotice(attempt)) return;
     if (task && task.updatedAt >= route.created && (review || receipt?.id)) {
       if (review && !receipt) db.included(attempt, Date.now());
@@ -354,7 +348,7 @@ async function processCardEvents(rt: NoticeRuntime, db: NotificationState, manif
     return;
   }
   const at = metadata?.stale?.detectedAt;
-  if (!at || at < route.created || adapter() !== "openclaw") return;
+  if (!at || at < route.created || at < (outcome.startedAt ?? 0) || adapter() !== "openclaw") return;
   const id = `stale:${card.id}:${at}`;
   if (db.hasNotice(id)) return;
   const { events } = await rt.deps.callGateway<{ events: CardEvent[] }>(
@@ -444,16 +438,7 @@ function createNotificationTransport(
     input: Parameters<typeof buildSquadNotice>[0],
     extra: { squad?: string; systemEvent?: string } = {},
   ) {
-    const built = buildSquadNotice(input);
-    const notice: PendingNotice = {
-      target,
-      local,
-      ...(extra.squad !== undefined ? { squad: extra.squad } : {}),
-      ...(extra.systemEvent ? { systemEvent: extra.systemEvent } : {}),
-      text: built.text,
-      data: built.data,
-      presentation: built.presentation as unknown as Record<string, unknown>,
-    };
+    const notice: PendingNotice = { target, local, ...extra, ...buildSquadNotice(input) };
     if (db.queue(id, notice, Date.now()) && !isStopped()) void deliver(db, id, notice);
   }
 
@@ -495,7 +480,7 @@ async function requestCardDecision(rt: NoticeRuntime, origin: Origin, manifest: 
     const board = boardPortFor(manifest, { run: rt.deps.run, callGateway: rt.deps.callGateway, hostConfig });
     const result = await readBoardCards(rt.deps.run, manifest.id, rt.deps.callGateway, { board });
     if (!result.ok) return "Could not verify the pending step.";
-    gate = pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, result.cards, "workboard"), hostConfig)
+    gate = pendingWorkflowApprovals(manifest, latestWorkflowCards(manifest.id, result.cards, "workboard"))
       .find((entry) => entry.cardId === card.id && entry.updatedAt === card.updatedAt);
   } else gate = taskPromptFor(rt.deps, manifest, card);
   if (!gate || rt.decided(manifest.id, gate)) return "No eligible decision for this task.";
@@ -553,7 +538,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
   let signalApprovalSettled: ((squadId: string) => void) | undefined;
   const { retries, retry, clearRetries, capture, deliver, postFormatted, enqueueQuietEvent, notify } =
     createNotificationTransport(api, deps, state, () => stopped, warn);
-  const reconciler = createNotificationReconciler(deps.readHostConfig);
+  const reconciler = createNotificationReconciler();
   const decided = (squad: string, gate: Decision) => !("action" in gate) &&
     deps.ledger.listWorkflowApprovals({ squad, workflow: gate.workflowId, run: gate.run })
       .some((row) => row.step === gate.stepId && row.binding === decisionKey(gate));

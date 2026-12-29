@@ -83,7 +83,7 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       const previous = rows.filter((row) => row.step === step.id).at(-1)?.id;
       return {
         requireApproval: {
-          ...workflowApprovalRequest(manifest.id, { workflowId: workflow.id, stepId: step.id, run: state.run, prompt: step.approval.prompt }),
+          ...workflowApprovalRequest(manifest.id, { workflowId: workflow.id, title: step.id, run: state.run, prompt: step.approval.prompt }),
           onResolution: (decision) => {
             if (decision !== "allow-once" && decision !== "deny") return;
             const current = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);

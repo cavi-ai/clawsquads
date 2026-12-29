@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
 import { cliHarness } from "../helpers/cli-harness.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
-import { workflowCardKey } from "../../src/workflow/workflow-run.js";
+import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { boardList, fail, harness, manifest, ok } from "../helpers/panel-actions-harness.js";
 
 vi.mock("openclaw/plugin-sdk/gateway-runtime", async (importOriginal) => ({
@@ -34,11 +34,15 @@ function fixture(backend = "openshell") {
   return harness({ readHostConfig: () => config, manifestPath: join(root, "squad.json") }, squad);
 }
 
-function card(unrestricted?: boolean) {
+function card(unrestricted?: boolean, stepId = "plan") {
+  const squad = manifest();
+  const workflow = squad.workflows![0]!;
+  const step = workflow.steps.find(entry => entry.id === stepId)!;
   return {
-    id: "plan-card", agentId: "member-two", status: "ready",
+    id: `${step.id}-card`, agentId: step.runner, status: "ready",
+    labels: workflowCardLabels(workflow, step.id, false),
     metadata: { automation: {
-      idempotencyKey: workflowCardKey("squad-alpha", "wf1", 1, "plan"),
+      idempotencyKey: workflowCardKey(squad.id, workflow.id, 1, step.id),
       ...(unrestricted === undefined ? {} : { workspaceAccess: { unrestricted } }),
     } },
   };
@@ -90,10 +94,7 @@ describe("restricted Workboard dispatch", () => {
 
   it("does not report a failed start for a workflow step still waiting for a parent", async () => {
     const { deps, run } = fixture();
-    const child = card(false);
-    child.id = "build-card";
-    child.agentId = "member-one";
-    child.metadata.automation.idempotencyKey = workflowCardKey("squad-alpha", "wf1", 1, "build");
+    const child = card(false, "build");
     run.mockResolvedValueOnce(boardList({ ...card(true), status: "running" }, child));
     expect(await runPanelAction(deps, "workflow-start", { workflowId: "wf1", engine: "workboard" })).toMatchObject({ started: [], startFailures: [] });
     expect(run).toHaveBeenCalledTimes(1);

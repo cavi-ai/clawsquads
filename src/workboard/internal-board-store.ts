@@ -172,7 +172,7 @@ function interruptedInternalRun(card: WorkboardCardRecord): boolean {
   const execution = asRecord(card.execution);
   if (!execution || typeof execution.runId !== "string" || !/^run_[a-f0-9]{12}$/.test(execution.runId)) return false;
   if (isDirectWorkflowCard(card)) return false;
-  return executionOwnerExited(execution) === true;
+  return executionOwnerExited(execution);
 }
 
 function blockInterruptedRun(card: WorkboardCardRecord, at: number): WorkboardCardRecord {
@@ -209,7 +209,7 @@ async function recoverBoardCards(
   if (released) advance?.();
   if (failure) return refused(`Could not record finished card: ${failure.join("; ")}`);
   const scanned = await readBoardCardsFile(boardsDir, boardId);
-  if (!scanned.some((card) => interruptedInternalRun(card))) return { ok: true, value: scanned };
+  if (!scanned.some(interruptedInternalRun)) return { ok: true, value: scanned };
   return withBoard(boardId, async (cards) => {
     const at = now();
     const recovered = cards.map((card) => interruptedInternalRun(card) ? blockInterruptedRun(card, at) : card);

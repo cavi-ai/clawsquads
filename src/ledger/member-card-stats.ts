@@ -126,9 +126,10 @@ export function computeMemberCardStats(input: ComputeMemberCardStatsInput): Memb
   const cardSessionKeys = new Set(matchedCardRuns.map((r) => r.sessionKey).filter((k): k is string => Boolean(k)));
 
   const matchedAgentRuns = input.agentRuns.filter((run) => {
+    if (run.squadId !== input.squadId) return false;
     const memberMatch = input.isEphemeral
-      ? run.squadId === input.squadId && run.profileId === input.memberId
-      : memberIds.has(run.member) && run.profileId === undefined && run.squadId === input.squadId;
+      ? run.profileId === input.memberId
+      : memberIds.has(run.member) && run.profileId === undefined;
     if (!memberMatch) return false;
     // Deduplicate runs already represented in `runs` by sessionKey so totals are never double-counted.
     if (run.sessionKey && cardSessionKeys.has(run.sessionKey)) return false;

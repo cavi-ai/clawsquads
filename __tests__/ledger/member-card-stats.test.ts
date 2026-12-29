@@ -72,6 +72,7 @@ describe("computeMemberCardStats", () => {
         // Duplicate of c-1 via sessionKey: must NOT be double-counted.
         {
           runId: "ar-dup",
+          squadId: "media",
           member: "atlas",
           squadId: "media",
           sessionKey: "agent:atlas:subagent:c-1",
@@ -89,6 +90,7 @@ describe("computeMemberCardStats", () => {
         // Distinct direct run: counts toward Dec 2026.
         {
           runId: "ar-direct",
+          squadId: "media",
           member: "atlas",
           squadId: "media",
           sessionKey: "agent:atlas:main",
@@ -136,7 +138,7 @@ describe("computeMemberCardStats", () => {
     expect(stats.seasons[1]).toMatchObject({ label: "Nov 2026", runs: 1, completed: 1, failed: 0, reviewAccepted: 1, tokens: 1_200, cost: 0.05 });
   });
 
-  it("attributes eph:<id> session keys and backing agent runs to an ephemeral profile", () => {
+  it("attributes recorded profile and backing agent runs to an ephemeral profile", () => {
     const stats = computeMemberCardStats({
       memberId: "visual-qa",
       squadId: "media",
@@ -156,6 +158,8 @@ describe("computeMemberCardStats", () => {
       agentRuns: [
         {
           runId: "ar-eph",
+          squadId: "media",
+          profileId: "visual-qa",
           member: "nova",
           squadId: "media",
           profileId: "visual-qa",
@@ -174,6 +178,8 @@ describe("computeMemberCardStats", () => {
         // Unrelated run must be ignored.
         {
           runId: "ar-other",
+          squadId: "media",
+          profileId: "visual-animate",
           member: "nova",
           squadId: "media",
           profileId: "visual-animate",
