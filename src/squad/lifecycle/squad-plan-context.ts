@@ -1,7 +1,6 @@
 // Read-only planning context tool for agents proposing a squad via `squad_propose`.
 // Returns the caller's own identity/workspace, verified live host models (grouped by provider and
-// local status), and classified host agents so a proposing agent never guesses model keys, misses
-// itself as lead, or drags in unrelated/dead agents.
+// local status), and host workspaces. A path match only describes location.
 import fs from "node:fs/promises";
 import { Type } from "typebox";
 
@@ -191,9 +190,7 @@ export function registerSquadPlanContextTool(api: OpenClawPluginApi, deps: Squad
           ...(details.reservedLaneModels.length ? [`Reserved for non-lane use: ${details.reservedLaneModels.join(", ")}`] : []),
           `Available models: ${available.length} across providers [${details.providersAvailable.join(", ")}]${details.localModelsAvailable.length ? ` (local: ${details.localModelsAvailable.join(", ")})` : ""}`,
           `Verified keys (up to 24): ${JSON.stringify(available.slice(0, 24).map(({ key, local, input, contextWindow }) => ({ key, local, input, contextWindow })))}`,
-          input.modelRouting !== undefined
-            ? `Preserve ${details.modelRouting} in squad.modelRouting. Attached agents keep their existing model and fallbacks.`
-            : "Ask whether to keep current routing, prefer local with cloud allowed, or require local only. Preserve this choice in squad.modelRouting. Attached agents keep their existing model and fallbacks.",
+          `Preserve ${details.modelRouting ?? "current"} in squad.modelRouting. Attached agents keep their existing model and fallbacks.`,
           ...(details.roleMatrix ? [
             `Advisory role matrix (${details.modelRouting}) ${JSON.stringify(details.roleMatrix)}`,
             "A null model means no verified match. Check required inputs and tool support in OpenClaw before assigning. Input support alone does not establish output generation.",
@@ -201,8 +198,9 @@ export function registerSquadPlanContextTool(api: OpenClawPluginApi, deps: Squad
           ...(details.discovery ? [`Hugging Face suggestions only: ${JSON.stringify(details.discovery)}. Verify tool use and eligibility through OpenClaw before assignment.`] : []),
           `OpenShell probe: ${details.openshell.state}. New squads default to host runtime (sandbox: { enabled: false }); opt in to OpenShell or Docker when isolation is needed.`,
           "Attached agents keep their sandbox settings. Non-main mode leaves the main session unsandboxed.",
-          `Host agents: ${details.agents.map((a) => `${a.id}[${a.status}${a.matchesProject ? ",project-match" : ""}, sandbox=${a.sandbox.backend ? a.sandbox.backend + "/" : ""}${a.sandbox.mode}, model=${a.model ?? "unknown"}, fallbacks=${a.fallbacks?.join(",") ?? "unknown"}]`).join(", ")}`,
-          "Default to ephemerals for task-scoped lanes: choose runtime-scoped lanes first and attach suitable existing agents, including yourself when leading the project workspace. Give every new standing identity its own why explaining why reuse and a one-run lane do not fit. Runtime-scoped ephemerals (isolation omitted or \"runtime\") enforce tools.allow, tools.deny, tools.rules, and skills at runtime with ZERO persistent backing agents, picker entries, or extra workspaces. Only isolation: \"backing\", memory: \"private\" (persistent cross-session memory), or per-profile openshellPolicy creates a persistent backing agent and workspace — those require a backingWhy, picker-delta review, and explicit operator approval of exact backing IDs before creation. Ephemeral model and modelWhy are optional (omit to inherit the host default; set an exact provider/model key and modelWhy when specializing a lane).",
+          ...(details.caller ? [`Caller settings: sandbox=${details.caller.sandbox.mode}, model=${details.caller.model ?? "host default"}`] : []),
+          "For a new squad, you coordinate the work. Use the project's known decisions and prior results. Omit coordinator unless the operator names another lead for this squad. Add specialists only for standing responsibilities.",
+          'Default to ephemerals for task-specific work. Runtime profiles enforce tools and skills with ZERO persistent backing agents. Only isolation: "backing", memory: "private" (persistent cross-session memory), or per-profile openshellPolicy requires a backing agent and backingWhy. Ephemeral model and modelWhy are optional.',
         ];
         return {
           content: [{ type: "text", text: lines.join("\n") }],

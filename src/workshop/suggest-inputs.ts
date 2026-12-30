@@ -8,17 +8,15 @@ import type { AgentRunPort, LedgerStatus, StampPort } from "../ledger/ledger-typ
 import type { ReviewOutcomePort } from "../ledger/ports/review-outcomes.js";
 import type { WorkflowGradePort } from "../ledger/ports/workflow-grades.js";
 import type { Ledger } from "../ledger/store.js";
-import { listHostAgents, type HostAgent } from "../host/host-roster.js";
 import { listFirstClassMembers, listProjects, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
-import { isOwnedBackingWorkspace, listEphemeralBackings } from "../profiles/ephemeral/ephemeral-backing.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parentIds } from "../workboard/card-links.js";
-import { openRoleSlots, type SkillsByMember } from "../workflow/workflow-patterns.js";
+import type { SkillsByMember } from "../workflow/workflow-patterns.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { readBoardCards, workflowCardLinks, type WorkflowBoardCard } from "../workflow/workflow-run.js";
 import { readProjectsFacts } from "./project-facts.js";
-import type { HostAgentSkills, SquadSuggestInput } from "./squad-suggest.js";
+import type { SquadSuggestInput } from "./squad-suggest.js";
 import type { SuggestCard, SuggestInput } from "./suggest.js";
 import { failureText } from "../values.js";
 
@@ -27,15 +25,11 @@ export type SuggestSources = {
   callGateway?: GatewayRpcCaller;
   readHostConfig?: () => unknown;
   readAgentSkills?: (agentId: string) => Promise<CatalogSkills>;
-  /** The host's agents; read through the CLI when absent. */
-  listAgents?: () => Promise<HostAgent[]>;
   ledger?: ReviewOutcomePort & LedgerStatus;
   /** Workflow grade history, read directly or from `ledger` when it implements `WorkflowGradePort`. */
   grades?: WorkflowGradePort;
   /** Run and stamp history, which the squad suggestions read. */
   activity?: AgentRunPort & StampPort;
-  /** The first-class members of every squad on this host; none of them is offered to another squad. */
-  squadAgents?: () => Iterable<string>;
   readProjects?: typeof readProjectsFacts;
 };
 
@@ -151,53 +145,14 @@ function gatherWorkshopGrades(sources: SuggestSources, squad: string): { grades:
   }
 }
 
-function hostRoster(sources: SuggestSources): Promise<HostAgent[]> {
-  return sources.listAgents ? sources.listAgents() : listHostAgents(sources.run);
-}
-
 export async function gatherWorkshopAuditInput(sources: SuggestSources, manifest: SquadManifest, _skills?: SkillsByMember) {
   return gatherWorkshopGrades(sources, manifest.id);
 }
 
-/**
- * What the squad suggestions read beyond the workflow inputs: the host's other agents with their
- * skills, read only when the squad has a role nobody fills, and when each member last ran and was
- * first recorded.
- */
-export async function gatherSquadInput(sources: SuggestSources, manifest: SquadManifest, skills: SkillsByMember, now: number): Promise<GatheredSquadInput> {
+/** Team health uses only this squad's activity and models on its route. */
+export async function gatherSquadInput(sources: SuggestSources, manifest: SquadManifest, _skills: SkillsByMember, now: number): Promise<GatheredSquadInput> {
   const notes: string[] = [];
   const members = listFirstClassMembers(manifest);
-  // The agents the Existing-agent form offers: none in a squad, none that backs an ephemeral.
-  const taken = new Set([
-    ...members.map((member) => member.id),
-    ...manifest.ephemerals.map((ephemeral) => ephemeral.id),
-    ...listEphemeralBackings(manifest).map((backing) => backing.agentId),
-    ...(sources.squadAgents?.() ?? []),
-  ]);
-  let hostAgents: HostAgentSkills[] = [];
-  if (openRoleSlots(manifest, skills).length) {
-    try {
-      const others = (await hostRoster(sources))
-        .filter((agent) => !taken.has(agent.id) && !isOwnedBackingWorkspace(agent.id, agent.workspace))
-        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      hostAgents = (await runTasksWithConcurrency({
-        limit: SKILL_READ_CONCURRENCY,
-        throwOnError: true,
-        tasks: others.map((agent) => async (): Promise<HostAgentSkills> => {
-          const named = agent.identityName ? { name: agent.identityName } : {};
-          try {
-            const read = await (sources.readAgentSkills ?? ((id) => listAgentSkills(sources.run, id, sources.callGateway)))(agent.id);
-            return { id: agent.id, ...named, skills: read.list.filter((skill) => skill.eligible && skill.source === "openclaw-workspace").map((skill) => skill.name) };
-          } catch (error) {
-            notes.push(oneLine(`skills of host agent ${agent.id} were not read: ${message(error)}`));
-            return { id: agent.id, ...named, skills: [] };
-          }
-        }),
-      })).results;
-    } catch (error) {
-      notes.push(oneLine(`host agents were not read: ${message(error)}`));
-    }
-  }
   const lastRunAt: Record<string, number> = {};
   const knownSince: Record<string, number> = {};
   try {
@@ -227,7 +182,6 @@ export async function gatherSquadInput(sources: SuggestSources, manifest: SquadM
     }
   }
   return {
-    hostAgents,
     lastRunAt,
     knownSince,
     grades,

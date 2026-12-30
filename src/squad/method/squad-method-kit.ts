@@ -29,8 +29,6 @@ export type DoctorContext = {
   models?: Pick<ModelFact, "key" | "available">[];
   /** Extended host model catalog with `local` flags for diversity and cost-fit rules. */
   modelsFull?: ModelFact[];
-  /** Agent id that authored a squad proposal, used by `proposer-excluded` and `host-agent-unrelated`. */
-  proposedBy?: string;
   /** Whether the host's `plugins.entries.openshell.config.policy` file exists on disk. */
   openshellPolicyExists?: boolean;
   /** The error code when that file is there but cannot be read. It is then never reported as missing. */

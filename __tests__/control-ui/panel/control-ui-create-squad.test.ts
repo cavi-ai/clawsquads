@@ -80,7 +80,7 @@ describe("createSquad", () => {
     const registry = createSquadRegistry({ squadsDir });
     // Without a CLI entry, every attempted probe would produce a host-unreachable warning.
     const run = openclawCliRunner([]);
-    const blocked = await createSquad({ registry, run, hostConfig: { plugins: { entries: { openshell: { enabled: false } } } } }, { id: "blocked", preset: "guarded-crew" });
+    const blocked = await createSquad({ registry, run, hostConfig: { plugins: { entries: { openshell: { enabled: false } } } } }, { id: "blocked", preset: "guarded-crew", backend: "openshell" });
     expect(blocked.ok).toBe(false);
     expect(blocked.findings.map((finding) => finding.code)).toContain("openshell-plugin-off");
     expect(blocked.findings.map((finding) => finding.code)).not.toContain("host-unreachable");
@@ -156,8 +156,8 @@ describe("createSquad", () => {
       ["music", "vale", "studio-music"],
       ["visuals", "vale", "studio-visuals"],
       ["captions", "vale", "studio-captions"],
+      ["edit-and-master", "vale", undefined],
       ["release-packet", "vale", "studio-release"],
-      ["publish-approval", "vale", undefined],
     ]);
     expect(result.manifest.ephemerals.map((e) => e.id)).toEqual(["studio-music", "studio-voice", "studio-visuals", "studio-captions", "studio-release"]);
     expect(registry.get("studio")?.manifest?.coordinator.id).toBe("vale");

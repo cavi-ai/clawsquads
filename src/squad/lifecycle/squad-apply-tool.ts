@@ -234,7 +234,6 @@ async function prepareApplyApproval(
   }
   const evaluation = await evaluateProposal(proposal.squad, {
     registry: deps.proposals.registry,
-    proposedBy: proposal.proposedBy,
     allowResume: true,
     hostConfig,
   });

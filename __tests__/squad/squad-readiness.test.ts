@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
-import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
+import { instantiatePreset } from "../../src/templates/presets.js";
+import { privateStudio } from "../helpers/private-studio.js";
 import { applyBackingConfig } from "../../src/profiles/ephemeral/ephemeral-backing.js";
 import { applyMemberConfigPatch, type ConfigAgentEntry } from "../../src/squad/squad-config-patch.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
@@ -9,7 +10,7 @@ import { resolveProvisioning, resolveSquadPolicy } from "../../src/squad/lifecyc
 import { squadReadiness } from "../../src/squad/health/squad-readiness.js";
 
 async function studio() {
-  const raw = instantiatePreset(await loadPreset("media-studio"), {
+  const raw = instantiatePreset(await privateStudio(), {
     squadId: "studio", sharedDir: "/srv/studio/shared", privateRoot: "/srv/studio/private",
   });
   const parsed = parseSquadManifest(raw);

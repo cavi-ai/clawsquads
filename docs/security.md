@@ -28,8 +28,7 @@ Not boundaries:
 
 ## OpenShell isolation
 
-New squads use the host runtime unless a preset or manifest enables isolation.
-Guarded Delivery and Media Studio enable OpenShell. For OpenShell squads, install
+Bundled presets use the host runtime by default. For OpenShell squads, install
 the backend on the Gateway host and check it as the account that runs the Gateway.
 
 ```sh
@@ -94,7 +93,7 @@ Custom endpoints (`allowEndpoints[]`):
 
 The generated policy also sets a read-only filesystem baseline (`/usr`, `/lib`, `/proc`, `/dev/urandom`, `/app`, `/etc`, `/var/log`), read-write `/sandbox`, `/tmp` and `/dev/null`, and runs as the non-root `sandbox` user.
 
-In the stock `guarded-crew` preset the researcher gets GitHub, the builder gets npm and the reviewer gets neither.
+With `--preset guarded-crew --backend openshell` the researcher gets GitHub, the builder gets npm and the reviewer gets neither.
 
 ### Workflow
 
@@ -107,15 +106,12 @@ openclaw clawsquads openshell-policy --squad crew --apply --sandbox <name>
 
 `--member <id>` limits the command to one member or ephemeral. `--lint` runs `openshell policy lint` and is skipped when the `openshell` CLI is not installed. Policies are written as owner-only files under `<state dir>/clawsquads/openshell/<squad-id>/`: `members/<id>.yaml` per member plus a merged `squad-policy.yaml`. That directory is outside every folder a member can write.
 
-### Guard drawer and blocked-egress approvals
+### Guard drawer
 
-The **OpenShell Guard & Policies** drawer in the ClawSquads tab shows readiness, writes, lints and applies policies, lists blocked egress events, and copies remediation commands. You can approve a rule once or permanently.
+OpenShell enforces the configured network policy. The **OpenShell Guard & Policies** drawer lists denied connections. A denial does not trigger a ClawSquads chat prompt.
 
-In chat, when a member retries a command that names a host OpenShell refused earlier in that session, the operator is asked to allow it once, allow it always, or deny.
-
-- **Allow once** covers a retry of that command in the same sandbox, and waits up to 10 minutes for the retry.
+- **Allow once** queues one retry of the exact command in the same session and sandbox for up to ten minutes. The hook restores the policy after that call.
 - **Allow always** adds the endpoint to the member's policy.
-- **Deny** leaves the host closed for that session.
 
 ## Approval gates
 

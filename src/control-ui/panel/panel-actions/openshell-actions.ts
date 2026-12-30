@@ -86,9 +86,10 @@ async function applyMemberPolicy(
 
 /** The tab queues one retry. Only the execution hook opens that grant after policy enforcement. */
 export async function runOpenShellAllow(
-  deps: Pick<PanelActionDeps, "run" | "readHostConfig" | "exec" | "manifestPath" | "writeManifest" | "ledger" | "now" | "approvalVia" | "queueGuardRetry">,
+  deps: Pick<PanelActionDeps, "run" | "readHostConfig" | "exec" | "manifestPath" | "writeManifest" | "ledger" | "now" | "queueGuardRetry">,
   manifest: SquadManifest,
   args: Record<string, unknown>,
+  source: "tab" | "retry" = "tab",
 ): Promise<PanelActionResult> {
   const member = typeof args.member === "string" ? args.member : "";
   const sandbox = typeof args.sandbox === "string" ? args.sandbox : "";
@@ -115,14 +116,14 @@ export async function runOpenShellAllow(
   const match = { member: agent.agentId, host, port, sandbox, binary };
   const now = deps.now ?? Date.now;
   const denial = deps.ledger?.findGuardDenial(match);
-  if (deps.approvalVia === "prompt" && (!denial || denial.id !== args.denialId || denial.decision)) {
+  if (source === "retry" && (!denial || denial.id !== args.denialId || denial.decision)) {
     return { ok: false, errors: ["This blocked connection changed after the approval was requested."] };
   }
   const command = denial ? buildOpenShellAllowArgs(denial, plugin, { access, protocol }) : null;
   if (!command || !denial) return { ok: false, errors: ["OpenShell did not report this as a blocked connection that can be allowed"] };
 
   if (scope === "once") {
-    if (deps.approvalVia !== "prompt") {
+    if (source !== "retry") {
       if (denial.id !== args.denialId || denial.decision || access !== "read-only" || protocol !== "rest" ||
           !deps.queueGuardRetry?.(denial)) {
         return { ok: false, errors: ["This command is no longer available for a single retry. Refresh Guard."] };
@@ -157,7 +158,7 @@ export async function runOpenShellAllow(
   }
   const parsed = parseSquadManifest(draft);
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
-  await deps.writeManifest(deps.manifestPath, parsed.manifest, { actor: deps.approvalVia ?? "tab", baseDigest: manifestReadDigest(manifest) });
+  await deps.writeManifest(deps.manifestPath, parsed.manifest, { actor: "tab", baseDigest: manifestReadDigest(manifest) });
 
   const applyErrors = await applyMemberPolicy(deps, parsed.manifest, member, plugin);
   deps.ledger?.decideGuardDenials({ member: agent.agentId, host, port, binary }, "allowed-always", now());

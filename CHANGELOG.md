@@ -4,6 +4,12 @@
 
 ### Changed
 
+- Bundled squads use the host runtime by default. Their workflows verify outputs without adding approval steps. Saved workflows keep their configured decisions.
+- Chat requests use the calling agent as coordinator and task-specific profiles by default. Explicit assignments take precedence.
+- Short-form production renders and checks the finished cut before packaging it.
+- Workflow design and Workshop suggestions use role and skill matches, direct artifact dependencies and checks against the requested result.
+- Agent runs follow OpenClaw's timeout settings. OpenShell denials stay in Guard without prompting again in chat.
+- Media Studio assigns continuity to its audio and video directors without provisioning separate private profiles.
 - Replaced artist/setup-specific handles in the `hip-hop` naming theme with generic original studio handles and removed a host-specific prefix from skill tool-reference detection.
 - Decoupled test fixtures from operator-specific agent and MCP server names.
 

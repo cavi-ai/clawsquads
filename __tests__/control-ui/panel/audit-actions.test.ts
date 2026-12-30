@@ -184,6 +184,31 @@ describe("audit panel actions", () => {
     }
   });
 
+  it("keeps the operator's decisions and workflow settings when the auditor proposes different ones", async () => {
+    const { deps, gradeId, ledger } = await setup();
+    const current = manifest();
+    const workflow = current.workflows![0]!;
+    workflow.steps[0]!.approval = { prompt: "Use the brief?" };
+    const result = await runPanelAction({
+      ...deps,
+      getManifest: () => current,
+      run: async () => ({
+        code: 0, stderr: "", stdout: JSON.stringify({
+          ok: true, provider: "openai", model: "gpt-5.4",
+          outputs: [{ text: JSON.stringify({
+            id: "other", name: "Changed", steps: [
+              { ...workflow.steps[0], approval: { prompt: "Rewrite?" } },
+              { id: "verify", title: "Check duration", runner: "lead", needs: ["script"], approval: { prompt: "Continue?" } },
+            ],
+          }) }],
+        }),
+      }),
+    }, "grade-suggestion", { gradeId, suggestionId: "s-wf", decision: "apply" });
+    expect(result).toMatchObject({ ok: true, proposal: { id: workflow.id, name: workflow.name, engine: workflow.engine } });
+    expect((result.proposal as typeof workflow).steps.map(step => step.approval)).toEqual([{ prompt: "Use the brief?" }, undefined]);
+    ledger.close();
+  });
+
   it("rates a grade and bridges skill_patch/workflow_patch suggestions with operator comment context", async () => {
     const { deps, prompts, gradeId, workflowProposals, ledger, markChanged } = await setup();
     const rated = await runPanelAction(deps, "workflow-rate", { gradeId, score: 65, comment: "Needs punchier tone" });

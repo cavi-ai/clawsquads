@@ -9,7 +9,8 @@ import { parseSquadManifest, PRIVATE_MEMORY_TOOLS, type SquadManifest } from "..
 import { manifestReadDigest, readSquadManifestSync } from "../../src/manifest/squad-manifest-file-sync.js";
 import { ephemeralPromotions } from "../../src/profiles/ephemeral/ephemeral-promotions.js";
 import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
-import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
+import { instantiatePreset } from "../../src/templates/presets.js";
+import { privateStudio } from "../helpers/private-studio.js";
 import { buildWorkflowStepCardSpec, type WorkflowBoardCard } from "../../src/workflow/workflow-run.js";
 
 const day = 86_400_000;
@@ -123,7 +124,7 @@ describe("advisory promotion evidence", () => {
   });
 
   it("counts a director's completed notes steps across both studio workflows, never the producer's cards", async () => {
-    const parsed = parseSquadManifest(instantiatePreset(await loadPreset("media-studio"), {
+    const parsed = parseSquadManifest(instantiatePreset(await privateStudio(), {
       squadId: "studio", sharedDir: "/studio/shared", privateRoot: "/studio/private",
     }));
     if (!parsed.ok) throw new Error(parsed.errors.join(", "));

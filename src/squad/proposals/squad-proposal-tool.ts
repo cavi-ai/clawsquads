@@ -15,7 +15,7 @@ import {
 import type { OpenClawPluginApi } from "../../../api.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { SquadApply } from "../lifecycle/squad-apply-tool.js";
-import { evaluateProposal, parseSquadProposalInput, type SquadProposalStore } from "./squad-proposals.js";
+import { evaluateProposal, parseChatSquadProposal, type SquadProposalStore } from "./squad-proposals.js";
 import type { SquadRegistry } from "../squad-registry.js";
 import { SquadToolError } from "../../workboard/squad-tool-context.js";
 
@@ -63,7 +63,7 @@ const member = (specialist: boolean) =>
     } : {}),
     source: Type.Optional(
       Type.Union([Type.Literal("agent"), Type.Literal("template"), Type.Literal("host")], {
-        description: 'Member origin: "host" attaches an existing host agent (e.g. yourself as coordinator); "template" installs a stock/role template; "agent" creates a new agent.',
+        description: '"host" attaches an agent selected by the operator. "template" installs a role template. "agent" creates a standing member.',
       }),
     ),
     model: Type.Optional(Type.String({ description: "Exact host model key copied verbatim from squad_plan_context; omit for host default." })),
@@ -73,7 +73,7 @@ const member = (specialist: boolean) =>
     template: Type.Optional(Type.String({ description: 'A stock Template ref such as "stock:builder", or another Template source.' })),
     tools: Type.Optional(
       Type.Object({
-        allow: Type.Optional(Type.Array(Type.String(), { description: "The narrowest tool list that does the job." })),
+        allow: Type.Optional(Type.Array(Type.String(), { description: "Use for a configured tool restriction. Omit to inherit OpenClaw tools." })),
         deny: Type.Optional(Type.Array(Type.String())),
         rules: Type.Optional(Type.Array(Type.Object({
           tool: Type.String(),
@@ -99,7 +99,7 @@ const member = (specialist: boolean) =>
       }),
     ),
     openshellPolicy: openshellPolicyParam,
-    why: Type.String({ description: "For each new identity, why neither an existing agent nor a one-run lane can fill this role." }),
+    why: Type.String({ description: "Which deliverable this member owns and what qualifies it to produce and verify it." }),
   });
 
 const ephemeral = Type.Object({
@@ -123,7 +123,7 @@ const ephemeral = Type.Object({
   persona: Type.Optional(personaSchema),
   tools: Type.Optional(
     Type.Object({
-      allow: Type.Optional(Type.Array(Type.String(), { description: "Focused tool names or MCP globs (<=20 tools recommended)." })),
+      allow: Type.Optional(Type.Array(Type.String(), { description: "Tool names or MCP globs for this profile." })),
       deny: Type.Optional(Type.Array(Type.String())),
       rules: Type.Optional(Type.Array(Type.Object({
         tool: Type.String(),
@@ -151,7 +151,7 @@ const workflowStep = Type.Object({
   needs: Type.Optional(Type.Array(Type.String())),
   notes: Type.Optional(Type.String()),
   priority: Type.Optional(Type.Union([Type.Literal("low"), Type.Literal("normal"), Type.Literal("high"), Type.Literal("urgent")])),
-  approval: Type.Optional(Type.Object({ prompt: Type.String({ description: "Human approval prompt before this step runs in Lobster." }) })),
+  approval: Type.Optional(Type.Object({ prompt: Type.String({ description: "Only for a decision explicitly reserved by the operator." }) })),
   ephemeral: Type.Optional(Type.String({ description: "Lane for this step: the id of one of this proposal's ephemerals, bare (\"scout\", not \"eph:scout\"). The runner's card then tells it to start that lane with sessions_spawn." })),
   ephemeralMode: Type.Optional(Type.Literal("context", { description: "Consult the runner's own private notes only. Omit when the profile does the work." })),
   inputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths consumed by this step." })),
@@ -164,6 +164,8 @@ const workflow = Type.Object({
   name: Type.Optional(Type.String()),
   goal: Type.Optional(Type.String()),
   project: Type.Optional(Type.String({ description: "Optional declared project id for this workflow." })),
+  dir: Type.Optional(Type.String({ description: "Custom absolute workflow folder when specified." })),
+  engine: Type.Optional(Type.String({ description: "Requested engine id. Omit to use the squad default." })),
   steps: Type.Array(workflowStep),
 });
 
@@ -175,7 +177,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
       name: "squad_propose",
       label: "Squad propose",
       description:
-        "Propose a whole squad (including optional model rationales, tool-scoped ephemerals, workflows, and sandbox backend) for the operator to approve in the ClawSquads tab. Nothing is created until they approve: no agent, no manifest, no config change. The proposal is checked with the same rules as a created squad; the result lists the errors and warnings. A proposal with errors is stored but cannot be approved until you propose again with the fixes. A newer proposal for the same squad id replaces the older pending one.",
+        "Propose a new squad for setup in the ClawSquads tab. You coordinate it by default. Use ephemeral profiles for delegated tasks. Add standing members only for their own cards, direct chat or delegation. Keep the user's explicit assignments. Proposing creates no agents.",
       parameters: Type.Object({
         goal: Type.String({ description: "What the squad is for." }),
         squad: Type.Object({
@@ -185,10 +187,10 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
             description: "The operator's routing choice. For local-only, give every managed member and backed profile a verified local model. Never change an attached agent's model.",
           })),
           theme: Type.Optional(Type.String({ description: "Naming and visual theme (e.g. studio, hip-hop, cyberpunk, mythology, noir, reef, rpg, scifi) used for personal agent names separate from their roles." })),
-          coordinator: member(false),
-          specialists: Type.Array(member(true), { description: "Standing domain owners. Leave empty for a single lead with on-demand profiles." }),
-          ephemerals: Type.Optional(Type.Array(ephemeral, { description: "Optional tool-scoped spawn profiles (e.g. split from large MCP servers)." })),
-          workflows: Type.Optional(Type.Array(workflow, { description: "Optional initial multi-step workflows across standing members." })),
+          coordinator: Type.Optional(member(false)),
+          specialists: Type.Optional(Type.Array(member(true), { description: "Standing domain owners. Defaults to an empty roster." })),
+          ephemerals: Type.Optional(Type.Array(ephemeral, { description: "Task-specific profiles run by the coordinator or their assigned owner." })),
+          workflows: Type.Optional(Type.Array(workflow, { description: "Plan delegated work as visible steps. Verify the deliverable in a review or delivery step." })),
           projects: Type.Optional(
             Type.Array(
               Type.Object({
@@ -209,7 +211,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
         }),
       }),
       async execute(_toolCallId, params) {
-        const input = parseSquadProposalInput(params);
+        const input = parseChatSquadProposal(params, ctx.agentId);
         if (!input.ok) {
           throw new SquadToolError(`Squad not proposed:\n- ${input.errors.join("\n- ")}`);
         }
@@ -217,7 +219,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
           registry,
           draft: true,
           ...(run ? { run } : {}),
-          ...(ctx.agentId ? { proposedBy: ctx.agentId, agentId: ctx.agentId } : {}),
+          agentId: ctx.agentId,
           ...(readHostConfig ? { hostConfig: readHostConfig() } : {}),
         });
         const stored = await store.put({ goal: input.goal, squad: input.squad }, ctx.agentId ?? "unknown");

@@ -1,5 +1,3 @@
-// Squad proposals: the squad_propose tool, the pending store, the catalog fields, and the tab's
-// approve / reject actions, through the real modules with a scripted host CLI.
 import { mkdtempSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -18,6 +16,7 @@ import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { createJobStore, type JobStore } from "../../src/control-ui/data/stores/job-store.js";
 import { createSquadUpOps } from "../../src/squad/lifecycle/squad-up-exec.js";
 import { res } from "../helpers/route-response.js";
+import { specialist } from "../helpers/member-fixtures.js";
 
 const TEMPLATES_DIR = path.resolve(__dirname, "..", "..", "templates");
 const ok = (stdout: string): ClawCommandResult => ({ code: 0, stdout, stderr: "" });
@@ -28,15 +27,6 @@ afterEach(async () => {
   while (roots.length) await fs.rm(roots.pop()!, { recursive: true, force: true });
 });
 
-const specialist = (id: string, role: string, domain: string | undefined, extra: Record<string, unknown> = {}) => ({
-  id,
-  name: id.replace(/-/g, " "),
-  role,
-  ...(domain ? { domain } : {}),
-  template: `stock:${role === "builder" ? "builder" : "reviewer"}`,
-  why: `the squad needs a ${role}`,
-  ...extra,
-});
 const proposal = (squadId = "docs-crew", overrides: { specialists?: unknown[] } = {}) => ({
   goal: "Ship the docs",
   squad: {
@@ -138,6 +128,19 @@ describe("squad_propose", () => {
     expect(ephemeral.required).not.toContain("name");
     expect(ephemeral.required).not.toContain("emoji");
     expect(ephemeral.required).not.toContain("role");
+  });
+
+  it("uses the requesting agent as coordinator without creating standing members for delegated work", async () => {
+    const w = await world();
+    const task = { id: "writer", purpose: "Draft release notes from the supplied changes." };
+    const request = { goal: "Ship the docs", squad: { id: "docs-crew", name: "Docs", ephemerals: [task] } };
+    const result = await toolFor(w)("editor", request);
+    expect(result.details.doctor.errors).toEqual([]);
+    const [saved] = await w.store.list();
+    expect(saved?.proposedBy).toBe("editor");
+    expect(saved?.squad).toMatchObject({ coordinator: { id: "editor", role: "coordinator", source: "host" }, specialists: [], ephemerals: [task] });
+    expect(w.calls).toEqual([]);
+    await expect(toolFor(w)(undefined, request)).rejects.toThrow(/coordinator/);
   });
 
   it("stores a valid proposal as pending and creates nothing", async () => {

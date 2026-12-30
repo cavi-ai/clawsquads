@@ -57,7 +57,7 @@
           "id": "plan",
           "title": "Plan the work",
           "runner": "atlas",
-          "notes": "Use the request in the title or supplied notes. If it is missing, report the blocker and ask the operator what to plan. Write plan.md with the goal, scope, steps and acceptance checks. Do not create additional cards for the scheduled steps.",
+          "notes": "Read the request, supplied notes and relevant project decisions. Resolve gaps from the project files and prior results. Write plan.md with the goal, scope, steps and acceptance checks. Do not create additional cards for scheduled steps.",
           "outputs": ["/squad/starter/plan.md"],
           "check": "The plan names the requested result, open questions and a repeatable check for each acceptance criterion."
         },
@@ -90,11 +90,12 @@
         },
         {
           "id": "sign-off",
-          "title": "Sign off or send it back",
+          "title": "Verify the reviewed result and report delivery",
           "runner": "atlas",
           "needs": ["build", "review"],
           "inputs": ["/squad/starter/result.md", "/squad/starter/review.md"],
-          "notes": "Read the review. Report the result to the person, or send the work back with what to fix."
+          "notes": "Return a failed criterion to its owner with the discrepancy. Recheck the corrected result before delivery.",
+          "check": "Match the delivered revision to the review evidence and give the user a working reference to the result."
         }
       ]
     }

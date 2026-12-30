@@ -119,8 +119,7 @@ describe("runPanelAction: workshop-suggest", () => {
       ]),
     );
     const { suggestions } = await suggest(panelDeps);
-    expect(suggestions.map((entry) => entry.id)).toEqual(["sent-back-step:ship:build"]);
-    expect(suggestions[0]!.workflow.steps[1]).toMatchObject({ id: "accept-build", runner: "member-one" });
+    expect(suggestions).toEqual([]);
   });
 
   it("names the sources it could not read and still answers", async () => {

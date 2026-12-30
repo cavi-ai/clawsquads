@@ -46,7 +46,7 @@
     },
     {
       "id": "release",
-      "purpose": "Release packet: gathers the finished assets, the chosen caption, the metadata and each asset's provenance into one packet for approval.",
+      "purpose": "Collect finished assets, captions, metadata and provenance in one release packet with verifiable references.",
       "thinking": "low",
       "identity": {
         "emoji": "📦"
@@ -57,13 +57,13 @@
     {
       "id": "short-form-production",
       "name": "Short-form production",
-      "goal": "Produce one short-form piece: a locked brief, then music, visuals and captions each made by its lane, a release packet, and an approval that closes the release.",
+      "goal": "Deliver a finished short-form video and a release packet with the selected caption, source credits and verified export details.",
       "steps": [
         {
           "id": "brief",
           "title": "Lock the creative brief and beat sheet",
           "runner": "lead",
-          "notes": "Confirm the piece, visual style and the music, image and video tools available to the lanes. Confirm how they will hand off media across sessions. If a required tool or handoff is unavailable, report the blocker and stop. Write brief.md with the audience, hook, target length, aspect ratio, look, rights status and timed beat sheet. Deliver brief.md through the declared handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
+          "notes": "Check the available generation and editing tools and the media handoff between sessions. Write brief.md with the audience, hook, duration, aspect ratio, visual style, source rights and timed beat sheet. Set the delivery format and audio targets from the brief. Give every lane the same timing reference.",
           "outputs": [
             "brief.md"
           ],
@@ -123,53 +123,34 @@
           "check": "The hook lands in the first three seconds and three caption variants are ranked."
         },
         {
-          "id": "release-packet",
-          "title": "Assemble the release packet",
+          "id": "edit-and-master",
+          "title": "Assemble and verify the short-form cut",
           "runner": "lead",
-          "needs": [
-            "music",
-            "visuals",
-            "captions"
-          ],
-          "ephemeral": "release",
-          "notes": "Read the score, storyboard, captions and media references from the direct parents. Give them to the lane so it can prepare release-packet.md with each asset's verified reference and provenance, the chosen caption, and release metadata. Block the card if an asset is inaccessible.",
-          "inputs": [
-            "music/score.md",
-            "music/audio",
-            "visuals/storyboard.md",
-            "visuals/assets",
-            "captions.md"
-          ],
-          "outputs": [
-            "release-packet.md"
-          ],
-          "check": "The packet lists every accessible asset reference, the chosen caption, the metadata and each asset's provenance."
+          "needs": ["brief", "music", "visuals", "captions"],
+          "inputs": ["brief.md", "music/score.md", "music/audio", "visuals/storyboard.md", "visuals/assets", "captions.md"],
+          "notes": "Use the configured editor to cut the shots to the beat sheet, mix the soundtrack and time the selected captions. Reopen the export. Record the source references, chosen caption, stream properties and any deviations in the render report.",
+          "outputs": ["master/final.mp4", "master/render-report.md"],
+          "check": "Play the export through the last frame. Verify both streams, duration, aspect ratio and audio levels against the brief. Check that captions stay readable and synchronized at each cut."
         },
         {
-          "id": "publish-approval",
-          "title": "Close out the approved release",
+          "id": "release-packet",
+          "title": "Package the verified short-form cut",
           "runner": "lead",
-          "needs": [
-            "release-packet"
-          ],
-          "notes": "Read release-packet.md from the direct parent. Write the approved copy with a dated Approved section and the line `Approved by the operator.` Deliver the updated packet to the operator.",
-          "inputs": [
-            "release-packet.md"
-          ],
+          "needs": ["edit-and-master"],
+          "ephemeral": "release",
+          "notes": "Give the release lane the render report and master reference. Include the finished cut, caption, source credits and export details in the packet.",
+          "inputs": ["master/final.mp4", "master/render-report.md"],
           "outputs": [
             "release-packet.md"
           ],
-          "check": "The packet ends with an Approved section that carries the date.",
-          "approval": {
-            "prompt": "Approve the release packet?"
-          }
+          "check": "Open the packet's master reference, match its stream properties to the render report and account for each source credit."
         }
       ]
     },
     {
       "id": "music-video-production",
       "name": "Music video production",
-      "goal": "Produce a cohesive music video end to end through one media lead with parallel song, voice, visual-scene, and hook/caption lanes, timeline assembly, release packet, and a final approval gate.",
+      "goal": "Produce a music video with parallel song, voice, visual and caption work, then deliver the verified master and release packet.",
       "steps": [
         {
           "id": "concept-brief",
@@ -295,28 +276,7 @@
           "outputs": [
             "release-packet.md"
           ],
-          "check": "Release packet documents all asset paths, hashes, model provenance, captions, and cost metrics."
-        },
-        {
-          "id": "director-approval",
-          "title": "Approve final music video master cut",
-          "notes": "Read the packet and master reference from the direct parents. Write the approved copy of release-packet.md with a dated Approved section and the line `Approved by the operator.` Deliver the updated packet to the operator.",
-          "runner": "lead",
-          "needs": [
-            "release-packet",
-            "edit-and-master"
-          ],
-          "inputs": [
-            "release-packet.md",
-            "master/final.mp4"
-          ],
-          "outputs": [
-            "release-packet.md"
-          ],
-          "check": "Release packet ends with a dated Approved section.",
-          "approval": {
-            "prompt": "Approve the final music video master cut and release packet?"
-          }
+          "check": "Match the master hash and stream details to the render report. Deliver the master reference with the captions, provenance, quality notes and available cost data."
         }
       ]
     }

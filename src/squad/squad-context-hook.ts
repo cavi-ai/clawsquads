@@ -24,7 +24,6 @@ export const SQUAD_DIRECTOR_CONTEXT_MAX_CHARS = 1800;
 /** Longest block added to the coordinator's prompt, which also carries the routing block. */
 export const SQUAD_COORDINATOR_CONTEXT_MAX_CHARS = 2400;
 const MAX_HOSTS_SHOWN = 8;
-const BLOCKED_HOST_HINT = "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.";
 
 export type SquadContextDeps = {
   squadForMember: (agentId: string) => SquadManifest | undefined;
@@ -237,8 +236,6 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
       break;
     }
   }
-
-  if (describeNetwork && out.length + BLOCKED_HOST_HINT.length + 1 <= SQUAD_CONTEXT_MAX_CHARS) out += "\n" + BLOCKED_HOST_HINT;
 
   const swarmDir = `${(folder ?? manifest.sharedDir).replace(/\/+$/, "")}/swarms/`;
   if (member.tier === "coordinator") {

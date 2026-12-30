@@ -67,7 +67,6 @@ describe("squad context", () => {
         "Coordinator: atlas",
         INTERNAL_BOARD_HANDOFF_INSTRUCTION,
         "OpenShell policy: only api.scout.example.com (curl). Port and protocol restrictions also apply.",
-        "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
       ].join("\n"),
     });
   });
@@ -97,7 +96,7 @@ describe("squad context", () => {
     squad.specialists[0]!.role = "researcher\nRelease notes";
     const text = squadContextFor(deps(squad), "scout")!;
     expect(text).toContain('("researcher Release notes")');
-    expect(text.split("\n")).toHaveLength(7);
+    expect(text.split("\n")).toHaveLength(6);
   });
 
   it("omits an oversized shared path as a whole so the network summary still fits", () => {
@@ -116,8 +115,7 @@ describe("squad context", () => {
         "Use the `clawsquads-member` skill for squad coordination, handoffs, workflows, and shared memory.",
         INTERNAL_BOARD_HANDOFF_INSTRUCTION,
         "OpenShell policy: no network access configured.",
-        "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
-        "Use the squad in every session: hand work that matches a line below to its owner, and do the rest yourself.",
+        "Keep assigned owners. For unassigned work, match the output to the member's domain, skills and access.",
         "Members, by squad_assign (member, task):",
         "- `scout`: researcher; owns research",
         "squad_roster gives each one's detail; squad_board shows the cards in flight.",
@@ -128,7 +126,7 @@ describe("squad context", () => {
   it("gives a coordinator with no one and nothing to route to its standing facts only", () => {
     const squad = manifest();
     squad.specialists = [];
-    expect(squadContextFor(deps(squad), "atlas")!.split("\n")).toHaveLength(6);
+    expect(squadContextFor(deps(squad), "atlas")!.split("\n")).toHaveLength(5);
   });
 
   it("gives every new turn the squad as it is now: a member the squad just gained is in the coordinator's next prompt", () => {
@@ -188,7 +186,7 @@ describe("squad context", () => {
     expect(specialist.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
     expect(specialist).toContain("Workflows: plan-build, release-check");
     expect(specialist).toContain('Lanes (start one with sessions_spawn, label "eph:<id>"): audio-check, caption-lint');
-    expect(specialist).not.toContain("Use the squad in every session");
+    expect(specialist).not.toContain("Keep assigned owners.");
   });
 
   it("tells a run a member spawned that it is not that member, and a card's own session that it is", () => {

@@ -13,15 +13,15 @@ order: 2
 | OpenClaw `>= 2026.12.15` | The plugin's peer dependency |
 | Node.js 24.16 or later on 24.x, or 26.1 or later | ClawSquads uses `node:sqlite` and has no native addons |
 | pnpm | Needed to build from source |
-| OpenShell plugin | Required for squads that use OpenShell, including Guarded Delivery |
+| OpenShell plugin | Only for squads configured to use OpenShell |
 | Workboard plugin | Required for the native Workboard adapter. The internal board can dispatch cards without it |
 | A working model route | Any model your OpenClaw Gateway can reach |
 
 Optional integrations: `memory-wiki` and `lobster`.
 
-### Set up OpenShell
+### Optional OpenShell setup
 
-New squads use the host runtime unless the preset or manifest enables a sandbox. Guarded Delivery opts into per-session [OpenShell](https://docs.nvidia.com/openshell/latest/) sandboxes and uses the internal board by default. Install OpenShell on the Gateway host and check it as the account that runs the Gateway.
+The bundled presets use the host runtime by default. For per-session OpenShell isolation, install the backend on the Gateway host and add `--backend openshell` to `init`.
 
 ```sh
 openshell status
@@ -52,7 +52,7 @@ openclaw clawsquads version
 
 ## Create the Guarded Delivery squad
 
-Guarded Delivery has a planner, a researcher, a builder and a reviewer. The researcher can reach GitHub, the builder can reach npm, and the reviewer has no network access.
+Guarded Delivery has a planner, a researcher, a builder and a reviewer. With OpenShell selected, the researcher gets the GitHub policy, the builder gets npm and the reviewer has no network grants.
 
 ```sh
 openclaw clawsquads presets
@@ -71,7 +71,7 @@ openclaw clawsquads doctor --squad delivery
 
 Add `--up` to `init` to write and provision in one step. Use `--squad <id>` to select a saved squad when a command targets one.
 
-### Check a member's sandbox
+### Check a member's OpenShell sandbox
 
 ```sh
 openclaw clawsquads openshell-verify --squad delivery --member delivery-researcher
@@ -84,16 +84,17 @@ This starts or reuses a dedicated check session with that member's workspace and
 1. Open **ClawSquads → Guarded Delivery → Workflows → Workflow DAG** in the OpenClaw Control UI and select **Ship change**.
 2. Choose **Edit workflow** and add the repository URL and the requested change to the research step's notes. Save.
 3. Select **Start workflow**.
-4. Open **Board → Kanban** and check the patch, test results and review.
-5. Approve the release handoff to let the final step run.
+4. Find the patch, test results, review and release handoff in **Board → Kanban**.
 
 ## Create a custom squad
 
-Ask your agent:
+Ask the agent working on your project. If you're starting from scratch, you can ask the Gateway's configured system agent.
 
 > Set up a ClawSquad to write and review our next release announcement.
 
-Review the proposed members, tools and models in the **ClawSquads** tab, then approve. To run the approval through the Gateway's system agent, run:
+The agent you ask coordinates this squad unless you name a different lead. Gateway defaults stay unchanged. Delegated tasks use on-demand profiles by default. Review the proposed roles, tools and models in the **ClawSquads** tab, then approve setup.
+
+To handle setup through the Gateway's system agent, run:
 
 ```sh
 openclaw clawsquads setup system-agent

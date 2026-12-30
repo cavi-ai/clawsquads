@@ -6,7 +6,7 @@ import type { OpenClawPluginApi } from "../../../api.js";
 import { proposalDenied, toolAccess } from "../../host/member/proposer-access.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { SquadApply } from "../lifecycle/squad-apply-tool.js";
-import { evaluateProposal, parseSquadProposalInput, type ProposalIssue, type SquadProposalStore } from "./squad-proposals.js";
+import { evaluateProposal, parseChatSquadProposal, type ProposalIssue, type SquadProposalStore } from "./squad-proposals.js";
 import { findNativeAgentClaim, type SquadRegistry } from "../squad-registry.js";
 import { systemAgentId } from "../system-agent.js";
 
@@ -96,7 +96,7 @@ export async function captureSquadProposal(
   } catch (error) {
     return { status: "invalid", errors: [`the block is not valid JSON: ${formatErrorMessage(error)}`] };
   }
-  const parsed = parseSquadProposalInput(raw);
+  const parsed = parseChatSquadProposal(raw, input.agentId);
   if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
   // Stored first: the host checks below can take seconds, and the agent has already said it is filed.
   const stored = await deps.store.put({ goal: parsed.goal, squad: parsed.squad }, input.agentId);
@@ -104,7 +104,6 @@ export async function captureSquadProposal(
     registry: deps.registry,
     draft: true,
     ...(deps.run ? { run: deps.run } : {}),
-    proposedBy: input.agentId,
     agentId: input.agentId,
     hostConfig,
   });
@@ -114,22 +113,23 @@ export async function captureSquadProposal(
 /** What an agent with no squad_propose is told in its system prompt, with a block it can adapt. */
 export function chatProposalGuideText(agentId: string): string {
   const example = {
-    goal: "<what the squad is for>",
+    goal: "Produce release notes from the merged changes.",
     squad: {
       id: "docs-crew",
       name: "Docs Crew",
-      coordinator: { id: agentId, role: "coordinator", source: "host", why: "<why>" },
-      specialists: [{ id: "docs-crew-writer", name: "Writer", role: "builder", domain: "docs", template: "stock:builder", why: "<why>" }],
+      coordinator: { id: agentId, role: "coordinator", source: "host", why: "Verify the release notes against the changes." },
+      specialists: [],
+      ephemerals: [{ id: "writer", owner: agentId, purpose: "Draft release notes citing the merged changes." }],
     },
   };
   return [
     NOTICE_HEADING,
-    "ClawSquads runs on this gateway. A squad is a coordinator and specialists with roles, workflows and a shared board. You cannot call `squad_propose` in this session.",
-    `When the user asks for a squad or a team of agents, agree the members and roles in chat, then put one fenced block labelled \`${PROPOSAL_FENCE}\` in your reply. The reply's last such block is filed for the operator's approval; the squad does not exist until then.`,
+    "ClawSquads runs on this gateway. You cannot call `squad_propose` in this session.",
+    "Plan from the project context. Coordinate the requested squad unless the user names another lead. Use ephemerals for task work. File the setup proposal in one block like this:",
     "```" + PROPOSAL_FENCE,
     JSON.stringify(example),
     "```",
-    'Ids are lower-kebab. A member is an agent of this host (`"source":"host"` and its own id) or a new one with a `name` and a `template`. The only templates are `stock:coordinator`, `stock:builder`, `stock:reviewer`, `stock:researcher` and `stock:librarian`.',
+    "Use lower-kebab IDs. Add a standing member only for its own cards, direct chat or delegation.",
   ].join("\n");
 }
 

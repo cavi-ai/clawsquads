@@ -1,8 +1,4 @@
-// A squad member that runs a command naming a host OpenShell refused it earlier in the session
-// pauses there: the operator is asked in that chat to allow the host once, always, or not at all.
-// The host releases an approved call without waiting for the plugin, and the member's policy is
-// applied again before every command. So an approved call only reports the answer, and the
-// member's next command toward the host is held here until the host is open.
+// Apply a single retry selected in the Guard drawer, then restore the sandbox policy.
 import { createHash } from "node:crypto";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
@@ -12,20 +8,16 @@ import type { SquadManifest } from "../../manifest/squad-manifest.js";
 import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { isCodeModeExecCall } from "../code-mode.js";
 import { OPEN_SHELL_START_TIMEOUT_MS, toolAgentId, type OpenShellAttempt, type OpenShellPolicyEnforcer } from "./openshell-enforce.js";
-import { buildOpenShellAllowArgs, type GuardEvent } from "./openshell-guard.js";
+import type { GuardEvent } from "./openshell-guard.js";
 
-const ASK_WINDOW_MS = 24 * 60 * 60 * 1000;
-const SCAN_LIMIT = 500;
-const MAX_ANSWERS = 500;
+const DENIAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_RETRIES = 500;
 /** How long an "allow once" waits for the member's next command toward the host. */
 export const ALLOW_ONCE_WAIT_MS = 10 * 60 * 1000;
-/** The host's limits on a plugin approval request. */
-const TITLE_MAX = 80;
-const DESCRIPTION_MAX = 512;
 
-export type BlockedAllow = { member: string; sandbox: string; host: string; port: number; binary: string; scope: "once" | "always"; denialId: string };
+export type BlockedAllow = { member: string; sandbox: string; host: string; port: number; binary: string; scope: "once"; denialId: string };
 
-export type OpenShellAskDeps = {
+export type OpenShellRetryDeps = {
   squadForMember: (memberId: string) => SquadManifest | undefined;
   ledger: GuardDenialPort & LedgerStatus;
   enforcement: Pick<OpenShellPolicyEnforcer, "session" | "ensureBefore">;
@@ -36,11 +28,7 @@ export type OpenShellAskDeps = {
   logger?: { warn: (message: string) => void };
 };
 
-/** The operator's answer for one host in one session. An allow resolves to why the host was not opened. */
-type Answer =
-  | { kind: "denied"; host: string }
-  | { kind: "once"; host: string; denial: LedgerGuardDenial; commandHash: string; policyHash: string; squadId: string; at: number }
-  | { kind: "always"; host: string; applied: Promise<string | undefined> };
+type QueuedRetry = { host: string; denial: LedgerGuardDenial; commandHash: string; policyHash: string; squadId: string; at: number };
 
 type TemporaryAllow = {
   member: string;
@@ -51,48 +39,26 @@ type TemporaryAllow = {
   removeAbortListener?: () => void;
 };
 
-const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-
 /** Matches the host as a whole name: not inside a longer name, and not as another host's prefix. */
 function namesHost(text: string, host: string): boolean {
   const escaped = host.replace(/[.*+?^$${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|[^a-z0-9._-])${escaped}($|[^a-z0-9._-])`, "i").test(text);
 }
 
-/** The session's newest refused connection that is undecided, unanswered, can be allowed, and whose host the call names. */
-export function blockedHostInCall(
-  denials: readonly LedgerGuardDenial[],
-  sessionKey: string,
-  command: string,
-  sandbox: string,
-  answered: (host: string) => boolean = () => false,
-): LedgerGuardDenial | undefined {
-  return denials.find(
-    (denial) =>
-      denial.sessionKey === sessionKey &&
-      denial.sandbox === sandbox &&
-      !denial.decision &&
-      !answered(denial.host) &&
-      buildOpenShellAllowArgs(denial, { command: "openshell" }) !== null &&
-      namesHost(command, denial.host),
-  );
-}
-
 const commandHash = (command: string) => createHash("sha256").update(command).digest("hex");
 
 async function openApprovedEndpoint(
-  deps: Pick<OpenShellAskDeps, "allow" | "logger">,
+  deps: Pick<OpenShellRetryDeps, "allow" | "logger">,
   manifest: SquadManifest,
   member: string,
   denial: LedgerGuardDenial,
-  scope: "once" | "always",
 ): Promise<string | undefined> {
   let reason: string | undefined;
   try {
     const role = nativeAgentClaims(manifest).find(claim => claim.agentId === member);
     if (!role) return "The agent is no longer in this squad.";
     const { sandbox, host, port, binary, id: denialId } = denial;
-    const result = await deps.allow(manifest, { member: role.member.id, sandbox, host, port, binary, scope, denialId });
+    const result = await deps.allow(manifest, { member: role.member.id, sandbox, host, port, binary, scope: "once", denialId });
     if (!result.ok) reason = (result.errors ?? []).join("; ") || "the allow was refused";
     else if (result.applyErrors?.length) reason = result.applyErrors.join("; ");
   } catch (error) {
@@ -104,18 +70,17 @@ async function openApprovedEndpoint(
   return line;
 }
 
-export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskDeps) {
+export function registerOpenShellRetry(api: OpenClawPluginApi, deps: OpenShellRetryDeps) {
   const now = deps.now ?? Date.now;
-  const answers = new Map<string, Answer>();
+  const queued = new Map<string, QueuedRetry>();
   const attempts = new Map<string, { sessionKey: string; commandHash: string; policyHash: string; squadId: string }>();
-  const approvalSessions = new Map<string, symbol>();
   const temporary = new Map<string, TemporaryAllow>();
-  const answerPrefix = (sessionKey: string) => `${JSON.stringify(sessionKey)}:`;
-  const answerKey = (sessionKey: string, host: string) => answerPrefix(sessionKey) + host.toLowerCase();
-  const remember = (key: string, answer: Answer): void => {
-    answers.delete(key);
-    answers.set(key, answer);
-    if (answers.size > MAX_ANSWERS) answers.delete(answers.keys().next().value!);
+  const retryPrefix = (sessionKey: string) => `${JSON.stringify(sessionKey)}:`;
+  const retryKey = (sessionKey: string, host: string) => retryPrefix(sessionKey) + host.toLowerCase();
+  const remember = (key: string, retry: QueuedRetry): void => {
+    queued.delete(key);
+    queued.set(key, retry);
+    if (queued.size > MAX_RETRIES) queued.delete(queued.keys().next().value!);
   };
 
   // Logs include 24 hours of history. Only the matching foreground call can authorize a retry.
@@ -129,7 +94,7 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
       const squadId = deps.squadForMember(event.member)?.id;
       if (!denial || denial.at !== event.at || denial.decision || denial.sessionKey !== event.sessionKey || !squadId) continue;
       attempts.set(denial.id, { sessionKey: event.sessionKey, commandHash: commandHash(attempt.command), policyHash: attempt.policyHash, squadId });
-      if (attempts.size > MAX_ANSWERS) attempts.delete(attempts.keys().next().value!);
+      if (attempts.size > MAX_RETRIES) attempts.delete(attempts.keys().next().value!);
       observed = true;
     }
     return observed;
@@ -138,12 +103,12 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
   function status(denial: LedgerGuardDenial): GuardEvent["retry"] {
     const { member, sessionKey, sandbox, host } = denial;
     if (!sessionKey || denial.decision) return;
-    const key = answerKey(sessionKey, host);
-    const answer = answers.get(key);
-    if (answer?.kind === "once" && now() - answer.at > ALLOW_ONCE_WAIT_MS) answers.delete(key);
-    else if (answer) return answer.kind === "once" && answer.denial.id === denial.id ? "queued" : undefined;
+    const key = retryKey(sessionKey, host);
+    const retry = queued.get(key);
+    if (retry && now() - retry.at > ALLOW_ONCE_WAIT_MS) queued.delete(key);
+    else if (retry) return retry.denial.id === denial.id ? "queued" : undefined;
     const attempt = attempts.get(denial.id);
-    if (!attempt || now() - denial.at > ASK_WINDOW_MS || attempt.sessionKey !== sessionKey || !deps.hasSessionSandbox(member) ||
+    if (!attempt || now() - denial.at > DENIAL_WINDOW_MS || attempt.sessionKey !== sessionKey || !deps.hasSessionSandbox(member) ||
         deps.squadForMember(member)?.id !== attempt.squadId || temporary.has(sessionKey)) return;
     const current = deps.enforcement.session(member, sessionKey);
     if (current?.sandbox === sandbox && current.policyHash === attempt.policyHash) return "available";
@@ -152,7 +117,7 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
   function queue(denial: LedgerGuardDenial): boolean {
     const attempt = attempts.get(denial.id);
     if (!attempt || status(denial) !== "available") return false;
-    remember(answerKey(attempt.sessionKey, denial.host), { kind: "once", host: denial.host, denial,
+    remember(retryKey(attempt.sessionKey, denial.host), { host: denial.host, denial,
       commandHash: attempt.commandHash, policyHash: attempt.policyHash, squadId: attempt.squadId, at: now() });
     return true;
   }
@@ -186,9 +151,8 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
   const clearSession = async (event: { sessionKey?: string }, ctx: { sessionKey?: string }) => {
     const sessionKey = event.sessionKey ?? ctx.sessionKey;
     if (!sessionKey) return;
-    approvalSessions.delete(sessionKey);
-    const prefix = answerPrefix(sessionKey);
-    for (const key of answers.keys()) if (key.startsWith(prefix)) answers.delete(key);
+    const prefix = retryPrefix(sessionKey);
+    for (const key of queued.keys()) if (key.startsWith(prefix)) queued.delete(key);
     for (const [id, attempt] of attempts) if (attempt.sessionKey === sessionKey) attempts.delete(id);
     const grant = temporary.get(sessionKey);
     if (grant) await restore(sessionKey, grant);
@@ -199,7 +163,7 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
   api.on(
     "before_tool_call",
     async (event, ctx) => {
-      if (isCodeModeExecCall(event, ctx)) return undefined;
+      if ((!queued.size && !temporary.size) || isCodeModeExecCall(event, ctx)) return undefined;
       try {
         const { sessionKey } = ctx ?? {};
         const member = toolAgentId(ctx?.agentId, sessionKey);
@@ -221,25 +185,18 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
           if (active.restoring) await active.restoring;
           else return { block: true, blockReason: "Wait for the approved OpenShell command to finish." };
         }
-        const keyOf = (target: string): string => answerKey(sessionKey, target);
+        const keyOf = (target: string): string => retryKey(sessionKey, target);
 
-        // An allow is taken up by the member's first command that names its host.
-        for (const [key, answer] of answers) {
-          if (answer.kind === "denied" || key !== keyOf(answer.host) || !namesHost(command, answer.host)) continue;
-          if (answer.kind === "always") {
-            const failure = await answer.applied;
-            if (answers.get(key) === answer) answers.delete(key);
-            if (failure) return { block: true, blockReason: `${failure}. This command did not run.` };
+        for (const [key, retry] of queued) {
+          if (key !== keyOf(retry.host)) continue;
+          if (now() - retry.at > ALLOW_ONCE_WAIT_MS || retry.denial.sandbox !== sandbox ||
+              retry.policyHash !== policyHash || retry.squadId !== manifest.id || retry.denial.member !== member) {
+            queued.delete(key);
             continue;
           }
-          if (now() - answer.at > ALLOW_ONCE_WAIT_MS || answer.denial.sandbox !== sandbox ||
-              answer.policyHash !== policyHash || answer.squadId !== manifest.id || answer.denial.member !== member) {
-            answers.delete(key);
-            continue;
-          }
-          if (commandHash(command) !== answer.commandHash || !callId || !runId || !canAllowOnce) continue;
-          answers.delete(key);
-          const grant: TemporaryAllow = { member, runId, callId, opening: openApprovedEndpoint(deps, manifest, member, answer.denial, "once") };
+          if (commandHash(command) !== retry.commandHash || !callId || !runId || !canAllowOnce) continue;
+          queued.delete(key);
+          const grant: TemporaryAllow = { member, runId, callId, opening: openApprovedEndpoint(deps, manifest, member, retry.denial) };
           temporary.set(sessionKey, grant);
           const failure = await grant.opening;
           if (!failure && !grant.restoring && !ctx.abortSignal?.aborted) {
@@ -253,40 +210,7 @@ export function registerOpenShellAsk(api: OpenClawPluginApi, deps: OpenShellAskD
           return { block: true, blockReason: "The approved OpenShell command was cancelled." };
         }
 
-        const denial = blockedHostInCall(deps.ledger.listGuardDenials([member], now() - ASK_WINDOW_MS, SCAN_LIMIT), sessionKey, command, sandbox, (host) =>
-          answers.has(keyOf(host)),
-        );
-        if (!denial) return undefined;
-        const endpoint = `${denial.host}:${denial.port}`;
-        const key = keyOf(denial.host);
-        // Sandbox names and session keys can survive a session restart.
-        const approvalSession = approvalSessions.get(sessionKey) ?? Symbol();
-        approvalSessions.delete(sessionKey);
-        approvalSessions.set(sessionKey, approvalSession);
-        if (approvalSessions.size > MAX_ANSWERS) approvalSessions.delete(approvalSessions.keys().next().value!);
-        return {
-          params: { ...event.params, command: "printf '%s\\n' 'Approval recorded. Run the command again.'", host: "sandbox", elevated: false },
-          requireApproval: {
-            title: clip(`Allow ${member} to reach ${endpoint}?`, TITLE_MAX),
-            description: clip(
-              `OpenShell refused ${denial.binary} a connection to ${endpoint} from ${member} in squad ${manifest.id}. ` +
-                `Allow once covers the same command on retry. Allow always adds it to the policy of ${member}. Deny keeps it closed.`,
-              DESCRIPTION_MAX,
-            ),
-            severity: "warning",
-            allowedDecisions: canAllowOnce ? ["allow-once", "allow-always", "deny"] : ["allow-always", "deny"],
-            onResolution: (decision) => {
-              if (approvalSessions.get(sessionKey) !== approvalSession) return;
-              const active = deps.enforcement.session(member, sessionKey);
-              if (deps.squadForMember(member)?.id !== manifest.id || active?.sandbox !== sandbox || active.policyHash !== policyHash) return;
-              if (decision === "deny") remember(key, { kind: "denied", host: denial.host });
-              else if (decision === "allow-once" && canAllowOnce && deps.hasSessionSandbox(member)) remember(key, {
-                kind: "once", host: denial.host, denial, commandHash: commandHash(command), policyHash, squadId: manifest.id, at: now(),
-              });
-              else if (decision === "allow-always") remember(key, { kind: "always", host: denial.host, applied: openApprovedEndpoint(deps, manifest, member, denial, "always") });
-            },
-          },
-        };
+        return undefined;
       } catch (error) {
         deps.logger?.warn(`clawsquads: the blocked-host check did not run: ${formatErrorMessage(error)}`);
         return undefined;

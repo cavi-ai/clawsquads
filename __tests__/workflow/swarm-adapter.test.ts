@@ -6,6 +6,7 @@ import { compileSwarmBundle } from "../../src/swarm/swarm-plan.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
 import { swarmManifest, tempShared } from "../swarm/swarm-fixture.js";
+import { privateStudio } from "../helpers/private-studio.js";
 
 const adapter = swarmEngineAdapter;
 
@@ -32,8 +33,22 @@ describe("swarm engine adapter", () => {
     expect(fs.existsSync(path.join(manifest.sharedDir, "swarms"))).toBe(false);
   });
 
-  it("keeps both Media Studio workflows with their native private context owners", async () => {
+  it("exports stock Media Studio workflows without private workers", async () => {
     const manifest = await stockManifest("media-studio");
+    expect(manifest.ephemerals).toEqual([]);
+    for (const workflow of manifest.workflows!) {
+      expect(adapter.validate(manifest, workflow)).toMatchObject({ ok: true, approvalSteps: [] });
+      expect(adapter.exportSpec!(manifest, workflow).ok).toBe(true);
+    }
+  });
+
+  it("keeps explicitly configured private context with its native owners", async () => {
+    const root = tempShared();
+    const parsed = parseSquadManifest(instantiatePreset(await privateStudio(), {
+      squadId: "studio", sharedDir: path.join(root, "shared"), privateRoot: path.join(root, "private"),
+    }));
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const manifest = parsed.manifest;
     expect(manifest.workflows).toHaveLength(2);
     for (const workflow of manifest.workflows!) {
       const contexts = workflow.steps.filter((step) => step.ephemeralMode === "context");
@@ -56,10 +71,10 @@ describe("swarm engine adapter", () => {
     const workflow = manifest.workflows!.find((entry) => entry.id === "music-video-production")!;
     const brief = workflow.steps.find((step) => step.id === "concept-brief")!;
     expect(brief.notes!.length).toBeGreaterThan(400);
-    const gate = workflow.steps.find((step) => step.approval)!;
     const check = "Check the final output. ".repeat(15) + "Keep the original.";
     const prompt = "Review the evidence. ".repeat(11) + "Approve this master?";
-    const selected = { ...workflow, steps: workflow.steps.map((step) => step === gate ? { ...gate, check, approval: { prompt } } : step) };
+    const gate = { id: "release", title: "Release", runner: brief.runner, needs: ["release-packet"], check, approval: { prompt } };
+    const selected = { ...workflow, steps: [...workflow.steps, gate] };
     const json = adapter.exportSpec!(manifest, selected);
     const md = adapter.exportSpec!(manifest, selected, { format: "markdown" });
     if (!json.ok || !md.ok) throw new Error("unexpected production export failure");

@@ -66,14 +66,15 @@ describe("identity guard at public boundaries", () => {
     expect(await fs.readdir(tmp.path)).toEqual(["squad.json"]);
   });
 
-  it("CLI init --up refuses before writing a manifest, even with --force", async () => {
+  it("initializes Media Studio without extra backing agents", async () => {
     await using tmp = await fs.mkdtempDisposable(path.join(os.tmpdir(), "identity-cli-init-"));
     const { registered, run, mutateConfig } = cliActions(tmp.path);
-    await expect(registered.get("init")!({ id: "crew", preset: "media-studio", backend: "off", up: true, force: true }))
-      .rejects.toThrow(/crew-eph-crew-sound-notes.*crew-eph-crew-cut-notes/);
+    await registered.get("init")!({ id: "crew", preset: "media-studio" });
+    const parsed = parseSquadManifest(JSON.parse(await fs.readFile(path.join(tmp.path, "crew", "squad.json"), "utf8")));
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    expect(listEphemeralBackings(parsed.manifest)).toEqual([]);
     expect(run.mock.calls.every(([args]) => !["add", "set"].includes(args[1] ?? ""))).toBe(true);
     expect(mutateConfig).not.toHaveBeenCalled();
-    expect(await fs.readdir(tmp.path)).toEqual([]);
   });
 
   it("stores an old draft, warns at entry, and refuses approval before planning or writing", async () => {

@@ -6,7 +6,6 @@ import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import { executionOwnerExited } from "../../runners/execution-owner.js";
 import { workflowCardKey, workflowRevision } from "../workflow-run.js";
 
-export const DEFAULT_STEP_TIMEOUT_SECONDS = 600;
 export const DIRECT_INTERRUPTED_MESSAGE = "The run stopped before its result was recorded. Review its agent sessions before starting again.";
 export const SAFE_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;

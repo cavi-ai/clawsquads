@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
+import { instantiatePreset } from "../../src/templates/presets.js";
+import { privateStudio } from "../helpers/private-studio.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { resolveProvisioning } from "../../src/squad/lifecycle/squad-provisioning.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
@@ -19,7 +20,7 @@ import { transferNames } from "../../src/workflow/artifacts.js";
 
 const install = { squadId: "studio", sharedDir: "/srv/studio/shared", privateRoot: "/srv/studio/private" };
 async function studio() {
-  const parsed = parseSquadManifest(instantiatePreset(await loadPreset("media-studio"), install));
+  const parsed = parseSquadManifest(instantiatePreset(await privateStudio(), install));
   if (!parsed.ok) throw new Error(parsed.errors.join(", "));
   return parsed.manifest;
 }
@@ -38,11 +39,12 @@ describe("Media Studio", () => {
       if (!pipeline.ok) throw new Error(pipeline.errors.join(", "));
       if (!graph.ok) throw new Error(graph.errors.join(", "));
       if (!portable.ok) throw new Error(portable.errors.join(", "));
-      expect(pipeline.approvalSteps).toEqual(["approval"]);
-      expect(graph.spec.interruptBefore).toEqual(["approval"]);
+      expect(pipeline.approvalSteps).toEqual([]);
+      expect(graph.spec.interruptBefore).toEqual([]);
       expect(graph.spec.waves).toEqual(pipeline.waves);
       if (workflow.id === "episode-production") {
-        expect(pipeline.waves).toEqual([["prep"], ["audio-brief", "video-brief"], ["plan-review"], ["approval"], ["release-plan"]]);
+        expect(pipeline.waves).toEqual([["prep"], ["audio-brief", "video-brief"], ["plan-review"]]);
+        expect(workflow.steps.at(-1)?.outputs).toEqual(["production-plan.md"]);
       }
       for (const step of workflow.steps) {
         for (const input of transferNames(manifest, step.inputs)) {

@@ -142,7 +142,7 @@ describe("preset functional end-to-end runtime proof", () => {
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it.each(HOST_RUNTIME_PRESETS)(
+  it.each([...HOST_RUNTIME_PRESETS, ...SANDBOXED_OPT_IN_PRESETS])(
     "%s runs on host runtime with 0 doctor errors, unblocked native/MCP tools, unblocked plain child sessions, and spawnable ephemerals",
     async (presetName) => {
       const workRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `clawsquads-preset-${presetName}-`)));
@@ -217,6 +217,7 @@ describe("preset functional end-to-end runtime proof", () => {
       roots.push(workRoot);
 
       const raw = instantiatePreset(await loadPreset(presetName), {
+        backend: "openshell",
         squadId: `e2e-${presetName}`,
         sharedDir: path.join(workRoot, "shared"),
         privateRoot: path.join(workRoot, "private"),

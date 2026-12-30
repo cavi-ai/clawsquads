@@ -12,6 +12,7 @@ import { applyBackingConfig } from "../../src/profiles/ephemeral/ephemeral-backi
 import { baselinePolicyPath, creationPolicyError, writeBaselineOpenShellPolicy } from "../../src/host/openshell/openshell-policy.js";
 import { OPEN_SHELL_IMAGE } from "../../src/host/host-sandbox.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
+import { parseChatSquadProposal, proposalManifestObject } from "../../src/squad/proposals/squad-proposals.js";
 import { mismatchedEntries, resolveProvisioning } from "../../src/squad/lifecycle/squad-provisioning.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createSquadUpOps, execUp } from "../../src/squad/lifecycle/squad-up-exec.js";
@@ -73,6 +74,33 @@ async function up(
 }
 
 describe("execUp writeback for an attached member", () => {
+  it("attaches the project caller only to the requested squad and preserves the gateway's system agent", () => {
+    const input = parseChatSquadProposal({
+      goal: "Review the project release notes",
+      squad: { id: "docs", name: "Docs", ephemerals: [{ id: "review", purpose: "Check claims against the release diff" }] },
+    }, "editor");
+    if (!input.ok) throw new Error(input.errors.join("; "));
+    const parsed = parseSquadManifest(proposalManifestObject(input.squad, { sharedDir: "/docs/shared", privateRoot: "/docs/private" }));
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const host = { agents: {
+      defaults: { systemAgent: { agentId: "ops" } },
+      entries: {
+        ops: { workspace: "/ops" },
+        editor: { workspace: "/project", model: "acme/one", sandbox: { mode: "all" }, tools: { deny: ["exec"] } },
+        "other-lead": { workspace: "/other" },
+      },
+    } };
+    const draft = structuredClone(host);
+    const plan = resolveProvisioning(parsed.manifest, buildSquadPlan(parsed.manifest), host);
+    expect([...plan.attachedIds]).toEqual(["editor"]);
+    expect(plan.backings).toEqual([]);
+    expect(Object.keys(plan.patch.agents.entries)).toEqual(["editor"]);
+    applyMemberConfigPatch(draft, plan.patch, { attachedIds: plan.attachedIds });
+    expect(draft.agents).toMatchObject(host.agents);
+    expect(draft.agents.entries.ops).toEqual(host.agents.entries.ops);
+    expect(draft.agents.entries["other-lead"]).toEqual(host.agents.entries["other-lead"]);
+  });
+
   it("treats an agent with no mode of its own as sandboxed when the gateway default is non-main", async () => {
     const { draft } = await up({ defaults: { mode: "non-main" } });
     const entry = draft.agents?.entries?.["host-one"];

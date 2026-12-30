@@ -6,9 +6,9 @@ import { createGatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
 describe("cliCommandTimeoutMs option scanning", () => {
   it("ignores --timeout tokens appearing as option values or after --", () => {
     expect(cliCommandTimeoutMs(["agent", "--timeout", "30", "--message", "--timeout", "999"])).toBe(60_000);
-    expect(cliCommandTimeoutMs(["agent", "--message", "--timeout", "999"])).toBe(120_000);
+    expect(cliCommandTimeoutMs(["agent", "--message", "--timeout", "999"])).toBe(0);
     expect(cliCommandTimeoutMs(["agent", "--timeout=45", "--message", "hi"])).toBe(75_000);
-    expect(cliCommandTimeoutMs(["agent", "--", "--timeout", "999"])).toBe(120_000);
+    expect(cliCommandTimeoutMs(["agent", "--", "--timeout", "999"])).toBe(0);
   });
 });
 

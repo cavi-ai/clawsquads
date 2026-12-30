@@ -28,7 +28,6 @@ import { appendEvent, hasPendingCompletions, interruptedInternalRun, isSharedWor
 const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
 const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const BOARDS_INDEX_FILE = "_boards.json";
-const DEFAULT_CARD_TIMEOUT_SECONDS = 600;
 const APPROVAL_HOLD_LABEL = "clawsquads:awaiting-approval";
 const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
@@ -190,7 +189,7 @@ async function runInternalCard(
     await ensureVisibleRunSession(ctx.callGateway, { sessionKey: `agent:${agentId}:${bareKey}`, agentId, title });
     const res = await ctx.run([
       "agent", "--agent", agentId, "--session-key", bareKey,
-      "--message", prompt, "--json", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS),
+      "--message", prompt, "--json",
     ]);
     const reply = extractWorkerReply(res, `card ${cardId} (${agentId})`);
     outcome = "error" in reply ? { ok: false, error: reply.error } : { ok: true, text: reply.text };

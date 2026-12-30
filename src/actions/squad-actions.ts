@@ -198,7 +198,6 @@ async function executeSquadProposalAction(
     const evalUpdated = await evaluateProposal(parsedInput.squad, {
       registry: deps.registry,
       run: deps.run,
-      proposedBy: proposal.proposedBy,
       allowResume: true,
       draft: true,
       ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}),
@@ -232,7 +231,6 @@ async function executeSquadProposalAction(
   const evaluation = await evaluateProposal(proposal.squad, {
     registry: deps.registry,
     run: deps.run,
-    proposedBy: proposal.proposedBy,
     allowResume: true,
     ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}),
   });

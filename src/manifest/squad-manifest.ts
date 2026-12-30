@@ -197,8 +197,7 @@ export function workflowContextError(step: SquadWorkflowStep, profiles: readonly
 }
 
 /**
- * A workflow: the graph engineering a specialist proposes and the operator approves. Steps are ordered
- * for display only — `needs` is what determines execution order, computed by squad-workflow.ts.
+ * Steps are ordered for display. The `needs` graph determines execution order.
  */
 export const squadWorkflowSchema = z
   .object({

@@ -39,17 +39,25 @@ async function designRouteFailure(deps: PanelActionDeps, manifest: SquadManifest
 }
 
 function workflowRosterPrompt(manifest: SquadManifest, registry: PanelActionDeps["registry"]): string {
-  const roster = listFirstClassMembers(manifest).map(({ id, tier, role, domain, delegates }) =>
-    ({ id, tier, role, domain, delegates }));
+  const roster = listFirstClassMembers(manifest).map(({ id, tier, role, domain, delegates, tools, skills }) =>
+    ({ id, tier, role, domain, delegates, tools, skills }));
   const profiles = manifest.ephemerals.map(({ id, purpose, owner, memory }) => ({ id, purpose, owner, memory }));
   const shared = listSharedMembers(manifest).filter((ref) => authorizedSharedHome(registry, manifest, ref.id));
-  return `Choose every step's runner only from this roster.\n` +
-    `Standing members: ${JSON.stringify(roster)}\n` +
-    (shared.length ? `Authorized shared standing members: ${JSON.stringify(shared)}\n` : "") +
-    `Ephemeral profiles: ${JSON.stringify(profiles)}\n` +
-    'Only standing members can run a Workboard card. Use "ephemeral" for an optional profile the runner should spawn. ' +
-    'When a profile has an owner, that owner must run the step. Private profiles keep notes between runs. ' +
-    'Set "ephemeralMode": "context" to consult private notes while the runner does the work. Otherwise the profile performs the step.\n\n';
+  return [
+    `Standing members: ${JSON.stringify(roster)}`,
+    ...(shared.length ? [`Authorized shared standing members: ${JSON.stringify(shared)}`] : []),
+    ...(profiles.length ? [
+      `Ephemeral profiles: ${JSON.stringify(profiles)}`,
+      'Use "ephemeral" only when needed. Its owner must run the step. Set ephemeralMode to "context" only to consult private notes.',
+    ] : []),
+    "Honor assigned owners. Match each unassigned step to a standing runner by domain, skills and access. Coordinator status alone confers no specialist expertise.",
+    "Plan from the project brief and prior results. Show each delegated task as a workflow step with one owner, an output and a check.",
+    "Include a review or verify the result against the brief in the delivery step. Record evidence before delivery.",
+    "Run independent work in parallel within configured limits. Each input must match a durable output from a direct dependency in needs.",
+    "Keep the owner's check with the work. Avoid duplicate reviews, invented cutoffs and repeated context. Reconcile uncertain actions before retrying.",
+    "Preserve configured decisions. Add an approval only when explicitly requested by the operator.",
+    "",
+  ].join("\n");
 }
 
 /** A design turn can outlast a change to the roster or the selected project. */
@@ -88,15 +96,10 @@ export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadM
     `to accomplish this goal:\n\n${goal}\n\n` +
     (project ? `The workflow is scoped to the project ${JSON.stringify(project.name ?? project.id)} at ${JSON.stringify(project.path)}; plan its steps for work in that folder.\n\n` : "") +
     workflowRosterPrompt(manifest, deps.registry) +
-    `Reply with one JSON object, every key and string double-quoted, in exactly this shape:\n` +
-    `{"id":"review-a-change","name":"Review a change","goal":"...","steps":[` +
-    `{"id":"plan","title":"Plan the change","runner":"<roster id>"},` +
-    `{"id":"build","title":"Build it","runner":"<roster id>","needs":["plan"]}]}\n` +
-    `Rules: every id is lower-kebab (a-z, 0-9, dashes, no leading dash), at most 48 characters. ` +
-    `"needs" is an array of other step ids; leave it out for a step that needs nothing. ` +
-    `"title" is at most 120 characters. Optional "notes" is a string; optional "priority" is one of ` +
-    `"low", "normal", "high", "urgent". Leave a key out rather than setting it to null.`;
-  // A PROPOSAL only — see this file's header. Nothing is written here.
+    `Return JSON. Use lower-kebab IDs up to 48 characters and titles up to 120. Example handoff:\n` +
+    `{"id":"sales-report","goal":"Reconcile sales by region","steps":[` +
+    `{"id":"export","title":"Export sales","runner":"<roster id>","outputs":["data/sales.csv"],"check":"Row count matches the source."},` +
+    `{"id":"report","title":"Total sales by region","runner":"<roster id>","needs":["export"],"inputs":["data/sales.csv"],"outputs":["report.md"],"check":"Regional totals sum to the export total."}]}`;
   const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
   const failure = await designRouteFailure(deps, manifest, model);
   if (failure) return failure;
@@ -208,7 +211,7 @@ export async function runWorkflowRefine(
     `Revise this existing workflow for squad ${JSON.stringify(manifest.id)}.\n\n` +
     `Instruction: ${instruction}\n\n` +
     `${scopeLine}\n\n` +
-    `Current workflow JSON:\n${JSON.stringify(current, null, 2)}\n\n` +
+    `Current workflow JSON:\n${JSON.stringify(current)}\n\n` +
     workflowRosterPrompt(manifest, deps.registry) +
     `Reply with one JSON object representing the FULL updated workflow, double-quoted, preserving "id": ${JSON.stringify(current.id)}.`;
   const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };

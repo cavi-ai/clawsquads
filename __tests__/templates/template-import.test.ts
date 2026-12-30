@@ -143,10 +143,11 @@ describe("importSquadExport", () => {
   it("round-trips media-studio preserving delegates, owner, private memory, isolation, and context mode", async () => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-import-media-")));
     roots.push(root);
-    const { instantiatePreset, loadPreset } = await import("../../src/templates/presets.js");
+    const { instantiatePreset } = await import("../../src/templates/presets.js");
+    const { privateStudio } = await import("../helpers/private-studio.js");
     const { evaluateProposal } = await import("../../src/squad/proposals/squad-proposals.js");
     const { squadExportDocument } = await import("../../src/templates/template-export.js");
-    const preset = await loadPreset("media-studio");
+    const preset = await privateStudio();
     const instantiated = parseSquadManifest(instantiatePreset(preset, {
       squadId: "ms-exp",
       sharedDir: path.join(root, "shared"),

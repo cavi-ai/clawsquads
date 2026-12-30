@@ -20,7 +20,8 @@ afterEach(async () => {
 });
 
 describe("Workshop & Workflow regression guards", () => {
-  it("filters out non-workspace (plugin/managed/extra) skills in gatherSuggestInput and gatherSquadInput", async () => {
+  it("reads only squad workspace skills and never requests staffing from the host roster", async () => {
+    let rosterReads = 0;
     const manifest = squad({ specialists: [{ id: "nova", role: "member", domain: "media" }] });
     const run = async (args: string[]) => {
       if (args[0] === "skills") {
@@ -40,6 +41,7 @@ describe("Workshop & Workflow regression guards", () => {
       }
       if (args[0] === "workboard") return { code: 0, stderr: "", stdout: JSON.stringify({ cards: [] }) };
       if (args[0] === "agents") {
+        rosterReads++;
         return {
           code: 0,
           stderr: "",
@@ -51,12 +53,8 @@ describe("Workshop & Workflow regression guards", () => {
     const gathered = await gatherSuggestInput({ run }, manifest);
     expect(gathered.skills?.nova).toEqual(["video-editing"]);
 
-    const squadInput = await gatherSquadInput({ run }, manifest, gathered.skills ?? {}, Date.now());
-    // All 16 non-taken host agents are read (no alphabetical 12-agent cap), with only workspace skills kept.
-    expect(squadInput.hostAgents).toHaveLength(16);
-    expect(squadInput.hostAgents?.[15]?.id).toBe("agent-15");
-    expect(squadInput.hostAgents?.[15]?.skills).toEqual(["video-editing"]);
-    expect(squadInput.notes.some((n) => n.includes("first 12"))).toBe(false);
+    await gatherSquadInput({ run }, manifest, gathered.skills ?? {}, Date.now());
+    expect(rosterReads).toBe(0);
 
     let listAgentsCalls = 0;
     const auditInput = await gatherWorkshopAuditInput(

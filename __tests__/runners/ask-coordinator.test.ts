@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import {
   askAgentForJson,
-  DEFAULT_ASK_LEADER_TIMEOUT_SECONDS,
   JSON_ONLY_INSTRUCTION,
   type AskLeaderDeps,
 } from "../../src/runners/ask-coordinator.js";
@@ -35,7 +34,7 @@ function harness(result: ClawCommandResult) {
 }
 
 describe("askAgentForJson: argv", () => {
-  it("shells `agent --agent <id> --session-key clawsquads:<squad>:<purpose> --message <text> --json --timeout <seconds>` exactly", async () => {
+  it("uses the squad session and the native agent deadline", async () => {
     const { deps, run } = harness(reply('{"name":"scout","steps":["a"]}'));
     await askAgentForJson(deps, { agentId: "specialist-one", squadId: "squad-a", purpose: "design", prompt: "propose a specialist", schema: proposalSchema });
 
@@ -46,9 +45,8 @@ describe("askAgentForJson: argv", () => {
       "--session-key", "clawsquads:squad-a:design",
       "--message", `propose a specialist\n\n${JSON_ONLY_INSTRUCTION}`,
       "--json",
-      "--timeout", String(DEFAULT_ASK_LEADER_TIMEOUT_SECONDS),
     ]);
-    expect(cliCommandTimeoutMs(run.mock.calls[0]![0])).toBe(330_000);
+    expect(cliCommandTimeoutMs(run.mock.calls[0]![0])).toBe(0);
   });
 
   it("carries a caller-supplied timeout instead of the default", async () => {

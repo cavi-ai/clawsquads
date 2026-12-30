@@ -99,7 +99,7 @@ describe("the squad brief", () => {
   it("renders the routing block one line per member, workflow and profile", () => {
     expect(renderSquadRouting(buildSquadBrief(manifest(), "lead")!, 2_000)).toBe(
       [
-        "Use the squad in every session: hand work that matches a line below to its owner, and do the rest yourself.",
+        "Keep assigned owners. For unassigned work, match the output to the member's domain, skills and access.",
         "Members, by squad_assign (member, task):",
         "- `scout`: researcher; owns research",
         "- `writer`: copywriter long form",
