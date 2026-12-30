@@ -424,6 +424,58 @@ function truncateSkillContent(content: string, budget: number): string {
     : content.slice(0, budget);
 }
 
+async function resolveRelativeExplicitSkill(
+  ref: string,
+  rawRoots: readonly string[],
+): Promise<{ skillFile: string; contents: string } | { reason: string }> {
+  const roots = [...new Set(rawRoots.filter(Boolean))];
+  if (!roots.length) return { reason: "relative skill path requires baseDir" };
+  const initialRel = path.relative(roots[0]!, path.resolve(roots[0]!, ref));
+  if (initialRel === ".." || initialRel.startsWith(`..${path.sep}`) || path.isAbsolute(initialRel)) {
+    return { reason: "relative skill path escapes its base directory" };
+  }
+  const normalized = ref.replace(/^\.\//, "");
+  let lastError: string | undefined;
+  for (const root of roots) {
+    const candidates = normalized.startsWith("skills/") && path.basename(root) === "skills"
+      ? [ref, normalized.slice("skills/".length)]
+      : [ref];
+    for (const candRel of candidates) {
+      const target = path.resolve(root, candRel);
+      const rel = path.relative(root, target);
+      if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
+      let skillFile: string;
+      try {
+        const st = await fs.lstat(target);
+        if (st.isDirectory()) {
+          skillFile = path.join(target, "SKILL.md");
+        } else if (st.isFile()) {
+          if (path.basename(target) !== "SKILL.md") {
+            return { reason: "skill file must be named SKILL.md" };
+          }
+          skillFile = target;
+        } else {
+          return { reason: "skill path is not a regular file or directory" };
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") continue;
+        lastError = `skill path not found or unreadable (${formatErrorMessage(error)})`;
+        continue;
+      }
+      try {
+        const contents = await readSafeSkillFile(root, path.relative(root, skillFile));
+        return { skillFile, contents };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "not-found") continue;
+        lastError = `skill path not found or unreadable (${formatErrorMessage(error)})`;
+      }
+    }
+  }
+  return { reason: lastError ?? "skill path not found in configured skill directories" };
+}
+
 /**
  * Resolves and reads declared profile `skills[]` safely without creating a backing workspace.
  * - Explicit paths (absolute, containing `/`, or ending in `SKILL.md`) are checked directly
@@ -451,37 +503,39 @@ export async function resolveRuntimeProfileSkills(
     let failure: string | undefined;
 
     if (isExplicitSkillPath(ref)) {
-      if (!path.isAbsolute(ref) && !options.baseDir) {
-        missing.push({ ref, reason: "relative skill path requires baseDir" });
-        continue;
-      }
-      const absoluteRef = path.isAbsolute(ref);
-      const target = absoluteRef ? path.resolve(ref) : path.resolve(options.baseDir!, ref);
-      if (!absoluteRef) {
-        const rel = path.relative(options.baseDir!, target);
-        if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-          missing.push({ ref, reason: "relative skill path escapes its base directory" });
+      if (!path.isAbsolute(ref)) {
+        const found = await resolveRelativeExplicitSkill(ref, [
+          ...(options.baseDir ? [options.baseDir] : []),
+          ...(options.searchDirs ?? []),
+        ]);
+        if ("contents" in found) {
+          skillFile = found.skillFile;
+          contents = found.contents;
+        } else {
+          missing.push({ ref, reason: found.reason });
           continue;
         }
-      }
-      try {
-        const st = await fs.lstat(target);
-        if (st.isDirectory()) {
-          skillFile = path.join(target, "SKILL.md");
-        } else if (st.isFile()) {
-          if (path.basename(target) !== "SKILL.md") {
-            missing.push({ ref, reason: "skill file must be named SKILL.md" });
+      } else {
+        const target = path.resolve(ref);
+        try {
+          const st = await fs.lstat(target);
+          if (st.isDirectory()) {
+            skillFile = path.join(target, "SKILL.md");
+          } else if (st.isFile()) {
+            if (path.basename(target) !== "SKILL.md") {
+              missing.push({ ref, reason: "skill file must be named SKILL.md" });
+              continue;
+            }
+            skillFile = target;
+          } else {
+            missing.push({ ref, reason: "skill path is not a regular file or directory" });
             continue;
           }
-          skillFile = target;
-        } else {
-          missing.push({ ref, reason: "skill path is not a regular file or directory" });
-          continue;
+          const sourceDir = path.dirname(skillFile);
+          contents = await readSafeSkillFile(sourceDir, path.relative(sourceDir, skillFile));
+        } catch (error) {
+          failure = `skill path not found or unreadable (${formatErrorMessage(error)})`;
         }
-        const sourceDir = absoluteRef ? path.dirname(skillFile) : options.baseDir!;
-        contents = await readSafeSkillFile(sourceDir, path.relative(sourceDir, skillFile));
-      } catch (error) {
-        failure = `skill path not found or unreadable (${formatErrorMessage(error)})`;
       }
     } else if (VALID_SLUG_RE.test(ref)) {
       const dirs = options.searchDirs ?? [];

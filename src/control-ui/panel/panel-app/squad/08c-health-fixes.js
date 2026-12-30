@@ -27,20 +27,31 @@ function safeDisplayName(id) {
   }
 }
 
+function skillRefSlug(ref) {
+  var match = /(?:^|\/)([a-z0-9][a-z0-9-]*)\/SKILL\.md$/i.exec(ref);
+  return match ? match[1].toLowerCase() : "";
+}
+
 /** Extracts skill paths referenced in an ephemeral's purpose/persona that are missing from skills[]. */
 export function extractUnboundProseSkills(ephemeral) {
   if (!ephemeral) return [];
   var prose = [ephemeral.purpose, ephemeral.persona].filter(Boolean).join("\n");
   if (!prose) return [];
   var bound = Object.create(null);
+  var boundLower = Object.create(null);
   var existing = Array.isArray(ephemeral.skills) ? ephemeral.skills : [];
-  for (var b = 0; b < existing.length; b++) bound[normalizeSkillRef(existing[b])] = true;
+  for (var b = 0; b < existing.length; b++) {
+    var normBound = normalizeSkillRef(existing[b]);
+    bound[normBound] = true;
+    boundLower[normBound.toLowerCase()] = true;
+  }
   var matches = prose.match(new RegExp(PROSE_SKILL_REF_RE.source, "gi")) || [];
   var seen = Object.create(null);
   var missing = [];
   for (var i = 0; i < matches.length; i++) {
     var ref = normalizeSkillRef(matches[i]);
-    if (!ref || bound[ref] || seen[ref]) continue;
+    var slug = skillRefSlug(ref);
+    if (!ref || bound[ref] || (slug && boundLower[slug]) || seen[ref]) continue;
     seen[ref] = true;
     missing.push(ref);
   }

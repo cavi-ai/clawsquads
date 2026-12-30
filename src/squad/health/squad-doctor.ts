@@ -314,7 +314,7 @@ export async function probeEphemeralSkills(
       includeHostDefaults,
     });
     const result = await resolveRuntimeProfileSkills(profile.skills, {
-      baseDir: options.manifestDir ?? ownerWs ?? coordWs,
+      baseDir: ownerWs ?? coordWs ?? options.manifestDir,
       searchDirs,
       ...(profile.tools?.allow?.length ? { allowedTools: profile.tools.allow } : {}),
     });

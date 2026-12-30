@@ -410,6 +410,47 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(trustedResult.resolved.map(({ slug }) => slug)).toEqual(["sample-helper"]);
   });
 
+  it("resolves relative explicit skills/<slug>/SKILL.md from coordinator workspace before manifestDir and treats bare slugs as bound", async () => {
+    const manifestDir = await makeTempDir();
+    const coordWs = await makeTempDir();
+    const skillDir = path.join(coordWs, "skills", "scout");
+    await fsp.mkdir(skillDir, { recursive: true });
+    await fsp.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: scout\n---\nScout steps.\n", "utf8");
+
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "ws-skill-squad",
+      sharedDir: path.join(manifestDir, "shared"),
+      privateRoot: path.join(manifestDir, "private"),
+      coordinator: { id: "lead", role: "lead" },
+      ephemerals: [
+        { id: "finder", purpose: "Follow skills/scout/SKILL.md.", skills: ["skills/scout/SKILL.md"] },
+        { id: "slugged", purpose: "Follow skills/scout/SKILL.md.", skills: ["scout"] },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+
+    const probed = await probeEphemeralSkills(parsed.manifest, {
+      manifestDir,
+      hostAgents: [{ id: "lead", workspace: coordWs }],
+      includeHostDefaults: false,
+    });
+    expect(probed.finder?.missing).toEqual([]);
+    expect(probed.slugged?.missing).toEqual([]);
+
+    const missing = await resolveRuntimeProfileSkills(["../outside/SKILL.md", "skills/missing/SKILL.md"], {
+      baseDir: manifestDir,
+      searchDirs: [coordWs],
+    });
+    expect(missing.missing[0]?.reason).toBe("relative skill path escapes its base directory");
+    expect(missing.missing[1]?.reason).toBe("skill path not found in configured skill directories");
+    expect(missing.missing[1]?.reason).not.toContain("ENOENT");
+
+    const doctor = runSquadDoctor(parsed.manifest, { ephemeralSkills: probed });
+    expect(doctor.findings.filter((f) => f.code === "ephemeral-prose-skill-unbound")).toEqual([]);
+    expect(doctor.findings.filter((f) => f.code === "ephemeral-skill-missing")).toEqual([]);
+  });
+
   it("findSkillToolDrift ignores prose snake_case identifiers and data fences while catching real tool refs", () => {
     const md = [
       "When `selected_character` is set, save output to `output_path` at `frame_rate` with `session_key` and `dry_run`.",

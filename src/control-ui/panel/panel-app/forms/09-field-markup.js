@@ -524,6 +524,12 @@ function findingSentence(finding, manifest) {
   if (parts[0] === "coordinator") member = manifest && manifest.coordinator;
   else if (list && /^[0-9]+$/.test(parts[1] || "")) member = manifest && manifest[list] && manifest[list][Number(parts[1])];
   var text = message.replace("is not in the host catalog", "is not in this gateway's model list.");
+  if (member && member.id) {
+    var lower = text.toLowerCase();
+    var idLower = member.id.toLowerCase();
+    if (lower.indexOf('"' + idLower + '" ') === 0) text = text.slice(idLower.length + 3);
+    else if (lower.indexOf(idLower + " ") === 0) text = text.slice(idLower.length + 1);
+  }
   text = capitalize(text);
   if (member && member.id) return displayNameOf(member.id) + ": " + text;
   return text;

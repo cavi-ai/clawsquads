@@ -156,9 +156,16 @@ export const TEAM_RULES: readonly MethodRule[] = [
       const prose = [e.purpose, e.persona].filter(Boolean).join("\n");
       if (!PROSE_SKILL_REF_RE.test(prose)) return [];
       const normalize = (ref: string) => ref.replace(/^\.\//, "");
+      const skillSlug = (ref: string) => /(?:^|\/)([a-z0-9][a-z0-9-]*)\/SKILL\.md$/i.exec(ref)?.[1]?.toLowerCase();
       const bound = new Set(e.skills?.map(normalize));
+      const boundLower = new Set(e.skills?.map((s) => normalize(s).toLowerCase()));
+      const isBound = (ref: string) => {
+        if (bound.has(ref)) return true;
+        const slug = skillSlug(ref);
+        return Boolean(slug && boundLower.has(slug));
+      };
       const refs = new Set((prose.match(/[\w./@-]+\/SKILL\.md\b|[\w./@-]+\.skill\b/gi) ?? []).map(normalize));
-      const missing = [...refs].filter((ref) => !bound.has(ref));
+      const missing = [...refs].filter((ref) => !isBound(ref));
       if (bound.size && !missing.length) return [];
       return [{
         path: `ephemerals.${i}.skills`,

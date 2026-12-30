@@ -98,6 +98,12 @@ describe("Staffing & Health quick fixes", () => {
     const manifest = makeManifest();
     const tab = loadHealthTab(manifest);
     expect(tab.extractUnboundProseSkills(manifest.ephemerals[0]!)).toEqual(["skills/sourcer/SKILL.md"]);
+    expect(tab.extractUnboundProseSkills({ purpose: "Follow skills/scout/SKILL.md.", skills: ["scout"] })).toEqual([]);
+    const swarmGroups = tab.groupDoctorFindings(
+      [{ code: "swarm-spawn-depth", severity: "warn", path: "", message: "OpenClaw maxSpawnDepth is 3" }],
+      manifest,
+    );
+    expect(swarmGroups[0]?.items[0]?.target).toBeNull();
     expect(tab.extractUnboundProseSkills(manifest.ephemerals[1]!)).toEqual(["skills/writer/SKILL.md"]);
     expect(tab.extractUnboundProseSkills(manifest.ephemerals[2]!)).toEqual([]);
   });

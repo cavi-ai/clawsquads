@@ -163,8 +163,8 @@ export const HOST_RULES: readonly MethodRule[] = [
       return resolveHostSwarmConfig(ctx.hostConfig, m.coordinator.id).enabled
         ? []
         : [{
-            path: "coordinator",
-            message: `tools.swarm is disabled for coordinator ${JSON.stringify(m.coordinator.id)}, so collector fan-out (collect: true, agents.run, agents_wait) is unavailable`,
+            path: "",
+            message: `OpenClaw tools.swarm is disabled for coordinator ${JSON.stringify(m.coordinator.id)}, so collector fan-out (collect: true, agents.run, agents_wait) is unavailable`,
             fix: "enable tools.swarm globally or on the coordinator in openclaw.json",
           }];
     },
@@ -179,12 +179,12 @@ export const HOST_RULES: readonly MethodRule[] = [
       if (!def) return [];
       const defId = normalizeAgentId(def);
       if (defId !== def.toLowerCase()) {
-        return [{ path: "coordinator", message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not a valid agent ID` }];
+        return [{ path: "", message: `OpenClaw tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not a valid agent ID` }];
       }
       if (defId.includes("-eph-") || listEphemeralBackings(m).some((b) => b.agentId === defId)) {
         return [{
-          path: "coordinator",
-          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) points to a backing agent; collectors omitting agentId will target that backing`,
+          path: "",
+          message: `OpenClaw tools.swarm.defaultAgentId (${JSON.stringify(def)}) points to a backing agent; collectors omitting agentId will target that backing`,
           fix: "set tools.swarm.defaultAgentId to a dedicated non-backing worker agent or clear it",
         }];
       }
@@ -197,15 +197,15 @@ export const HOST_RULES: readonly MethodRule[] = [
         : [coordinator];
       if (!allow.includes("*") && !allow.some((id) => normalizeAgentId(id) === defId)) {
         return [{
-          path: "coordinator",
-          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not permitted by coordinator ${JSON.stringify(coordinator)}'s subagents.allowAgents, so collector spawns omitting agentId will fail`,
+          path: "",
+          message: `OpenClaw tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not permitted by coordinator ${JSON.stringify(coordinator)}'s subagents.allowAgents, so collector spawns omitting agentId will fail`,
           fix: `add ${JSON.stringify(def)} to agents.entries.${coordinator}.subagents.allowAgents or clear tools.swarm.defaultAgentId`,
         }];
       }
       if (defId !== normalizeAgentId(coordinator) && ctx.hostAgents && !ctx.hostAgents.some(({ id }) => normalizeAgentId(id) === defId)) {
         return [{
-          path: "coordinator",
-          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is missing from the OpenClaw agent registry`,
+          path: "",
+          message: `OpenClaw tools.swarm.defaultAgentId (${JSON.stringify(def)}) is missing from the OpenClaw agent registry`,
           fix: "set tools.swarm.defaultAgentId to a configured worker or clear it",
         }];
       }
@@ -215,15 +215,15 @@ export const HOST_RULES: readonly MethodRule[] = [
   {
     code: "swarm-spawn-depth",
     severity: "warn",
-    summary: "maxSpawnDepth stays at 1 for flat collector groups",
+    summary: "maxSpawnDepth stays at 2 or below for flat collector groups",
     check: (m, ctx) => {
       if (ctx.hostConfig === undefined || !m.ephemerals.length) return [];
       const depth = resolveHostSwarmConfig(ctx.hostConfig, m.coordinator.id).maxSpawnDepth;
-      return depth !== undefined && depth > 1
+      return depth !== undefined && depth > 2
         ? [{
-            path: "coordinator",
-            message: `agents.defaults.subagents.maxSpawnDepth is ${depth}; OpenClaw recommends 1 to keep collector groups flat`,
-            fix: "set agents.defaults.subagents.maxSpawnDepth to 1",
+            path: "",
+            message: `OpenClaw maxSpawnDepth is ${depth} (agents.defaults.subagents.maxSpawnDepth); deep nesting weakens Swarm group caps and observability`,
+            fix: "set agents.defaults.subagents.maxSpawnDepth to 1 (or 2 for coordinator -> director -> lane squads)",
           }]
         : [];
     },

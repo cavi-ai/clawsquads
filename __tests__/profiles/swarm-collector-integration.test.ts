@@ -354,33 +354,37 @@ describe("OpenClaw Swarm collector integration", () => {
       hostConfig: {
         tools: { swarm: { enabled: false, defaultAgentId: "outside-worker" } },
         agents: {
-          defaults: { subagents: { maxSpawnDepth: 2 } },
-          entries: { lead: { subagents: { allowAgents: ["helper"] } } },
-        },
-      },
-      hostDelegation: { lead: ["helper"] },
-    });
-    expect(bad.findings.map((f) => f.code)).toEqual(
-      expect.arrayContaining(["swarm-disabled", "swarm-default-agent-invalid", "swarm-spawn-depth"]),
-    );
-
-    const backingRef = runSquadDoctor(manifest, {
-      hostConfig: { tools: { swarm: { enabled: true, defaultAgentId: "doc-squad-eph-scout" } } },
-    });
-    expect(backingRef.findings.some((f) => f.code === "swarm-default-agent-invalid")).toBe(true);
-
-    const clean = runSquadDoctor(manifest, {
-      hostConfig: {
-        tools: { swarm: { enabled: true, defaultAgentId: "helper" } },
-        agents: {
-          defaults: { subagents: { maxSpawnDepth: 1 } },
+          defaults: { subagents: { maxSpawnDepth: 3 } },
           entries: { lead: { subagents: { allowAgents: ["helper"] } } },
         },
       },
       hostDelegation: { lead: ["helper"] },
     });
     for (const code of ["swarm-disabled", "swarm-default-agent-invalid", "swarm-spawn-depth"]) {
-      expect(clean.findings.some((f) => f.code === code)).toBe(false);
+      const finding = bad.findings.find((f) => f.code === code);
+      expect(finding, code).toBeDefined();
+      expect(finding?.path, code).toBe("");
+    }
+
+    const backingRef = runSquadDoctor(manifest, {
+      hostConfig: { tools: { swarm: { enabled: true, defaultAgentId: "doc-squad-eph-scout" } } },
+    });
+    expect(backingRef.findings.some((f) => f.code === "swarm-default-agent-invalid")).toBe(true);
+
+    for (const depth of [1, 2]) {
+      const clean = runSquadDoctor(manifest, {
+        hostConfig: {
+          tools: { swarm: { enabled: true, defaultAgentId: "helper" } },
+          agents: {
+            defaults: { subagents: { maxSpawnDepth: depth } },
+            entries: { lead: { subagents: { allowAgents: ["helper"] } } },
+          },
+        },
+        hostDelegation: { lead: ["helper"] },
+      });
+      for (const code of ["swarm-disabled", "swarm-default-agent-invalid", "swarm-spawn-depth"]) {
+        expect(clean.findings.some((f) => f.code === code)).toBe(false);
+      }
     }
   });
 
