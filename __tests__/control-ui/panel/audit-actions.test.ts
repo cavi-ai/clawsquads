@@ -1,11 +1,14 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { PANEL_ACTION_PATH, PANEL_PATH } from "../../../src/control-ui/register.js";
 import { openLedger } from "../../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { createWorkflowProposalStore } from "../../../src/workflow/workflow-proposals.js";
+import { fakeRes, harness, req } from "../../helpers/panel-route-harness.js";
+import { createStaticRegistry } from "../../helpers/static-registry.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -146,6 +149,36 @@ describe("audit panel actions", () => {
       if (change === "submission") expect(pending).toMatchObject([{ workflow: { goal: "A different objective" }, submittedBy: "writer" }]);
       else expect(pending).toEqual([]);
       expect(ledger.getWorkflowGrade(gradeId)?.suggestions.find(s => s.id === "s-wf")?.status).toBe("pending");
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it.each(["studio", "other"])("exposes the workflow for a resumable suggestion only to its owning squad (%s)", async squad => {
+    const { deps, gradeId, ledger } = await setup();
+    const registry = createStaticRegistry([{ id: squad, path: deps.manifestPath, manifest: { ...manifest(), id: squad } }]);
+    const { routes } = harness(registry, { ledger });
+    const get = routes.find(route => route.path === PANEL_PATH)!;
+    const post = routes.find(route => route.path === PANEL_ACTION_PATH)!;
+    const page = fakeRes();
+    try {
+      await get.handler(req("GET", PANEL_PATH), page.io);
+      const { nonce, readToken } = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+      const args = { gradeId, suggestionId: "s-drop", decision: "dismiss" };
+      const start = fakeRes();
+      await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({
+        nonce, squad, action: "grade-suggestion", args, async: true,
+      })), start.io);
+      expect(start.res.statusCode).toBe(202);
+      const { jobId } = JSON.parse(start.res.body);
+      await vi.waitFor(async () => {
+        const poll = fakeRes();
+        await get.handler(req("GET", `${PANEL_PATH}?job=${jobId}&squad=${squad}&token=${encodeURIComponent(readToken)}`), poll.io);
+        expect(poll.res.statusCode).toBe(200);
+        const job = JSON.parse(poll.res.body);
+        expect(job.state).toBe(squad === "studio" ? "done" : "failed");
+        expect(job.args).toEqual(squad === "studio" ? { ...args, workflowId: "launch-clip" } : args);
+      });
     } finally {
       ledger.close();
     }

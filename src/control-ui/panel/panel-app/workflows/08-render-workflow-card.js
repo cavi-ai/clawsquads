@@ -197,7 +197,7 @@ export async function decideGradeSuggestion(button) {
   var entry = beginWorkflowGradeJob(workflowId, suggestionId);
   if (!entry) return;
   render();
-  var body = await postJob("grade-suggestion", { workflowId: workflowId, gradeId: gradeId, suggestionId: suggestionId, decision: decision }, "wfg-sug:" + suggestionId, "work");
+  var body = await postJob("grade-suggestion", { gradeId: gradeId, suggestionId: suggestionId, decision: decision }, "wfg-sug:" + suggestionId, "work");
   finishWorkflowGradeJob(workflowId, entry, body, decision);
 }
 function renderWorkflowGradePanel(workflowId) {
