@@ -17,7 +17,7 @@ import { fetchDiscoverEphemerals } from "../workflows/07-render-scan-skills.js";
 import { reconcileWorkflowResults, workflowCardIdMap, workflowCardStatusMap, workflowGraphSvg } from "../workflows/07c-workflow-width-for-chars.js";
 import { fetchMcpServers } from "../workflows/07d-mcp-profiler.js";
 import { workflowPickedIndex } from "../workflows/08-render-workflow-card.js";
-import { renderStaffingHealthView } from "../squad/08b-team-check-model.js";
+import { renderStaffingHealthView } from "../squad/08c-health-fixes.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { renderDrawer, renderSelect } from "../forms/09b-restyle-card-markup.js";
 import { renderCabinet, renderResults, renderWorkflowsView } from "../results/10a-render-roi-strip.js";
@@ -124,13 +124,16 @@ function refreshRosterView(view, html, keptOpen) {
   var active = document.activeElement;
   var focused = !view.hidden && active && view.contains(active);
   var selector = "";
+  var healthScope = "";
   if (focused) {
-    var scope = active.closest(".member-matrix") ? ".member-matrix " : "";
+    var group = active.closest("[data-health-code]");
+    if (group) healthScope = '[data-health-code="' + escCss(group.dataset.healthCode) + '"]';
+    var scope = healthScope ? healthScope + " " : active.closest(".member-matrix") ? ".member-matrix " : "";
     if (active.matches(".member-matrix")) selector = ".member-matrix";
     else if (active.matches("summary") && active.parentElement.hasAttribute("data-keep")) {
       selector = 'details[data-keep="' + CSS.escape(active.parentElement.dataset.keep) + '"] > summary';
     } else {
-      var attr = ["data-f", "data-w", "data-member-name", "data-role-model", "data-card", "data-goto", "data-move", "data-gguf-family", "data-gguf-search", "data-create", "href"]
+      var attr = ["data-f", "data-w", "data-member-name", "data-role-model", "data-card", "data-goto", "data-move", "data-gguf-family", "data-gguf-search", "data-create", "data-subtab", "data-wf-edit", "data-health-fix", "data-health-remove-eph", "data-health-suggest-models", "href"]
         .find(function (name) { return active.hasAttribute(name); });
       if (attr) {
         selector = scope + active.localName + "[" + attr + '="' + CSS.escape(active.getAttribute(attr)) + '"]';
@@ -151,6 +154,10 @@ function refreshRosterView(view, html, keptOpen) {
   }
   if (!selector) return;
   var next = view.querySelector(selector);
+  if (healthScope && (!next || next.disabled)) {
+    next = view.querySelector(healthScope + ' button:not([disabled])') ||
+      view.querySelector('.sub-pill[data-subtab="members:staffing"]');
+  }
   if (!next || next.disabled) return;
   var details = next.closest("details");
   if (details && !next.matches("summary")) details.open = true;
@@ -215,7 +222,7 @@ function drawerKeyOf(s) {
   if (!(s.node || s.add || s.move || s.cardView)) return "";
   return (s.node || "") + "|" + (s.add || "") + "|" + (s.move || "") + "|" + (s.cardView || "");
 }
-var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
+var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-open-staffing", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
 function escCss(val) {
   return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(val) : String(val).replace(/["\\]/g, "\\$&");
 }

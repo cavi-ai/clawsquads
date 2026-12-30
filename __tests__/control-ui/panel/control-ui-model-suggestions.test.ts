@@ -17,6 +17,7 @@ import { loadCatalogModels } from "../../../src/host/catalog/host-catalog.js";
 import { savedManifestDigest, writeManifestAtomic } from "../../../src/manifest/manifest-write.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
+import { runSquadDoctor } from "../../../src/squad/health/squad-doctor.js";
 import { createSquadRegistry } from "../../../src/squad/squad-registry.js";
 import { harness, ok } from "../../helpers/panel-actions-harness.js";
 import { loadTab } from "../../helpers/tab-script.js";
@@ -291,10 +292,23 @@ describe("Member Matrix model suggestion UI bundle", () => {
     expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "music")?.model).toBe("beta/media-omni");
     expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "release")?.model).toBeUndefined();
     expect((await listManifestHistory(manifestPath)).current?.summary).toBe("model suggestions (music)");
+
+    await members.getByRole("tab", { name: "Staffing & Health" }).click();
+    const timeouts = members.locator('[data-health-code="ephemeral-missing-timeout"]');
+    expect(await timeouts.locator(".health-group-meta").evaluate((node) => getComputedStyle(node).flexBasis)).toBe("auto");
+    expect(await timeouts.locator(".health-item-body").first().evaluate((node) => getComputedStyle(node).flexBasis)).toBe("auto");
+    const quickFix = timeouts.locator('[data-health-fix="set-timeout:music"]');
+    await quickFix.focus();
+    await page.evaluate(() => (window as unknown as { poll: () => Promise<void> }).poll());
+    expect(await quickFix.evaluate((node) => node === document.activeElement)).toBe(true);
+    await quickFix.press("Enter");
+    await quickFix.waitFor({ state: "detached" });
+    expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "music")?.runTimeoutSeconds).toBe(300);
+    expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "release")?.runTimeoutSeconds).toBeUndefined();
     expect(errors).toEqual([]);
   }, 30_000);
 
-  it("renders the button, loads suggestions inline, and dismisses the review panel via real DOM clicks", async () => {
+  it.each(["roster", "staffing"])("loads and dismisses suggestions from %s", async (subtab) => {
     const postDeferred = Promise.withResolvers<unknown>();
     const post = vi.fn(() => postDeferred.promise);
     const squad = mediaSquad();
@@ -308,7 +322,7 @@ describe("Member Matrix model suggestion UI bundle", () => {
       manifest: squad,
       members: [{ id: "media-lead", displayName: "Lead", tier: "coordinator", role: "media director" }],
       ephemerals: squad.ephemerals.map((e) => ({ id: e.id, displayName: e.id, purpose: e.purpose })),
-      doctor: [],
+      doctor: runSquadDoctor(squad).findings,
       scopes: [],
       graph: { width: 100, height: 100, captions: [], domains: [], edges: [], nodes: [] },
     };
@@ -316,7 +330,8 @@ describe("Member Matrix model suggestion UI bundle", () => {
     const parsed = parseHTML(renderPanelHtml(snap as never, { version: "test", commit: "test", builtAt: "test" } as never));
     tab.document.body.innerHTML = parsed.document.body.innerHTML;
     tab.state.view = "#select";
-    tab.state.live = {
+    tab.state.membersSubtab = subtab;
+    tab.state.live = subtab === "staffing" ? null : {
       at: Date.now(),
       gateway: { ok: true, data: {} },
       usage: { ok: false },
@@ -329,11 +344,12 @@ describe("Member Matrix model suggestion UI bundle", () => {
     };
     tab.render();
 
-    const trigger = tab.document.querySelector("[data-model-suggest]");
+    const trigger = tab.document.querySelector(subtab === "staffing" ? "[data-health-suggest-models]" : "[data-model-suggest]");
     expect(trigger).not.toBeNull();
-    expect(trigger.textContent).toContain("Ask for model suggestions");
+    expect(trigger.textContent).toContain(subtab === "staffing" ? "Suggest models" : "Ask for model suggestions");
     trigger.click();
     expect(post).toHaveBeenCalledTimes(1);
+    expect(tab.document.querySelectorAll(".model-suggest.ms-loading")).toHaveLength(1);
 
     postDeferred.resolve({
       ok: true,
@@ -344,6 +360,7 @@ describe("Member Matrix model suggestion UI bundle", () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    expect(tab.document.querySelectorAll(".model-suggest")).toHaveLength(1);
     expect(tab.document.querySelector("[data-ms-apply]")).not.toBeNull();
     const dismiss = tab.document.querySelector("[data-ms-dismiss]");
     expect(dismiss).not.toBeNull();

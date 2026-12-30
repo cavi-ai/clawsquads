@@ -238,6 +238,7 @@ export var state = {
   // TEAM CHECK's SYNC block: reconcileBusy while the reconcile action runs (disables its button),
   // reconcileResult the one-line message — what it created — shown under the button once it resolves.
   reconcileBusy: false, reconcileResult: null,
+  healthFixBusy: false,
   // SCAN SKILLS (/add=scan): scan holds the checklist state, created lazily by scanDraft() and never rebuilt from the manifest;
   // scanAskBusy/scanAskResult track the Ask round trip (a proposal only, see renderScanProposal);
   // scanAddBusy guards the confirm/approve POST against a double click.

@@ -6,8 +6,7 @@ import { progressMarkup } from "../core/11-read-form.js";
 import { render } from "../drawers/12-first-drawer-control.js";
 // Bumped per ?scan=ephemerals&agent= fetch; a response carrying an older gen is dropped.
 var HOST_SCAN_GEN = 0;
-// The squad whose ?doctor=1 (sync facts) fetch is in flight, "" when none.
-var FULL_DOCTOR_FOR = "";
+var fullDoctorRequest = null;
 export function renderEphemeralFacts(e) {
   var rows = "";
   function row(label, value) {
@@ -160,20 +159,20 @@ export function hostScanProposals(scan) {
   }
   return out;
 }
-/** Pages and snapshots arrive without the Workboard sync facts (host CLI calls take seconds); this fetches the full doctor once per snapshot
- * and swaps it in. An answer for a squad the tab has left is dropped. */
+/** Fetch the deferred sync facts once per snapshot. Doctor paths are relative to that manifest. */
 export function ensureFullDoctor() {
   if (!SNAPSHOT.syncPending || SNAPSHOT.configured === false) return;
-  var squadId = SNAPSHOT.squad.id;
-  if (FULL_DOCTOR_FOR === squadId) return;
-  FULL_DOCTOR_FOR = squadId;
+  var request = { squad: SNAPSHOT.squad, manifest: SNAPSHOT.manifest };
+  if (fullDoctorRequest?.squad === request.squad && fullDoctorRequest.manifest === request.manifest) return;
+  fullDoctorRequest = request;
   void fetch(location.pathname + "?doctor=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .catch(function () { return null; })
     .then(function (body) {
-      if (FULL_DOCTOR_FOR === squadId) FULL_DOCTOR_FOR = "";
-      if (SNAPSHOT.configured === false || SNAPSHOT.squad.id !== squadId || !SNAPSHOT.syncPending) return;
-      if (body && body.doctor) SNAPSHOT.doctor = body.doctor;
+      if (fullDoctorRequest !== request) return;
+      fullDoctorRequest = null;
+      if (SNAPSHOT.squad !== request.squad || SNAPSHOT.manifest !== request.manifest || !SNAPSHOT.syncPending) return;
+      if (body && body.manifestDigest === SNAPSHOT.manifestDigest && Array.isArray(body.doctor)) SNAPSHOT.doctor = body.doctor;
       SNAPSHOT.syncPending = false;
       render();
     });
