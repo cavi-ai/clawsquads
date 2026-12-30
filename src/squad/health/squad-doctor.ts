@@ -20,7 +20,7 @@ import { agentEntry, openshellPlugin } from "../../host/host-sandbox.js";
 import { baselinePolicyPath, creationPolicyError, lintOpenShellPolicyFile, requiredLandlock } from "../../host/openshell/openshell-policy.js";
 import type { ProbeExec } from "../../host/run-readiness.js";
 import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { collectHostSkillSearchDirs, resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
+import { hostRuntimeSkillLookup, resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
 import { resolveSquadMemoryDir } from "../squad-memory.js";
 import { SQUAD_METHOD, type DoctorContext, type DoctorFinding } from "../squad-method.js";
 import { failureText } from "../../values.js";
@@ -306,7 +306,7 @@ export async function probeEphemeralSkills(
     if (!profile.skills?.length) continue;
     const ownerWs = profile.owner ? byId.get(profile.owner) : undefined;
     const coordWs = byId.get(manifest.coordinator.id);
-    const searchDirs = collectHostSkillSearchDirs(options.hostConfig, {
+    const lookup = hostRuntimeSkillLookup(options.hostConfig, {
       manifest,
       manifestDir: options.manifestDir,
       ownerWs,
@@ -314,8 +314,7 @@ export async function probeEphemeralSkills(
       includeHostDefaults,
     });
     const result = await resolveRuntimeProfileSkills(profile.skills, {
-      baseDir: ownerWs ?? coordWs ?? options.manifestDir,
-      searchDirs,
+      ...lookup,
       ...(profile.tools?.allow?.length ? { allowedTools: profile.tools.allow } : {}),
     });
     const driftedTools = result.resolved

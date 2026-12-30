@@ -4,28 +4,43 @@ import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js
 
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const DRIVE_OR_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,}:\//i;
-const TEMP_NOTE_REF_RE = /(?:^|[\s(`"'])((?:\.?\/)?(?:(?:var|private)\/)?\.?tmp\/[\w.<>/@-]+)/gi;
+const NOTE_PATH_RE = /(?:^|[\s([`"'])([\w.<>/@~%+:\\-]+)/g;
 const TEMP_SEGMENTS = new Set(["tmp", ".tmp"]);
+const PATH_SEPARATORS = /[/\\]+/;
+type WorkflowSharedPathContext = Pick<SquadManifest, "sharedDir" | "sharedMount" | "sandbox">;
+
+function sharedRoots(manifest: WorkflowSharedPathContext): string[] {
+  return manifest.sandbox.enabled ? [manifest.sharedDir, manifest.sharedMount] : [manifest.sharedDir];
+}
 
 /** True when a local path traverses a `tmp` or `.tmp` directory segment. */
-export function isTemporaryPath(raw: string): boolean {
+export function isTemporaryPath(raw: string, roots: readonly string[] = []): boolean {
   const value = raw.trim();
   if (!value || URL_SCHEME_RE.test(value) || DRIVE_OR_SCHEME_RE.test(value)) return false;
-  return value.split(/[/\\]+/).some((segment) => TEMP_SEGMENTS.has(segment.toLowerCase()));
+  let relative = value;
+  if (!value.split(PATH_SEPARATORS).includes("..")) {
+    for (const root of roots) {
+      const prefix = root.replace(/[/\\]+$/, "");
+      if (value === prefix || value.startsWith(prefix + "/") || value.startsWith(prefix + "\\")) {
+        relative = value.slice(prefix.length);
+        break;
+      }
+    }
+  }
+  return relative.split(PATH_SEPARATORS).some((segment) => TEMP_SEGMENTS.has(segment.toLowerCase()));
 }
 
 /** Extracts explicit file/subpath references under a `tmp/` or `.tmp/` directory from prose. */
-export function findTemporaryNoteRefs(text: string | undefined): string[] {
+export function findTemporaryNoteRefs(text: string | undefined, roots: readonly string[] = []): string[] {
   if (!text) return [];
   const seen = new Set<string>();
-  const out: string[] = [];
-  for (const match of text.matchAll(TEMP_NOTE_REF_RE)) {
+  for (const match of text.matchAll(NOTE_PATH_RE)) {
     const ref = match[1]!.replace(/[.,;:!?]+$/, "");
-    if (!ref || seen.has(ref)) continue;
-    seen.add(ref);
-    out.push(ref);
+    const path = ref.replace(/[/\\]+$/, "");
+    const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    if (separator >= 0 && isTemporaryPath(path.slice(0, separator), roots)) seen.add(ref);
   }
-  return out;
+  return [...seen];
 }
 
 export type WorkflowTemporaryPathIssue = {
@@ -80,12 +95,13 @@ export function workflowTemporaryDirIssues(
 }
 
 /** Reports every step `inputs` or `outputs` entry pointing into a temporary directory. */
-export function workflowTemporaryPathIssues(workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryPathIssue[] {
+export function workflowTemporaryPathIssues(manifest: WorkflowSharedPathContext, workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryPathIssue[] {
   const issues: WorkflowTemporaryPathIssue[] = [];
+  const roots = sharedRoots(manifest);
   workflow.steps.forEach((step, stepIndex) => {
     for (const field of ["inputs", "outputs"] as const) {
       for (const value of step[field] ?? []) {
-        if (!isTemporaryPath(value)) continue;
+        if (!isTemporaryPath(value, roots)) continue;
         issues.push({
           stepIndex,
           stepId: step.id,
@@ -100,12 +116,13 @@ export function workflowTemporaryPathIssues(workflow: Pick<SquadWorkflow, "id" |
 }
 
 /** Reports every step whose `notes` or `check` references explicit files under `tmp/` or `.tmp/`. */
-export function workflowTemporaryNoteIssues(workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryNoteIssue[] {
+export function workflowTemporaryNoteIssues(manifest: WorkflowSharedPathContext, workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryNoteIssue[] {
   const issues: WorkflowTemporaryNoteIssue[] = [];
+  const roots = sharedRoots(manifest);
   workflow.steps.forEach((step, stepIndex) => {
     const refs = [...new Set([
-      ...findTemporaryNoteRefs(step.notes),
-      ...findTemporaryNoteRefs(step.check),
+      ...findTemporaryNoteRefs(step.notes, roots),
+      ...findTemporaryNoteRefs(step.check, roots),
     ])];
     if (!refs.length) return;
     issues.push({

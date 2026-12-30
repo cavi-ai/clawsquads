@@ -55,7 +55,7 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
         fix: "Link a durable folder or clear this override to use the default organized workflows folder.",
       })),
       ...listWorkflows(manifest).flatMap((workflow, i) =>
-        workflowTemporaryPathIssues(workflow).map(({ stepIndex, field, message }) => ({
+        workflowTemporaryPathIssues(manifest, workflow).map(({ stepIndex, field, message }) => ({
           path: `workflows.${i}.steps.${stepIndex}.${field}`,
           message,
           fix: `Move durable workflow inputs and outputs into the workflow folder (<workflowsDir>/${workflow.id}/briefs/, inputs/, or runs/).`,
@@ -119,7 +119,7 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
     severity: "warn",
     summary: "saved workflow notes and checks do not reference files under tmp/.tmp",
     check: (manifest) => listWorkflows(manifest).flatMap((workflow, i) =>
-      workflowTemporaryNoteIssues(workflow).map(({ stepIndex, message }) => ({
+      workflowTemporaryNoteIssues(manifest, workflow).map(({ stepIndex, message }) => ({
         path: `workflows.${i}.steps.${stepIndex}.notes`,
         message,
         fix: "Move durable briefs, protocols, and scripts out of tmp/.tmp into a permanent directory (for example workflows/ or briefs/).",

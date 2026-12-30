@@ -10,11 +10,11 @@ import { registerSquadWorkflowTool } from "../../src/workflow/workflow-proposal-
 import { createWorkflowProposalStore, validateWorkflowProposal } from "../../src/workflow/workflow-proposals.js";
 import { mustParse } from "../helpers/multi-team-squads.js";
 
-function squadWithWorkflow(workflows: unknown[]) {
+function squadWithWorkflow(workflows: unknown[], sharedDir = "/srv/durable/shared") {
   return mustParse({
     schemaVersion: 1,
     id: "durable-squad",
-    sharedDir: "/srv/durable/shared",
+    sharedDir,
     privateRoot: "/srv/durable/private",
     coordinator: { id: "lead", role: "lead" },
     workflows,
@@ -48,6 +48,33 @@ describe("durable workflow paths", () => {
       "/tmp/brief.md",
     ]);
     expect(findTemporaryNoteRefs("Remove scratch files from /tmp after verifying.")).toEqual([]);
+  });
+
+  it("permits artifacts in the configured shared directory while rejecting scratch paths", () => {
+    const sharedDir = "/tmp/durable-squad/shared";
+    const workflow = {
+      id: "nightly",
+      steps: [{
+        id: "run", title: "Run pipeline", runner: "lead",
+        inputs: [`${sharedDir}/briefs/runner.md`],
+        outputs: [`${sharedDir}/runs/report.md`],
+        notes: `Read ${sharedDir}/briefs/runner.md and workflows/.tmp/brief.md before running.`,
+        check: "Compare /srv/team/.tmp/check.md.",
+      }],
+    };
+    const manifest = squadWithWorkflow([workflow], sharedDir);
+    const findings = runSquadDoctor(manifest).findings;
+    expect(findings.filter((f) => f.code === "workflow-tmp-path")).toEqual([]);
+    expect(findings.find((f) => f.code === "workflow-tmp-note-ref")?.message).toContain("workflows/.tmp/brief.md, /srv/team/.tmp/check.md");
+    expect(validateWorkflowProposal(manifest, workflow).ok).toBe(true);
+
+    for (const output of [`${sharedDir}/runs/.tmp/report.md`, `${sharedDir}/../report.md`, `${sharedDir}-other/report.md`]) {
+      const invalid = { ...workflow, steps: [{ ...workflow.steps[0], outputs: [output] }] };
+      expect(validateWorkflowProposal(manifest, invalid)).toMatchObject({
+        ok: false,
+        errors: [expect.stringContaining(output)],
+      });
+    }
   });
 
   it("rejects temporary paths in validateWorkflowProposal and squad_workflow_propose", async () => {

@@ -344,7 +344,6 @@ export function collectHostSkillSearchDirs(
   };
 
   push(options.ownerWs);
-  push(options.callerWs);
   push(options.coordWs);
   if (options.manifestDir) {
     push(path.join(options.manifestDir, "skills"));
@@ -359,7 +358,16 @@ export function collectHostSkillSearchDirs(
     push(path.join(stateDir, ".agents", "skills"));
     if (usesDefaultStateDir(env, stateDir)) push(path.join(home, ".agents", "skills"));
   }
+  push(options.callerWs);
   return [...new Set(out)];
+}
+
+/** Keep profile skills consistent between doctor and every caller of a lane. */
+export function hostRuntimeSkillLookup(hostConfig: unknown, options: HostSkillSearchDirOptions) {
+  return {
+    baseDir: options.ownerWs?.trim() || options.coordWs?.trim() || options.manifestDir,
+    searchDirs: collectHostSkillSearchDirs(hostConfig, options),
+  };
 }
 
 /** True when a skill ref names an explicit path rather than a bare slug. */
@@ -435,11 +443,9 @@ async function resolveRelativeExplicitSkill(
     return { reason: "relative skill path escapes its base directory" };
   }
   const normalized = ref.replace(/^\.\//, "");
+  const candidates = normalized.startsWith("skills/") ? [ref, normalized.slice("skills/".length)] : [ref];
   let lastError: string | undefined;
   for (const root of roots) {
-    const candidates = normalized.startsWith("skills/") && path.basename(root) === "skills"
-      ? [ref, normalized.slice("skills/".length)]
-      : [ref];
     for (const candRel of candidates) {
       const target = path.resolve(root, candRel);
       const rel = path.relative(root, target);

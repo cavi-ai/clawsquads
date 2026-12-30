@@ -137,7 +137,7 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
   }
   const dirIssue = workflowDirTemporaryIssue(workflow);
   if (dirIssue) errors.push(dirIssue);
-  for (const issue of workflowTemporaryPathIssues(workflow)) {
+  for (const issue of workflowTemporaryPathIssues(manifest, workflow)) {
     errors.push(issue.message);
   }
   for (const dangling of findDanglingNeeds(workflow.steps)) {

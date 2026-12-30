@@ -162,6 +162,20 @@ describe("Staffing & Health quick fixes", () => {
     expect(tab.buildHealthFixManifest(batch.manifest!, "bind-skills", "*")).toEqual({ error: "No unbound skill paths were found in prose." });
   });
 
+  it("binds an explicit skill path even when the profile already declares its slug", () => {
+    const ref = "/srv/review/scout/SKILL.md";
+    const manifest = makeManifest({
+      ephemerals: [{ id: "scout", purpose: "Follow " + ref, skills: ["scout"] }],
+      workflows: [],
+    });
+    const unbound = (candidate: SquadManifest) => runSquadDoctor(candidate).findings
+      .filter((f) => f.code === "ephemeral-prose-skill-unbound");
+    expect(unbound(manifest)).toEqual([expect.objectContaining({ message: expect.stringContaining(ref) })]);
+    const fixed = loadHealthTab(manifest).buildHealthFixManifest(manifest, "bind-skills", "scout");
+    expect(fixed.manifest?.ephemerals[0]?.skills).toEqual(["scout", ref]);
+    expect(unbound(fixed.manifest!)).toEqual([]);
+  });
+
   it("posts a 1-click bind-skills fix as one manifest write, then confirms and re-reads", async () => {
     const manifest = makeManifest();
     const tab = loadHealthTab(manifest);

@@ -315,6 +315,22 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(String(spawned.params?.task)).toContain("Drive the browser safely");
   });
 
+  it("resolves explicit workspace-style skill paths under a custom skill root", async () => {
+    const workspace = await makeTempDir();
+    const extraSkills = path.join(workspace, "extra-skills");
+    const skillDir = path.join(extraSkills, "scout");
+    await fsp.mkdir(skillDir, { recursive: true });
+    const skillFile = path.join(skillDir, "SKILL.md");
+    await fsp.writeFile(skillFile, "---\nname: scout\n---\nScout steps.\n", "utf8");
+
+    const result = await resolveRuntimeProfileSkills(["skills/scout/SKILL.md"], {
+      baseDir: workspace,
+      searchDirs: collectHostSkillSearchDirs({ skills: { load: { extraDirs: [extraSkills] } } }, { includeHostDefaults: false }),
+    });
+    expect(result.missing).toEqual([]);
+    expect(result.resolved).toEqual([expect.objectContaining({ filePath: skillFile })]);
+  });
+
   it("uses the effective OpenClaw home for extra dirs and the config directory for managed skills", async () => {
     const home = await makeTempDir();
     const effectiveHome = path.join(home, "claw-home");
