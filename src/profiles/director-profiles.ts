@@ -18,6 +18,7 @@ export const DIRECTOR_ORCHESTRATOR_TOOLS = [
   "memory_search",
   "memory_get",
   "sessions_spawn",
+  "agents_wait",
   "sessions_list",
   "sessions_history",
 ] as const;

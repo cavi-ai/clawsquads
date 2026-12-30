@@ -304,7 +304,7 @@ function backingPermissions(
   const policy = () => ({ allow: [...backing.toolsAllow], ...(backing.toolsDeny ? { deny: [...backing.toolsDeny] } : {}) });
   delete tools.alsoAllow;
   delete tools.deny;
-  Object.assign(tools, { profile: "full" }, policy());
+  Object.assign(tools, { profile: "full", swarm: false }, policy());
   if (backing.memory === "private") {
     tools.fs = { ...(tools.fs as Record<string, unknown> | undefined), workspaceOnly: true };
   }
@@ -353,8 +353,9 @@ export function appliedBackingIssue(backing: EphemeralBacking, hostConfig: unkno
 
 /**
  * Writes each backing agent's policy: `tools.profile: "full"` so the global profile cannot hide a
- * listed tool, the exact `tools.allow` (and `tools.deny` when declared), and a closed delegation
- * roster. When `options.sandbox.enabled` is true, also applies the squad's sandbox policy (omitting
+ * listed tool, `tools.swarm: false` so dedicated worker backings cannot start swarms, the exact
+ * `tools.allow` (and `tools.deny` when declared), and a closed delegation roster. When
+ * `options.sandbox.enabled` is true, also applies the squad's sandbox policy (omitting
  * Docker keys on OpenShell) and mirrors `allow`/`deny` into `tools.sandbox.tools`. Only an entry
  * `agents add` already created is written. Fully managed backings may also materialize a missing
  * model primary for direct sessions, retaining existing fallbacks and policy. Returns the ids written.

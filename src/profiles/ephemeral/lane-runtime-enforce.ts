@@ -12,15 +12,19 @@ import { isCodeModeControlCall } from "../../host/code-mode.js";
 import { ephemeralSpawnIssue, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type ToolArgRule } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
 import { findNativeAgentClaim } from "../../squad/squad-registry.js";
+import { SWARM_COLLECTOR_TOOLS } from "../../squad/squad-tools.js";
 import {
   TOOL_SEARCH_CONTROL_TOOLS,
   allowsMcpTools as allowsMcp,
+  allowsSpawnCollectors,
   matchesAnyToolPattern,
   matchesToolPattern,
   normalizeMcpToolName,
   normalizeRuntimeToolName,
   scopedPromptTools,
 } from "./ephemeral-profile.js";
+
+const COLLECTOR_STRUCTURED_OUTPUT_TOOL = "structured_output";
 
 export { TOOL_SEARCH_CONTROL_TOOLS, matchesToolPattern };
 
@@ -278,6 +282,7 @@ export function evaluateLaneToolCall(
     }
     return evaluateLaneToolCall(profile, target, extractProxiedToolArgs(params));
   }
+  if (lowered === COLLECTOR_STRUCTURED_OUTPUT_TOOL) return { allowed: true };
   if (lowered === "tool_search" || lowered === "tool_describe") {
     if (!allow?.length || allowsMcp(allow) || matchesAny(lowered, allow)) {
       return { allowed: true };
@@ -298,7 +303,8 @@ export function resolveLaneToolsAllow(profile: SquadEphemeral): string[] | undef
 }
 
 function resolveMemberToolsAllow(member: SquadFirstClassMember): string[] {
-  const allow = [...(member.tools?.allow ?? []), ...memberToolGrants(member)];
+  const collector = allowsSpawnCollectors(member.tools?.allow, member.tools?.deny) ? SWARM_COLLECTOR_TOOLS : [];
+  const allow = [...(member.tools?.allow ?? []), ...memberToolGrants(member), ...collector];
   return scopedPromptTools(allow, member.tools?.deny);
 }
 
@@ -316,6 +322,7 @@ export function evaluateDirectorToolCall(
   member: SquadFirstClassMember,
   toolName: string,
   params?: Record<string, unknown>,
+  isSpawned = false,
 ): ToolGateDecision {
   const role = member.role ?? member.id;
   const lowered = normalizeRuntimeToolName(toolName);
@@ -331,8 +338,9 @@ export function evaluateDirectorToolCall(
     if (!target) {
       return { allowed: false, reason: `As ${role}, blocked ${lowered} without a target tool id/name.` };
     }
-    return evaluateDirectorToolCall(manifest, member, target, extractProxiedToolArgs(params));
+    return evaluateDirectorToolCall(manifest, member, target, extractProxiedToolArgs(params), isSpawned);
   }
+  if (isSpawned && lowered === COLLECTOR_STRUCTURED_OUTPUT_TOOL) return { allowed: true };
   if (!hasAllow) return { allowed: true };
   const allowed = resolveMemberToolsAllow(member);
   if (
@@ -428,7 +436,7 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       // Standing members (and their plain spawned child sessions) may run Code Mode control calls;
       // inner bridged calls still hit this hook without toolKind.
       if (codeModeControl) return undefined;
-      const decision = evaluateDirectorToolCall(manifest, member, event.toolName, event.params);
+      const decision = evaluateDirectorToolCall(manifest, member, event.toolName, event.params, isSpawnedRun(ctx?.sessionKey));
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
     return undefined;

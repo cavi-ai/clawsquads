@@ -10,7 +10,7 @@ import {
 } from "../../src/squad/squad-config-patch.js";
 import type { SquadAttachAction, SquadTemplateAction } from "../../src/squad/lifecycle/squad-plan.js";
 import { resolveSquadPolicy } from "../../src/squad/lifecycle/squad-provisioning.js";
-import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS } from "../../src/squad/squad-tools.js";
+import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS, SWARM_COLLECTOR_TOOLS } from "../../src/squad/squad-tools.js";
 import { mustParse } from "../helpers/multi-team-squads.js";
 
 function attach(overrides: Partial<SquadAttachAction> = {}): SquadAttachAction {
@@ -58,7 +58,7 @@ describe("buildMemberConfigPatch: attach action", () => {
       sandbox: { docker: sharedMountConfig },
       tools: {
         alsoAllow: [...MEMBER_GRANTED_TOOLS],
-        sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, ...MEMORY_HOST_TOOLS] } },
+        sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS] } },
       },
     });
   });
@@ -68,7 +68,7 @@ describe("buildMemberConfigPatch: attach action", () => {
     expect(patch.agents.entries.vale).toEqual({
       tools: {
         alsoAllow: [...MEMBER_GRANTED_TOOLS],
-        sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, ...MEMORY_HOST_TOOLS] } },
+        sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS] } },
       },
     });
   });
@@ -230,7 +230,7 @@ describe("buildMemberConfigPatch: memory_search/memory_get for sandboxed members
     const patch = buildMemberConfigPatch([template({ sharedMountConfig })]);
     const tools = patch.agents.entries.atlas?.tools;
     expect(tools?.alsoAllow).toEqual([...MEMBER_GRANTED_TOOLS, "lobster", "dashboard"]);
-    expect(tools?.sandbox?.tools.alsoAllow).toEqual([...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS]);
+    expect(tools?.sandbox?.tools.alsoAllow).toEqual([...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS]);
   });
 
   it("applies an explicit opt-out only to managed agents", () => {

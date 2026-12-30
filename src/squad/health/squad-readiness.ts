@@ -105,6 +105,7 @@ function permissions(policy: Policy, id: string, entry: Entry | undefined, backi
     const attached = attachedIds.has(id);
     issue = grantIssue(required, entry.tools, attached);
     if (!issue && !attached && required.profile && entry.tools?.profile !== required.profile) issue = "Profile differs";
+    if (!issue && backing && entry.tools?.swarm !== false) issue = "Swarm not disabled";
     if (!issue && sandbox) {
       const problem = grantIssue(sandbox, entry.tools?.sandbox?.tools, attached);
       if (problem) issue = "Sandbox · " + problem;

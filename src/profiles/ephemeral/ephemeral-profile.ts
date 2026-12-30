@@ -174,6 +174,19 @@ export const matchesAnyToolPattern = (toolName: string, patterns: readonly strin
 export const allowsMcpTools = (patterns: readonly string[] | undefined): boolean =>
   Boolean(patterns?.some((p) => p.includes("__") || p.trim() === "*"));
 
+/** True when a tool policy lets the caller spawn Swarm collectors (`sessions_spawn` + `agents_wait`). */
+export function allowsSpawnCollectors(
+  allow: readonly string[] | undefined,
+  deny: readonly string[] | undefined,
+): boolean {
+  if (matchesAnyToolPattern("agents_wait", deny)) return false;
+  if (allow === undefined) return true;
+  return (
+    matchesAnyToolPattern("sessions_spawn", allow) ||
+    allow.some((entry) => entry.trim().toLowerCase() === "group:sessions")
+  );
+}
+
 export function expandMcpToolNames(list: readonly string[]): string[] {
   return [...new Set(list.filter((entry) => entry.trim().length > 0).flatMap((entry) => {
     const bare = normalizeMcpToolName(entry);

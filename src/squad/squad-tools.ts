@@ -69,3 +69,10 @@ export const COORDINATOR_DASHBOARD_TOOLS = ["dashboard"] as const;
  * that just widens the written config.
  */
 export const MEMORY_HOST_TOOLS = ["memory_search", "memory_get"] as const;
+
+/**
+ * OpenClaw's collector reader tool (`agents_wait`). Omitted from the sandbox default allowlist
+ * (`src/agents/sandbox/constants.ts`), and `bindCollectorSpawnTool` hides `collect`,
+ * `outputSchema`, and `groupId` whenever `agents_wait` is absent or uncallable.
+ */
+export const SWARM_COLLECTOR_TOOLS = ["agents_wait"] as const;

@@ -17,7 +17,7 @@ import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { runtimeLaneToolGrants } from "../../src/profiles/ephemeral/ephemeral-profile.js";
 import { buildSquadPlan, type SquadAttachAction, type SquadTemplateAction } from "../../src/squad/lifecycle/squad-plan.js";
-import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS, SQUAD_TOOL_NAMES, WORKBOARD_WORKER_TOOLS } from "../../src/squad/squad-tools.js";
+import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS, SQUAD_TOOL_NAMES, SWARM_COLLECTOR_TOOLS, WORKBOARD_WORKER_TOOLS } from "../../src/squad/squad-tools.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -121,7 +121,7 @@ describe("config patch: narrow member", () => {
     expect(managed.agents.entries.atlas?.tools).toEqual({
       alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard"],
       deny: ["exec"],
-      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS], deny: ["exec"] } },
+      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS], deny: ["exec"] } },
     });
 
     const draft: HostConfigDraft = { agents: { entries: {} } };
@@ -209,7 +209,7 @@ describe("config writeback: narrow member", () => {
     applyMemberConfigPatch(draft, buildMemberConfigPatch([template({ sharedMountConfig })]));
     expect(draft.agents?.entries?.atlas?.tools).toEqual({
       alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard"],
-      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS] } },
+      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS] } },
     });
     applyMemberConfigPatch(draft, narrow());
     const tools = draft.agents?.entries?.atlas?.tools;
