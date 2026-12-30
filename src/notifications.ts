@@ -3,7 +3,7 @@
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../api.js";
 import type { PanelActionResult } from "./actions/types.js";
 import { sha256 } from "./ledger/ledger-rows.js";
-import type { NoticeGeneration, NotificationState, PendingNotice } from "./ledger/ports/notification-state.js";
+import type { NoticeGeneration, NoticeTarget, NotificationState, PendingNotice } from "./ledger/ports/notification-state.js";
 import type { Ledger } from "./ledger/store.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "./manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "./runners/claws-add-runner.js";
@@ -15,15 +15,16 @@ import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import { cardContext, cardOutcome } from "./workboard/card-outcome.js";
 import { buildSquadNotice, type NoticeTone } from "./workboard/notice-format.js";
 import { onInternalBoardWrite } from "./workboard/internal-board-observers.js";
-import { createNotificationReconciler, hasWorkflowApprovalGates, watchesWorkflowApprovals } from "./workboard/notification-reconciler.js";
+import { createNotificationReconciler, watchesWorkflowApprovals } from "./workboard/notification-reconciler.js";
 import { resumeDirectWorkflow } from "./workflow/direct/direct-runner.js";
-import { readDirectRunCheckpoints, type SavedDirectApproval } from "./workflow/direct/direct-state.js";
+import type { SavedDirectApproval } from "./workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "./workflow/workflow-gates.js";
 import { formatWorkflowProposalDetail, proposalDigest, type PendingWorkflowProposal } from "./workflow/workflow-proposals.js";
-import { approvalKey, approvalTitle, hasWorkflowApprovalLabel, readBoardCards, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval, type WorkflowBoardCard } from "./workflow/workflow-run.js";
+import { approvalTitle, hasWorkflowApprovalLabel, readBoardCards, withWorkflowRunLock, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval, type WorkflowBoardCard } from "./workflow/workflow-run.js";
+import { approvalPromptTarget, bindingFor, decisionKey, type ReviewGate } from "./workflow/approval-prompt.js";
+export { bindingFor, type ReviewGate } from "./workflow/approval-prompt.js";
 
 type Origin = Pick<OpenClawPluginToolContext, "agentId" | "sessionKey" | "sessionId" | "backgroundRun" | "inputProvenance">;
-export type ReviewGate = PendingWorkflowApproval | SavedDirectApproval;
 type NotificationDeps = {
   registry: SquadRegistry;
   ledger: Ledger;
@@ -40,11 +41,6 @@ export type SquadNotifications = ReturnType<typeof registerSquadNotifications>;
 
 const APPROVAL_MS = 600_000;
 const APPROVAL_DETAIL_MAX = 16_384;
-const decisionKey = (gate: ReviewGate) => "runId" in gate
-  ? JSON.stringify(["direct", gate.runId, gate.stepId, gate.requestedAt])
-  : approvalKey(gate);
-export const bindingFor = (squad: string, gate: ReviewGate) =>
-  JSON.stringify([squad, gate.workflowId, gate.stepId, decisionKey(gate)]);
 
 async function cancelDirectGate(rt: NoticeRuntime, manifest: SquadManifest, gate: SavedDirectApproval): Promise<PanelActionResult> {
   if (rt.deps.denyGate) return rt.deps.denyGate(manifest, gate);
@@ -90,8 +86,7 @@ export function sessionNotice(
   { target, text, local, systemEvent, noticeType, viewVersion, data, presentation }: PendingNotice,
   generation: NoticeGeneration | undefined,
 ): NoticeParams | undefined {
-  if (!generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
-      generation.sessionId !== target.sessionId || generation.lifecycleRevision !== target.lifecycleRevision) return undefined;
+  if (!generation || !sameSession(target, generation)) return undefined;
   return {
     generation,
     idempotencyKey: sha256(`clawsquads:${id}`),
@@ -154,9 +149,12 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (existing.expires > now) return rt.retry(key, existing.expires - now, () => rt.checkBoard(squad));
   }
   const promptRoute = `gate:${key}`;
-  const bound = db.target(promptRoute, squad)?.target ??
-    (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
-    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined);
+  let bound = approvalPromptTarget(db, squad, gate, key);
+  // An internal write publishes the card before the assigning transaction binds its session.
+  if (!bound && !("runId" in gate) && gate.cardId) {
+    bound = await withWorkflowRunLock(squad, gate.workflowId, async () => db.target(`card:${gate.cardId}`, squad)?.target);
+    if (rt.isStopped() || rt.active.has(key)) return;
+  }
   const fallback = bound || existing ? undefined : db.target(`squad:${squad}`, squad)?.target;
   const liveFallback = fallback && await rt.capture(fallback);
   if (rt.isStopped() || rt.active.has(key)) return;
@@ -204,10 +202,6 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
       if (reply.status === "accepted") {
         if (typeof reply.expiresAtMs === "number" && Number.isSafeInteger(reply.expiresAtMs)) expires = reply.expiresAtMs;
         db.accepted(key, reply.id, reply.createdAtMs, expires);
-      } else if (!existing && reply.decision === null && !rt.isStopped() && !rt.decided(squad, gate)) {
-        review();
-        rt.retry(key, Math.max(0, expires - Date.now()), () => rt.checkBoard(squad));
-        return;
       }
     }
     if (rt.isStopped()) return;
@@ -224,9 +218,11 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (rotated || !latest || latest.modelRouting === "local-only" || rt.decided(squad, gate)) return settle(latest);
     if (reply.decision === "allow-once") {
       const result = await rt.deps.approveGate(latest, gate);
-      if (!result.ok) {
-        postGateNotice("failed", local, "danger", "Action failed", "unresolved",
-          "Could not apply the decision. Check the latest task status here before trying again.");
+      const failures = result.ok && Array.isArray(result.startFailures) ? result.startFailures : [];
+      if (!result.ok || failures.length) {
+        postGateNotice("failed", local, "danger", failures.length ? "Approved · Start failed" : "Action failed", "unresolved",
+          failures.length ? failures.map(({ stepId, error }) => `${stepId}: ${error}`).join("\n") :
+            "Could not apply the decision. Check the latest task status here before trying again.");
         rt.warn(`could not apply approved action for ${squad}`);
       } else {
         postGateNotice("applied", true, "success", "Approved", "approved");
@@ -417,13 +413,12 @@ function createNotificationTransport(
 
   async function enqueueQuietEvent(db: NotificationState, id: string, target: PendingNotice["target"], systemEvent: string | undefined, contextKey: string) {
     if (!systemEvent || db.hasNotice(id)) return;
-    db.included(id, Date.now());
     const generation = await api.runtime.system.captureSessionGeneration({ agentId: target.agentId, sessionKey: target.sessionKey });
-    if (isStopped() || !generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
-        generation.sessionId !== target.sessionId || generation.lifecycleRevision !== target.lifecycleRevision) return;
-    api.runtime.system.enqueueSystemEvent?.(systemEvent, {
+    if (isStopped() || db.hasNotice(id) || !generation || !sameSession(target, generation)) return;
+    api.runtime.system.enqueueSystemEvent(systemEvent, {
       agentId: generation.agentId, sessionKey: generation.sessionKey, contextKey, replace: true,
     });
+    db.included(id, Date.now());
   }
 
   async function notify(action: (db: NotificationState) => Promise<void>) {
@@ -543,7 +538,7 @@ async function observeBoardState(
   }
   const gates = cards && reconciler.inspect(manifest, cards, pending, force);
   const squad = manifest.id;
-  const checkpoints = direct ?? (hasWorkflowApprovalGates(manifest) ? (await readDirectRunCheckpoints(manifest)).approvals : []);
+  const checkpoints = direct ?? await reconciler.directApprovals(manifest, force);
   if (rt.isStopped()) return;
   for (const gate of workflowReviewQueue(gates, checkpoints).all) {
     void promptForGate(rt, db, manifest, gate).catch(() => rt.warn(`approval unavailable for ${squad}/${gate.workflowId}/${gate.stepId}, review the board`));
@@ -634,6 +629,14 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
   return {
     checkBoard,
     captureSession: capture,
+    async resolveWorkflowPrompt(id: string, approved: boolean, target: NoticeTarget | undefined): Promise<PanelActionResult> {
+      if (target && !sameSession(target, await capture(target))) {
+        return { ok: false, errors: ["The conversation for this approval has changed. Try again after the request expires."] };
+      }
+      await deps.callGateway("approval.resolve", { kind: "plugin", id, decision: approved ? "allow-once" : "deny" },
+        { scopes: ["operator.approvals"], fallbackToCli: false });
+      return { ok: true, decisionSent: true };
+    },
     async canDecideCard(origin: Origin, squad: string, cardId: string) {
       const route = state()?.target(`card:${cardId}`, squad)?.target;
       if (!route || !isChatOrigin(origin) || stopped) return false;

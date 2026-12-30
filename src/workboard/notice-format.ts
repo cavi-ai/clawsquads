@@ -167,7 +167,7 @@ export function buildNoticePresentation(data: SquadNoticeData): MessagePresentat
   const actor = data.memberName ?? data.squadName;
   const title = actor ? `${actor} · ${data.status} — ${data.title}` : `${data.status} · ${data.title}`;
   const blocks: MessagePresentationBlock[] = [];
-  const meta = [data.squadName ?? data.squadId, data.memberName ?? data.memberId, data.cardId ? `card ${data.cardId}` : undefined]
+  const meta = [data.squadName ?? data.squadId, data.memberName ?? data.memberId]
     .filter(Boolean)
     .join(" · ");
   if (meta) blocks.push({ type: "context", text: meta });

@@ -10,7 +10,7 @@ import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { routerFor } from "../../src/squad/squad-registry.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-state.js";
-import { registerSquadWorkflowRunTool } from "../../src/workflow/workflow-run-tool.js";
+import { registerSquadWorkflowRunTool, summarizeRunResult } from "../../src/workflow/workflow-run-tool.js";
 import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { boardList, harness } from "../helpers/panel-actions-harness.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
@@ -18,11 +18,11 @@ import { createStaticRegistry } from "../helpers/static-registry.js";
 function squadManifest(): SquadManifest {
   return {
     schemaVersion: 1,
-    id: "career",
-    name: "Career Crew",
-    sharedDir: "/srv/squads/career/shared",
-    privateRoot: "/srv/squads/career/private",
-    coordinator: { id: "margaret", role: "Coordinator" },
+    id: "publishing",
+    name: "Studio Crew",
+    sharedDir: "/srv/squads/publishing/shared",
+    privateRoot: "/srv/squads/publishing/private",
+    coordinator: { id: "editor", role: "Coordinator" },
     specialists: [{ id: "rev", role: "Recovery" }],
     ephemerals: [],
     sandbox: { enabled: false },
@@ -32,7 +32,7 @@ function squadManifest(): SquadManifest {
         name: "Shift pipeline",
         goal: "Run and record shift batches",
         steps: [
-          { id: "run", title: "Run shift", runner: "margaret" },
+          { id: "run", title: "Run shift", runner: "editor" },
           { id: "record", title: "Record results", runner: "rev", needs: ["run"], check: "submitted.md updated" },
         ],
       },
@@ -46,18 +46,18 @@ function setup() {
   manifest.ephemerals = [{ id: "manual", purpose: "Check the recorded results" }];
   workflow.steps.push({ id: "check", title: "Check results", runner: "manual" });
   const consumer = { ...squadManifest(), id: "consumer", coordinator: { id: "lead" },
-    sharedMembers: [{ id: "margaret", homeSquad: "career" }], workflows: [] };
+    sharedMembers: [{ id: "editor", homeSquad: "publishing" }], workflows: [] };
   manifest.coordinator.sharedWith = [consumer.id];
   const registry = createStaticRegistry([
-    { id: manifest.id, path: "/tmp/career/squad.json", manifest },
+    { id: manifest.id, path: "/tmp/publishing/squad.json", manifest },
     { id: consumer.id, path: "/tmp/consumer/squad.json", manifest: consumer },
   ]);
   const router = routerFor(registry);
-  const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
+  const target = { agentId: "editor", sessionKey: "agent:editor:main", sessionId: "chat-1", lifecycleRevision: "v1" };
   const ledger = openLedger(":memory:");
   onTestFinished(() => ledger.close());
   const notices = ledger.notificationState()!;
-  const initial = { id: "c-run", status: "todo", agentId: "margaret", labels: workflowCardLabels(workflow, "run", false),
+  const initial = { id: "c-run", status: "todo", agentId: "editor", labels: workflowCardLabels(workflow, "run", false),
     metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "run") } } };
   const startCard = vi.fn(async (cardId: string) => {
     expect(notices.target(`card:${cardId}`, manifest.id)).toMatchObject({ target });
@@ -67,7 +67,7 @@ function setup() {
   });
   const { deps } = harness({
     run: async () => boardList(initial),
-    readHostConfig: () => ({ agents: { list: [{ id: "margaret" }, { id: "rev" }] } }),
+    readHostConfig: () => ({ agents: { list: [{ id: "editor" }, { id: "rev" }] } }),
     createLinkedCard: async () => ({ ok: true, cardId: "c-record" }),
     startCard, ledger,
   }, manifest);
@@ -95,17 +95,17 @@ function setup() {
 describe("squad_workflow_run", () => {
   it("lists saved workflows in chat when workflowId is omitted", async () => {
     const h = setup();
-    const res = await h.call("margaret", {});
+    const res = await h.call("editor", {});
     expect(h.startWorkflow).not.toHaveBeenCalled();
     expect(res.content[0]!.text).toContain("shift-pipeline");
     expect(res.content[0]!.text).toContain("Shift pipeline");
     expect(res.content[0]!.text).toContain("verify: submitted.md updated");
-    expect(res.details).toMatchObject({ ok: true, squad: "career", workflows: [{ id: "shift-pipeline" }] });
+    expect(res.details).toMatchObject({ ok: true, squad: "publishing", workflows: [{ id: "shift-pipeline" }] });
   });
 
   it("starts a saved workflow immediately and binds created/reused cards to the calling session", async () => {
     const h = setup();
-    const res = await h.call("margaret", { workflowId: "shift-pipeline" });
+    const res = await h.call("editor", { workflowId: "shift-pipeline" });
     expect(h.startCard).toHaveBeenCalledOnce();
     expect(res.content[0]!.text).toContain("run 1 is active: 1 started (run), 1 created, 1 reused.");
     expect(res.details.guidance).toMatchObject([{ stepId: "check", runner: "manual" }]);
@@ -113,17 +113,17 @@ describe("squad_workflow_run", () => {
 
   it("resolves a borrowed worker's consumer squad and refuses to start from a worker session", async () => {
     const h = setup();
-    const session = "agent:margaret:clawsquads:consumer:card:assigned";
-    expect((await h.call("margaret", {}, session)).details).toMatchObject({ squad: "consumer", workflows: [] });
-    await expect(h.call("margaret", { workflowId: "shift-pipeline" }, session)).rejects.toThrow(/No workflow.*consumer/);
-    await expect(h.call("margaret", { workflowId: "shift-pipeline" },
-      "agent:margaret:clawsquads:career:card:assigned")).rejects.toThrow(/operator conversation/);
+    const session = "agent:editor:clawsquads:consumer:card:assigned";
+    expect((await h.call("editor", {}, session)).details).toMatchObject({ squad: "consumer", workflows: [] });
+    await expect(h.call("editor", { workflowId: "shift-pipeline" }, session)).rejects.toThrow(/No workflow.*consumer/);
+    await expect(h.call("editor", { workflowId: "shift-pipeline" },
+      "agent:editor:clawsquads:publishing:card:assigned")).rejects.toThrow(/operator conversation/);
     expect(h.startWorkflow).not.toHaveBeenCalled();
   });
 
   it("refuses unknown workflows and non-members cleanly", async () => {
     const h = setup();
-    await expect(h.call("margaret", { workflowId: "missing" })).rejects.toThrow(/No workflow "missing"/);
+    await expect(h.call("editor", { workflowId: "missing" })).rejects.toThrow(/No workflow "missing"/);
     await expect(h.call("outsider", {})).rejects.toThrow(/not a member/);
   });
 
@@ -131,30 +131,22 @@ describe("squad_workflow_run", () => {
     "looks up a Lobster checkpoint even when the workflow defaults to Workboard",
     async (handle) => {
       const h = setup();
-      await expect(h.call("margaret", { workflowId: "shift-pipeline", approve: false, ...handle }))
+      await expect(h.call("editor", { workflowId: "shift-pipeline", approve: false, ...handle }))
         .rejects.toThrow("No matching Lobster checkpoint in this squad");
     },
   );
 
-  it("reports non-Workboard engine outcomes accurately", async () => {
-    const manifest = squadManifest();
-    const registry = createStaticRegistry([{ id: manifest.id, path: "/tmp/career/squad.json", manifest }]);
-    const router = routerFor(registry);
-    const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
-    const cases: Array<[Record<string, unknown>, string]> = [
+  it("reports non-Workboard engine outcomes accurately", () => {
+    const cases: Array<[Parameters<typeof summarizeRunResult>[1], string]> = [
       [{ ok: true, engine: "direct", status: "ok", runId: "shift-pipeline-r1", completedSteps: ["run", "record"] }, "(direct) run shift-pipeline-r1: status `ok`, 2 completed (run, record)"],
       [{ ok: true, engine: "lobster", status: "needs_approval", output: [{ a: 1 }], requiresApproval: { prompt: "Ship?" } }, "Approval required: Ship?"],
       [{ ok: true, engine: "swarm", status: "exported", runId: "sw-1", runDir: "/tmp/sw-1" }, "bundle exported for run `sw-1` at /tmp/sw-1"],
       [{ ok: true, engine: "langgraph", status: "needs_approval", threadId: "th-1" }, "(langgraph) thread `th-1`: status `needs_approval`"],
     ];
     for (const [result, expected] of cases) {
-      let factory: ((ctx: OpenClawPluginToolContext) => { execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }> }> }) | undefined;
-      registerSquadWorkflowRunTool({ registerTool(f: typeof factory) { factory = f; } } as unknown as OpenClawPluginApi, {
-        router, captureSession: async () => target, startWorkflow: async () => result as never,
-      });
-      const res = await factory!({ agentId: "margaret", sessionKey: target.sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", { workflowId: "shift-pipeline" });
-      expect(res.content[0]!.text).toContain(expected);
-      expect(res.content[0]!.text).not.toContain("0 started, 0 created, 0 reused");
+      const text = summarizeRunResult("shift-pipeline", result).join("\n");
+      expect(text).toContain(expected);
+      expect(text).not.toContain("0 started, 0 created, 0 reused");
     }
   });
 
@@ -173,7 +165,7 @@ describe("squad_workflow_run", () => {
     manifest.workflows![0]!.steps[1]!.approval = { prompt: "Approve recording?" };
     const registry = createStaticRegistry([{ id: manifest.id, path: path.join(stateDir, "squad.json"), manifest }]);
     const router = routerFor(registry);
-    const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
+    const target = { agentId: "editor", sessionKey: "agent:editor:main", sessionId: "chat-1", lifecycleRevision: "v1" };
     const run = vi.fn(async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "step done" }] } }) }));
     const board = createInternalBoardPort({ manifest, stateDir: boardDir, run });
     const ledger = openLedger(":memory:");
@@ -184,7 +176,7 @@ describe("squad_workflow_run", () => {
       ledger,
       workboard: board,
       boardStateDir: boardDir,
-      readHostConfig: () => ({ agents: { list: [{ id: "margaret" }, { id: "rev" }] } }),
+      readHostConfig: () => ({ agents: { list: [{ id: "editor" }, { id: "rev" }] } }),
     }, manifest);
 
     let factory: ((ctx: OpenClawPluginToolContext) => { execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown> }> }) | undefined;
@@ -197,7 +189,7 @@ describe("squad_workflow_run", () => {
         runWorkflowApproveAction(deps, squad, input),
     });
     const call = (params: unknown, sessionKey = target.sessionKey) =>
-      factory!({ agentId: "margaret", sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", params);
+      factory!({ agentId: "editor", sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", params);
 
     const started1 = await runWorkflowStartAction(deps, manifest, { workflowId: "shift-pipeline", engine: "direct" });
     expect(started1).toMatchObject({ ok: true, engine: "direct", status: "needs_approval" });
@@ -218,7 +210,7 @@ describe("squad_workflow_run", () => {
     await expect(call({ workflowId: "shift-pipeline", approve: true })).rejects.toThrow(/requires a Direct `runId` or a Lobster/);
     await expect(call({ workflowId: "shift-pipeline", approve: true, stepId: "record" })).rejects.toThrow(/requires a Direct `runId` or a Lobster/);
     await expect(call({ workflowId: "shift-pipeline", approve: true, runId: runId1, token: "tok-123" })).rejects.toThrow(/either Direct or Lobster/);
-    await expect(call({ workflowId: "shift-pipeline", approve: true, token: "tok-123" }, "agent:margaret:clawsquads:career:card:assigned")).rejects.toThrow(/operator conversation/);
+    await expect(call({ workflowId: "shift-pipeline", approve: true, token: "tok-123" }, "agent:editor:clawsquads:publishing:card:assigned")).rejects.toThrow(/operator conversation/);
 
     await expect(call({ workflowId: "shift-pipeline", approve: true, runId: "shift-pipeline-r999" })).rejects.toThrow(/Could not approve workflow shift-pipeline:/);
 
@@ -226,6 +218,6 @@ describe("squad_workflow_run", () => {
     registerSquadWorkflowRunTool({ registerTool(f: typeof factory) { noDepFactory = f; } } as unknown as OpenClawPluginApi, {
       router, captureSession: async () => target, startWorkflow: async () => ({ ok: true }),
     });
-    await expect(noDepFactory!({ agentId: "margaret", sessionKey: target.sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", { workflowId: "shift-pipeline", approve: true, token: "tok" })).rejects.toThrow(/not available/);
+    await expect(noDepFactory!({ agentId: "editor", sessionKey: target.sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", { workflowId: "shift-pipeline", approve: true, token: "tok" })).rejects.toThrow(/not available/);
   });
 });

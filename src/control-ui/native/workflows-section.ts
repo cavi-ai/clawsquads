@@ -1,6 +1,6 @@
 import { el, errorText, showWorkflowStart } from "./dom.js";
-import type { SquadPayload, WorkflowStartResponse } from "./payloads.js";
-import { assignmentSession } from "./session-work.js";
+import type { SquadPayload } from "./payloads.js";
+import { startSessionWorkflow } from "./session-work.js";
 import type { SquadPanelView } from "./squad-panel.js";
 
 type Workflow = SquadPayload["workflows"][number];
@@ -111,11 +111,8 @@ function workflowRow(view: WorkflowView, squadId: string, workflowId: string, st
     status.classList.remove("cs-native-status--error");
     status.textContent = `Starting ${name.textContent}…`;
     try {
-      const origin = await assignmentSession(view.ctx.host, view.ctx.props);
-      if (!view.isCurrent(seq)) return;
-      if (!view.ctx.host.connection.canWrite) throw new Error("You no longer have access to start workflows.");
-      const result = await view.ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId, workflowId, ...origin });
-      if (!view.isCurrent(seq)) return;
+      const result = await startSessionWorkflow(view.ctx, squadId, workflowId, () => view.isCurrent(seq));
+      if (!result || !view.isCurrent(seq)) return;
       showWorkflowStart(status, result);
       refresh();
     } catch (error) {

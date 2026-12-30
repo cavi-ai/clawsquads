@@ -130,6 +130,7 @@ export function directRunStale(state: DirectWorkflowRunState, binding: ReturnTyp
 }
 
 export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir?: string, now = Date.now()): Promise<{
+  empty: boolean;
   approvals: SavedDirectApproval[];
   pendingMirrors: Map<string, SavedDirectApproval>;
   interrupted: DirectRunIdentity[];
@@ -138,8 +139,8 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
   const approvals: SavedDirectApproval[] = [];
   const pendingMirrors = new Map<string, SavedDirectApproval>();
   const interrupted: DirectRunIdentity[] = [];
-  if (!workflows.size) return { approvals, pendingMirrors, interrupted };
-  for (const id of await runFiles(directRunsDir(manifest.id, stateDir))) {
+  const files = workflows.size ? await runFiles(directRunsDir(manifest.id, stateDir)) : [];
+  for (const id of files) {
     if (!SAFE_RUN_ID_RE.test(id)) continue;
     const file = runStatePath(manifest.id, id, stateDir);
     let state = await readRunFile(file).catch(() => undefined);
@@ -169,5 +170,5 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
       }
     }
   }
-  return { approvals: approvals.sort((a, b) => b.run - a.run), pendingMirrors, interrupted: interrupted.sort((a, b) => b.run - a.run) };
+  return { empty: !files.length, approvals: approvals.sort((a, b) => b.run - a.run), pendingMirrors, interrupted: interrupted.sort((a, b) => b.run - a.run) };
 }

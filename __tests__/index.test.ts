@@ -256,6 +256,7 @@ describe("plugin entry", () => {
       { id: "clawsquads", surface: "tab", label: "ClawSquads", group: "control", path: "/plugins/clawsquads/panel", icon: "users" },
       { id: "squad-overview", surface: "widget", label: "Squad overview", requiredScopes: ["operator.read"] },
       { id: "workflow-dag", surface: "widget", label: "Workflow DAG", requiredScopes: ["operator.read"] },
+      { id: "squad-notice", surface: "inline", version: 1, label: "Squad update", requiredScopes: ["operator.read"] },
     ]);
     expect(registered.gatewayMethods.map((entry) => entry.method)).toEqual([...CLAWSQUADS_GATEWAY_METHODS, "clawsquads.openshell.verify"]);
     expect(registered.gatewayMethods.filter((entry) => entry.scope === "operator.admin")).toEqual([

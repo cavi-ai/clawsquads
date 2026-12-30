@@ -16,6 +16,8 @@ import {
 } from "../../src/workflow/direct/direct-runner.js";
 import { isWorkflowApprovalHeld, workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { directEngineAdapter } from "../../src/workflow/adapters/direct-adapter.js";
+import { bindingFor } from "../../src/workflow/approval-prompt.js";
+import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 import { readDirectRunCheckpoints } from "../../src/workflow/direct/direct-state.js";
 import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
@@ -197,6 +199,32 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(await resumeDirectWorkflow({ ...options, runId: "prepare-r1", approved: true, stepId: "constructor" }))
       .toMatchObject({ status: "ok", completedSteps: ["constructor", "review"] });
     expect(calls[1]![calls[1]!.indexOf("--message") + 1]).toContain("constructor: compiled");
+  });
+
+  it("checks a CLI run-only cancellation against an opening prompt without choosing an ambiguous approval", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-review-"));
+    dirs.push(stateDir);
+    const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
+    ledgers.push(ledger);
+    const workflow: SquadWorkflow = { id: "publish", steps: [
+      { id: "check", title: "Check", runner: "builder", approval: { prompt: "Check?" } },
+      { id: "send", title: "Send", runner: "lead", needs: ["check"], approval: { prompt: "Send?" } },
+    ] };
+    const manifest = squad({ workflows: [workflow], sandbox: { enabled: false } });
+    const context = { manifest, workflow, stateDir, run: openclawCliRunner() };
+    expect(await runDirectWorkflow(context)).toMatchObject({ status: "needs_approval" });
+    const [gate] = (await readDirectRunCheckpoints(manifest, stateDir)).approvals;
+    if (!gate) throw new Error("Expected a saved approval");
+    const notices = ledger.notificationState()!;
+    const now = Date.now();
+    expect(notices.reserve(bindingFor(manifest.id, gate), now + 60_000, now)).toBe(true);
+    const resume = (approved: boolean) => directEngineAdapter.resume!({
+      ...context, approved, args: { runId: gate.runId, ledger },
+    });
+    expect(await resume(true)).toMatchObject({ ok: false, errors: [expect.stringContaining("multiple gates")] });
+    expect(await resume(false)).toMatchObject({ ok: false, errors: [expect.stringContaining("request is opening")] });
+    expect(await loadDirectWorkflowRun(manifest.id, gate.runId, stateDir))
+      .toMatchObject({ status: "needs_approval", pendingApproval: { stepId: "check" } });
   });
 
   it("requires an explicit gate for multi-approval runs, including retries", async () => {

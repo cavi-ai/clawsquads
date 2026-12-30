@@ -188,6 +188,7 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       {
         run,
         callGateway: ctx.directGateway,
+        resolveWorkflowPrompt: deps.resolveWorkflowPrompt,
         readAgentSkills,
         readModelCatalog: async (agentId) => {
           if (agentId) return listHostModelsFull(run, { agentId, callGateway: ctx.directGateway });

@@ -35,7 +35,7 @@ export type SquadWorkflowRunToolDeps = {
   ) => Promise<PanelActionResult>;
 };
 
-function summarizeRunResult(workflowId: string, result: Extract<PanelActionResult, { ok: true }>, fallbackStatus = "ok"): string[] {
+export function summarizeRunResult(workflowId: string, result: Extract<PanelActionResult, { ok: true }>, fallbackStatus = "ok"): string[] {
   const started = Array.isArray(result.started) ? result.started : [];
   const created = Array.isArray(result.created) ? result.created : [];
   const reused = Array.isArray(result.reused) ? result.reused : [];

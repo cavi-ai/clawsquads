@@ -430,6 +430,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       host,
       proposalOutcome: notifications.outcome,
       onBoardRead: notifications.onBoardRead,
+      resolveWorkflowPrompt: notifications.resolveWorkflowPrompt,
       workboardSessionBoard,
       checkBoard: notifications.checkBoard,
       registry,
@@ -461,22 +462,26 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       logger: api.logger,
     });
     // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
+    const sessionLookup = {
+      workboardSessionBoard,
+      squadForId: (id: string) => registry.get(id)?.manifest ?? null,
+      isAuthorizedConsumer: (agentId: string, consumerSquadId: string) => isAuthorizedConsumer(registry, agentId, consumerSquadId),
+      squadIds: () => router.squadIds(),
+    };
     registerSquadWorkboardTools(api, {
+      ...sessionLookup,
       run,
       onAssignment: notifications.onAssignment,
       canDecideCard: notifications.canDecideCard,
       decideCard: panel.decideCard,
-      workboardSessionBoard,
       readHostConfig,
       squadForMember: (member) => registry.byMember(member)?.manifest ?? null,
-      squadForId: (id) => registry.get(id)?.manifest ?? null,
-      isAuthorizedConsumer: (agentId, consumerSquadId) => isAuthorizedConsumer(registry, agentId, consumerSquadId),
-      squadIds: () => router.squadIds(),
       ledger,
       callGateway,
     });
     // A workflow step that needs approval is not assigned until the approval is recorded.
     registerWorkflowAssignGate(api, {
+      ...sessionLookup,
       hasPendingApproval: notifications.hasPendingApproval,
       callGateway,
       readHostConfig,

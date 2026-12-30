@@ -63,7 +63,10 @@ function createLiveViews(wiring: PanelWiring, deps: ControlUiPanelDeps, checkSou
         Object.fromEntries(listFirstClassMembers(manifest).map((m) => [m.id, resolveMemberWorkspace(manifest, m.id)])),
         {
           run,
-          workboard: boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: readHostConfig(), openclawWorkboard: deps.host?.workboard }),
+          workboard: boardPortFor(manifest, {
+            run, callGateway: directGateway, hostConfig: readHostConfig(), openclawWorkboard: deps.host?.workboard,
+            ledger, squadForMember: (id) => deps.registry.byMember(id)?.manifest,
+          }),
           onBoardRead: deps.onBoardRead,
           readHostAgents: host.listAgents,
           readLibraryConfig: host.libraryConfig,

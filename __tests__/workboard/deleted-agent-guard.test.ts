@@ -19,10 +19,10 @@ import { harness } from "../helpers/panel-actions-harness.js";
 function manifest(): SquadManifest {
   return {
     schemaVersion: 1,
-    id: "career",
-    sharedDir: "/srv/squads/career/shared",
-    privateRoot: "/srv/squads/career/private",
-    coordinator: { id: "margaret" },
+    id: "publishing",
+    sharedDir: "/srv/squads/publishing/shared",
+    privateRoot: "/srv/squads/publishing/private",
+    coordinator: { id: "editor" },
     specialists: [{ id: "rev-deleted" }],
     ephemerals: [],
     sandbox: { enabled: false },
@@ -35,7 +35,7 @@ function manifest(): SquadManifest {
   };
 }
 
-const configWithoutRev = { agents: { list: [{ id: "margaret" }] } };
+const configWithoutRev = { agents: { list: [{ id: "editor" }] } };
 
 async function makeTempDir(prefix: string): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -46,9 +46,9 @@ async function makeTempDir(prefix: string): Promise<string> {
 describe("deleted host agent dispatch guard", () => {
   it("flags agents absent from a declared host registry and allows undeclared registries", () => {
     expect(deletedHostAgentReason({}, "rev-deleted")).toBeUndefined();
-    expect(deletedHostAgentReason(configWithoutRev, "margaret")).toBeUndefined();
+    expect(deletedHostAgentReason(configWithoutRev, "editor")).toBeUndefined();
     expect(deletedHostAgentReason(configWithoutRev, "rev-deleted")).toContain('"rev-deleted"');
-    expect(deletedHostAgentReason({ agents: { entries: { margaret: {} } } }, "rev-deleted")).toContain("no longer configured in OpenClaw");
+    expect(deletedHostAgentReason({ agents: { entries: { editor: {} } } }, "rev-deleted")).toContain("no longer configured in OpenClaw");
   });
 
   it("refuses squad_assign when target agent was deleted from OpenClaw config", async () => {
@@ -65,13 +65,13 @@ describe("deleted host agent dispatch guard", () => {
     } as unknown as OpenClawPluginApi;
     registerSquadWorkboardTools(api, {
       readHostConfig: () => configWithoutRev,
-      squadForMember: (m) => (m === "margaret" || m === "rev-deleted" ? squad : null),
+      squadForMember: (m) => (m === "editor" || m === "rev-deleted" ? squad : null),
       squadIds: () => [squad.id],
       run,
       workboard: board,
     });
     await expect(
-      registered.get("squad_assign")!({ agentId: "margaret" }).execute("t1", { member: "rev-deleted", task: "Recover LinkedIn" }),
+      registered.get("squad_assign")!({ agentId: "editor" }).execute("t1", { member: "rev-deleted", task: "Recover catalog" }),
     ).rejects.toThrow(/no longer configured in OpenClaw/);
     expect(run).not.toHaveBeenCalled();
     expect(await board.listCards(squad.id)).toEqual({ ok: true, value: [] });
@@ -147,7 +147,7 @@ describe("deleted host agent dispatch guard", () => {
     registerOpsCommands(branch("clawsquads") as unknown as CliCommand, ctx);
 
     await expect(
-      registered.get("assign")!({ manifest: manifestPath, member: "rev-deleted", task: "Recover LinkedIn" }),
+      registered.get("assign")!({ manifest: manifestPath, member: "rev-deleted", task: "Recover catalog" }),
     ).rejects.toThrow(/rev-deleted.*no longer configured in OpenClaw/);
     expect(run).not.toHaveBeenCalled();
   });
@@ -159,12 +159,12 @@ describe("deleted host agent dispatch guard", () => {
     const workboard = createInternalBoardPort({ manifest: squad, stateDir: dir, run });
 
     const result = await pingMembers(squad, run, configWithoutRev, { workboard });
-    expect(result.created).toEqual([{ member: "margaret", cardId: expect.any(String) }]);
+    expect(result.created).toEqual([{ member: "editor", cardId: expect.any(String) }]);
     expect(result.failed).toEqual([
       { member: "rev-deleted", error: expect.stringMatching(/rev-deleted.*no longer configured in OpenClaw/) },
     ]);
     const listed = await workboard.listCards(squad.id);
-    expect(listed.ok && listed.value.map((card) => card.agentId)).toEqual(["margaret"]);
+    expect(listed.ok && listed.value.map((card) => card.agentId)).toEqual(["editor"]);
   });
 
   it("refuses runWorkflowStartAction with direct engine before invoking the adapter when a step runner was deleted", async () => {

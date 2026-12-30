@@ -94,7 +94,7 @@ describe("voice action capability", () => {
 describe("registerControlUiPanel", () => {
   it("registers a 'tab' control-UI descriptor pointing at the panel path plus native widget descriptors", () => {
     const { descriptors } = harness(one());
-    expect(descriptors).toHaveLength(3);
+    expect(descriptors).toHaveLength(4);
     expect(descriptors[0]).toMatchObject({
       id: "clawsquads",
       surface: "tab",
@@ -105,6 +105,7 @@ describe("registerControlUiPanel", () => {
     expect(descriptors.slice(1)).toEqual([
       { id: "squad-overview", surface: "widget", label: "Squad overview", requiredScopes: ["operator.read"] },
       { id: "workflow-dag", surface: "widget", label: "Workflow DAG", requiredScopes: ["operator.read"] },
+      { id: "squad-notice", surface: "inline", version: 1, label: "Squad update", requiredScopes: ["operator.read"] },
     ]);
   });
 
