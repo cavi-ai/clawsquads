@@ -16,6 +16,7 @@ import fs from "node:fs/promises";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { PanelActionDeps } from "../actions/types.js";
 import type { CardDecision } from "../workboard/card-outcome.js";
+import { SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION } from "../workboard/notice-format.js";
 import { CLIP_PATH, createClipHandler } from "../clip/route.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import type { BlockedAllow } from "../host/openshell/openshell-ask.js";
@@ -198,6 +199,13 @@ function registerPanelDescriptors(api: OpenClawPluginApi): void {
     id: "workflow-dag",
     surface: "widget",
     label: "Workflow DAG",
+    requiredScopes: ["operator.read"],
+  });
+  api.session.controls.registerControlUiDescriptor({
+    id: SQUAD_NOTICE_TYPE,
+    surface: "inline",
+    version: SQUAD_NOTICE_VIEW_VERSION,
+    label: "Squad update",
     requiredScopes: ["operator.read"],
   });
 }

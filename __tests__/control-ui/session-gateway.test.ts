@@ -5,9 +5,15 @@ import { DatabaseSync } from "node:sqlite";
 
 it("refuses a rotated workflow session before creating any card", async () => {
   const { call, session, ledgerPath, decide, diagnostics } = await sessionGateway();
+  const catalog = await call("plugins.controlUi.list");
   const squadId = "studio";
   const status = () => call<SquadStatusResponse>("clawsquads.squad.status", { squadId });
   const before = await status();
+  if (!catalog.inlineViews) {
+    const after = await call("plugins.controlUi.list");
+    throw new Error(JSON.stringify({ catalog, after, gateway: diagnostics() }));
+  }
+  expect(catalog.inlineViews).toContainEqual({ pluginId: "clawsquads", id: "squad-notice", version: 1, label: "Squad update" });
   expect(before.squad?.name).toBe("Studio Ops");
   expect(before.squad?.live?.cardsBlocked).toBe(0);
   expect(before.squad?.live?.cardsReview).toBe(1);
