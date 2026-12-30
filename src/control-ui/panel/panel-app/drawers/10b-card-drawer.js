@@ -262,11 +262,11 @@ export function renderCardDrawer() {
   var now = Date.now();
   var name = c.agentId ? displayNameOf(c.agentId) : "Nobody";
   var teachHtml = "";
-  if (loaded && c.status === "done") {
+  if (loaded && c.status === "done" && c.agentId) {
     teachHtml =
       state.teachFor === c.id
         ? '<div class="teach">' + renderTeachForm(c) + "</div>"
-        : '<div class="cact"><button type="button" class="btn" data-teach-open="1">Teach ' + esc(c.agentId ? displayNameOf(c.agentId) : "unassigned") + "</button></div>";
+        : '<div class="cact"><button type="button" class="btn" data-teach-open="1">Teach ' + esc(displayNameOf(c.agentId)) + "</button></div>";
   }
   var buttons = cardDrawerButtons(c);
   var story = cardStory(c, now);

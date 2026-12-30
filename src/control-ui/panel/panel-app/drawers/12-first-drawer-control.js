@@ -1,7 +1,7 @@
 import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
 import { diffJourney } from "../../../../tab-rules/journey.js";
 import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
-import { SESSION_EXPIRED, SNAPSHOT, VIEWS, focusActiveSubtab, primaryNavView, renderSwitcher, renderTier2Bar, sharedServicesCount, squadQuery, state, updatedLine } from "../core/01-squad-query.js";
+import { SESSION_EXPIRED, SNAPSHOT, VIEWS, focusActiveSubtab, primaryNavView, renderSwitcher, renderTier2Bar, sharedServicesCount, squadQuery, squadTitle, state, updatedLine } from "../core/01-squad-query.js";
 import { SKIN_CUSTOMIZE_SENTINEL } from "../core/01b-creature-face.js";
 import { applyCardPatches, preservedWorkTask } from "../forms/02b-preserved-work-task.js";
 import { displayNameOf, journeyFromLive, newestDoneCardDetail, victory, victoryFired, victoryMark, victoryMode } from "../journey/03-card-retry-button.js";
@@ -215,7 +215,51 @@ function drawerKeyOf(s) {
   if (!(s.node || s.add || s.move || s.cardView)) return "";
   return (s.node || "") + "|" + (s.add || "") + "|" + (s.move || "") + "|" + (s.cardView || "");
 }
+var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
+function escCss(val) {
+  return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(val) : String(val).replace(/["\\]/g, "\\$&");
+}
+function captureViewFocus(el) {
+  if (!el) return null;
+  var saved = { scrollTop: el.scrollTop || 0, selector: "", caret: null, kScrollLeft: 0, kScrollTop: 0 };
+  var kcols = el.querySelector && el.querySelector(".kcols");
+  if (kcols) { saved.kScrollLeft = kcols.scrollLeft || 0; saved.kScrollTop = kcols.scrollTop || 0; }
+  var active = typeof document !== "undefined" ? document.activeElement : null;
+  if (!active || !el.contains || !el.contains(active)) return saved;
+  if (active.matches && active.matches("summary") && active.parentElement && active.parentElement.hasAttribute("data-keep")) {
+    saved.selector = 'details[data-keep="' + escCss(active.parentElement.getAttribute("data-keep")) + '"] > summary';
+    return saved;
+  }
+  for (var i = 0; i < VIEW_FOCUS_ATTRS.length; i++) {
+    var attr = VIEW_FOCUS_ATTRS[i];
+    if (!active.hasAttribute || !active.hasAttribute(attr)) continue;
+    saved.selector = (active.localName || "*") + "[" + attr + '="' + escCss(active.getAttribute(attr)) + '"]';
+    if (typeof active.selectionStart === "number") saved.caret = [active.selectionStart, active.selectionEnd];
+    break;
+  }
+  return saved;
+}
+function restoreViewFocus(el, saved) {
+  if (!el || !saved) return;
+  if (saved.scrollTop) el.scrollTop = saved.scrollTop;
+  var kcols = el.querySelector && el.querySelector(".kcols");
+  if (kcols) {
+    if (saved.kScrollLeft) kcols.scrollLeft = saved.kScrollLeft;
+    if (saved.kScrollTop) kcols.scrollTop = saved.kScrollTop;
+  }
+  if (!saved.selector) return;
+  var next = el.querySelector && el.querySelector(saved.selector);
+  if (!next || next.disabled) return;
+  var details = next.closest && next.closest("details");
+  if (details && !(next.matches && next.matches("summary"))) details.open = true;
+  if (typeof next.focus === "function") next.focus({ preventScroll: true });
+  if (saved.caret && typeof next.setSelectionRange === "function") {
+    try { next.setSelectionRange(saved.caret[0], saved.caret[1]); } catch (e) { /* no caret on this input type */ }
+  }
+}
 function refreshSquadView() {
+  var view = document.getElementById("view-fight");
+  var saved = captureViewFocus(view);
   var active = document.activeElement;
   var workEl = document.querySelector('[data-work="task"]');
   var workFocused = active === workEl;
@@ -226,7 +270,7 @@ function refreshSquadView() {
   var pfCaret = pfKey && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   var skillKept = skillBlockKept();
   var diffCaret = reviewDraftCaret();
-  document.getElementById("view-fight").innerHTML = renderSquad();
+  view.innerHTML = renderSquad();
   restoreSkillBlock(skillKept);
   reviewDraftRestore(diffCaret);
   var newWorkEl = document.querySelector('[data-work="task"]');
@@ -246,6 +290,10 @@ function refreshSquadView() {
         try { nextPf.setSelectionRange(pfCaret[0], pfCaret[1]); } catch (e) { /* no caret on select */ }
       }
     }
+  } else if (!workFocused) {
+    restoreViewFocus(view, saved);
+  } else if (saved && saved.scrollTop) {
+    view.scrollTop = saved.scrollTop;
   }
   batonSettle();
   campSettle();
@@ -255,20 +303,10 @@ var VIEW_HTML = Object.create(null);
 function setViewHtmlIfChanged(el, html) {
   if (!el) return;
   if (VIEW_HTML[el.id] === html && el.firstElementChild) return;
-  var active = document.activeElement;
-  var keepPrompt = active && el.contains(active) && active.matches && active.matches("[data-dashboard-prompt]");
-  var promptCaret = keepPrompt && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+  var saved = captureViewFocus(el);
   VIEW_HTML[el.id] = html;
   el.innerHTML = html;
-  if (keepPrompt) {
-    var nextPrompt = el.querySelector("[data-dashboard-prompt]");
-    if (nextPrompt && !nextPrompt.disabled) {
-      nextPrompt.focus({ preventScroll: true });
-      if (promptCaret && typeof nextPrompt.setSelectionRange === "function") {
-        try { nextPrompt.setSelectionRange(promptCaret[0], promptCaret[1]); } catch (e) { /* no caret */ }
-      }
-    }
-  }
+  restoreViewFocus(el, saved);
 }
 export function render(discardDrawerDraft, fromPoll) {
   // Only carry drawer field values across a re-render of the *same* target (an error retry, a
@@ -429,6 +467,12 @@ export function render(discardDrawerDraft, fromPoll) {
   libraryAfterRender();
   inferenceAfterRender();
   if (focusedSubtab && document.activeElement === document.body) focusActiveSubtab();
+  try {
+    if (typeof window !== "undefined" && window.name === "clawsquads-ready:" + SNAPSHOT.squad.id) {
+      window.name = "";
+      victory("banner", null, { title: "SQUAD READY", sub: squadTitle(SNAPSHOT), quiet: false });
+    }
+  } catch (e) { /* frame forbids window.name */ }
 }
 
 /** Tells the gateway this squad's tab is open and whether it is in view, at most once a minute and at once when it

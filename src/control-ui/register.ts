@@ -357,6 +357,17 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
       runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
         ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId }
         : gate, { approvalVia: "prompt" }),
+    denyGate: (manifest: SquadManifest, gate: ReviewGate) =>
+      runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
+        ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId, approved: false, cancel: true }
+        : { ...gate, approved: false, cancel: true }, { approvalVia: "prompt" }),
+    approveWorkflow: (
+      manifest: SquadManifest,
+      args: Record<string, unknown>,
+      authorizeAssignment?: NonNullable<PanelActionDeps["authorizeAssignment"]>,
+    ) =>
+      runBoardWrite(gatewayDeps, manifest, "workflow-approve", args,
+        authorizeAssignment ? { authorizeAssignment } : {}),
     startWorkflow: (manifest: SquadManifest, workflowId: string, authorizeAssignment: NonNullable<PanelActionDeps["authorizeAssignment"]>) =>
       runBoardWrite(gatewayDeps, manifest, "workflow-start", { workflowId }, { authorizeAssignment }),
     allowBlocked: (manifest: SquadManifest, args: BlockedAllow) =>

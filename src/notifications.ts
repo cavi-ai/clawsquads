@@ -105,6 +105,7 @@ type NoticeRuntime = {
   api: OpenClawPluginApi;
   deps: NotificationDeps;
   active: Set<string>;
+  activeProposals: Set<string>;
   retries: Map<string, ReturnType<typeof setTimeout>>;
   warn: (message: string) => void;
   state: () => NotificationState | undefined;
@@ -152,18 +153,27 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (existing.attempts !== 1) return;
     if (existing.expires > now) return rt.retry(key, existing.expires - now, () => rt.checkBoard(squad));
   }
-  const origin = (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
-    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined) ??
-    db.target(`squad:${squad}`, squad)?.target;
+  const promptRoute = `gate:${key}`;
+  const bound = db.target(promptRoute, squad)?.target ??
+    (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
+    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined);
+  const fallback = bound || existing ? undefined : db.target(`squad:${squad}`, squad)?.target;
+  const liveFallback = fallback && await rt.capture(fallback);
+  if (rt.isStopped() || rt.active.has(key)) return;
+  const origin = bound ?? (fallback && sameSession(fallback, liveFallback) ? {
+    ...fallback, localOnly: fallback.localOnly || liveFallback?.localOnly,
+  } : undefined);
   const local = manifest.modelRouting === "local-only" || !!origin?.localOnly;
   const title = gate.title || gate.stepId;
-  const review = () => {
-    if (origin) rt.postFormatted(db, `review:${key}`, origin, local, {
-      kind: "gate", tone: "warning", status: "Review required", title,
-      squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId,
-      body: [gate.prompt, local ? "Local-only review required." : "No decision recorded."].filter(Boolean).join("\n\n"),
-    }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "pending") : undefined });
+  const postGateNotice = (prefix: string, isLocal: boolean, tone: NoticeTone, status: string, event: string, body?: string) => {
+    if (origin) rt.postFormatted(db, `${prefix}:${key}`, origin, isLocal, {
+      kind: "gate", tone, status, title, squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId, body,
+    }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, event) : undefined });
   };
+  const review = () => postGateNotice(
+    "review", local, "warning", "Review required", "pending",
+    [gate.prompt, local ? "Local-only review required." : "No decision recorded."].filter(Boolean).join("\n\n"),
+  );
   if (local || (existing?.id && existing.expires <= now)) {
     if (existing?.id) settle();
     return review();
@@ -173,11 +183,12 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
   rt.active.add(key);
   try {
     const options = { scopes: ["operator.approvals" as const], fallbackToCli: false };
-    const session = origin && await rt.capture(origin);
+    const session = bound ? await rt.capture(bound) : origin && liveFallback;
     const current = rt.deps.registry.get(squad)?.manifest;
     if (rt.isStopped()) return;
     if (!current || current.modelRouting === "local-only" || rt.decided(squad, gate) ||
-        (origin && session?.lifecycleRevision !== origin.lifecycleRevision)) return settle(current);
+        (origin && !sameSession(origin, session))) return settle(current);
+    if (origin && !bound) db.remember(promptRoute, squad, origin, now);
     let reply: ApprovalReply;
     if (existing?.id) {
       reply = { status: "accepted", id: existing.id };
@@ -207,34 +218,33 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
       if (reply?.id !== id) throw new Error("Mismatched approval ID");
     }
     if (rt.isStopped()) return;
-    const rotated = origin && (await rt.capture(origin))?.lifecycleRevision !== origin.lifecycleRevision;
+    const rotated = origin && !sameSession(origin, await rt.capture(origin));
     if (rt.isStopped()) return;
     const latest = rt.deps.registry.get(squad)?.manifest;
     if (rotated || !latest || latest.modelRouting === "local-only" || rt.decided(squad, gate)) return settle(latest);
     if (reply.decision === "allow-once") {
       const result = await rt.deps.approveGate(latest, gate);
       if (!result.ok) {
-        if (origin) rt.postFormatted(db, `failed:${key}`, origin, local, {
-          kind: "gate", tone: "danger", status: "Action failed", title,
-          squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId,
-          body: "Could not apply the decision. Check the latest task status here before trying again.",
-        }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "unresolved") : undefined });
+        postGateNotice("failed", local, "danger", "Action failed", "unresolved",
+          "Could not apply the decision. Check the latest task status here before trying again.");
         rt.warn(`could not apply approved action for ${squad}`);
-      } else if (origin) {
-        rt.postFormatted(db, `applied:${key}`, origin, true, {
-          kind: "gate", tone: "success", status: "Approved", title,
-          squadId: squad, squadName: manifest.name ?? squad, cardId: gate.cardId,
-        }, { squad, systemEvent: gate.cardId ? cardContext(squad, gate.cardId, "approved") : undefined });
+      } else {
+        postGateNotice("applied", true, "success", "Approved", "approved");
       }
     } else if (reply.decision === "deny") {
+      const cancelled = "runId" in gate
+        ? await cancelDirectGate(rt, latest, gate)
+        : rt.deps.denyGate ? await rt.deps.denyGate(latest, gate) : { ok: true as const };
+      if (!cancelled.ok) {
+        postGateNotice("failed", local, "danger", "Action failed", "unresolved",
+          "Could not cancel the denied step. Check the latest task status here before trying again.");
+        rt.warn(`could not cancel denied ${"runId" in gate ? "direct " : ""}gate for ${squad}`);
+        return;
+      }
       rt.deps.ledger.recordWorkflowApproval({
         squad, workflow: gate.workflowId, run: gate.run, step: gate.stepId, binding: decisionKey(gate),
         decision: "denied", via: "prompt", requested_by: null, at: Date.now(),
       });
-      if ("runId" in gate) {
-        const cancelled = await cancelDirectGate(rt, latest, gate);
-        if (!cancelled.ok) rt.warn(`could not cancel denied direct gate for ${squad}`);
-      }
     } else if (Date.now() >= expires) {
       settle(latest);
       return review();
@@ -280,7 +290,7 @@ async function processCardEvents(rt: NoticeRuntime, db: NotificationState, manif
     const attempt = `review-sent:${card.id}:${outcome.startedAt ?? outcome.runId ?? card.createdAt ?? card.updatedAt}`;
     if (!db.hasNotice(attempt) && typeof card.updatedAt === "number" && card.updatedAt >= route.created) {
       rt.postFormatted(db, attempt, route.target, true, {
-        ...cardNoticeBase, tone: "info", status: "Ready for review",
+        ...cardNoticeBase, body: outcome.reviewSummary ?? outcome.result, tone: "info", status: "Ready for review",
       }, { squad: manifest.id, systemEvent: cardContext(manifest.id, card.id, "review") });
     }
   }
@@ -341,18 +351,11 @@ function createNotificationTransport(
 
   function retry(key: string, delay: number, action: () => void) {
     if (isStopped() || retries.has(key)) return;
-    const timer = setTimeout(() => {
-      retries.delete(key);
-      if (!isStopped()) action();
-    }, delay);
+    const timer = setTimeout(() => { retries.delete(key); if (!isStopped()) action(); }, delay);
     timer.unref();
     retries.set(key, timer);
   }
-
-  function clearRetries() {
-    for (const timer of retries.values()) clearTimeout(timer);
-    retries.clear();
-  }
+  function clearRetries() { for (const timer of retries.values()) clearTimeout(timer); retries.clear(); }
 
   async function capture({ agentId, sessionKey, sessionId }: Origin): Promise<PendingNotice["target"] | undefined> {
     if (!agentId || !sessionKey) return undefined;
@@ -363,25 +366,22 @@ function createNotificationTransport(
     return target;
   }
 
-  async function send(db: NotificationState, id: string, notice: PendingNotice) {
-    const { target } = notice;
+  async function send(db: NotificationState, id: string, noticeInput: PendingNotice) {
+    const { target } = noticeInput;
     const generation = await api.runtime.system.captureSessionGeneration({ agentId: target.agentId, sessionKey: target.sessionKey });
     if (isStopped()) return true;
-    const manifest = notice.squad === undefined ? undefined : deps.registry.get(notice.squad)?.manifest;
-    const local = notice.local || (notice.squad !== undefined && (!manifest || manifest.modelRouting === "local-only"));
-    const params = sessionNotice(id, { ...notice, local, systemEvent: db.delivery(id) ? undefined : notice.systemEvent }, generation);
-    if (!params) {
-      db.complete(id, "skipped");
-      return true;
-    }
-    const result = await api.runtime.system.postSessionNotice(params);
-    const action = recordNoticeResult(db, id, result, params.deliver ? "channel" : "transcript");
+    const manifest = noticeInput.squad === undefined ? undefined : deps.registry.get(noticeInput.squad)?.manifest;
+    const local = noticeInput.local || (noticeInput.squad !== undefined && (!manifest || manifest.modelRouting === "local-only"));
+    const notice = sessionNotice(id, { ...noticeInput, local, systemEvent: db.delivery(id) ? undefined : noticeInput.systemEvent }, generation);
+    if (!notice) { db.complete(id, "skipped"); return true; }
+    const result = await api.runtime.system.postSessionNotice(notice);
+    const action = recordNoticeResult(db, id, result, notice.deliver ? "channel" : "transcript");
     if (action === "fallback") {
-      const { deliver: _, systemEvent: _event, ...localParams } = params;
+      const { deliver: _, systemEvent: _event, ...localParams } = notice;
       const fallback = await api.runtime.system.postSessionNotice(localParams);
       return recordNoticeResult(db, id, fallback, "fallback") === "complete";
     }
-    if (params.deliver && result.status === "posted" && !result.delivered) {
+    if (notice.deliver && result.status === "posted" && !result.delivered) {
       api.logger.debug?.("clawsquads: OpenClaw posted the notice to the session transcript only");
     }
     return action === "complete";
@@ -447,13 +447,12 @@ async function promptForWorkflowProposal(
   previous?: SquadWorkflow,
 ): Promise<"requested" | "saved" | "rejected" | "workshop"> {
   const digest = proposalDigest(entry);
+  const proposalKey = `${manifest.id}:${digest}`;
+  if (rt.activeProposals.has(proposalKey)) return "requested";
+  rt.activeProposals.add(proposalKey);
   const wf = entry.workflow;
   const title = wf.name ?? wf.id;
-  const detail = formatWorkflowProposalDetail(manifest, wf, previous, entry.submittedBy);
-  const expectedRevision = previous ? workflowRevision(previous) : null;
-  const fromChat = isChatOrigin(origin);
-  const noticeTarget = fromChat && origin.sessionId ? await rt.capture(origin) : undefined;
-  const latest = () => rt.deps.registry.get(manifest.id)?.manifest;
+  let noticeTarget: PendingNotice["target"] | undefined;
   const postFallback = () => {
     if (noticeTarget && !rt.isStopped()) rt.postFormatted(db, `workflow:${manifest.id}:${digest}`, noticeTarget, true, {
       kind: "workflow", tone: "warning", status: "Workflow change", title,
@@ -461,39 +460,42 @@ async function promptForWorkflowProposal(
     }, { squad: manifest.id });
     return "workshop" as const;
   };
-  const current = latest();
-  const apply = rt.deps.approveWorkflowProposal;
-  if (rt.isStopped() || !current || (fromChat && !noticeTarget) || manifest.modelRouting === "local-only" || current.modelRouting === "local-only" ||
-      noticeTarget?.localOnly || !apply || detail.length > APPROVAL_DETAIL_MAX) return postFallback();
-  const settle = async (reply: ApprovalReply, expires: number) => {
-    const session = noticeTarget && await rt.capture(noticeTarget);
-    const live = latest();
-    if (rt.isStopped() || !live || live.modelRouting === "local-only" || session?.localOnly ||
-        (noticeTarget && !sameSession(noticeTarget, session)) || Date.now() >= expires) return postFallback();
-    if (reply.decision === "allow-once") {
-      const result = await apply(live, entry, digest, expectedRevision);
-      rt.deps.expireLive(live);
-      rt.onSettled(live.id);
-      if (noticeTarget) rt.postFormatted(db, `workflow:${live.id}:${digest}:${result.ok ? "approved" : "failed"}`, noticeTarget, true, {
-        kind: "workflow", tone: result.ok ? "success" : "danger",
-        status: result.ok ? "Approved" : "Apply failed", title,
-        squadId: live.id, squadName: live.name ?? live.id,
-        body: result.ok ? "Workflow saved." : result.errors.join("; "),
-      }, { squad: live.id });
-      return result.ok ? "saved" as const : "workshop" as const;
-    }
-    if (reply.decision === "deny" && await rt.deps.rejectWorkflowProposal?.(live, wf.id, digest)) {
-      rt.deps.expireLive(live);
-      rt.onSettled(live.id);
-      if (noticeTarget) rt.postFormatted(db, `workflow:${live.id}:${digest}:rejected`, noticeTarget, true, {
-        kind: "workflow", tone: "neutral", status: "Rejected", title,
-        squadId: live.id, squadName: live.name ?? live.id,
-      }, { squad: live.id });
-      return "rejected" as const;
-    }
-    return postFallback();
-  };
+  let waitTracked = false;
   try {
+    const detail = formatWorkflowProposalDetail(manifest, wf, previous, entry.submittedBy);
+    const expectedRevision = previous ? workflowRevision(previous) : null;
+    const fromChat = isChatOrigin(origin);
+    noticeTarget = fromChat && origin.sessionId ? await rt.capture(origin) : undefined;
+    const latest = () => rt.deps.registry.get(manifest.id)?.manifest;
+    const current = latest();
+    const apply = rt.deps.approveWorkflowProposal;
+    if (rt.isStopped() || !current || (fromChat && !noticeTarget) || manifest.modelRouting === "local-only" || current.modelRouting === "local-only" ||
+        noticeTarget?.localOnly || !apply || detail.length > APPROVAL_DETAIL_MAX) return postFallback();
+    const settle = async (reply: ApprovalReply, expires: number) => {
+      const session = noticeTarget && await rt.capture(noticeTarget);
+      const live = latest();
+      if (rt.isStopped() || !live || live.modelRouting === "local-only" || session?.localOnly ||
+          (noticeTarget && !sameSession(noticeTarget, session)) || Date.now() >= expires) return postFallback();
+      if (reply.decision === "allow-once") {
+        const result = await apply(live, entry, digest, expectedRevision);
+        rt.deps.expireLive(live);
+        rt.onSettled(live.id);
+        if (noticeTarget) rt.postFormatted(db, `workflow:${live.id}:${digest}:${result.ok ? "approved" : "failed"}`, noticeTarget, true, {
+          kind: "workflow", tone: result.ok ? "success" : "danger", status: result.ok ? "Approved" : "Apply failed",
+          title, squadId: live.id, squadName: live.name ?? live.id, body: result.ok ? "Workflow saved." : result.errors.join("; "),
+        }, { squad: live.id });
+        return result.ok ? "saved" as const : "workshop" as const;
+      }
+      if (reply.decision === "deny" && await rt.deps.rejectWorkflowProposal?.(live, wf.id, digest)) {
+        rt.deps.expireLive(live);
+        rt.onSettled(live.id);
+        if (noticeTarget) rt.postFormatted(db, `workflow:${live.id}:${digest}:rejected`, noticeTarget, true, {
+          kind: "workflow", tone: "neutral", status: "Rejected", title, squadId: live.id, squadName: live.name ?? live.id,
+        }, { squad: live.id });
+        return "rejected" as const;
+      }
+      return postFallback();
+    };
     const options = { scopes: ["operator.approvals" as const], fallbackToCli: false };
     const deadline = Date.now() + APPROVAL_MS;
     const reply = await rt.deps.callGateway<ApprovalReply>("plugin.approval.request", {
@@ -511,10 +513,14 @@ async function promptForWorkflowProposal(
     rt.trackDecision(rt.deps.callGateway<ApprovalReply>("plugin.approval.waitDecision", { id: reply.id },
       { ...options, timeoutMs: expires - Date.now() + 5000 })
       .then((decision) => rt.isStopped() ? "workshop" as const : decision?.id === reply.id ? settle(decision, expires) : postFallback())
-      .catch(() => postFallback()));
+      .catch(() => postFallback())
+      .finally(() => rt.activeProposals.delete(proposalKey)));
+    waitTracked = true;
     return "requested";
   } catch {
     return postFallback();
+  } finally {
+    if (!waitTracked) rt.activeProposals.delete(proposalKey);
   }
 }
 
@@ -554,9 +560,9 @@ async function observeBoardState(
   }
   if (complete) reconciler.complete(manifest, cards);
 }
-
 export function registerSquadNotifications(api: OpenClawPluginApi, deps: NotificationDeps) {
   const active = new Set<string>();
+  const activeProposals = new Set<string>();
   const pendingDecisions = new Set<Promise<unknown>>();
   const trackDecision = (p: Promise<unknown>) => { pendingDecisions.add(p); void p.finally(() => pendingDecisions.delete(p)); };
   const warn = (message: string) => api.logger.warn(`clawsquads: ${message}`);
@@ -581,13 +587,9 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     const result = await readBoardCards(deps.run, squad, deps.callGateway, { share: true, board });
     await observeBoardState(rt, reconciler, manifest, result.ok ? result.cards : undefined, undefined, force);
   }, (squad) => warn(`could not check notifications for ${squad}`));
-  function checkBoard(squad: string) {
-    if (stopped) return;
-    explicit.add(squad);
-    checks.request(squad);
-  }
+  function checkBoard(squad: string) { if (!stopped) { explicit.add(squad); checks.request(squad); } }
   const rt: NoticeRuntime = {
-    api, deps, active, retries, warn, state, isStopped: () => stopped, retry, capture, deliver,
+    api, deps, active, activeProposals, retries, warn, state, isStopped: () => stopped, retry, capture, deliver,
     postFormatted, enqueueQuietEvent, decided, trackDecision, checkBoard, onSettled: (squadId) => signalApprovalSettled?.(squadId),
   };
   const observe = (manifest: SquadManifest, cards: WorkflowBoardCard[] | undefined, pending?: PendingWorkflowApproval[], force = false, direct?: SavedDirectApproval[], changed = cards) =>
@@ -628,15 +630,15 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     stopped = false;
     void notify(async (db) => { db.prune(Date.now()); reconcile(db); for (const { id, notice } of db.pending()) await deliver(db, id, notice); });
   });
-  api.on("gateway_stop", () => { stopped = true; clearRetries(); pendingDecisions.clear(); });
+  api.on("gateway_stop", () => { stopped = true; clearRetries(); pendingDecisions.clear(); activeProposals.clear(); });
   return {
     checkBoard,
     captureSession: capture,
     async canDecideCard(origin: Origin, squad: string, cardId: string) {
       const route = state()?.target(`card:${cardId}`, squad)?.target;
-      if (!route || route.localOnly || !isChatOrigin(origin) || stopped) return false;
+      if (!route || !isChatOrigin(origin) || stopped) return false;
       const current = await capture(origin);
-      return !stopped && !current?.localOnly && sameSession(route, current);
+      return !stopped && sameSession(route, current);
     },
     onBoardRead(manifest: SquadManifest, cards: WorkflowBoardCard[] | undefined, pending: PendingWorkflowApproval[], direct?: SavedDirectApproval[]) {
       void observe(manifest, cards, pending, false, direct).catch(() => warn(`could not check notifications for ${manifest.id}`));
@@ -653,7 +655,9 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
         if (isChatOrigin(origin) && origin.sessionId) {
           const target = await capture(origin);
           if (target) {
-            db.rememberAssignment(squad, cardId, target, localOnly || !!target.localOnly, assignedAt);
+            const isLocal = localOnly || !!target.localOnly;
+            db.rememberAssignment(squad, cardId, target, isLocal, assignedAt);
+            db.rememberSquadRoute(squad, target, isLocal, assignedAt);
             return;
           }
         }

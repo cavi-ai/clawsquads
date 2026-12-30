@@ -167,6 +167,32 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("opens same-named wiki pages an
   expect(await page.locator('[data-lib-item="page:vale/concepts/roadmap.md"]').getAttribute("aria-current")).toBe("true");
 }, 30_000);
 
+it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("refreshes the map counters and keyboard nodes without replacing the focused canvas", async ({ onTestFinished }) => {
+  const { dir, config, manifest } = await agentWikiFixture();
+  const page = await openLibraryInChrome(dir, manifest, onTestFinished, config);
+  try {
+    const canvas = page.locator("#lib-space");
+    await page.waitForFunction(() => document.querySelector("#lib-space")?.getAttribute("aria-label")?.includes("4 pages"));
+    await canvas.focus();
+    const original = await canvas.elementHandle();
+
+    await fs.writeFile(path.join(dir, "wiki", "atlas", "concepts", "checklist.md"), "---\nbridgeAgentIds:\n  - atlas\n---\nRelease checklist");
+    const snapshot = await buildLibrarySnapshot({ manifest, readWiki: readWikiFor(config) });
+    await page.evaluate((library) => {
+      const tab = window as unknown as { state: { library: LibrarySnapshot }; render: () => void };
+      tab.state.library = library;
+      tab.render();
+    }, snapshot);
+
+    expect(await original!.evaluate((element) => element === document.activeElement)).toBe(true);
+    expect(await canvas.getAttribute("aria-label")).toContain("5 pages");
+    expect(await page.locator(".lib-hud-stats").innerText()).toContain("5 pages");
+    expect(await page.locator(".lib-sr button").filter({ hasText: "checklist" }).count()).toBe(1);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
 it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("forgets the selected fact across same-named scopes and shows stale deletion errors in Chrome", async ({ onTestFinished }) => {
   const dir = await tempRoot("library-forget-");
   const manifest = twoDomainManifest(path.join(dir, "private"), path.join(dir, "shared"));

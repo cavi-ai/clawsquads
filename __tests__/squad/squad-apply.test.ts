@@ -100,7 +100,7 @@ describe("member identity and avatar", () => {
     const manifest = manifestFor(root, {
       coordinator: { id: "member-one", identity: { avatar: badFile } },
     });
-    expect(() => buildSquadPlan(manifest)).toThrow(/unsupported extension/);
+    expect(() => buildSquadPlan(manifest, { manifestDir: root })).toThrow(/unsupported extension/);
   });
 
   it("refuses an avatar file larger than 2 MiB", async () => {
@@ -112,7 +112,7 @@ describe("member identity and avatar", () => {
     const manifest = manifestFor(root, {
       coordinator: { id: "member-one", identity: { avatar: bigFile } },
     });
-    expect(() => buildSquadPlan(manifest)).toThrow(/larger than/);
+    expect(() => buildSquadPlan(manifest, { manifestDir: root })).toThrow(/larger than/);
   });
 });
 

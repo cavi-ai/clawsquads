@@ -6,7 +6,7 @@ import { needsGate, renderInterruptedDirectRuns, renderSavedDirectApprovals, ren
 import { renderWorkflowEngineCompareResult } from "./08a-workflow-engine-compare.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { durationWords } from "../results/10-dash-task-rows.js";
-import { post, progressMarkup } from "../core/11-read-form.js";
+import { post, postJob, progressMarkup } from "../core/11-read-form.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { syncWfHash } from "../core/13b-on-browse-click.js";
 function renderWorkflowCard(workflow, index) {
@@ -127,23 +127,39 @@ function workflowGradeEntry(workflowId) {
   }
   return state.workflowGradeUi[workflowId];
 }
-export async function runWorkflowGrade(workflowId) {
+export function beginWorkflowGradeJob(workflowId, suggestionId = "") {
   var entry = workflowGradeEntry(workflowId);
-  if (entry.busy) return;
-  entry.busy = true;
+  if (suggestionId ? entry.suggestionBusy : entry.busy) return;
+  if (suggestionId) entry.suggestionBusy = suggestionId;
+  else entry.busy = true;
   entry.error = "";
   entry.note = "";
-  render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-grade", args: { workflowId: workflowId } }, "work");
+  return entry;
+}
+export function finishWorkflowGradeJob(workflowId, entry, body, decision = "") {
   if (state.workflowGradeUi?.[workflowId] !== entry) return;
-  entry.busy = false;
+  if (decision) entry.suggestionBusy = "";
+  else entry.busy = false;
   if (!body || !body.ok) {
-    entry.error = (body && body.errors && body.errors.join("; ")) || "Could not grade workflow.";
+    entry.error = body?.errors?.join("; ") || (decision ? "Could not update suggestion." : "Could not grade workflow.");
+  } else if (decision) {
+    if (body.kind === "workflow_patch" || body.kind === "skill_patch") {
+      state.workshop = null;
+      void poll();
+    }
+    entry.note = decision === "dismiss" ? "Suggestion dismissed." : body.kind === "workflow_patch" ? "Ready for review." : "Skill updated.";
   } else {
     var g = body.grade;
     entry.note = g ? "Scored " + g.overallScore + "/100 (" + g.auditorModel + ")." : "Grade saved.";
   }
   render();
+}
+export async function runWorkflowGrade(workflowId) {
+  var entry = beginWorkflowGradeJob(workflowId);
+  if (!entry) return;
+  render();
+  var body = await postJob("workflow-grade", { workflowId: workflowId }, "wfgrade:" + workflowId, "work");
+  finishWorkflowGradeJob(workflowId, entry, body);
 }
 export async function saveWorkflowGradeRating(button) {
   var form = button.closest("[data-grade-rate-form]");
@@ -178,26 +194,11 @@ export async function decideGradeSuggestion(button) {
   var suggestionId = button.getAttribute("data-grade-suggestion");
   var decision = button.getAttribute("data-grade-decision");
   var workflowId = button.getAttribute("data-wf-id");
-  var entry = workflowGradeEntry(workflowId);
-  if (entry.suggestionBusy) return;
-  entry.suggestionBusy = suggestionId;
-  entry.error = "";
-  entry.note = "";
+  var entry = beginWorkflowGradeJob(workflowId, suggestionId);
+  if (!entry) return;
   render();
-  var body = await post("/plugins/clawsquads/panel/action", {
-    nonce: SNAPSHOT.nonce,
-    action: "grade-suggestion",
-    args: { gradeId: gradeId, suggestionId: suggestionId, decision: decision },
-  }, "work");
-  if (state.workflowGradeUi?.[workflowId] !== entry) return;
-  entry.suggestionBusy = "";
-  if (!body || !body.ok) {
-    entry.error = (body && body.errors && body.errors.join("; ")) || "Could not update suggestion.";
-  } else {
-    if (body.kind === "workflow_patch") state.workshop = null;
-    entry.note = decision === "dismiss" ? "Suggestion dismissed." : body.kind === "workflow_patch" ? "Ready for review." : "Skill updated.";
-  }
-  render();
+  var body = await postJob("grade-suggestion", { gradeId: gradeId, suggestionId: suggestionId, decision: decision }, "wfg-sug:" + suggestionId, "work");
+  finishWorkflowGradeJob(workflowId, entry, body, decision);
 }
 function renderWorkflowGradePanel(workflowId) {
   var entry = workflowGradeEntry(workflowId);

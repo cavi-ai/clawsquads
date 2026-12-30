@@ -7,6 +7,7 @@ import { runWorkflowEngineResume, runWorkflowEngineRun, runWorkflowLobsterResume
 import type { PanelActionDeps } from "../../src/actions/types.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { reconcileDirectMirrors } from "../../src/workflow/direct/direct-runner.js";
 import { reconcileLobsterHandoffs, resumeSquadLobsterWorkflow, runSquadLobsterWorkflow, type LobsterEnvelope } from "../../src/workflow/lobster/lobster-runner.js";
 import { lobsterWorkflowCardKey } from "../../src/workflow/workflow-card-link.js";
 import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
@@ -210,6 +211,21 @@ describe("Lobster checkpoints", () => {
       execution: { ownerPid: 999_999, ownerStartedAt: 1, runId: "lobster_test" },
       metadata: { automation: { idempotencyKey: key } },
     }]);
+    expect(updateCard).toHaveBeenCalledWith(expect.objectContaining({
+      id: "h1", expectedUpdatedAt: 5, patch: expect.objectContaining({ status: "blocked" }),
+    }));
+  });
+
+  it("updates updatedAt on the returned in-memory card object in reconcileDirectMirrors", async () => {
+    const updateCard = vi.fn(async () => ({ ok: true as const }));
+    const key = lobsterWorkflowCardKey("team", "publish", "11111111-1111-1111-1111-111111111111", "release");
+    const reconciled = await reconcileDirectMirrors({ updateCard } as never, "team", [{
+      id: "h1", status: "running", updatedAt: 5, labels: ["clawsquads:engine:direct"],
+      execution: { ownerPid: 999_999, ownerStartedAt: 1, runId: "lobster_test" },
+      metadata: { automation: { idempotencyKey: key } },
+    }]);
+    expect(reconciled[0]?.status).toBe("blocked");
+    expect(reconciled[0]?.updatedAt).toBeGreaterThan(5);
     expect(updateCard).toHaveBeenCalledWith(expect.objectContaining({
       id: "h1", expectedUpdatedAt: 5, patch: expect.objectContaining({ status: "blocked" }),
     }));

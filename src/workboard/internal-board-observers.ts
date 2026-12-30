@@ -16,8 +16,12 @@ export function signalWrite(run: ClawCommandRunner, id: string, before: Workboar
   const listener = listeners.get(run);
   if (!listener) return;
   try {
-    // Mutations replace card objects or append new ones. Never replay unchanged results.
-    listener(id, saved, saved.filter((card, i) => card !== before[i]));
+    // Mutations replace card objects or append new ones. Diff by id so deletions/reorders never replay unchanged cards.
+    const previous = new Map<string, WorkboardCardRecord>();
+    for (const card of before) {
+      if (typeof card.id === "string") previous.set(card.id, card);
+    }
+    listener(id, saved, saved.filter((card) => typeof card.id !== "string" || previous.get(card.id) !== card));
   } catch {
     // A failed notification cannot turn a committed write into a failed assignment.
   }

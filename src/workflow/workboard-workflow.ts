@@ -207,8 +207,15 @@ async function startVerifiedWorkflow(
   const notices = origin && deps.ledger?.notificationState();
   if (origin && !notices) return fail("Session notifications are unavailable.");
   const assignedAt = (deps.now ?? Date.now)();
+  const localOnly = manifest.modelRouting === "local-only" || !!origin?.localOnly;
+  let squadRouteSaved = false;
   const rememberCard = (cardId: string) => {
-    if (origin && notices) notices.rememberAssignment(manifest.id, cardId, origin, manifest.modelRouting === "local-only" || !!origin.localOnly, assignedAt);
+    if (!origin || !notices) return;
+    notices.rememberAssignment(manifest.id, cardId, origin, localOnly, assignedAt);
+    if (!squadRouteSaved) {
+      notices.rememberSquadRoute(manifest.id, origin, localOnly, assignedAt);
+      squadRouteSaved = true;
+    }
   };
 
   // Restore existing holds even when the approval record cannot be read.

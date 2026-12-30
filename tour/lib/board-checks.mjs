@@ -11,15 +11,21 @@ export async function runWorkshopChecks(frame, check, step = "view:workshop") {
       skillChanges: (window.SNAPSHOT.skillChanges || []).length,
       undoCount: strip?.querySelectorAll("[data-skill-undo]").length || 0,
       badgeText: badge ? badge.textContent.trim() : null,
-      actionableProposals: (window.SNAPSHOT.workflowProposals || []).filter((proposal) => proposal.errors.length === 0).length,
+      expectedCount: (() => {
+        const ws = window.state.workshop;
+        if (ws && ws.squad === window.SNAPSHOT.squad.id && !ws.error && (!ws.loading || ws.html)) {
+          return (String(ws.html || "").match(/<section class="panel ws-item" data-ws-item="/g) || []).length;
+        }
+        return (window.SNAPSHOT.workflowProposals || []).length;
+      })(),
     };
   });
   check(step, "Skill changes is shown when recorded and has no Undo button",
     wsInfo.hasStrip === (wsInfo.skillChanges > 0) && wsInfo.undoCount === 0,
     `recorded=${wsInfo.skillChanges} strip=${wsInfo.hasStrip} undoCount=${wsInfo.undoCount}`);
-  const expectedBadge = wsInfo.actionableProposals > 0 ? String(wsInfo.actionableProposals) : null;
-  check(step, "Workshop badge counts only actionable workflow proposals", wsInfo.badgeText === expectedBadge,
-    `badge=${JSON.stringify(wsInfo.badgeText)} actionable=${wsInfo.actionableProposals}`);
+  const expectedBadge = wsInfo.expectedCount > 0 ? String(wsInfo.expectedCount) : null;
+  check(step, "Workshop badge counts all actionable review items", wsInfo.badgeText === expectedBadge,
+    `badge=${JSON.stringify(wsInfo.badgeText)} expected=${wsInfo.expectedCount}`);
   return wsInfo;
 }
 
@@ -222,7 +228,7 @@ export async function runBoardChecks({ frame, page, opts, out, check, harness, f
           await frame.selectOption('[data-teach="skill"]', "__new__");
           await frame.fill('[data-teach="newSkillName"]', skillName);
           await frame.fill('[data-teach="newSkillDescription"]', "Tour proof project skill");
-          await activate(frame, "[data-teach-submit]", "teach:project", "File proposal");
+          await activate(frame, "[data-teach-submit]", "teach:project", "Teach");
           const wrote = await frame
             .waitForFunction(() => /Project skill written to \S+/.test(document.getElementById("drawer")?.innerText || "") || /already exists|must be lowercase|Could not|refus/i.test(document.getElementById("drawer")?.innerText || ""), null, { timeout: 30000 })
             .then(() => true, () => false);

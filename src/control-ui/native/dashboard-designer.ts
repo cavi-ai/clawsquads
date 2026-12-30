@@ -1,13 +1,16 @@
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 
 import { el, errorText } from "./dom.js";
+import { assignmentSession } from "./session-work.js";
 
 export function mountDashboardDesigner(
   host: ControlUiHost,
   getSquadId: () => string | null,
   getSessionKey: () => string | undefined,
+  getAgentId?: () => string | undefined,
 ): HTMLElement {
   const wrap = el("form", "cs-native-designer");
+  wrap.hidden = !host.connection.canWrite;
   const label = el("label", "cs-native-designer__label", "Want a different dashboard?");
   const row = el("div", "cs-native-designer__row");
   const input = el("input", "cs-native-input");
@@ -25,6 +28,7 @@ export function mountDashboardDesigner(
 
   wrap.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (submit.disabled || !host.connection.canWrite) return;
     const squadId = getSquadId();
     const prompt = input.value.trim();
     if (!squadId) {
@@ -40,10 +44,15 @@ export function mountDashboardDesigner(
     status.classList.remove("cs-native-status--error");
     status.textContent = "Sending design brief to the coordinator…";
     try {
+      const origin = await assignmentSession(host, {
+        ...(getSessionKey() ? { sessionKey: getSessionKey() } : {}),
+        ...(getAgentId?.() ? { agentId: getAgentId() } : {}),
+      });
+      if (!host.connection.canWrite) throw new Error("You no longer have access to design dashboards.");
       const result = await host.request<{ coordinatorId?: string; started?: boolean; startError?: string }>("clawsquads.dashboard.design", {
         squadId,
         prompt,
-        ...(getSessionKey() ? { sessionKey: getSessionKey() } : {}),
+        ...origin,
       });
       input.value = "";
       if (result.started === false) {

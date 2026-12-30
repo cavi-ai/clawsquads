@@ -270,22 +270,35 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(html).toContain('value="Great visual pacing"');
   });
 
-  it("posts a suggestion decision with the complete ledger grade id", async () => {
-    const post = vi.fn(async () => ({ ok: true }));
-    const decide = tabFn("state", "SNAPSHOT", "post", "render", "return decideGradeSuggestion;")({}, { nonce: "n" }, post, vi.fn());
+  it("routes workflow-grade and grade-suggestion through postJob and clears workshop + polls on skill_patch", async () => {
+    const postJob = vi.fn(async (action: string) => ({
+      ok: true,
+      kind: action === "grade-suggestion" ? "skill_patch" : undefined,
+      grade: { overallScore: 91, auditorModel: "m1" },
+    }));
+    const poll = vi.fn();
+    const state: Record<string, unknown> = { workshop: { squad: "demo", html: "<old/>" } };
+    const grade = tabFn("state", "postJob", "render", "return runWorkflowGrade;")(state, postJob, vi.fn()) as (id: string) => Promise<void>;
+    await grade("ship");
+    expect(postJob).toHaveBeenCalledWith("workflow-grade", { workflowId: "ship" }, "wfgrade:ship", "work");
+
+    const decide = tabFn("state", "postJob", "poll", "render", "return decideGradeSuggestion;")(state, postJob, poll, vi.fn());
     const gradeId = "demo:ship:r2:7f2d9956-ab50-4d92-a1ad-a878ba868f1c";
     const attrs: Record<string, string> = {
       "data-grade-id": gradeId,
       "data-grade-suggestion": "sug-1",
-      "data-grade-decision": "dismiss",
+      "data-grade-decision": "apply",
       "data-wf-id": "ship",
     };
     await decide({ getAttribute: (key: string) => attrs[key] });
-    expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", {
-      nonce: "n",
-      action: "grade-suggestion",
-      args: { gradeId, suggestionId: "sug-1", decision: "dismiss" },
-    }, "work");
+    expect(postJob).toHaveBeenCalledWith(
+      "grade-suggestion",
+      { gradeId, suggestionId: "sug-1", decision: "apply" },
+      "wfg-sug:sug-1",
+      "work",
+    );
+    expect(state.workshop).toBeNull();
+    expect(poll).toHaveBeenCalledTimes(1);
   });
 
   it("renderRoiStrip computes deterministic tool-surface token savings without fabricating numbers when empty", () => {

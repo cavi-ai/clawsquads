@@ -317,11 +317,15 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
   if (parsed.action === "workshop-teach") {
     const member = typeof args.member === "string" ? args.member.trim() : "";
     if (member) expireAgentSkills(member);
+  } else if (parsed.action === "grade-suggestion") {
+    if (result.kind === "skill_patch" && typeof result.member === "string" && result.member.trim()) {
+      expireAgentSkills(result.member.trim());
+    }
+    expireWorkshop(current.id);
   } else if (
     isManifestHistoryAction(parsed.action) ||
     parsed.action === "workflow-reject" ||
-    parsed.action === "workflow-grade" ||
-    parsed.action === "grade-suggestion"
+    parsed.action === "workflow-grade"
   ) {
     expireWorkshop(current.id);
   }
@@ -346,7 +350,13 @@ async function answerSquadAction(ctx: PanelRouteContext, parsed: PanelActionBody
       // job carries exactly what the synchronous reply would have (result, fresh nonce, snapshot).
       const workshop = parsed.action === "workshop-item-apply" || parsed.action === "workshop-item-discard";
       const jobKey = workflowRequest ?? JSON.stringify([entry.id, parsed.action, workshop ? [args.id, args.digest] : args]);
-      const started = jobs.start(scope(), jobKey, parsed.action, parsed.args, async () => {
+      let jobArgs = parsed.args;
+      if (parsed.action === "grade-suggestion") {
+        const gradeId = typeof args.gradeId === "string" ? args.gradeId.trim() : "";
+        const grade = gradeId ? ctx.ledger.getWorkflowGrade(gradeId) : undefined;
+        jobArgs = { ...args, workflowId: grade?.squad === entry.id ? grade.workflow : undefined };
+      }
+      const started = jobs.start(scope(), jobKey, parsed.action, jobArgs, async () => {
         try {
           const { status, body } = await executeSquadAction(ctx, action);
           if (status === 200) return { ok: true, result: body };

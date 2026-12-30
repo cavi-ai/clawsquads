@@ -30,11 +30,18 @@ export async function runStudioChecks({ snap, frame, page, check, shot, activate
   await shot("episode-production");
   if (await activate(frame, "#view-workflows .wf-steps > summary", "studio", "production step details")) {
     const table = view.locator(".wf-steps table");
-    const steps = await table.locator("tbody tr").allTextContents();
+    const rows = await table.locator("tbody tr").evaluateAll((trs) =>
+      trs.map((tr) => ({
+        text: tr.textContent || "",
+        privateNotes: [...tr.querySelectorAll("dl.wf-step-io > div")]
+          .filter((div) => div.querySelector("dt")?.textContent?.trim() === "Private notes")
+          .map((div) => div.querySelector("dd")?.textContent?.trim() || ""),
+      })),
+    );
     const notes = production.steps.filter(step => step.ephemeralMode === "context");
     check("studio", "both director steps show their own private notes",
-      steps.length === production.steps.length && notes.length === 2 && notes.every(step =>
-        steps.some(text => text.includes(step.title) && text.includes("Private notes: " + step.ephemeral))));
+      rows.length === production.steps.length && notes.length === 2 && notes.every(step =>
+        rows.some(row => row.text.includes(step.title) && row.privateNotes.includes(step.ephemeral))));
     await table.evaluate(el => el.scrollIntoView({ block: "center" }));
     await shot("episode-production-steps");
   }

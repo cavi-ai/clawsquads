@@ -37,22 +37,34 @@ function manifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
 }
 
 describe("control-ui audit fixes", () => {
-  it("landOnReady redirects via reopenOnSquad when SNAPSHOT.configured === false", async () => {
-    const state = { up: { phase: "done" }, proposalOpen: true, errors: [] };
+  it("landOnReady redirects via reopenOnSquad when SNAPSHOT.configured === false and preserves ready marker", async () => {
+    const state = { up: { phase: "done" }, proposalOpen: true, errors: [] as string[] };
     const reopenOnSquad = vi.fn();
     const switchSquad = vi.fn();
     const go = vi.fn();
     const victory = vi.fn();
+    const toast = vi.fn();
+    const win = { name: "" };
     const run = tabFn(
-      "SNAPSHOT", "state", "reopenOnSquad", "switchSquad", "go", "victory", "squadTitle",
+      "SNAPSHOT", "state", "reopenOnSquad", "switchSquad", "go", "victory", "squadTitle", "toast", "window",
       "return landOnReady;",
-    )({ configured: false }, state, reopenOnSquad, switchSquad, go, victory, () => "Studio") as (id: string) => Promise<void>;
+    )({ configured: false }, state, reopenOnSquad, switchSquad, go, victory, () => "Studio", toast, win) as (id: string) => Promise<void>;
 
     await run("new-squad");
     expect(state.up).toBeNull();
     expect(state.proposalOpen).toBe(false);
+    expect(win.name).toBe("clawsquads-ready:new-squad");
     expect(reopenOnSquad).toHaveBeenCalledWith("new-squad", "#journey");
     expect(switchSquad).not.toHaveBeenCalled();
+    expect(go).not.toHaveBeenCalled();
+
+    const failSwitch = vi.fn(async () => { state.errors = ["could not load squad s2: HTTP 500"]; });
+    const runConfigured = tabFn(
+      "SNAPSHOT", "state", "reopenOnSquad", "switchSquad", "go", "victory", "squadTitle", "toast", "window",
+      "return landOnReady;",
+    )({ configured: true }, state, reopenOnSquad, failSwitch, go, victory, () => "Studio", toast, win) as (id: string) => Promise<void>;
+    await runConfigured("s2");
+    expect(toast).toHaveBeenCalledWith("could not load squad s2: HTTP 500", "err");
     expect(go).not.toHaveBeenCalled();
   });
 
@@ -126,7 +138,7 @@ describe("control-ui audit fixes", () => {
     expect(result.errors.join(" ")).not.toContain("local-only workflow approvals");
   });
 
-  it("action handler expires workshop cache after grade-suggestion", async () => {
+  it("action handler expires workshop and agent skill cache after grade-suggestion skill_patch", async () => {
     const m = manifest();
     const { routes } = routeHarness(createStaticRegistry([{ id: m.id, path: "/tmp/studio.json", manifest: m }]));
     const get = routes.find((r) => r.path === PANEL_PATH)!;
@@ -138,7 +150,32 @@ describe("control-ui audit fixes", () => {
     await post.handler(req("POST", PANEL_ACTION_PATH, JSON.stringify({ nonce, squad: m.id, action: "grade-suggestion", args: {} })), bad.io);
     expect(bad.res.statusCode).toBe(422);
     const handlerSource = readFileSync(new URL("../../src/control-ui/register/action-handler.ts", import.meta.url), "utf8");
-    expect(handlerSource).toMatch(/parsed\.action === "grade-suggestion"[\s\S]*expireWorkshop\(current\.id\)/);
+    expect(handlerSource).toMatch(/parsed\.action === "grade-suggestion"[\s\S]*expireAgentSkills\(result\.member\.trim\(\)\)[\s\S]*expireWorkshop\(current\.id\)/);
+  });
+
+  it("exposes denyGate and approveWorkflow on the registerControlUiPanel handle", async () => {
+    const m = manifest();
+    const registry = createStaticRegistry([{ id: m.id, path: "/tmp/studio.json", manifest: m }]);
+    const api = {
+      registerHttpRoute: () => {},
+      on: () => {},
+      session: { controls: { registerControlUiDescriptor: () => {} } },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    } as unknown as OpenClawPluginApi;
+    const panel = registerControlUiPanel(api, {
+      registry,
+      ledger: openLedger(":memory:"),
+      lastSquadPath: path.join(mkdtempSync(path.join(os.tmpdir(), "audit-deny-")), "last.json"),
+      workflowProposalsDir: mkdtempSync(path.join(os.tmpdir(), "audit-deny-wf-")),
+      prewarm: false,
+      run: async () => ({ code: 0, stdout: "{}", stderr: "" }),
+    });
+    expect(typeof panel.denyGate).toBe("function");
+    expect(typeof panel.approveWorkflow).toBe("function");
+    const denied = await panel.denyGate(m, { workflowId: "missing", stepId: "cut", runId: "r1", title: "Cut", prompt: "Ok?" });
+    expect(denied.ok).toBe(false);
+    const approved = await panel.approveWorkflow(m, { workflowId: "missing" });
+    expect(approved.ok).toBe(false);
   });
 
   it("registers clawsquads.card.approve and clawsquads.card.retry and wires workSection buttons directly to them", async () => {
@@ -291,14 +328,24 @@ describe("control-ui audit fixes", () => {
     expect(css).toContain("var(--cs-ink, var(--text-strong, #f4f5f9))");
   });
 
-  it("guards overview widget reload behind changed props", async () => {
+  it("subscribes overview widget to workboard/board/approval events and skips reload on unchanged props", async () => {
     const { document } = parseHTML("<html><body></body></html>");
     vi.stubGlobal("document", document);
+    const listeners = new Map<string, Array<(payload: unknown) => void>>();
     const request = vi.fn(async () => ({
       squad: { id: "studio", name: "Studio", panelUrl: "/panel", members: [], ephemerals: [], workflows: [], live: null },
     }));
     const ctx = {
-      host: { request } as unknown as ControlUiHost,
+      host: {
+        request,
+        connection: { canWrite: true, canGrant: true },
+        onEvent(event: string, listener: (payload: unknown) => void) {
+          const list = listeners.get(event) ?? [];
+          list.push(listener);
+          listeners.set(event, list);
+          return () => { listeners.set(event, (listeners.get(event) ?? []).filter((fn) => fn !== listener)); };
+        },
+      } as unknown as ControlUiHost,
       signal: new AbortController().signal,
       props: { widget: { name: "squad-overview", props: { squadId: "studio" } } },
       presented: true,
@@ -307,12 +354,20 @@ describe("control-ui audit fixes", () => {
     const widget = mountOverviewWidget(document.body, ctx);
     try {
       await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      expect([...listeners.keys()].sort()).toEqual([
+        "plugin.clawsquads.approval-settled",
+        "plugin.clawsquads.board-changed",
+        "plugin.workboard.changed",
+      ]);
       widget.update(ctx);
       expect(request).toHaveBeenCalledTimes(1);
-      widget.update({ ...ctx, props: { widget: { name: "squad-overview", props: { squadId: "other" } } } });
+      for (const fn of listeners.get("plugin.clawsquads.approval-settled") ?? []) fn({ squadId: "studio" });
       await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+      widget.update({ ...ctx, props: { widget: { name: "squad-overview", props: { squadId: "other" } } } });
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
     } finally {
       widget.dispose();
+      expect([...listeners.values()].every((list) => list.length === 0)).toBe(true);
       vi.unstubAllGlobals();
     }
   });
@@ -338,5 +393,92 @@ describe("control-ui audit fixes", () => {
 
     const browseSource = readFileSync(new URL("../../src/control-ui/panel/panel-app/core/13b-on-browse-click.js", import.meta.url), "utf8");
     expect(browseSource).toContain('[data-f="libraryPath"], [data-f="squadsDirPath"]');
+  });
+
+  it("hides Teach on unassigned done cards and populates teachResult on resumed Teach jobs", async () => {
+    const state = { cardDetail: { id: "c1", card: { id: "c1", status: "done", title: "Done" } }, teachFor: null, live: null };
+    const drawer = tabFn(
+      "SNAPSHOT", "state", "journeyLiveCard", "progressMarkup", "displayNameOf", "renderTeachForm", "cardDrawerButtons",
+      "cardStory", "cardBeat", "bindRefusedText", "readinessOf", "guardSectionMarkup", "cardStatusPill", "cardFactsMarkup",
+      "cardOwnerMarkup", "cardApprovalMarkup", "bindSettingName", "renderMarkdown", "cardBriefMarkup", "cardReturnMarkup",
+      "errorsMarkup", "cardHistoryMarkup", "esc", "return renderCardDrawer;",
+    )(
+      { ephemerals: [] }, state, () => null, () => "", (id: string) => id, () => "<teach/>", () => "",
+      () => "", () => "", () => "", () => null, () => "", () => "", () => "",
+      () => "", () => "", () => "", (s: string) => s, () => "", () => "",
+      () => "", () => "", (s: string) => s,
+    ) as () => string;
+    expect(drawer()).not.toContain("data-teach-open");
+    state.cardDetail.card = { id: "c1", status: "done", title: "Done", agentId: "writer" } as never;
+    expect(drawer()).toContain("Teach writer");
+
+    const rState: Record<string, unknown> = { jobRef: "j1.workshop-teach", teachBusy: false, cardView: "c1" };
+    const resume = tabFn(
+      "SNAPSHOT", "state", "PROG", "JOB_LABELS", "render", "waitJob", "finishJobRef", "jobOutcome", "jobNotice", "poll",
+      "return resumeJob;",
+    )(
+      { configured: true, squad: { id: "studio" } }, rState, {}, { "workshop-teach": "Teach" }, vi.fn(),
+      async () => ({ state: "done", args: { cardId: "c1" }, result: { ok: true, skill: "notes", changes: [{ summary: "added tip" }] } }),
+      vi.fn(), () => ({ ok: true, skill: "notes", changes: [{ summary: "added tip" }] }), vi.fn(), vi.fn(),
+    ) as () => Promise<void>;
+    await resume();
+    expect(rState.teachResult).toBe("Skill notes updated: added tip");
+    expect(rState.teachFor).toBe("c1");
+  });
+
+  it("preserves focus/scroll in Library (including #lib-space canvas) and Swarm overview", async () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const proto = document.defaultView!.HTMLElement.prototype as { focus: () => void };
+    let active: Element | null = document.body;
+    Object.defineProperty(document, "activeElement", { get: () => active, configurable: true });
+    proto.focus = function (this: Element) { active = this; };
+    vi.stubGlobal("document", document);
+    vi.stubGlobal("CSS", { escape: (s: string) => s });
+    try {
+      const libSec = document.createElement("section");
+      libSec.id = "view-library";
+      document.body.appendChild(libSec);
+      const libState: Record<string, unknown> = { view: "#library", libraryScope: "all", libraryTag: "", libraryMatrix: false, libraryMap: true };
+      const renderLib = () =>
+        '<button data-lib-scope="shared">Shared</button><button data-lib-tag="ops">#ops</button>' +
+        '<div class="lib-space-wrap"><canvas id="lib-space" aria-label="Map"></canvas></div>' +
+        '<div class="lib-list"></div><article class="lib-reader"></article>';
+      const renderLibraryInto = tabFn(
+        "document", "CSS", "state", "libraryMapOn", "libraryApplyMatrixStyle", "renderLibrary", "libraryMaybeDecrypt",
+        "return renderLibraryInto;",
+      )(document, { escape: (s: string) => s }, libState, () => true, vi.fn(), renderLib, vi.fn()) as (s: Element) => void;
+      renderLibraryInto(libSec);
+      const canvasBefore = libSec.querySelector("#lib-space");
+      const readerBefore = libSec.querySelector(".lib-reader") as HTMLElement & { scrollTop: number };
+      readerBefore.scrollTop = 42;
+      (libSec.querySelector('[data-lib-scope="shared"]') as HTMLElement).focus();
+      renderLibraryInto(libSec);
+      expect(libSec.querySelector("#lib-space")).toBe(canvasBefore);
+      expect((libSec.querySelector(".lib-reader") as HTMLElement & { scrollTop: number }).scrollTop).toBe(42);
+      expect(document.activeElement?.getAttribute("data-lib-scope")).toBe("shared");
+
+      const wfSec = document.createElement("section");
+      wfSec.id = "view-workflows";
+      const swarmRoot = document.createElement("section");
+      swarmRoot.id = "swarm-overview-root";
+      wfSec.appendChild(swarmRoot);
+      document.body.appendChild(wfSec);
+      let tick = 0;
+      const swarmState = { view: "#workflows", workflowsSubtab: "swarm", swarm: { squad: "studio", digest: "d1", loading: false, data: { runs: [] } } };
+      const mountSwarm = tabFn(
+        "document", "CSS", "state", "SNAPSHOT", "SWARM_HTML", "swarmCloseModal", "ensureSwarm", "renderSwarmOverviewMarkup", "swarmSyncModal", "swarmUpdateBadge",
+        "return mountSwarmOverview;",
+      )(
+        document, { escape: (s: string) => s }, swarmState, { configured: true, squad: { id: "studio" }, manifestDigest: "d1" }, new WeakMap(),
+        vi.fn(), vi.fn(), () => `<button data-swarm-export="1">Export ${++tick}</button>`, vi.fn(), vi.fn(),
+      ) as () => void;
+      mountSwarm();
+      (swarmRoot.querySelector("[data-swarm-export]") as HTMLElement).focus();
+      mountSwarm();
+      expect(document.activeElement?.getAttribute("data-swarm-export")).toBe("1");
+      expect(document.activeElement?.textContent).toBe("Export 2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -17,8 +17,8 @@ export type MemberNoteHookDeps = {
 /** Writes a member's SKILL.md and squad note section when missing or stale; settled members skip disk writes. */
 export function createMemberNoteKeeper(deps: MemberNoteHookDeps): (agentId: string | undefined) => Promise<void> {
   const settled = new Map<string, string>();
-  return async (agentId) => {
-    if (!agentId) return;
+  const inFlight = new Map<string, Promise<void>>();
+  const syncOne = async (agentId: string): Promise<void> => {
     const manifest = deps.squadForMember(agentId);
     const member = manifest ? listFirstClassMembers(manifest).find((entry) => entry.id === agentId) : undefined;
     if (!manifest || !member) {
@@ -31,6 +31,16 @@ export function createMemberNoteKeeper(deps: MemberNoteHookDeps): (agentId: stri
     if (settled.get(agentId) === wanted) return;
     const outcome = await syncMemberWorkspaceDocs(workspace, manifest, member);
     if (outcome.skillState !== "refused" && outcome.notesSettled) settled.set(agentId, wanted);
+  };
+  return (agentId) => {
+    if (!agentId) return Promise.resolve();
+    const prev = inFlight.get(agentId);
+    const next = (prev ?? Promise.resolve()).then(() => syncOne(agentId));
+    const tail = next.catch(() => undefined).finally(() => {
+      if (inFlight.get(agentId) === tail) inFlight.delete(agentId);
+    });
+    inFlight.set(agentId, tail);
+    return next;
   };
 }
 

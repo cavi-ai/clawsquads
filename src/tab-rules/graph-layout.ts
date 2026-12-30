@@ -94,6 +94,9 @@ export function workflowLayoutGraph(
   labelOf?: (runnerId: string) => string,
   available?: number,
 ): WorkflowGraph {
+  if (!waves.length) {
+    return { width: WORKFLOW_NODE_W_MIN + WORKFLOW_PAD * 2, height: WORKFLOW_PAD * 2, nodes: [], edges: [] };
+  }
   const nodes: WorkflowGraphNode[] = [];
   const columns: { nodes: WorkflowGraphNode[]; height: number }[] = [];
   const gap = available ? 26 : WORKFLOW_GAP_X;

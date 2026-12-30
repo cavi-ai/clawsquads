@@ -190,9 +190,9 @@ export async function reconcileDirectMirrors(
     if (!link && !interruptedRun && isDirectWorkflowCard(card) && workflowHandoffLink(card)?.squadId === squadId) {
       const exec = card.execution as { ownerPid?: unknown; ownerStartedAt?: unknown } | undefined;
       if (!exec || !executionOwnerExited(exec)) return card;
-      const patch = { status: "blocked", execution: { ...exec, finishedAt: Date.now(), error: DIRECT_INTERRUPTED_MESSAGE }, metadata: { automation: { summary: DIRECT_INTERRUPTED_MESSAGE } } };
+      const at = Date.now(), patch = { status: "blocked", execution: { ...exec, finishedAt: at, error: DIRECT_INTERRUPTED_MESSAGE }, metadata: { automation: { summary: DIRECT_INTERRUPTED_MESSAGE } } };
       const updated = await board.updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch }).catch(() => undefined);
-      return updated?.ok ? { ...card, ...patch, metadata: { ...(card.metadata as Record<string, unknown> | undefined), automation: { ...((card.metadata as { automation?: Record<string, unknown> } | undefined)?.automation), ...patch.metadata.automation } } } : card;
+      return updated?.ok ? { ...card, ...patch, updatedAt: at > card.updatedAt ? at : card.updatedAt + 1, metadata: { ...(card.metadata as Record<string, unknown> | undefined), automation: { ...((card.metadata as { automation?: Record<string, unknown> } | undefined)?.automation), ...patch.metadata.automation } } } : card;
     }
     if (link?.engine !== "direct" || link.squadId !== squadId) return card;
     const runId = `${link.workflowId}-r${link.run}`;
@@ -205,11 +205,11 @@ export async function reconcileDirectMirrors(
     const state = await checkpoint;
     if (state?.squadId !== squadId || state.runId !== runId || (state.status !== "interrupted" && state.status !== "cancelled")) return card;
     const summary = state.status === "cancelled" ? "Cancelled by operator." : DIRECT_INTERRUPTED_MESSAGE;
-    const patch = { status: "blocked", metadata: { automation: { summary } } };
+    const at = Date.now(), patch = { status: "blocked", metadata: { automation: { summary } } };
     const updated = await board.updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch }).catch(() => undefined);
     if (!updated?.ok) return card;
     const metadata = card.metadata as { automation?: Record<string, unknown> } | undefined;
-    return { ...card, status: patch.status, metadata: { ...metadata, automation: { ...metadata?.automation, ...patch.metadata.automation } } };
+    return { ...card, status: patch.status, updatedAt: at > card.updatedAt ? at : card.updatedAt + 1, metadata: { ...metadata, automation: { ...metadata?.automation, ...patch.metadata.automation } } };
   }));
 }
 

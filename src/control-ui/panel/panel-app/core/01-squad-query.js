@@ -321,8 +321,14 @@ function tier2BadgeCount(group, id) {
     return { count: swarmRuns, tone: swarmRuns > 0 ? "accent" : "" };
   }
   if (group === "workflows" && id === "workshop") {
-    var proposals = (SNAPSHOT.workflowProposals || []).filter(function (proposal) { return proposal.errors.length === 0; }).length;
-    return { count: proposals, tone: proposals > 0 ? "warn" : "" };
+    var ws = state.workshop && state.workshop.squad === SNAPSHOT.squad.id && !state.workshop.error &&
+      (!state.workshop.loading || state.workshop.html)
+      ? state.workshop
+      : null;
+    var wsCount = ws
+      ? (String(ws.html || "").match(/<section class="panel ws-item" data-ws-item="/g) || []).length
+      : (SNAPSHOT.workflowProposals || []).length;
+    return { count: wsCount, tone: wsCount > 0 ? "warn" : "" };
   }
   if (group === "members" && id === "shared") {
     var sharedN = sharedServicesCount();

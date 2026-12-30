@@ -42,11 +42,12 @@ const splitTableRow = (line: string): string[] => {
   return trimmed.split("|").map((cell) => cell.trim());
 };
 
-const isTableSeparator = (line: string): boolean => {
+const isTableSeparator = (line: string, headerCols?: number): boolean => {
   const trimmed = line.trim();
-  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
+  if (!trimmed.includes("|")) return false;
   const cells = splitTableRow(trimmed);
-  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/u.test(cell));
+  if (cells.length === 0 || !cells.every((cell) => /^:?-{2,}:?$/u.test(cell))) return false;
+  return headerCols === undefined || cells.length === headerCols;
 };
 
 function normalizeTable(rawHeaders: string[], rawRows: string[][]): { headers: string[]; rows: string[][] } | undefined {
@@ -101,7 +102,7 @@ export function parseNoticeBlocks(markdown: string): NoticeBlock[] {
       i += 1;
       continue;
     }
-    if (trimmed.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]!)) {
+    if (trimmed.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]!, splitTableRow(trimmed).length)) {
       const rawHeaders = splitTableRow(trimmed);
       const rawRows: string[][] = [];
       i += 2;
@@ -137,7 +138,7 @@ export function parseNoticeBlocks(markdown: string): NoticeBlock[] {
         /^#{1,3}\s+/u.test(cur) ||
         /^[-*+]\s+/u.test(cur) ||
         /^\d+\.\s+/u.test(cur) ||
-        (cur.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]!))
+        (cur.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]!, splitTableRow(cur).length))
       ) break;
       para.push(cur);
       i += 1;

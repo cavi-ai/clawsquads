@@ -210,17 +210,21 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const notifications = registerSquadNotifications(api, {
       registry, ledger, run, callGateway, readHostConfig,
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
+      denyGate: (manifest, gate) => panel.denyGate(manifest, gate),
       expireLive: (manifest) => panel.expireLive(manifest),
       approveWorkflowProposal: async (manifest, entry, digest, expectedRevision) => {
+        const sourceRevision = entry.audit?.proposal.sourceRevision;
         const result = await applyWorkflow(manifest.id, entry.workflow, {
           actor: "operator",
           operatorApproved: true,
           expectedRevision,
+          ...(sourceRevision !== undefined ? { sourceRevision } : {}),
           pending: { store: workflowProposals, digest },
         });
         if (result.ok) {
           await workflowProposals.remove(manifest.id, entry.workflow.id, {
             only: (item) => proposalDigest(item) === digest,
+            ...(result.saved ? { saved: result.saved } : {}),
           }).catch(() => false);
         }
         return result;
@@ -236,6 +240,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       workboardSessionBoard,
       captureSession: notifications.captureSession,
       startWorkflow: (manifest, workflowId, authorizeAssignment) => panel.startWorkflow(manifest, workflowId, authorizeAssignment),
+      approveWorkflow: (manifest, input) => panel.approveWorkflow(manifest, input),
     });
     // The operator's agent proposes whole squads; the tab approves them. One store for the tool and the tab.
     const squadProposals = createSquadProposalStore(resolveSquadProposalsDir(registry.squadsDir));

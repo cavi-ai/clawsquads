@@ -241,6 +241,32 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it("invalidates stale session state when the backend switches away from openshell", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-os-switch-"));
+    try {
+      const manifest = squad();
+      manifest.sandbox = { enabled: false };
+      const host = config(await writeBaselineOpenShellPolicy(root));
+      const enforcer = createOpenShellPolicyEnforcer({
+        listManifests: () => [manifest],
+        readHostConfig: () => host,
+        resolveRuntime: async () => "sandbox-first",
+        exec: async (_command, args) =>
+          args.includes("get")
+            ? { stdout: JSON.stringify({ policy: { network_policies: {} } }), stderr: "" }
+            : { stdout: "Policy applied", stderr: "" },
+      });
+      expect(await enforcer.ensureBefore("scout", SESSION)).toEqual({ state: "applied" });
+      expect(enforcer.session("scout", SESSION)).toBeDefined();
+      host.agents.defaults.sandbox.backend = "docker";
+      expect(await enforcer.ensureBefore("scout", SESSION)).toEqual({ state: "skipped" });
+      expect(enforcer.session("scout", SESSION)).toBeUndefined();
+      expect(enforcer.status()).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("checkOpenShellSandboxPhase", () => {

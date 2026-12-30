@@ -195,7 +195,7 @@ function renderLibrary() {
   return viewHead("Library", "Notes, facts and files the squad can find again." + (store ? " " + store + "." : "")) + libraryHeaderMarkup(snapshot) + statusBar + strip + scopeBar + space + '<div class="lib-grid"><div class="lib-list" role="list">' + left + "</div>" + reader + "</div>";
 }
 
-/** Replaces the LIBRARY markup and restores focus to the equivalent control. */
+/** Replaces the LIBRARY markup and restores focus and scroll, keeping #lib-space alive when unchanged. */
 export function renderLibraryInto(section) {
   var active = document.activeElement;
   var searchFocused = !!(active && active.matches && active.matches("[data-lib-search]"));
@@ -204,21 +204,52 @@ export function renderLibraryInto(section) {
   var nodeKey = active && active.getAttribute ? active.getAttribute("data-lib-node") : null;
   var cameraKey = active && active.getAttribute ? active.getAttribute("data-lib-cam") : null;
   var chipKey = active && active.getAttribute ? active.getAttribute("data-lib-type") : null;
-  var fieldAttr = active && active.hasAttribute("data-clip-field") ? "data-clip-field" : "data-f";
+  var scopeKey = active && active.getAttribute ? active.getAttribute("data-lib-scope") : null;
+  var tagKey = active && active.getAttribute ? active.getAttribute("data-lib-tag") : null;
+  var fieldAttr = active && active.hasAttribute && active.hasAttribute("data-clip-field") ? "data-clip-field" : "data-f";
   var fieldKey = active && section.contains(active) ? active.getAttribute(fieldAttr) : null;
   var fieldCaret = fieldKey && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   var canvasFocused = !!(active && active.id === "lib-space");
   var rawFocused = !!(active && active.matches && active.matches("[data-lib-raw]"));
   var listScroll = section.querySelector(".lib-list");
   var scrollTop = listScroll ? listScroll.scrollTop : 0;
+  var readerScroll = section.querySelector(".lib-reader");
+  var readerScrollTop = readerScroll ? readerScroll.scrollTop : 0;
+  var prevWrap = section.querySelector(".lib-space-wrap");
+  var prevCanvas = prevWrap && prevWrap.querySelector("#lib-space");
+  var prevHasRain = !!(prevWrap && prevWrap.querySelector("#lib-rain"));
+  var reuseSpace = !!(prevCanvas && libraryMapOn() && prevHasRain === !!state.libraryMatrix);
+  var prevOverlays = reuseSpace ? prevWrap.innerHTML : "";
   libraryApplyMatrixStyle(section, !!state.libraryMatrix);
   section.innerHTML = renderLibrary();
+  if (reuseSpace) {
+    var newWrap = section.querySelector(".lib-space-wrap");
+    if (newWrap && newWrap.parentNode) {
+      var newCanvas = newWrap.querySelector("#lib-space");
+      var nextLabel = newCanvas && newCanvas.getAttribute("aria-label");
+      var nextOverlays = newWrap.innerHTML;
+      if (nextLabel !== null && nextLabel !== undefined) prevCanvas.setAttribute("aria-label", nextLabel);
+      if (nextOverlays !== prevOverlays) {
+        var nodes = Array.prototype.slice.call(prevWrap.childNodes);
+        for (var ni = 0; ni < nodes.length; ni++) {
+          if (nodes[ni] !== prevCanvas && nodes[ni].id !== "lib-rain") prevWrap.removeChild(nodes[ni]);
+        }
+        var freshNodes = Array.prototype.slice.call(newWrap.childNodes);
+        for (var fi = 0; fi < freshNodes.length; fi++) {
+          if (freshNodes[fi].id !== "lib-space" && freshNodes[fi].id !== "lib-rain") prevWrap.appendChild(freshNodes[fi]);
+        }
+      }
+      newWrap.parentNode.replaceChild(prevWrap, newWrap);
+    }
+  }
   var list = section.querySelector(".lib-list");
   if (list) list.scrollTop = scrollTop;
+  var reader = section.querySelector(".lib-reader");
+  if (reader && readerScrollTop) reader.scrollTop = readerScrollTop;
   libraryMaybeDecrypt();
   if (canvasFocused) {
     var canvasEl = document.getElementById("lib-space");
-    if (canvasEl) canvasEl.focus();
+    if (canvasEl) canvasEl.focus({ preventScroll: true });
   }
   if (searchFocused) {
     var input = section.querySelector("[data-lib-search]");
@@ -244,6 +275,12 @@ export function renderLibraryInto(section) {
   } else if (chipKey) {
     var chipEl = section.querySelector('[data-lib-type="' + CSS.escape(chipKey) + '"]');
     if (chipEl) chipEl.focus();
+  } else if (scopeKey !== null) {
+    var scopeEl = section.querySelector('[data-lib-scope="' + CSS.escape(scopeKey) + '"]');
+    if (scopeEl) scopeEl.focus({ preventScroll: true });
+  } else if (tagKey !== null) {
+    var tagEl = section.querySelector('[data-lib-tag="' + CSS.escape(tagKey) + '"]');
+    if (tagEl) tagEl.focus({ preventScroll: true });
   } else if (rawFocused) {
     var rawEl = section.querySelector("[data-lib-raw]");
     if (rawEl) rawEl.focus();

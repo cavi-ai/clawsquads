@@ -28,6 +28,7 @@ async function readSquadExport(dir: string): Promise<SquadExportRead> {
   }
   const parsed = parseSquadProposalInput({ goal: document.goal, squad: document.squad }, { portable: true });
   if (!parsed.ok) return { ok: false, errors: parsed.errors };
+  const seen = new Set<string>();
   const packages: string[] = [];
   const errors: string[] = [];
   for (const member of [parsed.squad.coordinator, ...parsed.squad.specialists]) {
@@ -37,13 +38,16 @@ async function readSquadExport(dir: string): Promise<SquadExportRead> {
       errors.push(`${member.id}: template ${member.template} is not a package in ${root}`);
       continue;
     }
-    const isPackage = await fs.stat(path.join(packageDir, "package.json")).then((info) => info.isFile(), () => false);
-    if (!isPackage) {
-      errors.push(`${member.id}: no Template package at ${packageDir}`);
-      continue;
+    if (!seen.has(packageDir)) {
+      const isPackage = await fs.stat(path.join(packageDir, "package.json")).then((info) => info.isFile(), () => false);
+      if (!isPackage) {
+        errors.push(`${member.id}: no Template package at ${packageDir}`);
+        continue;
+      }
+      seen.add(packageDir);
+      packages.push(packageDir);
     }
     member.template = packageDir;
-    packages.push(packageDir);
   }
   if (errors.length) return { ok: false, errors };
   return { ok: true, goal: parsed.goal, squad: parsed.squad, packages };

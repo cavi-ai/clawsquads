@@ -211,14 +211,25 @@ describe("Two-Tier sub-tab bar and live badges", () => {
     expect(wfBar).toContain('role="tab" aria-selected="true" class="sub-pill on" data-subtab="workflows:swarm"');
     expect(wfBar).toContain("Workflow DAG");
     expect(wfBar).toContain('Swarm Runs<span class="sub-count accent">2</span>');
-    // Only actionable workflowProposals count; read-only skillChanges never trigger a warning badge.
-    expect(wfBar).toContain('Workshop<span class="sub-count warn">1</span>');
+    // Before Workshop loads, count all SNAPSHOT.workflowProposals (including errored ones needing discard); never skillChanges.
+    expect(wfBar).toContain('Workshop<span class="sub-count warn">2</span>');
     expect(loadTier2(makeSnapshot({ workflowProposals: [invalidProposal] }), { view: "#workshop" })
-      .renderTier2Bar("workflows")).not.toContain('Workshop<span class="sub-count');
+      .renderTier2Bar("workflows")).toContain('Workshop<span class="sub-count warn">1</span>');
     expect(
       loadTier2(makeSnapshot({ workflowProposals: [], skillChanges: snap.skillChanges }), { view: "#workshop" })
         .tier2BadgeCount("workflows", "workshop"),
     ).toEqual({ count: 0, tone: "" });
+    // Once Workshop is loaded for the current squad, count all rendered review items (workflow items + squad suggestions).
+    const loadedHtml = workshopMarkup(
+      workshopItems(makeManifest(), { suggestions: [], proposals: [{ submittedAt: "2026-01-01T00:00:00Z", workflow: { id: "w1", steps: [{ id: "s1", title: "Step", runner: "nova" }] } }] }),
+      [],
+      "propose",
+      [{ id: "sq-1", kind: "idle-member", title: "Idle", why: ["No runs"], evidence: [] }],
+    );
+    expect(
+      loadTier2(makeSnapshot({ workflowProposals: [] }), { view: "#workflows", workshop: { squad: "media", html: loadedHtml, error: "" } })
+        .tier2BadgeCount("workflows", "workshop"),
+    ).toEqual({ count: 2, tone: "warn" });
 
     const resBar = api.renderTier2Bar("results");
     expect(resBar).toContain("Overview");

@@ -3,7 +3,7 @@
 //
 // A Template is one agent and Add is one-way, so the squad itself (membership, domains, shared
 // mount, delegation) stays in the squad manifest; the package carries only what Add can apply.
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { MEMBER_SKILL_BUNDLE, MEMBER_SKILL_NAME, MEMBER_SKILL_PATH } from "../profiles/member/member-skill-paths.js";
 import { renderMemberSkill } from "../profiles/member/member-skill.js";
@@ -76,18 +76,30 @@ export function memberSoul(member: Pick<SquadFirstClassMember, "id">): string {
   ].join("\n");
 }
 
-/** Absolute source path for a file avatar: as given if absolute, else resolved against `manifestDir`. */
+function isWithinDir(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/** Source path for a file avatar, confined to `manifestDir`. */
 function resolveAvatarSourcePath(memberId: string, avatar: string, manifestDir: string | undefined): string {
-  if (path.isAbsolute(avatar)) {
-    return avatar;
-  }
   if (!manifestDir) {
+    if (path.isAbsolute(avatar)) {
+      throw new Error(
+        `Squad member "${memberId}" avatar "${avatar}" is an absolute path outside any manifest directory.`,
+      );
+    }
     throw new Error(
       `Squad member "${memberId}" avatar "${avatar}" is a relative path, but no manifest directory ` +
         "was given to resolve it against.",
     );
   }
-  return path.resolve(manifestDir, avatar);
+  const root = path.resolve(manifestDir);
+  const resolved = path.isAbsolute(avatar) ? path.resolve(avatar) : path.resolve(root, avatar);
+  if (!isWithinDir(root, resolved)) {
+    throw new Error(`Squad member "${memberId}" avatar "${avatar}" escapes manifest directory ${root}.`);
+  }
+  return resolved;
 }
 
 export type MemberAvatar =
@@ -96,15 +108,29 @@ export type MemberAvatar =
 
 /**
  * Resolves one member's `identity.avatar`: a data URI passes through unchanged; a file path is
- * validated (exists, allowed extension, size within the upstream limit) and mapped to the
- * package-relative asset and workspace paths it ships under. A bad file is a thrown error naming
- * the member and the resolved path, never a silent drop.
+ * validated (confined to `manifestDir`, exists, allowed extension, size within the upstream limit)
+ * and mapped to the package-relative asset and workspace paths it ships under. A bad file is a
+ * thrown error naming the member and the resolved path, never a silent drop.
  */
 export function resolveMemberAvatar(memberId: string, avatar: string, manifestDir: string | undefined): MemberAvatar {
   if (AVATAR_DATA_URI_PATTERN.test(avatar)) {
     return { kind: "data", avatarValue: avatar };
   }
-  const sourcePath = resolveBundledPortrait(avatar) ?? resolveAvatarSourcePath(memberId, avatar, manifestDir);
+  const bundled = resolveBundledPortrait(avatar);
+  const candidatePath = bundled ?? resolveAvatarSourcePath(memberId, avatar, manifestDir);
+  let sourcePath = candidatePath;
+  if (!bundled) {
+    let realRoot: string;
+    try {
+      realRoot = realpathSync(path.resolve(manifestDir!));
+      sourcePath = realpathSync(candidatePath);
+    } catch {
+      throw new Error(`Squad member "${memberId}" avatar file not found: ${candidatePath}`);
+    }
+    if (!isWithinDir(realRoot, sourcePath)) {
+      throw new Error(`Squad member "${memberId}" avatar "${avatar}" escapes manifest directory ${realRoot}.`);
+    }
+  }
   let stat: ReturnType<typeof statSync>;
   try {
     stat = statSync(sourcePath);

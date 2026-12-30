@@ -7,6 +7,7 @@
 // (host-identity.ts: config roster, then the workspace IDENTITY.md), whose local files the host has
 // already confined to the agent's workspace. Packaged portraits provide defaults for stock templates
 // and preset members, including profiles whose identities are independent of their backing agent.
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
@@ -23,6 +24,7 @@ const AVATAR_MIME_BY_EXT: Record<string, string> = {
 };
 
 const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_BASE64_CHARS = Math.ceil(AVATAR_MAX_BYTES / 3) * 4;
 
 const DATA_URI_RE = /^data:([a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+);base64,([\s\S]*)$/;
 
@@ -84,9 +86,19 @@ function locateAvatarSource(
   const bundled = portrait ? resolveBundledPortrait(portrait) : undefined;
   if (manifestAvatar !== undefined && !bundled) {
     if (manifestAvatar.startsWith("data:")) return { kind: "data", value: manifestAvatar };
-    const manifestDir = path.dirname(manifestPath);
-    const resolved = path.isAbsolute(manifestAvatar) ? manifestAvatar : path.resolve(manifestDir, manifestAvatar);
-    const withinBoundary = path.isAbsolute(manifestAvatar) || isWithinDir(manifestDir, resolved);
+    const manifestDir = path.resolve(path.dirname(manifestPath));
+    const resolved = path.isAbsolute(manifestAvatar) ? path.resolve(manifestAvatar) : path.resolve(manifestDir, manifestAvatar);
+    let withinBoundary = isWithinDir(manifestDir, resolved);
+    if (withinBoundary) {
+      try {
+        const realRoot = realpathSync(manifestDir);
+        const realTarget = realpathSync(resolved);
+        withinBoundary = isWithinDir(realRoot, realTarget);
+        if (withinBoundary) return { kind: "file", path: realTarget, withinBoundary: true };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") withinBoundary = false;
+      }
+    }
     return { kind: "file", path: resolved, withinBoundary };
   }
 
@@ -106,8 +118,19 @@ function decodeDataUri(value: string): AvatarResolution {
   if (!match) return { kind: "none", reason: "unreadable" };
   // The manifest schema already limits data URIs to images; host config does not, and the bytes are
   // served under the panel route, so anything that is not an image is refused here as well.
-  if (!match[1]!.toLowerCase().startsWith("image/")) return { kind: "none", reason: "unsupported-mime" };
-  return { kind: "bytes", mime: match[1]!, body: Buffer.from(match[2]!, "base64") };
+  const mime = match[1]!.toLowerCase();
+  if (!mime.startsWith("image/")) return { kind: "none", reason: "unsupported-mime" };
+  const raw = match[2]!;
+  let nonWs = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11) continue;
+    nonWs += 1;
+    if (nonWs > MAX_BASE64_CHARS) return { kind: "none", reason: "too-large" };
+  }
+  const body = Buffer.from(raw, "base64");
+  if (body.length > AVATAR_MAX_BYTES) return { kind: "none", reason: "too-large" };
+  return { kind: "bytes", mime, body };
 }
 
 async function readLocalFile(deps: Pick<IdentityAvatarDeps, "readFile" | "stat">, filePath: string): Promise<AvatarResolution> {

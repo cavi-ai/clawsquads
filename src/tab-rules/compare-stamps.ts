@@ -28,8 +28,8 @@ export function compareStamps(before: StampSummary, after: StampSummary): Compar
   if (before.runs < MIN_RUNS_FOR_VERDICT || after.runs < MIN_RUNS_FOR_VERDICT) {
     verdict = "insufficient";
   } else {
-    const tokensFellEnough = after.tokensPerRun <= before.tokensPerRun * TOKENS_BETTER_RATIO;
-    const tokensRoseEnough = after.tokensPerRun >= before.tokensPerRun * TOKENS_WORSE_RATIO;
+    const tokensFellEnough = before.tokensPerRun > 0 && after.tokensPerRun <= before.tokensPerRun * TOKENS_BETTER_RATIO;
+    const tokensRoseEnough = before.tokensPerRun > 0 && after.tokensPerRun >= before.tokensPerRun * TOKENS_WORSE_RATIO;
     const better = successRateDelta >= 0 && (tokensFellEnough || successRateDelta >= SUCCESS_RATE_POINTS);
     const worse = successRateDelta <= 0 && (tokensRoseEnough || successRateDelta <= -SUCCESS_RATE_POINTS);
     verdict = better ? "better" : worse ? "worse" : "mixed";

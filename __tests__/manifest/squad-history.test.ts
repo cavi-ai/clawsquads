@@ -341,4 +341,14 @@ describe("raising the squad's version", () => {
     expect(await read()).toBe(text);
     expect((await listManifestHistory(manifestPath)).revisions).toEqual([]);
   });
+
+  it("throws SquadManifestError when replacing a workflow manifest with invalid JSON", async () => {
+    const { manifestPath, read } = await home();
+    await writeManifestAtomic(manifestPath, m({
+      workflows: [{ id: "wf", steps: [{ id: "s1", title: "Step 1", runner: "scout" }] }],
+    }));
+    const before = await read();
+    await expect(writeManifestText(manifestPath, "{not-valid-json")).rejects.toBeInstanceOf(SquadManifestError);
+    expect(await read()).toBe(before);
+  });
 });

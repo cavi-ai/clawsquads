@@ -278,6 +278,14 @@ class MethodFailure extends Error {
   }
 }
 
+function optionalExpectedUpdatedAt(params: MethodParams): number | undefined {
+  if (params?.expectedUpdatedAt === undefined) return undefined;
+  if (typeof params.expectedUpdatedAt !== "number" || !Number.isSafeInteger(params.expectedUpdatedAt)) {
+    throw invalid("expectedUpdatedAt must be a safe integer");
+  }
+  return params.expectedUpdatedAt;
+}
+
 const invalid = (message: string) => new MethodFailure("INVALID_REQUEST", message);
 
 /** A refused action answers INVALID_REQUEST with its reasons. */
@@ -417,15 +425,16 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     return manifest ? summarizeUsage(manifest, deps.ledger) : { squadId: null, available: false, runs: 0, tokens: 0, byMember: {} };
   });
 
-  method("clawsquads.workflow.start", "operator.write", async (params) => {
+  method("clawsquads.workflow.start", "operator.write", async (params, authorize) => {
     const squadId = trimmedString(params?.squadId);
     const workflowId = trimmedString(params?.workflowId);
     const engine = trimmedString(params?.engine);
     if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
+    const options = params?.session === undefined ? {} : { authorizeAssignment: assignmentAuthority(params.session, authorize) };
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-start", {
       workflowId,
       ...(engine ? { engine } : {}),
-    }));
+    }, options));
   });
 
   method("clawsquads.workflow.approve", "operator.write", async (params) => {
@@ -525,8 +534,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     const squadId = trimmedString(params?.squadId);
     const cardId = trimmedString(params?.cardId);
     if (!squadId || !cardId) throw invalid("squadId and cardId are required");
-    const expectedUpdatedAt = typeof params?.expectedUpdatedAt === "number" && Number.isSafeInteger(params.expectedUpdatedAt)
-      ? params.expectedUpdatedAt : undefined;
+    const expectedUpdatedAt = optionalExpectedUpdatedAt(params);
     return accepted(await runBoardWrite(deps, squad(squadId), "card-approve", {
       cardId,
       ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
@@ -537,27 +545,27 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     const squadId = trimmedString(params?.squadId);
     const cardId = trimmedString(params?.cardId);
     if (!squadId || !cardId) throw invalid("squadId and cardId are required");
-    const expectedUpdatedAt = typeof params?.expectedUpdatedAt === "number" && Number.isSafeInteger(params.expectedUpdatedAt)
-      ? params.expectedUpdatedAt : undefined;
+    const expectedUpdatedAt = optionalExpectedUpdatedAt(params);
     return accepted(await runBoardWrite(deps, squad(squadId), "card-retry", {
       cardId,
       ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
     }));
   });
 
-  method("clawsquads.dashboard.design", "operator.write", async (params) => {
+  method("clawsquads.dashboard.design", "operator.write", async (params, authorize) => {
     const squadId = trimmedString(params?.squadId);
     const userPrompt = trimmedString(params?.prompt);
     if (!squadId || !userPrompt) throw invalid("squadId and prompt are required");
     if (userPrompt.length > MAX_DESIGN_PROMPT_CHARS) throw invalid(`prompt must be at most ${MAX_DESIGN_PROMPT_CHARS} characters`);
     const manifest = squad(squadId);
     const instructions = buildDashboardDesignPrompt(manifest, await resolveSquadSkin(manifest), userPrompt);
+    const options = params?.session === undefined ? {} : { authorizeAssignment: assignmentAuthority(params.session, authorize) };
     const result = accepted(await runBoardWrite(deps, manifest, "assign", {
       member: manifest.coordinator.id,
       task: `Design custom dashboard: ${userPrompt.slice(0, 80)}`,
       notes: instructions,
       labels: ["dashboard"],
-    }));
+    }, options));
     return {
       ok: true,
       squadId: manifest.id,

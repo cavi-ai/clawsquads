@@ -74,6 +74,17 @@ describe("tab rules", () => {
     ];
     expect(pairs.map(([before, after]) => tab.compareStamps(before, after))).toEqual(pairs.map(([before, after]) => compareStamps(before, after)));
     expect(pairs.map(([before, after]) => compareStamps(before, after).verdict)).toEqual(["insufficient", "better", "worse", "mixed"]);
+
+    const zeroTie = compareStamps(stamp(5, 80, 0), stamp(5, 80, 0));
+    expect(zeroTie.verdict).toBe("mixed");
+    expect(tab.compareStamps(stamp(5, 80, 0), stamp(5, 80, 0))).toEqual(zeroTie);
+
+    const emptyGraph = workflowLayoutGraph({ id: "empty", steps: [] }, [], undefined, 400);
+    expect(emptyGraph.nodes).toEqual([]);
+    expect(emptyGraph.edges).toEqual([]);
+    expect(Number.isFinite(emptyGraph.width) && emptyGraph.width > 0).toBe(true);
+    expect(Number.isFinite(emptyGraph.height) && emptyGraph.height > 0).toBe(true);
+    expect(tab.workflowLayoutGraph({ id: "empty", steps: [] }, [], undefined, 400)).toEqual(emptyGraph);
   });
 
   it("builds the same forms and proposed manifests in the tab as on the server", () => {

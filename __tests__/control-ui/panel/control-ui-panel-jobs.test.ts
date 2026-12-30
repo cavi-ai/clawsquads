@@ -20,6 +20,7 @@ type Api = {
   delays: number[];
   toasts: Array<[string, string]>;
   refs: string[];
+  poll: ReturnType<typeof vi.fn>;
   timers: { set: number; cleared: number };
 };
 
@@ -40,7 +41,7 @@ function load(opts: { fetchJobs?: Array<Job | { status: number } | Error>; post?
     "function sleepMs(ms) { delays.push(ms); return Promise.resolve(); }\n" +
     "function squadQuery() { return '&squad=s'; }\n" +
     "function scanCandidates() { return state.cands || []; }\n" +
-    "return { progressMarkup, tickProgress, jobPollDelay, waitJob, postJob, resumeJob, fetchDiscoverEphemerals, hashWithWf, PROG, state, SNAPSHOT, delays, toasts, refs, timers };";
+    "return { progressMarkup, tickProgress, jobPollDelay, waitJob, postJob, resumeJob, fetchDiscoverEphemerals, hashWithWf, PROG, state, SNAPSHOT, delays, toasts, refs, timers, poll };";
   const fakeFetch = async () => {
     const next = queue.shift();
     if (next instanceof Error) throw next;
@@ -132,6 +133,30 @@ describe("job polling", () => {
 });
 
 describe("postJob and resume", () => {
+  it("restores busy state and per-workflow feedback when a grade job finishes after reload", async () => {
+    const args = { workflowId: "plan" };
+    const api = load({ fetchJobs: [
+      { state: "running", args },
+      { state: "done", args, result: { grade: { overallScore: 84, auditorModel: "audit-model" } } },
+    ] });
+    api.state.jobRef = "job.workflow-grade";
+    const pending = api.resumeJob();
+    await until(() => !!api.state.workflowGradeUi);
+    expect(api.state.workflowGradeUi).toMatchObject({ plan: { busy: true } });
+    await pending;
+    expect(api.state.workflowGradeUi).toMatchObject({ plan: { busy: false, note: "Scored 84/100 (audit-model)." } });
+  });
+
+  it("restores a completed suggestion's feedback and refreshes Workshop after reload", async () => {
+    const args = { workflowId: "plan", gradeId: "grade", suggestionId: "improve", decision: "apply" };
+    const api = load({ fetchJobs: [{ state: "done", args, result: { kind: "workflow_patch" } }] });
+    api.state.jobRef = "job.grade-suggestion";
+    api.state.workshop = { html: "old" };
+    await api.resumeJob();
+    expect(api.state.workflowGradeUi).toMatchObject({ plan: { suggestionBusy: "", note: "Ready for review." } });
+    expect(api.state.workshop).toBeNull();
+    expect(api.poll).toHaveBeenCalledOnce();
+  });
   it("returns the job's result like a synchronous reply: fresh nonce and snapshot applied, hash carries the job meanwhile", async () => {
     const post = vi.fn(async () => ({ ok: true, jobId: "job-1", nonce: "n1" }));
     const api = load({

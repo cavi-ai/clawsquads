@@ -151,6 +151,8 @@ describe("native Control UI plugin", () => {
       });
       const noop = () => () => {};
       const host = {
+        connection: { canWrite: true, canGrant: true },
+        onEvent: noop,
         request: (_method: string, params: { squadId: string }) =>
           params.squadId === "First squad" ? oldReply : Promise.resolve(payload(params.squadId)),
         ui: {
@@ -198,6 +200,8 @@ describe("native Control UI plugin", () => {
       };
       const noop = () => () => {};
       const host = {
+        connection: { canWrite: true, canGrant: true },
+        onEvent: noop,
         request: (_method: string, params: { squadId: string }) => Promise.resolve({ squad: { id: params.squadId, name: params.squadId, members: [], workflows: [], skin: skins[params.squadId] } }),
         ui: { registerPanel: noop, registerAccessory: noop, registerNoticeView: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
       } as unknown as ControlUiHost;
@@ -308,6 +312,8 @@ describe("native Control UI plugin", () => {
           return { ok: true };
         }),
         sessions: {
+          normalizeKey: (key: string) => key,
+          rows: [{ key: "agent:director:main", agentId: "director", sessionId: "sid-dir", lifecycleRevision: 1 }],
           create: vi.fn(async () => "agent:director:chat"),
           open: vi.fn(),
         },
@@ -376,12 +382,20 @@ describe("native Control UI plugin", () => {
         params: {
           squadId: "studio",
           prompt: "Show live video renders and audio waveforms",
-          sessionKey: "agent:director:main",
+          session: { sessionKey: "agent:director:main", agentId: "director", sessionId: "sid-dir", lifecycleRevision: 1 },
         },
       });
 
       const run = findAll(container, (n) => n.tagName === "BUTTON" && n.textContent === "Run")[0];
       await run.listeners.click[0]({});
+      expect(requests).toContainEqual({
+        method: "clawsquads.workflow.start",
+        params: {
+          squadId: "studio",
+          workflowId: "launch-reel",
+          session: { sessionKey: "agent:director:main", agentId: "director", sessionId: "sid-dir", lifecycleRevision: 1 },
+        },
+      });
       expect(findAll(container, (n) => n.textContent === "Approval required: Publish reel.")).toHaveLength(1);
 
       const seedBtn = findAll(container, (n) => n.tagName === "BUTTON" && n.textContent === "Seed dashboard")[0];
@@ -418,7 +432,9 @@ describe("native Control UI plugin", () => {
         params: { squadId: "studio", workflowId: "launch-reel", stepId: "cut", cardId: "card-cut", run: 1, revision: "rev", updatedAt: 42 },
       });
       await vi.waitFor(() => expect(findAll(container, (n) => n.textContent === "Approved Publish reel. cut: Member is unavailable")).toHaveLength(1));
-      expect(findAll(container, (n) => n.textContent === "Workboard is taking too long to respond.")).toHaveLength(1);
+      await vi.waitFor(() => expect(findAll(container, (n) => n.textContent === "Workboard is taking too long to respond.")).toHaveLength(1));
+      // Non-destructive refresh keeps the dashboard designer element mounted across gate approval, Grade, Run, and rating submit.
+      expect(findAll(container, (node) => node === designerInput)).toHaveLength(1);
 
       handle.dispose();
       expect(events.listenerCount(event)).toBe(0);
@@ -575,6 +591,8 @@ describe("native Control UI plugin", () => {
     try {
       const widgets = new Map<string, { id: string; label: string; mount: Function }>();
       const host = {
+        connection: { canWrite: true, canGrant: true },
+        onEvent: () => () => {},
         request: vi.fn(async (method: string) => {
           if (method === "clawsquads.squad.status") {
             return {

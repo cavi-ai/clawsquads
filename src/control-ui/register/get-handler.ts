@@ -202,9 +202,17 @@ async function handleAvatarGet(ctx: PanelRouteContext, res: PanelGetRes, read: R
     return read.json(400, fail("member"));
   }
   if (resolution.kind === "bytes") {
+    const isSvg = resolution.mime.toLowerCase().includes("svg");
     res.writeHead(200, {
       ...read.cors,
       "content-type": resolution.mime,
+      "x-content-type-options": "nosniff",
+      ...(isSvg
+        ? {
+            "content-security-policy": "sandbox; default-src 'none'",
+            "content-disposition": "attachment",
+          }
+        : {}),
       "content-length": String(resolution.body.length),
       "cache-control": "private, max-age=60",
     });

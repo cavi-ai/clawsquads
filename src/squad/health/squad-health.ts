@@ -55,7 +55,11 @@ function manifestCheck(deps: SquadHealthDeps): HealthCheck {
   };
 }
 
-function ruleCheck(rule: MethodRule, deps: SquadHealthDeps, contextOf: SquadHealthDeps["contextFor"]): HealthCheck {
+function ruleCheck(
+  rule: MethodRule,
+  deps: SquadHealthDeps,
+  beginCheck: (checkId: string) => (manifest: SquadManifest, manifestPath: string) => Promise<DoctorContext>,
+): HealthCheck {
   const id = squadHealthCheckId(rule.code);
   return {
     id,
@@ -63,6 +67,7 @@ function ruleCheck(rule: MethodRule, deps: SquadHealthDeps, contextOf: SquadHeal
     source: SQUAD_HEALTH_SOURCE,
     description: sentence(rule.summary),
     async detect() {
+      const contextOf = beginCheck(id);
       const findings: HealthFinding[] = [];
       for (const squad of deps.listSquads()) {
         if (!squad.manifest) continue;
@@ -87,14 +92,26 @@ function ruleCheck(rule: MethodRule, deps: SquadHealthDeps, contextOf: SquadHeal
 
 /** The manifest check, then one check per method rule in table order. */
 export function createSquadHealthChecks(deps: SquadHealthDeps): HealthCheck[] {
-  const contexts = new Map<string, Promise<DoctorContext>>();
-  const contextOf: SquadHealthDeps["contextFor"] = (manifest, manifestPath) => {
-    let context = contexts.get(manifestPath);
-    if (!context) {
-      context = deps.contextFor(manifest, manifestPath);
-      contexts.set(manifestPath, context);
+  let seen = new Set<string>();
+  let contexts = new Map<string, { manifest: SquadManifest; promise: Promise<DoctorContext> }>();
+  const beginCheck = (checkId: string): SquadHealthDeps["contextFor"] => {
+    if (seen.has(checkId)) {
+      seen = new Set([checkId]);
+      contexts = new Map();
+    } else {
+      seen.add(checkId);
     }
-    return context;
+    const batch = contexts;
+    return (manifest, manifestPath) => {
+      const cached = batch.get(manifestPath);
+      if (cached && cached.manifest === manifest) return cached.promise;
+      const promise = deps.contextFor(manifest, manifestPath).catch((error) => {
+        if (batch.get(manifestPath)?.promise === promise) batch.delete(manifestPath);
+        throw error;
+      });
+      batch.set(manifestPath, { manifest, promise });
+      return promise;
+    };
   };
-  return [manifestCheck(deps), ...SQUAD_METHOD.map((rule) => ruleCheck(rule, deps, contextOf))];
+  return [manifestCheck(deps), ...SQUAD_METHOD.map((rule) => ruleCheck(rule, deps, beginCheck))];
 }

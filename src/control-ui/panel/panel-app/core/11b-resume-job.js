@@ -7,6 +7,7 @@ import { kebab } from "../journey/04-journey-after-render.js";
 import { hostScanProposals, scanCandidates } from "../squad/06-render-ephemeral-facts.js";
 import { newWorkflowId, resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
 import { workflowStartEntry, workflowStartResult } from "../workflows/07c-workflow-width-for-chars.js";
+import { beginWorkflowGradeJob, finishWorkflowGradeJob } from "../workflows/08-render-workflow-card.js";
 import { skinDraftFromFields } from "../squad/08b-team-check-model.js";
 import { setErrors } from "../forms/09-field-markup.js";
 import { JOB_LABELS, PROG, currentForm, finishJobRef, jobNotice, jobOutcome, post, toast, waitJob } from "./11-read-form.js";
@@ -26,9 +27,11 @@ export async function resumeJob() {
   var squad = SNAPSHOT.squad?.id;
   var design = action === "workflow-propose" || action === "workflow-refine";
   var running = action === "workflow-start" || action === "workflow-approve";
+  var grading = action === "workflow-grade" || action === "grade-suggestion";
+  var gradeRecovery = { id: "", entry: /** @type {ReturnType<typeof beginWorkflowGradeJob>} */ (undefined), decision: "" };
   var starts = running ? (state.workflowStart || (state.workflowStart = Object.create(null))) : null;
   var recovery = { entry: /** @type {ReturnType<typeof workflowStartEntry> | null} */ (null), id: "", replaced: false };
-  var slot = workshop ? "workshop:resume" : action === "workflow-propose" || action === "workflow-refine" ? "workflow-ask" : action === "scan-propose" ? "scan-ask" : action === "scan-ephemerals" ? "discover" : action === "workshop-teach" ? "teach" : "wfstart:resume";
+  var slot = workshop ? "workshop:resume" : design ? "workflow-ask" : action === "scan-propose" ? "scan-ask" : action === "scan-ephemerals" ? "discover" : action === "workshop-teach" ? "teach" : grading ? "wfgrade:resume" : "wfstart:resume";
   if (workshop) state.workshopRecovery = { slot: slot, action: action, squad: squad };
   if (action === "workshop-teach") state.teachBusy = true;
   else if (design) {
@@ -41,11 +44,19 @@ export async function resumeJob() {
   render();
   function stale() {
     return squad !== SNAPSHOT.squad?.id || (design && state.workflowAskRequest !== ref) ||
-      (running && (starts !== state.workflowStart || recovery.replaced || (recovery.entry && starts[recovery.id] !== recovery.entry)));
+      (running && (starts !== state.workflowStart || recovery.replaced || (recovery.entry && starts[recovery.id] !== recovery.entry))) ||
+      (gradeRecovery.id && (!gradeRecovery.entry || state.workflowGradeUi?.[gradeRecovery.id] !== gradeRecovery.entry));
   }
   // The hash names the job, but only the job's arguments identify its workflow.
   var job = await waitJob(id, slot, function (current) {
     var workflowId = current.args?.workflowId;
+    if (grading && !gradeRecovery.id && workflowId) {
+      var suggestionId = action === "grade-suggestion" ? current.args.suggestionId : "";
+      gradeRecovery.id = workflowId;
+      gradeRecovery.entry = beginWorkflowGradeJob(workflowId, suggestionId);
+      gradeRecovery.decision = current.args.decision;
+      if (gradeRecovery.entry && current.state === "running") render();
+    }
     if (!running || !workflowId || recovery.entry) return;
     var entry = workflowStartEntry(workflowId);
     if (entry.busy || entry.result) { recovery.replaced = true; return; }
@@ -57,6 +68,7 @@ export async function resumeJob() {
   }, squad, action, stale);
   if (recovery.entry) recovery.entry.busy = false;
   if (running && starts === state.workflowStart) delete PROG[slot];
+  if (grading) delete PROG[slot];
   if (workshop) {
     delete PROG[slot];
     state.workshopRecovery = null;
@@ -103,11 +115,15 @@ export async function resumeJob() {
   // A completed workflow job can predate the page load. Keep the fresh snapshot
   // and nonce while recovering the draft, run or approval checkpoint.
   if (design && job.state === "failed") state.workflowSessionKey = job.result?.sessionKey || "";
-  var outcome = jobOutcome(job, workshop ? "workshop" : running ? "work" : "drawer", design || running);
+  var outcome = jobOutcome(job, workshop ? "workshop" : running || grading ? "work" : "drawer", design || running);
   jobNotice(action, outcome);
   if (workshop) {
     if (outcome.ok) ensureWorkshop(false, true);
     render();
+    return;
+  }
+  if (gradeRecovery.entry) {
+    finishWorkflowGradeJob(gradeRecovery.id, gradeRecovery.entry, outcome, gradeRecovery.decision);
     return;
   }
   if (!outcome.ok) return;
@@ -139,6 +155,10 @@ export async function resumeJob() {
       toast("The proposal finished but its skill list is not loaded; open SCAN SKILLS and ask again.", "err");
     }
   } else if (action === "workshop-teach") {
+    if (args.cardId && state.cardView === args.cardId && !state.teachFor) state.teachFor = args.cardId;
+    state.teachResult = outcome.projectSkill
+      ? "Project skill written to " + outcome.projectSkill.path + " (Workshop not used)"
+      : "Skill " + outcome.skill + " updated: " + ((outcome.changes && outcome.changes[0] && outcome.changes[0].summary) || "see Skill changes");
     void poll();
   } else if (running && recovery.entry) {
     recovery.entry.result = workflowStartResult(recovery.id, outcome);
