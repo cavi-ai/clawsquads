@@ -3,7 +3,7 @@ import { findMember, viewHead } from "../../panel/panel-app/squad/04b-empty-cata
 import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
 import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
 import { libraryItems, libraryListGroups } from "./camera-and-data.js";
-import { libraryClipSendState, libraryHeaderMarkup, libraryReaderMarkup, libraryRowMarkup, librarySelectedItem, libraryStoreLine } from "./markup-and-setup.js";
+import { libraryClipSendState, libraryConnectionsPanelMarkup, libraryHeaderMarkup, libraryReaderMarkup, libraryRowMarkup, librarySelectedItem, libraryStatusBarInnerMarkup, libraryStoreLine } from "./markup-and-setup.js";
 import { libraryScene } from "./scene-layout.js";
 import { libraryApplyMatrixStyle, libraryCounters, libraryMaybeDecrypt } from "./projection-and-matrix.js";
 import { drawSpace } from "./canvas-draw.js";
@@ -117,15 +117,12 @@ function renderLibrary() {
       '<canvas id="lib-space" tabindex="0" aria-label="' + esc(scene ? libraryCanvasLabel(scene) : "Library map") + '"></canvas>' +
       (scene ? libraryHudMarkup(scene) + libraryNodeListMarkup(scene) : "") + "</div>";
   }
-  var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
-  var adapterLabel = adapterId === "obsidian-vault" ? "Obsidian Vault" : adapterId === "sqlite-markdown" ? "SQLite + Markdown" : adapterId === "openclaw-canonical" ? "OpenClaw Canonical" : "OpenClaw Knowledge";
   var tagsList = (snapshot && snapshot.tags) || [];
   var statusBar =
     '<div class="lib-status-bar">' +
-    '<span class="chip lo">Adapter: ' + esc(adapterLabel) + "</span>" +
-    (snapshot && snapshot.vaultPath ? '<code class="lib-vault-pill" title="' + esc(snapshot.vaultPath) + '">' + esc(snapshot.vaultPath) + "</code>" : "") +
-    '<span class="dim">' + counts.page + " pages · " + counts.fact + " facts · " + counts.clip + " clips · " + counts.file + " files · " + tagsList.length + " tags</span>" +
-    "</div>";
+    libraryStatusBarInnerMarkup(snapshot, counts, tagsList.length) +
+    "</div>" +
+    libraryConnectionsPanelMarkup(snapshot);
   var scopeFilter = state.libraryScope || "all";
   var activeTag = state.libraryTag || "";
   function scopeChip(id, label) {

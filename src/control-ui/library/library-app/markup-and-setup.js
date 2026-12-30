@@ -96,11 +96,25 @@ function libSetupState() {
   if (!state.libSetup) state.libSetup = { choice: null, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false, errors: null };
   return state.libSetup;
 }
-/** True while the squad has no library home: Knowledge is off and no wiki folder exists. */
-function libSetupApplies() {
+/** True when the snapshot already holds saved facts, non-hidden shared files/clips, or wiki pages. */
+function libraryHasSavedItems(snapshot) {
+  if (!snapshot) return false;
+  var scopes = snapshot.memory && Array.isArray(snapshot.memory.scopes) ? snapshot.memory.scopes : [];
+  for (var i = 0; i < scopes.length; i++) {
+    if (scopes[i] && Array.isArray(scopes[i].facts) && scopes[i].facts.length > 0) return true;
+  }
+  var files = snapshot.shared && Array.isArray(snapshot.shared.files) ? snapshot.shared.files : [];
+  for (var j = 0; j < files.length; j++) {
+    if (files[j] && !files[j].hidden) return true;
+  }
+  return !!(snapshot.wiki && snapshot.wiki.ok && snapshot.wiki.data && Array.isArray(snapshot.wiki.data.pages) && snapshot.wiki.data.pages.length > 0);
+}
+/** True while the squad has no library home and no saved items yet: Knowledge is off and no wiki folder exists. */
+function libSetupApplies(snapshot) {
   if (state.libSetup && state.libSetup.done) return false;
   // A poll can see Knowledge enabled while the operator still has a preview or an unfinished setup.
   if (state.libSetup && state.libSetup.choice === "knowledge" && state.libSetup.mode) return true;
+  if (libraryHasSavedItems(snapshot)) return false;
   var k = state.live && state.live.knowledge;
   var lib = state.inference && state.inference.library;
   return !!(k && !k.error && k.enabled === false && lib && lib.exists === false);
@@ -161,6 +175,15 @@ function libSetupSubmitMarkup(u) {
   return '<div class="row"><button type="button" class="btn" data-libsetup-run="1"' + (blocked ? " disabled" : "") + ">" + label + "</button></div>" +
     progressMarkup("libsetup", "Setting up the library", u.busy);
 }
+/** The Knowledge sharing options + plan + submit markup, shared by the empty-state panel and Connections. */
+function libSetupKnowledgeMarkup(u) {
+  return (
+    '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
+    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
+    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
+    libSetupPlanMarkup(u) + errorsMarkup("libsetup", u.errors)
+  );
+}
 /** The "Give the squad a library" panel: the two ways to give the squad one. */
 function libSetupPanelMarkup() {
   var u = libSetupState();
@@ -169,16 +192,174 @@ function libSetupPanelMarkup() {
     "<p>A library is where every member keeps notes, facts and guides the whole squad can find again.</p>" +
     '<div class="row"><button type="button" class="btn" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '"' + (u.busy || u.planning ? " disabled" : "") + '>Set up on Knowledge</button>' +
     '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '"' + (u.busy || u.planning ? " disabled" : "") + '>Use a wiki folder</button></div>';
-  if (u.choice === "knowledge") {
-    html +=
-      '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
-      '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
-      '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
-      libSetupPlanMarkup(u) + errorsMarkup("libsetup", u.errors);
-  } else if (u.choice === "wiki") {
-    html += inferenceMarkupFor("library");
-  }
+  if (u.choice === "knowledge") html += libSetupKnowledgeMarkup(u);
+  else if (u.choice === "wiki") html += inferenceMarkupFor("library");
   return html + "</section>";
+}
+function libraryAdapterLabel(adapterId) {
+  if (adapterId === "obsidian-vault") return "Obsidian Vault";
+  if (adapterId === "sqlite-markdown") return "SQLite + Markdown";
+  if (adapterId === "openclaw-canonical") return "OpenClaw Canonical";
+  return "OpenClaw Knowledge";
+}
+/** Returns ordered status rows for every library data source so the bar and Connections panel stay truthful. */
+export function libraryConnectionsModel(snapshot) {
+  var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
+  var adapterLabel = libraryAdapterLabel(adapterId);
+  var k = state.live && state.live.knowledge;
+  var lib = state.inference && state.inference.library;
+  var scopes = snapshot && snapshot.memory && Array.isArray(snapshot.memory.scopes) ? snapshot.memory.scopes : [];
+  var factCount = 0;
+  var memErrors = 0;
+  for (var si = 0; si < scopes.length; si++) {
+    factCount += Array.isArray(scopes[si].facts) ? scopes[si].facts.length : 0;
+    if (scopes[si].error) memErrors += 1;
+  }
+  var allMemErrored = scopes.length > 0 && memErrors === scopes.length;
+  var files = snapshot && snapshot.shared && Array.isArray(snapshot.shared.files) ? snapshot.shared.files : [];
+  var clipCount = 0;
+  var fileCount = 0;
+  for (var fi = 0; fi < files.length; fi++) {
+    if (files[fi].hidden) continue;
+    if (files[fi].clip) clipCount += 1;
+    else fileCount += 1;
+  }
+  var wiki = snapshot && snapshot.wiki;
+  var wikiPages = wiki && wiki.ok && wiki.data ? (typeof wiki.data.total === "number" ? wiki.data.total : (wiki.data.pages || []).length) : 0;
+  var out = [{
+    id: "memory",
+    name: "Squad memory",
+    status: allMemErrored ? "error" : "connected",
+    statusLabel: allMemErrored ? "Unavailable" : "Connected",
+    detail: adapterId === "knowledge" ? "Local squad facts" : adapterLabel,
+    path: (snapshot && snapshot.memory && snapshot.memory.dir) || "",
+    countLabel: factCount + (factCount === 1 ? " fact" : " facts"),
+    action: null,
+  }, {
+    id: "shared",
+    name: "Shared folder",
+    status: snapshot && snapshot.shared && snapshot.shared.reason ? "error" : "connected",
+    statusLabel: snapshot && snapshot.shared && snapshot.shared.reason ? "Unavailable" : "Connected",
+    detail: (snapshot && snapshot.shared && snapshot.shared.reason) || "Shared files and web clips",
+    path: (snapshot && snapshot.shared && snapshot.shared.dir) || "",
+    countLabel: clipCount + (clipCount === 1 ? " clip" : " clips") + " · " + fileCount + (fileCount === 1 ? " file" : " files"),
+    action: null,
+  }];
+  if (adapterId === "obsidian-vault") {
+    var obsOk = !!(wiki && wiki.ok);
+    out.push({
+      id: "obsidian",
+      name: "Obsidian Vault",
+      status: obsOk ? "connected" : "error",
+      statusLabel: obsOk ? "Connected" : "Unavailable",
+      detail: obsOk ? "Read-only vault mirror" : ((wiki && wiki.reason) || "Could not read vault"),
+      path: (snapshot && snapshot.vaultPath) || (obsOk && wiki.data.vaultPath) || "",
+      countLabel: wikiPages + (wikiPages === 1 ? " page" : " pages"),
+      action: { label: "Squad settings", attrs: 'data-goto="/node=squad"' },
+    });
+    return out;
+  }
+  if (!k) {
+    out.push({ id: "knowledge", name: "OpenClaw Knowledge", status: "checking", statusLabel: "Checking…", detail: "Reading host Knowledge status.", path: "", countLabel: "", action: null });
+  } else if (k.error) {
+    out.push({ id: "knowledge", name: "OpenClaw Knowledge", status: "error", statusLabel: "Unavailable", detail: String(k.error), path: "", countLabel: "", action: null });
+  } else if (k.enabled) {
+    var kDetail = k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on";
+    out.push({ id: "knowledge", name: "OpenClaw Knowledge", status: "connected", statusLabel: "Connected", detail: kDetail, path: "", countLabel: "", action: null });
+  } else {
+    out.push({ id: "knowledge", name: "OpenClaw Knowledge", status: "off", statusLabel: "Not connected", detail: "Knowledge plugin is off on this host.", path: "", countLabel: "", action: { label: "Set up on Knowledge", attrs: 'data-libsetup-choice="knowledge"' } });
+  }
+  var wikiPath = (wiki && wiki.ok && wiki.data && wiki.data.vaultPath) || (lib && lib.vaultPath) || "";
+  if ((wiki && wiki.ok && wikiPages > 0) || (lib && lib.exists && lib.enabled)) {
+    out.push({ id: "wiki", name: "Wiki folder", status: "connected", statusLabel: "Connected", detail: "Linked wiki vault", path: wikiPath, countLabel: wikiPages + (wikiPages === 1 ? " page" : " pages"), action: { label: "Manage wiki", attrs: 'data-libsetup-choice="wiki"' } });
+  } else if (lib && lib.exists && !lib.enabled) {
+    out.push({ id: "wiki", name: "Wiki folder", status: "off", statusLabel: "Plugin off", detail: "Folder exists, but memory-wiki is disabled.", path: wikiPath, countLabel: "", action: { label: "Enable wiki", attrs: 'data-libsetup-choice="wiki"' } });
+  } else if (lib && !lib.exists) {
+    out.push({ id: "wiki", name: "Wiki folder", status: "off", statusLabel: "Not set up", detail: "No wiki folder created yet.", path: wikiPath, countLabel: "", action: { label: "Use a wiki folder", attrs: 'data-libsetup-choice="wiki"' } });
+  } else if (wiki && wiki.ok === false) {
+    out.push({ id: "wiki", name: "Wiki folder", status: "off", statusLabel: "Not connected", detail: String(wiki.reason || "Wiki unavailable."), path: wikiPath, countLabel: "", action: { label: "Configure wiki", attrs: 'data-libsetup-choice="wiki"' } });
+  } else {
+    out.push({ id: "wiki", name: "Wiki folder", status: "checking", statusLabel: "Checking…", detail: "Reading wiki status.", path: wikiPath, countLabel: "", action: null });
+  }
+  return out;
+}
+function statusPill(text, cls) {
+  return '<span class="lib-conn-pill ' + cls + '">' + esc(text) + "</span>";
+}
+/** Inner markup for `.lib-status-bar`: truthful connection pills, item counts, and Connections toggle. */
+export function libraryStatusBarInnerMarkup(snapshot, counts, tagsCount) {
+  var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
+  var k = state.live && state.live.knowledge;
+  var entries = libraryConnectionsModel(snapshot);
+  var wikiEntry = null;
+  var connectedCount = 0;
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].status === "connected") connectedCount += 1;
+    if (entries[i].id === "wiki") wikiEntry = entries[i];
+  }
+  var pills = "";
+  if (adapterId === "obsidian-vault") {
+    var obsOk = !!(snapshot && snapshot.wiki && snapshot.wiki.ok);
+    pills += statusPill(obsOk ? "Obsidian Vault · Connected" : "Obsidian Vault · Unavailable", obsOk ? "ok" : "err");
+  } else if (k && !k.error && k.enabled) {
+    pills += statusPill("OpenClaw Knowledge · Connected" + (k.store && k.store.label ? ": " + k.store.label : ""), "ok");
+    if (wikiEntry && wikiEntry.status === "connected") pills += statusPill("Wiki · Connected", "ok");
+  } else {
+    pills += statusPill(adapterId === "knowledge" ? "Local folder" : libraryAdapterLabel(adapterId) + " · Local", "ok");
+    if (k && !k.error && k.enabled === false) pills += statusPill("Knowledge: off", "off");
+    if (wikiEntry) {
+      if (wikiEntry.status === "connected") pills += statusPill("Wiki · Connected", "ok");
+      else if (wikiEntry.status === "off") pills += statusPill("Wiki: " + wikiEntry.statusLabel.toLowerCase(), "off");
+    }
+  }
+  var expanded = !!state.libraryConnectionsOpen || (!libSetupApplies(snapshot) && !!(state.libSetup && (state.libSetup.choice === "knowledge" || state.libSetup.choice === "wiki")));
+  var vaultPill = snapshot && snapshot.vaultPath ? '<code class="lib-vault-pill" title="' + esc(snapshot.vaultPath) + '">' + esc(snapshot.vaultPath) + "</code>" : "";
+  return (
+    pills + vaultPill +
+    '<span class="dim">' + counts.page + " pages · " + counts.fact + " facts · " + counts.clip + " clips · " + counts.file + " files · " + tagsCount + " tags</span>" +
+    '<button type="button" class="btn ghost sm lib-conn-toggle" data-lib-connections="1" aria-expanded="' + (expanded ? "true" : "false") + '">Connections (' + connectedCount + "/" + entries.length + ")</button>"
+  );
+}
+/** Collapsible Connections panel listing every connected and unconnected library source with actions. */
+export function libraryConnectionsPanelMarkup(snapshot) {
+  var u = libSetupState();
+  var inlineSetup = !libSetupApplies(snapshot) && (u.choice === "knowledge" || u.choice === "wiki");
+  if (!state.libraryConnectionsOpen && !inlineSetup) return "";
+  var entries = libraryConnectionsModel(snapshot);
+  var connectedCount = 0;
+  var rows = "";
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    if (e.status === "connected") connectedCount += 1;
+    var pathHtml = e.path
+      ? '<div class="lib-conn-path"><code>' + esc(e.path) + '</code><button type="button" class="btn ghost sm" data-copy="' + esc(e.path) + '">Copy</button></div>'
+      : "";
+    var actHtml = e.action ? '<button type="button" class="btn ghost sm" ' + e.action.attrs + ">" + esc(e.action.label) + "</button>" : "";
+    rows +=
+      '<div class="lib-conn-row" data-conn-id="' + esc(e.id) + '">' +
+      '<span class="lib-conn-dot ' + esc(e.status) + '" aria-hidden="true"></span>' +
+      '<div class="lib-conn-main">' +
+      '<div class="lib-conn-name"><b>' + esc(e.name) + "</b>" + statusPill(e.statusLabel, e.status) + (e.countLabel ? '<span class="dim">' + esc(e.countLabel) + "</span>" : "") + "</div>" +
+      (e.detail ? '<div class="lib-conn-detail">' + esc(e.detail) + "</div>" : "") +
+      pathHtml + "</div>" +
+      (actHtml ? '<div class="lib-conn-acts">' + actHtml + "</div>" : "") +
+      "</div>";
+  }
+  var setupHtml = "";
+  if (inlineSetup) {
+    setupHtml =
+      '<div class="lib-conn-setup"><div class="lib-conn-head"><b>' +
+      (u.choice === "knowledge" ? "Set up OpenClaw Knowledge" : "Configure wiki folder") +
+      '</b><button type="button" class="btn ghost sm" data-libsetup-choice="">Close</button></div>' +
+      (u.choice === "knowledge" ? libSetupKnowledgeMarkup(u) : inferenceMarkupFor("library")) +
+      "</div>";
+  }
+  return (
+    '<section class="lib-connections" aria-label="Library connections">' +
+    '<div class="lib-conn-head"><div><b>Connections</b> <span class="dim">' + connectedCount + " of " + entries.length + " connected</span></div>" +
+    '<button type="button" class="btn ghost sm" data-lib-connections="1">Close</button></div>' +
+    '<div class="lib-conn-list">' + rows + "</div>" + setupHtml + "</section>"
+  );
 }
 function libClipState() {
   if (!state.libClip) {
@@ -274,7 +455,7 @@ export function libraryHeaderMarkup(snapshot) {
   if (k && !k.error && k.enabled && u.choice === "knowledge" && u.plan && (u.busy || u.errors)) {
     return html + '<section class="panel libsetup">' + errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u) + "</section>";
   }
-  if (libSetupApplies()) return html + libSetupPanelMarkup();
+  if (libSetupApplies(snapshot)) return html + libSetupPanelMarkup();
   if (k && !k.error && k.enabled) {
     if (k.store && k.missing && k.missing.length) {
       var names = [];
@@ -385,9 +566,18 @@ async function libSetupRun() {
   render();
 }
 document.addEventListener("click", function (ev) {
+  if (ev.target.closest && ev.target.closest("[data-lib-connections]")) {
+    var nextOpen = !state.libraryConnectionsOpen;
+    state.libraryConnectionsOpen = nextOpen;
+    if (!nextOpen && state.libSetup) state.libSetup.choice = null;
+    render();
+    return;
+  }
   var choice = ev.target.closest && ev.target.closest("[data-libsetup-choice]");
   if (choice) {
-    libSetupState().choice = choice.getAttribute("data-libsetup-choice");
+    var picked = choice.getAttribute("data-libsetup-choice") || null;
+    libSetupState().choice = picked;
+    if (picked && !libSetupApplies(state.library)) state.libraryConnectionsOpen = true;
     render();
     return;
   }
