@@ -213,7 +213,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
     const running = drawer("running", { sessionKey: "agent:vale:x" });
     expect(running).toContain("Open run session");
     expect(running).not.toMatch(/data-card-(start|approve|retry)/);
-    expect(drawer("done")).toContain("Teach Vale");
+    expect(drawer("done")).toContain("Save as skill for Vale");
     expect(drawer("review")).not.toContain("data-card-session");
     expect(drawer("review")).not.toContain(">Close<");
   });
@@ -461,12 +461,12 @@ describe("card drawer: Approve and Try again", () => {
   });
 });
 
-describe("Teach (card drawer, a done card)", () => {
-  type DoneCard = { id: string; title: string; status: string; agentId?: string; notes?: string; events?: Array<{ kind?: string; at: number; fromStatus?: string; toStatus?: string }>; usage?: unknown };
+describe("Save as skill (card drawer, a done card)", () => {
+  type DoneCard = { id: string; title: string; status: string; agentId?: string; workspacePath?: string; notes?: string; events?: Array<{ kind?: string; at: number; fromStatus?: string; toStatus?: string }>; usage?: unknown };
   const body =
     "return { teachEvidenceDraft: teachEvidenceDraft, renderTeachForm: renderTeachForm, renderCardDrawer: renderCardDrawer };";
-  const load = (state: unknown) =>
-    makeFn("state", "SNAPSHOT", body)(state, { manifest: { id: "dev" }, members: [{ id: "vale", displayName: "Vale" }] }) as {
+  const load = (state: unknown, projects: Array<{ id: string; name?: string; path: string }> = []) =>
+    makeFn("state", "SNAPSHOT", body)(state, { manifest: { id: "dev", projects }, members: [{ id: "vale", displayName: "Vale" }] }) as {
       teachEvidenceDraft: (c: DoneCard) => string;
       renderTeachForm: (c: DoneCard) => string;
       renderCardDrawer: () => string;
@@ -482,10 +482,17 @@ describe("Teach (card drawer, a done card)", () => {
     expect(teachEvidenceDraft(doneCard({ usage: { tokens: 5 } }))).toContain('usage: {"tokens":5}');
   });
 
-  it("the drawer shows a Teach <assignee> button for a done card, not for any other status", () => {
+  it("the drawer shows a quiet Save as skill button with destination help for a done card, not for any other status", () => {
     const doneHtml = load({ cardDetail: { id: "c1", card: doneCard() } }).renderCardDrawer();
-    expect(doneHtml).toContain("Teach Vale");
-    expect(doneHtml).toContain("data-teach-open");
+    expect(doneHtml).toContain("Save as skill for Vale");
+    expect(doneHtml).toContain('class="btn ghost sm" data-teach-open="1"');
+    expect(doneHtml).toContain("Skill Workshop skill for Vale");
+    const projectHtml = load(
+      { cardDetail: { id: "c1", card: doneCard({ workspacePath: "/repos/app" }) } },
+      [{ id: "app", name: "Demo App", path: "/repos/app" }],
+    ).renderCardDrawer();
+    expect(projectHtml).toContain("Save as project skill");
+    expect(projectHtml).toContain("Demo App/.agents/skills/");
     const readyHtml = load({ cardDetail: { id: "c1", card: doneCard({ status: "ready" }) } }).renderCardDrawer();
     expect(readyHtml).not.toContain("data-teach-open");
   });
@@ -531,8 +538,8 @@ describe("Teach (card drawer, a done card)", () => {
     const withNewSkill = load({ teachSkill: "__new__", teachNewSkillName: "my-skill", teachNewSkillDescription: "does a thing" }).renderTeachForm(doneCard());
     expect(withNewSkill).toContain('<option value="__new__" selected>New skill…</option>');
     expect(withNewSkill).not.toMatch(/data-teach-new hidden/);
-    expect(withNewSkill).toContain('data-teach="newSkillName" value="my-skill"');
-    expect(withNewSkill).toContain('data-teach="newSkillDescription" value="does a thing"');
+    expect(withNewSkill).toContain('data-teach="newSkillName" placeholder="lowercase-with-hyphens" value="my-skill"');
+    expect(withNewSkill).toContain('data-teach="newSkillDescription" placeholder="When the agent should use this skill" value="does a thing"');
   });
 
   it("shows the result message and hides the fields once teachResult is set", () => {
@@ -541,9 +548,9 @@ describe("Teach (card drawer, a done card)", () => {
     expect(html).not.toContain('data-teach="skill"');
   });
 
-  it("disables Teach and shows Teaching… while teachBusy", () => {
+  it("disables Save skill and shows Saving skill… while teachBusy", () => {
     const html = load({ teachBusy: true }).renderTeachForm(doneCard());
-    expect(html).toContain("Teaching…");
+    expect(html).toContain("Saving skill…");
     expect(html).toContain('data-teach-submit="1" disabled');
     expect(html).toContain('data-session-key="1">agent:vale:clawsquads:dev:teach<');
     expect(load({}).renderTeachForm(doneCard())).not.toContain("data-session-key");
