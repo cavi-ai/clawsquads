@@ -65,15 +65,19 @@ export async function sessionGateway() {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
   }, 15_000);
   let output = "";
+  let pluginLog = "";
   const capture = (chunk: Buffer) => {
-    output = (output + chunk.toString().split("\n").filter(line => !/token|password|secret|credential/i.test(line)).join("\n")).slice(-1800);
+    const lines = chunk.toString().split("\n").filter(line => !/token|password|secret|credential/i.test(line));
+    pluginLog = (pluginLog + lines.filter(line => /clawsquads|error|failed/i.test(line)).join("\n")).slice(-3000);
+    output = (output + lines.join("\n")).slice(-1800);
   };
+  const diagnostics = () => `${pluginLog}\n${output}`.replaceAll(token, "[redacted]");
   server.stdout.on("data", capture);
   server.stderr.on("data", capture);
   const until = Date.now() + 90_000;
   while (!(await fetch(url + "/readyz").catch(() => undefined))?.ok) {
     if (server.exitCode !== null || server.signalCode || Date.now() > until) {
-      throw new Error(`OpenClaw did not start. ${output.replaceAll(token, "[redacted]")}`);
+      throw new Error(`OpenClaw did not start. ${diagnostics()}`);
     }
     await delay(200);
   }
@@ -89,25 +93,31 @@ export async function sessionGateway() {
     try {
       return await client!.request<T>(method, params);
     } catch (error) {
-      throw new Error(`${method}: ${String(error)}\n${output}`.replaceAll(token, "[redacted]"));
+      throw new Error(`${method}: ${String(error)}\n${diagnostics()}`.replaceAll(token, "[redacted]"));
     }
   }
   const key = "agent:editor:main";
   await call("sessions.patch", { key, label: "Editorial review" });
   const { session } = await call<{ session: { sessionId: string; lifecycleRevision: string | null } }>("sessions.describe", { key, agentId: "editor" });
   if (!session?.sessionId) throw new Error("OpenClaw did not create the review session");
-  async function decide(args: object) {
+  async function panelAction(action: "workflow-approve" | "workflow-start", args: object) {
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const read = await fetch(url + PANEL_PATH + "?squad=studio&snapshot=1", { headers });
     if (!read.ok) throw new Error(`Read panel returned ${read.status}`);
     const { nonce } = await read.json();
     const write = await fetch(url + PANEL_ACTION_PATH, { method: "POST", headers,
-      body: JSON.stringify({ action: "workflow-approve", squad: "studio", args, nonce }) });
+      body: JSON.stringify({ action, squad: "studio", args, nonce }) });
     const result = await write.json();
-    if (!write.ok) throw new Error(`Workflow review failed: ${result.errors?.join(", ")}\n${output}`.replaceAll(token, "[redacted]"));
+    if (!write.ok) throw new Error(`${action} failed: ${result.errors?.join(", ")}\n${diagnostics()}`.replaceAll(token, "[redacted]"));
     return result;
   }
-  return { board, cardId: draft.value.cardId, call, decide, ledgerPath, diagnostics: () => output.replaceAll(token, "[redacted]"),
+  return { board, cardId: draft.value.cardId, call, ledgerPath, diagnostics,
+    decide: (args: object) => panelAction("workflow-approve", args),
+    start: (args: object) => panelAction("workflow-start", args),
+    async disconnectReviewer() {
+      await client?.stopAndWait();
+      client = undefined;
+    },
     url: `${url}/chat?session=${encodeURIComponent(key)}#token=${token}`,
     session: { agentId: "editor", sessionKey: key, sessionId: session.sessionId, lifecycleRevision: session.lifecycleRevision } };
 }

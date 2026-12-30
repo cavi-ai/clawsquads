@@ -205,10 +205,6 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
       if (reply.status === "accepted") {
         if (typeof reply.expiresAtMs === "number" && Number.isSafeInteger(reply.expiresAtMs)) expires = reply.expiresAtMs;
         db.accepted(key, reply.id, reply.createdAtMs, expires);
-      } else if (!existing && reply.decision === null && !rt.isStopped() && !rt.decided(squad, gate)) {
-        review();
-        rt.retry(key, Math.max(0, expires - Date.now()), () => rt.checkBoard(squad));
-        return;
       }
     }
     if (rt.isStopped()) return;

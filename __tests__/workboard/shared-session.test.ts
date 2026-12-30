@@ -8,10 +8,43 @@ import { routerFor } from "../../src/squad/squad-registry.js";
 import { createInternalBoardPort } from "../../src/workboard/internal-board-store.js";
 import { assignSquadTask } from "../../src/workboard/squad-assign-tool.js";
 import { squadToolContext } from "../../src/workboard/squad-tool-context.js";
+import { workflowAssignGate } from "../../src/workflow/assign-gate.js";
 import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
 import { baseSquads } from "../helpers/multi-team-squads.js";
 
 const { makeTempDir, writeRegistry } = createMultiTeamHarness();
+
+it.for([
+  ["clawsquads:alpha-team:card:brief", "allow-once", "approved"],
+  ["agent:scout:clawsquads:alpha-team:card:brief", "deny", "denied"],
+  ["agent:scout:clawsquads:alpha-team:card:brief", "allow-once", "revoked"],
+] as const)("rechecks a session-only assignment for %s before recording %s (%s)", async ([sessionKey, decision, outcome], { onTestFinished }) => {
+  const { home, alpha } = baseSquads();
+  const registry = await writeRegistry([home, {
+    ...alpha, board: { adapter: "internal" },
+    workflows: [{ id: "ship", steps: [{ id: "publish", title: "Publish", runner: "alpha-dev", approval: { prompt: "Publish?" } }] }],
+  }]);
+  const router = routerFor(registry);
+  const ledger = openLedger(path.join(await makeTempDir("assign-gate-"), "ledger.sqlite"));
+  onTestFinished(() => ledger.close());
+  const check = workflowAssignGate({
+    squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger,
+  });
+  const event = { toolName: "squad_assign", params: { member: "alpha-dev", workflow: "ship", step: "publish" } };
+  const request = await check(event, { sessionKey });
+  if (!request || !("requireApproval" in request)) throw new Error("Expected the session to offer approval");
+  if (outcome === "revoked") {
+    await fs.writeFile(registry.get(home.id)!.path, JSON.stringify({
+      ...home, specialists: home.specialists.map(member => member.id === "scout" ? { ...member, sharedWith: [] } : member),
+    }));
+    expect(await check(event, { sessionKey })).toMatchObject({ block: true });
+  }
+  await request.requireApproval.onResolution(decision);
+  expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toMatchObject(
+    outcome === "revoked" ? [] : [{ step: "publish", decision: outcome, via: "prompt" }],
+  );
+});
 
 it("keeps shared work on the authorized board through follow-up and recording", async ({ onTestFinished }) => {
   const { home, alpha, beta } = baseSquads();

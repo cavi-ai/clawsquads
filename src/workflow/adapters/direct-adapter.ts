@@ -1,10 +1,8 @@
 // Built-in WorkflowEngineAdapter that executes waves directly via OpenClaw agent sessions
 // with zero Workboard dependency (works natively on OpenShell, Docker, Podman, or host).
-import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
+import type { Ledger } from "../../ledger/ledger-types.js";
 import { boardPortFor, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import { resumeDirectWorkflow, runDirectWorkflow, validateDirectWorkflow } from "../direct/direct-runner.js";
-import { directRunBinding, directRunStale, loadDirectWorkflowRun } from "../direct/direct-state.js";
-import { submitPendingDecision } from "../approval-prompt.js";
 import type {
   WorkflowEngineAdapter,
   WorkflowEngineCompatibility,
@@ -27,8 +25,8 @@ function directBoardFor(ctx: WorkflowEngineRunContext | WorkflowEngineResumeCont
 }
 
 /** The panel and gateway pass the ledger in panelDeps; the CLI passes it in args. */
-function directLedger(ctx: WorkflowEngineRunContext | WorkflowEngineResumeContext): (AgentRunPort & LedgerStatus) | undefined {
-  return ctx.panelDeps?.ledger ?? (ctx.args?.ledger as (AgentRunPort & LedgerStatus) | undefined);
+function directLedger(ctx: WorkflowEngineRunContext | WorkflowEngineResumeContext): Ledger | undefined {
+  return ctx.panelDeps ? ctx.panelDeps.ledger : ctx.args?.ledger as Ledger | undefined;
 }
 
 export const directEngineAdapter: WorkflowEngineAdapter = {
@@ -84,18 +82,6 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     if (!runId) {
       return { ok: false, engine: "direct", errors: ["direct engine resume requires runId"] };
     }
-    const deps = ctx.panelDeps;
-    if (deps?.ledger && !deps.approvalVia && ctx.manifest.modelRouting !== "local-only") {
-      const state = await loadDirectWorkflowRun(ctx.manifest.id, runId, ctx.stateDir);
-      if (state?.status === "needs_approval" && state.workflowId === ctx.workflow.id &&
-          state.pendingApproval && state.pendingApproval.stepId === ctx.stepId &&
-          !directRunStale(state, directRunBinding(ctx.manifest, ctx.workflow))) {
-        const submitted = await submitPendingDecision(deps, ctx.manifest.id, {
-          ...state.pendingApproval, runId, run: state.run, workflowId: state.workflowId, requestedAt: state.updatedAt, stale: false,
-        }, ctx.approved);
-        if (submitted) return submitted.ok ? { ...submitted, engine: "direct", status: "needs_approval" } : { ...submitted, engine: "direct" };
-      }
-    }
     const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
     const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
     const board = directBoardFor(ctx, run, callGateway, hostConfig);
@@ -106,6 +92,8 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
       runId,
       stepId: ctx.stepId,
       approved: ctx.approved,
+      approvalVia: ctx.panelDeps?.approvalVia,
+      resolveWorkflowPrompt: ctx.panelDeps?.resolveWorkflowPrompt,
       run,
       callGateway,
       hostConfig,

@@ -1,12 +1,13 @@
 // What the squad Workboard tools share: their deps, the error a failed call throws, and the caller's squad and board port.
 import type { OpenClawPluginToolContext } from "../../api.js";
+import { parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
 import type { WorkboardPort, WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { resolveBoardPort } from "./adapters/index.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
-import { isChatSessionKey, lookupNativeWorkboardBoard, memberSessionSquad, resolveSessionSquadId } from "../squad/squad-registry.js";
+import { isChatSessionKey, isWorkboardSessionKey, lookupNativeWorkboardBoard, memberSessionSquad, resolveSessionSquadId } from "../squad/squad-registry.js";
 import type { GitPort } from "../host/git-port.js";
 import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../ledger/ledger-types.js";
@@ -96,9 +97,11 @@ export type SessionLookup = Pick<SquadWorkboardToolDeps, "squadForId" | "workboa
 
 export async function activeSessionSquad(deps: SessionLookup, ctx: { agentId?: string; sessionKey?: string }) {
   const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
-  if (ctx.agentId) {
-    const home = deps.squadForMember(ctx.agentId);
-    return home ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, nativeBoard) : null;
+  const agentId = ctx.agentId ?? (ctx.sessionKey && isWorkboardSessionKey(ctx.sessionKey)
+    ? parseAgentSessionKey(ctx.sessionKey)?.agentId : undefined);
+  if (agentId) {
+    const home = deps.squadForMember(agentId);
+    return home ? memberSessionSquad(home, agentId, ctx.sessionKey, deps, nativeBoard) : null;
   }
   const sid = nativeBoard === undefined ? resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds?.()) : nativeBoard;
   return sid ? deps.squadForId?.(sid) ?? null : null;

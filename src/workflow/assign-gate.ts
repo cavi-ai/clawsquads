@@ -10,7 +10,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { activeSessionSquad, type SessionLookup } from "../workboard/squad-tool-context.js";
-import { isWorkboardSessionKey, memberSessionSquad } from "../squad/squad-registry.js";
+import { isWorkboardSessionKey } from "../squad/squad-registry.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
 import { approvalBinding, approvalKey, heldApproval, readBoardCards, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval } from "./workflow-run.js";
 
@@ -27,6 +27,10 @@ export type WorkflowAssignGateDeps = SessionLookup & {
 };
 
 export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: WorkflowAssignGateDeps): void {
+  api.on("before_tool_call", workflowAssignGate(deps));
+}
+
+export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
   const block = (blockReason: string) => ({ block: true, blockReason });
 
   async function readBoard(manifest: SquadManifest) {
@@ -52,10 +56,10 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
     }
   }
 
-  api.on("before_tool_call", async (event, ctx) => {
+  return async (event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string; sessionKey?: string }) => {
     try {
       if (event.toolName !== "squad_assign") return undefined;
-      const { member, workflow: workflowId, step: stepId } = (event.params ?? {}) as Record<string, unknown>;
+      const { member, workflow: workflowId, step: stepId } = event.params;
       if (typeof member !== "string") return undefined;
       const caller = await activeSessionSquad(deps, ctx);
       if (!caller && isWorkboardSessionKey(ctx.sessionKey)) return block("This session cannot assign work on this board.");
@@ -92,13 +96,11 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       return {
         requireApproval: {
           ...workflowApprovalRequest(manifest.id, { workflowId: workflow.id, title: step.id, run: state.run, prompt: step.approval.prompt }),
-          onResolution: (decision) => {
+          onResolution: async (decision: string) => {
             if (decision !== "allow-once" && decision !== "deny") return;
-            const home = ctx.agentId && deps.squadForMember(ctx.agentId);
-            const current = home && ctx.agentId
-              ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, manifest.id)
-              : caller ? undefined : deps.squadForMember(member);
-            const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflowId);
+            const current = caller ? await activeSessionSquad(deps, ctx) : deps.squadForMember(member);
+            if (current?.id !== manifest.id || current.modelRouting === "local-only") return;
+            const latest = listWorkflows(current).find((entry) => entry.id === workflowId);
             if (!latest || workflowRevision(latest) !== binding.revision) return;
             if (deps.ledger.listWorkflowApprovals(filter).filter((row) => row.step === step.id).at(-1)?.id !== previous) return;
             deps.ledger.recordWorkflowApproval({
@@ -116,5 +118,5 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
     } catch (error) {
       return block(`Could not check this approval: ${formatErrorMessage(error)}`);
     }
-  });
+  };
 }

@@ -32,7 +32,7 @@ const manifest = parsed.manifest;
 type Result = {
   block?: boolean;
   blockReason?: string;
-  requireApproval?: { title: string; description: string; allowedDecisions: string[]; onResolution: (decision: string) => void };
+  requireApproval?: { title: string; description: string; allowedDecisions: string[]; onResolution: (decision: string) => Promise<void> };
 };
 type Handler = (event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string }) => Promise<Result | undefined>;
 
@@ -84,17 +84,17 @@ describe("workflow assign gate", () => {
       detail: "Release it?",
       allowedDecisions: ["allow-once", "deny"],
     });
-    asked!.requireApproval!.onResolution("timeout");
+    await asked!.requireApproval!.onResolution("timeout");
     expect(rows(ledger)).toEqual([]);
-    asked!.requireApproval!.onResolution("allow-once");
-    asked!.requireApproval!.onResolution("deny");
+    await asked!.requireApproval!.onResolution("allow-once");
+    await asked!.requireApproval!.onResolution("deny");
     expect(rows(ledger)).toEqual([expect.objectContaining({ run: 1, step: "release", decision: "approved", via: "prompt", requested_by: "lead", at: 7 })]);
     expect(await call(release)).toBeUndefined();
   });
 
   it("records a denial and asks again", async () => {
     const { call, ledger } = await gate();
-    (await call(release))!.requireApproval!.onResolution("deny");
+    await (await call(release))!.requireApproval!.onResolution("deny");
     expect(rows(ledger)).toEqual([expect.objectContaining({ decision: "denied", via: "prompt" })]);
     expect((await call(release))!.requireApproval).toBeDefined();
   });

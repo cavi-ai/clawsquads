@@ -61,3 +61,33 @@ it("refuses a rotated workflow session before creating any card", async () => {
     db.close();
   }
 }, 120_000);
+
+it("routes run-only decisions through OpenClaw and releases tab review when no reviewer is connected", async ({ onTestFinished }) => {
+  const { call, session, start, decide, ledgerPath, disconnectReviewer } = await sessionGateway();
+  const workflow = { workflowId: "publish", engine: "direct" };
+  const squadId = "studio";
+  const run = await call("clawsquads.workflow.start", { ...workflow, squadId, session });
+  expect(run).toMatchObject({ status: "needs_approval", runId: expect.any(String) });
+  const db = new DatabaseSync(ledgerPath, { readOnly: true });
+  onTestFinished(() => db.close());
+  const receipt = db.prepare("SELECT approval, attempts, expires FROM gate_prompts WHERE json_extract(json_extract(binding, '$[3]'), '$[1]') = ?");
+  await expect.poll(() => receipt.get(String(run.runId)), { timeout: 15_000 }).toMatchObject({ approval: expect.any(String) });
+  const id = receipt.get(String(run.runId))!.approval;
+  const target = { ...workflow, runId: run.runId };
+  for (const approved of [true, false]) {
+    await expect(call("clawsquads.workflow.approve", { ...target, squadId, approved })).rejects.toThrow(/active request in OpenClaw/);
+    expect(await call("plugin.approval.list")).toMatchObject([{ id }]);
+  }
+  expect(await decide({ ...target, approved: false })).toMatchObject({ ok: true, decisionSent: true });
+  await expect.poll(() => db.prepare("SELECT decision, via FROM workflow_approvals").all(), { timeout: 15_000 })
+    .toEqual([{ decision: "denied", via: "prompt" }]);
+  expect(await call("plugin.approval.list")).toEqual([]);
+
+  await disconnectReviewer();
+  const next = await start(workflow);
+  expect(next).toMatchObject({ status: "needs_approval", runId: expect.any(String) });
+  expect(next.runId).not.toBe(run.runId);
+  await expect.poll(() => receipt.get(next.runId), { timeout: 15_000 }).toMatchObject({ approval: null, attempts: 0 });
+  expect(Number(receipt.get(next.runId)!.expires)).toBeGreaterThan(Date.now());
+  expect(await decide({ ...workflow, runId: next.runId, approved: false })).toMatchObject({ ok: true, status: "cancelled" });
+}, 120_000);

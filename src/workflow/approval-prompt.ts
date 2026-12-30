@@ -3,6 +3,7 @@ import type { SavedDirectApproval } from "./direct/direct-state.js";
 import { approvalKey, type PendingWorkflowApproval } from "./workflow-run.js";
 
 export type ReviewGate = PendingWorkflowApproval | SavedDirectApproval;
+export type PromptDeps = Pick<PanelActionDeps, "approvalVia" | "ledger" | "now" | "resolveWorkflowPrompt">;
 
 export const decisionKey = (gate: ReviewGate) => "runId" in gate
   ? JSON.stringify(["direct", gate.runId, gate.stepId, gate.requestedAt])
@@ -13,7 +14,7 @@ export const bindingFor = (squad: string, gate: ReviewGate) =>
 
 /** Only the prompt owner applies a live decision. Never take a host request ID from the page. */
 export async function submitPendingDecision(
-  deps: PanelActionDeps, squad: string, gate: ReviewGate, approved: boolean,
+  deps: PromptDeps, squad: string, gate: ReviewGate, approved: boolean,
 ): Promise<PanelActionResult | undefined> {
   if (deps.approvalVia === "prompt") return;
   const receipt = deps.ledger?.notificationState()?.prompt(bindingFor(squad, gate));
