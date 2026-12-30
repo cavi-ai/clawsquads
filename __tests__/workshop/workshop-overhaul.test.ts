@@ -11,7 +11,7 @@ import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { formForHostAgent, inferHostRole } from "../../src/tab-rules/edit-model.js";
 import { loadPreset } from "../../src/templates/presets.js";
 import { bindRoleSlots, openRoleSlots, recommendWorkflowPatterns, skillForSlot } from "../../src/workflow/workflow-patterns.js";
-import { gatherSquadInput, gatherSuggestInput } from "../../src/workshop/suggest-inputs.js";
+import { gatherSquadInput, gatherSuggestInput, gatherWorkshopAuditInput } from "../../src/workshop/suggest-inputs.js";
 import { squad } from "../helpers/workshop-squad.js";
 
 const roots: string[] = [];
@@ -57,6 +57,15 @@ describe("Workshop & Workflow regression guards", () => {
     expect(squadInput.hostAgents?.[15]?.id).toBe("agent-15");
     expect(squadInput.hostAgents?.[15]?.skills).toEqual(["video-editing"]);
     expect(squadInput.notes.some((n) => n.includes("first 12"))).toBe(false);
+
+    let listAgentsCalls = 0;
+    const auditInput = await gatherWorkshopAuditInput(
+      { run, listAgents: async () => { listAgentsCalls += 1; return []; } },
+      manifest,
+      gathered.skills ?? {},
+    );
+    expect(listAgentsCalls).toBe(0);
+    expect(auditInput).toEqual({ grades: [], notes: [] });
   });
 
   it("denies plugin meta-skills from SKILL_MATCHERS and never double-binds one member across slots", () => {

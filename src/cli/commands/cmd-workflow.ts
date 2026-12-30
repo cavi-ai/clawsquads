@@ -89,7 +89,7 @@ function registerRemoveCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerProposeCommand(scope: WorkflowCommandScope): void {
+function registerProposeCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, deps, registry, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("propose")
@@ -114,7 +114,7 @@ function registerProposeCommand(scope: WorkflowCommandScope): void {
       } catch (error) {
         return workflowFail(opts, [`the proposal is not valid JSON: ${formatErrorMessage(error)}`]);
       }
-      const checked = validateWorkflowProposal(manifest, raw, api.config, registry);
+      const checked = validateWorkflowProposal(manifest, raw, readHostConfig(), registry);
       if (!checked.ok) return workflowFail(opts, checked.errors);
       const stored = await workflowProposals.put(squadId, checked.workflow, opts.by?.trim() || undefined);
       if (!stored.ok) return workflowFail(opts, stored.errors);
@@ -126,7 +126,7 @@ function registerProposeCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerPendingCommand(scope: WorkflowCommandScope): void {
+function registerPendingCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, registry, writeJson, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("pending")
@@ -137,7 +137,7 @@ function registerPendingCommand(scope: WorkflowCommandScope): void {
       const squadId = (opts.squad as string).trim();
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
-      const pending = viewPendingProposals(manifest, await workflowProposals.list(squadId), api.config, registry).map((entry) => ({
+      const pending = viewPendingProposals(manifest, await workflowProposals.list(squadId), readHostConfig(), registry).map((entry) => ({
         workflowId: entry.workflow.id,
         ...(entry.workflow.name ? { name: entry.workflow.name } : {}),
         steps: entry.workflow.steps.length,
@@ -186,7 +186,7 @@ function registerWithdrawCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerValidateCommand(scope: WorkflowCommandScope): void {
+function registerValidateCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, writeJson, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("validate")
@@ -213,7 +213,7 @@ function registerValidateCommand(scope: WorkflowCommandScope): void {
         lobsterParse = undefined;
       }
       const results = targets.map((wf) => {
-        const { bypass: direct } = shouldBypassWorkboardForWorkflow(manifest, wf, api.config);
+        const { bypass: direct } = shouldBypassWorkboardForWorkflow(manifest, wf, readHostConfig());
         const checked = validateSquadPipeline(manifest, wf, { direct });
         if (!checked.ok) return { workflowId: wf.id, ok: false as const, errors: checked.errors };
         if (lobsterParse) {
@@ -252,7 +252,7 @@ function registerValidateCommand(scope: WorkflowCommandScope): void {
 }
 
 export function registerWorkflowCommands(command: CliCommand, ctx: CliContext): void {
-  const { api, deps, writeJson, registry, workflowProposals, runClawCommand, ledger } = ctx;
+  const { api, deps, writeJson, registry, workflowProposals, runClawCommand, ledger, readHostConfig } = ctx;
   // Agents PROPOSE workflows here; the operator approves them in the ClawSquads tab. Only `remove`,
   // the operator's own delete, writes squad.json (control-ui/panel-actions.ts's header: never a direct manifest write from an agent).
   const workflowCommand = command
@@ -266,12 +266,12 @@ export function registerWorkflowCommands(command: CliCommand, ctx: CliContext): 
   const scope: WorkflowCommandScope = { api, deps, writeJson, registry, workflowProposals, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad };
   registerListCommand(scope);
   registerRemoveCommand(scope);
-  registerProposeCommand(scope);
-  registerPendingCommand(scope);
+  registerProposeCommand(scope, readHostConfig);
+  registerPendingCommand(scope, readHostConfig);
   registerWithdrawCommand(scope);
-  registerValidateCommand(scope);
-  registerWorkflowRunCommands(scope);
-  registerWorkflowEngineCommands(scope);
+  registerValidateCommand(scope, readHostConfig);
+  registerWorkflowRunCommands(scope, readHostConfig);
+  registerWorkflowEngineCommands(scope, readHostConfig);
   registerWorkflowScheduleCommands(workflowCommand, ctx, {
     fail: workflowFail,
     squad: (id) => {

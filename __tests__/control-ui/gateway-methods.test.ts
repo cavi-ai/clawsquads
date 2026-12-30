@@ -481,7 +481,7 @@ describe("gateway-methods", () => {
     expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [], approvalError: expect.stringMatching(/workboard/i) } });
   });
 
-  it("archives the exact held Workboard card on cancellation and keeps its dependents blocked", async () => {
+  it("archives the held Workboard card and its dependents on cancellation so the next start begins a fresh run", async () => {
     const manifest = sampleManifest({ id: "cancel-studio", board: { adapter: "internal" } });
     manifest.workflows![0]!.steps.push({ id: "release", title: "Release", runner: "writer", needs: ["cut"] });
     const run = vi.fn(async (_args: string[]) => ({ code: 0, stderr: "", stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "script ready" }] } }) }));
@@ -500,8 +500,9 @@ describe("gateway-methods", () => {
     expect(await board.showCard(gate!.cardId)).toMatchObject({ ok: true, value: { metadata: { archivedAt: expect.any(Number) } } });
     expect(await status()).toMatchObject({ payload: { squad: { pendingApprovals: [] } } });
     expect(await h.call("clawsquads.workflow.approve", { ...decision, cancel: false })).toMatchObject({ ok: false });
-    expect(await h.call("clawsquads.workflow.start", start)).toMatchObject({ ok: true, payload: { run: 1, started: [] } });
-    expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
+    expect(await h.call("clawsquads.workflow.start", start)).toMatchObject({ ok: true, payload: { run: 2, started: ["script"] } });
+    await drainInternalBoardRuns(manifest.id);
+    expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(2);
   });
 
   it("reads results and blockers from one live snapshot without loading individual cards", async () => {

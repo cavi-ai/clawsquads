@@ -1,7 +1,8 @@
 import type { WorkboardPort } from "../host/host-port.js";
 import { usesOpenShell, usesOpenShellHandoff } from "../host/host-sandbox.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { matchesTool } from "../squad/member-tool-policy.js";
+import { authorizedSharedHome, type SquadRegistry } from "../squad/squad-registry.js";
 import { resolveBoardAdapter, resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { artifactName, textArtifacts, transferNames } from "./artifact-names.js";
 
@@ -48,17 +49,22 @@ export function directArtifactTransferIssue(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
   hostConfig: unknown,
-  options?: { board?: WorkboardPort; nativeWorkboard?: boolean },
+  options?: { board?: WorkboardPort; nativeWorkboard?: boolean; registry?: Pick<SquadRegistry, "byMember"> },
 ) {
   if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return;
-  if (boardSupportsAttachments(options?.board)) return handoffContractIssues(manifest, workflow, options?.nativeWorkboard === true)[0];
+  if (boardSupportsAttachments(options?.board)) return handoffContractIssues(manifest, workflow, options?.nativeWorkboard === true, options?.registry)[0];
   const stepIndex = workflow.steps.findIndex((step) => step.inputs?.length || step.outputs?.length);
   if (stepIndex === -1) return;
   return { stepIndex, message: "This OpenShell workflow needs a board adapter with artifact handoffs for its declared files. Select a board and engine that support those handoffs." };
 }
 
 /** The doctor and proposal writers must reject the same untransferable OpenShell handoffs. */
-export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig?: unknown) {
+export function openShellHandoffIssues(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  hostConfig?: unknown,
+  registry?: Pick<SquadRegistry, "byMember">,
+) {
   if (!usesOpenShellHandoff(manifest, hostConfig, workflow)) return [];
   const configured = (workflow.engine ?? manifest.workflowEngine)?.trim().toLowerCase();
   const adapter = resolveBoardAdapter(manifest, hostConfig);
@@ -67,11 +73,23 @@ export function openShellHandoffIssues(manifest: SquadManifest, workflow: SquadW
     const issue = directArtifactTransferIssue(manifest, workflow, hostConfig);
     return issue ? [issue] : [];
   }
-  return handoffContractIssues(manifest, workflow, adapter?.id === "openclaw");
+  return handoffContractIssues(manifest, workflow, adapter?.id === "openclaw", registry);
 }
 
-function handoffContractIssues(manifest: SquadManifest, workflow: SquadWorkflow, nativeWorkboard: boolean) {
-  const members = new Map(listFirstClassMembers(manifest).map(member => [member.id, member]));
+function handoffContractIssues(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  nativeWorkboard: boolean,
+  registry?: Pick<SquadRegistry, "byMember">,
+) {
+  const members = new Map<string, { tools?: { deny?: string[] } }>(listFirstClassMembers(manifest).map(member => [member.id, member]));
+  for (const ref of listSharedMembers(manifest)) {
+    if (members.has(ref.id)) continue;
+    const home = registry ? authorizedSharedHome(registry, manifest, ref.id) : undefined;
+    if (registry && !home) continue;
+    const sharedMember = home && listFirstClassMembers(home).find(member => member.id === ref.id);
+    members.set(ref.id, sharedMember ?? {});
+  }
   const outputs = workflow.steps.map(step => new Set(transferNames(manifest, step.outputs)));
   const issues: { stepIndex: number; message: string }[] = [];
   for (const [stepIndex, step] of workflow.steps.entries()) {

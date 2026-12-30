@@ -151,22 +151,26 @@ export async function runWorkflowLobsterResume(
   const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
   const adapter = registry.get("lobster");
   if (!adapter?.resume) return { ok: false, errors: ["lobster workflow engine adapter is unavailable"] };
+  if (unverifiedEngine(manifest, adapter)) return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
   const workflowId = str(args.workflowId)?.trim();
-  const workflow = (workflowId ? listWorkflows(manifest).find((wf) => wf.id === workflowId) : undefined)
-    ?? listWorkflows(manifest)[0]
-    ?? { id: workflowId ?? "lobster", steps: [] };
+  const matchedWorkflow = workflowId ? listWorkflows(manifest).find((wf) => wf.id === workflowId) : undefined;
+  const workflow = matchedWorkflow ?? listWorkflows(manifest)[0] ?? { id: workflowId ?? "lobster", steps: [] };
+  const approved = args.cancel !== true && args.approve !== false && args.approved !== false;
+  const hostConfig = deps.readHostConfig?.();
+  const missingRunner = approved && matchedWorkflow && deletedWorkflowRunnerReason(hostConfig, matchedWorkflow.steps, manifest.ephemerals);
+  if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await adapter.resume({
     manifest,
     workflow,
     token,
     approvalId,
-    approved: args.cancel !== true && (typeof args.approve === "boolean" ? args.approve : true),
+    approved,
     args,
     panelDeps: deps,
     run: deps.run,
     callGateway: deps.callGateway,
     board: deps.workboard,
-    hostConfig: deps.readHostConfig?.(),
+    hostConfig,
     fetch: deps.engineFetch,
   });
   if (!res.ok) return { ok: false, errors: res.errors };
@@ -394,6 +398,9 @@ export async function runWorkflowEngineRun(
     return { ok: false, errors: [`unknown workflow engine ${JSON.stringify(engineId)} (known: ${known || "none"})`] };
   }
   if (unverifiedEngine(manifest, adapter)) return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
+  const hostConfig = deps.readHostConfig?.();
+  const missingRunner = deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals);
+  if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await adapter.run({
     manifest,
     workflow,
@@ -402,7 +409,7 @@ export async function runWorkflowEngineRun(
     run: deps.run,
     callGateway: deps.callGateway,
     board: deps.workboard,
-    hostConfig: deps.readHostConfig?.(),
+    hostConfig,
     fetch: deps.engineFetch,
   });
   if (!res.ok) return { ok: false, errors: res.errors };
@@ -434,6 +441,10 @@ export async function runWorkflowEngineResume(
     return { ok: false, errors: ["workflow-engine-resume needs an explicit approval or cancellation"] };
   }
   if (unverifiedEngine(manifest, adapter)) return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
+  const hostConfig = deps.readHostConfig?.();
+  const isApproved = args.cancel !== true && approved === true;
+  const missingRunner = isApproved && deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals);
+  if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await adapter.resume({
     manifest,
     workflow,
@@ -441,13 +452,13 @@ export async function runWorkflowEngineResume(
     approvalId: str(args.approvalId)?.trim() || undefined,
     threadId: str(args.threadId)?.trim() || undefined,
     stepId: str(args.stepId)?.trim() || undefined,
-    approved: args.cancel !== true && approved === true,
+    approved: isApproved,
     args,
     panelDeps: deps,
     run: deps.run,
     callGateway: deps.callGateway,
     board: deps.workboard,
-    hostConfig: deps.readHostConfig?.(),
+    hostConfig,
     fetch: deps.engineFetch,
   });
   if (!res.ok) return { ok: false, errors: res.errors };

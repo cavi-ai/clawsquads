@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ggufCandidates, searchGguf } from "../../src/host/catalog/gguf-discovery.js";
 import { availableLocalModel, hostModelFallbacks, parseHostCatalog, strictHostRoute } from "../../src/host/catalog/model-catalog.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
-import { enforceLocalRoutes, localSpawnTarget, setupModelIssue, withSetupRouting } from "../../src/squad/routing/model-routing.js";
+import { enforceLocalRoutes, localSpawnTarget, setupModelIssue, verifyBoardDispatch, withSetupRouting } from "../../src/squad/routing/model-routing.js";
+import type { WorkboardPort } from "../../src/host/host-port.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
 import { langGraphEngineAdapter, lobsterEngineAdapter } from "../../src/workflow/adapters/index.js";
@@ -170,6 +171,27 @@ describe("squad inference routing", () => {
     expect(() => localSpawnTarget(manifest, "editor", { agentId: "outside" })).toThrow(/in this squad/);
     expect(() => localSpawnTarget(manifest, "editor", { runtime: "acp" })).toThrow(/native subagent/);
     expect(() => localSpawnTarget(manifest, "editor", { placement: { kind: "cloud" } })).toThrow(/native subagent/);
+  });
+
+  it("verifyBoardDispatch checks todo and backlog cards alongside ready cards", async () => {
+    const manifest = strictTeam();
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ models: [local] }), stderr: "" });
+    const config = { agents: { entries: { editor: { model: { primary: key, fallbacks: [] }, utilityModel: key, subagents: { model: key }, modelPolicy: { allow: [key] } } } } };
+    for (const status of ["ready", "todo", "backlog"]) {
+      const port = {
+        listCards: async () => ({ ok: true as const, value: [{ id: `card-${status}`, status, agentId: "outsider", metadata: {} }] }),
+      } as unknown as WorkboardPort;
+      await expect(verifyBoardDispatch(manifest, port, run, config)).rejects.toThrow(`card-${status}`);
+    }
+    const donePort = {
+      listCards: async () => ({ ok: true as const, value: [{ id: "card-done", status: "done", agentId: "outsider", metadata: {} }] }),
+    } as unknown as WorkboardPort;
+    await expect(verifyBoardDispatch(manifest, donePort, run, config)).rejects.toThrow(/reviewer/);
+    // When archived, todo/backlog/ready cards are ignored.
+    const archivedPort = {
+      listCards: async () => ({ ok: true as const, value: [{ id: "card-archived", status: "todo", agentId: "outsider", metadata: { archivedAt: 123 } }] }),
+    } as unknown as WorkboardPort;
+    await expect(verifyBoardDispatch(manifest, archivedPort, run, config)).rejects.toThrow(/reviewer/);
   });
 });
 

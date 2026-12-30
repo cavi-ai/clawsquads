@@ -1,7 +1,7 @@
 // What the host config says about an agent's sandbox, the OpenShell plugin and the sandbox tool allowlists.
 // Pure reads of the host config object; missing or malformed pieces read as unset and nothing throws.
 import path from "node:path";
-import { listFirstClassMembers, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { asRecord, asString } from "../values.js";
 
 export type HostSandboxFacts = { sandboxed: boolean; backend: string; binds: number; image?: string; refusedBind?: string };
@@ -55,7 +55,7 @@ export function agentEntry(hostConfig: unknown, agentId: string): Record<string,
   const entries = asRecord(agents?.entries);
   if (entries) {
     const key = Object.keys(entries).find((k) => k.trim().toLowerCase() === wanted);
-    return key === undefined ? undefined : asRecord(entries[key]);
+    if (key !== undefined) return asRecord(entries[key]);
   }
   const list = agents?.list;
   return Array.isArray(list) ? list.map(asRecord).find((agent) => typeof agent?.id === "string" && agent.id.trim().toLowerCase() === wanted) : undefined;
@@ -114,13 +114,29 @@ export function managedUsesOpenShell(manifest: SquadManifest, hostConfig: unknow
   return manifest.sandbox.enabled && (manifest.sandbox.backend ?? hostDefaultBackend(hostConfig)) === "openshell";
 }
 
+/** Mirrors `hasEphemeralBacking` without creating a circular import into profiles. */
+function requiresEphemeralBacking(profile: SquadManifest["ephemerals"][number]): boolean {
+  if (!profile.tools?.allow?.length || profile.isolation === "runtime") return false;
+  return (
+    profile.isolation === "backing" ||
+    profile.memory === "private" ||
+    profile.openshellPolicy !== undefined
+  );
+}
+
 /** A workflow uses one transport when its Workboard runners span different sandboxes. */
 export function usesOpenShellHandoff(manifest: SquadManifest, hostConfig: unknown, workflow: SquadWorkflow): boolean {
   const runners = new Set(workflow.steps.map((step) => step.runner));
-  return listFirstClassMembers(manifest).some((member) => {
+  const own = listFirstClassMembers(manifest).some((member) => {
     if (!runners.has(member.id)) return false;
     if (member.source !== "host") return managedUsesOpenShell(manifest, hostConfig);
     const facts = hostSandboxFacts(hostConfig, member.id);
+    return facts.sandboxed && facts.backend === "openshell";
+  });
+  if (own) return true;
+  return listSharedMembers(manifest).some((ref) => {
+    if (!runners.has(ref.id)) return false;
+    const facts = hostSandboxFacts(hostConfig, ref.id);
     return facts.sandboxed && facts.backend === "openshell";
   });
 }
@@ -142,7 +158,7 @@ export function hasSharedBind(
 export function usesOpenShell(manifest: SquadManifest, hostConfig: unknown): boolean {
   if (!manifest.sandbox.enabled) return false;
   const managed = managedUsesOpenShell(manifest, hostConfig);
-  if (managed && manifest.ephemerals.some((e) => e.tools?.allow?.length)) return true;
+  if (managed && manifest.ephemerals.some(requiresEphemeralBacking)) return true;
   return listFirstClassMembers(manifest).some((member) => {
     if (member.source !== "host") return managed;
     const facts = hostSandboxFacts(hostConfig, member.id);

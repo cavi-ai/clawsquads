@@ -47,7 +47,7 @@ function hostAutomations(jobs: Job[] = [], refuse: Partial<Record<"add" | "list"
   return { run, calls, jobs };
 }
 
-async function setup(host = hostAutomations(), cliArgv?: (args: readonly string[]) => string[] | undefined) {
+async function setup(host = hostAutomations(), cliArgv?: (args: readonly string[]) => string[] | undefined, hostConfig?: Record<string, unknown>) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "cli-wf-schedule-")));
   roots.push(root);
   const squadsDir = path.join(root, "squads");
@@ -66,7 +66,7 @@ async function setup(host = hostAutomations(), cliArgv?: (args: readonly string[
     }),
   );
   const out: unknown[] = [];
-  const cli = cliHarness({ writeJson: (value) => out.push(value), registry: createSquadRegistry({ squadsDir }), runClawCommand: host.run, ...(cliArgv ? { cliArgv } : {}) }, { squadsDir });
+  const cli = cliHarness({ writeJson: (value) => out.push(value), registry: createSquadRegistry({ squadsDir }), runClawCommand: host.run, ...(cliArgv ? { cliArgv } : {}) }, { squadsDir }, hostConfig);
   return { cli, out, host };
 }
 
@@ -180,6 +180,19 @@ describe("workflow schedule", () => {
     await cli.run("clawsquads workflow schedule", { squad: "ds-squad", workflow: "weekly", every: "6h", json: true });
     expect(out).toEqual([{ ok: false, errors: ["cannot locate the OpenClaw CLI entry to schedule (process.argv[1] is empty)"] }]);
     expect(host.calls).toEqual([]);
+  });
+
+  it("refuses to schedule a workflow whose runner was deleted from the host agent config", async () => {
+    const { cli, out, host } = await setup(hostAutomations(), undefined, { agents: { entries: { other: {} } } });
+    await cli.run("clawsquads workflow schedule", { squad: "ds-squad", workflow: "weekly", every: "6h", json: true });
+    expect(out).toEqual([
+      {
+        ok: false,
+        errors: [expect.stringContaining('step pull: Agent "ds-lead" is no longer configured in OpenClaw')],
+      },
+    ]);
+    expect(host.calls).toEqual([]);
+    expect(process.exitCode).toBe(1);
   });
 });
 

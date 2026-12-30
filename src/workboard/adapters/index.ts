@@ -1,7 +1,7 @@
 // Default board adapter registry (`openclaw` default, `internal` auto-selected for OpenShell
 // and Workboard-disabled hosts). External plugins can register custom adapters via `registerBoardAdapter`.
 import type { WorkboardPort } from "../../host/host-port.js";
-import { usesOpenShell } from "../../host/host-sandbox.js";
+import { deletedHostAgentReason, usesOpenShell } from "../../host/host-sandbox.js";
 import type { SquadManifest } from "../../manifest/squad-manifest.js";
 import {
   createBoardAdapterRegistry,
@@ -97,6 +97,8 @@ export function resolveBoardPort(
     ? async (card: Record<string, unknown>) => {
         const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
         if (!agentId) return { ok: true as const };
+        const missing = deletedHostAgentReason(ctx.readHostConfig?.() ?? ctx.hostConfig, agentId);
+        if (missing) return { ok: false as const, reason: missing };
         const refusal = squadBudgetRefusal(
           manifest,
           ctx.ledger,

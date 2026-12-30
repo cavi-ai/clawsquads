@@ -378,7 +378,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const ledgerHooks = registerLedgerHooks(api, {
       store: ledger,
       registerToolCompletion: (observer) => { observeToolCompletion = observer; },
-      memberSquad: (id) => registry.byMember(id)?.manifest ?? null,
+      memberSquad: (id) => guardSquad(id) ?? null,
       squadForId: (id) => registry.get(id)?.manifest ?? null,
       squadIds: () => router.squadIds(),
       sessionLane: (sessionKey, agentId) => {
@@ -390,6 +390,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     registerHandoff(api, {
       call: callGateway,
       run,
+      ledger,
       workboardSessionBoard,
       squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined,
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
@@ -419,6 +420,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     });
     // Adds the "ClawSquads" tab to the control UI, served from a gateway HTTP route.
     panel = registerControlUiPanel(api, {
+      run,
       callGateway,
       host,
       proposalOutcome: notifications.outcome,
@@ -455,6 +457,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     });
     // The Lobster seam: a pipeline step assigns work to a member as a Workboard card via openclaw.invoke.
     registerSquadWorkboardTools(api, {
+      run,
       onAssignment: notifications.onAssignment,
       canDecideCard: notifications.canDecideCard,
       decideCard: panel.decideCard,

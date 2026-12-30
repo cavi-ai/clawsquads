@@ -36,7 +36,7 @@ export function acceptRequest(host: ControlUiHost, id: string) {
 }
 
 /** The same results and decisions the operator gets in the conversation. */
-export function workSection(host: ControlUiHost, squad: SquadPayload): HTMLElement | undefined {
+export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?: () => void): HTMLElement | undefined {
   const gates = new Set(squad.pendingApprovals?.map((gate) => "cardId" in gate ? gate.cardId : undefined));
   const activeCards = (squad.live?.activeCards ?? []).filter((item) => !gates.has(item.id));
   const recent = squad.live?.recent ?? [];
@@ -64,23 +64,28 @@ export function workSection(host: ControlUiHost, squad: SquadPayload): HTMLEleme
     if (assignee || stamp) info.append(el("span", "cs-native-muted", [assignee, stamp].filter(Boolean).join(" · ")));
     if (item.result) info.append(el("span", "cs-native-result", item.result));
     if (item.update) info.append(el("span", "cs-native-result", `Latest update — ${item.update}`));
-    const approvalId = item.approvalId;
-    if (approvalId && item.requestedAt) info.append(el("span", "cs-native-muted", "Requested " +
-      new Date(item.requestedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
-    if (approvalId && host.connection.canGrant) {
-      const button = el("button", "cs-native-btn cs-native-btn--sm", item.status === "review" ? "Accept result" : "Retry once");
+    const isReview = item.status === "review" && !item.awaitingApproval;
+    const isBlocked = item.status === "blocked" && !item.awaitingApproval;
+    if ((isReview || isBlocked) && host.connection.canWrite) {
+      const method = isReview ? "clawsquads.card.approve" : "clawsquads.card.retry";
+      const button = el("button", "cs-native-btn cs-native-btn--sm", isReview ? "Accept result" : "Retry once");
       button.type = "button";
       const status = el("span", "cs-native-muted");
       status.setAttribute("role", "status");
       button.addEventListener("click", async () => {
-        if (button.disabled || !host.connection.canGrant) return;
+        if (button.disabled || !host.connection.canWrite) return;
         button.disabled = true;
         try {
-          await acceptRequest(host, approvalId);
-          status.textContent = "Decision sent";
+          await host.request(method, {
+            squadId: squad.id,
+            cardId: item.id,
+            ...(Number.isSafeInteger(item.updatedAt) ? { expectedUpdatedAt: item.updatedAt } : {}),
+          });
+          status.textContent = isReview ? "Accepted" : "Retrying";
           button.remove();
+          onDecided?.();
         } catch (error) {
-          status.textContent = errorText(error, "Could not confirm this request.");
+          status.textContent = errorText(error, isReview ? "Could not accept this result." : "Could not retry this card.");
           button.disabled = false;
         }
       });

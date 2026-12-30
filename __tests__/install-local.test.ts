@@ -415,4 +415,91 @@ describe("bin/install-local: live-gateway guard", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("strips [plugins] notices in check-ledger.mjs and verify_panel_route", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const dir = path.join(root, "host");
+    await fs.mkdir(dir, { recursive: true });
+    const setting = "plugins.entries.clawsquads.config.ledgerPath";
+    const ledgerPath = path.join(root, "noisy-ledger.sqlite");
+    const db = new DatabaseSync(ledgerPath);
+    db.exec(`CREATE TABLE agent_runs (run_id TEXT PRIMARY KEY);`);
+    db.close();
+    const bin = path.join(dir, "openclaw");
+    await fs.writeFile(
+      bin,
+      [
+        "#!/usr/bin/env bash",
+        'case "$*" in',
+        `  "config get ${setting} --json") printf '[plugins] clawsquads loaded\\n%s\\n' '${JSON.stringify(ledgerPath)}' ;;`,
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(bin, 0o755);
+    const checkScript = path.resolve(__dirname, "..", "scripts", "check-ledger.mjs");
+    await expect(run("node", [checkScript, bin])).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("agent_runs"),
+    });
+
+    await fs.writeFile(
+      bin,
+      [
+        "#!/usr/bin/env bash",
+        'case "$*" in',
+        `  "config get ${setting} --json") printf '[plugins] clawsquads loaded\\n{\\n  "ok": false,\\n  "error": { "message": "Config path is valid but unset: ${setting}." }\\n}\\n'; exit 1 ;;`,
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(bin, 0o755);
+    await expect(run("node", [checkScript, bin], {
+      env: { ...process.env, OPENCLAW_STATE_DIR: path.join(root, "empty-state") },
+    })).resolves.toBeTruthy();
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/plugins/clawsquads/panel") {
+        if (req.headers.authorization === "Bearer tok-123") {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+          res.end('<!doctype html><script id="snapshot" type="application/json">{}</script><section id="view-workflows"></section>');
+        } else {
+          res.writeHead(401, { "content-type": "application/json; charset=utf-8" });
+          res.end('{"error":{"message":"Unauthorized"}}');
+        }
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    await fs.writeFile(
+      bin,
+      [
+        "#!/usr/bin/env bash",
+        'case "$*" in',
+        '  "--version") echo "OpenClaw fake 2026.12.17" ;;',
+        '  "config file") echo "/tmp/fake-openclaw-config.json" ;;',
+        `  "config get gateway.port") printf '[plugins] loaded\\n${port}\\n' ;;`,
+        '  "config get gateway.auth.token") printf \'[plugins] loaded\\ntok-123\\n\' ;;',
+        '  "gateway call health --json") echo \'{"plugins":{"loaded":["clawsquads"]}}\' ;;',
+        '  "plugins doctor") ;;',
+        '  "plugins list") echo "  ClawSquads clawsquads enabled" ;;',
+        '  "clawsquads --help") ;;',
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(bin, 0o755);
+    try {
+      const result = await run("bash", [INSTALLER, "--verify-only"], { env: { ...process.env, OPENCLAW_BIN: bin } });
+      expect(result.stdout).toContain("ClawSquads tab renders");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

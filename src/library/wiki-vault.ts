@@ -125,8 +125,9 @@ export function vaultPathForAgent(location: Extract<WikiVaultLocation, { ok: tru
 }
 
 export function parseFrontmatter(raw: string): { data: Record<string, string | string[]>; body: string } {
-  if (!raw.startsWith("---\n")) return { data: {}, body: raw };
-  const lines = raw.split("\n");
+  const text = raw.replace(/\r\n/g, "\n");
+  if (!text.startsWith("---\n")) return { data: {}, body: text };
+  const lines = text.split("\n");
   let end = -1;
   for (let i = 1; i < lines.length; i++) {
     if (lines[i] === "---") {
@@ -134,7 +135,7 @@ export function parseFrontmatter(raw: string): { data: Record<string, string | s
       break;
     }
   }
-  if (end === -1) return { data: {}, body: raw };
+  if (end === -1) return { data: {}, body: text };
 
   const data: Record<string, string | string[]> = {};
   const fmLines = lines.slice(1, end);
@@ -238,8 +239,8 @@ function pageFromFrontmatter(relPath: string, data: Record<string, string | stri
     typeof data.pageType === "string" && isWikiPageKind(data.pageType)
       ? data.pageType
       : (FOLDER_KIND[folder] ?? "source");
-  const agentIds = Array.isArray(data.bridgeAgentIds) ? data.bridgeAgentIds : [];
-  const sourceIds = Array.isArray(data.sourceIds) ? data.sourceIds : [];
+  const agentIds = frontmatterList(data.bridgeAgentIds);
+  const sourceIds = frontmatterList(data.sourceIds);
   const updatedAt = typeof data.updatedAt === "string" ? data.updatedAt : undefined;
   const status = typeof data.status === "string" ? data.status : undefined;
   const provenance =
@@ -267,7 +268,7 @@ function pageFromFrontmatter(relPath: string, data: Record<string, string | stri
 async function loadPage(fsImpl: WikiFs, vaultPath: string, relPath: string): Promise<WikiPage | null> {
   let raw: string;
   try {
-    raw = await fsImpl.readFile(path.join(vaultPath, ...relPath.split("/")), "utf8");
+    raw = (await fsImpl.readFile(path.join(vaultPath, ...relPath.split("/")), "utf8")).replace(/\r\n/g, "\n");
   } catch {
     // Missing or unreadable page.
     return null;
@@ -393,22 +394,31 @@ export async function readWikiPageBody(
   if (!vaultReal) {
     return fail("vault not found");
   }
-  const target = path.join(vaultPath, ...pagePath.split("/"));
+  const normalized = pagePath.replace(/\.md$/, "");
+  const resolvedPath = pagePath.endsWith(".md") ? pagePath : `${pagePath}.md`;
+  const target = path.join(vaultPath, ...resolvedPath.split("/"));
   const targetReal = await fsImpl.realpath(target).catch(() => null);
   if (!targetReal || (targetReal !== vaultReal && !targetReal.startsWith(vaultReal + path.sep))) {
     return fail("page path resolves outside the vault");
   }
 
   const slice = await readWikiSlice(vaultPath, { ...opts, cap: Infinity });
-  const normalized = pagePath.replace(/\.md$/, "");
-  const page = slice.pages.find((p) => p.path === pagePath || p.path.replace(/\.md$/, "") === normalized);
+  const page = slice.pages.find((p) => p.path === pagePath || p.path === resolvedPath || p.path.replace(/\.md$/, "") === normalized);
   if (!page) {
     return fail("page is not in this squad's slice");
   }
 
+  const pageTarget = path.join(vaultPath, ...page.path.split("/"));
+  if (pageTarget !== target) {
+    const pageReal = await fsImpl.realpath(pageTarget).catch(() => null);
+    if (!pageReal || (pageReal !== vaultReal && !pageReal.startsWith(vaultReal + path.sep))) {
+      return fail("page path resolves outside the vault");
+    }
+  }
+
   let raw: string;
   try {
-    raw = await fsImpl.readFile(target, "utf8");
+    raw = await fsImpl.readFile(pageTarget, "utf8");
   } catch {
     return fail("page is unreadable");
   }

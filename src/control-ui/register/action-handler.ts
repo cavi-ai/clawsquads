@@ -320,7 +320,8 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
   } else if (
     isManifestHistoryAction(parsed.action) ||
     parsed.action === "workflow-reject" ||
-    parsed.action === "workflow-grade"
+    parsed.action === "workflow-grade" ||
+    parsed.action === "grade-suggestion"
   ) {
     expireWorkshop(current.id);
   }

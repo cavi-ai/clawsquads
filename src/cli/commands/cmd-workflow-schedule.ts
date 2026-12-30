@@ -1,5 +1,6 @@
 // `clawsquads workflow schedule|unschedule`: a squad workflow started on a schedule by the host's own
 // Automations. The automation holds a command, so a scheduled start makes no model call.
+import { deletedWorkflowRunnerReason } from "../../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { openclawCliArgv } from "../../runners/claws-add-runner.js";
 import { parseJsonOutput } from "../cli-output.js";
@@ -62,6 +63,8 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
       if (!workflow) {
         return helpers.fail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
       }
+      const missingRunner = deletedWorkflowRunnerReason(ctx.readHostConfig(), workflow.steps, manifest.ephemerals);
+      if (missingRunner) return helpers.fail(opts, [missingRunner]);
       const when = scheduleWhen(opts);
       if (!when.ok) return helpers.fail(opts, when.errors);
       const engine = workflow.engine?.trim() || manifest.workflowEngine?.trim() || "workboard";

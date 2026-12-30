@@ -113,8 +113,8 @@ export function mountOverviewWidget(
       if (changed) {
         activeSquadId = null;
         root.replaceChildren(el("p", "cs-native-muted", "Loading squad…"));
+        void load();
       }
-      void load();
     },
     dispose() {
       disposed = true;

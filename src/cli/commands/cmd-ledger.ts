@@ -44,7 +44,7 @@ async function runLedgerRecord(ctx: CliContext, opts: LedgerRecordOptions): Prom
     const squadId = run.boardId;
     const manifest = squadId !== undefined ? registry.get(squadId)?.manifest : undefined;
     const board = squadId !== undefined
-      ? await readBoardCards(runClawCommand, squadId, undefined, { board: boardPortFor(manifest, { run: runClawCommand, hostConfig: api.config }) })
+      ? await readBoardCards(runClawCommand, squadId, undefined, { board: boardPortFor(manifest, { run: runClawCommand, hostConfig: ctx.readHostConfig() }) })
       : undefined;
     if (board && !board.ok) api.logger.warn(`ledger record: workflow link not read: ${failureText(board)}`);
     const link = squadId !== undefined && board?.ok ? workflowCardLinks(squadId, board.cards).get(run.cardId) : undefined;
@@ -57,7 +57,7 @@ async function runLedgerRecord(ctx: CliContext, opts: LedgerRecordOptions): Prom
   const workflow = listWorkflows(manifest).find((entry) => entry.id === opts.workflow);
   if (!workflow) throw new Error(`ledger record: ${manifest.id} has no workflow ${opts.workflow}`);
   const board = await readBoardCards(runClawCommand, manifest.id, undefined, {
-    board: boardPortFor(manifest, { run: runClawCommand, hostConfig: api.config }),
+    board: boardPortFor(manifest, { run: runClawCommand, hostConfig: ctx.readHostConfig() }),
   });
   if (!board.ok) throw new Error(`ledger record: ${failureText(board)}`);
   const links = [...workflowCardLinks(manifest.id, board.cards)].filter(([, link]) => link.workflow === workflow.id);
@@ -229,6 +229,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
           errors.push(`${r.cardId}: ${formatErrorMessage(error)}`);
         }
       }
+      if (errors.length) process.exitCode = 1;
       if (opts.json) { writeJson({ backfilled, errors }); return; }
       api.logger.info(`ledger backfill: ${backfilled} run(s) updated${errors.length ? `, ${errors.length} error(s): ${errors.join("; ")}` : ""}`);
     });

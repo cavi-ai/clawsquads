@@ -272,6 +272,8 @@ function renderSwarmOverviewMarkup() {
   }
   return swarmRenderHeader(active, runs, s) + errorHtml + body;
 }
+var SWARM_REQ_GEN = 0;
+var SWARM_HTML = new WeakMap();
 function swarmUpdateBadge() {
   if (typeof document === "undefined" || state.view !== "#workflows") return;
   var pill = document.querySelector('#view-workflows .sub-pill[data-subtab="workflows:swarm"]');
@@ -320,14 +322,46 @@ export function mountSwarmOverview() {
     root.setAttribute("aria-label", "Swarm overview");
     view.appendChild(root);
   }
-  root.innerHTML = renderSwarmOverviewMarkup();
+  var html = renderSwarmOverviewMarkup();
+  if (SWARM_HTML.get(root) !== html || !root.firstElementChild) {
+    SWARM_HTML.set(root, html);
+    root.innerHTML = html;
+  }
   swarmUpdateBadge();
   swarmSyncModal();
+}
+export function refreshSwarmOnPoll() {
+  if (SNAPSHOT.configured === false || state.view !== "#workflows") return;
+  var current = swarmStateFor();
+  if (!current || current.loading || current.busy) return;
+  var gen = ++SWARM_REQ_GEN;
+  var runId = current.data && current.data.active && current.data.active.runId;
+  var query = "?swarm=1" + (runId ? "&run=" + encodeURIComponent(runId) : "");
+  fetch(swarmUrl(query), { credentials: "include" })
+    .then(function (r) { return r.json(); })
+    .then(function (body) {
+      if (gen !== SWARM_REQ_GEN || state.swarm !== current) return;
+      if (body && body.ok) {
+        current.data = body;
+        current.error = body.issue || "";
+      } else {
+        current.error = (body && body.errors && body.errors[0]) || "Could not read swarm state.";
+      }
+      if ((state.workflowsSubtab || "dag") === "swarm") mountSwarmOverview();
+      else swarmUpdateBadge();
+    })
+    .catch(function (e) {
+      if (gen !== SWARM_REQ_GEN || state.swarm !== current) return;
+      current.error = "Could not read swarm state: " + String((e && e.message) || e);
+      if ((state.workflowsSubtab || "dag") === "swarm") mountSwarmOverview();
+      else swarmUpdateBadge();
+    });
 }
 function ensureSwarm(force, runId) {
   if (SNAPSHOT.configured === false) return;
   var prev = swarmStateFor();
   if (!force && prev && !runId) return;
+  var gen = ++SWARM_REQ_GEN;
   var squad = SNAPSHOT.squad.id;
   var query = "?swarm=1" + (runId ? "&run=" + encodeURIComponent(runId) : "");
   // A failed switch must never leave the previous run eligible for Sync.
@@ -338,7 +372,7 @@ function ensureSwarm(force, runId) {
   fetch(swarmUrl(query), { credentials: "include" })
     .then(function (r) { return r.json(); })
     .then(function (body) {
-      if (state.swarm !== next) return;
+      if (gen !== SWARM_REQ_GEN || state.swarm !== next) return;
       next.loading = false;
       if (body && body.ok) {
         next.data = body;
@@ -348,7 +382,7 @@ function ensureSwarm(force, runId) {
       else swarmUpdateBadge();
     })
     .catch(function (e) {
-      if (state.swarm !== next) return;
+      if (gen !== SWARM_REQ_GEN || state.swarm !== next) return;
       next.loading = false;
       next.error = "Could not read swarm state: " + String((e && e.message) || e);
       if ((state.workflowsSubtab || "dag") === "swarm") mountSwarmOverview();

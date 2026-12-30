@@ -470,4 +470,82 @@ describe("board adapter resolution & Control UI integration", () => {
     const entries = await fs.readdir(attDir).catch(() => []);
     expect(entries).toEqual([]);
   });
+
+  it("moves isolate:worktree cards to review without dispatching children, includes review comments on retry, and dispatches children on moveCard to done", async () => {
+    const dir = await makeTempDir("cs-ib-wt-");
+    const repo = path.join(dir, "repo");
+    const worktree = path.join(repo, ".worktrees", "wt-1");
+    await fs.mkdir(worktree, { recursive: true });
+    const manifest = makeManifest(dir, { projects: [{ id: "app", path: repo, isolate: "worktree" }] });
+    const prompts: string[] = [];
+    const port = createInternalBoardPort({
+      manifest,
+      stateDir: path.join(dir, "boards"),
+      run: async (argv) => {
+        prompts.push(argv[argv.indexOf("--message") + 1]!);
+        return agentOk(`ran-${prompts.length}`);
+      },
+    });
+    const parent = await port.createCard({
+      boardId: manifest.id,
+      agentId: "lead",
+      title: "Edit repo",
+      priority: "normal",
+      workspace: { kind: "dir", path: worktree },
+    });
+    if (!parent.ok) throw new Error(parent.errors.join("; "));
+    const child = await port.createCard({
+      boardId: manifest.id,
+      agentId: "dev",
+      title: "Follow up",
+      priority: "normal",
+      parents: [parent.value.cardId],
+    });
+    if (!child.ok) throw new Error(child.errors.join("; "));
+
+    expect((await port.startCard(parent.value.cardId)).ok).toBe(true);
+    await drainInternalBoardRuns(manifest.id);
+
+    const afterRun = await port.showCard(parent.value.cardId);
+    const childAfterParent = await port.showCard(child.value.cardId);
+    expect(afterRun.ok && afterRun.value.status).toBe("review");
+    expect(afterRun.ok && afterRun.value.completedAt).toBeUndefined();
+    expect(childAfterParent.ok && childAfterParent.value.status).toBe("todo");
+    expect(prompts).toHaveLength(1);
+
+    // Return with reviewer comment and re-run: prompt must carry the comment body.
+    expect((await port.updateCard({
+      id: parent.value.cardId,
+      patch: { status: "todo", metadata: { comments: [{ id: "c1", body: "Please keep line endings.", createdAt: 123 }] } },
+    })).ok).toBe(true);
+    expect((await port.startCard(parent.value.cardId)).ok).toBe(true);
+    await drainInternalBoardRuns(manifest.id);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Please keep line endings.");
+
+    // Approving (moving to done) must dispatch the waiting child card.
+    expect((await port.moveCard({ id: parent.value.cardId, status: "done" })).ok).toBe(true);
+    await drainInternalBoardRuns(manifest.id);
+    const childDone = await port.showCard(child.value.cardId);
+    expect(childDone.ok && childDone.value.status).toBe("done");
+    expect(prompts).toHaveLength(3);
+  });
+
+  it("refuses starting an internal board card when its agent is missing from host config", async () => {
+    const dir = await makeTempDir("cs-ib-deleted-");
+    const manifest = makeManifest(dir);
+    const run = vi.fn(async () => agentOk("should-not-run"));
+    const hostConfig = {
+      agents: {
+        defaults: { sandbox: { mode: "all", backend: "openshell" } },
+        entries: { lead: {} },
+      },
+    };
+    const port = boardPortFor(manifest, { run, hostConfig, readHostConfig: () => hostConfig, stateDir: dir });
+    const created = await port.createCard({ boardId: manifest.id, agentId: "dev", title: "Deleted agent task", priority: "normal" });
+    if (!created.ok) throw new Error(created.errors.join("; "));
+    const started = await port.startCard(created.value.cardId);
+    expect(started).toMatchObject({ ok: false, errors: [expect.stringMatching(/dev.*no longer configured/)] });
+    expect(run).not.toHaveBeenCalled();
+  });
 });

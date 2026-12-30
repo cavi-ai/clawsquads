@@ -48,6 +48,8 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
   "clawsquads.workflow.rate",
   "clawsquads.workflow.gradeSuggestion",
   "clawsquads.card.assign",
+  "clawsquads.card.approve",
+  "clawsquads.card.retry",
   "clawsquads.dashboard.design",
   "clawsquads.dashboard.seed",
 ] as const;
@@ -517,6 +519,30 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     if (!squadId || !member || !task) throw invalid("squadId, member, and task are required");
     const options = params?.session === undefined ? {} : { authorizeAssignment: assignmentAuthority(params.session, authorize) };
     return accepted(await runBoardWrite(deps, squad(squadId), "assign", { member, task, ...(notes ? { notes } : {}) }, options));
+  });
+
+  method("clawsquads.card.approve", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const cardId = trimmedString(params?.cardId);
+    if (!squadId || !cardId) throw invalid("squadId and cardId are required");
+    const expectedUpdatedAt = typeof params?.expectedUpdatedAt === "number" && Number.isSafeInteger(params.expectedUpdatedAt)
+      ? params.expectedUpdatedAt : undefined;
+    return accepted(await runBoardWrite(deps, squad(squadId), "card-approve", {
+      cardId,
+      ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+    }));
+  });
+
+  method("clawsquads.card.retry", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const cardId = trimmedString(params?.cardId);
+    if (!squadId || !cardId) throw invalid("squadId and cardId are required");
+    const expectedUpdatedAt = typeof params?.expectedUpdatedAt === "number" && Number.isSafeInteger(params.expectedUpdatedAt)
+      ? params.expectedUpdatedAt : undefined;
+    return accepted(await runBoardWrite(deps, squad(squadId), "card-retry", {
+      cardId,
+      ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+    }));
   });
 
   method("clawsquads.dashboard.design", "operator.write", async (params) => {

@@ -274,9 +274,15 @@ describe("createSquad: members path (host roster, no preset)", () => {
     expect(initial.baseline).toBeUndefined();
     expect(initial.patch.agents.entries.atlas?.sandbox).toBeUndefined();
     expect(initial.patch.agents.entries.vale?.sandbox).toBeUndefined();
+    const runtimeOnly = applyManifestEdit(saved, {
+      ...saved,
+      ephemerals: [{ id: "notes", purpose: "Read notes", tools: { allow: ["read"] } }],
+    }, ["atlas", "vale"]);
+    if (!runtimeOnly.ok) throw new Error(runtimeOnly.errors.join("; "));
+    expect(resolveProvisioning(runtimeOnly.manifest, buildSquadPlan(runtimeOnly.manifest), hostConfig).baseline).toBeUndefined();
     for (const addition of [
       { specialists: [...saved.specialists, { id: "builder", source: "agent", domain: "build" }] },
-      { ephemerals: [{ id: "notes", purpose: "Read notes", tools: { allow: ["read"] } }] },
+      { ephemerals: [{ id: "notes", purpose: "Read notes", isolation: "backing" as const, tools: { allow: ["read"] } }] },
     ]) {
       const edited = applyManifestEdit(saved, { ...saved, ...addition }, ["atlas", "vale"]);
       if (!edited.ok) throw new Error(edited.errors.join("; "));

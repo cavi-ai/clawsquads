@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { hostSandboxFacts, openshellPlugin, sandboxToolsAllowed } from "../../src/host/host-sandbox.js";
+import { deletedHostAgentReason, hostSandboxFacts, openshellPlugin, sandboxToolsAllowed, usesOpenShell, usesOpenShellHandoff } from "../../src/host/host-sandbox.js";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 
 const IMG = "openclaw-sandbox-common:bookworm-slim";
 
@@ -67,10 +68,49 @@ describe("agents.entries roster", () => {
     expect(hostSandboxFacts(cfg, " ORION-lead ").sandboxed).toBe(true);
   });
 
-  it("uses entries and ignores list when both exist", () => {
-    const cfg = { agents: { defaults, entries: { a: own }, list: [{ id: "b", sandbox: { mode: "all" } }] } };
+  it("prefers entries over list and falls through to list when absent from entries", () => {
+    const cfg = { agents: { defaults, entries: { a: own }, list: [{ id: "a", sandbox: { mode: "off" } }, { id: "b", sandbox: { mode: "all", backend: "docker" } }] } };
     expect(hostSandboxFacts(cfg, "a").backend).toBe("openshell");
-    expect(hostSandboxFacts(cfg, "b").sandboxed).toBe(false);
+    expect(hostSandboxFacts(cfg, "b")).toMatchObject({ sandboxed: true, backend: "docker" });
+    expect(deletedHostAgentReason(cfg, "b")).toBeUndefined();
+    expect(deletedHostAgentReason(cfg, "missing")).toMatch(/no longer configured/);
+  });
+});
+
+describe("usesOpenShell and usesOpenShellHandoff", () => {
+  const base = (overrides: Record<string, unknown> = {}) => {
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "os-squad",
+      sharedDir: "/srv/os/shared",
+      privateRoot: "/srv/os/private",
+      coordinator: { id: "lead", source: "host", role: "coordinator" },
+      specialists: [],
+      sandbox: { enabled: true, backend: "openshell" },
+      ...overrides,
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    return parsed.manifest;
+  };
+
+  it("usesOpenShell requires a persistent backing ephemeral instead of any tools.allow", () => {
+    const dockerLead = { agents: { entries: { lead: { sandbox: { mode: "all", backend: "docker" } } } } };
+    expect(usesOpenShell(base({ ephemerals: [{ id: "reader", purpose: "r", tools: { allow: ["read"] } }] }), dockerLead)).toBe(false);
+    expect(usesOpenShell(base({ ephemerals: [{ id: "reader", purpose: "r", isolation: "runtime", tools: { allow: ["read"] } }] }), dockerLead)).toBe(false);
+    expect(usesOpenShell(base({ ephemerals: [{ id: "reader", purpose: "r", isolation: "backing", tools: { allow: ["read"] } }] }), dockerLead)).toBe(true);
+    expect(usesOpenShell(base({ ephemerals: [{ id: "reader", purpose: "r", openshellPolicy: { landlock: "hard_requirement" }, tools: { allow: ["read"] } }] }), dockerLead)).toBe(true);
+  });
+
+  it("usesOpenShellHandoff inspects sharedMembers running workflow steps", () => {
+    const manifest = base({
+      sandbox: { enabled: true, backend: "docker" },
+      sharedMembers: [{ id: "shared-os", homeSquad: "home-squad" }],
+      workflows: [{ id: "flow", steps: [{ id: "s1", title: "Step", runner: "shared-os" }] }],
+    });
+    const flow = manifest.workflows![0]!;
+    expect(usesOpenShellHandoff(manifest, { agents: { entries: { "shared-os": { sandbox: { mode: "all", backend: "openshell" } } } } }, flow)).toBe(true);
+    expect(usesOpenShellHandoff(manifest, { agents: { entries: { "shared-os": { sandbox: { mode: "all", backend: "docker" } } } } }, flow)).toBe(false);
+    expect(usesOpenShellHandoff(manifest, { agents: { entries: { "shared-os": { sandbox: { mode: "all", backend: "openshell" } } } } }, { id: "other", steps: [{ id: "s1", title: "Step", runner: "lead" }] })).toBe(false);
   });
 });
 

@@ -328,11 +328,14 @@ function loadCardDetail(id) {
 /** Opens a card's drawer: at once from the detail already read when the board shows the card
  * unchanged, else from the board's own row while the detail loads. */
 export function openCard(id) {
+  state.node = null;
   state.cardView = id;
   if (state.returnFor !== id) { state.returnFor = ""; state.returnNote = ""; }
   state.cardHistoryOpen = true;
   state.teachFor = null;
   state.teachResult = null;
+  state.teachGoal = null;
+  state.teachEvidence = null;
   var kept = CARD_DETAILS.get(JSON.stringify([squadQuery(), id]));
   var known = journeyLiveCard(id);
   var current = !!(kept && known && cardDetailKey(kept) === cardDetailKey(known));

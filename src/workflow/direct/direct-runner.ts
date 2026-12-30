@@ -6,19 +6,19 @@ import { withWriteLock } from "../../memory/fact-file.js";
 import { listFirstClassMembers, listProjects, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { extractAgentReply } from "../../runners/ask-coordinator.js";
-import { executionOwner } from "../../runners/execution-owner.js";
+import { executionOwner, executionOwnerExited } from "../../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
-import { deletedWorkflowRunnerReason, usesOpenShellHandoff } from "../../host/host-sandbox.js";
+import { deletedHostAgentReason, deletedWorkflowRunnerReason, usesOpenShellHandoff } from "../../host/host-sandbox.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
 import { directProjectIsolationError, isDirectApprovalStep, validateDirectWorkflow } from "./direct-validation.js";
-import { DIRECT_WORKFLOW_CARD_LABEL, workflowLinkOfCard } from "../workflow-card-link.js";
+import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
 import {
   DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
   directRunBinding, directRunStale, latestDirectRunNumber, loadDirectWorkflowRun,
@@ -188,6 +188,13 @@ export async function reconcileDirectMirrors(
     if (card.status !== "running" || typeof card.id !== "string" || typeof card.updatedAt !== "number" ||
         (card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) return card;
     const link = workflowLinkOfCard(card);
+    if (!link && !interruptedRun && isDirectWorkflowCard(card) && workflowHandoffLink(card)?.squadId === squadId) {
+      const exec = card.execution as { ownerPid?: unknown; ownerStartedAt?: unknown } | undefined;
+      if (!exec || !executionOwnerExited(exec)) return card;
+      const patch = { status: "blocked", execution: { ...exec, finishedAt: Date.now(), error: DIRECT_INTERRUPTED_MESSAGE }, metadata: { automation: { summary: DIRECT_INTERRUPTED_MESSAGE } } };
+      const updated = await board.updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch }).catch(() => undefined);
+      return updated?.ok ? { ...card, ...patch, metadata: { ...(card.metadata as Record<string, unknown> | undefined), automation: { ...((card.metadata as { automation?: Record<string, unknown> } | undefined)?.automation), ...patch.metadata.automation } } } : card;
+    }
     if (link?.engine !== "direct" || link.squadId !== squadId) return card;
     const runId = `${link.workflowId}-r${link.run}`;
     if (interruptedRun && interruptedRun.runId !== runId) return card;
@@ -256,7 +263,7 @@ export function formatDirectStepPrompt(params: {
 
 /** Runs one standing member's workflow step directly via `openclaw agent --json`. */
 export async function runDirectWorkflowStep(
-  deps: Pick<DirectWorkflowOptions, "run" | "timeoutSeconds" | "now" | "registry">,
+  deps: Pick<DirectWorkflowOptions, "run" | "timeoutSeconds" | "now" | "registry" | "hostConfig">,
   params: {
     manifest: SquadManifest;
     workflow: SquadWorkflow;
@@ -273,6 +280,8 @@ export async function runDirectWorkflowStep(
   const sessionKey = `agent:${step.runner}:${bareKey}`;
   const isolationError = directProjectIsolationError(manifest, workflow);
   if (isolationError) return { ok: false, stepId: step.id, runner: step.runner, sessionKey, error: isolationError, durationMs: 0 };
+  const missingAgent = deletedHostAgentReason(deps.hostConfig, step.runner);
+  if (missingAgent) return { ok: false, stepId: step.id, runner: step.runner, sessionKey, error: missingAgent, durationMs: 0 };
   if (!listFirstClassMembers(manifest).some((member) => member.id === step.runner) &&
       !authorizedSharedHome(deps.registry, manifest, step.runner)) {
     return {
@@ -333,7 +342,7 @@ async function preflight(options: DirectWorkflowOptions, done: Record<string, un
   const runners = new Set(pending.map((step) => step.runner));
   const budget = squadBudgetRefusal(manifest, options.ledger, (options.now ?? Date.now)(), runners, (id) => options.registry?.byMember(id)?.manifest);
   if (budget) return { errors: [budget] };
-  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board });
+  const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board, registry: options.registry });
   if (transfer) return { errors: [transfer.message] };
   try {
     await verifyWorkflowRoutes(manifest, workflow, options.run, options.hostConfig, options.callGateway, options.registry,
@@ -499,7 +508,7 @@ async function executeWaves(
         const cardId = boardCardIds.get(step.id);
         const handoffInstruction = handoff ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
         return runDirectWorkflowStep(
-          { run: options.run, timeoutSeconds: options.timeoutSeconds, now, registry: options.registry },
+          { run: options.run, timeoutSeconds: options.timeoutSeconds, now, registry: options.registry, hostConfig: options.hostConfig },
           { manifest, workflow, step, runNumber: state.run, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) },
         );
       }),

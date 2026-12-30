@@ -39,7 +39,7 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")("fills OpenCl
         };
         const host = {connection: {canGrant: true, canWrite: true}, sessions: {}, onEvent: noop,
           request: async (method, params) => {
-            if (method === "approval.resolve") document.body.dataset.decision = JSON.stringify(params);
+            if (method === "clawsquads.card.approve") document.body.dataset.decision = JSON.stringify({ method, params });
             return {matched: true, squad, squads: [{id: squad.id, name: squad.name}]};
           },
           ui: {registerAccessory: noop, registerWidget: noop, registerNoticeView: noop,
@@ -73,7 +73,8 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")("fills OpenCl
   }
   await accept.click();
   expect(JSON.parse((await page.locator("body").getAttribute("data-decision"))!)).toEqual({
-    id: "plugin:review", kind: "plugin", decision: "allow-once",
+    method: "clawsquads.card.approve",
+    params: { squadId: "studio", cardId: "draft", expectedUpdatedAt: 1751968800000 },
   });
 }, 30_000);
 

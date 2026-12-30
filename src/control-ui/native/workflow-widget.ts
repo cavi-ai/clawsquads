@@ -174,10 +174,9 @@ export function mountWorkflowWidget(
         nextWf !== prevWf;
       ctx = nextCtx;
       if (changed) {
-        feedback.clear();
         root.replaceChildren(el("p", "cs-native-muted", "Loading workflows…"));
+        void load();
       }
-      void load();
     },
     dispose() {
       disposed = true;

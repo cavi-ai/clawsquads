@@ -200,6 +200,19 @@ describe("the git port against a member who writes its own worktree", () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
+  it("discards a worktree whose directory is already missing on disk by pruning before deleting its branch", async () => {
+    const { repo, dir } = await worktree();
+    fs.writeFileSync(path.join(dir, "app", "notes.txt"), "one\ntwo\n");
+    await card(repo, dir).commitPending({ message: "Add a second note", author });
+    fs.rmSync(dir, { recursive: true, force: true });
+    expect(sh(repo, "worktree", "list", "--porcelain")).toContain("prunable");
+
+    expect(await card(repo, dir).discard()).toEqual({ ok: true, value: undefined });
+
+    expect(() => sh(repo, "rev-parse", "--verify", "refs/heads/squad/ana/notes")).toThrow();
+    expect(sh(repo, "worktree", "list", "--porcelain")).not.toContain("ana-notes");
+  });
+
   it("discards nothing that is not a card worktree of the project", async () => {
     const { repo } = await worktree();
     sh(repo, "branch", "keep");

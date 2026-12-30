@@ -560,13 +560,12 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
       squad.members.map(m => [m.id, m.name]), ctx.host.connection.canGrant, ctx.host.connection.canWrite]);
     if (key === liveKey) return;
     const pieces: HTMLElement[] = [];
-    displayedRequests = new Set([...(squad.pendingApprovals ?? []), ...(squad.live?.activeCards ?? [])]
-      .flatMap((item) => item.approvalId ? [item.approvalId] : []));
+    displayedRequests = new Set((squad.pendingApprovals ?? []).flatMap((item) => item.approvalId ? [item.approvalId] : []));
     const kpis = liveKpis(squad);
     if (kpis) pieces.push(kpis);
     const pendingApprovals = squad.pendingApprovals ?? [];
     if (pendingApprovals.length || squad.approvalError) pieces.push(approvalsSection(view, squad, pendingApprovals));
-    const work = workSection(view.ctx.host, squad);
+    const work = workSection(view.ctx.host, squad, requestRefresh);
     if (work) pieces.push(work);
     liveRegion.replaceChildren(...pieces);
     liveRegion.hidden = !pieces.length;

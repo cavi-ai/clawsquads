@@ -286,7 +286,7 @@ export async function verifyBoardDispatch(
   if (!listed.ok) throw new Error(failureText(listed));
   const queued = listed.value.filter((card) => {
     const metadata = card.metadata as { archivedAt?: unknown } | undefined;
-    return card.status === "ready" && metadata?.archivedAt === undefined;
+    return (card.status === "ready" || card.status === "todo" || card.status === "backlog") && metadata?.archivedAt === undefined;
   });
   const issue = await acpDispatchIssue(manifest, queued.map(card => card.agentId), hostConfig);
   if (issue) throw new Error(issue);

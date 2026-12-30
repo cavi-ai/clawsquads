@@ -201,6 +201,42 @@ describe("the squad_apply approval prompt", () => {
     expect(w.added()).toEqual([]);
   });
 
+  it("allows runtime-scoped ephemerals with tools.allow and still blocks backed ephemerals", async () => {
+    const w = await world();
+    const runtimeProposal = proposal("docs-rt");
+    const runtimeStored = await w.store.put({
+      ...runtimeProposal,
+      squad: {
+        ...runtimeProposal.squad,
+        ephemerals: [{
+          id: "reader",
+          purpose: "Read docs",
+          model: "acme/one",
+          modelWhy: "Fast read-only lane model.",
+          isolation: "runtime" as const,
+          tools: { allow: ["read"] },
+        }],
+      },
+    }, "main");
+    const allowed = await w.prompt("ops", runtimeStored.id);
+    expect(allowed?.blockReason).toBeUndefined();
+    expect(allowed?.block).toBeUndefined();
+    expect(allowed?.requireApproval).toBeDefined();
+
+    const backedProposal = proposal("docs-bk");
+    const backedStored = await w.store.put({
+      ...backedProposal,
+      squad: {
+        ...backedProposal.squad,
+        ephemerals: [{ id: "writer", purpose: "Write docs", isolation: "backing" as const, tools: { allow: ["write"] } }],
+      },
+    }, "main");
+    expect(await w.prompt("ops", backedStored.id)).toEqual({
+      block: true,
+      blockReason: "Review and approve persistent backing agent IDs directly in the ClawSquads tab.",
+    });
+  });
+
   it("discloses the Gateway creation policy and refuses an isolation change after approval", async () => {
     const plugin = { enabled: true, config: { from: "image:1", gatewayEndpoint: "https://private.example.org", policy: "" } };
     const w = await world({ hostConfig: { ...SYSTEM, plugins: { entries: { openshell: plugin } } } });

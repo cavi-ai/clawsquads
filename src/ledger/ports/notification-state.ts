@@ -36,9 +36,7 @@ export function openNotificationState(db: DatabaseSync) {
   const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
   const active = db.prepare(`
-    SELECT binding, approval, requested_at,
-      CASE WHEN json_extract(binding, '$[1]') IN ('card-approve', 'card-retry') AND json_type(binding, '$[3]') = 'integer'
-           THEN json_extract(binding, '$[2]') END AS card_id
+    SELECT binding, approval, requested_at
     FROM gate_prompts
     WHERE approval IS NOT NULL AND expires > ? AND json_valid(binding) AND json_extract(binding, '$[0]') = ?
   `);
@@ -60,6 +58,11 @@ export function openNotificationState(db: DatabaseSync) {
     remember,
     rememberAssignment(squad: string, cardId: string, target: NoticeTarget, localOnly: boolean, assignedAt: number) {
       return remember(`card:${cardId}`, squad, { ...target, localOnly }, assignedAt);
+    },
+    rememberSquadRoute(squad: string, target: NoticeTarget, localOnly: boolean, now: number) {
+      return db.prepare(`INSERT INTO notice_targets (ref, board, target, created) VALUES (?, ?, ?, ?)
+        ON CONFLICT(ref) DO UPDATE SET board = excluded.board, target = excluded.target`)
+        .run(`squad:${squad}`, squad, JSON.stringify({ ...target, localOnly }), now).changes === 1;
     },
     target(ref: string, board?: string) {
       const row = existing.get(ref);
@@ -107,13 +110,11 @@ export function openNotificationState(db: DatabaseSync) {
     },
     activePrompts(squad: string, now: number) {
       const byBinding = new Map<string, { approvalId: string; requestedAt?: number }>();
-      const taskIds = new Set<string>();
       for (const row of active.iterate(now, squad)) {
         byBinding.set(String(row.binding), { approvalId: String(row.approval),
           ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}) });
-        if (typeof row.card_id === "string") taskIds.add(row.card_id);
       }
-      return { byBinding, taskIds };
+      return { byBinding, taskIds: new Set<string>() };
     },
     reserve(binding: string, expires: number, now: number) {
       // An interrupted request may have reached the host. Allow a single retry only after it expires.

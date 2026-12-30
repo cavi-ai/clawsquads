@@ -135,7 +135,7 @@ async function disbandAfterUnscheduling(deps: DisbandDeps, manifest: SquadManife
     const attached = new Set(members.filter((member) => member.source === "host").map((member) => member.id));
     await deps.mutateConfig({
       writeOptions: { allowConfigSizeDrop: true },
-      mutate: (draft) => removeMemberConfigPatch(draft as HostConfigDraft, members.map((member) => member.id), manifest.sharedDir, attached),
+      mutate: (draft) => removeMemberConfigPatch(draft as HostConfigDraft, members.map((member) => member.id), path.resolve(manifest.sharedDir), attached),
     });
     config = "removed";
   }

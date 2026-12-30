@@ -12,6 +12,7 @@ import { liveSwapRefusal } from "../../host/gateway-active-work.js";
 import { agentSandboxMode, hostSandboxFacts } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import type { SquadNotifications } from "../../notifications.js";
+import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { commandErrorMessage } from "../../runners/claws-add-runner.js";
 import { SquadToolError } from "../../workboard/squad-tool-context.js";
 import { resolveProvisioning } from "./squad-provisioning.js";
@@ -223,7 +224,7 @@ async function prepareApplyApproval(
   if (!id) return blockToolCall("squad_apply needs proposalId");
   const proposal = await deps.proposals.proposals.get(id);
   if (!proposal) return blockToolCall(`No pending squad proposal ${JSON.stringify(id.slice(0, 80))}.`);
-  if (proposal.squad.ephemerals?.some((profile) => profile.tools?.allow?.length)) {
+  if (proposal.squad.ephemerals?.some((profile) => hasEphemeralBacking(profile as SquadManifest["ephemerals"][number]))) {
     return blockToolCall("Review and approve persistent backing agent IDs directly in the ClawSquads tab.");
   }
   if (proposal.squad.modelRouting === "local-only") {

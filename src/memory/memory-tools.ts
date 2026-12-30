@@ -11,6 +11,7 @@ import { MemoryScopeDeniedError, resolveMemoryAdapter, resolveMemoryAdapterId } 
 import type { CanonicalMemorySearchResult, MemoryAdapter } from "./memory-adapter.js";
 import type { MemoryStore } from "./types.js";
 import { mergeCanonicalRecall } from "./adapters/canonical-format.js";
+import { configuredObsidianVault, searchObsidianVault } from "./adapters/obsidian-vault-adapter.js";
 import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveCaller, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
@@ -279,14 +280,20 @@ export function registerSquadMemoryTools(
         const canonicalRecall = deps.canonicalRecall && recallAdapters.includes(activeAdapterId) &&
           bound.manifest.modelRouting !== "local-only" && bound.identified && !bound.isGuest && !input.shared && !input.domainShared
           ? deps.canonicalRecall : undefined;
+        const obsidianVault = !bound.isGuest && !input.domainShared ? configuredObsidianVault(bound.manifest) : undefined;
         const limit = input.limit ?? 20;
-        const [local, canonical] = await Promise.all([bound.store.recall({
-          query: input.query,
-          scope: resolved.scope,
-          ...(sharedOnly ? { sharedOnly: true } : {}),
-          limit: input.limit,
-        }), canonicalRecall?.search(ctx, api.config, input.query, limit).catch(() => undefined)]);
-        const hits = canonical ? mergeCanonicalRecall(local, canonical, limit, resolved.scope) : local;
+        const [local, canonical, obsidian] = await Promise.all([
+          bound.store.recall({
+            query: input.query,
+            scope: resolved.scope,
+            ...(sharedOnly ? { sharedOnly: true } : {}),
+            limit: input.limit,
+          }),
+          canonicalRecall?.search(ctx, api.config, input.query, limit).catch(() => undefined),
+          obsidianVault ? searchObsidianVault(obsidianVault, input.query, limit).catch(() => undefined) : undefined,
+        ]);
+        const remote = canonical || obsidian ? [...(canonical ?? []), ...(obsidian ?? [])] : undefined;
+        const hits = remote ? mergeCanonicalRecall(local, remote, limit, resolved.scope) : local;
         const text = hits.length
           ? hits.map(({ fact, readOnly }) => readOnly
               ? `- External memory (read-only): ${fact.text}`
@@ -294,7 +301,9 @@ export function registerSquadMemoryTools(
           : `Nothing in ${resolved.label} memory matches that.`;
         const warning = canonicalRecall && !canonical && bound.manifest.memory?.adapter === "openclaw-canonical"
           ? "Canonical memory is unavailable."
-          : undefined;
+          : obsidianVault && !obsidian
+            ? "Obsidian vault memory is unavailable."
+            : undefined;
         return textResult(warning ? text + "\n" + warning : text, {
           ok: true,
           scopeLabel: resolved.label,

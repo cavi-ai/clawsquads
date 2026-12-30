@@ -3,8 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { readBudgetUsage, squadBudgetRefusal } from "../../src/ledger/member-budget.js";
 import { openLedger } from "../../src/ledger/store.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { backingAgentId } from "../../src/profiles/ephemeral/ephemeral-backing.js";
 import { registerWorkflowAssignGate } from "../../src/workflow/assign-gate.js";
 import { fakeToolApi } from "../helpers/multi-team-harness.js";
 import { baseSquads } from "../helpers/multi-team-squads.js";
@@ -61,6 +63,39 @@ describe("a shared member's own budget", () => {
       });
       const mismatched = await emit("before_tool_call", { toolName: "squad_assign", params: { member: "scout" } }, { agentId: "alpha-lead" });
       expect(mismatched).toBeUndefined();
+    } finally {
+      ledger.close();
+      await fs.rm(ledgerDir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts backed ephemeral agent usage toward the squad budget", async () => {
+    const { alpha } = baseSquads();
+    const budgeted: SquadManifest = {
+      ...alpha,
+      budget: { tokens: 100, period: "day" },
+      ephemerals: [{ id: "worker", purpose: "Run checks", isolation: "backing", tools: { allow: ["read"] } }],
+    };
+    const backing = backingAgentId(budgeted.id, "worker");
+    const ledgerDir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-eph-budget-"));
+    const ledger = openLedger(path.join(ledgerDir, "ledger.sqlite"));
+    const now = Date.now();
+    try {
+      ledger.recordAgentRun({
+        runId: "burn-backing",
+        member: backing,
+        squadId: budgeted.id,
+        startedAt: now - 1000,
+        endedAt: now,
+        success: true,
+        inputTokens: 120,
+        outputTokens: 0,
+        tokens: 120,
+        calls: 1,
+      });
+      const usage = readBudgetUsage(budgeted, ledger, now, { members: new Set(["alpha-dev"]) });
+      expect(usage.squad).toMatchObject({ used: 120, paused: true });
+      expect(squadBudgetRefusal(budgeted, ledger, now, "alpha-dev", () => undefined)).toMatch(/120 of 100 tokens/);
     } finally {
       ledger.close();
       await fs.rm(ledgerDir, { recursive: true, force: true });

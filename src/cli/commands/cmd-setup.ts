@@ -38,17 +38,18 @@ import {
 } from "../helpers.js";
 
 export function registerSetupCommands(command: CliCommand, ctx: CliContext): void {
-  registerInit(command, ctx);
-  registerAdopt(command, ctx);
-  registerPresets(command, ctx);
-  registerPlan(command, ctx);
-  registerExport(command, ctx);
-  registerImport(command, ctx);
-  registerSetupSystemAgent(command, ctx);
+  const safeCtx: CliContext = { ...ctx, readHostConfig: ctx.readHostConfig ?? (() => ctx.api.config) };
+  registerInit(command, safeCtx);
+  registerAdopt(command, safeCtx);
+  registerPresets(command, safeCtx);
+  registerPlan(command, safeCtx);
+  registerExport(command, safeCtx);
+  registerImport(command, safeCtx);
+  registerSetupSystemAgent(command, safeCtx);
 }
 
 function registerInit(command: CliCommand, ctx: CliContext): void {
-  const { api, writeJson, mutateConfig, runClawCommand, registry, ledger, canWriteBindAllowlist } = ctx;
+  const { api, writeJson, mutateConfig, runClawCommand, registry, ledger, canWriteBindAllowlist, readHostConfig } = ctx;
     command
       .command("init")
       .description("Write a squad manifest. Use adopt to attach an existing host team.")
@@ -119,7 +120,7 @@ function registerInit(command: CliCommand, ctx: CliContext): void {
         if (!parsed.ok) {
           throw new Error(`init produced an invalid manifest:\n  ${parsed.errors.join("\n  ")}`);
         }
-        const ctx = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, squadId), hostConfig: api.config }, {
+        const ctx = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, squadId), hostConfig: readHostConfig() }, {
           manifest: parsed.manifest, manifestDir: path.dirname(manifestPath), force: opts.force,
         });
         const doctor = runSquadDoctor(parsed.manifest, ctx);
@@ -131,7 +132,7 @@ function registerInit(command: CliCommand, ctx: CliContext): void {
         if (issue) throw new Error(issue);
         if (opts.up) {
           const plan = buildSquadPlan(parsed.manifest, { manifestDir: path.dirname(manifestPath) });
-          const provisioning = resolveProvisioning(parsed.manifest, plan, api.config);
+          const provisioning = resolveProvisioning(parsed.manifest, plan, readHostConfig());
           try {
             assertBackingApproval(provisioning, opts.approveBacking);
           } catch (error) {
@@ -156,7 +157,7 @@ function registerInit(command: CliCommand, ctx: CliContext): void {
         if (errors.length) throw new Error(`up refused: --force only writes the manifest\n  ${formatDoctorFindings(errors).join("\n  ")}`);
         const { result: upResult, stamp } = await execReviewedUp(manifestPath, parsed.manifest, {
           registry,
-          readHostConfig: () => api.config,
+          readHostConfig,
           runClawCommand, mutateConfig, canWriteBindAllowlist, ledger, logger: api.logger,
           acknowledgeTemplateRisk: opts.acknowledgeTemplateRisk === true,
           approvedBackings: opts.approveBacking ?? [],
@@ -176,7 +177,7 @@ function registerInit(command: CliCommand, ctx: CliContext): void {
 }
 
 function registerAdopt(command: CliCommand, ctx: CliContext): void {
-  const { api, writeJson, runClawCommand, registry } = ctx;
+  const { api, writeJson, runClawCommand, registry, readHostConfig } = ctx;
     command
       .command("adopt")
       .description("Write a squad manifest from a native team: the coordinator and its subagents.allowAgents (or --specialist / --solo), attached as host members")
@@ -209,7 +210,7 @@ function registerAdopt(command: CliCommand, ctx: CliContext): void {
           }
         }
         const created = await createSquad(
-          { registry, run: runClawCommand, hostConfig: api.config },
+          { registry, run: runClawCommand, hostConfig: readHostConfig() },
           { id: opts.id, name: opts.name, members: [{ id: coordinator, coordinator: true }, ...specialists.map((id) => ({ id }))] },
         );
         if (!created.ok) {
@@ -251,7 +252,7 @@ function registerPresets(command: CliCommand, ctx: CliContext): void {
 }
 
 function registerPlan(command: CliCommand, ctx: CliContext): void {
-  const { api, writeJson, hostAcceptsBindAllowlist, registry } = ctx;
+  const { api, writeJson, hostAcceptsBindAllowlist, registry, readHostConfig } = ctx;
     command
       .command("plan")
       .description("Show every directory, file, and agent a squad apply would create")
@@ -261,7 +262,7 @@ function registerPlan(command: CliCommand, ctx: CliContext): void {
       .action(async (opts: ManifestOptions) => {
         const { manifestPath, manifest } = await loadManifest(opts, registry);
         const plan = buildSquadPlan(manifest, { manifestDir: path.dirname(manifestPath) });
-        const provisioning = resolveProvisioning(manifest, plan, api.config);
+        const provisioning = resolveProvisioning(manifest, plan, readHostConfig());
         const { patch: mountPatch, baseline, image, plugin } = provisioning;
         const readiness = squadReadiness(provisioning);
         if (opts.json) {
@@ -401,7 +402,7 @@ function registerImport(command: CliCommand, ctx: CliContext): void {
 }
 
 function registerSetupSystemAgent(command: CliCommand, ctx: CliContext): void {
-  const { api, writeJson, mutateConfig, runClawCommand } = ctx;
+  const { api, writeJson, mutateConfig, runClawCommand, readHostConfig } = ctx;
     command
       .command("setup")
       .description("Set up what ClawSquads uses on this gateway")
@@ -412,7 +413,7 @@ function registerSetupSystemAgent(command: CliCommand, ctx: CliContext): void {
         const result = await setupSystemAgent({
           run: runClawCommand,
           mutateConfig: mutateConfig as SystemAgentSetupDeps["mutateConfig"],
-          readHostConfig: () => api.config,
+          readHostConfig,
           liveSwapRefusal: async () => {
             const work = await gatewayActiveWork(runClawCommand);
             return work.state === "busy" ? liveSwapRefusalLine(work) : undefined;

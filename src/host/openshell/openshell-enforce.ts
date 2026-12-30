@@ -47,7 +47,13 @@ export type EnforcementRecord = { agentId: string; sessionKey: string; sandbox: 
 export type EnsureResult = { state: "applied" | "skipped" } | { state: "failed"; error: string };
 
 export type EnforcementFailure = { agentId: string; sessionKey: string; error: string; at: number };
-type PendingPolicy = { policyHash: string; invalidation: AbortController; result: Promise<EnsureResult> };
+type PendingPolicy = {
+  policyHash: string;
+  invalidation: AbortController;
+  cancelled: AbortController;
+  waiters: number;
+  result: Promise<EnsureResult>;
+};
 
 const UNREACHABLE_GATEWAY_RE = /connection refused|transport error|connect error|no active gateway/i;
 const SANDBOX_MISSING_RE = /not found|no such sandbox|does not exist/i;
@@ -64,6 +70,25 @@ function isHostMainSession(hostConfig: object, agentId: string, sessionKey: stri
   const mainKey = session?.mainKey;
   if (mainKey !== undefined && (typeof mainKey !== "string" || !mainKey.trim() || mainKey.includes(":"))) return false;
   return sessionKey === buildAgentMainSessionKey({ agentId, mainKey });
+}
+
+function waitForCaller(pending: PendingPolicy, signal: AbortSignal | undefined, aborted: EnsureResult): Promise<EnsureResult> {
+  if (signal?.aborted) return Promise.resolve(aborted);
+  pending.waiters += 1;
+  return new Promise<EnsureResult>((resolve) => {
+    let settled = false;
+    const finish = (result: EnsureResult, fromAbort: boolean) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      pending.waiters -= 1;
+      if (fromAbort && pending.waiters === 0) pending.cancelled.abort();
+      resolve(result);
+    };
+    const onAbort = () => finish(aborted, true);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    void pending.result.then((result) => finish(signal?.aborted ? aborted : result, false));
+  });
 }
 
 export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
@@ -169,9 +194,8 @@ export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
     const policyHash = createHash("sha256").update(found.hash).update(JSON.stringify([plugin, scope, workspace])).digest("hex");
     const pending = inFlight.get(sessionKey);
     if (pending) {
-      if (!pending.invalidation.signal.aborted && pending.policyHash === policyHash) {
-        const result = await pending.result;
-        return signal?.aborted ? aborted : result;
+      if (!pending.invalidation.signal.aborted && !pending.cancelled.signal.aborted && pending.policyHash === policyHash) {
+        return waitForCaller(pending, signal, aborted);
       }
       invalidate(sessionKey);
       await pending.result;
@@ -180,10 +204,11 @@ export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
     applied.delete(sessionKey);
     const { manifest, policy } = found;
     const invalidation = new AbortController();
+    const cancelled = new AbortController();
     const deadline = AbortSignal.timeout(OPEN_SHELL_START_TIMEOUT_MS - 1000);
-    const operation = AbortSignal.any([invalidation.signal, deadline, ...(signal ? [signal] : [])]);
+    const operation = AbortSignal.any([invalidation.signal, cancelled.signal, deadline]);
     const stopped = (): EnsureResult => {
-      if (signal?.aborted) return aborted;
+      if (cancelled.signal.aborted) return aborted;
       if (invalidation.signal.aborted) return { state: "failed", error: "the sandbox policy changed during the check" };
       return failed(agentId, sessionKey, "the policy check timed out");
     };
@@ -214,10 +239,14 @@ export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
     const next: PendingPolicy = {
       policyHash,
       invalidation,
-      result: apply().finally(() => inFlight.delete(sessionKey)),
+      cancelled,
+      waiters: 0,
+      result: apply().finally(() => {
+        if (inFlight.get(sessionKey) === next) inFlight.delete(sessionKey);
+      }),
     };
     inFlight.set(sessionKey, next);
-    return next.result;
+    return waitForCaller(next, signal, aborted);
   }
 
   function invalidate(sessionKey?: string): void {

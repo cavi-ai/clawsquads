@@ -2,6 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
 import { runWorkflowAudit } from "../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../audit/workflow-trends.js";
+import { deletedWorkflowRunnerReason } from "../../host/host-sandbox.js";
 import { listWorkflows } from "../../manifest/squad-manifest.js";
 import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import { ensureSquadPipelineFile } from "../../workflow/lobster/lobster-runner.js";
@@ -31,7 +32,7 @@ function logApproval(scope: WorkflowCommandScope, squadId: string, result: Extra
   if (workflowId && req?.resumeToken) logger.info(`resumeToken: ${req.resumeToken}`);
 }
 
-function registerRunCommand(scope: WorkflowCommandScope): void {
+function registerRunCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, registry, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("run")
@@ -79,12 +80,20 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
           workflowFail(opts, [formatErrorMessage(error)]);
         }
       };
-      if (requestedEngine === "workboard" && !opts.dryRun) return runWorkboard();
+      const hostConfig = readHostConfig();
       const manifest = workflowSquad(squadId);
+      if (requestedEngine === "workboard" && !opts.dryRun) {
+        const wf = manifest ? listWorkflows(manifest).find((entry) => entry.id === workflowId) : undefined;
+        const missingRunner = wf && deletedWorkflowRunnerReason(hostConfig, wf.steps, manifest!.ephemerals);
+        if (missingRunner) return workflowFail(opts, [missingRunner]);
+        return runWorkboard();
+      }
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
       const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
       if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
-      const resolved = resolveWorkflowEngine(manifest, workflow, api.config, {
+      const missingRunner = deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals);
+      if (missingRunner) return workflowFail(opts, [missingRunner]);
+      const resolved = resolveWorkflowEngine(manifest, workflow, hostConfig, {
         registry: defaultWorkflowEngineRegistry,
         explicitEngine: requestedEngine,
       });
@@ -97,7 +106,7 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
           if (!checked.ok) return workflowFail(opts, checked.errors);
         }
         if (engine === "lobster" || engine === "direct") {
-          const direct = engine === "direct" || shouldBypassWorkboardForWorkflow(manifest, workflow, api.config).bypass;
+          const direct = engine === "direct" || shouldBypassWorkboardForWorkflow(manifest, workflow, hostConfig).bypass;
           const ensured = await ensureSquadPipelineFile(manifest, workflow, { direct });
           if (!ensured.ok) return workflowFail(opts, ensured.errors);
           const payload = {
@@ -141,7 +150,7 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
           ledger,
         },
         run: runClawCommand,
-        hostConfig: api.config,
+        hostConfig,
       });
       if (opts.json) writeJson(res);
       else if (!res.ok) api.logger.error(`${engine} run failed: ${failureText(res)}`);
@@ -154,7 +163,7 @@ function registerRunCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerResumeCommand(scope: WorkflowCommandScope): void {
+function registerResumeCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, registry, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("resume")
@@ -210,7 +219,10 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
         ? listWorkflows(manifest).find((wf) => wf.id === wfId)
         : listWorkflows(manifest)[0] ?? { id: "resume", steps: [] };
       if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(wfId ?? "")} in squad ${squadId}`]);
+      const hostConfig = readHostConfig();
       const approved = opts.cancel !== true && !opts.reject;
+      const missingRunner = approved && deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals);
+      if (missingRunner) return workflowFail(opts, [missingRunner]);
       const res = await adapter.resume({
         manifest,
         squadRegistry: registry,
@@ -229,7 +241,7 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
           ledger,
         },
         run: runClawCommand,
-        hostConfig: api.config,
+        hostConfig,
       });
       if (!res.ok) {
         if (opts.json) return workflowFail(opts, res.errors);
@@ -246,7 +258,7 @@ function registerResumeCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerGradeCommand(scope: WorkflowCommandScope): void {
+function registerGradeCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("grade")
@@ -268,7 +280,7 @@ function registerGradeCommand(scope: WorkflowCommandScope): void {
         return workflowFail(opts, ["--run must be a positive integer"]);
       }
       const res = await runWorkflowAudit(
-        { run: runClawCommand, ledger, hostConfig: api.config },
+        { run: runClawCommand, ledger, hostConfig: readHostConfig() },
         {
           manifest,
           workflow,
@@ -372,10 +384,10 @@ function registerRateCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-export function registerWorkflowRunCommands(scope: WorkflowCommandScope): void {
-  registerRunCommand(scope);
-  registerResumeCommand(scope);
-  registerGradeCommand(scope);
+export function registerWorkflowRunCommands(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
+  registerRunCommand(scope, readHostConfig);
+  registerResumeCommand(scope, readHostConfig);
+  registerGradeCommand(scope, readHostConfig);
   registerGradesCommand(scope);
   registerRateCommand(scope);
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { runWorkflowApprove } from "../../src/workflow/workboard-workflow.js";
 import { conflictingWorkflow, guardWorkflowEdit } from "../../src/workflow/workflow-edit.js";
 import {
   approvalBinding,
@@ -206,5 +207,37 @@ describe("readBoardCards through the gateway call", () => {
       throw new Error("gateway down");
     }) as never);
     expect(board).toEqual({ ok: false, errors: ["gateway down"] });
+  });
+});
+
+describe("cancelling a held Workboard approval gate", () => {
+  it("archives transitive downstream dependent cards so the run does not wedge", async () => {
+    const flow = {
+      id: "chain",
+      steps: [
+        { id: "gate", title: "Gate", runner: "lead", approval: { prompt: "Go?" } },
+        { id: "build", title: "Build", runner: "lead", needs: ["gate"] },
+        { id: "ship", title: "Ship", runner: "lead", needs: ["build"] },
+      ],
+    };
+    const squad = { ...manifest, workflows: [flow] };
+    const cards = flow.steps.map((s, idx) => ({
+      id: `c-${s.id}`, status: idx === 0 ? "blocked" : "scheduled", updatedAt: 10 + idx,
+      labels: workflowCardLabels(flow, s.id, idx === 0),
+      metadata: { automation: { idempotencyKey: workflowCardKey("crew", "chain", 1, s.id) } },
+    }));
+    const archived: string[] = [];
+    const workboard = {
+      listCards: async () => ({ ok: true as const, value: cards }),
+      archiveCard: async ({ id }: { id: string }) => { archived.push(id); return { ok: true as const }; },
+    };
+    const res = await runWorkflowApprove(
+      { run: vi.fn(), getManifest: () => squad, workboard } as never,
+      squad,
+      { workflowId: "chain", stepId: "gate", run: 1, revision: workflowRevision(flow), cardId: "c-gate", updatedAt: 10 },
+      false,
+    );
+    expect(res).toMatchObject({ ok: true, stepId: "gate", run: 1, archivedDependents: ["build", "ship"] });
+    expect(archived).toEqual(["c-gate", "c-build", "c-ship"]);
   });
 });

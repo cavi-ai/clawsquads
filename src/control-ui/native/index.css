@@ -377,10 +377,10 @@
   justify-content: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: calc(var(--cs-radius) * 0.8);
-  border: 1px solid color-mix(in srgb, var(--cs-ink) 16%, transparent);
-  background: var(--cs-tile2);
-  color: var(--cs-ink);
+  border-radius: calc(var(--cs-radius, var(--radius-md, 10px)) * 0.8);
+  border: 1px solid color-mix(in srgb, var(--cs-ink, var(--text-strong, #f4f5f9)) 16%, transparent);
+  background: var(--cs-tile2, var(--bg-hover, #2e334a));
+  color: var(--cs-ink, var(--text-strong, #f4f5f9));
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -390,14 +390,14 @@
 }
 
 .cs-native-btn:hover:not(:disabled) {
-  border-color: var(--cs-gold);
+  border-color: var(--cs-gold, var(--accent, #ffc857));
 }
 
 .cs-native-btn:focus-visible,
 .cs-native-input:focus-visible,
 .cs-native-select:focus-visible,
 .cs-native-header-chip:focus-visible {
-  outline: 2px solid var(--cs-cyan);
+  outline: 2px solid var(--cs-cyan, var(--accent-2, #5ad1c8));
   outline-offset: 2px;
 }
 
@@ -411,9 +411,20 @@
 }
 
 .cs-native-btn--primary {
-  background: var(--cs-gold);
+  background: var(--cs-gold, var(--accent, #ffc857));
   border-color: transparent;
-  color: var(--cs-on-accent);
+  color: var(--cs-on-accent, var(--primary-foreground, #1f1600));
+}
+
+.cs-native-btn--ghost {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--cs-ink, var(--text-strong, #f4f5f9)) 18%, transparent);
+  color: var(--cs-ink, var(--text-strong, #f4f5f9));
+}
+
+.cs-native-btn--ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cs-ink, var(--text-strong, #f4f5f9)) 8%, transparent);
+  border-color: var(--cs-gold, var(--accent, #ffc857));
 }
 
 .cs-native-input,

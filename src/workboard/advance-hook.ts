@@ -5,7 +5,8 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { Ledger } from "../ledger/store.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
-import { boardPortFor } from "./adapters/index.js";
+import { deletedHostAgentReason } from "../host/host-sandbox.js";
+import { resolveBoardPort } from "./adapters/index.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import { findNativeAgentClaim, isAuthorizedSharedRef } from "../squad/squad-registry.js";
@@ -103,7 +104,7 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
         return claim && claim !== "ambiguous" && "tier" in claim.member ? claim.manifest : undefined;
       };
       const hostConfig = deps.readHostConfig();
-      const port = boardPortFor(manifest, {
+      const { adapterId, port } = resolveBoardPort(manifest, {
         run: deps.run,
         callGateway: deps.callGateway,
         hostConfig,
@@ -112,6 +113,26 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
         ...(deps.ledger ? { ledger: deps.ledger } : {}),
       });
       await verifyBoardDispatch(manifest, port, deps.run, hostConfig, deps.callGateway, squadForMember);
+      const hasDeletedMember = adapterId === "openclaw" &&
+        [...listFirstClassMembers(manifest), ...listSharedMembers(manifest)]
+          .some((member) => deletedHostAgentReason(hostConfig, member.id) !== undefined);
+      if (hasDeletedMember) {
+        const listed = await port.listCards(squadId);
+        if (!listed.ok) {
+          api.logger.warn(`clawsquads: board pass for ${squadId} held: ${failureText(listed).trim().slice(0, 200)}`);
+          return;
+        }
+        for (const card of listed.value) {
+          const meta = card.metadata as { archivedAt?: unknown } | undefined;
+          if (meta?.archivedAt !== undefined || card.status !== "ready") continue;
+          const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
+          const missing = agentId ? deletedHostAgentReason(hostConfig, agentId) : undefined;
+          if (missing) {
+            api.logger.warn(`clawsquads: board pass for ${squadId} held: ${missing}`);
+            return;
+          }
+        }
+      }
       const dispatched = await port.dispatch(squadId);
       const diagnostic = dispatchDiagnostic(dispatched);
       if (diagnostic) {

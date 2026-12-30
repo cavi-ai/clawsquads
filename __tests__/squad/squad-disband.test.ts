@@ -10,9 +10,10 @@ import { listFirstClassMembers, parseSquadManifest, type SquadManifest } from ".
 import { writeMemberNotes } from "../../src/profiles/member/member-note.js";
 import { MEMBER_SKILL_PATH, renderMemberSkill, writeMemberSkill } from "../../src/profiles/member/member-skill.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
-import type { HostConfigDraft } from "../../src/squad/squad-config-patch.js";
+import { applyMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { disbandSquad } from "../../src/squad/lifecycle/squad-disband.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
+import { resolveSquadPolicy } from "../../src/squad/lifecycle/squad-provisioning.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { execUp } from "../../src/squad/lifecycle/squad-up-exec.js";
 import { renderSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
@@ -167,6 +168,26 @@ describe("disbandSquad", () => {
     await disbandSquad({ run }, s.manifest, s.squadDir);
     expect(await exists(s.manifestPath)).toBe(false);
     expect(jobs.map(({ id }) => id)).toEqual(["other"]);
+  });
+
+  it("normalizes sharedDir with a trailing slash during provisioning and disband", async () => {
+    const s = await squadOnDisk();
+    const slashManifest: SquadManifest = { ...s.manifest, sharedDir: `${s.shared}/`, sandbox: { enabled: true, backend: "docker" } };
+    const hostConfig: HostConfigDraft = { agents: { entries: {} } };
+    const policy = resolveSquadPolicy(slashManifest, hostConfig);
+    expect(policy.patch.agents.entries["alpha-lead"]?.memory?.search.extraPaths).toEqual([s.shared]);
+    applyMemberConfigPatch(hostConfig, policy.patch, { writeBindAllowlist: true, attachedIds: policy.attachedIds });
+    expect(hostConfig.agents?.entries?.["alpha-lead"]?.sandbox?.docker?.binds).toEqual([`${s.shared}:${slashManifest.sharedMount}:rw`]);
+    expect(hostConfig.agents?.entries?.["alpha-lead"]?.memory?.search?.extraPaths).toEqual([s.shared]);
+
+    await disbandSquad({
+      run: s.run,
+      mutateConfig: async (params) => {
+        params.mutate(hostConfig as Record<string, unknown>);
+      },
+    }, slashManifest, s.squadDir);
+    expect(hostConfig.agents?.entries?.["alpha-lead"]?.sandbox?.docker).toBeUndefined();
+    expect(hostConfig.agents?.entries?.["alpha-lead"]?.memory).toBeUndefined();
   });
 });
 

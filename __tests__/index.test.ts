@@ -275,6 +275,8 @@ describe("plugin entry", () => {
       "clawsquads.workflow.rate",
       "clawsquads.workflow.gradeSuggestion",
       "clawsquads.card.assign",
+      "clawsquads.card.approve",
+      "clawsquads.card.retry",
       "clawsquads.dashboard.design",
       "clawsquads.dashboard.seed",
     ]);
@@ -364,6 +366,48 @@ describe("plugin entry", () => {
     const body = JSON.parse(res.body);
     expect(body.wiki.ok).toBe(true);
     expect(body.wiki.data.vaultPath).toBe(vaultDir);
+  });
+
+  it("records backed ephemeral agent runs into the ledger via agent_end hook", async () => {
+    const dir = await tempDir();
+    const manifestFile = path.join(dir, "squad.json");
+    const ledgerFile = path.join(dir, "ledger.sqlite");
+    const raw = JSON.parse(manifestJson("Alpha"));
+    raw.id = "alpha";
+    raw.ephemerals = [{ id: "worker", isolation: "backing", purpose: "build", tools: { allow: ["read"] } }];
+    await fs.writeFile(manifestFile, JSON.stringify(raw));
+
+    const eventHandlers = new Map<string, Function[]>();
+    plugin.register({
+      pluginConfig: withIsolatedSquadsDir({ manifestPath: manifestFile, ledgerPath: ledgerFile }),
+      config: {},
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      registerTool: () => {},
+      registerCli: () => {},
+      on: (name: string, fn: Function) => {
+        const list = eventHandlers.get(name) ?? [];
+        list.push(fn);
+        eventHandlers.set(name, list);
+      },
+      registerHttpRoute: () => {},
+      registerMemoryCorpusSupplement: () => {},
+      registerGatewayMethod: () => {},
+      session: { controls: { registerControlUiDescriptor: () => {} } },
+    } as unknown as OpenClawPluginApi);
+
+    for (const fn of eventHandlers.get("agent_end") ?? []) {
+      fn({ runId: "eph-run-1", success: true, durationMs: 50 }, { agentId: "alpha-eph-worker", sessionKey: "agent:alpha-eph-worker:main" });
+    }
+    for (const fn of eventHandlers.get("gateway_stop") ?? []) fn();
+
+    const { openLedger } = await import("../src/ledger/store.js");
+    const ledger = openLedger(ledgerFile);
+    try {
+      const usage = ledger.usageByMember(0, { members: ["alpha-eph-worker"], tokenWindows: [], squadId: "alpha" });
+      expect(usage["alpha-eph-worker"]?.runs).toBe(1);
+    } finally {
+      ledger.close();
+    }
   });
 });
 

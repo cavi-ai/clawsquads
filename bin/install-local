@@ -203,7 +203,8 @@ restart_gateway() {
 }
 
 panel_url() {
-  local port; port="$("$OC" config get gateway.port 2>/dev/null || echo 18789)"
+  local port; port="$("$OC" config get gateway.port 2>/dev/null | grep -v '^\[plugins\]' | tail -1 || true)"
+  case "$port" in ''|*[!0-9]*) port=18789 ;; esac
   printf 'http://127.0.0.1:%s/plugins/%s/panel' "$port" "$PLUGIN_ID"
 }
 
@@ -278,7 +279,7 @@ verify_panel_route() {
     fail "control route $control answered HTTP $control_code (${control_ct:-no content-type}), so $code proves nothing about the plugin route"
   fi
   if [ "$code" = 401 ]; then
-    token="$("$OC" config get gateway.auth.token 2>/dev/null || true)"
+    token="$("$OC" config get gateway.auth.token 2>/dev/null | grep -v '^\[plugins\]' | tail -1 || true)"
     case "$token" in
       ""|\{*|\[*) info "gateway token is a secret reference; open the tab in the dashboard to see it render"; return 0 ;;
       *) auth=(-H "Authorization: Bearer $token") ;;

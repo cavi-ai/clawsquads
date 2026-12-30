@@ -390,4 +390,35 @@ describe("noise filtering and OpenClaw canonical recall alignment", () => {
     const offline = await recall.execute("call-2", { query: "nothing" });
     expect(text(offline)).not.toContain("Canonical memory is unavailable.");
   });
+
+  it("searches a configured obsidian-vault adapter in squad_memory_recall including local-only and shared recalls", async () => {
+    const vaultDir = path.join(root, "vault");
+    await fs.mkdir(vaultDir, { recursive: true });
+    await fs.writeFile(
+      path.join(vaultDir, "release-notes.md"),
+      "---\ntitle: Release Checklist\ntags: [ops]\n---\n\nAlways verify checksums before publishing.\n",
+      "utf8",
+    );
+    squad!.memory = { adapter: "obsidian-vault", vaultPath: vaultDir };
+    squad!.modelRouting = "local-only";
+    const fake = fakeApi();
+    const store = new SquadMemoryStore({ baseDir: path.join(root, "obsidian-facts") });
+    opened.push(store);
+    registerSquadMemoryTools(fake.api, { router: router(), storeFor: () => store });
+    tools = fake.tools;
+
+    const hit = await call("squad_memory_recall", { query: "checksums" }, "member-one");
+    expect(hit.details.ok).toBe(true);
+    expect(text(hit)).toContain("External memory (read-only): Always verify checksums before publishing.");
+    expect(hit.details.hits).toMatchObject([
+      { readOnly: true, sourceId: "release-notes.md", source: "obsidian-vault" },
+    ]);
+
+    const sharedHit = await call("squad_memory_recall", { query: "checksums", shared: true, agentId: "member-one" });
+    expect(sharedHit.details.ok).toBe(true);
+    expect(text(sharedHit)).toContain("verify checksums");
+
+    const domainOnly = await call("squad_memory_recall", { query: "checksums", domainShared: true }, "member-two");
+    expect(domainOnly.details.hits).toEqual([]);
+  });
 });

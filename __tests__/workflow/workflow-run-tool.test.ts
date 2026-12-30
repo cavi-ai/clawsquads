@@ -116,4 +116,39 @@ describe("squad_workflow_run", () => {
     await expect(h.call("margaret", { workflowId: "missing" })).rejects.toThrow(/No workflow "missing"/);
     await expect(h.call("outsider", {})).rejects.toThrow(/not a member/);
   });
+
+  it("reports non-Workboard engine outcomes accurately and binds reused step IDs via listCards", async () => {
+    const manifest = squadManifest();
+    const workflow = manifest.workflows![0]!;
+    const registry = { get: (id: string) => id === manifest.id ? { manifest } : undefined, byMember: () => ({ manifest, path: "/tmp/s.json" }), list: () => [{ id: manifest.id, manifest }] };
+    const router = routerFor(registry as never);
+    const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
+    const onAssignment = vi.fn(async () => {});
+    const listCards = vi.fn(async () => [{ id: "reused-card", status: "todo", labels: workflowCardLabels(workflow, "run", false), metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "run") } } }]);
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ ok: true, engine: "direct", status: "ok", runId: "shift-pipeline-r1", completedSteps: ["run", "record"] }, "(direct) run shift-pipeline-r1: status `ok`, 2 completed (run, record)"],
+      [{ ok: true, engine: "lobster", status: "needs_approval", output: [{ a: 1 }], requiresApproval: { prompt: "Ship?" } }, "Approval required: Ship?"],
+      [{ ok: true, engine: "swarm", status: "exported", runId: "sw-1", runDir: "/tmp/sw-1" }, "bundle exported for run `sw-1` at /tmp/sw-1"],
+      [{ ok: true, engine: "langgraph", status: "needs_approval", threadId: "th-1" }, "(langgraph) thread `th-1`: status `needs_approval`"],
+    ];
+    for (const [result, expected] of cases) {
+      let factory: ((ctx: OpenClawPluginToolContext) => { execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }> }> }) | undefined;
+      registerSquadWorkflowRunTool({ registerTool(f: typeof factory) { factory = f; } } as unknown as OpenClawPluginApi, {
+        router, captureSession: async () => target, startWorkflow: async () => result as never,
+      });
+      const res = await factory!({ agentId: "margaret", sessionKey: target.sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", { workflowId: "shift-pipeline" });
+      expect(res.content[0]!.text).toContain(expected);
+      expect(res.content[0]!.text).not.toContain("0 started, 0 created, 0 reused");
+    }
+    let factory: ((ctx: OpenClawPluginToolContext) => { execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }> }> }) | undefined;
+    registerSquadWorkflowRunTool({ registerTool(f: typeof factory) { factory = f; } } as unknown as OpenClawPluginApi, {
+      router, captureSession: async () => target, onAssignment, listCards,
+      startWorkflow: async () => ({ ok: true, run: 1, started: [], created: [{ stepId: "record", cardId: "new-card" }], reused: ["run"] }),
+    });
+    const before = Date.now();
+    await factory!({ agentId: "margaret", sessionKey: target.sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", { workflowId: "shift-pipeline" });
+    expect(onAssignment).toHaveBeenCalledWith(expect.anything(), manifest.id, "new-card", expect.any(Number));
+    expect(onAssignment).toHaveBeenCalledWith(expect.anything(), manifest.id, "reused-card", expect.any(Number));
+    expect((onAssignment.mock.calls[0] as unknown[])[3] as number).toBeGreaterThanOrEqual(before);
+  });
 });

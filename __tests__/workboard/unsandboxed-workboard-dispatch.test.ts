@@ -3,6 +3,11 @@ import { cliWorkboardPort, gatewayWorkboardPort } from "../../src/host/host-port
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { runCardRetry, runCardReturn, runCardStart } from "../../src/control-ui/panel/panel-actions/board-actions.js";
 import { unrestrictedWorkboardAgents, openclawBoardAdapter } from "../../src/workboard/adapters/openclaw-board-adapter.js";
+import type { OpenClawPluginApi } from "../../api.js";
+import { openLedger } from "../../src/ledger/store.js";
+import { cliGitPort } from "../../src/host/git-port.js";
+import { reviewWaitingBranches } from "../../src/workboard/branch-review.js";
+import { registerSquadWorkboardTools } from "../../src/workboard/tools.js";
 import { confinementDiagnostic } from "../../src/workboard/dispatch-confinement.js";
 import { createSquadCard } from "../../src/workboard/workboard-runner.js";
 import { runWorkflowStart } from "../../src/workflow/workboard-workflow.js";
@@ -343,6 +348,86 @@ describe("unsandboxed Workboard dispatch", () => {
       },
       options: { scopes: UNRESTRICTED },
     });
+  });
+
+  it("passes configured unrestrictedAgentIds through squad_assign and branch-review restart on OpenClaw Workboard", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { makeRepo, removeAll } = await import("../host/git-repo.js");
+    const dirs: string[] = [];
+    const repo = makeRepo(dirs);
+    const ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-unrestricted-ledger-"));
+    dirs.push(ledgerDir);
+    const ledger = openLedger(path.join(ledgerDir, "ledger.sqlite"));
+    try {
+      const m = makeManifest(true);
+      m.projects = [{ id: "web", path: repo, isolate: "worktree" }];
+      const calls: { method: string; options: unknown }[] = [];
+      const cardObj = { id: "c-wt", agentId: "atlas", status: "review", updatedAt: 10, metadata: { comments: [] } };
+      const callGateway: GatewayRpcCaller = async (method, params, options) => {
+        calls.push({ method, options });
+        if (method === "workboard.cards.create") return { card: { id: "c-wt" } } as never;
+        if (method === "workboard.cards.list") return { cards: [cardObj] } as never;
+        if (method === "workboard.cards.update") Object.assign(cardObj, (params as { patch?: object }).patch, { updatedAt: 11 });
+        return {} as never;
+      };
+      const registered = new Map<string, (ctx: { agentId?: string }) => { execute: (id: string, p: Record<string, unknown>) => Promise<unknown> }>();
+      registerSquadWorkboardTools({
+        registerTool: (factory: unknown, opts: { name: string }) => { registered.set(opts.name, factory as never); },
+      } as unknown as OpenClawPluginApi, {
+        readHostConfig: () => mixedHostConfig,
+        callGateway,
+        run: async (args) => {
+          if (args[0] === "infer") {
+            return {
+              code: 0,
+              stdout: JSON.stringify({
+                ok: true,
+                provider: "anthropic",
+                model: "claude-opus-5",
+                outputs: [{ text: JSON.stringify({ verdict: "changes", priority: "P1", summary: "Fix note.", comments: [{ body: "Keep line 1." }] }) }],
+              }),
+              stderr: "",
+            };
+          }
+          return ok("{}");
+        },
+        ledger,
+        squadForMember: (id) => (id === "atlas" || id === "nova" ? m : null),
+        squadIds: () => [m.id],
+      });
+
+      await registered.get("squad_assign")!({ agentId: "atlas" }).execute("t1", {
+        member: "atlas",
+        task: "Edit note",
+        workspace: { kind: "dir", path: repo },
+      });
+      expect(calls[0]).toEqual({ method: "workboard.cards.create", options: { scopes: UNRESTRICTED } });
+
+      const branch = ledger.listCardBranches({ cardId: "c-wt" })[0]!;
+      fs.writeFileSync(path.join(branch.worktree, "app", "notes.txt"), "changed\n");
+      calls.length = 0;
+      const reviewed = await reviewWaitingBranches({
+        run: async (args) => args[0] === "infer"
+          ? { code: 0, stdout: JSON.stringify({ ok: true, provider: "anthropic", model: "claude-opus-5", outputs: [{ text: JSON.stringify({ verdict: "changes", priority: "P1", summary: "Fix note.", comments: [{ body: "Keep line 1." }] }) }] }), stderr: "" }
+          : ok("{}"),
+        git: cliGitPort(),
+        ledger,
+        callGateway,
+        readHostConfig: () => mixedHostConfig,
+        squadForMember: (id) => (id === "atlas" || id === "nova" ? m : null),
+        loadCatalog: async () => [{ key: "anthropic/claude-opus-5", name: "Opus", available: true, local: false, configured: true, isDefault: false }],
+      }, m);
+      expect(reviewed.errors).toEqual([]);
+      expect(calls.find((c) => c.method === "workboard.cards.start")).toEqual({
+        method: "workboard.cards.start",
+        options: { scopes: UNRESTRICTED },
+      });
+    } finally {
+      ledger.close();
+      removeAll(dirs);
+    }
   });
 
   it("returns an actionable diagnostic for the unsandboxed restricted Workboard error", () => {

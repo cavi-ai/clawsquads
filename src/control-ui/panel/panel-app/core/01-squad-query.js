@@ -167,6 +167,7 @@ export function enterSquad() {
   state.libraryStale = false;
   state.libraryRead = null;
   state.librarySel = null;
+  state.libraryNode = null;
   state.libraryDoc = null;
   state.libraryScope = "all";
   state.libraryTag = "";
@@ -277,7 +278,8 @@ export var state = {
   // poll re-render rebuilds the <select> and would drop a DOM-only choice. teachSkill defaults to "__new__":
   // Workshop only edits a skill it generated.
   teachFor: null, teachBusy: false, teachResult: null,
-  teachSkill: "__new__", teachNewSkillName: "", teachNewSkillDescription: "",
+  teachSkill: "__new__", teachNewSkillName: "", teachNewSkillDescription: "", teachGoal: null, teachEvidence: null,
+  libraryNode: null,
   // SKILL CHANGES (SQUAD/WORKSHOP view): skillOpen is the open row's "member/skill" key and
   // skillDetail holds the read-only change log from OpenClaw Skill Workshop.
   skillOpen: null, skillDetail: null,

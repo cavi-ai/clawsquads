@@ -481,4 +481,48 @@ describe("assignment session", () => {
     settled.resolve({ ok: true });
     await vi.waitFor(() => expect(emit).toHaveBeenCalledWith("approval-settled", { squadId: manifest.id }, { scope: "operator.read" }));
   });
+
+  it("preserves created on rememberSquadRoute updates and falls back to squad:<id> in promptForGate", async () => {
+    const h = harness();
+    const other = { ...target, sessionId: "second", lifecycleRevision: "v2" };
+    h.db.rememberSquadRoute(manifest.id, target, false, 100);
+    h.db.rememberSquadRoute(manifest.id, other, true, 500);
+    expect(h.db.target(`squad:${manifest.id}`, manifest.id)).toEqual({ target: { ...other, localOnly: true }, created: 100 });
+    h.captureSessionGeneration.mockResolvedValue({ ...other, storePath: "/store" });
+    h.service.onBoardRead(manifest, [], [], [{
+      workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Ship?", runner: "editor", stale: false, requestedAt: 50,
+    }]);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: expect.objectContaining({ sessionId: "second" }),
+      notice: expect.objectContaining({ data: expect.objectContaining({ kind: "gate", status: "Review required" }) }),
+    })));
+    expect(h.callGateway).not.toHaveBeenCalled();
+  });
+
+  it("honors a host decision received after local expiry and cancels denied Direct gates", async () => {
+    const h = harness("deny");
+    const denyGate = vi.fn(async () => ({ ok: true as const }));
+    const sqlite = new DatabaseSync(":memory:");
+    database.add(sqlite);
+    const db = openNotificationState(sqlite);
+    db.rememberSquadRoute(manifest.id, target, false, 10);
+    const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
+    const api = { on: vi.fn(), registerService: vi.fn(), logger: { warn: vi.fn() }, runtime: { system: {
+      captureSessionGeneration: vi.fn(async () => ({ ...target, storePath: "/store" })), postSessionNotice, enqueueSystemEvent: vi.fn(() => true),
+    } } };
+    const callGateway = vi.fn(async (method: string) => method === "plugin.approval.request"
+      ? { status: "accepted", id: "plugin:late", expiresAtMs: 1 }
+      : { id: "plugin:late", decision: "deny" });
+    const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, {
+      registry: { get: () => ({ manifest }), byMember: () => ({ manifest }) },
+      ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [], recordWorkflowApproval: vi.fn() },
+      callGateway, approveGate: h.approveGate, denyGate, expireLive: vi.fn(),
+    } as unknown as Parameters<typeof registerSquadNotifications>[1]);
+    const gate = { workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Ship?", runner: "editor", stale: false, requestedAt: 5 };
+    // Simulate a direct decision arriving right as the local clock passes expiresAtMs.
+    callGateway.mockResolvedValueOnce({ status: "resolved", id: "plugin:late", decision: "deny", expiresAtMs: 1 });
+    service.onBoardRead(manifest, [], [], [gate]);
+    await vi.waitFor(() => expect(denyGate).toHaveBeenCalledWith(manifest, gate));
+    expect(h.approveGate).not.toHaveBeenCalled();
+  });
 });
