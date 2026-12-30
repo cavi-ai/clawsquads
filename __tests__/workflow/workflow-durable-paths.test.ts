@@ -138,7 +138,7 @@ describe("durable workflow paths", () => {
       "skills/build-a-team/SKILL.md",
     ]) {
       const text = fs.readFileSync(path.resolve(file), "utf8");
-      expect(text, file).toMatch(/durable (?:workflow )?paths/i);
+      expect(text, file).toMatch(/organized(?:, durable)? workflow folders|durable workflow folders|durable (?:workflow )?paths/i);
       expect(text, file).toContain(".tmp");
     }
   });

@@ -3,6 +3,7 @@
 // `clawsquads brief`.
 import { z } from "zod";
 import { listFirstClassMembers, listWorkflows, type SquadFirstClassMember, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { resolveWorkflowDir } from "../../workflow/workflow-dirs.js";
 import { PROFILE_LABEL_PREFIX } from "../../profiles/ephemeral/ephemeral-spawn-hook.js";
 import { profilesForCaller } from "../../profiles/ephemeral/ephemeral-profile.js";
 import { computeWaves } from "../squad-workflow.js";
@@ -50,6 +51,7 @@ const briefWorkflowSchema = z
     name: z.string().optional(),
     goal: z.string().optional(),
     project: z.string().optional(),
+    dir: z.string().min(1).optional(),
     /** Who runs the steps, in the order the steps need. */
     runners: z.array(z.string()),
     steps: z.array(briefStepSchema),
@@ -117,7 +119,7 @@ function briefMember(member: SquadFirstClassMember): SquadBrief["self"] {
   };
 }
 
-function briefWorkflow(workflow: SquadWorkflow): SquadBrief["workflows"][number] {
+function briefWorkflow(manifest: SquadManifest, workflow: SquadWorkflow): SquadBrief["workflows"][number] {
   let order = workflow.steps.map((step) => step.id);
   try {
     order = computeWaves(workflow.steps).flat();
@@ -144,6 +146,7 @@ function briefWorkflow(workflow: SquadWorkflow): SquadBrief["workflows"][number]
     ...(workflow.name ? { name: oneLine(workflow.name, 120) } : {}),
     ...(goal ? { goal } : {}),
     ...(workflow.project ? { project: workflow.project } : {}),
+    dir: resolveWorkflowDir(manifest, workflow),
     runners: steps.map((step) => step.runner).filter((runner, index, all) => index === 0 || all[index - 1] !== runner),
     steps,
   };
@@ -160,7 +163,7 @@ export function buildSquadBrief(manifest: SquadManifest, selfId: string): SquadB
     purpose: oneLine(profile.purpose, 280),
     spawn: `${PROFILE_LABEL_PREFIX}${profile.id}`,
   }));
-  const workflows = listWorkflows(manifest).map(briefWorkflow);
+  const workflows = listWorkflows(manifest).map((workflow) => briefWorkflow(manifest, workflow));
   const routing: SquadBrief["routing"] = [
     ...members.flatMap((member) => {
       const work = member.domain ?? member.role;
@@ -273,7 +276,7 @@ export function formatSquadBriefDetail(brief: SquadBrief): string {
   if (brief.workflows.length) {
     lines.push("Workflows:");
     for (const workflow of brief.workflows) {
-      lines.push(`- ${workflow.id}${workflow.name ? ` (${workflow.name})` : ""}${workflow.goal ? `: ${workflow.goal}` : ""}`);
+      lines.push(`- ${workflow.id}${workflow.name ? ` (${workflow.name})` : ""}${workflow.goal ? `: ${workflow.goal}` : ""}${workflow.dir ? ` [folder: ${workflow.dir}]` : ""}`);
       workflow.steps.forEach((step, index) => {
         const extras = [
           step.needs?.length ? `needs ${step.needs.join(", ")}` : "",

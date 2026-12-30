@@ -8,6 +8,7 @@ import { clearErrors, errorsMarkup, setErrors } from "../forms/09-field-markup.j
 import { post, postJob, progressMarkup, readForm, setJobRef, toast } from "../core/11-read-form.js";
 import { confirmDanger } from "../core/11c-danger-confirm.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { DIR_HINTS, dirBarMarkup } from "../core/13-loadout-set.js";
 import { go, syncWfHash } from "../core/13b-on-browse-click.js";
 /** The proposal review: state.workflowProposal's steps, each an editable renderWorkflowStepRow, plus a phase stepper bar
  * (one phase focused by default, with a Show all toggle) and inline agent refinement controls. Approve/Discard fire only on an explicit click. */
@@ -57,9 +58,12 @@ function renderWorkflowProposalReview() {
   if (proposal.goal) reviewMetaParts.push('<p class="wf-review-goal">' + esc(proposal.goal) + "</p>");
   if (workflowProjectOf(proposal)) reviewMetaParts.push('<p class="dim wf-review-project">Project: ' + esc(workflowProjectOf(proposal).name || proposal.project) + " — " + esc(workflowProjectOf(proposal).path) + "</p>");
   var reviewMeta = reviewMetaParts.length ? '<div class="wf-review-meta">' + reviewMetaParts.join("") + "</div>" : "";
+  var wfDefaultRoot = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.workflowsDir) || (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.sharedDir ? SNAPSHOT.squad.sharedDir + "/workflows" : "");
+  var wfDirPlaceholder = wfDefaultRoot ? wfDefaultRoot + "/" + proposal.id : "";
   return (
     reviewMeta +
     '<div class="form"><div class="field"><span class="lbl">Workflow name (optional)</span><input data-f="wfName" value="' + esc(proposal.name || "") + '"></div>' +
+    '<div class="field"><span class="lbl">Workflow folder (optional)</span><input data-f="wfDir" value="' + esc(proposal.dir || "") + '" placeholder="' + esc(wfDirPlaceholder) + '"><p class="dim">Organized into briefs/, inputs/, and runs/. Leave blank for default or browse to link a custom folder.</p>' + dirBarMarkup("wfDir", proposal.dir || "", DIR_HINTS) + "</div>" +
     stepper + rows + "</div>" +
     wholeRefine +
     sessionKeyLine(state.workflowSessionKey) +
@@ -383,8 +387,10 @@ function workflowProposalFromForm() {
     steps.push(out);
   }
   var name = live.wfName !== undefined ? live.wfName.trim() : (proposal.name || "");
+  var wfDir = live.wfDir !== undefined ? live.wfDir.trim() : (proposal.dir || "");
   var result = { id: proposal.id, steps: steps };
   if (name) result.name = name;
+  if (wfDir) result.dir = wfDir;
   if (proposal.goal) result.goal = proposal.goal;
   if (proposal.project) result.project = proposal.project;
   if (proposal.engine) result.engine = proposal.engine;

@@ -5,6 +5,7 @@
 // exist right now, the other names configs that can be spawned. Collapsing them would tell the
 // model an ephemeral is a teammate it can message.
 import { handoffGuidance } from "../workflow/artifacts.js";
+import { workflowRootForContext } from "../workflow/workflow-dirs.js";
 import {
   listFirstClassMembers,
   listProjects,
@@ -34,6 +35,7 @@ export type SquadRoster = {
   squadId: string;
   squadName?: string;
   sharedMount?: string;
+  workflowsDir: string;
   handoff: string;
   self?: string;
   members: SquadRosterEntry[];
@@ -50,10 +52,12 @@ export function buildSquadRoster(manifest: SquadManifest, selfId?: string): Squa
   const members = listFirstClassMembers(manifest);
   const shared = listSharedMembers(manifest);
   const knowsSelf = members.some((member) => member.id === normalizedSelf) || shared.some((ref) => ref.id === normalizedSelf);
+  const dockerSandboxed = manifest.sandbox.enabled && manifest.sandbox.backend === "docker";
   return {
     squadId: manifest.id,
     ...(manifest.name ? { squadName: manifest.name } : {}),
-    ...(manifest.sandbox.enabled && manifest.sandbox.backend === "docker" ? { sharedMount: manifest.sharedMount } : {}),
+    ...(dockerSandboxed ? { sharedMount: manifest.sharedMount } : {}),
+    workflowsDir: workflowRootForContext(manifest, { sandboxed: dockerSandboxed, hasSharedBind: true }),
     handoff: handoffGuidance(manifest),
     ...(knowsSelf && normalizedSelf ? { self: normalizedSelf } : {}),
     members: [
@@ -87,7 +91,7 @@ export function formatSquadRoster(roster: SquadRoster): string {
   const header = sharedCount
     ? `Squad ${roster.squadName ?? roster.squadId} — ${ownedCount} standing member(s), ${sharedCount} shared service(s).`
     : `Squad ${roster.squadName ?? roster.squadId} — ${roster.members.length} standing member(s).`;
-  const lines = [header, roster.handoff, ""];
+  const lines = [header, roster.handoff, `Workflows folder: ${roster.workflowsDir} (<workflow-id>/{briefs,inputs,runs}/)`, ""];
   for (const member of roster.members) {
     const marker = member.isSelf ? " (you)" : "";
     const sharedBadge = member.shared && member.homeSquad ? ` [Shared · from ${member.homeSquad}]` : "";

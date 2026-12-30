@@ -76,7 +76,7 @@ describe("drawerSections (T4)", () => {
       fields: { name: "", runsIn: "", sandboxImage: "", sandboxNetwork: "", squadBudgetTokens: "", squadBudgetPeriod: "month", squadBudgetWarnAt: "", skin: "", dashboards: "" },
     };
     expect(drawerSections(form)).toEqual({
-      simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"],
+      simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath", "workflowsDir"],
       advanced: ["sandboxImage", "sandboxNetwork", "squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt", "dashboards"],
     });
   });
@@ -88,7 +88,7 @@ describe("drawerSections (T4)", () => {
       fields: { name: "", runsIn: "", sandboxImage: "", sandboxNetwork: "", skin: "", dashboards: "" },
     };
     expect(drawerSections(form)).toEqual({
-      simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"],
+      simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath", "workflowsDir"],
       advanced: ["sandboxImage", "sandboxNetwork", "dashboards"],
     });
   });

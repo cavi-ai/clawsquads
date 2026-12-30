@@ -3,7 +3,7 @@ import { baselinePolicyPath } from "../../host/openshell/openshell-policy.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { compareWorkflowGrades, latestWorkflowGrade } from "../../audit/workflow-trends.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { buildSyncContext, probeEphemeralSkills, probeOpenShellPolicy, probeProjectDirs, runSquadDoctor, syncDoctorFields } from "../../squad/health/squad-doctor.js";
+import { buildSyncContext, probeEphemeralSkills, probeOpenShellPolicy, probeProjectDirs, probeWorkflowDirs, runSquadDoctor, syncDoctorFields } from "../../squad/health/squad-doctor.js";
 import { doctorContextFrom } from "../../squad/squad-registry.js";
 import { usesOpenShell } from "../../host/host-sandbox.js";
 import { viewPendingProposals } from "../../workflow/workflow-proposals.js";
@@ -34,6 +34,7 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
         )
       : {};
     const projectDirs = await probeProjectDirs(manifest);
+    const workflowDirs = await probeWorkflowDirs(manifest);
     const manifestPath = registry.get(manifest.id)?.path;
     const ephemeralSkills = manifest.ephemerals.some((profile) => profile.skills?.length)
       ? await probeEphemeralSkills(manifest, {
@@ -51,6 +52,7 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
       ...syncCtx,
       ...policyCtx,
       projectDirs,
+      workflowDirs,
       ephemeralSkills,
       hostConfig,
       openshellBaselinePath: baselinePolicyPath(),

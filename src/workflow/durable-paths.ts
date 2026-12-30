@@ -1,6 +1,6 @@
 // Guards saved workflows against depending on temporary/scratch directories (`tmp`, `.tmp`, `/tmp`,
 // `/var/tmp`, `/private/tmp`). Scratch dirs are fine for throwaway or test runs, never durable steps.
-import type { SquadWorkflow } from "../manifest/squad-manifest.js";
+import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
 
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const DRIVE_OR_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,}:\//i;
@@ -43,6 +43,42 @@ export type WorkflowTemporaryNoteIssue = {
   message: string;
 };
 
+export type WorkflowTemporaryDirIssue = {
+  path: string;
+  value: string;
+  message: string;
+};
+
+/** Returns an error message when a single workflow's custom `dir` points into a temporary directory. */
+export function workflowDirTemporaryIssue(workflow: Pick<SquadWorkflow, "id" | "dir">): string | undefined {
+  if (!workflow.dir || !isTemporaryPath(workflow.dir)) return undefined;
+  return `workflow ${JSON.stringify(workflow.id)} dir uses temporary path ${JSON.stringify(workflow.dir)}; link a durable folder instead (or omit dir to use <workflowsDir>/${workflow.id}/)`;
+}
+
+/** Reports custom `workflowsDir` or per-workflow `dir` entries pointing into a temporary directory. */
+export function workflowTemporaryDirIssues(
+  manifest: Pick<SquadManifest, "workflowsDir" | "workflows">,
+): WorkflowTemporaryDirIssue[] {
+  const issues: WorkflowTemporaryDirIssue[] = [];
+  if (manifest.workflowsDir && isTemporaryPath(manifest.workflowsDir)) {
+    issues.push({
+      path: "workflowsDir",
+      value: manifest.workflowsDir,
+      message: `workflowsDir uses temporary path ${JSON.stringify(manifest.workflowsDir)}; link a durable folder instead (or clear it to use <sharedDir>/workflows)`,
+    });
+  }
+  (manifest.workflows ?? []).forEach((workflow, index) => {
+    const message = workflowDirTemporaryIssue(workflow);
+    if (!message || !workflow.dir) return;
+    issues.push({
+      path: `workflows.${index}.dir`,
+      value: workflow.dir,
+      message,
+    });
+  });
+  return issues;
+}
+
 /** Reports every step `inputs` or `outputs` entry pointing into a temporary directory. */
 export function workflowTemporaryPathIssues(workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryPathIssue[] {
   const issues: WorkflowTemporaryPathIssue[] = [];
@@ -55,7 +91,7 @@ export function workflowTemporaryPathIssues(workflow: Pick<SquadWorkflow, "id" |
           stepId: step.id,
           field,
           value,
-          message: `step ${JSON.stringify(step.id)} ${field} uses temporary path ${JSON.stringify(value)}; saved workflows must use durable paths (for example workflows/, briefs/, docs/, output/, or the squad shared directory)`,
+          message: `step ${JSON.stringify(step.id)} ${field} uses temporary path ${JSON.stringify(value)}; use the workflow folder (<workflowsDir>/${workflow.id}/briefs/, inputs/, or runs/)`,
         });
       }
     }
@@ -76,7 +112,7 @@ export function workflowTemporaryNoteIssues(workflow: Pick<SquadWorkflow, "id" |
       stepIndex,
       stepId: step.id,
       refs,
-      message: `step ${JSON.stringify(step.id)} references temporary file path(s) (${refs.join(", ")}); move durable briefs, protocols, and scripts out of tmp/.tmp`,
+      message: `step ${JSON.stringify(step.id)} references temporary file path(s) (${refs.join(", ")}); move durable briefs, protocols, and scripts into <workflowsDir>/${workflow.id}/briefs/, inputs/, or runs/`,
     });
   });
   return issues;

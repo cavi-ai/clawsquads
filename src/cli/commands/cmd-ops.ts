@@ -22,7 +22,7 @@ import {
   type HostConfigDraft,
 } from "../../squad/squad-config-patch.js";
 import { disbandSquad, managedSquadDir } from "../../squad/lifecycle/squad-disband.js";
-import { buildDoctorContext, buildSyncContext, formatDoctorFindings, probeEphemeralSkills, probeOpenShellPolicy, probeProjectDirs, runSquadDoctor, syncDoctorFields } from "../../squad/health/squad-doctor.js";
+import { buildDoctorContext, buildSyncContext, formatDoctorFindings, probeEphemeralSkills, probeOpenShellPolicy, probeProjectDirs, probeWorkflowDirs, runSquadDoctor, syncDoctorFields } from "../../squad/health/squad-doctor.js";
 import type { SquadHealthTarget } from "../../squad/health/squad-health.js";
 import type { DoctorContext } from "../../squad/squad-method.js";
 import { buildSquadPlan } from "../../squad/lifecycle/squad-plan.js";
@@ -75,6 +75,7 @@ async function doctorContextFor(ctx: CliContext, manifest: SquadManifest, manife
   const hostConfig = readHostConfig();
   const context = await buildDoctorContext(runClawCommand, { ...doctorContextFrom(registry, manifest.id), hostConfig });
   context.projectDirs = await probeProjectDirs(manifest);
+  context.workflowDirs = await probeWorkflowDirs(manifest);
   context.ephemeralSkills = await probeEphemeralSkills(manifest, {
     manifestDir: path.dirname(manifestPath),
     hostAgents: context.hostAgents,

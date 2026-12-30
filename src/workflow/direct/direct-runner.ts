@@ -19,6 +19,7 @@ import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
+import { resolveWorkflowDir } from "../workflow-dirs.js";
 import { directProjectIsolationError, isDirectApprovalStep, validateDirectWorkflow } from "./direct-validation.js";
 import { submitPendingDecision, type PromptDeps } from "../approval-prompt.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
@@ -239,6 +240,7 @@ export function formatDirectStepPrompt(params: {
   ];
   if (cardId) lines.push(`Card ID: ${cardId}`);
   if (project) lines.push(`Project folder: ${project.path}`);
+  lines.push(`Workflow folder: ${resolveWorkflowDir(manifest, workflow)} (briefs/, inputs/, runs/)`);
   if (step.ephemeral) {
     lines.push(
       step.ephemeralMode === "context"

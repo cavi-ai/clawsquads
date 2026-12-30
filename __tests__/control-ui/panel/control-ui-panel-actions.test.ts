@@ -469,7 +469,7 @@ describe("runPanelAction: workflow-start in a project", () => {
     );
     expect(createLinkedCard.mock.calls[0]![0]).not.toHaveProperty("workspace");
     expect(createLinkedCard.mock.calls[0]![0]).toMatchObject({
-      notes: laneLine("inspector") + "\nInputs: /squad/brief.md\nOutputs: /squad/plan.md\nVerify: Cover the brief",
+      notes: laneLine("inspector") + "\nWorkflow folder: /srv/squads/alpha/shared/workflows/wf-wide (briefs/, inputs/, runs/)\nInputs: /squad/brief.md\nOutputs: /squad/plan.md\nVerify: Cover the brief",
     });
   });
 });

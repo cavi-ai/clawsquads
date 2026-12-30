@@ -15,6 +15,7 @@ import type { WorkflowApplier } from "./workflow-apply.js";
 import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
+import { resolveWorkflowDir } from "./workflow-dirs.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
@@ -51,6 +52,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
             name: Type.Optional(Type.String({ description: "Display name." })),
             goal: Type.Optional(Type.String({ description: "What the workflow is for." })),
             project: Type.Optional(Type.String({ description: "A project id from the squad's projects, to scope the workflow." })),
+            dir: Type.Optional(Type.String({ description: "Optional custom absolute folder for this workflow (defaults to <workflowsDir>/<id>/{briefs,inputs,runs}/; never tmp, .tmp, or /tmp)." })),
             steps: Type.Array(
               Type.Object({
                 id: Type.String({ description: "Lower-kebab step id." }),
@@ -129,7 +131,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
               content: [
                 {
                   type: "text",
-                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
+                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Workflow folder: ${resolveWorkflowDir(manifest, checked.workflow)} (briefs/, inputs/, runs/). Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
                     (cleared ? "" : " Check the pending proposal in the Workshop. Its removal could not be verified."),
                 },
               ],

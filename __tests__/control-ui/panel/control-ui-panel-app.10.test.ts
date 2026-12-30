@@ -252,6 +252,11 @@ describe("renderWorkflowsBlock / renderWorkflowCard — absent for a squad with 
     expect(html).toContain("Plan the schema");
     expect(html).toContain('data-workflow-start="dev-team"');
     expect(html).toContain("Start workflow");
+    expect(html).toContain('class="wf-folder-bar"');
+    expect(html).toContain('data-goto="/node=squad"');
+    expect(html).toContain("Link folder…");
+    expect(html).toContain('data-workflow-folder="dev-team"');
+    expect(html).toContain("briefs/ · inputs/ · runs/");
   });
 
   it("keeps Delete workflow in the More menu as a red item with no inline confirm, and shows a refused delete under its workflow", () => {

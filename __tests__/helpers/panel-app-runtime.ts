@@ -66,6 +66,7 @@ export function workflowSnapshot(workflows?: WorkflowFixture[], doctor: DoctorFi
   return {
     nonce: "n1",
     doctor,
+    squad: { id: "squad-x", sharedDir: "/srv/squad-x/shared", workflowsDir: "/srv/squad-x/shared/workflows" },
     manifest: {
       id: "squad-x",
       coordinator: { id: "atlas" },

@@ -357,6 +357,10 @@ function fieldMarkup(key, value, form) {
       "</div>" + findingsHtml
     );
   }
+  if (key === "workflowsDir") {
+    var wfPlaceholder = SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.sharedDir ? SNAPSHOT.squad.sharedDir + "/workflows" : "";
+    return '<div class="field"><span class="lbl">' + esc(label) + '</span><input data-f="workflowsDir" value="' + esc(value) + '" placeholder="' + esc(wfPlaceholder) + '"><p class="dim">Default: &lt;sharedDir&gt;/workflows. Each workflow gets &lt;id&gt;/{briefs,inputs,runs}/.</p>' + dirBarMarkup(key, value, DIR_HINTS) + "</div>" + findingsHtml;
+  }
   if (key === "sharedRoots" || key === "extraSharedRoots") {
     return '<label>' + esc(label) + '<input data-f="' + key + '" value="' + esc(value) + '"></label>' + dirBarMarkup(key, value, DIR_HINTS) + findingsHtml;
   }
@@ -441,7 +445,7 @@ function drawerSections(form) {
     if (Object.prototype.hasOwnProperty.call(fields, "workflowEngine")) squadAdvanced.push("workflowEngine");
     if (Object.prototype.hasOwnProperty.call(fields, "squadBudgetTokens")) squadAdvanced.push("squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt");
     if (Object.prototype.hasOwnProperty.call(fields, "namingTheme")) squadAdvanced.push("namingTheme");
-    return { simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"], advanced: squadAdvanced.concat(["dashboards"]) };
+    return { simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath", "workflowsDir"], advanced: squadAdvanced.concat(["dashboards"]) };
   }
   if (form.kind === "assign") {
     // task + who stay simple (who defaults to the coordinator, see formForAssign); priority/notes move to Advanced.

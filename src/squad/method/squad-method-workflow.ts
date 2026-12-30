@@ -2,11 +2,12 @@
 import { deletedHostAgentReason } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, listProjects, listSharedMembers, listWorkflows } from "../../manifest/squad-manifest.js";
 import { openShellHandoffIssues } from "../../workflow/artifacts.js";
-import { workflowTemporaryNoteIssues, workflowTemporaryPathIssues } from "../../workflow/durable-paths.js";
+import { workflowTemporaryDirIssues, workflowTemporaryNoteIssues, workflowTemporaryPathIssues } from "../../workflow/durable-paths.js";
 import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import { workflowWorkboardConfinementRunners } from "../../workboard/dispatch-confinement.js";
 import {
   hostIds,
+  pathsRelated,
   type MethodRule,
   type RuleFinding,
 } from "./squad-method-kit.js";
@@ -46,14 +47,72 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
   {
     code: "workflow-tmp-path",
     severity: "error",
-    summary: "saved workflow inputs and outputs use durable paths, never tmp/.tmp",
-    check: (manifest) => listWorkflows(manifest).flatMap((workflow, i) =>
-      workflowTemporaryPathIssues(workflow).map(({ stepIndex, field, message }) => ({
-        path: `workflows.${i}.steps.${stepIndex}.${field}`,
+    summary: "saved workflow folders, inputs, and outputs use durable paths, never tmp/.tmp",
+    check: (manifest) => [
+      ...workflowTemporaryDirIssues(manifest).map(({ path: p, message }) => ({
+        path: p,
         message,
-        fix: "Move durable workflow inputs and outputs out of tmp/.tmp into a permanent project, workspace, or shared directory.",
+        fix: "Link a durable folder or clear this override to use the default organized workflows folder.",
       })),
-    ),
+      ...listWorkflows(manifest).flatMap((workflow, i) =>
+        workflowTemporaryPathIssues(workflow).map(({ stepIndex, field, message }) => ({
+          path: `workflows.${i}.steps.${stepIndex}.${field}`,
+          message,
+          fix: `Move durable workflow inputs and outputs into the workflow folder (<workflowsDir>/${workflow.id}/briefs/, inputs/, or runs/).`,
+        })),
+      ),
+    ],
+  },
+  {
+    code: "workflow-dir-private",
+    severity: "error",
+    summary: "custom workflow folders never overlap privateRoot",
+    check: (manifest) => {
+      const out: RuleFinding[] = [];
+      if (manifest.workflowsDir && pathsRelated(manifest.workflowsDir, manifest.privateRoot)) {
+        out.push({
+          path: "workflowsDir",
+          message: `workflowsDir ${manifest.workflowsDir} overlaps privateRoot ${manifest.privateRoot}`,
+          fix: "Choose a folder outside privateRoot or clear workflowsDir to use <sharedDir>/workflows.",
+        });
+      }
+      listWorkflows(manifest).forEach((workflow, i) => {
+        if (workflow.dir && pathsRelated(workflow.dir, manifest.privateRoot)) {
+          out.push({
+            path: `workflows.${i}.dir`,
+            message: `workflow ${JSON.stringify(workflow.id)} dir ${workflow.dir} overlaps privateRoot ${manifest.privateRoot}`,
+            fix: "Choose a folder outside privateRoot or clear dir to use the default workflow folder.",
+          });
+        }
+      });
+      return out;
+    },
+  },
+  {
+    code: "workflow-dir-missing",
+    severity: "warn",
+    summary: "every linked custom workflow folder exists as a directory",
+    check: (manifest, ctx) => {
+      const dirs = ctx.workflowDirs;
+      if (!dirs) return [];
+      const out: RuleFinding[] = [];
+      const check = (dir: string, p: string, label: string) => {
+        if (!(dir in dirs)) return;
+        const found = dirs[dir];
+        if (found === true) return;
+        const problem = typeof found === "object" ? `could not be read (${found.unreadable})` : "does not exist or is not a directory";
+        out.push({
+          path: p,
+          message: `${label} ${dir} ${problem}`,
+          fix: "Save the squad to create the folder, or link an existing readable directory.",
+        });
+      };
+      if (manifest.workflowsDir) check(manifest.workflowsDir, "workflowsDir", "workflowsDir");
+      listWorkflows(manifest).forEach((workflow, i) => {
+        if (workflow.dir) check(workflow.dir, `workflows.${i}.dir`, `workflow ${JSON.stringify(workflow.id)}'s dir`);
+      });
+      return out;
+    },
   },
   {
     code: "workflow-tmp-note-ref",
