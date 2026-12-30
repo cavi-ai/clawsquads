@@ -13,10 +13,11 @@ import { isInsideDir } from "./card-spec.js";
 const DIRECT_INTERRUPTED_MESSAGE = "The run stopped before its result was recorded. Review its agent sessions before starting again.";
 const INTERNAL_INTERRUPTED_MESSAGE = "The card was interrupted before its result was recorded. Review its session before retrying.";
 
-const pendingCompletions = new Map<string, Map<string, () => Promise<HostReply<boolean>>>>();
+type PendingCompletion = (readOnlyRecovery?: boolean) => Promise<HostReply<boolean>>;
+const pendingCompletions = new Map<string, Map<string, PendingCompletion>>();
 
-export function registerPendingCompletion(file: string, runId: string, finish: () => Promise<HostReply<boolean>>): void {
-  const pending = pendingCompletions.get(file) ?? new Map<string, () => Promise<HostReply<boolean>>>();
+export function registerPendingCompletion(file: string, runId: string, finish: PendingCompletion): void {
+  const pending = pendingCompletions.get(file) ?? new Map<string, PendingCompletion>();
   pending.set(runId, finish);
   pendingCompletions.set(file, pending);
 }
@@ -116,12 +117,13 @@ export async function recoverBoardCards(
     fn: (cards: WorkboardCardRecord[]) => Promise<{ result: HostReply<T>; save?: WorkboardCardRecord[] }>,
   ) => Promise<HostReply<T>>,
   advance?: () => void,
+  readOnlyRecovery = false,
 ): Promise<HostReply<WorkboardCardRecord[]>> {
   const pending = pendingCompletions.get(file);
   let released = false;
   let failure: string[] | undefined;
   for (const [id, finish] of pending ?? []) {
-    const completion = await finish();
+    const completion = await finish(readOnlyRecovery);
     if (!completion.ok) {
       failure ??= completion.errors;
       continue;

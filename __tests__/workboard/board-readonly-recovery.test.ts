@@ -3,9 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { OpenClawPluginApi } from "../../api.js";
 import type { WorkboardCardRecord, WorkboardPort } from "../../src/host/host-port.js";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { boardPortFor, createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
+import { registerBoardAdvanceHook } from "../../src/workboard/advance-hook.js";
 import { hasPendingCompletions } from "../../src/workboard/internal-board-recovery.js";
 
 // A read-only port (panel render, status read) may record a finished run, but it must never
@@ -16,6 +19,7 @@ const dirs: string[] = [];
 
 afterEach(async () => {
   await drainInternalBoardRuns();
+  vi.unstubAllEnvs();
   while (dirs.length) await fs.rm(dirs.pop()!, { recursive: true, force: true });
 });
 
@@ -36,9 +40,11 @@ const statusOf = (cards: readonly WorkboardCardRecord[], id: string) => cards.fi
  * is replaced by a directory, so the completion write fails and is parked as a pending completion.
  * The child waits on the parent and only a recovery dispatch can start it.
  */
-async function seedPendingCompletion() {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-ro-recovery-"));
-  dirs.push(dir);
+async function seedPendingCompletion(dir?: string) {
+  if (!dir) {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-ro-recovery-"));
+    dirs.push(dir);
+  }
   const boardFile = path.join(dir, `${BOARD}.json`);
   const parked = path.join(dir, "parked-board.bak");
   const run = vi.fn(async (args: string[]): Promise<ClawCommandResult> => {
@@ -105,6 +111,34 @@ describe("internal board recovery honours readOnly ports", () => {
     await drainInternalBoardRuns(BOARD);
     expect(run).toHaveBeenCalledTimes(1);
     expect(statusOf(await readDisk(dir), childId)).toBe("todo");
+  });
+
+  it("hands a recovered completion from a read-only port to the board advancer", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-ro-advancer-"));
+    dirs.push(stateDir);
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+    const { dir, run, parentId, childId } = await seedPendingCompletion(path.join(stateDir, "clawsquads", "boards"));
+    const parsed = parseSquadManifest({
+      schemaVersion: 1, id: BOARD, sharedDir: "/srv/shared", privateRoot: "/srv/private",
+      coordinator: { id: "lead" }, specialists: [{ id: "dev", domain: "development" }], board: { adapter: "internal" },
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    let stop: (() => void) | undefined;
+    registerBoardAdvanceHook({
+      on: (name: string, handler: () => void) => { if (name === "gateway_stop") stop = handler; },
+      logger: { warn() {} },
+    } as unknown as OpenClawPluginApi, {
+      run, listManifests: () => [parsed.manifest], readHostConfig: () => ({ agents: { entries: { lead: {}, dev: {} } } }),
+    });
+    try {
+      const listed = await readOnlyPort(dir, run).listCards(BOARD);
+      expect(listed.ok && statusOf(listed.value, parentId)).toBe("done");
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+      await drainInternalBoardRuns(BOARD);
+      expect(statusOf(await readDisk(dir), childId)).toBe("done");
+    } finally {
+      stop?.();
+    }
   });
 
   it("a normal listCards records the pending completion and dispatches the released card", async () => {

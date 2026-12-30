@@ -25,6 +25,8 @@ export async function resumeJob() {
   var action = ref.slice(dot + 1);
   var workshop = action === "workshop-item-apply" || action === "workshop-item-discard";
   var squad = SNAPSHOT.squad?.id;
+  var scanGenerationKey = action === "scan-propose" ? "scanAskGen" : action === "scan-ephemerals" ? "discoverGen" : "";
+  var scanGeneration = state[scanGenerationKey];
   var design = action === "workflow-propose" || action === "workflow-refine";
   var running = action === "workflow-start" || action === "workflow-approve";
   var grading = action === "workflow-grade" || action === "grade-suggestion";
@@ -44,6 +46,7 @@ export async function resumeJob() {
   render();
   function stale() {
     return squad !== SNAPSHOT.squad?.id || (design && state.workflowAskRequest !== ref) ||
+      (scanGenerationKey && (state.stale || scanGeneration !== state[scanGenerationKey])) ||
       (running && (starts !== state.workflowStart || recovery.replaced || (recovery.entry && starts[recovery.id] !== recovery.entry))) ||
       (gradeRecovery.id && (!gradeRecovery.entry || state.workflowGradeUi?.[gradeRecovery.id] !== gradeRecovery.entry));
   }

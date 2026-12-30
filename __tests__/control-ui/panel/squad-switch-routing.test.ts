@@ -171,6 +171,53 @@ describe("fetchDiscoverEphemerals", () => {
   });
 });
 
+describe("scan job transport", () => {
+  it.each(["posted", "resumed", "discover"])("drops the %s result after switching away and back", async (mode) => {
+    const tab = squadTab();
+    recordingHistory(tab);
+    const discover = mode === "discover";
+    const action = discover ? "scan-ephemerals" : "scan-propose";
+    const slot = discover ? "discover" : "scan-ask";
+    const toasts: unknown[] = [];
+    tab.toast = (...args: unknown[]) => { toasts.push(args); };
+    const polling = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<unknown>();
+    tab.fetch = async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" || url.includes("?scan=ephemerals")) return { status: 202, json: async () => ({ ok: true, jobId: "old" }) };
+      expect(url).toContain("?job=old");
+      polling.resolve();
+      return { status: 200, json: () => reply.promise };
+    };
+    tab.state.catalog = { scanWorkspaceSkills: { ok: true, data: [{ name: "scout", source: "ws" }] } };
+    tab.state.scan = { checked: { scout: true } };
+    if (mode === "resumed") tab.state.jobRef = "old." + action;
+    const pending = discover ? tab.fetchDiscoverEphemerals() : mode === "posted" ? tab.runScanAsk() : tab.resumeJob();
+    await polling.promise;
+
+    tab.replaceSnapshot(squadSnapshot("beta"));
+    tab.enterSquad();
+    const fresh = squadSnapshot("alpha", { manifestDigest: "fresh" });
+    tab.replaceSnapshot(fresh);
+    tab.enterSquad();
+    tab.setJobRef("current." + action);
+    tab.PROG[slot] = { step: 0, of: 0 };
+    const hash = tab.location.hash;
+    reply.resolve({
+      id: "old", action, state: "done", step: 9, of: 9, args: { skills: ["scout"] },
+      result: { snapshot: squadSnapshot("alpha", { manifestDigest: "old" }), proposal: [{ id: "scout" }], candidates: [{ name: "scout" }] },
+    });
+    await pending;
+
+    expect(tab.SNAPSHOT.manifestDigest).toBe("fresh");
+    expect(tab.state.scanAskResult).toBeNull();
+    expect(tab.state.discover).toBeNull();
+    expect(tab.state.jobRef).toBe("current." + action);
+    expect(tab.location.hash).toBe(hash);
+    expect(tab.PROG[slot]).toEqual({ step: 0, of: 0 });
+    expect(toasts).toEqual([]);
+  });
+});
+
 describe("openCard over a node drawer", () => {
   it("takes /node= out of the hash and keeps the workflow pick and job", () => {
     const tab = squadTab();

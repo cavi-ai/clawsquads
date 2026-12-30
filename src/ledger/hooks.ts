@@ -81,6 +81,7 @@ type LiveRun = RunActivity & { attribution: RunAttribution; completedTools: numb
 type ClosedRun = {
   run: LedgerAgentRun;
   lastAt: number;
+  sessionId?: string;
 };
 
 type HookAgentContext = {
@@ -185,9 +186,10 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       const session = ctx.sessionKey;
       const fallback = session && !live.has(session) ? lastClosedBySession.get(session) : undefined;
       const candidateRunId = event.runId ?? ctx.runId;
+      // An unfamiliar attempt ID needs the host session identity before it can use the grace window.
       const canUseFallback = fallback &&
         now - fallback.lastAt <= LATE_OUTPUT_GRACE_MS &&
-        (!candidateRunId || !fallback.run.runId || candidateRunId === fallback.run.runId);
+        (event.sessionId ? !fallback.sessionId || fallback.sessionId === event.sessionId : !candidateRunId);
       const closedEntry = exact ?? (canUseFallback ? fallback : undefined);
       if (closedEntry?.run.member === member) {
         // agent_end already flushed this run; this llm_output arrived late (observed on a real
@@ -309,7 +311,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         ...(ctx.sessionKey ? { toolCalls: activity?.completedTools ?? 0 } : {}),
       };
       deps.store.recordAgentRun(run);
-      const closedEntry = { run, lastAt: now };
+      const closedEntry = { run, lastAt: now, sessionId: ctx.sessionId };
       rememberClosed(accumulatorKey(ctx, run.runId), closedEntry);
       if (ctx.runId) rememberClosed(key, closedEntry);
       if (current) rememberClosed(matchedKey, closedEntry);

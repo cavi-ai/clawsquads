@@ -124,6 +124,13 @@ describe("bin/install-local --stage-only", () => {
     expect(stdout).toContain("dependencies unchanged");
   });
 
+  it("stages from a bare relative checkout path", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    await fakeCheckout(root);
+    await run("bash", [INSTALLER, "--stage-only", "stage", "--source", "checkout", "--no-build"], { cwd: root });
+    await expect(fs.readFile(path.join(root, "stage", "dist", "index.js"), "utf8")).resolves.toContain("export default");
+  });
+
   it("refuses an unbuilt checkout by exit status", { timeout: 120_000 }, async () => {
     const root = await tempRoot();
     const src = await fakeCheckout(root);

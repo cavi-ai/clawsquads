@@ -156,15 +156,15 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
       api.logger.warn(`clawsquads: board pass for ${squadId} failed: ${formatErrorMessage(error)}`);
     },
   );
-  const stopInternalWatch = deps.afterPass
-    ? onInternalBoardWrite(deps.run, (boardId, _cards, changed) => {
-        if (changed.some((card) => card.status === "review" || card.status === "done" || card.status === "blocked")) {
-          reviews.request(boardId);
-        }
-      })
-    : undefined;
+  const stopInternalWatch = onInternalBoardWrite(deps.run, (boardId, _cards, changed, readOnlyRecovery) => {
+    if (readOnlyRecovery && changed.some((card) => card.status === "done")) {
+      advancer.request(boardId);
+    } else if (deps.afterPass && changed.some((card) => card.status === "review" || card.status === "done" || card.status === "blocked")) {
+      reviews.request(boardId);
+    }
+  });
   api.on?.("gateway_stop", () => {
-    stopInternalWatch?.();
+    stopInternalWatch();
   });
   api.on("agent_end", (_event, ctx) => {
     try {

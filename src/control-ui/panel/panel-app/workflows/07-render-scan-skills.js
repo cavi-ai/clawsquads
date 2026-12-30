@@ -56,8 +56,8 @@ export async function fetchDiscoverEphemerals() {
     if (body && body.jobId) {
       var ref = body.jobId + ".scan-ephemerals";
       setJobRef(ref);
-      var job = await waitJob(body.jobId, "discover");
-      if (gone()) return;
+      var job = await waitJob(body.jobId, "discover", undefined, squadId, "scan-ephemerals", gone);
+      if (!job || gone()) return;
       finishJobRef(ref, job);
       if (job.state === "done" && job.result && job.result.candidates) {
         state.discover = job.result.candidates;
@@ -146,13 +146,14 @@ export async function runScanAsk() {
   var askSquadId = activeSquadId();
   var askGen = (state.scanAskGen || 0) + 1;
   state.scanAskGen = askGen;
+  var gone = function () { return state.stale || state.scanAskGen !== askGen || activeSquadId() !== askSquadId; };
   state.scanAskBusy = true;
   state.scanAskResult = null;
   render();
   var askArgs = { skills: names };
   if (scanLead() !== SNAPSHOT.manifest.coordinator.id) askArgs.lead = scanLead();
-  var body = await postJob("scan-propose", askArgs, "scan-ask", "drawer");
-  if (state.stale || state.scanAskGen !== askGen || activeSquadId() !== askSquadId) return;
+  var body = await postJob("scan-propose", askArgs, "scan-ask", "drawer", gone);
+  if (gone()) return;
   state.scanAskBusy = false;
   if (!body || !body.ok) {
     render();

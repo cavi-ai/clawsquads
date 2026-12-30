@@ -97,6 +97,18 @@ describe("late llm_output after agent_end", () => {
     expect(rows().find((row) => row.runId === "run-2")).toMatchObject({ tokens: 15, calls: 1 });
     store.close();
   });
+
+  it("attributes an output to the new turn when llm_input has already opened it", async () => {
+    const { store, emit, rows } = await hooked();
+    const first = { runId: "run-1", sessionId: "host-session" };
+    const second = { runId: "attempt-2", sessionId: "host-session" };
+    emit("agent_end", { runId: "run-1", success: true }, first);
+    emit("llm_input", second, second);
+    emit("llm_output", { ...second, provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } }, second);
+    emit("agent_end", { runId: "run-2", success: true }, { ...second, runId: "run-2" });
+    expect(rows()).toMatchObject([{ runId: "run-1", tokens: 0 }, { runId: "run-2", tokens: 15 }]);
+    store.close();
+  });
 });
 
 describe("backfillCardCost token reconciliation", () => {

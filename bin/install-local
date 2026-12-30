@@ -90,9 +90,10 @@ stage() {
   [ -f "$SOURCE/openclaw.plugin.json" ] || fail "no openclaw.plugin.json in $SOURCE"
   [ -f "$SOURCE/package.json" ] || fail "no package.json in $SOURCE"
   mkdir -p "$STAGE"
-  local surface_dirs surface_files dir f
-  surface_dirs="$(node -e 'const s = require(process.argv[1]); console.log(s.dirs.join("\n"));' "$SOURCE/scripts/runtime-surface.json")"
-  surface_files="$(node -e 'const s = require(process.argv[1]); console.log(s.files.join("\n"));' "$SOURCE/scripts/runtime-surface.json")"
+  local surface surface_dirs surface_files dir f
+  surface="$(cd -- "$SOURCE" && pwd)/scripts/runtime-surface.json"
+  surface_dirs="$(node -e 'const s = require(process.argv[1]); console.log(s.dirs.join("\n"));' "$surface")"
+  surface_files="$(node -e 'const s = require(process.argv[1]); console.log(s.files.join("\n"));' "$surface")"
   while IFS= read -r dir; do
     [ -n "$dir" ] && rm -rf "$STAGE/$dir"
   done <<< "$surface_dirs"
@@ -119,7 +120,7 @@ stage() {
   cur="$(shasum "$STAGE/package.json" | awk '{print $1}')"
   if [ ! -d "$STAGE/node_modules" ] || [ "$(cat "$sig" 2>/dev/null || true)" != "$cur" ]; then
     info "npm install --omit=dev"
-    ( cd "$STAGE" && npm install --omit=dev --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts >"$STAGE/.npm-install.log" 2>&1 ) \
+    ( cd "$STAGE" && npm install --omit=dev --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts >.npm-install.log 2>&1 ) \
       || { tail -20 "$STAGE/.npm-install.log" >&2; fail "production dependency install failed"; }
     # npm creates no node_modules for a dependency-free package; the reuse check above needs the dir.
     mkdir -p "$STAGE/node_modules"

@@ -316,6 +316,28 @@ describe("registerLedgerHooks", () => {
     store.close();
   });
 
+  it("a trailing llm_output patches by sessionKey even when its runId differs from agent_end's", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    registerLedgerHooks(api, { store, memberSquad: () => manifest(), now: () => 1000 });
+
+    emit(
+      "agent_end",
+      { runId: "run-1", messages: [], success: true, durationMs: 4200 },
+      ctx({ runId: "run-1", sessionKey: "agent:member-one:main" }),
+    );
+    emit(
+      "llm_output",
+      { runId: "attempt-1", sessionId: "s", provider: "ollama", model: "gemma4", usage: { input: 10, output: 5 } },
+      ctx({ runId: "attempt-1", sessionKey: "agent:member-one:main" }),
+    );
+
+    expect(store.listAgentRuns({ member: "member-one" })).toEqual([
+      expect.objectContaining({ runId: "run-1", inputTokens: 10, outputTokens: 5, tokens: 15, calls: 1 }),
+    ]);
+    store.close();
+  });
+
   it("drops stale accumulators", async () => {
     const store = await tempLedger();
     const { api, emit } = fakeApi();

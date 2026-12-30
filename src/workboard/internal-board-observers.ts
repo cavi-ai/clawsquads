@@ -3,7 +3,7 @@ import type { WorkboardCardRecord } from "../host/host-port.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 
 // Ports are short-lived. The runner is shared by all ports of one plugin registration.
-type BoardListener = (boardId: string, cards: WorkboardCardRecord[], changed: WorkboardCardRecord[]) => void;
+type BoardListener = (boardId: string, cards: WorkboardCardRecord[], changed: WorkboardCardRecord[], readOnlyRecovery: boolean) => void;
 const listeners = new WeakMap<ClawCommandRunner, Set<BoardListener>>();
 
 type Snapshot = { revision: string; cards: WorkboardCardRecord[] };
@@ -40,7 +40,7 @@ export function onInternalBoardWrite(run: ClawCommandRunner, listener: BoardList
   };
 }
 
-export function signalWrite(run: ClawCommandRunner, id: string, before: WorkboardCardRecord[], saved: WorkboardCardRecord[]) {
+export function signalWrite(run: ClawCommandRunner, id: string, before: WorkboardCardRecord[], saved: WorkboardCardRecord[], readOnlyRecovery: boolean) {
   const set = listeners.get(run);
   if (!set?.size) return;
   // Mutations replace card objects or append new ones. Diff by id so deletions/reorders never replay unchanged cards.
@@ -51,7 +51,7 @@ export function signalWrite(run: ClawCommandRunner, id: string, before: Workboar
   const changed = saved.filter((card) => typeof card.id !== "string" || previous.get(card.id) !== card);
   for (const listener of [...set]) {
     try {
-      listener(id, saved, changed);
+      listener(id, saved, changed, readOnlyRecovery);
     } catch {
       // A failed notification cannot turn a committed write into a failed assignment.
     }
