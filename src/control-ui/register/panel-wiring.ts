@@ -62,7 +62,7 @@ export function createPanelWiring(api: OpenClawPluginApi, deps: ControlUiPanelDe
       undefined,
       ledger,
     );
-  const sampler = createLedgerSampler({ run, store: ledger, now: Date.now, readFile: (path) => fs.readFile(path), skillFiles: host.agentSkillFiles });
+  const sampler = createLedgerSampler({ run, registry: deps.registry, store: ledger, now: Date.now, readFile: (path) => fs.readFile(path), skillFiles: host.agentSkillFiles });
   const archetypes = deps.archetypes ?? listArchetypes;
   const nonces = deps.nonces ?? createNonceStore();
   const jobs = deps.jobs ?? createJobStore();

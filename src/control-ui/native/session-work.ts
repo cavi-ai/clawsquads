@@ -1,5 +1,5 @@
 import type { ControlUiHost, ControlUiSession } from "openclaw/plugin-sdk/control-ui";
-import type { SquadLiveCardPayload, SquadPayload } from "./payloads.js";
+import type { SquadLiveCardPayload, SquadPayload, WorkflowStartResponse } from "./payloads.js";
 import { el, errorText } from "./dom.js";
 
 /** Pin the panel's own conversation, even if a different chat is selected elsewhere. */
@@ -20,6 +20,16 @@ export async function assignmentSession(host: ControlUiHost, props: { sessionKey
   return { session: {
     sessionKey: row.key, agentId: row.agentId ?? agentId, sessionId: row.sessionId, lifecycleRevision: row.lifecycleRevision,
   } };
+}
+
+export async function startSessionWorkflow(
+  { host, props }: { host: ControlUiHost; props: { sessionKey?: string; agentId?: string } },
+  squadId: string, workflowId: string, current: () => boolean,
+) {
+  const origin = await assignmentSession(host, props);
+  if (!current()) return;
+  if (!host.connection.canWrite) throw new Error("You no longer have access to start workflows.");
+  return host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId, workflowId, ...origin });
 }
 
 function cardStatusDisplay(card: SquadLiveCardPayload): { label: string; modifier: string } {

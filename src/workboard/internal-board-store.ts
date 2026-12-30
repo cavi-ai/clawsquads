@@ -32,7 +32,7 @@ import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";
 import { missingHandoffInputs } from "./handoff-receipts.js";
-import { signalWrite } from "./internal-board-observers.js";
+import { sharedBoardCards, signalWrite } from "./internal-board-observers.js";
 import {
   appendEvent,
   hasPendingCompletions,
@@ -454,14 +454,14 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
 
   const { cardBoards, indexCards, locateCard } = createBoardCardLocator(boardsDir);
 
-  const readRecoverableCards = (boardId: string, advance = true) => recoverBoardCards(
-    boardFilePath(boardsDir, boardId),
-    boardId,
-    now,
-    () => readBoardCardsFile(boardsDir, boardId),
-    withBoard,
-    advance ? () => { void port.dispatch(boardId); } : undefined,
-  );
+  const readRecoverableCards = (boardId: string, advance = true, share = false) => {
+    const file = boardFilePath(boardsDir, boardId);
+    const read = () => readBoardCardsFile(boardsDir, boardId);
+    return recoverBoardCards(file, boardId, now,
+      share ? () => sharedBoardCards(file, read) : read, withBoard,
+      advance ? () => { void port.dispatch(boardId); } : undefined,
+    );
+  };
 
   const port: WorkboardPort = {
     async listBoards() {
@@ -499,7 +499,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     async listCards(boardId, options) {
       if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
       try {
-        const recovered = await readRecoverableCards(boardId);
+        const recovered = await readRecoverableCards(boardId, true, options?.share);
         if (!recovered.ok) return recovered;
         const cards = recovered.value;
         indexCards(boardId, cards);

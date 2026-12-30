@@ -1,4 +1,6 @@
+import { stat } from "node:fs/promises";
 import type { NotificationState } from "../ledger/ports/notification-state.js";
+import { directRunsDir, readDirectRunCheckpoints } from "../workflow/direct/direct-state.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { latestWorkflowCards, pendingWorkflowApprovals, type PendingWorkflowApproval, type WorkflowBoardCard } from "../workflow/workflow-run.js";
 
@@ -17,7 +19,21 @@ export function watchesWorkflowApprovals(manifest: SquadManifest, db: Notificati
 export function createNotificationReconciler() {
   let cursor: string | undefined;
   const observed = new WeakMap<WorkflowBoardCard[], SquadManifest>();
+  const emptyDirect = new WeakMap<SquadManifest, bigint>();
   return {
+    async directApprovals(manifest: SquadManifest, force: boolean) {
+      if (!hasWorkflowApprovalGates(manifest)) return [];
+      // Direct saves replace files atomically, so a changed checkpoint changes the directory.
+      const revision = await stat(directRunsDir(manifest.id), { bigint: true }).then(s => s.mtimeNs, (error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (revision === null || (!force && emptyDirect.get(manifest) === revision)) return [];
+      const { approvals, empty } = await readDirectRunCheckpoints(manifest);
+      if (empty) emptyDirect.set(manifest, revision);
+      else emptyDirect.delete(manifest);
+      return approvals;
+    },
     tick(manifests: readonly SquadManifest[], db: NotificationState) {
       // Rotate even on read failures, so a slow board cannot starve other squads.
       const start = manifests.findIndex(({ id }) => id === cursor) + 1;

@@ -182,6 +182,7 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
       const manifest = squad();
       const host = config(await writeBaselineOpenShellPolicy(root));
       let release!: (sandbox: string) => void;
+      const ready = Promise.withResolvers<void>();
       let sharedSignal: AbortSignal | undefined;
       const enforcer = createOpenShellPolicyEnforcer({
         listManifests: () => [manifest],
@@ -190,6 +191,7 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
           sharedSignal = signal;
           return new Promise<string>((resolve) => {
             release = resolve;
+            ready.resolve();
           });
         },
         exec: async (_command, args) =>
@@ -201,7 +203,7 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
       const callerB = new AbortController();
       const first = enforcer.ensureBefore("scout", SESSION, callerA.signal);
       const second = enforcer.ensureBefore("scout", SESSION, callerB.signal);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await ready.promise;
       callerA.abort();
       expect(await first).toMatchObject({ state: "failed", error: expect.stringContaining("cancelled") });
       expect(sharedSignal?.aborted).toBe(false);

@@ -13,6 +13,7 @@ const LIBRARY_CHUNKS = [
   "camera-and-data",
   "markdown",
   "markup-and-setup",
+  "connections",
   "scene-layout",
   "reader-and-render",
   "projection-and-matrix",

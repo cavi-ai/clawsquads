@@ -17,7 +17,7 @@ function load() {
     "return { state, inferConfirmFor, inferenceBlockMarkup };";
   return tabFn(body)() as {
     state: { inference: Status | null };
-    inferConfirmFor: (kind: string, status: Status, value: string) => { lines: string[]; action: string; args: Record<string, unknown>; progress?: boolean };
+    inferConfirmFor: (kind: string, status: Status, value: string) => { title: string; lines: string[]; action: string; args: Record<string, unknown>; progress?: boolean };
     inferenceBlockMarkup: (status: Status | null, ui: Ui, scope: string, hints: Record<string, never>) => string;
   };
 }
@@ -31,9 +31,13 @@ const status = (over: Partial<Status["library"]> = {}, squads: Partial<Status["s
 const ui = (over: Partial<Ui> = {}): Ui => ({ values: {}, editing: {}, confirm: null, busy: false, error: null, note: null, ...over });
 
 describe("inference confirm", () => {
-  it("names the exact config key and value for a link, and offers to enable memory-wiki when it is off", () => {
+  it("names the host-wide warning, exact config key and value for a link, and offers to enable memory-wiki when it is off", () => {
     const on = app.inferConfirmFor("link", status(), "/lib/mine");
-    expect(on.lines).toEqual(["Set plugins.entries.memory-wiki.config.vault.path to /lib/mine"]);
+    expect(on.title).toBe("Update host-wide memory-wiki vault");
+    expect(on.lines).toEqual([
+      "Warning: affects ALL agents and squads on this OpenClaw host (not just this squad).",
+      "Set plugins.entries.memory-wiki.config.vault.path to /lib/mine",
+    ]);
     expect(on.action).toBe("library-link");
     expect(on.args).toEqual({ path: "/lib/mine", enable: false, confirm: true });
     const off = app.inferConfirmFor("link", status({ enabled: false }), "/lib/mine");
@@ -41,9 +45,13 @@ describe("inference confirm", () => {
     expect(off.args).toEqual({ path: "/lib/mine", enable: true, confirm: true });
   });
 
-  it("names wiki init and the resolved vault for Create library, with a progress bar", () => {
+  it("names the host-wide warning, wiki init and resolved vault for Create library, with a progress bar", () => {
     const c = app.inferConfirmFor("init", status({ exists: false, vaultPath: "/state/wiki/main" }), "");
-    expect(c.lines[0]).toBe("Run openclaw wiki init to create the library at /state/wiki/main");
+    expect(c.title).toBe("Create host-wide memory-wiki vault");
+    expect(c.lines).toEqual([
+      "Warning: affects ALL agents and squads on this OpenClaw host (not just this squad).",
+      "Run openclaw wiki init to create the library at /state/wiki/main",
+    ]);
     expect(c.action).toBe("library-init");
     expect(c.progress).toBe(true);
   });
@@ -58,8 +66,10 @@ describe("inference confirm", () => {
 });
 
 describe("inferenceBlockMarkup", () => {
-  it("shows the detected vault with its source and Link; offers Create library only when missing or off", () => {
+  it("shows the host memory-wiki vault with its scope badge, source, and Link; offers Create library only when missing or off", () => {
     const found = app.inferenceBlockMarkup(status({ source: "memory-wiki config" }), ui(), "library", {});
+    expect(found).toContain("Host memory-wiki");
+    expect(found).toContain("Host-wide");
     expect(found).toContain("memory-wiki config");
     expect(found).toContain("/state/wiki/main");
     expect(found).toContain("Link existing library…");

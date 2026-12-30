@@ -413,15 +413,21 @@ describe("LIBRARY list + reader", () => {
     expect(txtHtml).toContain('<pre class="lib-code"># Not markdown</pre>');
   });
 
-  it("renders ClawClip onboarding details and quick-clip form targeting the librarian", () => {
+  it("renders ClawClip onboarding details and quick-clip form targeting the librarian when open", () => {
     const body =
-      "return { libClipPanelMarkup: libClipPanelMarkup };";
+      "return { libClipDrawerMarkup: libClipDrawerMarkup };";
+    const closed = tabFn("state", "SNAPSHOT", "displayNameOf", body)(
+      { libClipOpen: false },
+      { squad: { id: "lab" }, members: [], manifest: { coordinator: { id: "lab-lead" } } },
+      (id: string) => id,
+    ) as { libClipDrawerMarkup: () => string };
+    expect(closed.libClipDrawerMarkup()).toBe("");
     const fn = tabFn("state", "SNAPSHOT", "displayNameOf", body)(
-      { libClip: { url: "", title: "", tags: "", markdown: "", ingest: true, busy: false, result: { relPath: "clips/a.md", fileKey: "file:clips/a.md", card: { id: "c1", member: "lab-librarian" } }, error: "" } },
+      { libClipOpen: true, libClip: { url: "", title: "", tags: "", markdown: "", ingest: true, busy: false, result: { relPath: "clips/a.md", fileKey: "file:clips/a.md", card: { id: "c1", member: "lab-librarian" } }, error: "" } },
       { squad: { id: "lab" }, members: [{ id: "lab-lead", role: "director" }, { id: "lab-librarian", role: "Librarian" }], manifest: { coordinator: { id: "lab-lead" } } },
       (id: string) => (id === "lab-librarian" ? "Sage" : id),
-    ) as { libClipPanelMarkup: () => string };
-    const html = fn.libClipPanelMarkup();
+    ) as { libClipDrawerMarkup: () => string };
+    const html = fn.libClipDrawerMarkup();
     expect(html).toContain("ClawClip &amp; quick clip");
     expect(html).toContain("/plugins/clawsquads/clip");
     expect(html).toContain("Assign ingest card to Sage");
@@ -433,13 +439,13 @@ describe("LIBRARY list + reader", () => {
 
   it("names the installed extension folder in the ClawClip setup", () => {
     const body =
-      "return { libClipPanelMarkup: libClipPanelMarkup };";
+      "return { libClipDrawerMarkup: libClipDrawerMarkup };";
     const fn = tabFn("state", "SNAPSHOT", "displayNameOf", body)(
-      { library: { clipExtensionDir: "/opt/openclaw/extensions/clawsquads/clawclip" } },
+      { libClipOpen: true, library: { clipExtensionDir: "/opt/openclaw/extensions/clawsquads/clawclip" } },
       { squad: { id: "lab" }, members: [], manifest: { coordinator: { id: "lab-lead" } } },
       (id: string) => id,
-    ) as { libClipPanelMarkup: () => string };
-    const html = fn.libClipPanelMarkup();
+    ) as { libClipDrawerMarkup: () => string };
+    const html = fn.libClipDrawerMarkup();
     expect(html).toContain("Load the extension folder unpacked");
     expect(html).toContain('<span>Extension folder</span><code title="/opt/openclaw/extensions/clawsquads/clawclip">/opt/openclaw/extensions/clawsquads/clawclip</code><button type="button" class="btn ghost sm" data-copy="/opt/openclaw/extensions/clawsquads/clawclip">Copy</button>');
   });

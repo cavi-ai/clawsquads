@@ -46,6 +46,7 @@ export type ControlUiPanelDeps = {
   checkBoard?: (squadId: string) => void;
   workboardSessionBoard?: import("../../host/host-port.js").WorkboardSessionBoardLookup;
   onBoardRead?: import("../../notifications.js").SquadNotifications["onBoardRead"];
+  resolveWorkflowPrompt?: import("../../notifications.js").SquadNotifications["resolveWorkflowPrompt"];
   proposalOutcome?: (id: string, text: string, local: boolean) => Promise<void>;
   nativeVoiceSetup?: NativeVoiceSetup;
   nativeVoiceStatePath?: string;

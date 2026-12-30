@@ -219,8 +219,8 @@ async function submitWorkflowReview(target) {
   try {
     var body = await postJob("workflow-approve", target, "wfstart:" + workflowId, "work");
     if (state.workflowStart?.[workflowId] !== entry || !body?.ok) return;
-    entry.result = workflowStartResult(workflowId, body);
-    // Keep every surface disabled until the board has caught up with the decision.
+    entry.result = body.decisionSent ? null : workflowStartResult(workflowId, body);
+    if (body.decisionSent) toast("Decision sent");
     await poll();
   } finally {
     if (state.workflowStart?.[workflowId] === entry) {

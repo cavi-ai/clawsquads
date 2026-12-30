@@ -1,5 +1,7 @@
 // OpenClaw's SDK connects to the gateway without launching a child CLI.
-import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
+import { callGatewayFromCli, createOperatorApprovalsGatewayClient } from "openclaw/plugin-sdk/gateway-runtime";
+import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
+import { getRuntimeConfigSnapshot, readRuntimeConfig } from "openclaw/plugin-sdk/runtime-config-snapshot";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import type { ClawCommandRunner } from "./claws-add-runner.js";
 
@@ -23,6 +25,27 @@ export type GatewayRpcCallerDeps = {
 
 const DEFAULT_GATEWAY_RPC_TIMEOUT_MS = 15_000;
 
+// Request IDs belong to a connection or an authorized reviewer. A fresh CLI connection
+// cannot observe a pending decision. Use the host's approvals identity for that lifetime.
+async function connectApprovals() {
+  const ready = createDeferred<void>();
+  const client = await createOperatorApprovalsGatewayClient({
+    config: getRuntimeConfigSnapshot() ?? readRuntimeConfig(),
+    clientDisplayName: "ClawSquads",
+    onHelloOk: () => ready.resolve(),
+    onConnectError: ready.reject,
+    onClose: () => ready.reject(new Error("Approval connection closed")),
+  });
+  try {
+    client.start();
+    await ready.promise;
+    return client;
+  } catch (error) {
+    client.stop();
+    throw error;
+  }
+}
+
 /** A config edit must be based on the exact gateway document the caller checked. */
 export async function gatewayConfigLease<T extends object = Record<string, unknown>>(call: GatewayRpcCaller) {
   const snapshot = await call<{ hash: string; config: T }>("config.get", undefined, { fallbackToCli: false });
@@ -37,6 +60,8 @@ export function createGatewayRpcCaller(deps: GatewayRpcCallerDeps): GatewayRpcCa
   const directCall = deps.directCall ?? callGatewayFromCli;
   const useDirect = deps.useDirect === true;
   const defaultTimeoutMs = deps.defaultTimeoutMs ?? DEFAULT_GATEWAY_RPC_TIMEOUT_MS;
+  let approvals: ReturnType<typeof connectApprovals> | undefined;
+  let pending = 0;
 
   return async <T = unknown>(
     method: string,
@@ -44,6 +69,19 @@ export function createGatewayRpcCaller(deps: GatewayRpcCallerDeps): GatewayRpcCa
     options?: { timeoutMs?: number; scopes?: GatewayRpcScopes; fallbackToCli?: boolean },
   ): Promise<T> => {
     const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
+    if (method === "plugin.approval.waitDecision" || (method === "approval.resolve" && params?.kind === "plugin")) {
+      if (!options?.scopes?.includes("operator.approvals")) throw new Error("Missing operator.approvals scope");
+      pending++;
+      const connection = approvals ??= connectApprovals();
+      try {
+        return await (await connection).request<T>(method, params, { timeoutMs });
+      } finally {
+        if (--pending === 0) {
+          approvals = undefined;
+          void connection.then(client => client.stop(), () => {});
+        }
+      }
+    }
     if (useDirect) {
       try {
         const result = await directCall(

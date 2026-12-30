@@ -51,6 +51,8 @@ function checkLedger(path) {
     const requiredColumns = [
       ["agent_runs", "squad_id, profile_id, tool_calls"],
       ["workflow_approvals", "binding"],
+      ["gate_prompts", "binding, approval, expires, attempts, requested_at"],
+      ["session_notices", "id, pending, created, delivery"],
     ];
     for (const [table, columns] of requiredColumns) {
       if (!hasTable.get(table)) continue;

@@ -1,9 +1,31 @@
+import { stat } from "node:fs/promises";
 import type { WorkboardCardRecord } from "../host/host-port.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 
 // Ports are short-lived. The runner is shared by all ports of one plugin registration.
 type BoardListener = (boardId: string, cards: WorkboardCardRecord[], changed: WorkboardCardRecord[]) => void;
 const listeners = new WeakMap<ClawCommandRunner, BoardListener>();
+
+type Snapshot = { revision: string; cards: WorkboardCardRecord[] };
+const snapshots = new Map<string, Snapshot>();
+
+/** Shared reads keep object identity until an atomic replacement, including writes by another process. */
+export async function sharedBoardCards(file: string, read: () => Promise<WorkboardCardRecord[]>) {
+  const revision = await stat(file, { bigint: true }).then(
+    s => `${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`,
+    error => {
+      if (error.code === "ENOENT") return "absent";
+      throw error;
+    },
+  );
+  const previous = snapshots.get(file);
+  if (previous?.revision === revision) return previous.cards;
+  const cards = await read();
+  if (snapshots.get(file) !== previous) return cards;
+  if (!previous && snapshots.size >= 64) snapshots.delete(snapshots.keys().next().value!);
+  snapshots.set(file, { revision, cards });
+  return cards;
+}
 
 export function onInternalBoardWrite(run: ClawCommandRunner, listener: BoardListener) {
   listeners.set(run, listener);

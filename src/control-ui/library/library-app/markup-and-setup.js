@@ -4,7 +4,7 @@ import { degradedNote } from "../../panel/panel-app/squad/04b-empty-catalog.js";
 import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
 import { post, progressMarkup } from "../../panel/panel-app/core/11-read-form.js";
 import { poll, render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
-import { libraryItems } from "./camera-and-data.js";
+import { libraryItems, librarySharedFiles } from "./camera-and-data.js";
 import { renderMarkdown } from "./markdown.js";
 import { libraryReloadNow, openLibraryItem } from "./reader-and-render.js";
 import { agoIso } from "./events-and-boot.js";
@@ -92,18 +92,44 @@ export function libraryRowMarkup(item, selectedKey) {
 }
 
 /** The LIBRARY setup flow's own state: which choice is open, the plan the host answered, and the run. */
-function libSetupState() {
-  if (!state.libSetup) state.libSetup = { choice: null, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false, errors: null };
+export function libSetupState() {
+  if (!state.libSetup) state.libSetup = { choice: null, inConnections: false, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false, errors: null };
   return state.libSetup;
 }
-/** True while the squad has no library home: Knowledge is off and no wiki folder exists. */
-function libSetupApplies() {
-  if (state.libSetup && state.libSetup.done) return false;
+/** True when the snapshot already holds saved facts, non-hidden shared files/clips, or wiki pages. */
+function libraryHasSavedItems(snapshot) {
+  if (!snapshot) return false;
+  var scopes = snapshot.memory && Array.isArray(snapshot.memory.scopes) ? snapshot.memory.scopes : [];
+  for (var i = 0; i < scopes.length; i++) {
+    if (scopes[i] && Array.isArray(scopes[i].facts) && scopes[i].facts.length > 0) return true;
+  }
+  if (librarySharedFiles(snapshot).length) return true;
+  return !!(snapshot.wiki && snapshot.wiki.ok && snapshot.wiki.data && Array.isArray(snapshot.wiki.data.pages) && snapshot.wiki.data.pages.length > 0);
+}
+/** True while the squad has no library home and no saved items yet: Knowledge is off and no wiki folder exists. */
+function libSetupApplies(snapshot) {
+  var u = state.libSetup;
+  if ((u && (u.done || u.inConnections)) || libraryHasSavedItems(snapshot)) return false;
   // A poll can see Knowledge enabled while the operator still has a preview or an unfinished setup.
-  if (state.libSetup && state.libSetup.choice === "knowledge" && state.libSetup.mode) return true;
+  if (u && u.choice === "knowledge" && u.mode) return true;
   var k = state.live && state.live.knowledge;
   var lib = state.inference && state.inference.library;
   return !!(k && !k.error && k.enabled === false && lib && lib.exists === false);
+}
+function libSetupNeedsCompletion(u) {
+  var k = state.live && state.live.knowledge;
+  return !!(k && !k.error && k.enabled && u.choice === "knowledge" && u.plan && (u.busy || u.errors));
+}
+function libSetupCompletionInHeader(u, snapshot) {
+  return !u.inConnections && libSetupNeedsCompletion(u) && !libraryHasSavedItems(snapshot);
+}
+export function libraryConnectionsChoice(snapshot) {
+  var u = state.libSetup;
+  if (!u || (snapshot && snapshot.memoryAdapter === "obsidian-vault") || libSetupApplies(snapshot) || libSetupCompletionInHeader(u, snapshot)) return null;
+  return u.choice;
+}
+export function libraryConnectionsExpanded(snapshot) {
+  return !!state.libraryConnectionsOpen || !!(libraryConnectionsChoice(snapshot) && !state.libSetup.inConnections);
 }
 /** One planned config change in plain words. */
 function libSetupChangeText(change) {
@@ -161,23 +187,30 @@ function libSetupSubmitMarkup(u) {
   return '<div class="row"><button type="button" class="btn" data-libsetup-run="1"' + (blocked ? " disabled" : "") + ">" + label + "</button></div>" +
     progressMarkup("libsetup", "Setting up the library", u.busy);
 }
-/** The "Give the squad a library" panel: the two ways to give the squad one. */
+/** The Knowledge sharing options + plan + submit markup, shared by the empty-state panel and Connections. */
+export function libSetupKnowledgeMarkup(u) {
+  // Once the switch takes effect, the remaining work is to deliver the guide and cards.
+  if (libSetupNeedsCompletion(u)) return errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u);
+  return (
+    '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
+    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
+    '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
+    libSetupPlanMarkup(u) + errorsMarkup("libsetup", u.errors)
+  );
+}
+/** The "Give the squad a library" panel: squad-scoped setup first, host-wide services explicitly labeled. */
 function libSetupPanelMarkup() {
   var u = libSetupState();
+  var dis = u.busy || u.planning ? " disabled" : "";
   var html =
     '<section class="panel libsetup"><h2>Give the squad a library</h2>' +
-    "<p>A library is where every member keeps notes, facts and guides the whole squad can find again.</p>" +
-    '<div class="row"><button type="button" class="btn" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '"' + (u.busy || u.planning ? " disabled" : "") + '>Set up on Knowledge</button>' +
-    '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '"' + (u.busy || u.planning ? " disabled" : "") + '>Use a wiki folder</button></div>';
-  if (u.choice === "knowledge") {
-    html +=
-      '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
-      '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
-      '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="own"' + (u.mode === "own" ? " checked" : "") + "> One library per member</label></fieldset>" +
-      libSetupPlanMarkup(u) + errorsMarkup("libsetup", u.errors);
-  } else if (u.choice === "wiki") {
-    html += inferenceMarkupFor("library");
-  }
+    "<p>Choose storage scoped only to this squad, or open Connections → Advanced to configure host-wide OpenClaw services.</p>" +
+    '<div class="row">' +
+    '<button type="button" class="btn" data-goto="/node=squad">Configure squad memory</button>' +
+    '<button type="button" class="btn ghost" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '"' + dis + ">Set up host Knowledge</button>" +
+    '<button type="button" class="btn ghost" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '"' + dis + ">Use host wiki folder</button></div>";
+  if (u.choice === "knowledge") html += libSetupKnowledgeMarkup(u);
+  else if (u.choice === "wiki") html += inferenceMarkupFor("library");
   return html + "</section>";
 }
 function libClipState() {
@@ -198,7 +231,9 @@ function clipTargetMemberName() {
   if (!pick) return "the coordinator";
   return typeof displayNameOf === "function" ? displayNameOf(pick.id) : pick.id;
 }
-function libClipPanelMarkup() {
+/** On-demand ClawClip & quick clip drawer rendered only when toggled from the status bar. */
+export function libClipDrawerMarkup() {
+  if (!state.libClipOpen) return "";
   var c = libClipState();
   var origin = typeof location !== "undefined" && location.origin && location.origin !== "null" ? location.origin : "http://127.0.0.1:18789";
   var squadId = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.id) || "";
@@ -226,7 +261,9 @@ function libClipPanelMarkup() {
       "</div>";
   }
   return (
-    '<details class="libdetails libclip" data-keep="libclip"><summary>ClawClip &amp; quick clip</summary>' +
+    '<section class="lib-clip-panel libclip" aria-label="ClawClip and quick clip">' +
+    '<div class="lib-conn-head"><b>ClawClip &amp; quick clip</b>' +
+    '<button type="button" class="btn ghost sm" data-lib-clip-toggle="1">Close</button></div>' +
     '<div class="libclip-grid">' +
     '<div class="libclip-setup">' +
     '<h4>Browser extension setup</h4>' +
@@ -250,40 +287,35 @@ function libClipPanelMarkup() {
     '<button type="button" class="btn ghost sm" data-clip-sample="1"' + dis + ">Fill sample clip</button>" +
     "</div>" +
     resultHtml +
-    "</div></div></details>"
+    "</div></div></section>"
   );
 }
 /** The library the squad reads and how many members share it ("Crew library · 4 members"), "" while knowledge is off. */
 export function libraryStoreLine() {
   var k = state.live && state.live.knowledge;
-  if (!k || k.error || !k.enabled || libSetupApplies()) return "";
+  if (!k || k.error || !k.enabled || libSetupApplies(state.library)) return "";
   return k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on";
 }
-/** What the LIBRARY view opens with: the setup panel when there is no library, else who is missing from it and a closed Details. */
+/** What the LIBRARY view opens with: only alerts, retry/completion banners, or the genuine empty-state setup panel. */
 export function libraryHeaderMarkup(snapshot) {
   if (snapshot && snapshot.memoryAdapter === "obsidian-vault") {
-    var problem = snapshot.wiki && !snapshot.wiki.ok ? '<p class="warn" role="alert">' + esc(snapshot.wiki.reason) + "</p>" : "";
-    return problem + libClipPanelMarkup();
+    return snapshot.wiki && !snapshot.wiki.ok ? '<p class="warn" role="alert">' + esc(snapshot.wiki.reason) + "</p>" : "";
   }
   var u = libSetupState();
   var k = state.live && state.live.knowledge;
   var html = "";
   if (u.done) html += '<p class="ok" role="status">Library ready. Each member got a card with the guide.</p>';
   if (k && k.error) html += degradedNote([[{ ok: false, reason: k.error, errorSummary: k.errorSummary }, "Library"]]);
-  // Once the switch has taken effect, only the unfinished guide and cards need a retry.
-  if (k && !k.error && k.enabled && u.choice === "knowledge" && u.plan && (u.busy || u.errors)) {
-    return html + '<section class="panel libsetup">' + errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u) + "</section>";
+  if (libSetupCompletionInHeader(u, snapshot)) {
+    return html + '<section class="panel libsetup">' + libSetupKnowledgeMarkup(u) + "</section>";
   }
-  if (libSetupApplies()) return html + libSetupPanelMarkup();
-  if (k && !k.error && k.enabled) {
-    if (k.store && k.missing && k.missing.length) {
-      var names = [];
-      for (var i = 0; i < k.missing.length; i++) names.push(esc(displayNameOf(k.missing[i])));
-      html += '<p class="warn">Not in the library yet: ' + names.join(", ") + "</p>";
-    }
+  if (libSetupApplies(snapshot)) return html + libSetupPanelMarkup();
+  if (k && !k.error && k.enabled && k.store && k.missing && k.missing.length) {
+    var names = [];
+    for (var i = 0; i < k.missing.length; i++) names.push(esc(displayNameOf(k.missing[i])));
+    html += '<p class="warn">Not in the library yet: ' + names.join(", ") + "</p>";
   }
-  var wikiNote = snapshot && snapshot.wiki && snapshot.wiki.ok === false ? '<p class="dim">Wiki: ' + esc(snapshot.wiki.reason) + "</p>" : "";
-  return html + '<details class="libdetails" data-keep="libdetails"><summary>Where the squad\'s memory lives</summary>' + inferenceMarkupFor("library") + wikiNote + "</details>" + libClipPanelMarkup();
+  return html;
 }
 async function submitQuickClip() {
   var c = libClipState();
@@ -373,6 +405,8 @@ async function libSetupRun() {
     u.done = true;
     u.plan = null;
     u.choice = null;
+    u.mode = null;
+    u.switchMemory = false;
     libraryReloadNow();
     void poll();
     return;
@@ -385,9 +419,28 @@ async function libSetupRun() {
   render();
 }
 document.addEventListener("click", function (ev) {
+  if (ev.target.closest && ev.target.closest("[data-lib-clip-toggle]")) {
+    state.libClipOpen = !state.libClipOpen;
+    render();
+    return;
+  }
+  if (ev.target.closest && ev.target.closest("[data-lib-connections]")) {
+    var wasOpen = libraryConnectionsExpanded(state.library);
+    if (wasOpen && libraryConnectionsChoice(state.library)) libSetupState().inConnections = true;
+    state.libraryConnectionsOpen = !wasOpen;
+    render();
+    return;
+  }
   var choice = ev.target.closest && ev.target.closest("[data-libsetup-choice]");
   if (choice) {
-    libSetupState().choice = choice.getAttribute("data-libsetup-choice");
+    var u = libSetupState();
+    if (u.busy || u.planning) return;
+    var picked = choice.getAttribute("data-libsetup-choice") || null;
+    var inConnections = !!choice.closest(".lib-connections");
+    u.choice = picked;
+    u.inConnections = !!picked && inConnections;
+    if (inConnections) state.libraryConnectionsOpen = true;
+    if (picked === "knowledge") u.done = false;
     render();
     return;
   }

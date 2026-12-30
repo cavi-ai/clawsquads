@@ -1,5 +1,6 @@
 // Starts a workflow as linked Workboard cards and records the operator's approval of a gated step.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { submitPendingDecision } from "./approval-prompt.js";
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { str } from "../actions/helpers.js";
@@ -430,6 +431,10 @@ async function decideWorkflowGate(
   const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision || args.cardId !== binding.cardId) return stale();
+  if (held && args.updatedAt === binding.updatedAt && (!approve || gate?.state === "needs-approval") && manifest.modelRouting !== "local-only") {
+    const submitted = await submitPendingDecision(deps, manifest.id, held, approve);
+    if (submitted) return submitted;
+  }
   if (!approve) {
     const card = state.cards.get(step.id);
     const updatedAt = args.updatedAt;

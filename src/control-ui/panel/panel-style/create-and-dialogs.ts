@@ -141,10 +141,16 @@ details { margin: 8px 0 }
 .dirhint.warn { color: var(--orange); }
 .dirhint.error { color: var(--red); }
 .infer { margin: 8px 0; }
-.infer-line { margin: 6px 0; word-break: break-all; }
+.infer .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.infer-line { margin: 6px 0; word-break: break-word; overflow-wrap: anywhere; line-height: 1.5; }
+.infer-scope { display: inline-flex; align-items: center; padding: 1px 7px; margin: 0 4px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 700; color: var(--orange); border: 1px solid color-mix(in srgb, var(--orange) 42%, transparent); background: color-mix(in srgb, var(--orange) 12%, transparent); vertical-align: middle; }
+.infer-edit { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; padding: 12px; background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 2px); }
+.infer-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--dim); }
+.infer-edit input { width: 100%; min-width: 0; font: inherit; font-size: 13px; text-transform: none; letter-spacing: normal; padding: 8px 10px; background: var(--tile); color: var(--ink); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); box-sizing: border-box; }
+.infer-edit input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 22%, transparent); }
 .infer-ok { color: var(--lime); }
-.infer-confirm { border: calc(2px * var(--border-scale)) solid var(--gold); padding: 8px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
-.infer-confirm p { margin: 0; word-break: break-all; }
+.infer-confirm { border: 1px solid color-mix(in srgb, var(--orange) 60%, transparent); background: color-mix(in srgb, var(--orange) 8%, var(--bg2)); border-radius: calc(var(--radius) + 2px); padding: 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.infer-confirm p { margin: 0; word-break: break-word; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; }
 .infer-load { height: 6px; background: var(--tile2); overflow: hidden; position: relative; }
 .infer-load[hidden] { display: block; visibility: hidden; }
 .infer-load i { position: absolute; top: 0; bottom: 0; width: 35%; background: var(--cyan); animation: browse-slide 1s linear infinite; }

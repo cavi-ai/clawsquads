@@ -180,7 +180,7 @@ describe("renderPanelHtml", () => {
         gateway: { ok: true, ms: 1, data: { atlas: { known: true, workspaceMatches: true, model: "local/planner" } } },
         cards: { ok: true, ms: 1, data: { boardId: squad.id, byMember: {}, list: [], finished: [] } },
         usage: { ok: true, ms: 1, data: {} },
-        knowledge: { enabled: false, memorySlot: null, store: null, missing: [] },
+        knowledge: { enabled: false, memorySlot: null, store: null, missing: [], isolated: false },
         runs: { ok: true, ms: 1, data: { atlas: { sandboxed: true, backend: "openshell",
           openshell: { enabled: true, state, binds: 0 } } } },
         guard: { ok: true, ms: 1, data: { sandboxes: 1, events: [

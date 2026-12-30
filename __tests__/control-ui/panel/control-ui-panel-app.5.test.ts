@@ -1,20 +1,16 @@
+import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { formForArchetype } from "../../../src/tab-rules/edit-model.js";
-import { tabFnPlainJobs as makeFn, tabSource } from "../../helpers/tab-script.js";
+import { loadTab, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadTeamCheckHelpers } from "../../helpers/panel-app-runtime.js";
 import type { DoctorFindingLike } from "../../helpers/workflow-runtime.js";
 
-type DrawerSectionsResult = { simple: string[]; advanced: string[] };
-type DrawerSectionsHelpers = { drawerSections: (form: { kind: string; isNew: boolean; fields: Record<string, unknown> }) => DrawerSectionsResult };
-
-/** Evaluates `drawerSections` exactly as it appears in PANEL_APP_SOURCE — T4's pure simple/advanced
- * field-key split (no closure over SNAPSHOT/state). */
+type DrawerSectionsHelpers = { drawerSections: (form: { kind: string; isNew: boolean; fields: Record<string, unknown> }) => { simple: string[]; advanced: string[] } };
 function loadDrawerSectionsHelpers(): DrawerSectionsHelpers {
-  const body = "return { drawerSections: drawerSections };";
-  return makeFn(body)() as DrawerSectionsHelpers;
+  return makeFn("return { drawerSections: drawerSections };")() as DrawerSectionsHelpers;
 }
 
 describe("drawerSections (T4)", () => {
@@ -111,14 +107,8 @@ describe("drawerSections (T4)", () => {
 });
 
 type FormForAssignHelpers = { formForAssign: () => { kind: string; id: string; isNew: boolean; fields: Record<string, string> } };
-
-/** Evaluates `formForAssign` exactly as it appears in PANEL_APP_SOURCE, closed over the caller's
- * `SNAPSHOT` — it reads SNAPSHOT.manifest.coordinator and SNAPSHOT.members for the "give work" form's
- * default assignee (D12). */
 function loadFormForAssignHelpers(snapshot: Record<string, unknown>): FormForAssignHelpers {
-  const body = "return { formForAssign: formForAssign };";
-  const factory = makeFn("SNAPSHOT", body) as (s: unknown) => FormForAssignHelpers;
-  return factory(snapshot);
+  return (makeFn("SNAPSHOT", "return { formForAssign: formForAssign };") as (s: unknown) => FormForAssignHelpers)(snapshot);
 }
 
 describe("formForAssign (D12)", () => {
@@ -145,13 +135,8 @@ describe("formForAssign (D12)", () => {
 });
 
 type DeriveDomainHelpers = { deriveDomain: (agent: { id: string; workspace?: string }) => string };
-
-/** Evaluates `deriveDomain` exactly as it appears in PANEL_APP_SOURCE — T4's hand port of
- * host-member-derive.ts's deriveDomain(), pure (no Node "path" module in the browser), so it
- * extracts and runs standalone. */
 function loadDeriveDomainHelpers(): DeriveDomainHelpers {
-  const body = "return { deriveDomain: deriveDomain };";
-  return makeFn(body)() as DeriveDomainHelpers;
+  return makeFn("return { deriveDomain: deriveDomain };")() as DeriveDomainHelpers;
 }
 
 describe("deriveDomain — runtime hand-port matches the TS original (T4)", () => {
@@ -195,53 +180,129 @@ describe("squadTitle", () => {
   });
 });
 
+function configuredSnap(id = "alpha", name = "Alpha Squad") {
+  return {
+    configured: true, nonce: "n1", readToken: "tok-1", squad: { id }, team: { name }, squads: [{ id, name }],
+    manifest: { id, coordinator: { id: "orion-lead" }, specialists: [], ephemerals: [] },
+    members: [{ id: "orion-lead", displayName: "Orion", tier: "coordinator" }],
+    ephemerals: [], doctor: [], scopes: [],
+  };
+}
+function configuredTab(snapshot: Record<string, unknown>, overrides: Record<string, unknown> = {}, plainJobs = false) {
+  const tab = loadTab({ SNAPSHOT: snapshot, fetch: () => new Promise(() => {}), ...overrides }, { plainJobs });
+  const parsed = parseHTML(renderPanelHtml(snapshot as never, { version: "test", commit: "test", builtAt: "test" } as never));
+  tab.document.body.innerHTML = parsed.document.body.innerHTML;
+  tab.resetCatalog();
+  return tab;
+}
 describe("expired read token", () => {
-  it("poll and switchSquad turn a 401 into the reload prompt instead of 'HTTP 401'", () => {
-    expect(PANEL_APP_SOURCE).toContain('var SESSION_EXPIRED = "session expired, reload the tab";');
-    for (const name of ["poll", "switchSquad"]) {
-      expect(tabSource(name)).toContain("if (r.status === 401) throw new Error(SESSION_EXPIRED);");
-    }
+  it("poll and switchSquad turn a 401 into the reload prompt instead of 'HTTP 401'", async () => {
+    const fetch401 = vi.fn(async () => ({ status: 401, ok: false, json: async () => ({}) }));
+    const tab = configuredTab(configuredSnap(), { fetch: fetch401 });
+    await tab.poll();
+    expect(tab.state.liveError).toBe("session expired, reload the tab");
+    await tab.switchSquad("beta");
+    expect(tab.state.errors).toEqual(["could not load squad beta: session expired, reload the tab"]);
   });
 });
-
 describe("enterSquad", () => {
-  it("is the one path both a switch and a create take after the snapshot swap", () => {
-    expect(tabSource("switchSquad")).toContain("enterSquad()");
-    expect(tabSource("submitCreate")).toContain("enterSquad()");
-    const body = tabSource("enterSquad");
-    for (const line of ["state.live = null", "refreshTitle()", 'go("#fight")', "poll()"]) expect(body).toContain(line);
+  it("is the one path both a switch and a create take after the snapshot swap", async () => {
+    const polledUrls: string[] = [];
+    const nextSnap = configuredSnap("beta", "Beta Squad");
+    const fetchFn = vi.fn(async (url: string) => {
+      polledUrls.push(String(url));
+      if (String(url).includes("?snapshot=1")) return { ok: true, status: 200, json: async () => nextSnap };
+      if (String(url).includes("?catalog=1")) return { ok: true, status: 200, json: async () => ({ roles: [], domains: [], models: { ok: false, reason: "", ms: 0 }, agents: { ok: false, reason: "", ms: 0 }, skills: { ok: false, reason: "", ms: 0 } }) };
+      return { ok: true, status: 200, json: async () => ({ at: Date.now(), gateway: { ok: true, data: {} }, cards: { ok: true, data: { list: [], byMember: {} } }, usage: { ok: false } }) };
+    });
+    const tab = configuredTab(configuredSnap("alpha", "Alpha Squad"), { fetch: fetchFn });
+    const big = tab.document.querySelector(".marquee .big") as { textContent: string };
+    tab.state.live = { at: 1 };
+    tab.state.view = "#select";
+    await tab.switchSquad("beta");
+    expect(tab.SNAPSHOT.squad.id).toBe("beta");
+    expect(tab.state.view).toBe("#fight");
+    expect(big.textContent).toBe("Beta Squad");
+    expect(polledUrls.some((u) => u.includes("?live=1") && u.includes("squad=beta"))).toBe(true);
+    const createdSnap = configuredSnap("gamma", "Gamma Squad");
+    tab.state.view = "#create";
+    tab.state.live = { at: 2 };
+    tab.state.catalog = { roles: [], domains: [], models: { ok: false, reason: "x", ms: 0 }, agents: { ok: false, reason: "x", ms: 0 }, skills: { ok: false, reason: "x", ms: 0 } };
+    tab.state.create = { name: "Gamma Squad", id: "gamma", preset: "", members: [], coordinator: "orion-lead", extraSharedRoots: "" };
+    tab.post = vi.fn(async () => ({ ok: true, snapshot: createdSnap }));
+    tab.createArgs = () => ({ id: "gamma", name: "Gamma Squad" });
+    tab.openStartStep = async () => {};
+    await tab.submitCreate();
+    expect(tab.SNAPSHOT.squad.id).toBe("gamma");
+    expect(tab.state.view).toBe("#fight");
+    expect(big.textContent).toBe("Gamma Squad");
+    expect(polledUrls.some((u) => u.includes("?live=1") && u.includes("squad=gamma"))).toBe(true);
   });
-
-  // Found by touring the live gateway, not by this suite: the tab showed "Scan orion-lead's
-  // workspace skills" while offering nova's specialists, because the catalog is per-squad,
-  // ensureCatalog() returns early when one is loaded, and enterSquad() cleared everything else.
-  it("drops the previous squad's catalog so the next ensureCatalog refetches for this coordinator", () => {
-    expect(tabSource("enterSquad")).toContain("resetCatalog()");
-    expect(tabSource("resetCatalog")).toContain("state.catalog = null");
-    expect(tabSource("ensureCatalog")).toContain("if (state.catalog || CATALOG_LOADING) return;");
+  it("drops the previous squad's catalog so the next ensureCatalog refetches for this coordinator", async () => {
+    const urls: string[] = [];
+    const deferred = Promise.withResolvers<{ ok: boolean; status: number; json: () => Promise<unknown> }>();
+    const tab = configuredTab(configuredSnap("alpha", "Alpha"), {
+      fetch: vi.fn((url: string) => {
+        urls.push(String(url));
+        return String(url).includes("?catalog=1") ? deferred.promise : new Promise(() => {});
+      }),
+    });
+    tab.state.catalog = { scanWorkspaceSkills: { ok: true, data: ["old-skill"] } };
+    tab.state.view = "#fight";
+    tab.enterSquad();
+    expect(tab.state.catalog).toBeNull();
+    tab.ensureCatalog();
+    tab.ensureCatalog();
+    expect(urls.filter((u) => u.includes("?catalog=1"))).toHaveLength(1);
+    const nextCatalog = { roles: [], domains: [], models: { ok: false, reason: "", ms: 0 }, agents: { ok: false, reason: "", ms: 0 }, skills: { ok: false, reason: "", ms: 0 }, scanWorkspaceSkills: { ok: true, data: ["new-skill"] } };
+    deferred.resolve({ ok: true, status: 200, json: async () => nextCatalog });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tab.state.catalog).toEqual(nextCatalog);
   });
-
-  it("invalidates a catalog fetch already in flight for the squad being left", () => {
-    expect(tabSource("resetCatalog")).toContain("CATALOG_GEN = CATALOG_GEN + 1");
-    const fetchBody = tabSource("fetchCatalog");
-    expect(fetchBody).toContain("var gen = CATALOG_GEN;");
-    // both the success and the failure path must drop a response from a superseded squad
-    expect(fetchBody.match(/if \(gen !== CATALOG_GEN\) return;/g) ?? []).toHaveLength(2);
+  it("invalidates a catalog fetch already in flight for the squad being left", async () => {
+    const okDeferred = Promise.withResolvers<{ ok: boolean; status: number; json: () => Promise<unknown> }>();
+    const failDeferred = Promise.withResolvers<{ ok: boolean; status: number; json: () => Promise<unknown> }>();
+    let call = 0;
+    const tab = configuredTab(configuredSnap("alpha", "Alpha"), {
+      fetch: vi.fn(() => { call += 1; return call === 1 ? okDeferred.promise : failDeferred.promise; }),
+    });
+    tab.state.view = "#fight";
+    tab.ensureCatalog();
+    tab.resetCatalog();
+    okDeferred.resolve({ ok: true, status: 200, json: async () => ({ stale: true }) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tab.state.catalog).toBeNull();
+    tab.ensureCatalog();
+    tab.resetCatalog();
+    failDeferred.reject(new Error("stale failure"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tab.state.catalog).toBeNull();
   });
 });
-
 describe("preservedWorkTask", () => {
   const fn = makeFn("return preservedWorkTask;")() as (previous: string, justSent: boolean) => string;
   it("keeps typed text across a re-render and drops it once the task was sent", () => {
     expect(fn("Survey the shared dir", false)).toBe("Survey the shared dir");
     expect(fn("Survey the shared dir", true)).toBe("");
   });
-  it("giveWork disables the form while the action runs and clears through the render, not a stale element", () => {
-    const body = tabSource("giveWork");
-    expect(body).toContain("state.workBusy = true");
-    expect(body).toContain("state.workJustSent = true");
-    expect(body).not.toContain('input.value = ""');
-    expect(tabSource("renderWorkForm")).toContain("Sending…");
+  it("giveWork disables the form while the action runs and clears through the render, not a stale element", async () => {
+    const postDeferred = Promise.withResolvers<unknown>();
+    const tab = configuredTab(configuredSnap("alpha", "Alpha"), { post: vi.fn(() => postDeferred.promise) }, true);
+    tab.state.view = "#fight";
+    tab.render();
+    const firstInput = tab.document.querySelector('[data-work="task"]') as { value: string };
+    firstInput.value = "Survey the shared dir";
+    const sending = tab.giveWork();
+    expect(tab.state.workBusy).toBe(true);
+    const sendBtn = tab.document.querySelector('[data-give-work="1"]') as { textContent: string; disabled: boolean };
+    expect(sendBtn.textContent).toBe("Sending…");
+    expect(sendBtn.disabled).toBe(true);
+    expect((tab.document.querySelector('[data-work="task"]') as { hasAttribute: (n: string) => boolean }).hasAttribute("readonly")).toBe(true);
+    postDeferred.resolve({ ok: true, cardId: "c1" });
+    await sending;
+    expect(tab.state.workBusy).toBe(false);
+    expect(firstInput.value).toBe("Survey the shared dir");
+    expect((tab.document.querySelector('[data-work="task"]') as { value: string }).value).toBe("");
   });
 });
 
@@ -254,16 +315,8 @@ type NextStepsHelpers = {
   renderNextSteps: () => string;
 };
 
-/** Evaluates `esc`, `nextStepsModel`, and `renderNextSteps` exactly as they appear in
- * PANEL_APP_SOURCE, closed over the caller's `SNAPSHOT`/`state` — renderNextSteps reads
- * SNAPSHOT.manifest, state.catalog, state.syncBoardBusy, and state.syncBoardResult. Every row is
- * enabled now (this task flipped design-workflow), so there is no more NEXT_STEPS_NOT_BUILT_YET
- * var to extract — panel-app.ts dropped it as dead code once its one reader went away. */
 function loadNextStepsHelpers(snapshot: Record<string, unknown>, state: Record<string, unknown>): NextStepsHelpers {
-  const body =
-    "return { nextStepsModel: nextStepsModel, renderNextSteps: renderNextSteps };";
-  const factory = makeFn("SNAPSHOT", "state", body) as (s: unknown, st: unknown) => NextStepsHelpers;
-  return factory(snapshot, state);
+  return (makeFn("SNAPSHOT", "state", "return { nextStepsModel: nextStepsModel, renderNextSteps: renderNextSteps };") as (s: unknown, st: unknown) => NextStepsHelpers)(snapshot, state);
 }
 
 function thinSnapshot(coordinatorId = "orion-lead") {
@@ -354,21 +407,38 @@ describe("renderNextSteps", () => {
 
 describe("renderSquad composition", () => {
   it("renders the queue, then NEXT STEPS, then Right now, and keeps the roster on Members", () => {
-    const body = tabSource("renderSquad");
-    expect(body.indexOf("needsYouMarkup()")).toBeGreaterThanOrEqual(0);
-    expect(body.indexOf("needsYouMarkup()")).toBeLessThan(body.indexOf("renderNextSteps()"));
-    expect(body.indexOf("renderNextSteps()")).toBeLessThan(body.indexOf("renderInFlight()"));
-    expect(body.indexOf("renderInFlight()")).toBeLessThan(body.indexOf("renderOnCall()"));
-    expect(body).not.toContain("renderMemberCards");
+    const now = Date.now();
+    const tab = configuredTab({ ...configuredSnap("alpha", "Alpha"), ephemerals: [{ id: "scout", purpose: "Scout" }] });
+    tab.state.live = {
+      at: now,
+      gateway: { ok: true, data: {} },
+      usage: { ok: false },
+      cards: {
+        ok: true,
+        data: {
+          byMember: {},
+          list: [
+            { id: "c-blocked", title: "Blocked item", status: "blocked", agentId: "orion-lead", updatedAt: now - 5000, createdAt: now - 10000 },
+            { id: "c-run", title: "Running item", status: "running", agentId: "orion-lead", startedAt: now - 5000, updatedAt: now - 2000, createdAt: now - 10000 },
+          ],
+        },
+      },
+    };
+    const html = tab.renderSquad() as string;
+    const needsAt = html.indexOf('class="needs"');
+    const nextAt = html.indexOf("next-steps");
+    const rightNowAt = html.indexOf('class="rn"');
+    const onCallAt = html.indexOf('class="oncall"');
+    expect(needsAt).toBeGreaterThanOrEqual(0);
+    expect(needsAt).toBeLessThan(nextAt);
+    expect(nextAt).toBeLessThan(rightNowAt);
+    expect(rightNowAt).toBeLessThan(onCallAt);
+    expect(html).not.toContain("member-cards");
   });
 });
 
 type RunSyncBoardHelpers = { runSyncBoardAction: () => Promise<void> };
 
-/** Evaluates `runSyncBoardAction` exactly as it appears in PANEL_APP_SOURCE, with `post`/`render`/
- * `poll` injected as free variables (the same dependency-injection `new Function` pattern
- * loadApplySkin above uses for `document`) so the real async control flow — busy set before the
- * await, cleared after, the result posted exactly once — runs against fakes instead of a fetch. */
 function loadRunSyncBoardAction(
   post: (...args: unknown[]) => unknown,
   state: Record<string, unknown>,
@@ -376,15 +446,7 @@ function loadRunSyncBoardAction(
   poll: () => void,
   snapshot: Record<string, unknown>,
 ): RunSyncBoardHelpers {
-  const body = "return { runSyncBoardAction: runSyncBoardAction };";
-  const factory = makeFn("post", "state", "render", "poll", "SNAPSHOT", body) as (
-    p: unknown,
-    s: unknown,
-    r: unknown,
-    pl: unknown,
-    snap: unknown,
-  ) => RunSyncBoardHelpers;
-  return factory(post, state, render, poll, snapshot);
+  return (makeFn("post", "state", "render", "poll", "SNAPSHOT", "return { runSyncBoardAction: runSyncBoardAction };") as (p: unknown, s: unknown, r: unknown, pl: unknown, snap: unknown) => RunSyncBoardHelpers)(post, state, render, poll, snapshot);
 }
 
 describe("runSyncBoardAction", () => {
@@ -435,8 +497,6 @@ describe("runSyncBoardAction", () => {
 
 type RunReconcileHelpers = { runReconcileAction: () => Promise<void> };
 
-/** Evaluates `runReconcileAction` exactly as it appears in PANEL_APP_SOURCE, with `post`/`render`/
- * `poll` injected as free variables — same dependency-injection shape as loadRunSyncBoardAction above. */
 function loadRunReconcileAction(
   post: (...args: unknown[]) => unknown,
   state: Record<string, unknown>,
@@ -444,15 +504,7 @@ function loadRunReconcileAction(
   poll: () => void,
   snapshot: Record<string, unknown>,
 ): RunReconcileHelpers {
-  const body = "return { runReconcileAction: runReconcileAction };";
-  const factory = makeFn("post", "state", "render", "poll", "SNAPSHOT", body) as (
-    p: unknown,
-    s: unknown,
-    r: unknown,
-    pl: unknown,
-    snap: unknown,
-  ) => RunReconcileHelpers;
-  return factory(post, state, render, poll, snapshot);
+  return (makeFn("post", "state", "render", "poll", "SNAPSHOT", "return { runReconcileAction: runReconcileAction };") as (p: unknown, s: unknown, r: unknown, pl: unknown, snap: unknown) => RunReconcileHelpers)(post, state, render, poll, snapshot);
 }
 
 describe("runReconcileAction", () => {
