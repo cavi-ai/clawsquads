@@ -82,9 +82,19 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
     expect(await call("plugin.approval.list")).toEqual([]);
     await approve.waitFor({ state: "detached" });
     expect(await draft.inputValue()).toBe("Next draft");
-    const summary = page.locator("details > summary").filter({ hasText: "Studio Ops · Approved" });
-    await summary.waitFor();
-    expect(await summary.innerText()).toContain("Send the report");
+    const target = { sessionKey: session.sessionKey, agentId: session.agentId };
+    const summary = page.locator("details > summary").filter({ hasText: "Send the report" }).filter({ hasText: "Approved" });
+    try {
+      await expect.poll(() => db.prepare("SELECT delivery FROM session_notices WHERE id GLOB 'applied:*' OR id GLOB 'failed:*'").all(),
+        { timeout: 15_000 }).toEqual([{ delivery: "transcript" }]);
+      await summary.waitFor();
+    } catch (error) {
+      const history = await call<{ messages: { api?: string; openclawDeliveryMirror?: { type: string } }[] }>("chat.history", target);
+      const messages = history.messages.map(m => [m.api, m.openclawDeliveryMirror?.type]);
+      const rows = await page.locator("[data-chat-row-key]").allInnerTexts();
+      throw new Error(JSON.stringify({ messages, rows: rows.map(text => text.slice(0, 90)), errors }), { cause: error });
+    }
+    expect(await summary.innerText()).toContain("Studio Ops · Approved");
     await summary.click();
     const notice = page.locator(".cs-native-notice").filter({ hasText: "Approved" });
     await notice.waitFor();
@@ -93,7 +103,6 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
     await notice.getByRole("button", { name: "Open Squad" }).click();
     await panel.waitFor();
 
-    const target = { sessionKey: session.sessionKey, agentId: session.agentId };
     await call("board.update", { ...target, ops: [{ kind: "tab_create", tabId: "squad", title: "Studio Ops" }] });
     for (const [name, pluginKind] of [["overview", SQUAD_OVERVIEW_PLUGIN_KIND], ["workflows", SQUAD_WORKFLOWS_PLUGIN_KIND]]) {
       await call("board.widget.put", {
