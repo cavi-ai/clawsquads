@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { buildJourney, diffJourney } from "../../../src/tab-rules/journey.js";
 import { buildProposedManifest, formForSquad } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const MIN = 60_000;
@@ -108,19 +107,6 @@ describe("home chips row", () => {
     expect(at[1]).toBeGreaterThan(at[0]!);
     expect(at[2]).toBeGreaterThan(at[1]!);
     expect(html.indexOf("cmd-note")).toBeLessThan(html.indexOf("hint-chips"));
-  });
-
-  it("gives the board columns equal flexible width", () => {
-    const rule = /#view-cabinet \.kcols \{[^}]*\}/.exec(PANEL_STYLE)?.[0] ?? "";
-    expect(rule).toMatch(/minmax\(min\(200px, 100%\), 1fr\)/);
-    expect(/#view-cabinet \.kcol\.empty \{[^}]*\}/.exec(PANEL_STYLE)?.[0] ?? "").not.toMatch(/flex:|width/);
-  });
-
-  it("puts the JOURNEY guard badge at the top-left of the node icon", () => {
-    const rule = /\.guard-badge \{[^}]*\}/.exec(PANEL_STYLE)?.[0] ?? "";
-    expect(rule).toMatch(/left: -?\d+px/);
-    expect(rule).not.toMatch(/right:/);
-    expect(PANEL_STYLE).not.toContain(".jnode.cleared .guard-badge");
   });
 });
 

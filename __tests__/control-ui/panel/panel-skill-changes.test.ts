@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
+import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { esc, load } from "../../helpers/panel-function.js";
+import { loadTab } from "../../helpers/tab-script.js";
 
 const DAY = 86_400_000;
 const row = (id: string, member: string, skillName: string, action: string, daysAgo: number, source = "workshop") => ({
@@ -102,15 +104,54 @@ describe("the Skill changes block", () => {
     expect(closed.endsWith("[refused: read failed]</section>")).toBe(true);
   });
 
-  it("wires every read-only control once, keeps no undo handlers, and keeps one definition of each function", () => {
-    for (const attr of ["data-skill-open", "data-skill-reload", "data-skill-diff"]) {
-      expect(PANEL_APP_SOURCE.split('closest("[' + attr + ']")')).toHaveLength(2);
-    }
-    expect(PANEL_APP_SOURCE).not.toContain("data-skill-undo");
-    expect(PANEL_APP_SOURCE).not.toContain("workshop-undo");
-    for (const name of ["renderSkillChangesStrip", "openSkillChanges", "toggleSkillDiff"]) {
-      expect(PANEL_APP_SOURCE.split("function " + name + "(")).toHaveLength(2);
-    }
+  it("wires open, reload, and diff controls once via real click delegation with no undo controls", async () => {
+    const urls: string[] = [];
+    const snap = {
+      configured: true,
+      nonce: "n1",
+      readToken: "t 1",
+      squad: { id: "s" },
+      team: { name: "Squad S" },
+      squads: [{ id: "s", name: "Squad S" }],
+      manifest: { id: "s", coordinator: { id: "vale" }, specialists: [], ephemerals: [] },
+      members: [{ id: "vale", displayName: "Vale" }],
+      ephemerals: [],
+      doctor: [],
+      scopes: [],
+      skillChanges: [row("c1", "vale", "debugging", "updated", 2)],
+    };
+    const tab = loadTab({
+      SNAPSHOT: snap,
+      fetch: vi.fn(async (url: string) => {
+        urls.push(String(url));
+        return { ok: true, status: 200, json: async () => ({ ok: true, changes: feed, diff: ["+line"], note: "" }) };
+      }),
+    });
+    const parsed = parseHTML(renderPanelHtml(snap as never, { version: "test", commit: "test", builtAt: "test" } as never));
+    tab.document.body.innerHTML = parsed.document.body.innerHTML;
+    const host = tab.document.createElement("div");
+    host.innerHTML = tab.renderSkillChangesStrip();
+    tab.document.body.appendChild(host);
+    expect(host.querySelector("[data-skill-undo]")).toBeNull();
+
+    host.querySelector('[data-skill-open="vale/debugging"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    const skillUrls = () => urls.filter((u) => u.includes("skillChanges=1"));
+    expect(skillUrls()).toHaveLength(1);
+    expect(skillUrls()[0]).toContain("skillChanges=1&member=vale&skill=debugging");
+
+    host.innerHTML = tab.renderSkillChangesStrip();
+    expect(host.querySelector("[data-skill-undo]")).toBeNull();
+    host.querySelector('[data-skill-diff="h2"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(skillUrls()).toHaveLength(2);
+    expect(skillUrls()[1]).toContain("change=h2");
+
+    tab.state.skillDetail = { key: KEY, failed: "boom" };
+    host.innerHTML = tab.renderSkillChangesStrip();
+    host.querySelector('[data-skill-reload="vale/debugging"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(skillUrls()).toHaveLength(3);
   });
 });
 

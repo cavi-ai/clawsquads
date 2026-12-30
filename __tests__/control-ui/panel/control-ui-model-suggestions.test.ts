@@ -2,13 +2,13 @@ import fs from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../../api.js";
 import { createHostModelsCache } from "../../../src/control-ui/data/catalog.js";
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { PANEL_PATH, registerControlUiPanel } from "../../../src/control-ui/register.js";
 import type { RouteHandler } from "../../../src/control-ui/register/types.js";
 import { openLedger } from "../../../src/ledger/store.js";
@@ -19,6 +19,7 @@ import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/sq
 import type { ClawCommandResult, ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
 import { createSquadRegistry } from "../../../src/squad/squad-registry.js";
 import { harness, ok } from "../../helpers/panel-actions-harness.js";
+import { loadTab } from "../../helpers/tab-script.js";
 
 const tmpRoots: string[] = [];
 
@@ -293,13 +294,60 @@ describe("Member Matrix model suggestion UI bundle", () => {
     expect(errors).toEqual([]);
   }, 30_000);
 
-  it("ships the button, inline review table hooks, and responsive wirewrap styles", () => {
-    expect(PANEL_APP_SOURCE).toContain("Ask for model suggestions");
-    expect(PANEL_APP_SOURCE).toContain("data-model-suggest");
-    expect(PANEL_APP_SOURCE).toContain("data-ms-apply");
-    expect(PANEL_APP_SOURCE).toContain("data-ms-dismiss");
-    expect(PANEL_STYLE).toContain(".model-suggest");
-    expect(PANEL_STYLE).toContain(".mm-head");
-    expect(PANEL_STYLE).toContain("container: squad-wiring / inline-size");
+  it("renders the button, loads suggestions inline, and dismisses the review panel via real DOM clicks", async () => {
+    const postDeferred = Promise.withResolvers<unknown>();
+    const post = vi.fn(() => postDeferred.promise);
+    const squad = mediaSquad();
+    const snap = {
+      configured: true,
+      nonce: "n1",
+      readToken: "tok-1",
+      squad: { id: squad.id },
+      team: { name: "Media Demo" },
+      squads: [{ id: squad.id, name: "Media Demo" }],
+      manifest: squad,
+      members: [{ id: "media-lead", displayName: "Lead", tier: "coordinator", role: "media director" }],
+      ephemerals: squad.ephemerals.map((e) => ({ id: e.id, displayName: e.id, purpose: e.purpose })),
+      doctor: [],
+      scopes: [],
+      graph: { width: 100, height: 100, captions: [], domains: [], edges: [], nodes: [] },
+    };
+    const tab = loadTab({ SNAPSHOT: snap, post, fetch: () => new Promise(() => {}) });
+    const parsed = parseHTML(renderPanelHtml(snap as never, { version: "test", commit: "test", builtAt: "test" } as never));
+    tab.document.body.innerHTML = parsed.document.body.innerHTML;
+    tab.state.view = "#select";
+    tab.state.live = {
+      at: Date.now(),
+      gateway: { ok: true, data: {} },
+      usage: { ok: false },
+      cards: { ok: true, data: { list: [], byMember: {} } },
+      matrix: {
+        columns: ["Member", "Model"],
+        rows: [["Lead", "alpha/reasoning-pro"]],
+        evidence: [{ member: "media-lead", changes: [], cards: [] }],
+      },
+    };
+    tab.render();
+
+    const trigger = tab.document.querySelector("[data-model-suggest]");
+    expect(trigger).not.toBeNull();
+    expect(trigger.textContent).toContain("Ask for model suggestions");
+    trigger.click();
+    expect(post).toHaveBeenCalledTimes(1);
+
+    postDeferred.resolve({
+      ok: true,
+      baseDigest: "d1",
+      homogeneousDefault: false,
+      suggestions: [{ id: "music", label: "Music", current: "alpha/reasoning-pro", recommended: "beta/media-omni", reason: "multimodal" }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(tab.document.querySelector("[data-ms-apply]")).not.toBeNull();
+    const dismiss = tab.document.querySelector("[data-ms-dismiss]");
+    expect(dismiss).not.toBeNull();
+    dismiss.click();
+    expect(tab.document.querySelector("[data-ms-apply]")).toBeNull();
   });
 });

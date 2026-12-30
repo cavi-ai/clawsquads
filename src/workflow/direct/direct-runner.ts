@@ -181,13 +181,14 @@ async function cancelDirectMirror(board: WorkboardPort | undefined, cardId: stri
 export async function reconcileDirectMirrors(
   board: WorkboardPort, squadId: string, cards: WorkboardCardRecord[], interruptedRun?: DirectWorkflowRunState,
 ): Promise<WorkboardCardRecord[]> {
-  // A cancelled checkpoint can already be in history when its board becomes available again.
   const checkpoints = new Map<string, ReturnType<typeof loadDirectWorkflowRun>>();
   return Promise.all(cards.map(async (card) => {
-    if (card.status !== "running" || typeof card.id !== "string" || typeof card.updatedAt !== "number" ||
-        (card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) return card;
+    const metadata = card.metadata as { archivedAt?: unknown; automation?: Record<string, unknown> } | undefined;
+    const recovered = card.status === "blocked" && metadata?.automation?.summary === DIRECT_INTERRUPTED_MESSAGE;
+    if ((card.status !== "running" && !recovered) || typeof card.id !== "string" ||
+        typeof card.updatedAt !== "number" || metadata?.archivedAt !== undefined) return card;
     const link = workflowLinkOfCard(card);
-    if (!link && !interruptedRun && isDirectWorkflowCard(card) && workflowHandoffLink(card)?.squadId === squadId) {
+    if (!link && !recovered && !interruptedRun && isDirectWorkflowCard(card) && workflowHandoffLink(card)?.squadId === squadId) {
       const exec = card.execution as { ownerPid?: unknown; ownerStartedAt?: unknown } | undefined;
       if (!exec || !executionOwnerExited(exec)) return card;
       const at = Date.now(), patch = { status: "blocked", execution: { ...exec, finishedAt: at, error: DIRECT_INTERRUPTED_MESSAGE }, metadata: { automation: { summary: DIRECT_INTERRUPTED_MESSAGE } } };
@@ -203,13 +204,12 @@ export async function reconcileDirectMirrors(
       checkpoints.set(runId, checkpoint);
     }
     const state = await checkpoint;
-    if (state?.squadId !== squadId || state.runId !== runId || (state.status !== "interrupted" && state.status !== "cancelled")) return card;
+    if (state?.squadId !== squadId || state.runId !== runId ||
+        (state.status !== "cancelled" && (recovered || state.status !== "interrupted"))) return card;
     const summary = state.status === "cancelled" ? "Cancelled by operator." : DIRECT_INTERRUPTED_MESSAGE;
     const at = Date.now(), patch = { status: "blocked", metadata: { automation: { summary } } };
     const updated = await board.updateCard({ id: card.id, expectedUpdatedAt: card.updatedAt, patch }).catch(() => undefined);
-    if (!updated?.ok) return card;
-    const metadata = card.metadata as { automation?: Record<string, unknown> } | undefined;
-    return { ...card, status: patch.status, updatedAt: at > card.updatedAt ? at : card.updatedAt + 1, metadata: { ...metadata, automation: { ...metadata?.automation, ...patch.metadata.automation } } };
+    return updated?.ok ? { ...card, status: patch.status, updatedAt: at > card.updatedAt ? at : card.updatedAt + 1, metadata: { ...metadata, automation: { ...metadata?.automation, ...patch.metadata.automation } } } : card;
   }));
 }
 
@@ -677,14 +677,14 @@ async function claimDirectWorkflow(
   const boardCardIds = !board || interrupted ? new Map<string, string>() : await resumeBoardCards(options, state);
   if (!options.approved) {
     const mirrorId = pending && boardCardIds.get(pending.stepId);
-    if (interrupted && board) {
-      const listed = await board.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
-      if (listed?.ok) await reconcileDirectMirrors(board, state.squadId, listed.value, state);
-    }
     state.status = "cancelled";
     delete state.pendingApproval;
     state.updatedAt = now;
     await saveRunState(state, options.stateDir);
+    if (interrupted && board) {
+      const listed = await board.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
+      if (listed?.ok) await reconcileDirectMirrors(board, state.squadId, listed.value, state);
+    }
     await cancelDirectMirror(options.board, mirrorId);
     return cancelledRunResult(state, options.workflow.id, []);
   }

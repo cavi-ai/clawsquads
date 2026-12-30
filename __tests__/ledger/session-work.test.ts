@@ -1,11 +1,10 @@
-import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeMessagePresentation } from "openclaw/plugin-sdk/interactive-runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
-import { openNotificationState } from "../../src/ledger/ports/notification-state.js";
+import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { bindingFor, registerSquadNotifications } from "../../src/notifications.js";
 import { cardOutcome } from "../../src/workboard/card-outcome.js";
@@ -16,16 +15,21 @@ import { WORKFLOW_APPROVAL_LABEL, workflowRevision } from "../../src/workflow/wo
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
 const manifest = { schemaVersion: 1, id: "studio", name: "Studio", coordinator: { id: "lead" }, specialists: [], sandbox: { enabled: false } } as unknown as SquadManifest;
-const database = new Set<DatabaseSync>();
+const ledgers = new Set<Ledger>();
 afterEach(() => {
-  for (const db of database) db.close();
-  database.clear();
+  for (const ledger of ledgers) ledger.close();
+  ledgers.clear();
 });
 
+function memoryLedger(): Ledger {
+  const ledger = openLedger(":memory:");
+  ledgers.add(ledger);
+  return ledger;
+}
+
 function harness(decision = "allow-once", current = manifest, run?: ClawCommandRunner) {
-  const sqlite = new DatabaseSync(":memory:");
-  database.add(sqlite);
-  const db = openNotificationState(sqlite);
+  const ledger = memoryLedger();
+  const db = ledger.notificationState()!;
   db.remember("card:task", manifest.id, target, 1);
   const captureSessionGeneration = vi.fn(async () => ({ ...target, storePath: "/store" }));
   const postSessionNotice = vi.fn(async (_params: Parameters<OpenClawPluginApi["runtime"]["system"]["postSessionNotice"]>[0]) =>
@@ -42,12 +46,11 @@ function harness(decision = "allow-once", current = manifest, run?: ClawCommandR
   const approveWorkflowProposal = vi.fn(async () => ({ ok: true }));
   const rejectWorkflowProposal = vi.fn(async () => true);
   const deps = {
-    registry: { get: () => ({ manifest: current }) }, run,
-    ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [] },
+    registry: { get: () => ({ manifest: current }) }, run, ledger,
     callGateway, approveGate, approveWorkflowProposal, rejectWorkflowProposal, expireLive: vi.fn(),
   };
   const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, deps as unknown as Parameters<typeof registerSquadNotifications>[1]);
-  return { service, db, postSessionNotice, enqueueSystemEvent, captureSessionGeneration, callGateway, approveGate, approveWorkflowProposal, rejectWorkflowProposal,
+  return { service, db, ledger, postSessionNotice, enqueueSystemEvent, captureSessionGeneration, callGateway, approveGate, approveWorkflowProposal, rejectWorkflowProposal,
     registration: registerService.mock.calls[0]?.[0], expireLive: deps.expireLive };
 }
 
@@ -523,9 +526,8 @@ describe("assignment session", () => {
   it("honors a host decision received after local expiry and cancels denied Direct gates", async () => {
     const h = harness("deny");
     const denyGate = vi.fn(async () => ({ ok: true as const }));
-    const sqlite = new DatabaseSync(":memory:");
-    database.add(sqlite);
-    const db = openNotificationState(sqlite);
+    const ledger = memoryLedger();
+    const db = ledger.notificationState()!;
     db.rememberSquadRoute(manifest.id, target, false, 10);
     const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
     const api = { on: vi.fn(), registerService: vi.fn(), logger: { warn: vi.fn() }, runtime: { system: {
@@ -536,7 +538,7 @@ describe("assignment session", () => {
       : { id: "plugin:late", decision: "deny" });
     const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, {
       registry: { get: () => ({ manifest }), byMember: () => ({ manifest }) },
-      ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [], recordWorkflowApproval: vi.fn() },
+      ledger,
       callGateway, approveGate: h.approveGate, denyGate, expireLive: vi.fn(),
     } as unknown as Parameters<typeof registerSquadNotifications>[1]);
     const gate = { workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Ship?", runner: "editor", stale: false, requestedAt: 5 };
@@ -549,9 +551,8 @@ describe("assignment session", () => {
 
   it("denies Workboard gates via denyGate and posts a danger notice without settling when cancellation fails", async () => {
     const make = (cancelResult: { ok: true } | { ok: false; errors: string[] }) => {
-      const sqlite = new DatabaseSync(":memory:");
-      database.add(sqlite);
-      const db = openNotificationState(sqlite);
+      const ledger = memoryLedger();
+      const db = ledger.notificationState()!;
       db.remember("card:task", manifest.id, target, 1);
       const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
       const warn = vi.fn();
@@ -562,21 +563,21 @@ describe("assignment session", () => {
         ? { status: "accepted", id: "plugin:deny", expiresAtMs: Date.now() + 60_000 }
         : { id: "plugin:deny", decision: "deny" });
       const denyGate = vi.fn(async () => cancelResult);
-      const recordWorkflowApproval = vi.fn();
       const expireLive = vi.fn();
       const service = registerSquadNotifications(api as unknown as OpenClawPluginApi, {
         registry: { get: () => ({ manifest }), byMember: () => ({ manifest }) },
-        ledger: { notificationState: () => db, listCardBranches: () => [], listWorkflowApprovals: () => [], recordWorkflowApproval },
+        ledger,
         callGateway, approveGate: vi.fn(), denyGate, expireLive,
       } as unknown as Parameters<typeof registerSquadNotifications>[1]);
-      return { service, db, denyGate, recordWorkflowApproval, expireLive, postSessionNotice, warn };
+      return { service, db, ledger, denyGate, expireLive, postSessionNotice, warn };
     };
     const gate = { stepId: "ship", title: "Publish", prompt: "Ship?", workflowId: "write",
       run: 1, revision: "rev", cardId: "task", agentId: "editor", updatedAt: 50 };
 
     const okRun = make({ ok: true });
     okRun.service.onBoardRead(manifest, [{ ...blocked, labels: [WORKFLOW_APPROVAL_LABEL] }], [gate]);
-    await vi.waitFor(() => expect(okRun.recordWorkflowApproval).toHaveBeenCalledWith(expect.objectContaining({ decision: "denied" })));
+    await vi.waitFor(() => expect(okRun.ledger.listWorkflowApprovals({ squad: manifest.id, workflow: "write", run: 1 }))
+      .toEqual([expect.objectContaining({ decision: "denied" })]));
     expect(okRun.denyGate).toHaveBeenCalledWith(manifest, gate);
     expect(okRun.db.prompt(bindingFor(manifest.id, gate))?.id).toBeNull();
     expect(okRun.expireLive).toHaveBeenCalledWith(manifest);
@@ -587,7 +588,7 @@ describe("assignment session", () => {
       notice: expect.objectContaining({ data: expect.objectContaining({ tone: "danger", status: "Action failed" }) }),
     })));
     expect(failRun.denyGate).toHaveBeenCalledWith(manifest, gate);
-    expect(failRun.recordWorkflowApproval).not.toHaveBeenCalled();
+    expect(failRun.ledger.listWorkflowApprovals({ squad: manifest.id, workflow: "write", run: 1 })).toEqual([]);
     expect(failRun.expireLive).not.toHaveBeenCalled();
     expect(failRun.db.prompt(bindingFor(manifest.id, gate))?.id).toBe("plugin:deny");
     expect(failRun.warn).toHaveBeenCalledWith(expect.stringContaining("could not cancel denied"));

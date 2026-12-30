@@ -1,39 +1,76 @@
+import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
-import { tabFn, tabSource } from "../../helpers/tab-script.js";
-
-type Details = { open: boolean };
-type Api = { drawerOpenDetails: () => number[]; reopenDrawerDetails: (open: number[]) => void };
-
-function load(blocks: Details[]): Api {
-  const body = "return { drawerOpenDetails, reopenDrawerDetails };";
-  const document = { querySelectorAll: (selector: string) => (selector === "#drawer details" ? blocks : []) };
-  return tabFn("document", body)(document) as Api;
-}
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
+import { loadTab } from "../../helpers/tab-script.js";
 
 describe("drawer <details> across a same-drawer re-render", () => {
+  function drawerTab() {
+    const snap = {
+      configured: true,
+      nonce: "n1",
+      readToken: "tok-1",
+      squad: { id: "alpha" },
+      team: { name: "Alpha" },
+      squads: [{ id: "alpha", name: "Alpha" }],
+      manifest: {
+        id: "alpha",
+        coordinator: { id: "lead", role: "lead" },
+        specialists: [{ id: "dev", role: "builder", domain: "code" }],
+        ephemerals: [],
+        sandbox: { enabled: false },
+      },
+      members: [
+        { id: "lead", displayName: "Lead", tier: "coordinator", role: "lead" },
+        { id: "dev", displayName: "Dev", tier: "specialist", role: "builder", domain: "code" },
+      ],
+      ephemerals: [],
+      doctor: [],
+      scopes: [],
+      graph: { width: 100, height: 100, captions: [], domains: [], edges: [], nodes: [] },
+    };
+    const tab = loadTab({ SNAPSHOT: snap, fetch: () => new Promise(() => {}) });
+    const parsed = parseHTML(renderPanelHtml(snap as never, { version: "test", commit: "test", builtAt: "test" } as never));
+    tab.document.body.innerHTML = parsed.document.body.innerHTML;
+    return tab;
+  }
+
   it("reads which blocks are open and opens the same positions in the rebuilt drawer", () => {
-    const before = load([{ open: false }, { open: true }, { open: true }]);
-    const open = before.drawerOpenDetails();
+    const tab = drawerTab();
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = "<details><summary>A</summary></details><details><summary>B</summary></details><details><summary>C</summary></details>";
+    const initial = [...drawer.querySelectorAll("details")] as Array<{ open: boolean }>;
+    initial[1]!.open = true;
+    initial[2]!.open = true;
+    const open = tab.drawerOpenDetails();
     expect(open).toEqual([1, 2]);
-    const rebuilt: Details[] = [{ open: false }, { open: false }, { open: false }];
-    load(rebuilt).reopenDrawerDetails(open);
-    expect(rebuilt.map((d) => d.open)).toEqual([false, true, true]);
+    drawer.innerHTML = "<details><summary>A</summary></details><details><summary>B</summary></details><details><summary>C</summary></details>";
+    tab.reopenDrawerDetails(open);
+    const rebuilt = [...drawer.querySelectorAll("details")] as Array<{ open: boolean }>;
+    expect(rebuilt.map((d) => Boolean(d.open))).toEqual([false, true, true]);
   });
 
   it("skips a position the rebuilt drawer no longer has", () => {
-    const rebuilt: Details[] = [{ open: false }];
-    expect(() => load(rebuilt).reopenDrawerDetails([0, 4])).not.toThrow();
-    expect(rebuilt[0]!.open).toBe(true);
+    const tab = drawerTab();
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = "<details><summary>A</summary></details>";
+    expect(() => tab.reopenDrawerDetails([0, 4])).not.toThrow();
+    expect((drawer.querySelector("details") as { open: boolean }).open).toBe(true);
   });
 
-  it("render() reads the open blocks before it rebuilds the drawer and restores them after", () => {
-    const render = tabSource("render");
-    const read = render.indexOf("drawerOpenDetails()");
-    const rebuild = render.indexOf('document.getElementById("drawer").innerHTML = renderDrawer()');
-    const restore = render.indexOf("reopenDrawerDetails(openDetails)");
-    expect(read).toBeGreaterThan(-1);
-    expect(rebuild).toBeGreaterThan(read);
-    expect(restore).toBeGreaterThan(rebuild);
+  it("render() keeps open <details> elements open across a same-drawer rebuild", () => {
+    const tab = drawerTab();
+    tab.state.view = "#select";
+    tab.state.node = "squad";
+    tab.render(true);
+
+    const drawer = tab.document.getElementById("drawer");
+    const before = [...drawer.querySelectorAll("details")] as Array<{ open: boolean }>;
+    expect(before.length).toBeGreaterThan(0);
+    before[0]!.open = true;
+
+    tab.render(true);
+    const after = [...drawer.querySelectorAll("details")] as Array<{ open: boolean }>;
+    expect(after[0]!.open).toBe(true);
   });
 });

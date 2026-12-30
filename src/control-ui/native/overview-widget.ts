@@ -87,7 +87,7 @@ export function mountOverviewWidget(
     applyThemeTokens(root, squad.skin);
     liveWrap = nextLive;
     designerEl = mountDashboardDesigner(
-      ctx.host,
+      () => ctx.host,
       () => activeSquadId,
       () => ctx.props.sessionKey,
       () => ctx.props.agentId,
