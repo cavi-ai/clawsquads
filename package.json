@@ -28,7 +28,7 @@
     "LICENSE",
     "README.md",
     "api.ts",
-    "assets/clawsquads-pincer.svg",
+    "assets",
     "clawclip",
     "dashboards",
     "dist",

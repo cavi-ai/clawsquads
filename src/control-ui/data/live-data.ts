@@ -278,7 +278,7 @@ async function readCardsData(
 ): Promise<CardsByMember> {
   const hostConfig = deps.hostConfig?.();
   const port = boardPortFor(manifest, {
-    run: deps.run, hostConfig, readHostConfig: deps.hostConfig, workboard: deps.workboard,
+    run: deps.run, hostConfig, readHostConfig: deps.hostConfig, workboard: deps.workboard, readOnly: true,
   });
   const listed = await port.listCards(manifest.id, { share: true });
   if (!listed.ok) throw new Error(failureText(listed));

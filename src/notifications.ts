@@ -235,7 +235,7 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
         postGateNotice("failed", local, "danger", "Action failed", "unresolved",
           "Could not cancel the denied step. Check the latest task status here before trying again.");
         rt.warn(`could not cancel denied ${"runId" in gate ? "direct " : ""}gate for ${squad}`);
-        return;
+        return settle(latest);
       }
       rt.deps.ledger.recordWorkflowApproval({
         squad, workflow: gate.workflowId, run: gate.run, step: gate.stepId, binding: decisionKey(gate),

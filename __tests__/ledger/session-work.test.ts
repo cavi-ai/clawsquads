@@ -549,7 +549,7 @@ describe("assignment session", () => {
     expect(h.approveGate).not.toHaveBeenCalled();
   });
 
-  it("denies Workboard gates via denyGate and posts a danger notice without settling when cancellation fails", async () => {
+  it("denies Workboard gates via denyGate, and settles at once with a danger notice when cancellation fails", async () => {
     const make = (cancelResult: { ok: true } | { ok: false; errors: string[] }) => {
       const ledger = memoryLedger();
       const db = ledger.notificationState()!;
@@ -569,7 +569,7 @@ describe("assignment session", () => {
         ledger,
         callGateway, approveGate: vi.fn(), denyGate, expireLive,
       } as unknown as Parameters<typeof registerSquadNotifications>[1]);
-      return { service, db, ledger, denyGate, expireLive, postSessionNotice, warn };
+      return { service, db, ledger, denyGate, expireLive, postSessionNotice, warn, callGateway };
     };
     const gate = { stepId: "ship", title: "Publish", prompt: "Ship?", workflowId: "write",
       run: 1, revision: "rev", cardId: "task", agentId: "editor", updatedAt: 50 };
@@ -589,9 +589,16 @@ describe("assignment session", () => {
     })));
     expect(failRun.denyGate).toHaveBeenCalledWith(manifest, gate);
     expect(failRun.ledger.listWorkflowApprovals({ squad: manifest.id, workflow: "write", run: 1 })).toEqual([]);
-    expect(failRun.expireLive).not.toHaveBeenCalled();
-    expect(failRun.db.prompt(bindingFor(manifest.id, gate))?.id).toBe("plugin:deny");
+    // The failed denial settles its prompt immediately: the live view is refreshed and the
+    // receipt no longer holds the approval, so the next board read cannot re-await the same decision.
+    await vi.waitFor(() => expect(failRun.expireLive).toHaveBeenCalledWith(manifest));
+    expect(failRun.db.prompt(bindingFor(manifest.id, gate))?.id).toBeNull();
     expect(failRun.warn).toHaveBeenCalledWith(expect.stringContaining("could not cancel denied"));
+    const callsBefore = failRun.callGateway.mock.calls.length;
+    failRun.service.onBoardRead(manifest, [{ ...blocked, labels: [WORKFLOW_APPROVAL_LABEL] }], [gate]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(failRun.callGateway.mock.calls.length).toBe(callsBefore);
+    expect(failRun.denyGate).toHaveBeenCalledTimes(1);
   });
 
   it("allows canDecideCard in the originating local-only operator conversation and keeps session checks", async () => {

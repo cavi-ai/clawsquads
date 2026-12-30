@@ -302,6 +302,18 @@
   border-color: color-mix(in srgb, var(--cs-gold) 45%, transparent);
 }
 
+.cs-native-wf-row {
+  flex-wrap: wrap;
+}
+
+.cs-native-rate-slot {
+  flex: 1 0 100%;
+}
+
+.cs-native-rate-slot:empty {
+  display: none;
+}
+
 .cs-native-rate-form {
   display: flex;
   align-items: center;

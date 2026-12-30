@@ -1,5 +1,5 @@
 import { buildJourney } from "../../../../tab-rules/journey.js";
-import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
+import { SNAPSHOT, esc, faceMarkup, squadTitle, state } from "../core/01-squad-query.js";
 import { humanizeId } from "../core/01b-creature-face.js";
 import { actionBody } from "../forms/02-form-for-host-agent.js";
 import { clearSentTimers, guardBadgeMarkup, patchLiveCard, trackSentCard } from "../forms/02b-preserved-work-task.js";
@@ -210,9 +210,14 @@ function playFanfare(ctx, score) {
     osc.stop(endAt + 0.02);
   }
 }
-/** The squad's victory setting: banner, chiptune or silent. */
+/** The squad's victory setting: banner, chiptune or silent (the default, so no unasked-for banner covers the view). */
 export function victoryMode() {
-  return (SNAPSHOT.manifest && SNAPSHOT.manifest.ui && SNAPSHOT.manifest.ui.victory) || "banner";
+  return (SNAPSHOT.manifest && SNAPSHOT.manifest.ui && SNAPSHOT.manifest.ui.victory) || "silent";
+}
+/** Announces a squad that just came up: the SQUAD READY banner when the squad opted into victory effects, else a toast. */
+export function announceSquadReady() {
+  if (victoryMode() === "silent") toast("Squad ready: " + squadTitle(SNAPSHOT), "ok");
+  else victory("banner", null, { title: "SQUAD READY", sub: squadTitle(SNAPSHOT), quiet: false });
 }
 /** The fight's sounds, each an original figure under half a second and quieter than the fanfare: a blade or hammer blow, a heavy
  * one, an arrow, a staff's orb, a Guard stop, and the stings of the VS and K.O. cut-ins. */

@@ -1,4 +1,5 @@
 import { creatureFace } from "./01b-creature-face.js";
+import { clearSentTimers } from "../forms/02b-preserved-work-task.js";
 import { resetCatalog } from "../squad/04b-empty-catalog.js";
 import { POLL_TIMER, ageWords } from "../squad/05b-away-recap-markup.js";
 import { resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
@@ -203,6 +204,23 @@ export function enterSquad() {
   state.workflowEngineCompare = null;
   state.workflowGradeUi = null;
   state.wfDeleteFor = "";
+  state.discover = null;
+  state.discoverBusy = false;
+  state.discoverGen = (state.discoverGen || 0) + 1;
+  state.discoverDismissed = [];
+  state.discoverUnscanned = [];
+  state.scan = null;
+  state.scanAskBusy = false;
+  state.scanAskGen = (state.scanAskGen || 0) + 1;
+  state.scanAskResult = null;
+  state.victoryMark = null;
+  clearSentTimers();
+  state.sentCard = null;
+  state.exportResult = null;
+  state.skillOpen = null;
+  state.skillDetail = null;
+  state.libClipOpen = false;
+  state.libraryConnectionsOpen = false;
   // The catalog is per-squad; clear it on a switch so the tab does not offer another coordinator's skills.
   // CATALOG_GEN drops a fetch still in flight for the squad switched away from.
   resetCatalog();

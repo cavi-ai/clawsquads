@@ -184,7 +184,7 @@ export function copyText(text) {
  * Fetches a fresh write nonce from the gateway-authenticated GET `?snapshot=1` route so a POST
  * that hit a 401 `{ code: "nonce" }` can transparently retry once without losing the page state.
  */
-export async function refreshSessionNonce() {
+export async function refreshSessionNonce(stale) {
   if (typeof SNAPSHOT === "undefined" || !SNAPSHOT || !SNAPSHOT.readToken) return false;
   var squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad && SNAPSHOT.squad.id;
   try {
@@ -192,7 +192,7 @@ export async function refreshSessionNonce() {
     if (!r.ok) return false;
     var fresh = await r.json();
     if (!fresh || typeof fresh !== "object" || typeof fresh.nonce !== "string" || !fresh.nonce) return false;
-    if (squad && SNAPSHOT.squad && SNAPSHOT.squad.id !== squad) return false;
+    if ((stale && stale()) || (squad && SNAPSHOT.squad && SNAPSHOT.squad.id !== squad)) return false;
     SNAPSHOT.nonce = fresh.nonce;
     if (typeof fresh.readToken === "string" && fresh.readToken) SNAPSHOT.readToken = fresh.readToken;
     state.sessionExpired = false;
@@ -251,7 +251,7 @@ export async function post(path, body, at, stale, _retried) {
   if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
   // One-shot transparent recovery when a stale/evicted write nonce triggers 401 { code: "nonce" }.
   if (!_retried && r.status === 401 && parsed && parsed.code === "nonce" && (!stale || !stale())) {
-    var refreshedNonce = await refreshSessionNonce();
+    var refreshedNonce = await refreshSessionNonce(stale);
     if (body.squad && body.squad !== SNAPSHOT.squad?.id) return null;
     if (stale && stale()) return null;
     if (refreshedNonce) {
@@ -494,13 +494,13 @@ export function jobNotice(action, outcome) {
 }
 /** POSTs a long action. A { jobId } reply is waited on (progress in its slot, id in the hash) and
  * resolves exactly like post() does for a synchronous reply. */
-export async function postJob(action, args, slot, at) {
+export async function postJob(action, args, slot, at, detached) {
   var squadId = SNAPSHOT.squad?.id;
   var running = action === "workflow-start" || action === "workflow-approve";
   var start = running && state.workflowStart?.[args.workflowId];
   var request = action === "workflow-propose" ? state.workflowAskRequest : action === "workflow-refine" ? state.workflowRefineBusy : null;
   function stale() {
-    return squadId !== SNAPSHOT.squad?.id ||
+    return (detached && detached()) || squadId !== SNAPSHOT.squad?.id ||
       (running && state.workflowStart?.[args.workflowId] !== start) ||
       (action === "workflow-propose" && request !== state.workflowAskRequest) ||
       (action === "workflow-refine" && request !== state.workflowRefineBusy);

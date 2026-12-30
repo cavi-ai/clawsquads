@@ -171,7 +171,17 @@
           "properties": {
             "squadId": { "type": "string", "minLength": 1 },
             "prompt": { "type": "string", "minLength": 1 },
-            "sessionKey": { "type": "string" }
+            "session": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sessionKey": { "type": "string", "minLength": 1 },
+                "agentId": { "type": "string", "minLength": 1 },
+                "sessionId": { "type": "string", "minLength": 1 },
+                "lifecycleRevision": { "type": ["string", "number", "null"] }
+              },
+              "required": ["sessionKey", "sessionId"]
+            }
           },
           "required": ["squadId", "prompt"]
         }

@@ -93,7 +93,7 @@ export function resolveBoardPort(
   if (adapter?.id === DEFAULT_BOARD_ADAPTER_ID && ctx.openclawWorkboard) {
     return { adapterId, port: ctx.openclawWorkboard };
   }
-  const canStartCard = ctx.canStartCard ?? (manifest && (ctx.ledger || adapterId === internalBoardAdapter.id)
+  const canStartCard = ctx.canStartCard ?? (!ctx.readOnly && manifest && (ctx.ledger || adapterId === internalBoardAdapter.id)
     ? async (card: Record<string, unknown>) => {
         const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
         if (!agentId) return { ok: true as const };

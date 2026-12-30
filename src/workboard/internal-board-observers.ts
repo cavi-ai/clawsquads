@@ -3,8 +3,8 @@ import type { WorkboardCardRecord } from "../host/host-port.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 
 // Ports are short-lived. The runner is shared by all ports of one plugin registration.
-type BoardListener = (boardId: string, cards: WorkboardCardRecord[], changed: WorkboardCardRecord[]) => void;
-const listeners = new WeakMap<ClawCommandRunner, BoardListener>();
+type BoardListener = (boardId: string, cards: WorkboardCardRecord[], changed: WorkboardCardRecord[], readOnlyRecovery: boolean) => void;
+const listeners = new WeakMap<ClawCommandRunner, Set<BoardListener>>();
 
 type Snapshot = { revision: string; cards: WorkboardCardRecord[] };
 const snapshots = new Map<string, Snapshot>();
@@ -28,23 +28,32 @@ export async function sharedBoardCards(file: string, read: () => Promise<Workboa
 }
 
 export function onInternalBoardWrite(run: ClawCommandRunner, listener: BoardListener) {
-  listeners.set(run, listener);
+  let set = listeners.get(run);
+  if (!set) {
+    set = new Set();
+    listeners.set(run, set);
+  }
+  set.add(listener);
   return () => {
-    if (listeners.get(run) === listener) listeners.delete(run);
+    set?.delete(listener);
+    if (set && !set.size) listeners.delete(run);
   };
 }
 
-export function signalWrite(run: ClawCommandRunner, id: string, before: WorkboardCardRecord[], saved: WorkboardCardRecord[]) {
-  const listener = listeners.get(run);
-  if (!listener) return;
-  try {
-    // Mutations replace card objects or append new ones. Diff by id so deletions/reorders never replay unchanged cards.
-    const previous = new Map<string, WorkboardCardRecord>();
-    for (const card of before) {
-      if (typeof card.id === "string") previous.set(card.id, card);
+export function signalWrite(run: ClawCommandRunner, id: string, before: WorkboardCardRecord[], saved: WorkboardCardRecord[], readOnlyRecovery: boolean) {
+  const set = listeners.get(run);
+  if (!set?.size) return;
+  // Mutations replace card objects or append new ones. Diff by id so deletions/reorders never replay unchanged cards.
+  const previous = new Map<string, WorkboardCardRecord>();
+  for (const card of before) {
+    if (typeof card.id === "string") previous.set(card.id, card);
+  }
+  const changed = saved.filter((card) => typeof card.id !== "string" || previous.get(card.id) !== card);
+  for (const listener of [...set]) {
+    try {
+      listener(id, saved, changed, readOnlyRecovery);
+    } catch {
+      // A failed notification cannot turn a committed write into a failed assignment.
     }
-    listener(id, saved, saved.filter((card) => typeof card.id !== "string" || previous.get(card.id) !== card));
-  } catch {
-    // A failed notification cannot turn a committed write into a failed assignment.
   }
 }

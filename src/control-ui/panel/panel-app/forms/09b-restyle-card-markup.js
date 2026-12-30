@@ -375,7 +375,7 @@ function memoryScopesMarkup() {
   var totalRoster = members.length + ephs.length;
   var withModels = 0;
   for (var mi = 0; mi < members.length; mi++) if (members[mi] && selectedMemberModel(members[mi])) withModels++;
-  var ephModels = 0, ephTools = 0, ephSkills = 0, ephTimeouts = 0, ephCovered = 0;
+  var ephModels = 0, ephTools = 0, ephSkills = 0, ephCovered = 0;
   var doctor = new Set((SNAPSHOT.doctor || []).map(function (finding) { return finding.code + ":" + finding.path; }));
   var wfRefs = new Set();
   for (var wi = 0; wi < workflows.length; wi++) {
@@ -391,7 +391,6 @@ function memoryScopesMarkup() {
     if (ep.model && !doctor.has("ephemeral-missing-model" + scope + "model")) ephModels++;
     if (!doctor.has("ephemeral-missing-tools" + scope + "tools")) ephTools++;
     if (ep.skills && ep.skills.length && !doctor.has("ephemeral-skill-missing" + scope + "skills")) ephSkills++;
-    if ((ep.runTimeoutSeconds != null && ep.runTimeoutSeconds > 0) || (ep.applied && ep.applied.runTimeoutSeconds > 0)) ephTimeouts++;
     if (wfRefs.has(ep.id)) ephCovered++;
   }
   withModels += ephModels;
@@ -425,7 +424,6 @@ function memoryScopesMarkup() {
       (ephs.length
         ? kpiTile("Tool policies", ephTools, ephs.length, ephTools === ephs.length ? "All scoped" : "Unscoped lanes", true) +
           kpiTile("Bound skills", ephSkills, ephs.length, ephSkills === ephs.length ? "All bound" : "Check SKILL.md bindings", false) +
-          kpiTile("Timeouts", ephTimeouts, ephs.length, ephTimeouts === ephs.length ? "All bounded" : "Add runTimeoutSeconds", false) +
           kpiTile("In workflows", ephCovered, ephs.length, workflows.length + (workflows.length === 1 ? " saved workflow" : " saved workflows"), false)
         : '') +
     '</div>';

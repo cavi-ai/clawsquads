@@ -15,7 +15,7 @@ import { addWorkflowPattern, approveWorkflowGate, resumeDirectWorkflowAction, ru
 import { handleMcpProfilerClick } from "../workflows/07d-mcp-profiler.js";
 import { decideGradeSuggestion, resumeWorkflowLangGraph, resumeWorkflowLobster, runWorkflowGrade, runWorkflowLangGraph, runWorkflowLobster, saveWorkflowGradeRating } from "../workflows/08-render-workflow-card.js";
 import { runWorkflowEngineCompareAction } from "../workflows/08a-workflow-engine-compare.js";
-import { askRemoveEphemeral, runHealthFix, runHealthSuggestModels } from "../squad/08c-health-fixes.js";
+import { runHealthFix, runHealthSuggestModels } from "../squad/08c-health-fixes.js";
 import { clearErrors } from "../forms/09-field-markup.js";
 import { askVoiceClear, initVoiceDraft, nativeVoiceAction, runExportTemplatesAction, saveVoice } from "../forms/09b-restyle-card-markup.js";
 import { beginTeach, cancelTeach, submitTeach } from "../results/10a-render-roi-strip.js";
@@ -183,11 +183,6 @@ export function onPanelClick(ev) {
   var hfix = ev.target.closest("[data-health-fix]");
   if (hfix) {
     void runHealthFix(hfix.getAttribute("data-health-fix"));
-    return;
-  }
-  var hrem = ev.target.closest("[data-health-remove-eph]");
-  if (hrem) {
-    void askRemoveEphemeral(hrem.getAttribute("data-health-remove-eph"));
     return;
   }
   if (ev.target.closest("[data-health-suggest-models]")) {
@@ -553,7 +548,7 @@ export function onPanelClick(ev) {
   var vt = ev.target.closest("[data-victory-test]");
   if (vt) {
     var vsel = document.querySelector('#drawer select[data-f="victory"]');
-    victory((vsel && vsel.value) || "banner", null);
+    victory((vsel && vsel.value) || "silent", null);
     return;
   }
   var dt = ev.target.closest("[data-dashtab]");

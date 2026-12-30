@@ -171,6 +171,7 @@ export async function drainInternalBoardRuns(boardId?: string): Promise<void> {
 type BoardTx = <T>(
   boardId: string,
   fn: (cards: WorkboardCardRecord[]) => Promise<{ result: HostReply<T>; save?: WorkboardCardRecord[] }>,
+  readOnlyRecovery?: boolean,
 ) => Promise<HostReply<T>>;
 
 function applyCardMutation(
@@ -219,7 +220,7 @@ async function runInternalCard(
   }
   const at = now();
   let finalOutcome: typeof outcome | undefined;
-  const finish = () => withBoard(boardId, async (cards) => {
+  const finish = (readOnlyRecovery = false) => withBoard(boardId, async (cards) => {
     const idx = cards.findIndex((card) => card.id === cardId);
     if (idx === -1) return { result: { ok: true, value: false } };
     const card = cards[idx]!;
@@ -248,7 +249,7 @@ async function runInternalCard(
     const next = [...cards];
     next[idx] = updated;
     return { result: { ok: true, value: toStatus === "done" }, save: next };
-  });
+  }, readOnlyRecovery);
   const completion = await finish();
   if (!completion.ok) {
     registerPendingCompletion(boardFilePath(boardsDir, boardId), runId, finish);
@@ -438,7 +439,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     return withWriteLock(file, change);
   }
 
-  const withBoard: BoardTx = async (boardId, fn) => {
+  const withBoard: BoardTx = async (boardId, fn, readOnlyRecovery = false) => {
     if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
     try {
       const committed = await withBoardFileLock(boardFilePath(boardsDir, boardId), async () => {
@@ -447,7 +448,7 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
         if (save) await writeBoardCardsFile(boardsDir, boardId, save);
         return { result, save, cards };
       });
-      if (committed.save) signalWrite(ctx.run, boardId, committed.cards, committed.save);
+      if (committed.save) signalWrite(ctx.run, boardId, committed.cards, committed.save, readOnlyRecovery);
       return committed.result;
     } catch (error) {
       return refused(formatErrorMessage(error));
@@ -461,7 +462,8 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     const read = () => readBoardCardsFile(boardsDir, boardId);
     return recoverBoardCards(file, boardId, now,
       share ? () => sharedBoardCards(file, read) : read, withBoard,
-      advance ? () => { void port.dispatch(boardId); } : undefined,
+      advance && !ctx.readOnly ? () => { void port.dispatch(boardId); } : undefined,
+      advance && ctx.readOnly,
     );
   };
 

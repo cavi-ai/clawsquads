@@ -1,10 +1,10 @@
 import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
 import { diffJourney } from "../../../../tab-rules/journey.js";
 import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
-import { SESSION_EXPIRED, SNAPSHOT, VIEWS, focusActiveSubtab, primaryNavView, renderSwitcher, renderTier2Bar, sharedServicesCount, squadQuery, squadTitle, state, updatedLine } from "../core/01-squad-query.js";
+import { SESSION_EXPIRED, SNAPSHOT, VIEWS, focusActiveSubtab, primaryNavView, renderSwitcher, renderTier2Bar, sharedServicesCount, squadQuery, state, updatedLine } from "../core/01-squad-query.js";
 import { SKIN_CUSTOMIZE_SENTINEL } from "../core/01b-creature-face.js";
 import { applyCardPatches, preservedWorkTask } from "../forms/02b-preserved-work-task.js";
-import { displayNameOf, journeyFromLive, newestDoneCardDetail, victory, victoryFired, victoryMark, victoryMode } from "../journey/03-card-retry-button.js";
+import { announceSquadReady, displayNameOf, journeyFromLive, newestDoneCardDetail, victory, victoryFired, victoryMark, victoryMode } from "../journey/03-card-retry-button.js";
 import { journeyBeforeRender, journeyReplayStart, renderJourney } from "../journey/03a-journey-who-card.js";
 import { journeyCutClear, journeyCutTakes } from "../journey/03c-journey-theater.js";
 import { journeyAfterRender, journeyBanner } from "../journey/04-journey-after-render.js";
@@ -133,7 +133,7 @@ function refreshRosterView(view, html, keptOpen) {
     else if (active.matches("summary") && active.parentElement.hasAttribute("data-keep")) {
       selector = 'details[data-keep="' + CSS.escape(active.parentElement.dataset.keep) + '"] > summary';
     } else {
-      var attr = ["data-f", "data-w", "data-member-name", "data-role-model", "data-card", "data-goto", "data-move", "data-gguf-family", "data-gguf-search", "data-create", "data-subtab", "data-wf-edit", "data-health-fix", "data-health-remove-eph", "data-health-suggest-models", "href"]
+      var attr = ["data-f", "data-w", "data-member-name", "data-role-model", "data-card", "data-goto", "data-move", "data-gguf-family", "data-gguf-search", "data-create", "data-subtab", "data-wf-edit", "data-health-fix", "data-health-suggest-models", "href"]
         .find(function (name) { return active.hasAttribute(name); });
       if (attr) {
         selector = scope + active.localName + "[" + attr + '="' + CSS.escape(active.getAttribute(attr)) + '"]';
@@ -477,7 +477,7 @@ export function render(discardDrawerDraft, fromPoll) {
   try {
     if (typeof window !== "undefined" && window.name === "clawsquads-ready:" + SNAPSHOT.squad.id) {
       window.name = "";
-      victory("banner", null, { title: "SQUAD READY", sub: squadTitle(SNAPSHOT), quiet: false });
+      announceSquadReady();
     }
   } catch (e) { /* frame forbids window.name */ }
 }

@@ -102,7 +102,7 @@ export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadM
   if (failure) return failure;
   const result = model
     ? await askModelForJson(deps.run, { ...request, model, modelRouting: manifest.modelRouting })
-    : await askAgentForJson({ run: deps.run }, { ...request, squadId: manifest.id, purpose: "design" });
+    : await askAgentForJson({ run: deps.run, callGateway: deps.callGateway }, { ...request, squadId: manifest.id, purpose: "design" });
   const session = "sessionKey" in result && typeof result.sessionKey === "string" ? { sessionKey: result.sessionKey } : {};
   if (!result.ok) {
     return { ok: false, errors: result.errors, ...session };
@@ -216,7 +216,7 @@ export async function runWorkflowRefine(
   if (failure) return failure;
   const result = model
     ? await askModelForJson(deps.run, { ...request, model, modelRouting: manifest.modelRouting })
-    : await askAgentForJson({ run: deps.run }, { ...request, squadId: manifest.id, purpose: "design" });
+    : await askAgentForJson({ run: deps.run, callGateway: deps.callGateway }, { ...request, squadId: manifest.id, purpose: "design" });
   const session = "sessionKey" in result && typeof result.sessionKey === "string" ? { sessionKey: result.sessionKey } : {};
   if (!result.ok) {
     return { ok: false, errors: result.errors, ...session };
@@ -342,7 +342,12 @@ export async function runWorkflowApproveAction(
   }
   const requested = str(args.engine)?.trim();
   const cardApproval = Number.isSafeInteger(args.run) && Boolean(str(args.revision)?.trim());
-  const explicitEngine = requested || (str(args.runId)?.trim() ? "direct" : cardApproval ? "workboard" : undefined);
+  const explicitEngine =
+    requested ||
+    (str(args.runId)?.trim() ? "direct" :
+      str(args.threadId)?.trim() ? "langgraph" :
+      (str(args.token)?.trim() || str(args.approvalId)?.trim()) ? "lobster" :
+      cardApproval ? "workboard" : undefined);
   const registry = deps.workflowEngines ?? defaultWorkflowEngineRegistry;
   const hostConfig = deps.readHostConfig?.();
   const resolved = resolveWorkflowEngine(manifest, workflow, hostConfig, {

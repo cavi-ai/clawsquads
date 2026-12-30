@@ -26,12 +26,12 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 - Default to **runtime-scoped ephemerals** (`isolation: "runtime"`). Use `isolation: "backing"` (with `backingWhy` and explicit operator approval of backing IDs) ONLY when a lane needs its own persistent workspace, `memory: "private"`, or `openshellPolicy`.
 - Invent a distinct personal `name` for each new member and ephemeral. Use the operator's theme if provided, or choose one that fits the goal. Keep display names separate from roles and preserve the names of existing agents.
 - Give managed coordinators/directors a lean `tools.allow` starting from `DIRECTOR_ORCHESTRATOR_TOOLS` (`["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"]`).
-- Give every ephemeral explicit least-privilege `tools.allow` (never unscoped defaults), explicit `skills[]`, and an explicit positive `runTimeoutSeconds`. Split large plugin/MCP catalogs (>25 tools) with `squad_profile_mcp` (`clawsquads profile-mcp`).
+- Give every ephemeral explicit least-privilege `tools.allow` (never unscoped defaults), and explicit `skills[]`. `runTimeoutSeconds` is optional: set it only when the operator asks for a run limit or a lane has a known bounded workload. Split large plugin/MCP catalogs (>25 tools) with `squad_profile_mcp` (`clawsquads profile-mcp`).
 
 ### 4. Sandbox, projects, and initial workflow
 - Use `sandbox: { enabled: true, backend: "openshell" }` for new managed agents; preserve attached host agents' existing sandbox settings.
-- Register real workspace roots in `projects[]` (`{ id, path }`) so workflows anchor checkout reuse, disk budgets, and workspace boundaries.
-- Ship initial `workflows[]` covering **100% of declared ephemerals** (every `e.id` referenced via `step.ephemeral` or `step.runner`). Add an `approval` gate on publish/risky steps and a separate validator step before approval (see [acceptance and validation contract](../design-a-workflow/SKILL.md#acceptance-and-validation-contract) and [engineering & production workflow hygiene](../design-a-workflow/SKILL.md#engineering--production-workflow-hygiene)).
+- Register real workspace roots in `projects[]` (`{ id, path }`) when the squad works in existing repositories or directories.
+- Ship initial `workflows[]` for the lanes the operator asked for. Add an `approval` gate on publish/risky steps and a separate validator step before approval (see [acceptance and validation contract](../design-a-workflow/SKILL.md#acceptance-and-validation-contract) and [engineering & production workflow hygiene](../design-a-workflow/SKILL.md#engineering--production-workflow-hygiene)).
 - For audio/video squads without confirmed native audio input on any host model, note it in `modelWhy` and include a human listen/watch approval gate.
 
 ### 5. Submit via `squad_propose` (or emit a `clawsquads-proposal` block)
@@ -39,7 +39,7 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 - If `squad_propose` is unavailable, reply with one fenced `clawsquads-proposal` JSON block and state that the squad does not exist yet.
 
 ### 6. Verify doctor output & hand off
-- Fix all doctor **errors** and clear avoidable **warnings** (tools, timeouts, prose-unbound skills, missing projects, orphaned ephemerals, roster bloat) before re-proposing.
+- Fix all doctor **errors** and clear avoidable **warnings** (tools, prose-unbound skills, roster bloat) before re-proposing.
 - Tell the operator to approve the pending proposal in the ClawSquads tab (or follow the `## ClawSquads` note on your next turn).
 
 ---
@@ -50,10 +50,9 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 - **Scope tools explicitly per role:** declare least-privilege `tools.allow` on every ephemeral and coordinator; never leave `tools` omitted on an ephemeral.
 - **Split large plugin/MCP catalogs:** run `squad_profile_mcp` (`clawsquads profile-mcp`) for servers with >25 tools so each role receives only the tool subset it needs.
 - **Bind skills explicitly:** every skill named or implied in `purpose`/`persona` must appear as an entry in `skills[]` (file or directory ref) so it loads deterministically.
-- **Set explicit timeouts:** declare a positive `runTimeoutSeconds` on every ephemeral matched to its workload (e.g., `120`–`300` for quick checks, `600`–`1800` for builds/research).
-- **Register real `projects[]`:** point `projects[].path` at actual repository/workspace directories to anchor checkout reuse, disk budgets, and workspace boundaries.
-- **Achieve 100% workflow coverage:** every declared ephemeral must appear in at least one workflow step (`step.ephemeral` or `step.runner`). Remove unused profiles.
-- **Enforce production workflow hygiene:** bake checkout reuse, disk budgeting, independent verification, and cleanup accounting into workflow steps and notes.
+- **Treat `runTimeoutSeconds` as optional:** leave it unset unless the operator wants a run limit; never invent one.
+- **Register real `projects[]`** when the squad works in existing repositories: point `projects[].path` at actual directories.
+- **Enforce production workflow hygiene:** bake independent verification into workflow steps and notes.
 - **Verify BOTH permitted AND denied actions:** pair every positive smoke check with a negative isolation check proving unauthorized tools, paths, or targets are rejected.
 - **Reuse cross-squad services via Option B `sharedMembers`:** declare `sharedWith: ["<consumer-squad>"]` on the home member and reference it in the consumer squad's `sharedMembers[]` instead of cloning an existing agent.
 - **Evaluate overlapping roles:** audit any roster over 8 ephemerals and merge duplicates—optimize for effective coverage, not headcount.
@@ -63,9 +62,7 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 - **Do not create persistent first-class agents** when runtime-scoped ephemerals suffice.
 - **Do not grant every specialist every plugin or MCP wildcard (`*`)**, and do not pair an allow wildcard with `tools.deny` entries (denied tools can still leak into prompts).
 - **Do not describe skills only in prose** (`SKILL.md`, `skills/`, skill files) without binding them in `skills[]`.
-- **Do not omit `runTimeoutSeconds`** or set it to `0` on ephemerals.
-- **Do not leave `projects: []`** on squads with workflows or 3+ ephemerals.
-- **Do not leave orphaned specialists** that no workflow step references.
+- **Do not inject default token budgets or `runTimeoutSeconds`** the operator did not ask for.
 - **Do not claim a capability exists** until execution has been verified with real output and readback (not just config prose).
 - **Do not allow self-review** on critical, destructive, or publishing workflows.
 - **Do not pad headcount** with overlapping specialist profiles that split context without raising quality or isolation.
@@ -78,7 +75,7 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 |---|---|---|
 | **Coordinator / Lead** | `id`, `role`, `source`, `model` (verbatim available key), `tools.allow` (`DIRECTOR_ORCHESTRATOR_TOOLS` for managed), `identity`, `projects[]` | Can dispatch owned ephemerals and read/write board handoffs; denied direct execution/MCP wildcards |
 | **Domain Director** (standing specialist) | `id`, `role`, `domain`, `source`, `model`, `tools.allow` (orchestration only), owned/domain-matched `ephemerals[]` | Can spawn only its owned/domain lanes; denied sibling domain lanes |
-| **Execution Specialist** (ephemeral) | `id`, `role`, `purpose`, `owner`, `model`, `tools.allow` (least-privilege, split via `squad_profile_mcp` if >25 MCP tools), `skills[]` (if any skill referenced), `runTimeoutSeconds` (>0), `isolation` (`"runtime"` default) | Referenced in >=1 workflow step; smoke test passes permitted action and rejects out-of-scope tool/path |
+| **Execution Specialist** (ephemeral) | `id`, `role`, `purpose`, `owner`, `model`, `tools.allow` (least-privilege, split via `squad_profile_mcp` if >25 MCP tools), `skills[]` (if any skill referenced), `isolation` (`"runtime"` default); `runTimeoutSeconds` optional | Smoke test passes permitted action and rejects out-of-scope tool/path |
 | **Reviewer / Verifier** (ephemeral or standing) | Same as Execution Specialist, plus separate session/identity from producer; read-only/test tools preferred, no publish/write-to-target unless explicitly required | Runs against immutable candidate artifact + known-bad case; blocks acceptance on missing/failed check |
 | **Shared Service** (`sharedMembers`) | Consumer `sharedMembers[]`: `{ id, homeSquad, role?, domain? }`; Home member: `sharedWith: [<consumer-id>]` (or `["*"]`) | `shared-ref-missing` and `shared-ref-unauthorized` clean; valid as workflow `runner` and Workboard assignee |
 
@@ -92,12 +89,10 @@ Verify every box before calling `squad_propose`:
 - [ ] **Skills:** zero prose-only skill references; every required skill explicitly bound in `skills[]`.
 - [ ] **Tools:** zero unscoped ephemerals; least-privilege `tools.allow` per role; zero `tools.deny` overlapping allow wildcards; lean `DIRECTOR_ORCHESTRATOR_TOOLS` on managed leads/directors.
 - [ ] **Plugins / MCP:** large catalogs (>25 tools) profiled via `squad_profile_mcp` / `clawsquads profile-mcp`; no "all plugins for all agents".
-- [ ] **Timeouts:** every ephemeral has an explicit positive `runTimeoutSeconds`.
-- [ ] **Projects:** real workspace roots registered in `projects[]` (non-empty for workflow-driven or 3+ ephemeral teams).
-- [ ] **Workflow coverage:** 100% of declared ephemerals referenced by at least one workflow step; independent verifier + approval gate before publish/destructive steps.
+- [ ] **Workflow gates:** independent verifier + approval gate before publish/destructive steps.
 - [ ] **Isolation & negative tests:** verification workflow tests BOTH permitted actions AND denied actions/paths/tools.
 - [ ] **Headcount review:** overlapping roles evaluated and consolidated (`<= 8` ephemerals unless every extra lane has distinct isolation, tools, or throughput justification).
-- [ ] **Doctor clean:** zero errors; every warning either fixed or explicitly justified to the operator (including `shared-ref-*`, `ephemeral-missing-tools`, `ephemeral-missing-timeout`, `ephemeral-prose-skill-unbound`, `ephemeral-unreferenced-workflow`, `ephemeral-roster-bloat`, `squad-no-projects`).
+- [ ] **Doctor clean:** zero errors; every warning either fixed or explicitly justified to the operator (including `shared-ref-*`, `ephemeral-missing-tools`, `ephemeral-prose-skill-unbound`, `ephemeral-roster-bloat`).
 
 ## Edge Cases & Reference
 

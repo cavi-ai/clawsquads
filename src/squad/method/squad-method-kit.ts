@@ -19,8 +19,6 @@ export type DoctorFinding = {
 export type DoctorContext = {
   /** The host roster. Absent skips every host rule. */
   hostAgents?: HostAgent[];
-  /** `agents.entries.<id>.sandbox.mode` per host-source member. Absent skips `host-unsandboxed`. */
-  hostSandboxModes?: Record<string, string>;
   /**
    * `agents.entries.<id>.subagents.allowAgents` as the host config holds it: the array when the
    * host sets one, `undefined` for an agent that sets none. Absent (the whole field) skips
@@ -110,8 +108,6 @@ export type MethodRule = {
   check: (manifest: SquadManifest, ctx: DoctorContext) => RuleFinding[];
 };
 
-export const REVIEW_ROLE = /review|qa|critic|audit/i;
-export const REVIEW_STEP = /review|qa|critic|audit|\bcheck\b/i;
 export const ROUTINE_ROLE = /inbox|record|receipt|clip|filing|triage|scrape|log|archive/i;
 export const HEAVY_MODEL_RE = /(?:^|\/)(?:claude-opus|gpt-6|o1\b|o3\b|.*-ultra|.*-max)/i;
 export const LIGHT_MODEL_RE = /(?:flash|haiku|mini|hydrogen|lite|nano)/i;

@@ -241,7 +241,7 @@ describe("the Workshop view in the tab", () => {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function page() {
-  const state: Record<string, any> = { view: "#workshop", workshop: null };
+  const state: Record<string, any> = { view: "#workshop", workshop: null, sentTimers: [] };
   const SNAPSHOT: Record<string, any> = { squad: { id: "crew" }, nonce: "n" };
   const reads: Array<(body: unknown) => void> = [];
   const posts: Array<{ sent: unknown[]; answer: (body: unknown) => void }> = [];

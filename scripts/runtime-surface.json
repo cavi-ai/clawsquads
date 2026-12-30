@@ -1,0 +1,17 @@
+{
+  "dirs": [
+    "dist",
+    "assets",
+    "presets",
+    "skins",
+    "skills",
+    "skills-operator",
+    "templates",
+    "dashboards",
+    "clawclip"
+  ],
+  "files": [
+    "LICENSE",
+    "README.md"
+  ]
+}

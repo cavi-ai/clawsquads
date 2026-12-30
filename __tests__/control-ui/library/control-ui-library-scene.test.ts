@@ -350,12 +350,13 @@ describe("tab layout", () => {
     expect(load({ state: { library } }).api.renderLibrary()).toMatch(/0 pages · 0 facts · 2 clips · 0 files · \d+ tags/);
   });
 
-  it("opens on the map, under the chips and above the list, and shows only the list once Map is off", () => {
-    const closed = load({ state: { libraryMap: false } }).api.renderLibrary();
+  it("opens on the list and reader, and shows the map under the chips and above the list once Map is on", () => {
+    const closed = load().api.renderLibrary();
     expect(closed).not.toContain('id="lib-space"');
     expect(closed).toContain('data-lib-map aria-pressed="false"');
     expect(closed).toContain('class="lib-grid"');
-    const { api } = load();
+    expect(closed).toContain('id="lib-rail"');
+    const { api } = load({ state: { libraryMap: true } });
     const html = api.renderLibrary();
     expect(html.indexOf('class="lib-strip"')).toBeLessThan(html.indexOf('class="lib-space-wrap"'));
     expect(html.indexOf('id="lib-space"')).toBeLessThan(html.indexOf('class="lib-grid"'));

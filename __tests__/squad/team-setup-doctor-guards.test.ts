@@ -41,9 +41,6 @@ describe("team-setup doctor guards", () => {
         model: "anthropic/claude-sonnet-4-6",
         purpose: `Handle lane ${id}`,
       };
-      // Only 1 of 14 sets a valid positive timeout; spec-02 sets 0 (invalid) and 12 omit it.
-      if (i === 0) base.runTimeoutSeconds = 300;
-      if (i === 1) base.runTimeoutSeconds = 0;
       // Prose skill references with 0/14 explicit skills[] bindings.
       if (i === 0) base.purpose = "Follow skills/build-app/SKILL.md for builds";
       if (i === 2) base.persona = "Consult the release skill file before shipping.";
@@ -51,7 +48,7 @@ describe("team-setup doctor guards", () => {
       return base;
     });
 
-    // Only 8 of 14 ephemerals are referenced (leaving spec-09..spec-14 orphaned).
+    // Only 8 of 14 ephemerals are referenced; unreferenced profiles stay on-demand lanes.
     const workflow = {
       id: "main-flow",
       steps: [
@@ -79,34 +76,12 @@ describe("team-setup doctor guards", () => {
     expect(missingTools[0]).toMatchObject({ path: "ephemerals.0.tools" });
     expect(missingTools[13]).toMatchObject({ path: "ephemerals.13.tools" });
 
-    // 1/14 valid timeout -> 13 warnings (12 omitted + 1 set to 0).
-    const missingTimeout = result.findings.filter((f) => f.code === "ephemeral-missing-timeout");
-    expect(missingTimeout).toHaveLength(13);
-    expect(missingTimeout.map((f) => f.path)).not.toContain("ephemerals.0.runTimeoutSeconds");
-    expect(missingTimeout.map((f) => f.path)).toContain("ephemerals.1.runTimeoutSeconds");
-
     // 3 prose-only skill references with 0/14 bound skills[].
     const proseSkills = result.findings.filter((f) => f.code === "ephemeral-prose-skill-unbound");
     expect(proseSkills.map((f) => f.path)).toEqual([
       "ephemerals.0.skills",
       "ephemerals.2.skills",
       "ephemerals.4.skills",
-    ]);
-
-    // 6/14 orphaned specialists (spec-09 through spec-14).
-    const unreferenced = result.findings.filter((f) => f.code === "ephemeral-unreferenced-workflow");
-    expect(unreferenced.map((f) => f.path)).toEqual([
-      "ephemerals.8",
-      "ephemerals.9",
-      "ephemerals.10",
-      "ephemerals.11",
-      "ephemerals.12",
-      "ephemerals.13",
-    ]);
-
-    // 0 projects registered.
-    expect(result.findings.filter((f) => f.code === "squad-no-projects")).toEqual([
-      expect.objectContaining({ severity: "warn", path: "projects" }),
     ]);
 
     // >8 ephemerals roster bloat.
@@ -119,9 +94,8 @@ describe("team-setup doctor guards", () => {
     ]);
   });
 
-  it("clears every team-setup warning on a properly configured team", () => {
+  it("clears every team-setup warning without forced timeouts, projects, or workflow coverage", () => {
     const m = manifest({
-      projects: [{ id: "app", path: "/work/app" }],
       ephemerals: [
         {
           id: "coder",
@@ -130,7 +104,6 @@ describe("team-setup doctor guards", () => {
           model: "anthropic/claude-sonnet-4-6",
           tools: { allow: ["read", "write", "edit", "exec"] },
           skills: ["skills/build-app/SKILL.md"],
-          runTimeoutSeconds: 600,
         },
         {
           id: "auditor",
@@ -138,7 +111,13 @@ describe("team-setup doctor guards", () => {
           purpose: "Independently run checks and verify negative isolation cases",
           model: "anthropic/claude-sonnet-4-6",
           tools: { allow: ["read", "exec"] },
-          runTimeoutSeconds: 300,
+        },
+        {
+          id: "spare",
+          role: "researcher",
+          purpose: "On-demand lookups outside any workflow",
+          model: "anthropic/claude-sonnet-4-6",
+          tools: { allow: ["read"] },
         },
       ],
       workflows: [
@@ -164,28 +143,21 @@ describe("team-setup doctor guards", () => {
         purpose: "skilled reviewer whose skills include triage",
         model: "anthropic/claude-sonnet-4-6",
         tools: { deny: ["exec"] },
-        runTimeoutSeconds: 120,
       }],
     });
     expect(byCode(denyOnly, "ephemeral-missing-tools")).toEqual([]);
     expect(byCode(denyOnly, "ephemeral-prose-skill-unbound")).toEqual([]);
-    expect(byCode(denyOnly, "ephemeral-missing-timeout")).toEqual([]);
-    expect(byCode(denyOnly, "ephemeral-unreferenced-workflow")).toEqual([]);
-    expect(byCode(denyOnly, "squad-no-projects")).toEqual([]);
 
-    // 3 ephemerals with 0 workflows triggers squad-no-projects; 8 ephemerals does not trigger bloat, 9 does.
+    // 8 ephemerals does not trigger bloat, 9 does.
     const mkEph = (count: number) =>
       Array.from({ length: count }, (_, i) => ({
         id: `e-${i + 1}`,
         purpose: "Scoped task lane",
         model: "anthropic/claude-sonnet-4-6",
         tools: { allow: ["read"] },
-        runTimeoutSeconds: 60,
       }));
     const eight = manifest({ ephemerals: mkEph(8) });
-    expect(byCode(eight, "squad-no-projects")).toHaveLength(1);
     expect(byCode(eight, "ephemeral-roster-bloat")).toEqual([]);
-    expect(byCode(eight, "ephemeral-unreferenced-workflow")).toEqual([]);
 
     const nine = manifest({ ephemerals: mkEph(9) });
     expect(byCode(nine, "ephemeral-roster-bloat")).toHaveLength(1);

@@ -14,6 +14,7 @@ import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-
 import type { SquadNotifications } from "../../notifications.js";
 import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { commandErrorMessage } from "../../runners/claws-add-runner.js";
+import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { SquadToolError } from "../../workboard/squad-tool-context.js";
 import { resolveProvisioning } from "./squad-provisioning.js";
 import { buildSquadPlan } from "./squad-plan.js";
@@ -39,6 +40,7 @@ export type SquadApplyDeps = {
   /** What the tab's approve action runs with. */
   proposals: SquadProposalActionDeps;
   readHostConfig: () => unknown;
+  callGateway?: GatewayRpcCaller;
   /** The system agent's workspace, where its operator skills live. */
   workspaceFor: (agentId: string) => string | undefined;
   notifications?: Pick<SquadNotifications, "proposal" | "outcome">;
@@ -366,7 +368,7 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
     if (!result.ok && !result.missing) {
       await deps.notifications?.outcome(id, `Squad ${approval.squadId} could not be created. Review the proposal in ClawSquads.`, false, "apply-failed");
     }
-    const turn = await systemAgentTurn(run, { agentId: approval.agentId, squadId: approval.squadId, message: resultMessage(id, approval.squadId, result) });
+    const turn = await systemAgentTurn(run, { agentId: approval.agentId, squadId: approval.squadId, message: resultMessage(id, approval.squadId, result), callGateway: deps.callGateway });
     if (turn.code !== 0) {
       deps.logger?.warn?.(`clawsquads: the system agent's report turn for ${approval.squadId} failed: ${commandErrorMessage(turn)}`);
     }
@@ -395,7 +397,7 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
       if (!agentId || agentId === input.proposedBy || !systemAgentAccess(hostConfig, agentId).ready) return undefined;
       const workspace = deps.workspaceFor(agentId);
       if (!workspace || !(await applySkillInstalled(workspace))) return undefined;
-      track(systemAgentTurn(run, { agentId, squadId: input.squadId, message: handoffMessage(input) }).then((turn) => {
+      track(systemAgentTurn(run, { agentId, squadId: input.squadId, message: handoffMessage(input), callGateway: deps.callGateway }).then((turn) => {
         if (turn.code !== 0) deps.logger?.warn?.(`clawsquads: the system agent's turn for proposal ${input.proposalId} failed: ${commandErrorMessage(turn)}`);
       }));
       return agentId;

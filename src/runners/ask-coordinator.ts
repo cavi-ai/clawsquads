@@ -26,6 +26,8 @@
 import type { z } from "zod";
 
 import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } from "./claws-add-runner.js";
+import type { GatewayRpcCaller } from "./gateway-rpc.js";
+import { ensureVisibleRunSession } from "./run-session.js";
 import { trimmedString } from "../values.js";
 import { parseCliJsonValue, parseJsonOutput } from "../cli/cli-output.js";
 import { scopedSquadSessionKey, squadSessionKey, type SquadSessionPurpose } from "../host/session-key.js";
@@ -33,6 +35,7 @@ import { scopedSquadSessionKey, squadSessionKey, type SquadSessionPurpose } from
 export type AskLeaderDeps = {
   /** Shells `openclaw agent`; the same runner backing every other panel/CLI call. */
   run: ClawCommandRunner;
+  callGateway?: GatewayRpcCaller;
 };
 
 export type AskAgentForJsonRequest<T> = {
@@ -178,6 +181,12 @@ export async function askAgentForJson<T>(
   const timeoutSeconds = request.timeoutSeconds ?? DEFAULT_ASK_LEADER_TIMEOUT_SECONDS;
   const message = `${request.prompt}\n\n${JSON_ONLY_INSTRUCTION}`;
   const sessionKey = scopedSquadSessionKey(request.agentId, request.squadId, request.purpose);
+  await ensureVisibleRunSession(deps.callGateway, {
+    sessionKey,
+    agentId: request.agentId,
+    prefix: request.squadId,
+    title: request.purpose,
+  });
   const result = await deps.run([
     "agent",
     "--agent", request.agentId,

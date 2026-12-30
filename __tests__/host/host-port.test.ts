@@ -412,3 +412,34 @@ describe("native Workboard session board lookup", () => {
     expect(call).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("putAttachment through the Gateway", () => {
+  const upload = { cardId: "card-1", fileName: "report.md", contentBase64: Buffer.from("done\n").toString("base64") };
+  const stored = (id: string, fileName: string, createdAt: number) => ({ id, cardId: "card-1", fileName, byteSize: 5, createdAt });
+
+  it("returns the newest attachment with the uploaded name from OpenClaw's { card } reply", async () => {
+    const { port, calls } = gateway(() => ({
+      card: { id: "card-1", metadata: { attachments: [stored("old", "report.md", 1), stored("new", "report.md", 2), stored("other", "notes.md", 3)] } },
+    }));
+    expect(await port.putAttachment!(upload)).toEqual({ ok: true, value: stored("new", "report.md", 2) });
+    expect(calls.map((call) => [call.method, call.params])).toEqual([
+      ["workboard.cards.attachments.add", { id: "card-1", fileName: "report.md", contentBase64: upload.contentBase64 }],
+    ]);
+  });
+
+  it.each([
+    ["the card lists only other files", { card: { metadata: { attachments: [stored("other", "notes.md", 3)] } } }],
+    ["the card carries no attachment list", { card: { metadata: {} } }],
+    ["the reply is a bare attachment instead of the card", { attachment: stored("new", "report.md", 2) }],
+  ])("fails cleanly when %s", async (_case, reply) => {
+    const { port } = gateway(() => reply);
+    expect(await port.putAttachment!(upload)).toMatchObject({
+      ok: false, kind: "unreadable", errors: [expect.stringContaining("reported no attachment")],
+    });
+  });
+
+  it("reports a Gateway rejection as refused", async () => {
+    const { port } = gateway(() => { throw new Error("attachment too large"); });
+    expect(await port.putAttachment!(upload)).toMatchObject({ ok: false, kind: "refused", errors: [expect.stringContaining("attachment too large")] });
+  });
+});

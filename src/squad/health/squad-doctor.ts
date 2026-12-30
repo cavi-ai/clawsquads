@@ -385,7 +385,7 @@ export async function buildSyncContext(
   const hostErrors: string[] = [];
   const ctx: SyncContextFields = {};
   try {
-    ctx.board = await fetchBoardFacts(boardPortFor(manifest, { run, hostConfig: options.hostConfig, workboard: options.workboard }), manifest);
+    ctx.board = await fetchBoardFacts(boardPortFor(manifest, { run, hostConfig: options.hostConfig, workboard: options.workboard, readOnly: true }), manifest);
   } catch (error) {
     hostErrors.push(`workboard: ${formatErrorMessage(error)}`);
   }

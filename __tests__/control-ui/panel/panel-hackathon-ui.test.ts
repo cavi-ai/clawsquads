@@ -460,6 +460,7 @@ describe("renderMcpProfilerDrawer", () => {
       mcpSelectedServers: { old: true },
       mcpProbeResults: [{ name: "old" }],
       mcpServersBusy: false,
+      sentTimers: [],
     };
     const f = load(["enterSquad", "fetchMcpServers"], {
       state, SNAPSHOT: { nonce: "nonce" }, post, CATALOG_GEN: 0, CATALOG_LOADING: false,

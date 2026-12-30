@@ -84,9 +84,9 @@ type ListedSkill = { name: string; source?: string; filePath?: string };
  * by `backfillCardCost`.
  */
 function sampleOneCard(store: Ledger, now: () => number, boardId: string, card: FinishedCard, usage?: SessionUsage, prior?: LedgerRun): LedgerRun {
-  const inputTokens = usage?.inputTokens ?? prior?.inputTokens ?? 0;
-  const outputTokens = usage?.outputTokens ?? prior?.outputTokens ?? 0;
-  const tokens = usage?.tokens ?? prior?.tokens ?? 0;
+  const inputTokens = Math.max(usage?.inputTokens ?? 0, prior?.inputTokens ?? 0);
+  const outputTokens = Math.max(usage?.outputTokens ?? 0, prior?.outputTokens ?? 0);
+  const tokens = Math.max(usage?.tokens ?? 0, prior?.tokens ?? 0);
   const toolCalls = usage?.toolCalls ?? prior?.toolCalls;
   const resolvedDurationMs =
     usage?.durationMs ??
@@ -169,7 +169,9 @@ async function backfillCardCostWith(deps: Pick<LedgerSamplerDeps, "run" | "store
     ...(card.startedAt !== undefined ? { startedAt: card.startedAt } : {}),
     ...(card.completedAt !== undefined ? { completedAt: card.completedAt } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
-    tokens: existing?.tokens ?? (typeof usage.totalTokens === "number" ? usage.totalTokens : 0),
+    tokens: typeof usage.totalTokens === "number"
+      ? Math.max(existing?.tokens ?? 0, usage.totalTokens)
+      : (existing?.tokens ?? 0),
     ...(existing?.inputTokens !== undefined
       ? { inputTokens: existing.inputTokens }
       : typeof usage.input === "number"
@@ -301,10 +303,11 @@ export function createLedgerSampler(deps: LedgerSamplerDeps) {
         (existing.sessionKey === undefined || existing.sessionKey === card.sessionKey) &&
         existing.status === CARD_OUTCOME[card.status] && existing.runId === card.runId &&
         existing.completedAt === card.completedAt;
-      // agent_end may be followed by late llm_output updates, even after a nonzero sample.
+      // agent_end may be followed by late llm_output updates, even after a nonzero sample,
+      // but never downgrade totals already reconciled upward by `ledger backfill`.
       if (sameRun && existing.startedAt === card.startedAt && (!usage || (
-        usage.tokens === existing.tokens && usage.inputTokens === (existing.inputTokens ?? 0) &&
-        usage.outputTokens === (existing.outputTokens ?? 0) && (usage.toolCalls === undefined || usage.toolCalls === existing.toolCalls) &&
+        usage.tokens <= existing.tokens && usage.inputTokens <= (existing.inputTokens ?? 0) &&
+        usage.outputTokens <= (existing.outputTokens ?? 0) && (usage.toolCalls === undefined || usage.toolCalls === existing.toolCalls) &&
         (usage.model === undefined || usage.model === existing.model) &&
         (usage.durationMs === undefined || usage.durationMs === existing.durationMs)
       ))) continue;

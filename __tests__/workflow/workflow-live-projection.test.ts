@@ -23,26 +23,26 @@ import { loadTab } from "../helpers/tab-script.js";
 function makeManifest(): { manifest: SquadManifest; workflow: SquadWorkflow } {
   const parsed = parseSquadManifest({
     schemaVersion: 1,
-    id: "career-ops",
-    sharedDir: "/srv/career-ops/shared",
-    privateRoot: "/srv/career-ops/private",
-    coordinator: { id: "margaret", role: "coordinator" },
+    id: "alpha-squad",
+    sharedDir: "/srv/alpha-squad/shared",
+    privateRoot: "/srv/alpha-squad/private",
+    coordinator: { id: "lead", role: "coordinator" },
     specialists: [],
     workflows: [
       {
-        id: "apply-batch",
+        id: "batch-apply",
         name: "Apply batch",
         steps: [
-          { id: "source", title: "Pick roles and record QC", runner: "margaret" },
-          { id: "answers", title: "Match every form question to a stored answer", runner: "margaret", needs: ["source"] },
+          { id: "source", title: "Pick roles and record QC", runner: "lead" },
+          { id: "answers", title: "Match every form question to a stored answer", runner: "lead", needs: ["source"] },
           {
             id: "go",
-            title: "Send Franco one table and collect his go and any missing answers",
-            runner: "margaret",
+            title: "Send operator one table and collect his go and any missing answers",
+            runner: "lead",
             needs: ["answers"],
             approval: { prompt: "Submit these roles? Send any missing answers with your go." },
           },
-          { id: "fill", title: "Fill the approved forms", runner: "margaret", needs: ["go"] },
+          { id: "fill", title: "Fill the approved forms", runner: "lead", needs: ["go"] },
         ],
       },
     ],
@@ -72,7 +72,7 @@ function stepCard(manifest: SquadManifest, workflow: SquadWorkflow, run: number,
   return {
     id: `c-${run}-${stepId}`,
     title: stepId,
-    agentId: "margaret",
+    agentId: "lead",
     status,
     updatedAt: 100,
     labels,
@@ -89,9 +89,9 @@ function loadWorkflowTab(manifest: SquadManifest, workflow: SquadWorkflow, live:
     SNAPSHOT: {
       nonce: "n1",
       configured: true,
-      squad: { id: manifest.id, name: "Career Ops" },
+      squad: { id: manifest.id, name: "Alpha Squad" },
       manifest,
-      members: [{ id: "margaret", tier: "coordinator", identity: { name: "Margaret" } }],
+      members: [{ id: "lead", tier: "coordinator", identity: { name: "Lead" } }],
       ephemerals: [],
       workflowRevisions: { [workflow.id]: revision },
     },
@@ -167,7 +167,7 @@ describe("workflow live projection and gate state sync", () => {
     const live = await buildLiveData(manifest, {}, { run: workboardCli([card]) });
     if (!live.cards.ok) throw new Error(live.cards.reason);
     expect(live.cards.data.list).toMatchObject([{ id: card.id, awaitingApproval: true }]);
-    expect(live.cards.data.byMember.margaret?.counts).toEqual({ blocked: 1 });
+    expect(live.cards.data.byMember.lead?.counts).toEqual({ blocked: 1 });
     expect(live.cards.data.pendingApprovals).toMatchObject([{ cardId: card.id }]);
 
     const tab = loadWorkflowTab(manifest, workflow, live);

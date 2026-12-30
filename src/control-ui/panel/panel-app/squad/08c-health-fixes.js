@@ -4,10 +4,8 @@ import { startModelSuggest } from "./04b-empty-catalog.js";
 import { renderStaffingCheckItems, renderSyncBlock, staffingChecksModel, teamCheckModel } from "./08b-team-check-model.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { post, toast } from "../core/11-read-form.js";
-import { confirmDanger } from "../core/11c-danger-confirm.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 
-export var DEFAULT_EPHEMERAL_TIMEOUT_SECONDS = 300;
 var PROSE_SKILL_REF_RE = /[\w./@-]+\/SKILL\.md\b|[\w./@-]+\.skill\b/gi;
 
 function normalizeSkillRef(ref) {
@@ -90,22 +88,6 @@ export function buildHealthFixManifest(manifest, fixKind, targetId) {
   }
   var next = JSON.parse(JSON.stringify(manifest));
   var ephs = next.ephemerals;
-  if (fixKind === "set-timeout") {
-    var timed = 0;
-    for (var i = 0; i < ephs.length; i++) {
-      var e = ephs[i];
-      if (!e) continue;
-      if (targetId !== "*" && e.id !== targetId) continue;
-      if (typeof e.runTimeoutSeconds === "number" && e.runTimeoutSeconds > 0) continue;
-      e.runTimeoutSeconds = DEFAULT_EPHEMERAL_TIMEOUT_SECONDS;
-      timed += 1;
-    }
-    if (!timed) return { error: "No matching ephemerals needed a timeout." };
-    var timeoutSummary = targetId === "*"
-      ? "Set " + DEFAULT_EPHEMERAL_TIMEOUT_SECONDS + "s timeout on " + timed + (timed === 1 ? " ephemeral." : " ephemerals.")
-      : "Set " + DEFAULT_EPHEMERAL_TIMEOUT_SECONDS + "s timeout on " + safeDisplayName(targetId) + ".";
-    return { manifest: next, summary: timeoutSummary, changed: timed };
-  }
   if (fixKind === "bind-skills") {
     var updatedEphs = 0;
     var boundTotal = 0;
@@ -132,17 +114,6 @@ export function buildHealthFixManifest(manifest, fixKind, targetId) {
       ? "Bound " + boundTotal + (boundTotal === 1 ? " skill" : " skills") + " across " + updatedEphs + (updatedEphs === 1 ? " ephemeral." : " ephemerals.")
       : "Bound " + boundTotal + (boundTotal === 1 ? " skill" : " skills") + " on " + safeDisplayName(targetId) + ".";
     return { manifest: next, summary: skillSummary, changed: updatedEphs };
-  }
-  if (fixKind === "remove-ephemeral") {
-    var kept = [];
-    var removed = 0;
-    for (var r = 0; r < ephs.length; r++) {
-      if (ephs[r] && ephs[r].id === targetId) { removed += 1; continue; }
-      kept.push(ephs[r]);
-    }
-    if (!removed) return { error: "Ephemeral " + targetId + " was not found." };
-    next.ephemerals = kept;
-    return { manifest: next, summary: "Removed ephemeral " + safeDisplayName(targetId) + ".", changed: removed };
   }
   return { error: "Unknown health fix: " + String(fixKind || "") };
 }
@@ -172,26 +143,14 @@ function groupMeta(code) {
   if (code === "ephemeral-missing-tools") {
     return { title: "Ephemerals missing a tool policy", hint: "Scope each ephemeral to least-privilege tools so it does not inherit the full host catalog." };
   }
-  if (code === "ephemeral-missing-timeout") {
-    return { title: "Ephemerals missing a run timeout", hint: "Set a positive runTimeoutSeconds so spawned runs cannot hang indefinitely." };
-  }
   if (code === "ephemeral-prose-skill-unbound") {
     return { title: "Unbound skills referenced in prose", hint: "Bind referenced skill paths into skills[] so they load reliably at runtime." };
-  }
-  if (code === "ephemeral-unreferenced-workflow") {
-    return { title: "Ephemerals outside workflows", hint: "Keep profiles available for on-demand runs or add them to a workflow step." };
   }
   if (code === "ephemeral-missing-model") {
     return { title: "Ephemerals missing a model", hint: "Assign an explicit provider/model key so spawns are not blocked." };
   }
   if (code === "model-unknown" || code === "model-tier-waste" || code === "provider-monoculture") {
     return { title: humanizeCode(code), hint: "Review model assignments across the squad to match cost, availability, and diversity." };
-  }
-  if (code === "host-unsandboxed") {
-    return { title: "Unsandboxed host agents", hint: "Adopted host agents keep their host sandbox setting. Review squad sandbox settings if needed." };
-  }
-  if (code === "squad-no-projects") {
-    return { title: "No project roots registered", hint: "Register at least one project directory so workflows anchor workspace boundaries." };
   }
   if (code === "broad-lead-tools") {
     return { title: "Lead tool allowlist is broad", hint: "Narrow tools.allow on coordinators and directors that delegate to ephemeral profiles." };
@@ -253,28 +212,19 @@ export function groupDoctorFindings(findings, manifest) {
 
 function groupHeaderActions(group, manifest, busy) {
   var code = group.code;
-  var count = group.items.length;
   var acts = [];
   if (code === "ephemeral-missing-tools") {
     acts.push(actionBtn("Profile MCP tools", gotoAttr("/add=mcp"), "btn sm"));
-  } else if (code === "ephemeral-missing-timeout") {
-    acts.push(actionBtn("Set " + DEFAULT_EPHEMERAL_TIMEOUT_SECONDS + "s on all (" + count + ")", 'data-health-fix="set-timeout:*"', "btn sm", busy));
   } else if (code === "ephemeral-prose-skill-unbound") {
     var bindable = group.items.filter(function (entry) { return entry.unboundSkills.length > 0; }).length;
     if (bindable > 0) acts.push(actionBtn("Bind all skills (" + bindable + ")", 'data-health-fix="bind-skills:*"', "btn sm", busy));
-  } else if (code === "ephemeral-unreferenced-workflow") {
-    acts.push(actionBtn("Open Workflows", 'data-subtab="workflows:dag"', "btn ghost sm"));
   } else if (code === "ephemeral-missing-model" || code === "model-unknown" || code === "model-tier-waste" || code === "provider-monoculture") {
     acts.push(actionBtn("Suggest models", 'data-health-suggest-models="1"', "btn sm"));
-  } else if (code === "host-unsandboxed") {
-    acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
   } else if (/^openshell-/.test(code)) {
     acts.push(actionBtn("OpenShell policies", 'data-move="guard"', "btn sm"));
     acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
   } else if (code === "sandbox-worker-tools") {
     acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
-  } else if (code === "squad-no-projects") {
-    acts.push(actionBtn("Add project", gotoAttr("/node=squad"), "btn sm"));
   } else if (code === "broad-lead-tools") {
     acts.push(actionBtn("Profile MCP tools", gotoAttr("/add=mcp"), "btn ghost sm"));
   } else if (manifest && manifest.coordinator && manifest.coordinator.id && !group.items.some(function (entry) { return entry.target; })) {
@@ -289,11 +239,6 @@ function itemActions(code, entry, busy) {
   if (code === "ephemeral-missing-tools") {
     if (target && target.kind === "ephemeral") acts.push(actionBtn("Edit tools", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
     acts.push(actionBtn("Profile MCP", gotoAttr("/add=mcp"), "btn ghost sm"));
-  } else if (code === "ephemeral-missing-timeout") {
-    if (target && target.kind === "ephemeral") {
-      acts.push(actionBtn("Set " + DEFAULT_EPHEMERAL_TIMEOUT_SECONDS + "s", 'data-health-fix="' + esc("set-timeout:" + target.id) + '"', "btn ghost sm", busy));
-      acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-    }
   } else if (code === "ephemeral-prose-skill-unbound") {
     if (target && target.kind === "ephemeral") {
       if (entry.unboundSkills.length > 0) {
@@ -301,18 +246,9 @@ function itemActions(code, entry, busy) {
       }
       acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
     }
-  } else if (code === "ephemeral-unreferenced-workflow") {
-    if (target && target.kind === "ephemeral") {
-      acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-      acts.push(actionBtn("Remove", 'data-health-remove-eph="' + esc(target.id) + '"', "btn ghost sm health-btn-danger", busy));
-    }
   } else if (code === "ephemeral-missing-model") {
     if (target && target.kind === "ephemeral") acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
     acts.push(actionBtn("Suggest models", 'data-health-suggest-models="' + esc(target ? "profile:" + target.id : "row") + '"', "btn ghost sm"));
-  } else if (code === "host-unsandboxed") {
-    if (target && (target.kind === "member" || target.kind === "ephemeral")) {
-      acts.push(actionBtn("Open " + target.label, gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-    }
   } else if (code === "broad-lead-tools") {
     if (target && target.kind === "member") acts.push(actionBtn("Edit " + target.label, gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
     acts.push(actionBtn("Profile MCP", gotoAttr("/add=mcp"), "btn ghost sm"));
@@ -415,17 +351,6 @@ export async function runHealthFix(spec) {
   toast(built.summary, "ok");
   render();
   void poll();
-}
-
-export async function askRemoveEphemeral(ephId) {
-  if (!ephId || state.healthFixBusy) return;
-  var label = safeDisplayName(ephId);
-  var ok = await confirmDanger({
-    title: "Remove " + label + "?",
-    message: "No workflow step references this profile. Removing it also makes it unavailable for on-demand runs.",
-    confirmLabel: "Remove " + label,
-  });
-  if (ok) await runHealthFix("remove-ephemeral:" + ephId);
 }
 
 /** Jumps to Members → Roster and starts the shared model-suggestion flow. */

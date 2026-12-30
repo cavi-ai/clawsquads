@@ -31,11 +31,11 @@ export async function ensureVisibleRunSession(
   try {
     const created = await callGateway<{ entry?: SessionEntry }>("sessions.create", { ...target, displayName }, options);
     const entry = created?.entry;
-    if (!entry?.sessionId || entry.label?.trim() || entry.displayName?.trim() || entry.subject?.trim() || entry.autoLabel?.trim()) return;
-    // Creation adopts an existing session as-is. The host projects autoLabel below operator titles.
+    if (!entry?.sessionId || entry.label?.trim() || entry.displayName?.trim() || entry.subject?.trim()) return;
+    // Creation adopts an existing session as-is; patching `label` clears isSystemCreatedSessionRow in the sidebar.
     await callGateway("sessions.patch", {
       ...target, expectedSessionId: entry.sessionId, expectedLifecycleRevision: entry.lifecycleRevision ?? null,
-      autoLabel: displayName,
+      label: displayName,
     }, options);
   } catch {
     // Best-effort: never block launching the agent turn if session pre-registration is unavailable.
