@@ -69,6 +69,10 @@ export function hasRuntimeToolPolicy(profile: SquadManifest["ephemerals"][number
   );
 }
 
+export function collectorRunsAsCaller(profile: SquadManifest["ephemerals"][number]): boolean {
+  return hasRuntimeToolPolicy(profile) || Boolean(profile.owner && !hasEphemeralBacking(profile));
+}
+
 export function isRuntimeScopedProfile(profile: SquadManifest["ephemerals"][number]): boolean {
   return (
     Boolean(

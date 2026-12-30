@@ -178,6 +178,9 @@ export const HOST_RULES: readonly MethodRule[] = [
       const def = resolveHostSwarmConfig(ctx.hostConfig, m.coordinator.id).defaultAgentId;
       if (!def) return [];
       const defId = normalizeAgentId(def);
+      if (defId !== def.toLowerCase()) {
+        return [{ path: "coordinator", message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not a valid agent ID` }];
+      }
       if (defId.includes("-eph-") || listEphemeralBackings(m).some((b) => b.agentId === defId)) {
         return [{
           path: "coordinator",
@@ -185,16 +188,26 @@ export const HOST_RULES: readonly MethodRule[] = [
           fix: "set tools.swarm.defaultAgentId to a dedicated non-backing worker agent or clear it",
         }];
       }
-      const rawAllow = ctx.hostDelegation?.[m.coordinator.id] ?? recordOrEmpty(agentEntry(ctx.hostConfig, m.coordinator.id)?.subagents).allowAgents;
-      if (Array.isArray(rawAllow)) {
-        const allow = rawAllow.filter((v): v is string => typeof v === "string");
-        if (defId !== normalizeAgentId(m.coordinator.id) && !allow.includes("*") && !allow.some((id) => normalizeAgentId(id) === defId)) {
-          return [{
-            path: "coordinator",
-            message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not permitted by coordinator ${JSON.stringify(m.coordinator.id)}'s subagents.allowAgents, so collector spawns omitting agentId will fail`,
-            fix: `add ${JSON.stringify(def)} to agents.entries.${m.coordinator.id}.subagents.allowAgents or clear tools.swarm.defaultAgentId`,
-          }];
-        }
+      const coordinator = m.coordinator.id;
+      const defaults = recordOrEmpty(recordOrEmpty(recordOrEmpty(ctx.hostConfig).agents).defaults);
+      const rawAllow = ctx.hostDelegation?.[coordinator] ?? recordOrEmpty(agentEntry(ctx.hostConfig, coordinator)?.subagents).allowAgents
+        ?? recordOrEmpty(defaults.subagents).allowAgents;
+      const allow = Array.isArray(rawAllow)
+        ? rawAllow.flatMap((id) => typeof id === "string" && id.trim() ? [id.trim()] : [])
+        : [coordinator];
+      if (!allow.includes("*") && !allow.some((id) => normalizeAgentId(id) === defId)) {
+        return [{
+          path: "coordinator",
+          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not permitted by coordinator ${JSON.stringify(coordinator)}'s subagents.allowAgents, so collector spawns omitting agentId will fail`,
+          fix: `add ${JSON.stringify(def)} to agents.entries.${coordinator}.subagents.allowAgents or clear tools.swarm.defaultAgentId`,
+        }];
+      }
+      if (defId !== normalizeAgentId(coordinator) && ctx.hostAgents && !ctx.hostAgents.some(({ id }) => normalizeAgentId(id) === defId)) {
+        return [{
+          path: "coordinator",
+          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is missing from the OpenClaw agent registry`,
+          fix: "set tools.swarm.defaultAgentId to a configured worker or clear it",
+        }];
       }
       return [];
     },

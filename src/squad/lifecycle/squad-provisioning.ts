@@ -7,13 +7,14 @@ import { parseJsonOutput } from "../../cli/cli-output.js";
 import { configuredAgentModel } from "../../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { agentEntry, hostDefaultBackend, hostSandboxFacts, OPEN_SHELL_IMAGE, OPEN_SHELL_SETUP, openshellPlugin, usesOpenShell } from "../../host/host-sandbox.js";
+import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
 import {
   baselinePolicyPath, creationPolicyError, formatOpenShellRemediation, lintOpenShellPolicyFile, lintOpenShellPolicyYaml,
   renderBaselineOpenShellPolicy, requiredLandlock, writeBaselineOpenShellPolicy, writeSquadOpenShellPolicies,
 } from "../../host/openshell/openshell-policy.js";
 import { openshellProbe } from "../../host/run-readiness.js";
 import { listFirstClassMembers, listSharedMembers, squadHostBoundary, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { applyBackingConfig, backingApprovalMessage, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { applyBackingConfig, backingApprovalMessage, collectorRunsAsCaller, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { profilesForCaller, runtimeLaneToolGrants } from "../../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { enforceLocalRoutes, verifyModelRoutes } from "../routing/model-routing.js";
@@ -39,6 +40,10 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
     backings,
     runtimeLaneTools: (id) => runtimeLaneToolGrants(profilesForCaller(manifest, id)),
     hasCallableLanes: (id) => profilesForCaller(manifest, id).length > 0,
+    allowSelfCollectorTarget: (id) => {
+      const swarm = resolveHostSwarmConfig(hostConfig, id);
+      return swarm.enabled && Boolean(swarm.defaultAgentId) && profilesForCaller(manifest, id).some(collectorRunsAsCaller);
+    },
     sharedMemberIds: listSharedMembers(manifest).map((ref) => ref.id),
   });
   return { manifest, hostConfig, hostBoundary: squadHostBoundary(manifest), attachedIds, backings, missingBackings, defaultBackend, patch };

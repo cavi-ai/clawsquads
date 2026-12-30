@@ -167,6 +167,8 @@ export type BuildMemberConfigPatchOptions = {
   runtimeLaneTools?: (agentId: string) => readonly string[];
   /** True when a member has callable ephemeral lanes (triggers `delegationMode: "prefer"`). */
   hasCallableLanes?: (agentId: string) => boolean;
+  /** True when a lane must name its own agent to override the host's Swarm default. */
+  allowSelfCollectorTarget?: (agentId: string) => boolean;
   /** Authorized cross-squad shared service member ids the consumer coordinator may spawn. */
   sharedMemberIds?: readonly string[];
 };
@@ -180,10 +182,9 @@ export type BuildMemberConfigPatchOptions = {
 function memberSubagents(
   action: Exclude<SquadConfiguredAction, { kind: "attach" }>,
   actions: SquadConfiguredAction[],
-  backings: NonNullable<BuildMemberConfigPatchOptions["backings"]>,
-  hasCallableLanes?: (agentId: string) => boolean,
-  sharedMemberIds?: readonly string[],
+  options: BuildMemberConfigPatchOptions,
 ): SquadMemberSubagents {
+  const { backings = [], hasCallableLanes, sharedMemberIds, allowSelfCollectorTarget } = options;
   const backing = backingIdsForMember(backings, action);
   // Sorted, not in action order: `plan` walks the roster while `apply` groups created members before
   // attaches, so an unsorted list would make the previewed patch differ from the written one for a
@@ -198,7 +199,7 @@ function memberSubagents(
   const others = dedupe([...localOthers, ...shared]).sort();
   const prefer = others.length > 0 || backing.length > 0 || hasCallableLanes?.(action.agentId) === true;
   return {
-    allowAgents: [...others, ...backing],
+    allowAgents: [...others, ...backing, ...(allowSelfCollectorTarget?.(action.agentId) ? [action.agentId] : [])],
     ...(prefer ? { delegationMode: "prefer" as const } : {}),
     ...(backing.length > 0 ? { delegateToolsTo: [...backing], delegateToolsWithoutOwnAllowlist: true } : {}),
   };
@@ -221,7 +222,7 @@ export function buildMemberConfigPatch(
     const grant = memberToolGrants(action);
     const delegation =
       action.kind !== "attach"
-        ? { subagents: memberSubagents(action, actions, options.backings ?? [], options.hasCallableLanes, options.sharedMemberIds) }
+        ? { subagents: memberSubagents(action, actions, options) }
         : {};
     const sandboxed =
       action.kind !== "attach" ? Boolean(action.sharedMountConfig) : options.hostSandboxed?.(action.agentId) === true;

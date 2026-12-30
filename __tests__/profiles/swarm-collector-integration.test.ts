@@ -20,6 +20,7 @@ import {
   evaluateLaneToolCall,
   resolveDirectorToolsAllow,
 } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
+import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { squadReadiness } from "../../src/squad/health/squad-readiness.js";
 import { resolveSquadPolicy } from "../../src/squad/lifecycle/squad-provisioning.js";
@@ -37,6 +38,7 @@ type ToolHookHandler = (
 function makeHookHarness(
   manifest: SquadManifest,
   hostConfig?: Record<string, unknown>,
+  run?: ClawCommandRunner,
 ): ToolHookHandler {
   let handler: ToolHookHandler | undefined;
   const api = {
@@ -60,6 +62,7 @@ function makeHookHarness(
       manifest.ephemerals.some((e) => e.id === profileId) ? [manifest] : [],
     readHostConfig: () => hostConfig,
     onLaneSpawn: () => {},
+    run,
   };
   registerEphemeralSpawnHook(api, deps);
   if (!handler) throw new Error("before_tool_call hook was not registered");
@@ -85,6 +88,27 @@ describe("OpenClaw Swarm collector integration", () => {
       enabled: false,
       defaultAgentId: "",
     });
+  });
+
+  it.each(["sessions_spawn", "sessions_*", "group:sessions"])("honors a %s denial before granting the collector reader", (deny) => {
+    const manifest = mustParse({
+      schemaVersion: 1,
+      id: "swarm-squad",
+      sharedDir: "/srv/swarm/shared",
+      privateRoot: "/srv/swarm/private",
+      sandbox: { enabled: true, backend: "openshell" },
+      coordinator: { id: "lead", tools: { allow: ["read", "sessions_spawn"], deny: [deny] } },
+    });
+    const { tools } = resolveSquadPolicy(manifest, {}).patch.agents.entries.lead!;
+    expect(tools.allow).not.toContain("agents_wait");
+    expect(tools.sandbox?.tools.allow).not.toContain("agents_wait");
+    expect(evaluateDirectorToolCall(manifest, manifest.coordinator, "agents_wait").allowed).toBe(false);
+
+    if (deny === "sessions_spawn") {
+      manifest.coordinator.tools!.allow!.push("agents_wait");
+      expect(resolveSquadPolicy(manifest, {}).patch.agents.entries.lead?.tools.allow).toContain("agents_wait");
+      expect(evaluateDirectorToolCall(manifest, manifest.coordinator, "agents_wait").allowed).toBe(true);
+    }
   });
 
   it("grants agents_wait for sandboxed open members and narrow directors with sessions_spawn unless denied", () => {
@@ -241,6 +265,80 @@ describe("OpenClaw Swarm collector integration", () => {
     ) as { block?: boolean; blockReason?: string };
     expect(blocked.block).toBe(true);
     expect(blocked.blockReason).toContain("workspace");
+
+    const ctx = { agentId: "lead", sessionKey: "agent:lead:main" };
+    const scoped = { label: "eph:scout", task: "Read file", collect: true, agentId: "   " };
+    const implicit = await makeHookHarness(manifest)({ toolName: "sessions_spawn", params: scoped }, ctx);
+    expect(implicit).toMatchObject({ params: { label: expect.stringContaining("scout") } });
+    expect(implicit).not.toHaveProperty("params.agentId");
+    expect(await backingHandler({ toolName: "sessions_spawn", params: scoped }, ctx))
+      .toMatchObject({ params: { agentId: "lead" } });
+    expect(await backingHandler({ toolName: "sessions_spawn", params: { ...scoped, agentId: backing!.agentId } }, ctx))
+      .toMatchObject({ block: true, blockReason: expect.stringContaining("workspace") });
+
+    expect(resolveSquadPolicy(manifest, hostWithBackingDefault).patch.agents.entries.lead?.subagents?.allowAgents)
+      .toContain("lead");
+    expect(resolveSquadPolicy(manifest, {}).patch.agents.entries.lead?.subagents?.allowAgents)
+      .not.toContain("lead");
+  });
+
+  it("verifies the default worker for plain and labelled collectors in a local-only squad", async () => {
+    const manifest = mustParse({
+      schemaVersion: 1,
+      id: "local-squad",
+      sharedDir: "/srv/local/shared",
+      privateRoot: "/srv/local/private",
+      modelRouting: "local-only",
+      coordinator: { id: "lead", model: "local/lead" },
+      ephemerals: [{ id: "scout", purpose: "Research." }],
+    });
+    const run: ClawCommandRunner = async () => { throw new Error("Target must be admitted before consulting model routes."); };
+    const handler = makeHookHarness(manifest, { tools: { swarm: { defaultAgentId: "outside-worker" } } }, run);
+    for (const label of [undefined, "eph:scout"]) {
+      expect(await handler({ toolName: "sessions_spawn", params: { task: "Research", label, collect: true } },
+        { agentId: "lead", sessionKey: "agent:lead:main" }))
+        .toMatchObject({ block: true, blockReason: "Local only requires a target in this squad." });
+    }
+  });
+
+  it("pins the assigned local model for the inherited worker in prefer-local squads", () => {
+    const manifest = mustParse({
+      schemaVersion: 1,
+      id: "prefer-local-squad",
+      sharedDir: "/srv/prefer/shared",
+      privateRoot: "/srv/prefer/private",
+      modelRouting: "prefer-local",
+      coordinator: { id: "lead", model: "local/lead" },
+      specialists: [{ id: "builder", model: "local/code" }],
+    });
+    const handler = makeHookHarness(manifest, {
+      tools: { swarm: { defaultAgentId: "builder" } },
+      agents: { defaults: { subagents: { model: "remote/default" } }, entries: { builder: { model: "local/code" } } },
+    });
+    expect(handler({ toolName: "sessions_spawn", params: { task: "Build", collect: true } }, { agentId: "lead" }))
+      .toMatchObject({ params: { agentId: "builder", model: "local/code" } });
+  });
+
+  it("applies the host's effective allowlist and roster to the Doctor default worker check", () => {
+    const manifest = mustParse({
+      schemaVersion: 1,
+      id: "doc-squad",
+      sharedDir: "/srv/doc/shared",
+      privateRoot: "/srv/doc/private",
+      coordinator: { id: "lead", role: "lead" },
+    });
+    const findIssue = (defaultAgentId: string, own?: string[], inherited?: string[]) => runSquadDoctor(manifest, {
+      hostConfig: {
+        tools: { swarm: { defaultAgentId } },
+        agents: { defaults: { subagents: { allowAgents: inherited } }, entries: { lead: { subagents: { allowAgents: own } } } },
+      },
+      hostAgents: [{ id: "lead" }, { id: "helper" }],
+    }).findings.find((finding) => finding.code === "swarm-default-agent-invalid");
+    expect(findIssue("helper")?.message).toContain("subagents.allowAgents");
+    expect(findIssue("helper", undefined, [" HELPER "])).toBeUndefined();
+    expect(findIssue("lead", [], ["*"])?.message).toContain("subagents.allowAgents");
+    expect(findIssue("helper", [" * "])).toBeUndefined();
+    expect(findIssue("missing-worker", ["*"])?.message).toContain("agent registry");
   });
 
   it("reports swarm-disabled, swarm-default-agent-invalid, and swarm-spawn-depth warnings", () => {
@@ -299,5 +397,14 @@ describe("OpenClaw Swarm collector integration", () => {
     expect(line).toContain("never poll or sessions_send to a collector");
     const notes = formatStepCardNotes({ id: "s1", title: "Research", runner: "lead", ephemeral: "scout", inputs: ["a.md"], outputs: ["b.md"] });
     expect(parseStepCardNotes(notes ?? "")).toMatchObject({ profile: "scout", inputs: ["a.md"], outputs: ["b.md"] });
+  });
+
+  it("reads the Workboard lane marker independently of its instructions", () => {
+    const prefix = 'Lane: the lane scout does this step, not you. Call sessions_spawn once with label exactly "eph:';
+    const instructions = '". Wait for the lane and deliver its output.';
+    const notes = `${prefix}scout${instructions}\nRead the report.\nInputs: report.md`;
+    expect(parseStepCardNotes(notes)).toEqual({ profile: "scout", text: "Read the report.", inputs: ["report.md"] });
+    const mismatch = `${prefix}other${instructions}`;
+    expect(parseStepCardNotes(mismatch)).toEqual({ text: mismatch });
   });
 });

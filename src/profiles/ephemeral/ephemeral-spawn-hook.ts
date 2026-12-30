@@ -15,11 +15,12 @@
 
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
+import { readStringParam } from "openclaw/plugin-sdk/param-readers";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { configuredAgentModel, configuredChildModel, modelFallbacks } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
-import { appliedBackingIssue, hasEphemeralBacking, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
+import { appliedBackingIssue, collectorRunsAsCaller, hasEphemeralBacking, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
 import { formatToolArgRule, SCOPED_LANE_LABEL_PREFIX, type LaneSpawnRequest } from "./lane-runtime-enforce.js";
 import { formatInlineRuntimeSkills, isExplicitSkillPath, resolveRuntimeProfileSkills } from "../profile-skills.js";
@@ -143,17 +144,17 @@ function collectorParamIssue(params: Record<string, unknown>, profile?: SquadEph
   return undefined;
 }
 
-function effectiveCollectorTarget(
-  deps: EphemeralSpawnHookDeps,
+function applyCollectorDefault(
   params: Record<string, unknown>,
-  caller?: string,
+  defaultAgentId: string,
+  pinnedCaller?: string,
 ): string | undefined {
-  if (typeof params.agentId === "string" && params.agentId.trim()) return params.agentId.trim();
-  if (params.collect === true) {
-    const def = resolveHostSwarmConfig(deps.readHostConfig?.(), caller).defaultAgentId;
-    if (def) return def;
+  if (!defaultAgentId || params.agentId !== undefined) return;
+  const normalized = normalizeAgentId(defaultAgentId);
+  if (!pinnedCaller && normalized !== defaultAgentId.toLowerCase()) {
+    return `tools.swarm.defaultAgentId contains invalid agentId ${JSON.stringify(defaultAgentId)}.`;
   }
-  return undefined;
+  params.agentId = pinnedCaller ?? normalized;
 }
 
 /** What every lane reads before its task: what it is, that it holds no card, and what its reply must carry. */
@@ -466,18 +467,33 @@ export function registerEphemeralSpawnHook(
     if (event.toolName !== SPAWN_TOOL_NAME && event.toolName !== "sessions_create") {
       return undefined;
     }
-    const params = event.params ?? {};
+    const params = { ...event.params };
     if (typeof params.label === "string" && params.label.trim().startsWith(SCOPED_LANE_LABEL_PREFIX)) {
       return { block: true, blockReason: 'Start scoped lanes with label "eph:<profile>".' };
     }
-    const rawTarget = effectiveCollectorTarget(deps, params, ctx?.agentId);
-    if (rawTarget) {
-      const issue = checkSpawnTarget(deps, rawTarget, ctx?.agentId, event.toolName, params);
+    const explicitTarget = readStringParam(params, "agentId");
+    if (explicitTarget) {
+      params.agentId = explicitTarget;
+      const issue = checkSpawnTarget(deps, explicitTarget, ctx?.agentId, event.toolName, params);
       if (issue) return { block: true, blockReason: issue };
+    } else {
+      delete params.agentId;
     }
+    const swarmDefault = event.toolName === SPAWN_TOOL_NAME && params.collect === true && !explicitTarget
+      ? resolveHostSwarmConfig(deps.readHostConfig?.(), ctx?.agentId).defaultAgentId
+      : "";
     // Independent sessions use native spawn routing, but their labels are ordinary titles.
     const parsed = event.toolName === SPAWN_TOOL_NAME ? parseProfileLabel(params.label) : undefined;
     if (!parsed) {
+      const defaultIssue = applyCollectorDefault(params, swarmDefault);
+      if (defaultIssue) return { block: true, blockReason: defaultIssue };
+      const rawTarget = typeof params.agentId === "string" ? params.agentId : undefined;
+      const inheritedTarget = rawTarget && !explicitTarget;
+      if (inheritedTarget) {
+        const issue = checkSpawnTarget(deps, rawTarget, ctx?.agentId, event.toolName, params);
+        if (issue) return { block: true, blockReason: issue };
+      }
+      const update = inheritedTarget ? { params } : undefined;
       const own = deps.router.squadFor(ctx?.agentId);
       if (rawTarget) {
         const claim = findNativeAgentClaim(deps.listManifests(), normalizeAgentId(rawTarget));
@@ -503,7 +519,7 @@ export function registerEphemeralSpawnHook(
           const policy = checkLaneModelPolicy(deps, agentId, model, params);
           if (policy && "block" in policy) return policy;
           if (model === undefined) {
-            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, params) : undefined;
+            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, params) : update;
           }
           const sameRoute = (route: unknown) => exactLaneModel(route) && exactLaneModel(model) && laneModelKey(route) === laneModelKey(model);
           const nativeRoute = event.toolName === "sessions_create"
@@ -518,7 +534,7 @@ export function registerEphemeralSpawnHook(
             const next = { ...params, model };
             return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, next) : { params: next };
           }
-          return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : undefined;
+          return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : update;
         }
       }
       if (own?.modelRouting === "local-only") return checkLocalSpawn(own, ctx?.agentId, params);
@@ -526,7 +542,7 @@ export function registerEphemeralSpawnHook(
         const model = preferredSpawnModel(own, params, deps.readHostConfig?.(), ctx.agentId);
         if (model) return { params: { ...params, model } };
       }
-      return undefined;
+      return update;
     }
     const squad = resolveSpawnSquad(deps, ctx?.agentId, parsed.profileId);
     if (!squad.ok) {
@@ -542,22 +558,14 @@ export function registerEphemeralSpawnHook(
       return { block: true, blockReason: decision.reason };
     }
     const profile = squad.manifest.ephemerals.find((entry) => entry.id === decision.profileId)!;
-    if (decision.params.collect === true && decision.params.agentId === undefined && (hasRuntimeToolPolicy(profile) || profile.owner) && ctx?.agentId) {
-      decision.params.agentId = ctx.agentId;
-    }
-    const target = decision.params.agentId;
-    if (typeof target === "string" && target !== params.agentId) {
+    const defaultIssue = applyCollectorDefault(decision.params, swarmDefault, collectorRunsAsCaller(profile) ? ctx?.agentId : undefined);
+    if (defaultIssue) return { block: true, blockReason: defaultIssue };
+    const target = typeof decision.params.agentId === "string" ? decision.params.agentId : undefined;
+    if (target && target !== explicitTarget) {
       const issue = checkSpawnTarget(deps, target, ctx?.agentId, event.toolName, decision.params);
       if (issue) return { block: true, blockReason: issue };
     }
-    const collectorTarget = typeof target === "string"
-      ? target
-      : effectiveCollectorTarget(deps, decision.params, ctx?.agentId);
-    if (typeof target !== "string" && collectorTarget) {
-      const issue = checkSpawnTarget(deps, collectorTarget, ctx?.agentId, event.toolName, decision.params);
-      if (issue) return { block: true, blockReason: issue };
-    }
-    const targetAgentId = collectorTarget ? normalizeAgentId(collectorTarget) : ctx?.agentId;
+    const targetAgentId = target ? normalizeAgentId(target) : ctx?.agentId;
     const lanePolicy = checkLaneModelPolicy(deps, targetAgentId, decision.params.model, decision.params, ctx?.agentId);
     if (lanePolicy && "block" in lanePolicy) return lanePolicy;
     if (lanePolicy) decision.params.model = lanePolicy.model;
