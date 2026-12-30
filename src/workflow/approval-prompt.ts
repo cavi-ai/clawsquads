@@ -1,4 +1,5 @@
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
+import type { NotificationState } from "../ledger/ports/notification-state.js";
 import type { SavedDirectApproval } from "./direct/direct-state.js";
 import { approvalKey, type PendingWorkflowApproval } from "./workflow-run.js";
 
@@ -12,15 +13,23 @@ export const decisionKey = (gate: ReviewGate) => "runId" in gate
 export const bindingFor = (squad: string, gate: ReviewGate) =>
   JSON.stringify([squad, gate.workflowId, gate.stepId, decisionKey(gate)]);
 
+export function approvalPromptTarget(db: NotificationState, squad: string, gate: ReviewGate, key: string) {
+  return db.target(`gate:${key}`, squad)?.target ??
+    (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
+    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined);
+}
+
 /** Only the prompt owner applies a live decision. Never take a host request ID from the page. */
 export async function submitPendingDecision(
   deps: PromptDeps, squad: string, gate: ReviewGate, approved: boolean,
 ): Promise<PanelActionResult | undefined> {
   if (deps.approvalVia === "prompt") return;
-  const receipt = deps.ledger?.notificationState()?.prompt(bindingFor(squad, gate));
+  const db = deps.ledger?.notificationState();
+  if (!db) return;
+  const key = bindingFor(squad, gate);
+  const receipt = db.prompt(key);
   if (!receipt || !receipt.attempts || receipt.expires <= (deps.now ?? Date.now)()) return;
   if (!receipt.id) return { ok: false, errors: ["The approval request is opening. Try again in a moment."] };
   if (!deps.resolveWorkflowPrompt) return { ok: false, errors: ["Resolve the active request in OpenClaw."] };
-  await deps.resolveWorkflowPrompt(receipt.id, approved);
-  return { ok: true, decisionSent: true };
+  return deps.resolveWorkflowPrompt(receipt.id, approved, approvalPromptTarget(db, squad, gate, key));
 }

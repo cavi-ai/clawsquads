@@ -10,7 +10,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { activeSessionSquad, type SessionLookup } from "../workboard/squad-tool-context.js";
-import { isWorkboardSessionKey } from "../squad/squad-registry.js";
+import { isAuthorizedSharedRef, isWorkboardSessionKey } from "../squad/squad-registry.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
 import { approvalBinding, approvalKey, heldApproval, readBoardCards, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval } from "./workflow-run.js";
 
@@ -32,6 +32,11 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
 
 export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
   const block = (blockReason: string) => ({ block: true, blockReason });
+  const targetCanUseBoard = (manifest: SquadManifest, member: string) => {
+    const home = deps.squadForMember(member);
+    return home?.id === manifest.id || (isAuthorizedSharedRef(home, manifest, member) &&
+      deps.isAuthorizedConsumer?.(member, manifest.id) !== false);
+  };
 
   async function readBoard(manifest: SquadManifest) {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,6 +78,7 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
       const workflow = manifest ? listWorkflows(manifest).find((entry) => entry.id === workflowId) : undefined;
       const step = workflow?.steps.find((entry) => entry.id === stepId);
       if (!manifest || !workflow || !step?.approval || step.runner !== member) return undefined;
+      if (!targetCanUseBoard(manifest, member)) return undefined;
       const cards = await readBoard(manifest);
       // Without the board there is no prompt to offer; squad_assign still creates the card blocked until approved.
       if (!cards) return undefined;
@@ -100,6 +106,7 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
             if (decision !== "allow-once" && decision !== "deny") return;
             const current = caller ? await activeSessionSquad(deps, ctx) : deps.squadForMember(member);
             if (current?.id !== manifest.id || current.modelRouting === "local-only") return;
+            if (!targetCanUseBoard(current, member)) return;
             const latest = listWorkflows(current).find((entry) => entry.id === workflowId);
             if (!latest || workflowRevision(latest) !== binding.revision) return;
             if (deps.ledger.listWorkflowApprovals(filter).filter((row) => row.step === step.id).at(-1)?.id !== previous) return;

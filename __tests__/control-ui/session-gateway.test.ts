@@ -62,6 +62,27 @@ it("refuses a rotated workflow session before creating any card", async () => {
   }
 }, 120_000);
 
+it("refuses to resolve a live tab approval after its conversation resets", async () => {
+  const { call, session, decide } = await sessionGateway();
+  const squadId = "studio";
+  const status = () => call<SquadStatusResponse>("clawsquads.squad.status", { squadId });
+  await call("clawsquads.workflow.start", { squadId, workflowId: "publish", session });
+  const pendingGate = async () => (await status()).squad?.pendingApprovals?.[0];
+  await expect.poll(pendingGate, { timeout: 15_000 }).toMatchObject({ approvalId: expect.any(String) });
+  const gate = await pendingGate();
+  if (!gate || gate.runId) throw new Error("Expected a board approval");
+  const { approvalId, workflowId, stepId, run, revision, cardId, updatedAt } = gate;
+  const { entry } = await call<{ entry: typeof session }>("sessions.reset", { key: session.sessionKey });
+  expect([entry.sessionId, entry.lifecycleRevision]).not.toEqual([session.sessionId, session.lifecycleRevision]);
+  await expect.poll(() => call("sessions.describe", { key: session.sessionKey, agentId: session.agentId }), { timeout: 10_000 })
+    .toMatchObject({ session: { sessionId: entry.sessionId, lifecycleRevision: entry.lifecycleRevision } });
+
+  await expect(decide({ workflowId, stepId, run, revision, cardId, updatedAt }).then(result => result.decisionSent))
+    .rejects.toThrow(/conversation for this approval has changed/i);
+  expect(await call("plugin.approval.list")).toMatchObject([{ id: approvalId }]);
+  expect(await pendingGate()).toMatchObject({ cardId, approvalId });
+}, 120_000);
+
 it("routes run-only decisions through OpenClaw and releases tab review when no reviewer is connected", async ({ onTestFinished }) => {
   const { call, session, start, decide, ledgerPath, disconnectReviewer } = await sessionGateway();
   const workflow = { workflowId: "publish", engine: "direct" };

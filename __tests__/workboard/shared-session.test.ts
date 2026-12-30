@@ -46,6 +46,34 @@ it.for([
   );
 });
 
+it("rechecks the shared target's grant independently of the caller's grant", async ({ onTestFinished }) => {
+  const { home, alpha } = baseSquads();
+  const registry = await writeRegistry([home, {
+    ...alpha, board: { adapter: "internal" },
+    sharedMembers: [...alpha.sharedMembers!, { id: "sage", homeSquad: home.id }],
+    workflows: [{ id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish?" } }] }],
+  }]);
+  const router = routerFor(registry);
+  const ledger = openLedger(path.join(await makeTempDir("assign-gate-"), "ledger.sqlite"));
+  onTestFinished(() => ledger.close());
+  const check = workflowAssignGate({
+    squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger,
+  });
+  const ctx = { sessionKey: `agent:scout:clawsquads:${alpha.id}:card:brief` };
+  const event = { toolName: "squad_assign", params: { member: "sage", workflow: "ship", step: "publish" } };
+  const request = await check(event, ctx);
+  if (!request || !("requireApproval" in request)) throw new Error("Expected the shared target to offer approval");
+
+  await fs.writeFile(registry.get(home.id)!.path, JSON.stringify({
+    ...home, specialists: home.specialists.map(member => member.id === "sage" ? { ...member, sharedWith: [] } : member),
+  }));
+  expect(router.isAuthorizedConsumer("scout", alpha.id)).toBe(true);
+  await request.requireApproval.onResolution("allow-once");
+  expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toEqual([]);
+  expect(await check(event, ctx)).toBeUndefined();
+});
+
 it("keeps shared work on the authorized board through follow-up and recording", async ({ onTestFinished }) => {
   const { home, alpha, beta } = baseSquads();
   const registry = await writeRegistry([home, alpha, beta]);

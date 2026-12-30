@@ -15,6 +15,7 @@ import type { SquadProposalStore } from "../squad/proposals/squad-proposals.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import type { CreateSquadResult } from "../squad/lifecycle/create-squad.js";
 import type { Ledger } from "../ledger/store.js";
+import type { NoticeTarget } from "../ledger/ports/notification-state.js";
 import type { writeManifestAtomic } from "../manifest/manifest-write.js";
 import type { createSquadCard, startSquadCardViaGateway, upsertBoard } from "../workboard/workboard-runner.js";
 
@@ -25,9 +26,9 @@ export type LiveCardBrief = { id: string; title: string; status: string; /** The
 export type PanelActionDeps = {
   run: ClawCommandRunner;
   approvalVia?: "prompt";
-  resolveWorkflowPrompt?: (id: string, approved: boolean) => Promise<void>;
+  resolveWorkflowPrompt?: (id: string, approved: boolean, target: NoticeTarget | undefined) => Promise<PanelActionResult>;
   /** Supplied only by a session-bound gateway request. */
-  authorizeAssignment?: () => Promise<import("../ledger/ports/notification-state.js").NoticeTarget | undefined>;
+  authorizeAssignment?: () => Promise<NoticeTarget | undefined>;
   queueGuardRetry?: (denial: import("../ledger/ledger-types.js").LedgerGuardDenial) => boolean;
   /** Set by the clip storage owner, never accepted from action arguments. */
   clipIngest?: { idempotencyKey: string; reconcile: boolean };

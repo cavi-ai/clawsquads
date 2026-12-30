@@ -430,6 +430,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       host,
       proposalOutcome: notifications.outcome,
       onBoardRead: notifications.onBoardRead,
+      resolveWorkflowPrompt: notifications.resolveWorkflowPrompt,
       workboardSessionBoard,
       checkBoard: notifications.checkBoard,
       registry,

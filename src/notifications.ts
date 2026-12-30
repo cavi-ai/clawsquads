@@ -3,7 +3,7 @@
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../api.js";
 import type { PanelActionResult } from "./actions/types.js";
 import { sha256 } from "./ledger/ledger-rows.js";
-import type { NoticeGeneration, NotificationState, PendingNotice } from "./ledger/ports/notification-state.js";
+import type { NoticeGeneration, NoticeTarget, NotificationState, PendingNotice } from "./ledger/ports/notification-state.js";
 import type { Ledger } from "./ledger/store.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "./manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "./runners/claws-add-runner.js";
@@ -21,7 +21,7 @@ import type { SavedDirectApproval } from "./workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "./workflow/workflow-gates.js";
 import { formatWorkflowProposalDetail, proposalDigest, type PendingWorkflowProposal } from "./workflow/workflow-proposals.js";
 import { approvalTitle, hasWorkflowApprovalLabel, readBoardCards, withWorkflowRunLock, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval, type WorkflowBoardCard } from "./workflow/workflow-run.js";
-import { bindingFor, decisionKey, type ReviewGate } from "./workflow/approval-prompt.js";
+import { approvalPromptTarget, bindingFor, decisionKey, type ReviewGate } from "./workflow/approval-prompt.js";
 export { bindingFor, type ReviewGate } from "./workflow/approval-prompt.js";
 
 type Origin = Pick<OpenClawPluginToolContext, "agentId" | "sessionKey" | "sessionId" | "backgroundRun" | "inputProvenance">;
@@ -86,8 +86,7 @@ export function sessionNotice(
   { target, text, local, systemEvent, noticeType, viewVersion, data, presentation }: PendingNotice,
   generation: NoticeGeneration | undefined,
 ): NoticeParams | undefined {
-  if (!generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
-      generation.sessionId !== target.sessionId || generation.lifecycleRevision !== target.lifecycleRevision) return undefined;
+  if (!generation || !sameSession(target, generation)) return undefined;
   return {
     generation,
     idempotencyKey: sha256(`clawsquads:${id}`),
@@ -150,9 +149,7 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (existing.expires > now) return rt.retry(key, existing.expires - now, () => rt.checkBoard(squad));
   }
   const promptRoute = `gate:${key}`;
-  let bound = db.target(promptRoute, squad)?.target ??
-    (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
-    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined);
+  let bound = approvalPromptTarget(db, squad, gate, key);
   // An internal write publishes the card before the assigning transaction binds its session.
   if (!bound && !("runId" in gate) && gate.cardId) {
     bound = await withWorkflowRunLock(squad, gate.workflowId, async () => db.target(`card:${gate.cardId}`, squad)?.target);
@@ -417,8 +414,7 @@ function createNotificationTransport(
   async function enqueueQuietEvent(db: NotificationState, id: string, target: PendingNotice["target"], systemEvent: string | undefined, contextKey: string) {
     if (!systemEvent || db.hasNotice(id)) return;
     const generation = await api.runtime.system.captureSessionGeneration({ agentId: target.agentId, sessionKey: target.sessionKey });
-    if (isStopped() || db.hasNotice(id) || !generation || generation.agentId !== target.agentId || generation.sessionKey !== target.sessionKey ||
-        generation.sessionId !== target.sessionId || generation.lifecycleRevision !== target.lifecycleRevision) return;
+    if (isStopped() || db.hasNotice(id) || !generation || !sameSession(target, generation)) return;
     api.runtime.system.enqueueSystemEvent(systemEvent, {
       agentId: generation.agentId, sessionKey: generation.sessionKey, contextKey, replace: true,
     });
@@ -633,6 +629,14 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
   return {
     checkBoard,
     captureSession: capture,
+    async resolveWorkflowPrompt(id: string, approved: boolean, target: NoticeTarget | undefined): Promise<PanelActionResult> {
+      if (target && !sameSession(target, await capture(target))) {
+        return { ok: false, errors: ["The conversation for this approval has changed. Try again after the request expires."] };
+      }
+      await deps.callGateway("approval.resolve", { kind: "plugin", id, decision: approved ? "allow-once" : "deny" },
+        { scopes: ["operator.approvals"], fallbackToCli: false });
+      return { ok: true, decisionSent: true };
+    },
     async canDecideCard(origin: Origin, squad: string, cardId: string) {
       const route = state()?.target(`card:${cardId}`, squad)?.target;
       if (!route || !isChatOrigin(origin) || stopped) return false;
