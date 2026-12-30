@@ -1,4 +1,4 @@
-import { workboardExecution } from "../../host/host-port.js";
+import { workboardDirWorkspacePath, workboardExecution } from "../../host/host-port.js";
 import { parseStepCardNotes } from "../../squad/squad-workflow.js";
 import { cardOutcome } from "../../workboard/card-outcome.js";
 import { isWorkflowApprovalHeld } from "../../workflow/workflow-run.js";
@@ -17,6 +17,8 @@ export function cardDetail(card: Record<string, unknown>) {
   const summary = card.status === "review" ? reviewSummary : result;
   if (summary) detail.summary = summary;
   for (const key of ["agentId", "notes"] as const) if (str(card[key]) !== undefined) detail[key] = str(card[key]);
+  const workspacePath = workboardDirWorkspacePath(card);
+  if (workspacePath !== undefined) detail.workspacePath = workspacePath;
   const { sessionKey } = workboardExecution(card);
   if (typeof sessionKey === "string") detail.sessionKey = sessionKey;
   const notes = str(card.notes);

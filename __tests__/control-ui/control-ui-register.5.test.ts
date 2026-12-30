@@ -500,7 +500,12 @@ describe("?card=<id>", () => {
 
   it("answers a card's detail from the board read itself: no workboard show, the notes read into a brief, without the claim", async () => {
     const calls: string[][] = [];
-    const { routes } = boardPanel({ cards: [record("c1")] }, calls);
+    const card = record("c1");
+    const workspacePath = "/repos/app";
+    const { routes } = boardPanel({ cards: [{
+      ...card,
+      metadata: { ...card.metadata, automation: { workspace: { kind: "dir", path: workspacePath } } },
+    }] }, calls);
     expect(await open(routes, "c1")).toEqual({
       status: 200,
       body: {
@@ -509,6 +514,7 @@ describe("?card=<id>", () => {
           id: "c1", title: "Write the brief", status: "review", priority: "high", agentId: "member-two", notes: NOTES,
           brief: { text: "Use the style guide.", profile: "scout", inputs: ["docs/spec.md", "docs/voice.md"], outputs: ["docs/brief.md"], check: "The brief fits one page." },
           labels: ["workflow:launch"],
+          workspacePath,
           sessionKey: "agent:member-two:workboard:c1", createdAt: 10, updatedAt: 30, startedAt: 12, completedAt: 29, attempts: 2,
           events: [{ kind: "status", at: 29, fromStatus: "running", toStatus: "review" }, { kind: "status", at: 12, fromStatus: "ready", toStatus: "running" }],
           answer: "Brief written.",

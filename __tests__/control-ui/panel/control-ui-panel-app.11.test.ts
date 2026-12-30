@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fitRow as tsFitRow, maxRowChars as tsMaxRowChars } from "../../../src/control-ui/graph/graph-layout.js";
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
+import { cardDetail } from "../../../src/control-ui/register/card-detail.js";
 import { laneLine } from "../../../src/squad/squad-workflow.js";
 import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 
@@ -487,12 +488,17 @@ describe("Save as skill (card drawer, a done card)", () => {
     expect(doneHtml).toContain("Save as skill for Vale");
     expect(doneHtml).toContain('class="btn ghost sm" data-teach-open="1"');
     expect(doneHtml).toContain("Skill Workshop skill for Vale");
-    const projectHtml = load(
-      { cardDetail: { id: "c1", card: doneCard({ workspacePath: "/repos/app" }) } },
-      [{ id: "app", name: "Demo App", path: "/repos/app" }],
-    ).renderCardDrawer();
+    const project = { id: "app", name: "Example App", path: "/repos/app" };
+    const projectDetail = { id: "c1", card: cardDetail({
+      ...doneCard(),
+      metadata: { automation: { workspace: { kind: "dir", path: project.path } } },
+    }) };
+    const projectHtml = load({ cardDetail: projectDetail }, [project]).renderCardDrawer();
     expect(projectHtml).toContain("Save as project skill");
-    expect(projectHtml).toContain("Demo App/.agents/skills/");
+    expect(projectHtml).toContain("Example App/.agents/skills/");
+    const projectForm = load({ cardDetail: projectDetail, teachFor: "c1" }, [project]).renderCardDrawer();
+    expect(projectForm).toContain("Save project skill");
+    expect(projectForm).toContain("Example App/.agents/skills/");
     const readyHtml = load({ cardDetail: { id: "c1", card: doneCard({ status: "ready" }) } }).renderCardDrawer();
     expect(readyHtml).not.toContain("data-teach-open");
   });

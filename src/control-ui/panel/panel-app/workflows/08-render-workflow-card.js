@@ -301,7 +301,8 @@ function renderWorkflowGradePanel(workflowId) {
     for (var si = 0; si < g.suggestions.length; si++) {
       var s = g.suggestions[si];
       var attrs = ' data-grade-id="' + esc(g.id) + '" data-grade-suggestion="' + esc(s.id) + '" data-wf-id="' + esc(workflowId) + '"' + (entry.suggestionBusy ? " disabled" : "");
-      var verb = s.kind === "workflow_patch" ? "Draft change" : s.kind === "skill_patch" ? "Update skill" : "";
+      var verb = s.kind === "workflow_patch" ? "Draft change" : "";
+      if (s.kind === "skill_patch") verb = s.skillName?.trim() ? "Update skill" : "Create skill";
       var route = s.kind === "policy_change" ? '<button type="button" class="btn ghost sm" data-move="guard">Review policy</button>' :
         s.kind === "model_change" && (SNAPSHOT.members || []).some(function (member) { return member.id === s.target; })
           ? '<button type="button" class="btn ghost sm" data-goto="' + esc("/node=" + encodeURIComponent(s.target)) + '">Review model</button>' : "";
