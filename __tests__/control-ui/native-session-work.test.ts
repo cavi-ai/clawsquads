@@ -28,6 +28,7 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
     const slot = page.locator(".side-panel__panel").filter({ has: panel });
     const accept = panel.getByRole("button", { name: "Accept result" });
     await accept.waitFor();
+    expect(await panel.getByText("Guard", { exact: true }).count()).toBe(0);
     expect(await slot.evaluate(node => getComputedStyle(node).display)).toBe("flex");
     const divider = page.getByLabel("Resize side panel", { exact: true }).filter({ visible: true });
     for (const width of [790, 460, 340, 790]) {
@@ -103,6 +104,21 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
     await notice.getByRole("button", { name: "Open Squad" }).click();
     await panel.waitFor();
 
+    await draft.fill("Prepare a summary");
+    await panel.getByRole("button", { name: "Assign", exact: true }).click();
+    await panel.getByText(/^Assigned to editor\./).waitFor();
+    expect(await draft.inputValue()).toBe("");
+    const cards = await board.listCards("studio");
+    if (!cards.ok) throw new Error(cards.errors.join(", "));
+    const assigned = cards.value.filter(card => card.title === "Prepare a summary");
+    expect(assigned).toMatchObject([{ agentId: "editor" }]);
+    const destination = db.prepare("SELECT target FROM notice_targets WHERE board = 'studio' AND ref = ?")
+      .get(`card:${assigned[0]!.id}`);
+    expect(JSON.parse(String(destination?.target))).toMatchObject({ sessionId: session.sessionId, sessionKey: session.sessionKey });
+
+    // The dashboard belongs to this conversation. Open its panel before pinning widgets.
+    await page.getByRole("button", { name: "Add side panel tab", exact: true }).click();
+    await page.locator(".side-panel-type-menu__item").filter({ hasText: "Dashboard" }).click();
     await call("board.update", { ...target, ops: [{ kind: "tab_create", tabId: "squad", title: "Studio Ops" }] });
     for (const [name, pluginKind] of [["overview", SQUAD_OVERVIEW_PLUGIN_KIND], ["workflows", SQUAD_WORKFLOWS_PLUGIN_KIND]]) {
       await call("board.widget.put", {
@@ -110,11 +126,23 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
         placement: { tabId: "squad", size: "lg" },
       });
     }
-    await page.goto(url.replace("/chat?", "/dashboard?"));
-    await page.getByRole("tab", { name: "Studio Ops" }).click();
-    await page.locator(".cs-native-widget").getByRole("heading", { name: "Studio Ops", exact: true }).waitFor();
+    const overview = page.locator(".cs-native-widget").getByRole("heading", { name: "Studio Ops", exact: true });
     const start = page.getByRole("button", { name: "Start Publish report" });
-    await start.waitFor();
+    try {
+      await overview.waitFor();
+      await start.waitFor();
+      // OpenClaw only displays the tab strip for boards with multiple tabs.
+      await call("board.update", { ...target, ops: [{ kind: "tab_create", tabId: "notes", title: "Notes" }] });
+      await page.getByRole("tab", { name: "Notes", exact: true }).click();
+      await overview.waitFor({ state: "hidden" });
+      await page.getByRole("tab", { name: "Studio Ops" }).click();
+      await overview.waitFor();
+      await start.waitFor();
+    } catch (error) {
+      const tabs = await page.getByRole("tab").allTextContents();
+      const panels = await page.locator(".side-panel__panel:visible").allInnerTexts();
+      throw new Error(JSON.stringify({ tabs, panels: panels.map(text => text.slice(0, 400)), errors }), { cause: error });
+    }
     expect(await start.isEnabled()).toBe(true);
     expect(errors).toEqual([]);
   }, 145_000,
