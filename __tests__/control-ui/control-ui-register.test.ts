@@ -100,7 +100,7 @@ describe("registerControlUiPanel", () => {
       surface: "tab",
       label: "ClawSquads",
       path: PANEL_PATH,
-      icon: "users",
+      icon: "workflow",
     });
     expect(descriptors.slice(1)).toEqual([
       { id: "squad-overview", surface: "widget", label: "Squad overview", requiredScopes: ["operator.read"] },

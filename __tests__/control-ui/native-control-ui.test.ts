@@ -232,7 +232,7 @@ describe("native Control UI plugin", () => {
     } as unknown as Document;
 
     try {
-      const panels = new Map<string, { id: string; label: string; mount: Function }>();
+      const panels = new Map<string, { id: string; label: string; icon?: string; mount: Function }>();
       const accessories = new Map<string, { id: string; placement: string; mount: Function }>();
       const widgets = new Map<string, { id: string; label: string; mount: Function }>();
       const requests: Array<{ method: string; params?: Record<string, unknown> }> = [];
@@ -319,7 +319,7 @@ describe("native Control UI plugin", () => {
         },
         ui: {
           registerNoticeView: () => () => {},
-          registerPanel: (p: { id: string; label: string; mount: Function }) => {
+          registerPanel: (p: { id: string; label: string; icon?: string; mount: Function }) => {
             panels.set(p.id, p);
             return () => panels.delete(p.id);
           },
@@ -339,6 +339,7 @@ describe("native Control UI plugin", () => {
       const dispose = activate(host);
       expect(panels.has("squad")).toBe(true);
       expect(panels.get("squad")?.label).toBe("Squad");
+      expect(panels.get("squad")?.icon).toBe("workflow");
       expect(accessories.get("squad-chip")?.placement).toBe("session-header");
       expect([...widgets.keys()].sort()).toEqual(["squad-overview", "workflow-dag"]);
 

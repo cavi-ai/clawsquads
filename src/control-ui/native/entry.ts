@@ -11,7 +11,7 @@ export function activate(host: ControlUiHost) {
     host.ui.registerPanel({
       id: "squad",
       label: "Squad",
-      icon: "users",
+      icon: "workflow",
       mount: (container, ctx) => mountSquadPanel(container, ctx),
     }),
     host.ui.registerAccessory({

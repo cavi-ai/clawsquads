@@ -184,9 +184,9 @@ function registerPanelDescriptors(api: OpenClawPluginApi): void {
     label: "ClawSquads",
     group: "control",
     path: PANEL_PATH,
-    // "users" is one of the host's known sidebar icon names (ui/src/components/icons.ts); an
-    // unknown name would just fall back to a generic icon, so this squad-of-agents tab claims it.
-    icon: "users",
+    // "workflow" is a built-in host sidebar icon (ui/src/components/icons.ts) that does not
+    // collide with the People route's "users" icon.
+    icon: "workflow",
   });
   api.session.controls.registerControlUiDescriptor({
     id: "squad-overview",
