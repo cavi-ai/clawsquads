@@ -22,11 +22,11 @@ export { computeWaves, findDanglingNeeds, findWorkflowCycle, type WorkflowStep }
 
 /** The first line of a lane step's card: who does the step and the call that starts it. */
 export const laneLine = (id: string) =>
-  `Lane: the lane ${id} does this step, not you. Call sessions_spawn once with label exactly "eph:${id}". The lane sees only the task you write, not this card: say what to make, give it every input (a full path it can read, or the text) and the full path for each output, and ask it to reply with the paths it wrote. Leave this line, your card id and your claim token out of the task. Wait for the lane to report back (sessions_yield when you have it; do not poll), check what it made against the rest of this card, then call workboard_complete. If the spawn is refused or the lane cannot do the step, call workboard_block with the reason; do not do the step yourself.`;
+  `Lane: the lane ${id} does this step, not you. Call sessions_spawn once with label exactly "eph:${id}". The lane sees only the task you write, not this card: say what to make, give it every input (a full path it can read, or the text) and the full path for each output, and ask it to reply with the paths it wrote. Leave this line, your card id and your claim token out of the task. Wait for the lane to report back (sessions_yield for announcing spawns, or agents_wait / awaited agents.run when using collect: true; never poll or sessions_send to a collector), check what it made against the rest of this card, then call workboard_complete. If the spawn is refused or the lane cannot do the step, call workboard_block with the reason; do not do the step yourself.`;
 const LANE_HANDOFF_LINE = "Lane handoff: you read the inputs and attach the outputs, because the lane cannot. Put the input text in the lane's task and attach what it returns.";
 const contextLine = (id: string) =>
   `Consult ${id} for private context only. You own this step. Read the inputs yourself. Call sessions_spawn with label exactly "eph:${id}". Send only a focused question and any decisions explicitly approved for storage. Ask for relevant approved conclusions or an empty result, without further delegation. Never send any child this card, its id, your claim token or private notes. Wait for the reply without polling. Call any named specialist directly. Do the work, verify and deliver the outputs yourself, then call workboard_complete. If a required check is blocked, call workboard_block with the reason.`;
-const LANE_LINE = /^Lane: the lane (\S+) does this step, not you\. /;
+const LANE_LINE = /^Lane: the lane ([a-z0-9][a-z0-9-]*) does this step, not you\. Call sessions_spawn once with label exactly "eph:\1"\. /;
 const CONTEXT_LINE = /^Consult (\S+) for private context only\. /;
 const SAVED_PROFILE_LINE = /^Profile: spawn eph:(\S+)\s*$/;
 
@@ -69,8 +69,7 @@ export function parseStepCardNotes(notes: string): StepCardBrief {
       brief.ephemeralMode = "context";
       continue;
     }
-    const lane = LANE_LINE.exec(line)?.[1];
-    const profile = lane && line === laneLine(lane) ? lane : SAVED_PROFILE_LINE.exec(line)?.[1];
+    const profile = LANE_LINE.exec(line)?.[1] ?? SAVED_PROFILE_LINE.exec(line)?.[1];
     const field = /^(Inputs|Outputs|Verify): (.+)$/.exec(line);
     if (profile) brief.profile = profile;
     else if (field?.[1] === "Inputs") brief.inputs = files(field[2]!);

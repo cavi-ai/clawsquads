@@ -131,7 +131,7 @@ describe("applyBackingConfig", () => {
     expect(draft.agents.entries["squad-alpha-eph-ableton"]).toEqual({
       workspace,
       memory: { search: { enabled: false, rememberAcrossConversations: false } },
-      tools: { profile: "full", allow: ["ableton__get_track_info", "ableton__set_tempo"], deny: ["exec"] },
+      tools: { profile: "full", swarm: false, allow: ["ableton__get_track_info", "ableton__set_tempo"], deny: ["exec"] },
       subagents: { allowAgents: [] },
     });
   });
@@ -162,6 +162,7 @@ describe("applyBackingConfig", () => {
       sandbox: { mode: "all", scope: "session", workspaceAccess: "rw", backend: "openshell" },
       tools: {
         profile: "full",
+        swarm: false,
         allow: ["ableton__get_track_info", "ableton__set_tempo"],
         deny: ["exec"],
         sandbox: {

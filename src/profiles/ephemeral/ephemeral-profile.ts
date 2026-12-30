@@ -13,6 +13,7 @@
 // `applied` is not advice. ephemeral-spawn-hook.ts injects these fields into the spawn call itself,
 // so a run gets them whether or not the model remembered to pass them.
 import path from "node:path";
+import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { backingAgentId, hasEphemeralBacking } from "./ephemeral-backing.js";
 import { ephemeralSpawnIssue, effortToThinking, listFirstClassMembers, type SquadEphemeral, type SquadManifest, type ToolArgRule } from "../../manifest/squad-manifest.js";
 
@@ -173,6 +174,21 @@ export const matchesAnyToolPattern = (toolName: string, patterns: readonly strin
 
 export const allowsMcpTools = (patterns: readonly string[] | undefined): boolean =>
   Boolean(patterns?.some((p) => p.includes("__") || p.trim() === "*"));
+
+/** Whether the caller's spawn permission warrants the implicit collector reader grant. */
+export function allowsSpawnCollectors(
+  allow: readonly string[] | undefined,
+  deny: readonly string[] | undefined,
+): boolean {
+  const permits = toolPolicy.createToolPolicyMatcher({ deny: deny && [...deny] });
+  if (matchesAnyToolPattern("sessions_spawn", deny) || matchesAnyToolPattern("agents_wait", deny) ||
+      !permits("sessions_spawn") || !permits("agents_wait")) return false;
+  if (allow === undefined) return true;
+  return (
+    matchesAnyToolPattern("sessions_spawn", allow) ||
+    (allow.length > 0 && toolPolicy.createToolPolicyMatcher({ allow: [...allow] })("sessions_spawn"))
+  );
+}
 
 export function expandMcpToolNames(list: readonly string[]): string[] {
   return [...new Set(list.filter((entry) => entry.trim().length > 0).flatMap((entry) => {

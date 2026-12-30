@@ -15,10 +15,12 @@
 
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
+import { readStringParam } from "openclaw/plugin-sdk/param-readers";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { configuredAgentModel, configuredChildModel, modelFallbacks } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
-import { appliedBackingIssue, hasEphemeralBacking, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
+import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
+import { appliedBackingIssue, collectorRunsAsCaller, hasEphemeralBacking, hasRuntimeToolPolicy, isOwnedBackingWorkspace, listEphemeralBackings } from "./ephemeral-backing.js";
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
 import { formatToolArgRule, SCOPED_LANE_LABEL_PREFIX, type LaneSpawnRequest } from "./lane-runtime-enforce.js";
 import { formatInlineRuntimeSkills, isExplicitSkillPath, resolveRuntimeProfileSkills } from "../profile-skills.js";
@@ -114,12 +116,58 @@ export type SpawnDecision =
  * spawn naming a profile that does not exist is blocked rather than run unconfigured: silently
  * running it would produce exactly the unbounded subagent the profile existed to prevent.
  */
+function collectorBriefLines(params: Record<string, unknown>): string[] {
+  if (params.collect !== true) return [];
+  return [
+    "Collector mode: one-shot run (sessions_send is unsupported; deliver a complete final answer in this turn).",
+    "Approvals: operator approval prompts are disabled in collectors; any action needing approval is denied immediately — report denials clearly.",
+    "Result size: final answers over 100 KB are truncated (resultTruncated: true); write larger reports to a file and return its path.",
+    ...(params.outputSchema !== undefined
+      ? ["Structured output: submit the final value matching outputSchema through the structured_output tool (at most one retry after validation failure)."]
+      : []),
+  ];
+}
+
+function collectorParamIssue(params: Record<string, unknown>, profile?: SquadEphemeral): string | undefined {
+  if (params.collect !== true) {
+    if (params.outputSchema !== undefined || params.groupId !== undefined) {
+      return "Swarm parameters outputSchema and groupId require collect: true.";
+    }
+    return undefined;
+  }
+  if (profile && (params.runtime === "acp" || (params.runtime === undefined && profile.runtime === "acp"))) {
+    return `Ephemeral profile ${JSON.stringify(profile.id)} uses runtime "acp", which is incompatible with Swarm collector mode (collect: true supports native OpenClaw sub-agents only).`;
+  }
+  if (params.thread === true || params.visible === true || params.mode === "session") {
+    return "Swarm collector spawns (collect: true) do not support thread, visible, or session mode.";
+  }
+  return undefined;
+}
+
+function applyCollectorDefault(
+  params: Record<string, unknown>,
+  defaultAgentId: string,
+  pinnedCaller?: string,
+): string | undefined {
+  if (!defaultAgentId || params.agentId !== undefined) return;
+  const normalized = normalizeAgentId(defaultAgentId);
+  if (!pinnedCaller && normalized !== defaultAgentId.toLowerCase()) {
+    return `tools.swarm.defaultAgentId contains invalid agentId ${JSON.stringify(defaultAgentId)}.`;
+  }
+  params.agentId = pinnedCaller ?? normalized;
+}
+
 /** What every lane reads before its task: what it is, that it holds no card, and what its reply must carry. */
-export function laneBrief(manifest: SquadManifest, profile: { id: string; purpose: string; memory?: "private" }): string {
+export function laneBrief(
+  manifest: SquadManifest,
+  profile: { id: string; purpose: string; memory?: "private" },
+  params?: Record<string, unknown>,
+): string {
   return [
     `You are the ${profile.id} lane of the ${manifest.id} squad. A squad member started you for the one task below.`,
     ...(profile.purpose.trim() ? [`Your part: ${profile.purpose.trim()}`] : []),
     "You hold no Workboard card and you are not a squad member: leave Workboard and squad tools alone.",
+    ...collectorBriefLines(params ?? {}),
     profile.memory === "private"
       ? "Reply with approved conclusions and any blocked work. Keep private notes and raw sources in your own workspace."
       : "Reply with what you made, the full paths of its files, and anything you could not do. Only cite files that exist.",
@@ -217,6 +265,8 @@ export function decideSpawn(
   const access = ephemeralSpawnIssue(profile, member);
   if (access) return { kind: "block", reason: access };
   const rawProfile = manifest.ephemerals.find((entry) => entry.id === profile.id)!;
+  const collectIssue = collectorParamIssue(params, rawProfile);
+  if (collectIssue) return { kind: "block", reason: collectIssue };
   const modelChoice = resolveProfileSpawnModel(rawProfile, params.model);
   if (!modelChoice.ok) return { kind: "block", reason: modelChoice.reason };
   if (params.runtime === "acp" || (params.runtime === undefined && rawProfile.runtime === "acp")) {
@@ -250,7 +300,7 @@ export function decideSpawn(
       guidance.push("Use memory_search and memory_get for prior notes. Write private notes to memory/*.md in your own workspace.");
       applied.push("memory=private");
     }
-    next.task = [laneBrief(manifest, profile), ...(guidance.some(Boolean) ? [`Profile guidance:\n${guidance.filter(Boolean).join("\n")}`] : []), `Requested task:\n${params.task}`].join("\n\n");
+    next.task = [laneBrief(manifest, profile, params), ...(guidance.some(Boolean) ? [`Profile guidance:\n${guidance.filter(Boolean).join("\n")}`] : []), `Requested task:\n${params.task}`].join("\n\n");
     if (persona) applied.push("persona");
     if (skills) applied.push("skills");
     if (toolBounds) applied.push("tools");
@@ -417,20 +467,36 @@ export function registerEphemeralSpawnHook(
     if (event.toolName !== SPAWN_TOOL_NAME && event.toolName !== "sessions_create") {
       return undefined;
     }
-    const params = event.params ?? {};
+    const params = { ...event.params };
     if (typeof params.label === "string" && params.label.trim().startsWith(SCOPED_LANE_LABEL_PREFIX)) {
       return { block: true, blockReason: 'Start scoped lanes with label "eph:<profile>".' };
     }
-    if (typeof params.agentId === "string" && params.agentId.trim()) {
-      const issue = checkSpawnTarget(deps, params.agentId, ctx?.agentId, event.toolName, params);
+    const explicitTarget = readStringParam(params, "agentId");
+    if (explicitTarget) {
+      params.agentId = explicitTarget;
+      const issue = checkSpawnTarget(deps, explicitTarget, ctx?.agentId, event.toolName, params);
       if (issue) return { block: true, blockReason: issue };
+    } else {
+      delete params.agentId;
     }
+    const swarmDefault = event.toolName === SPAWN_TOOL_NAME && params.collect === true && !explicitTarget
+      ? resolveHostSwarmConfig(deps.readHostConfig?.(), ctx?.agentId).defaultAgentId
+      : "";
     // Independent sessions use native spawn routing, but their labels are ordinary titles.
     const parsed = event.toolName === SPAWN_TOOL_NAME ? parseProfileLabel(params.label) : undefined;
     if (!parsed) {
+      const defaultIssue = applyCollectorDefault(params, swarmDefault);
+      if (defaultIssue) return { block: true, blockReason: defaultIssue };
+      const rawTarget = typeof params.agentId === "string" ? params.agentId : undefined;
+      const inheritedTarget = rawTarget && !explicitTarget;
+      if (inheritedTarget) {
+        const issue = checkSpawnTarget(deps, rawTarget, ctx?.agentId, event.toolName, params);
+        if (issue) return { block: true, blockReason: issue };
+      }
+      const update = inheritedTarget ? { params } : undefined;
       const own = deps.router.squadFor(ctx?.agentId);
-      if (typeof params.agentId === "string") {
-        const claim = findNativeAgentClaim(deps.listManifests(), normalizeAgentId(params.agentId));
+      if (rawTarget) {
+        const claim = findNativeAgentClaim(deps.listManifests(), normalizeAgentId(rawTarget));
         if (claim && claim !== "ambiguous" && "tier" in claim.member && claim.manifest.id !== own?.id &&
             (own?.modelRouting === "local-only" || claim.manifest.modelRouting === "local-only")) {
           const id = claim.member.id;
@@ -443,7 +509,7 @@ export function registerEphemeralSpawnHook(
             specialists: [...own.specialists, { id, source: "host" }] }, ctx?.agentId, params);
         }
         if (claim && claim !== "ambiguous" && !("tier" in claim.member)) {
-          const agentId = normalizeAgentId(params.agentId);
+          const agentId = normalizeAgentId(rawTarget);
           const config = deps.readHostConfig?.();
           const configured = configuredAgentModel(config, agentId);
           const child = configuredChildModel(config, agentId)?.model;
@@ -453,7 +519,7 @@ export function registerEphemeralSpawnHook(
           const policy = checkLaneModelPolicy(deps, agentId, model, params);
           if (policy && "block" in policy) return policy;
           if (model === undefined) {
-            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, params) : undefined;
+            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, params) : update;
           }
           const sameRoute = (route: unknown) => exactLaneModel(route) && exactLaneModel(model) && laneModelKey(route) === laneModelKey(model);
           const nativeRoute = event.toolName === "sessions_create"
@@ -468,7 +534,7 @@ export function registerEphemeralSpawnHook(
             const next = { ...params, model };
             return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, next) : { params: next };
           }
-          return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : undefined;
+          return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : update;
         }
       }
       if (own?.modelRouting === "local-only") return checkLocalSpawn(own, ctx?.agentId, params);
@@ -476,7 +542,7 @@ export function registerEphemeralSpawnHook(
         const model = preferredSpawnModel(own, params, deps.readHostConfig?.(), ctx.agentId);
         if (model) return { params: { ...params, model } };
       }
-      return undefined;
+      return update;
     }
     const squad = resolveSpawnSquad(deps, ctx?.agentId, parsed.profileId);
     if (!squad.ok) {
@@ -491,16 +557,18 @@ export function registerEphemeralSpawnHook(
       api.logger.warn(`clawsquads: refused spawn — ${decision.reason}`);
       return { block: true, blockReason: decision.reason };
     }
-    const target = decision.params.agentId;
-    if (typeof target === "string" && target !== params.agentId) {
+    const profile = squad.manifest.ephemerals.find((entry) => entry.id === decision.profileId)!;
+    const defaultIssue = applyCollectorDefault(decision.params, swarmDefault, collectorRunsAsCaller(profile) ? ctx?.agentId : undefined);
+    if (defaultIssue) return { block: true, blockReason: defaultIssue };
+    const target = typeof decision.params.agentId === "string" ? decision.params.agentId : undefined;
+    if (target && target !== explicitTarget) {
       const issue = checkSpawnTarget(deps, target, ctx?.agentId, event.toolName, decision.params);
       if (issue) return { block: true, blockReason: issue };
     }
-    const targetAgentId = typeof target === "string" ? normalizeAgentId(target) : ctx?.agentId;
+    const targetAgentId = target ? normalizeAgentId(target) : ctx?.agentId;
     const lanePolicy = checkLaneModelPolicy(deps, targetAgentId, decision.params.model, decision.params, ctx?.agentId);
     if (lanePolicy && "block" in lanePolicy) return lanePolicy;
     if (lanePolicy) decision.params.model = lanePolicy.model;
-    const profile = squad.manifest.ephemerals.find((entry) => entry.id === decision.profileId)!;
     if (hasRuntimeToolPolicy(profile)) {
       const placement = recordOrEmpty(decision.params.placement);
       if (!deps.onLaneSpawn || !ctx?.sessionKey || !ctx.agentId || targetAgentId !== ctx.agentId ||

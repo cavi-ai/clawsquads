@@ -228,7 +228,7 @@ describe("renderSquadPipeline", () => {
     };
     expect(formatStepCardNotes(step)).toBe(
       [
-        "Lane: the lane daw-mixer does this step, not you. Call sessions_spawn once with label exactly \"eph:daw-mixer\". The lane sees only the task you write, not this card: say what to make, give it every input (a full path it can read, or the text) and the full path for each output, and ask it to reply with the paths it wrote. Leave this line, your card id and your claim token out of the task. Wait for the lane to report back (sessions_yield when you have it; do not poll), check what it made against the rest of this card, then call workboard_complete. If the spawn is refused or the lane cannot do the step, call workboard_block with the reason; do not do the step yourself.",
+        "Lane: the lane daw-mixer does this step, not you. Call sessions_spawn once with label exactly \"eph:daw-mixer\". The lane sees only the task you write, not this card: say what to make, give it every input (a full path it can read, or the text) and the full path for each output, and ask it to reply with the paths it wrote. Leave this line, your card id and your claim token out of the task. Wait for the lane to report back (sessions_yield for announcing spawns, or agents_wait / awaited agents.run when using collect: true; never poll or sessions_send to a collector), check what it made against the rest of this card, then call workboard_complete. If the spawn is refused or the lane cannot do the step, call workboard_block with the reason; do not do the step yourself.",
         "Balance drums and bass.",
         "Inputs: /squad/audio/stems/",
         "Outputs: /squad/audio/mix.wav",

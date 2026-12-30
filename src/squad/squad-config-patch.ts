@@ -17,9 +17,9 @@ import { BIND_ALLOWLIST_KEY } from "../host/host-config-schema.js";
 import { configuredModel, setAgentPrimary } from "../host/catalog/model-catalog.js";
 import { effortToThinking, type ThinkingLevel } from "../manifest/squad-manifest.js";
 import { backingIdsForMember } from "../profiles/ephemeral/ephemeral-backing.js";
-import { expandAllowlistWithMcp } from "../profiles/ephemeral/ephemeral-profile.js";
+import { allowsSpawnCollectors, expandAllowlistWithMcp } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { SquadConfiguredAction } from "./lifecycle/squad-plan.js";
-import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS } from "./squad-tools.js";
+import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS, SWARM_COLLECTOR_TOOLS } from "./squad-tools.js";
 
 /** First occurrence wins, so the member's own order leads and the squad grant follows. */
 function dedupe(list: readonly string[]): string[] {
@@ -30,20 +30,21 @@ function dedupe(list: readonly string[]): string[] {
 function memberTools(action: SquadConfiguredAction, grant: readonly string[], sandboxed: boolean): SquadMemberConfigEntry["tools"] {
   const allow = action.tools?.allow;
   const deny = action.tools?.deny?.length ? [...action.tools.deny] : undefined;
+  const collector = allowsSpawnCollectors(allow, deny) ? SWARM_COLLECTOR_TOOLS : [];
   if (!allow) {
     return {
       alsoAllow: [...grant],
       ...(deny ? { deny } : {}),
-      ...(sandboxed ? { sandbox: { tools: { alsoAllow: [...grant, ...MEMORY_HOST_TOOLS], ...(deny ? { deny: [...deny] } : {}) } } } : {}),
+      ...(sandboxed ? { sandbox: { tools: { alsoAllow: [...grant, ...MEMORY_HOST_TOOLS, ...collector], ...(deny ? { deny: [...deny] } : {}) } } } : {}),
     };
   }
   const expanded = expandAllowlistWithMcp(allow, action.tools?.deny);
   const fullDeny = deny ?? [];
   return {
     profile: "full",
-    allow: dedupe([...expanded, ...grant]),
+    allow: dedupe([...expanded, ...grant, ...collector]),
     deny: fullDeny,
-    ...(sandboxed ? { sandbox: { tools: { allow: dedupe([...expanded, ...grant, ...MEMORY_HOST_TOOLS]), deny: [...fullDeny] } } } : {}),
+    ...(sandboxed ? { sandbox: { tools: { allow: dedupe([...expanded, ...grant, ...MEMORY_HOST_TOOLS, ...collector]), deny: [...fullDeny] } } } : {}),
   };
 }
 
@@ -166,6 +167,8 @@ export type BuildMemberConfigPatchOptions = {
   runtimeLaneTools?: (agentId: string) => readonly string[];
   /** True when a member has callable ephemeral lanes (triggers `delegationMode: "prefer"`). */
   hasCallableLanes?: (agentId: string) => boolean;
+  /** True when a lane must name its own agent to override the host's Swarm default. */
+  allowSelfCollectorTarget?: (agentId: string) => boolean;
   /** Authorized cross-squad shared service member ids the consumer coordinator may spawn. */
   sharedMemberIds?: readonly string[];
 };
@@ -179,10 +182,9 @@ export type BuildMemberConfigPatchOptions = {
 function memberSubagents(
   action: Exclude<SquadConfiguredAction, { kind: "attach" }>,
   actions: SquadConfiguredAction[],
-  backings: NonNullable<BuildMemberConfigPatchOptions["backings"]>,
-  hasCallableLanes?: (agentId: string) => boolean,
-  sharedMemberIds?: readonly string[],
+  options: BuildMemberConfigPatchOptions,
 ): SquadMemberSubagents {
+  const { backings = [], hasCallableLanes, sharedMemberIds, allowSelfCollectorTarget } = options;
   const backing = backingIdsForMember(backings, action);
   // Sorted, not in action order: `plan` walks the roster while `apply` groups created members before
   // attaches, so an unsorted list would make the previewed patch differ from the written one for a
@@ -197,7 +199,7 @@ function memberSubagents(
   const others = dedupe([...localOthers, ...shared]).sort();
   const prefer = others.length > 0 || backing.length > 0 || hasCallableLanes?.(action.agentId) === true;
   return {
-    allowAgents: [...others, ...backing],
+    allowAgents: [...others, ...backing, ...(allowSelfCollectorTarget?.(action.agentId) ? [action.agentId] : [])],
     ...(prefer ? { delegationMode: "prefer" as const } : {}),
     ...(backing.length > 0 ? { delegateToolsTo: [...backing], delegateToolsWithoutOwnAllowlist: true } : {}),
   };
@@ -220,7 +222,7 @@ export function buildMemberConfigPatch(
     const grant = memberToolGrants(action);
     const delegation =
       action.kind !== "attach"
-        ? { subagents: memberSubagents(action, actions, options.backings ?? [], options.hasCallableLanes, options.sharedMemberIds) }
+        ? { subagents: memberSubagents(action, actions, options) }
         : {};
     const sandboxed =
       action.kind !== "attach" ? Boolean(action.sharedMountConfig) : options.hostSandboxed?.(action.agentId) === true;

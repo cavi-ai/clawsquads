@@ -1,7 +1,12 @@
 // The team method, part: folders, ids and the host the squad runs on.
 import path from "node:path";
+import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
+import { agentEntry } from "../../host/host-sandbox.js";
+import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
+import { recordOrEmpty } from "../../values.js";
 import { isSharedWithSquad, listFirstClassMembers, listSharedMembers } from "../../manifest/squad-manifest.js";
+import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { SharedMemberDoctorContext } from "../squad-registry.js";
 import {
   allHost,
@@ -148,6 +153,80 @@ export const HOST_RULES: readonly MethodRule[] = [
       allHost(m) || m.ephemerals.length
         ? []
         : [{ path: "ephemerals", message: "no ephemeral profile: labelled spawns are refused and unlabelled ones run unbounded" }],
+  },
+  {
+    code: "swarm-disabled",
+    severity: "warn",
+    summary: "tools.swarm is enabled when the squad declares ephemeral lanes",
+    check: (m, ctx) => {
+      if (ctx.hostConfig === undefined || !m.ephemerals.length) return [];
+      return resolveHostSwarmConfig(ctx.hostConfig, m.coordinator.id).enabled
+        ? []
+        : [{
+            path: "coordinator",
+            message: `tools.swarm is disabled for coordinator ${JSON.stringify(m.coordinator.id)}, so collector fan-out (collect: true, agents.run, agents_wait) is unavailable`,
+            fix: "enable tools.swarm globally or on the coordinator in openclaw.json",
+          }];
+    },
+  },
+  {
+    code: "swarm-default-agent-invalid",
+    severity: "warn",
+    summary: "tools.swarm.defaultAgentId is not a backing agent and is allowed by the coordinator",
+    check: (m, ctx) => {
+      if (ctx.hostConfig === undefined) return [];
+      const def = resolveHostSwarmConfig(ctx.hostConfig, m.coordinator.id).defaultAgentId;
+      if (!def) return [];
+      const defId = normalizeAgentId(def);
+      if (defId !== def.toLowerCase()) {
+        return [{ path: "coordinator", message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not a valid agent ID` }];
+      }
+      if (defId.includes("-eph-") || listEphemeralBackings(m).some((b) => b.agentId === defId)) {
+        return [{
+          path: "coordinator",
+          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) points to a backing agent; collectors omitting agentId will target that backing`,
+          fix: "set tools.swarm.defaultAgentId to a dedicated non-backing worker agent or clear it",
+        }];
+      }
+      const coordinator = m.coordinator.id;
+      const defaults = recordOrEmpty(recordOrEmpty(recordOrEmpty(ctx.hostConfig).agents).defaults);
+      const rawAllow = ctx.hostDelegation?.[coordinator] ?? recordOrEmpty(agentEntry(ctx.hostConfig, coordinator)?.subagents).allowAgents
+        ?? recordOrEmpty(defaults.subagents).allowAgents;
+      const allow = Array.isArray(rawAllow)
+        ? rawAllow.flatMap((id) => typeof id === "string" && id.trim() ? [id.trim()] : [])
+        : [coordinator];
+      if (!allow.includes("*") && !allow.some((id) => normalizeAgentId(id) === defId)) {
+        return [{
+          path: "coordinator",
+          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is not permitted by coordinator ${JSON.stringify(coordinator)}'s subagents.allowAgents, so collector spawns omitting agentId will fail`,
+          fix: `add ${JSON.stringify(def)} to agents.entries.${coordinator}.subagents.allowAgents or clear tools.swarm.defaultAgentId`,
+        }];
+      }
+      if (defId !== normalizeAgentId(coordinator) && ctx.hostAgents && !ctx.hostAgents.some(({ id }) => normalizeAgentId(id) === defId)) {
+        return [{
+          path: "coordinator",
+          message: `tools.swarm.defaultAgentId (${JSON.stringify(def)}) is missing from the OpenClaw agent registry`,
+          fix: "set tools.swarm.defaultAgentId to a configured worker or clear it",
+        }];
+      }
+      return [];
+    },
+  },
+  {
+    code: "swarm-spawn-depth",
+    severity: "warn",
+    summary: "maxSpawnDepth stays at 1 for flat collector groups",
+    check: (m, ctx) => {
+      if (ctx.hostConfig === undefined || !m.ephemerals.length) return [];
+      const depth = resolveHostSwarmConfig(ctx.hostConfig, m.coordinator.id).maxSpawnDepth;
+      return depth !== undefined && depth > 1
+        ? [{
+            path: "coordinator",
+            message: `agents.defaults.subagents.maxSpawnDepth is ${depth}; OpenClaw recommends 1 to keep collector groups flat`,
+            fix: "set agents.defaults.subagents.maxSpawnDepth to 1",
+          }]
+        : [];
+    },
   },
   {
     code: "host-unreachable",

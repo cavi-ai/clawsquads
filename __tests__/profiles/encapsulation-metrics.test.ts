@@ -24,6 +24,7 @@ describe("director profiles", () => {
       "memory_search",
       "memory_get",
       "sessions_spawn",
+      "agents_wait",
       "sessions_list",
       "sessions_history",
     ]);
@@ -38,7 +39,7 @@ describe("director profiles", () => {
       for (const tool of DIRECTOR_ORCHESTRATOR_TOOLS) {
         expect(profile.tools.allow).toContain(tool);
       }
-      expect(profile.tools.allow.length).toBeLessThanOrEqual(9);
+      expect(profile.tools.allow.length).toBeLessThanOrEqual(10);
     }
     expect(getDirectorProfile("visual-director").tools.allow).toContain("view_image");
   });

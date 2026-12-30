@@ -6,7 +6,7 @@ import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad
 import { buildMemberConfigPatch } from "../../src/squad/squad-config-patch.js";
 import { resolveMemberWorkspace } from "../../src/host/member/member-folder.js";
 import { buildSquadPlan, formatSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
-import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS } from "../../src/squad/squad-tools.js";
+import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS, SWARM_COLLECTOR_TOOLS } from "../../src/squad/squad-tools.js";
 
 function manifestInput(overrides: Record<string, unknown> = {}) {
   return {
@@ -344,11 +344,11 @@ describe("shared mount patch", () => {
     const patch = buildMemberConfigPatch(agentsOf(parsed({ sandbox: { enabled: true } })));
     expect(patch.agents.entries["member-one"]?.tools).toEqual({
       alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard"],
-      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS] } },
+      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS] } },
     });
     expect(patch.agents.entries["member-two"]?.tools).toEqual({
       alsoAllow: [...MEMBER_GRANTED_TOOLS],
-      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, ...MEMORY_HOST_TOOLS] } },
+      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, ...MEMORY_HOST_TOOLS, ...SWARM_COLLECTOR_TOOLS] } },
     });
   });
 
