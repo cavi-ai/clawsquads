@@ -325,7 +325,7 @@ async function startVerifiedWorkflow(
         continue;
       }
       const holdStatus = awaitingApproval.has(stepId) ? workflowHoldStatus(parents, doneCardIds) : undefined;
-      const built = buildWorkflowStepCardSpec({ manifest, workflow, step, run: state.run, parents, holdStatus, handoff,
+      const built = buildWorkflowStepCardSpec({ manifest, hostConfig, workflow, step, run: state.run, parents, holdStatus, handoff,
         sharedHome: authorizedSharedHome(deps.registry, manifest, step.runner) });
       if (!built.ok) {
         return { ok: false, errors: [`step ${stepId}: ${failureText(built)}`] };

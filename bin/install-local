@@ -280,11 +280,19 @@ verify_panel_route() {
     fail "control route $control answered HTTP $control_code (${control_ct:-no content-type}), so $code proves nothing about the plugin route"
   fi
   if [ "$code" = 401 ]; then
-    token="$("$OC" config get gateway.auth.token 2>/dev/null | grep -v '^\[plugins\]' | tail -1 || true)"
-    case "$token" in
-      ""|\{*|\[*) info "gateway token is a secret reference; open the tab in the dashboard to see it render"; return 0 ;;
-      *) auth=(-H "Authorization: Bearer $token") ;;
+    local raw_token
+    raw_token="$("$OC" config get gateway.auth.token 2>/dev/null | grep -v '^\[plugins\]' || true)"
+    raw_token="$(printf '%s' "$raw_token" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    case "$raw_token" in
+      \{*|\[*) info "gateway token is a secret reference; open the tab in the dashboard to see it render"; return 0 ;;
+      "") token="${OPENCLAW_GATEWAY_TOKEN:-}" ;;
+      *) token="$(printf '%s\n' "$raw_token" | grep -v '^[[:space:]]*$' | tail -1 | sed -e 's/^"//' -e 's/"$//')" ;;
     esac
+    if [ -z "$token" ]; then
+      info "gateway auth token unavailable to verify panel HTML; open the tab in the dashboard to see it render"
+      return 0
+    fi
+    auth=(-H "Authorization: Bearer $token")
   fi
   panel_html="$(curl -fsS ${auth[@]+"${auth[@]}"} "$url" 2>/dev/null)" || fail "could not load the plugin panel at $url"
   case "$panel_html" in

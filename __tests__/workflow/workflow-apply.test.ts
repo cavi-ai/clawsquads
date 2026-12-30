@@ -335,6 +335,18 @@ describe("squad_workflow_propose: Workshop auto mode", () => {
     expect((await listManifestHistory(manifestPath)).current?.actor).toBe("scout");
   });
 
+  it("reports the host folder to an attached specialist that saves a workflow in a Docker squad", async () => {
+    const { call } = await setup(undefined, "auto", () => ({ agents: { list: [
+      { id: "mira", sandbox: { mode: "non-main", docker: { binds: ["/srv/squads/career/shared:/squad:rw"] } } },
+      { id: "scout", sandbox: { mode: "off" } },
+    ] } }), {
+      sandbox: { enabled: true, backend: "docker" }, specialists: [{ id: "scout", source: "host" }],
+    });
+    const result = await call("scout", { workflow: workflow() });
+    expect(result.details).toMatchObject({ applied: true });
+    expect(result.content[0]!.text).toContain("Workflow folder: /srv/squads/career/shared/workflows/job-hunt");
+  });
+
   it("refuses a caller the host does not name, whatever id the parameter claims", async () => {
     const { call, store, manifestWorkflows } = await setup(undefined, "auto");
     await expect(call(undefined, { workflow: workflow(), agentId: "scout" })).rejects.toThrow(/the host did not identify you/);

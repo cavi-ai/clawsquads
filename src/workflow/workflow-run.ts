@@ -17,7 +17,7 @@ import { executionOwnerExited } from "../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
-import { resolveWorkflowDir } from "./workflow-dirs.js";
+import { workflowDirForAgent } from "./workflow-dirs.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
@@ -401,6 +401,7 @@ export function workflowCardDelivery(
 /** The card a workflow step gets in one run; a project workflow's card runs in the project folder. */
 export function buildWorkflowStepCardSpec(input: {
   manifest: SquadManifest;
+  hostConfig?: unknown;
   sharedHome?: SquadManifest;
   workflow: SquadWorkflow;
   step: SquadWorkflowStep;
@@ -413,7 +414,12 @@ export function buildWorkflowStepCardSpec(input: {
   const { manifest, workflow, step, run, parents, holdStatus } = input;
   const project = workflowProject(manifest, workflow);
   const handoff = input.engine === "direct" && !input.handoff ? "internal-shared" : input.handoff;
-  const { notes, ...evidence } = workflowCardDelivery(manifest, step, handoff, resolveWorkflowDir(manifest, workflow));
+  const { notes, ...evidence } = workflowCardDelivery(
+    manifest,
+    step,
+    handoff,
+    workflowDirForAgent(manifest, workflow, input.hostConfig, step.runner),
+  );
   const built = buildSquadCardSpec({
     manifest,
     sharedHome: input.sharedHome,

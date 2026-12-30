@@ -20,6 +20,7 @@ import type { DoctorFinding } from "../squad-method.js";
 import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
 import { ManifestExistsError } from "../../manifest/squad-history.js";
 import { createManifestAtomic } from "../../manifest/manifest-write.js";
+import { ensureSquadWorkflowDirs } from "../../workflow/workflow-dirs.js";
 import { fail, type Failure, trimmedString } from "../../values.js";
 
 export type CreateSquadMemberArg = {
@@ -215,6 +216,13 @@ async function writeNewSquad(
   await mkdir(target.home);
   // A host-agent squad has no apply step that would create its shared folder.
   if (options.withSharedDir) await mkdir(path.resolve(finalManifest.sharedDir));
+  if (options.withSharedDir || finalManifest.workflowsDir || finalManifest.workflows?.length) {
+    try {
+      await ensureSquadWorkflowDirs(finalManifest);
+    } catch (error) {
+      return { ok: false, errors: [formatErrorMessage(error)], findings: doctor.findings };
+    }
+  }
   try {
     await (deps.createManifest ?? createManifestAtomic)(target.manifestPath, finalManifest);
   } catch (error) {

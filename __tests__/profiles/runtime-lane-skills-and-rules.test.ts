@@ -612,6 +612,7 @@ describe("Part 3: declarative fail-closed tools.rules", () => {
     expect(proposalEphemeralSchema.safeParse({
       id: "ci-reader",
       purpose: "Inspect CI",
+      runTimeoutSeconds: 120,
       tools: { allow: ["github_publish"], rules: [{ tool: "github_publish", params: { action: { required: true, in: ["inspect_pr"] } } }] },
     }).success).toBe(true);
     expect(evaluateToolArgRules("Test", undefined, "anything", {}).allowed).toBe(true);

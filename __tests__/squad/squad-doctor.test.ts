@@ -638,7 +638,13 @@ describe("host context", () => {
       stdout: '{"ok":false,"error":{"message":"Config path is valid but unset: agents.entries."}}',
       stderr: "",
     });
+    const unknownPath: ClawCommandRunner = async () => ({
+      code: 1,
+      stdout: '{"ok":false,"error":{"message":"Unknown config path: agents.entries"}}',
+      stderr: "",
+    });
     expect(await readHostDelegation(unset)).toEqual({});
+    expect(await readHostDelegation(unknownPath)).toEqual({});
     await expect(readHostDelegation(async () => fail)).rejects.toThrow("gateway down");
   });
 

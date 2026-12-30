@@ -178,6 +178,10 @@ button.chip-btn { font-family: inherit; cursor: pointer; }
 .wf-phase-pill.on { color: var(--ink); border-color: color-mix(in srgb, var(--gold) 65%, var(--border-strong, var(--dim))); background: color-mix(in srgb, var(--gold) 12%, var(--tile2)); }
 .wf-stepper-meta { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .wf-phase-card { padding: 12px 14px; margin-top: 8px; background: var(--bg2); border: 1px solid var(--border-subtle, var(--dim)); border-radius: var(--radius); display: flex; flex-direction: column; gap: 10px; }
+.wf-phase-fields { display: flex; flex-direction: column; gap: 10px; }
+.wf-phase-fields[hidden] { display: none; }
+.wf-folder-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.wf-folder-line { margin: 2px 0 0; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wf-phase-card.wf-step-focus { border-color: var(--border-strong, var(--dim)); background: color-mix(in srgb, var(--tile2) 78%, var(--bg2)); border-left: 3px solid color-mix(in srgb, var(--gold) 55%, var(--border-strong, var(--dim))); }
 .wf-phase-card textarea { min-height: 68px; line-height: 1.5; }
 .wf-phase-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -197,7 +201,7 @@ button.chip-btn { font-family: inherit; cursor: pointer; }
 .wf-step-io > div { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 8px 10px; align-items: baseline; }
 .wf-step-io dt { margin: 0; color: var(--dim); font-size: 12px; font-weight: 700; }
 .wf-step-io dd { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; min-width: 0; margin: 0; font-size: 12px; font-weight: 400; color: var(--ink-body, var(--ink)); line-height: 1.45; }
-.wf-step-io .cfile { display: inline-block; margin: 0; padding: 2px 7px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 500; word-break: break-all; }
+.wf-step-io .cfile, #view-workflows .cfile, .wf-folder-bar .cfile, .wf-folder-line .cfile { display: inline-block; margin: 0; padding: 2px 7px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; font-weight: 500; word-break: break-all; }
 .wf-step-io-text { display: block; color: var(--ink-body, var(--ink)); overflow-wrap: anywhere; }
 .wf-needs-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .wf-refine-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; background: var(--tile2); border: 1px solid var(--border-subtle, var(--dim)); border-radius: calc(var(--radius) * 0.75); }

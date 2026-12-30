@@ -4,6 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { hasSharedBind } from "../host/host-sandbox.js";
 import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
 
 /** Canonical subdirectories created inside every workflow directory. */
@@ -79,6 +80,16 @@ export function workflowDirForContext(
   options?: { sandboxed?: boolean; hasSharedBind?: boolean },
 ): string {
   return mapPathForSandbox(manifest, resolveWorkflowDir(manifest, workflow), options);
+}
+
+export function workflowDirForAgent(
+  manifest: SquadManifest,
+  workflow: Pick<SquadWorkflow, "id" | "dir">,
+  hostConfig: unknown,
+  agentId: string,
+  sandboxed = true,
+): string {
+  return workflowDirForContext(manifest, workflow, { sandboxed, hasSharedBind: hasSharedBind(hostConfig, agentId, manifest) });
 }
 
 async function ensureDir(target: string): Promise<boolean> {
