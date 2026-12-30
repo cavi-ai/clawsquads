@@ -448,4 +448,31 @@ describe("discarding a card's branch", () => {
     expect(result.errors).toEqual([expect.stringContaining("could not be restarted: runner offline")]);
     expect(t.row().error).toContain("could not be restarted: runner offline");
   });
+
+  it("keeps state/reviewedHead/rounds intact when returnCardWithNotes fails so retry succeeds", async () => {
+    const t = await setup({ verdict: "changes", priority: "P1", summary: "Fix wording." });
+    t.memberWrites("draft\n");
+    let failMove = true;
+    const flaky: ClawCommandRunner = async (args, input) => {
+      if (args[2] === "workboard.cards.update" && failMove) {
+        return { code: 1, stdout: "", stderr: "CAS conflict" };
+      }
+      return t.run(args, input);
+    };
+    const first = await reviewWaitingBranches({ ...t.deps, run: flaky }, t.manifest);
+    expect(first.reviewed).toEqual([]);
+    expect(first.errors[0]).toContain("CAS conflict");
+    expect(t.row().state).toBe("open");
+    expect(t.row().rounds ?? 0).toBe(0);
+    expect(t.row().reviewedHead).toBeUndefined();
+    expect(t.row().error).toContain("the card was not sent back");
+
+    failMove = false;
+    const second = await reviewWaitingBranches(t.deps, t.manifest, "card-1", true);
+    expect(second.errors).toEqual([]);
+    expect(second.reviewed).toHaveLength(1);
+    expect(t.row().state).toBe("changes");
+    expect(t.row().rounds).toBe(1);
+    expect(t.row().reviewedHead).toBeTruthy();
+  });
 });

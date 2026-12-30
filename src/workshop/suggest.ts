@@ -16,6 +16,7 @@ import {
   type SkillsByMember,
   type SlotBinding,
 } from "../workflow/workflow-patterns.js";
+import type { SquadRegistry } from "../squad/squad-registry.js";
 import { validateWorkflowProposal } from "../workflow/workflow-proposals.js";
 import type { ProjectFacts } from "./project-facts.js";
 import { clipText, kebab } from "../values.js";
@@ -53,6 +54,8 @@ export type SuggestInput = {
   projects?: readonly ProjectFacts[];
   cards?: readonly SuggestCard[];
   reviews?: readonly { cardId: string; decision: string }[];
+  hostConfig?: unknown;
+  registry?: Pick<SquadRegistry, "byMember">;
 };
 
 export const SUGGESTIONS_MAX = 12;
@@ -435,7 +438,7 @@ export function suggestWorkflows(input: SuggestInput): WorkflowSuggestion[] {
     .filter((suggestion) => {
       if (seen.has(suggestion.id)) return false;
       seen.add(suggestion.id);
-      return validateWorkflowProposal(manifest, suggestion.workflow).ok;
+      return validateWorkflowProposal(manifest, suggestion.workflow, input.hostConfig, input.registry).ok;
     })
     .slice(0, SUGGESTIONS_MAX);
 }

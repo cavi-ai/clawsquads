@@ -380,4 +380,28 @@ describe("workflow engine adapters and LangGraph compatibility", () => {
     expect(runRes.ok).toBe(true);
     if (runRes.ok) expect(runRes.ranWorkflow).toBe("release-cut");
   });
+
+  it("exports a gated step with outputs to graph-v1 by splitting into approval gate + execution node", async () => {
+    const { compileDeclarativeGraphV1 } = await import("../../src/workflow/declarative-graph.js");
+    const manifest = sampleManifest();
+    const workflow: SquadWorkflow = {
+      id: "gated-report",
+      steps: [
+        { id: "draft", title: "Draft report", runner: "writer", outputs: ["report.md"], approval: { prompt: "Approve report?" } },
+        { id: "publish", title: "Publish report", runner: "lead", needs: ["draft"], inputs: ["report.md"] },
+      ],
+    };
+    const res = compileDeclarativeGraphV1(manifest, workflow);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.graph.nodes.map((n) => [n.id, n.kind])).toEqual([
+      ["approve_draft", "approval"],
+      ["draft", "agent"],
+      ["publish", "agent"],
+    ]);
+    expect(res.graph.nodes[0]!.outputs).toBeUndefined();
+    expect(res.graph.nodes[1]!.depends).toEqual(["approve_draft"]);
+    expect(res.graph.nodes[1]!.outputs).toEqual({ out_1: "report.md" });
+    expect(res.graph.nodes[2]!.depends).toEqual(["draft"]);
+  });
 });

@@ -18,7 +18,15 @@ export async function runWorkshopSuggest(deps: PanelActionDeps, manifest: SquadM
     },
     manifest,
   );
-  return { ok: true, suggestions: suggestWorkflows(input), notes };
+  return {
+    ok: true,
+    suggestions: suggestWorkflows({
+      ...input,
+      ...(deps.readHostConfig ? { hostConfig: deps.readHostConfig() } : {}),
+      ...(deps.registry ? { registry: deps.registry } : {}),
+    }),
+    notes,
+  };
 }
 
 /** A pending proposal can be replaced under the same id. Missing review data must fail closed. */

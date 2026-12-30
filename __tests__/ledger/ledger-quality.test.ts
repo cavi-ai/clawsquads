@@ -419,4 +419,17 @@ describe("review outcomes in the store", () => {
     });
     ledger.close();
   });
+
+  it("falls back to backfilled runs.tokens when agent_runs only has a zero-token row", () => {
+    const rec = buildTaskRecord({
+      run: run({ tokens: 1_500, inputTokens: 1_000, outputTokens: 500 }),
+      agentRuns: [agentRun({ tokens: 0, inputTokens: 0, outputTokens: 0 })],
+    });
+    expect(rec.tokens).toBe(1_500);
+    expect(rec.inputTokens).toBe(1_000);
+    expect(rec.outputTokens).toBe(500);
+    expect(rec.byModel).toEqual([
+      { model: "acme/big", runs: 1, tokens: 1_500, inputTokens: 1_000, outputTokens: 500 },
+    ]);
+  });
 });

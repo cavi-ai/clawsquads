@@ -248,6 +248,16 @@ describe("resolveMemberAvatar host-config boundaries", () => {
       await fs.rm(base, { recursive: true, force: true });
     }
   });
+
+  it("resolves manifest https:// avatar URLs directly including extensionless query URLs", async () => {
+    const m = manifest();
+    const url = "https://cdn.example.com/avatar?id=atlas&size=256";
+    m.coordinator.identity = { avatar: url };
+    const noHost = deps({ hostIdentity: () => undefined });
+    expect(await memberHasAvatar({ manifest: m, manifestPath: "/s/squad.json", memberId: "atlas" }, noHost)).toBe(true);
+    expect(await resolveMemberAvatar({ manifest: m, manifestPath: "/s/squad.json", memberId: "atlas" }, noHost))
+      .toEqual({ kind: "url", url });
+  });
 });
 
 describe("handleAvatarGet security headers", () => {

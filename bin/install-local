@@ -288,7 +288,7 @@ verify_panel_route() {
   fi
   panel_html="$(curl -fsS ${auth[@]+"${auth[@]}"} "$url" 2>/dev/null)" || fail "could not load the plugin panel at $url"
   case "$panel_html" in
-    *'id="snapshot"'*'id="view-workflows"'*) info "ClawSquads tab renders: $url -> 200" ;;
+    *'id="snapshot"'*'id="view-create"'*) info "ClawSquads tab renders: $url -> 200" ;;
     *) fail "plugin panel $url did not return the ClawSquads tab" ;;
   esac
 }

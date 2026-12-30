@@ -44,7 +44,13 @@ export async function listWorkshop(deps: WorkshopDeps, manifest: SquadManifest):
   const { notes: squadNotes, grades } = await gatherWorkshopAuditInput(deps.sources, manifest, input.skills ?? {});
   const dropped = new Set(discarded);
   return {
-    items: workshopItems(manifest, { suggestions: suggestWorkflows(input), proposals, discarded, hostConfig: deps.readHostConfig?.(), registry: deps.registry }),
+    items: workshopItems(manifest, {
+      suggestions: suggestWorkflows({ ...input, registry: deps.registry, hostConfig: deps.readHostConfig?.() }),
+      proposals,
+      discarded,
+      hostConfig: deps.readHostConfig?.(),
+      registry: deps.registry,
+    }),
     squad: suggestSquadChanges({ manifest, grades, now: (deps.now ?? Date.now)() }).filter((suggestion) => !dropped.has(suggestion.id)),
     notes: [...notes, ...squadNotes].sort(),
   };

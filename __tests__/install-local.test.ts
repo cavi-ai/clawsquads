@@ -382,7 +382,7 @@ describe("bin/install-local: live-gateway guard", () => {
           res.end('{"error":{"message":"Unauthorized","type":"unauthorized"}}');
         } else {
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end('<!doctype html><script id="snapshot" type="application/json">{}</script><section id="view-workflows"></section>');
+          res.end('<!doctype html><script id="snapshot" type="application/json">{}</script><section id="view-create"></section>');
         }
         return;
       }
@@ -476,7 +476,7 @@ describe("bin/install-local: live-gateway guard", () => {
       if (req.url === "/plugins/clawsquads/panel") {
         if (req.headers.authorization === "Bearer tok-123") {
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end('<!doctype html><script id="snapshot" type="application/json">{}</script><section id="view-workflows"></section>');
+          res.end('<!doctype html><script id="snapshot" type="application/json">{}</script><section id="view-create"></section>');
         } else {
           res.writeHead(401, { "content-type": "application/json; charset=utf-8" });
           res.end('{"error":{"message":"Unauthorized"}}');

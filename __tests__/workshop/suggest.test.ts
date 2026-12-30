@@ -316,4 +316,31 @@ describe("suggestWorkflows: order", () => {
       expect(validateWorkflowProposal(manifest, suggestion.workflow)).toMatchObject({ ok: true });
     }
   });
+
+  it("retains suggestions involving authorized sharedMembers when registry is supplied", () => {
+    const home = squad({
+      id: "home",
+      sharedDir: "/srv/home/shared",
+      privateRoot: "/srv/home/private",
+      coordinator: { id: "shared-qa", role: "reviewer", sharedWith: ["crew"] },
+      specialists: [],
+    });
+    const manifest = squad({
+      sharedMembers: [{ id: "shared-qa", homeSquad: "home" }],
+      workflows: [{ id: "ship", steps: [{ id: "qa", title: "QA", runner: "shared-qa" }] }],
+    });
+    const registry = {
+      byMember: (id: string) => (id === "shared-qa" ? { manifest: home } : undefined),
+    } as never;
+    const cards: SuggestCard[] = [
+      { id: "c1", title: "Run QA", member: "shared-qa", status: "done", link: { workflow: "ship", run: 1, step: "qa" } },
+      { id: "c2", title: "Run QA", member: "shared-qa", status: "done", link: { workflow: "ship", run: 2, step: "qa" } },
+    ];
+    const reviews = [
+      { cardId: "c1", decision: "sent-back" },
+      { cardId: "c2", decision: "sent-back" },
+    ];
+    expect(suggestWorkflows({ manifest, cards, reviews })).toEqual([]);
+    expect(suggestWorkflows({ manifest, cards, reviews, registry })).toHaveLength(1);
+  });
 });

@@ -92,14 +92,18 @@ function addModelUsage(into: Map<string, ModelUsage>, usage: ModelUsage): void {
 
 function usageByModel(run: LedgerRun, agentRuns: readonly LedgerAgentRun[]): ModelUsage[] {
   const models = new Map<string, ModelUsage>();
-  if (agentRuns.length === 0 && run.tokens > 0) {
+  const agentTokens = sum(agentRuns, (agentRun) => agentRun.tokens);
+  if (agentTokens === 0 && run.tokens > 0) {
+    const first = agentRuns[0];
+    const model = first ? usageModelKey(first.model, first.provider) ?? run.model ?? UNKNOWN_MODEL : run.model ?? UNKNOWN_MODEL;
     addModelUsage(models, {
-      model: run.model ?? UNKNOWN_MODEL,
-      runs: 1,
+      model,
+      runs: Math.max(1, agentRuns.length),
       tokens: run.tokens,
       inputTokens: run.inputTokens ?? 0,
       outputTokens: run.outputTokens ?? 0,
     });
+    return [...models.values()];
   }
   for (const agentRun of agentRuns) {
     addModelUsage(models, {

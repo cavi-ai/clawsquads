@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { tabFn } from "../../helpers/tab-script.js";
+import { loadTab, tabFn } from "../../helpers/tab-script.js";
 
 type SpaceBody = { id: string; kind: string; label: string; ref?: Record<string, unknown>; size: number };
 type SpaceHelpers = {
@@ -454,6 +454,36 @@ describe("LIBRARY list + reader", () => {
     const saved = { fileKey: "file:clips/a.md", relPath: "clips/a.md" };
     const selectItem = tabFn("state", "return librarySelectedItem;")({ librarySel: saved.fileKey, libClip: { result: saved } });
     expect(selectItem([])).toMatchObject({ key: saved.fileKey, kind: "clip", ref: saved.relPath });
+  });
+
+  it("does not hijack '/' inside Library inputs/textareas, while '/' outside inputs focuses search", () => {
+    const scope = loadTab({ state: { view: "#library" } });
+    const doc = scope.document as unknown as Document;
+    const view = doc.createElement("section");
+    view.id = "view-library";
+    const search = doc.createElement("input");
+    search.setAttribute("data-lib-search", "1");
+    const focusSpy = vi.spyOn(search, "focus");
+    const urlInput = doc.createElement("input");
+    urlInput.setAttribute("data-clip-field", "url");
+    const mdArea = doc.createElement("textarea");
+    mdArea.setAttribute("data-clip-field", "markdown");
+    const pathInput = doc.createElement("input");
+    pathInput.setAttribute("data-f", "libraryPath");
+    view.append(search, urlInput, mdArea, pathInput);
+    doc.body.append(view);
+    for (const el of [urlInput, mdArea, pathInput]) {
+      const ev = new scope.Event("keydown", { bubbles: true, cancelable: true }) as unknown as KeyboardEvent;
+      Object.defineProperty(ev, "key", { value: "/" });
+      el.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+      expect(focusSpy).not.toHaveBeenCalled();
+    }
+    const ev = new scope.Event("keydown", { bubbles: true, cancelable: true }) as unknown as KeyboardEvent;
+    Object.defineProperty(ev, "key", { value: "/" });
+    doc.body.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(focusSpy).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -132,11 +132,8 @@ describe("squad_propose", () => {
 
     const tool = registerTool.mock.calls[0]![0]({ agentId: "main" });
     const ephemeral = tool.parameters.properties.squad.properties.ephemerals.items;
-    expect(ephemeral.properties).toMatchObject({
-      name: { type: "string", minLength: 1, maxLength: 80 },
-      emoji: { type: "string", minLength: 1, maxLength: 16 },
-      role: { type: "string", minLength: 1, maxLength: 120 },
-    });
+    expect(ephemeral.properties).toMatchObject({ name: { type: "string", minLength: 1, maxLength: 80 }, emoji: { type: "string", minLength: 1, maxLength: 16 }, role: { type: "string", minLength: 1, maxLength: 120 }, isolation: { anyOf: [{ const: "runtime" }, { const: "backing" }] } });
+    expect(ephemeral.properties.model.description).not.toMatch(/required for approval/i);
     expect(ephemeral.required).toEqual(expect.arrayContaining(["id", "purpose"]));
     expect(ephemeral.required).not.toContain("name");
     expect(ephemeral.required).not.toContain("emoji");

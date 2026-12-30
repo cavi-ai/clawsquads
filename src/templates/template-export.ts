@@ -9,6 +9,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { commandErrorMessage } from "../runners/claws-add-runner.js";
 import { parseRoleRef } from "../manifest/role-source.js";
 import { listFirstClassMembers, listProjects, listWorkflows, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
+import { hasEphemeralBacking } from "../profiles/ephemeral/ephemeral-backing.js";
 import type { ProposalMember, ProposalSquad } from "../squad/proposals/squad-proposals.js";
 import { buildMemberTemplatePackage } from "./template-package.js";
 
@@ -19,6 +20,7 @@ export const SQUAD_EXPORT_FILE = "squad-export.json";
 export type SquadExportDocument = { goal: string; squad: ProposalSquad };
 
 const KEPT_MODEL_WHY = "The model this member ran on in the exported squad.";
+const KEPT_BACKING_WHY = "Retained from exported squad.";
 
 /**
  * The squad as a proposal another host can file: members, ephemerals, workflows, projects and the
@@ -42,6 +44,7 @@ export function squadExportDocument(manifest: SquadManifest, packaged: ReadonlyS
       ...(entry.identity?.emoji ? { emoji: entry.identity.emoji } : {}),
       role: entry.role ?? parseRoleRef(entry.template ?? "") ?? domain ?? "member",
       ...(domain ? { domain } : {}),
+      ...("delegates" in entry && entry.delegates?.length ? { delegates: [...entry.delegates] } : {}),
       ...source,
       ...model(entry),
       ...(entry.effort ? { effort: entry.effort } : {}),
@@ -73,6 +76,10 @@ export function squadExportDocument(manifest: SquadManifest, packaged: ReadonlyS
               ...(entry.identity?.emoji ? { emoji: entry.identity.emoji } : {}),
               ...(entry.role ? { role: entry.role } : {}),
               purpose: entry.purpose,
+              ...(entry.owner ? { owner: entry.owner } : {}),
+              ...(entry.memory ? { memory: entry.memory } : {}),
+              ...(entry.isolation ? { isolation: entry.isolation } : {}),
+              ...(hasEphemeralBacking(entry) ? { backingWhy: KEPT_BACKING_WHY } : {}),
               ...model(entry),
               ...(entry.thinking ? { thinking: entry.thinking } : {}),
               ...(entry.effort ? { effort: entry.effort } : {}),

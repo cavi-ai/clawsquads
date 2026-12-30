@@ -187,9 +187,9 @@ function refreshCreateDerived() {
   if (!d.idEdited) {
     var idInput = document.querySelector('#view-create [data-f="id"]');
     if (idInput) idInput.value = derived.id;
-    var filesPreview = document.querySelector("#view-create [data-create-files]");
-    if (filesPreview) filesPreview.textContent = "Files: " + derived.home + "/{squad.json, shared, private}";
   }
+  var filesPreview = document.querySelector("#view-create [data-create-files]");
+  if (filesPreview) filesPreview.textContent = "Files: " + derived.home + "/{squad.json, shared, private}";
   if (!d.sharedDirEdited) {
     var sharedInput = document.querySelector('#view-create [data-f="sharedDir"]');
     if (sharedInput) sharedInput.value = derived.sharedDir;

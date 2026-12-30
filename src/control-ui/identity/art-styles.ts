@@ -124,7 +124,7 @@ export function buildTeamAvatarPackPrompt(
     "Squad roster & output paths:",
     ...memberLines,
     "",
-    "After generating the PNG files, register each avatar with:",
-    "`clawsquads identity set --squad " + manifest.id + " --member <id> --avatar <path-to-png>`",
+    "After generating the PNG files, encode each as a data URI (data:image/png;base64,...) or host over https:// (or upload via Change Face), then register each avatar with:",
+    "`openclaw clawsquads identity set --squad " + manifest.id + " --member <id> --avatar <data-uri-or-https-url>`",
   ].join("\n");
 }
