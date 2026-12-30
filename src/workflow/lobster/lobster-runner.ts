@@ -30,8 +30,9 @@ import { directStepSessionKey, runDirectWorkflowStep } from "../direct/direct-ru
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, lobsterWorkflowCardKey, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
 import { loadWorkflowRun } from "../workflow-gates.js";
-import { activeLobsterMarkerPath, activeWorkflowRunConflict, approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, openLobsterRunConflict, readBoardCards, squadLobsterStateDir, withWorkflowRunLock, workflowCardLabels, workflowRevision } from "../workflow-run.js";
-import { asRecord, fail, type Failure } from "../../values.js";
+import { activeLobsterMarkerPath, activeWorkflowRunConflict, approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, openLobsterRunConflict, readBoardCards, requiresWorkflowBoardCheck, squadLobsterStateDir, withWorkflowRunLock, workflowCardLabels, workflowRevision } from "../workflow-run.js";
+import { workflowStartConflict } from "../workflow-revision.js";
+import { asRecord, fail, failureText, type Failure } from "../../values.js";
 
 const DEFAULT_GATEWAY_PORT = 18789;
 const DEFAULT_MAX_OUTPUT_BYTES = 512_000;
@@ -419,6 +420,7 @@ async function recordCheckpoint(
 
 export type RunSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
+  manifestPath?: string;
   registry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   direct?: boolean;
@@ -504,6 +506,8 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     }
     const markerPath = activeLobsterMarkerPath(stateDir, options.workflow.id);
     const claim = await withWorkflowRunLock(options.manifest.id, options.workflow.id, async () => {
+      const stale = await workflowStartConflict(options.manifest, options.manifestPath);
+      if (stale) return { ok: false as const, error: stale };
       const openLobster = await openLobsterRunConflict(stateDir, options.manifest.id, options.workflow.id);
       if (openLobster) return { ok: false as const, error: openLobster };
       const checkBoard = options.board ?? directBoard ?? (options.approvals?.run
@@ -511,8 +515,11 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
         : resolveBoardAdapterId(options.manifest, options.hostConfig) === "internal"
           ? boardPortFor(options.manifest, { run: async () => ({ code: 1, stdout: "", stderr: "unavailable" }), hostConfig: options.hostConfig, readOnly: true })
           : undefined);
-      const board = checkBoard ? await checkBoard.listCards(options.manifest.id, { includeArchived: true }).catch(() => undefined) : undefined;
+      const board = checkBoard ? await checkBoard.listCards(options.manifest.id, { includeArchived: true, snapshot: true }).catch(() => undefined) : undefined;
       if (needsWorkboardApproval && !board?.ok) return { ok: false as const, error: board ? board.errors.join("; ") : "The Workboard is unavailable" };
+      if (!board?.ok && requiresWorkflowBoardCheck(options.manifest, options.workflow, options.manifestPath, options.board ?? directBoard)) {
+        return { ok: false as const, error: "Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable.") };
+      }
       const directCheckpoints = await readDirectRunCheckpointsForWorkflow(options.manifest, options.workflow);
       const conflict = activeWorkflowRunConflict(options.manifest, options.workflow, board?.ok ? board.value : [], directCheckpoints);
       if (conflict) return { ok: false as const, error: conflict };

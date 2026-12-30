@@ -249,14 +249,16 @@ function goneAssigneeReason(ctx: BoardAdapterContext, agentId: string): string |
   return ctx.manifest ? cardAssigneeGoneReason(ctx.manifest, hostConfig, agentId, ctx.squadForMember) : deletedHostAgentReason(hostConfig, agentId);
 }
 
-async function blockOrphanInternalCard(withBoard: BoardTx, boardId: string, cardId: string, reason: string, now: () => number): Promise<void> {
-  await withBoard(boardId, async (cards) => {
+async function blockOrphanInternalCard(ctx: BoardAdapterContext, withBoard: BoardTx, boardId: string, cardId: string, now: () => number): Promise<HostReply<string | undefined>> {
+  return withBoard<string | undefined>(boardId, async (cards) => {
     const idx = cards.findIndex((entry) => entry.id === cardId);
     const card = idx === -1 ? undefined : cards[idx];
     const meta = asRecord(card?.metadata);
     if (!card || meta?.archivedAt !== undefined || !QUEUED_STATUSES.has(String(card.status)) || isApprovalHeld(card) || isDirectWorkflowCard(card)) {
       return { result: { ok: true, value: undefined } };
     }
+    const reason = goneAssigneeReason(ctx, typeof card.agentId === "string" ? card.agentId.trim() : "");
+    if (!reason) return { result: { ok: true, value: undefined } };
     const at = now();
     const comments = [...(Array.isArray(meta?.comments) ? meta.comments : []), { id: randomUUID(), body: reason, createdAt: at }];
     const next = [...cards];
@@ -265,7 +267,7 @@ async function blockOrphanInternalCard(withBoard: BoardTx, boardId: string, card
       metadata: mergeMetadata(card.metadata, { automation: { summary: clipSummary(reason) }, comments }),
       events: appendEvent(card, { kind: "moved", fromStatus: typeof card.status === "string" ? card.status : "todo", toStatus: "blocked", at }),
     };
-    return { result: { ok: true, value: undefined }, save: next };
+    return { result: { ok: true, value: reason }, save: next };
   });
 }
 
@@ -480,11 +482,13 @@ async function dispatchInternalBoard(
         continue;
       }
       const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
-      const gone = goneAssigneeReason(ctx, agentId);
-      if (gone) {
-        await blockOrphanInternalCard(withBoard, boardId, cardId, gone, now);
-        startFailures.push({ cardId, error: gone });
-        continue;
+      if (goneAssigneeReason(ctx, agentId)) {
+        const blocked = await blockOrphanInternalCard(ctx, withBoard, boardId, cardId, now);
+        const error = blocked.ok ? blocked.value : blocked.errors.join("; ");
+        if (error) {
+          startFailures.push({ cardId, error });
+          continue;
+        }
       }
       const res = await startCard(cardId);
       if (res.ok) started.push(cardId);
@@ -566,7 +570,9 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     async listCards(boardId, options) {
       if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
       try {
-        const recovered = await readRecoverableCards(boardId, true, options?.share);
+        const recovered = options?.snapshot
+          ? { ok: true as const, value: await readBoardCardsFile(boardsDir, boardId) }
+          : await readRecoverableCards(boardId, true, options?.share);
         if (!recovered.ok) return recovered;
         const cards = recovered.value;
         indexCards(boardId, cards);

@@ -8,6 +8,7 @@ import { extractAgentReply } from "../../runners/ask-coordinator.js";
 import { ensureVisibleRunSession } from "../../runners/run-session.js";
 import { executionOwner, executionOwnerExited } from "../../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
+import { failureText } from "../../values.js";
 import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
@@ -21,6 +22,7 @@ import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, IN
 import { directProjectIsolationError, isDirectApprovalStep, validateDirectWorkflow } from "./direct-validation.js";
 import { submitPendingDecision, type PromptDeps } from "../approval-prompt.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
+import { workflowStartConflict } from "../workflow-revision.js";
 import {
   DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
   directRunBinding, directRunStale, latestDirectRunNumber, loadDirectWorkflowRun,
@@ -29,7 +31,7 @@ import {
 } from "./direct-state.js";
 import {
   WORKFLOW_APPROVAL_LABEL, activeWorkflowRunConflict, buildWorkflowStepCardSpec, isWorkflowApprovalHeld,
-  latestWorkflowCards, openLobsterRunConflict, withWorkflowRunLock, workflowCardLabels,
+  latestWorkflowCards, openLobsterRunConflict, requiresWorkflowBoardCheck, withWorkflowRunLock, workflowCardLabels,
 } from "../workflow-run.js";
 
 export { directRunsDir, latestDirectRunNumber, loadDirectWorkflowRun } from "./direct-state.js";
@@ -66,6 +68,7 @@ export type DirectWorkflowResult =
 
 export type DirectWorkflowOptions = {
   manifest: SquadManifest;
+  manifestPath?: string;
   registry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   run: ClawCommandRunner;
@@ -577,15 +580,20 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
   const now = (options.now ?? Date.now)();
   const { manifest, workflow, board, stateDir } = options;
   const allocated = await withWorkflowRunLock(manifest.id, workflow.id, async () => {
+    const stale = await workflowStartConflict(manifest, options.manifestPath);
+    if (stale) return { ok: false as const, error: stale };
     const lobsterConflict = await openLobsterRunConflict(undefined, manifest.id, workflow.id);
     if (lobsterConflict) return { ok: false as const, error: lobsterConflict };
     const checkBoard = board ?? boardPortFor(manifest, {
       run: options.run, callGateway: options.callGateway, hostConfig: options.hostConfig, readOnly: true,
     });
-    const listed = await checkBoard.listCards(manifest.id, { includeArchived: true }).catch(() => undefined);
+    const listed = await checkBoard.listCards(manifest.id, { includeArchived: true, snapshot: true }).catch(() => undefined);
     if ((!board || !listed?.ok) && usesOpenShellHandoff(manifest, options.hostConfig, workflow) &&
         workflow.steps.some((step) => step.inputs?.length || step.outputs?.length)) {
       return { ok: false as const, error: "The board is unavailable for this workflow's artifact handoffs." };
+    }
+    if (!listed?.ok && requiresWorkflowBoardCheck(manifest, workflow, options.manifestPath, board)) {
+      return { ok: false as const, error: "Cannot verify active workflow runs. " + (listed ? failureText(listed) : "Workboard unavailable.") };
     }
     const checkpoints = await readDirectRunCheckpointsForWorkflow(manifest, workflow, stateDir, now);
     const conflict = activeWorkflowRunConflict(manifest, workflow, listed?.ok ? listed.value : [], checkpoints);

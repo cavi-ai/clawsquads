@@ -18,9 +18,8 @@
 
 ## Cost & Token Reconciliation
 
-> Source: Gateway `usage.cost` and `sessions.usage` (not `clawsquads ledger` alone).
-
-- **Total Cost (`usage.cost`):** `$<amount-or-unknown>`
+- **Total Cost (run-scoped `sessions.usage`):** `$<amount-or-unknown>`
+- **Gateway Reconciliation (`usage.cost`):** `<date window and comparison, or unknown>`
 - **Cost per Unit:** `$<amount-or-unknown>`
 - **Supervisor / Keeper Cost (`sessions.usage`):** `$<amount-or-unknown>` (`<checks-or-unknown>` checks)
 - **Tokens (`sessions.usage`):** input `<n-or-unknown>` / output `<n-or-unknown>` / cached `<n-or-unknown>` / total `<n-or-unknown>`

@@ -48,6 +48,7 @@ export type WorkflowEngineValidation =
 
 export type WorkflowEngineRunContext = {
   manifest: SquadManifest;
+  manifestPath?: string;
   squadRegistry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   args?: Record<string, unknown>;

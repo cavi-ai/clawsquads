@@ -227,7 +227,6 @@ function parseManifestWorkflowChange(before: string, after: string): { from: Squ
   } catch (error) {
     throw new SquadManifestError("Invalid workflow manifest", [formatErrorMessage(error)]);
   }
-  if (JSON.stringify(previous.workflows) === JSON.stringify((next as { workflows?: unknown } | null)?.workflows)) return undefined;
   const from = parseSquadManifest(previous);
   if (!from.ok) return undefined;
   const to = parseSquadManifest(next);

@@ -60,6 +60,7 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     if (origin && !notices) return { ok: false, engine: "direct", errors: ["Session notifications are unavailable."] };
     const res = await runDirectWorkflow({
       manifest: ctx.manifest,
+      manifestPath: ctx.manifestPath ?? ctx.panelDeps?.manifestPath,
       registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
       workflow: ctx.workflow,
       run,

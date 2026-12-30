@@ -135,9 +135,8 @@ export async function dispatchBoardWithStaleGuard(params: {
       startFailures.push({ cardId, error: confinement });
       continue;
     }
-    const unrestricted = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspaceAccess)?.unrestricted;
-    const startAssignee = unrestricted === false ? undefined : (typeof card.agentId === "string" ? card.agentId : undefined);
-    const res = await port.startCard(cardId, startAssignee);
+    // The host's individual start accepts only an ID and cannot bind an elevated start to this snapshot.
+    const res = await port.startCard(cardId, null);
     if (res.ok) started.push(cardId);
     else startFailures.push({ cardId, error: failureText(res) });
   }

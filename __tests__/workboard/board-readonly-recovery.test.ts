@@ -81,6 +81,16 @@ const readOnlyPort = (dir: string, run: (args: string[]) => Promise<ClawCommandR
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 describe("internal board recovery honours readOnly ports", () => {
+  it("reads a snapshot without settling a pending completion or notifying a dispatcher", async () => {
+    const { dir, boardFile, run, parentId, childId } = await seedPendingCompletion();
+    const listed = await readOnlyPort(dir, run).listCards(BOARD, { snapshot: true });
+    if (!listed.ok) throw new Error(listed.errors.join("; "));
+    expect(statusOf(listed.value, parentId)).toBe("running");
+    expect(statusOf(listed.value, childId)).toBe("todo");
+    expect(hasPendingCompletions(boardFile)).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("a readOnly listCards records the pending completion but starts no released card", async () => {
     const { dir, boardFile, run, parentId, childId } = await seedPendingCompletion();
     const listed = await readOnlyPort(dir, run).listCards(BOARD);

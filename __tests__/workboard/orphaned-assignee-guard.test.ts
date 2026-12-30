@@ -9,13 +9,14 @@ import { runWorkflowStartAction } from "../../src/actions/workflow-actions.js";
 import { runCardReassign, runCardReturn, runCardRetry, runCardStart, runDispatch } from "../../src/control-ui/panel/panel-actions/board-actions.js";
 import { cliGitPort } from "../../src/host/git-port.js";
 import { cardAssigneeGoneReason } from "../../src/host/host-sandbox.js";
+import { cliWorkboardPort, gatewayWorkboardPort } from "../../src/host/host-port.js";
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../src/runners/gateway-rpc.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
-import { blockOrphanedQueuedCards, registerBoardAdvanceHook } from "../../src/workboard/advance-hook.js";
+import { blockOrphanedQueuedCards, dispatchBoardWithStaleGuard, registerBoardAdvanceHook } from "../../src/workboard/advance-hook.js";
 import { cardBranchActions, reviewCardBranch, type BranchReviewDeps } from "../../src/workboard/branch-review.js";
 import { buildSquadCardSpec } from "../../src/workboard/card-spec.js";
 import { createCardInWorktree } from "../../src/workboard/card-worktree.js";
@@ -102,6 +103,25 @@ describe("Bug C6: cardAssigneeGoneReason and advance-hook stale/orphan guards", 
     expect(cardAssigneeGoneReason(squad, configWithoutGhost, "former")).toMatch(/no longer a member/);
     expect(cardAssigneeGoneReason(squad, { agents: { entries: { lead: {}, "shared-bot": {} } } }, "shared-bot", () => homeAllowed.manifest)).toBeUndefined();
     expect(cardAssigneeGoneReason(squad, { agents: { entries: { lead: {}, "shared-bot": {} } } }, "shared-bot", () => homeRevoked.manifest)).toMatch(/no longer authorized/);
+  });
+
+  it("keeps individual dispatch restricted when a stale card forces exact starts", async () => {
+    const manifest = makeManifest();
+    const callGateway = vi.fn(async () => ({}));
+    const port = gatewayWorkboardPort(callGateway as unknown as GatewayRpcCaller, cliWorkboardPort(async () => {
+      throw new Error("Unexpected CLI fallback");
+    }), { unrestrictedAgentIds: new Set(["lead"]) });
+    const cards = [
+      { id: "stale", status: "ready", metadata: { automation: { idempotencyKey: workflowCardKey("ops", "ship", 1, "plan") } } },
+      { id: "no-policy", status: "ready", agentId: "lead" },
+      { id: "restricted", status: "ready", agentId: "lead", metadata: { automation: { workspaceAccess: { unrestricted: false } } } },
+    ];
+    await expect(dispatchBoardWithStaleGuard({ adapterId: "openclaw", port, manifest, hostConfig: {}, cards }))
+      .resolves.toMatchObject({ ok: true, value: { started: ["no-policy", "restricted"] } });
+    expect(callGateway.mock.calls).toEqual([
+      ["workboard.cards.start", { id: "no-policy" }, { scopes: ["operator.write", "operator.read"] }],
+      ["workboard.cards.start", { id: "restricted" }, { scopes: ["operator.write", "operator.read"] }],
+    ]);
   });
 
   it("advance-hook and runDispatch skip stale workflow cards on openclaw while starting eligible todo/backlog/ready cards with done parents", async () => {

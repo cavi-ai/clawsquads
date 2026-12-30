@@ -7,6 +7,7 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js"
 import { squadWorkflowSessionKey } from "../../src/host/session-key.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { writeManifestText } from "../../src/manifest/squad-history.js";
+import { readSquadManifest } from "../../src/manifest/squad-manifest-file.js";
 import { parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { executionOwner } from "../../src/runners/execution-owner.js";
@@ -469,6 +470,46 @@ describe("Bug C1 & C6: single starter authority and deleted assignee on existing
     ).rejects.toThrow(/"dev".*no longer configured/);
     expect(await board.showCard(held2.value.cardId)).toMatchObject({ ok: true, value: { status: "blocked" } });
     ledger.close();
+  });
+  it("blocks a default engine edit until the partial run is fully archived", async () => {
+    const { root } = await makeTempEnv("workflow-edit-engine-");
+    const current = makeManifest(root);
+    const workflow = current.workflows![0]!;
+    const manifestPath = path.join(root, "squad.json");
+    await writeManifestText(manifestPath, JSON.stringify(current));
+    const board = createInternalBoardPort({ manifest: current, run: async () => AGENT_OK });
+    const plan = await board.createCard({
+      boardId: current.id, agentId: "lead", title: "Plan", priority: "normal",
+      labels: workflowCardLabels(workflow, "plan", false), idempotencyKey: workflowCardKey(current.id, workflow.id, 1, "plan"),
+    });
+    if (!plan.ok) throw new Error(plan.errors.join("; "));
+    expect((await board.moveCard({ id: plan.value.cardId, status: "done" })).ok).toBe(true);
+    const next = JSON.stringify({ ...current, workflowEngine: "direct" });
+    await expect(writeManifestText(manifestPath, next, { workboard: board })).rejects.toThrow(/Finish or archive.*ship run 1/);
+    expect((await board.archiveCard({ id: plan.value.cardId })).ok).toBe(true);
+    await expect(writeManifestText(manifestPath, next, { workboard: board })).resolves.toMatchObject({ rev: 2 });
+  });
+
+  it("refuses a saved Direct or Lobster start with a stale definition or an unreadable board", async () => {
+    const { root } = await makeTempEnv("workflow-start-snapshot-");
+    const manifestPath = path.join(root, "squad.json");
+    await writeManifestText(manifestPath, JSON.stringify(makeManifest(root)));
+    const manifest = await readSquadManifest(manifestPath);
+    const workflow = manifest.workflows![0]!;
+    const run = vi.fn(async () => AGENT_OK);
+    const board = createInternalBoardPort({ manifest, run });
+    const unreadable = { ...board, listCards: async () => ({ ok: false as const, errors: ["Board unavailable"] }) };
+    const direct = () => runDirectWorkflow({ manifest, manifestPath, workflow, run, board: unreadable });
+    const lobster = () => runSquadLobsterWorkflow({ manifest, manifestPath, workflow, board: unreadable, approvals: { run } });
+    for (const start of [direct, lobster]) {
+      await expect(start()).resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/Cannot verify active workflow runs/)] });
+    }
+    await writeManifestText(manifestPath, JSON.stringify({ ...manifest, workflowEngine: "direct" }), { workboard: board });
+    const { deps } = harness({ manifestPath, workboard: board, run }, manifest);
+    for (const start of [direct, lobster, () => runWorkflowStart(deps, manifest, { workflowId: workflow.id })]) {
+      await expect(start()).resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/squad changed/)] });
+    }
+    expect(run).not.toHaveBeenCalled();
   });
 });
 

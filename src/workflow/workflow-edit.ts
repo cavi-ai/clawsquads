@@ -3,6 +3,7 @@ import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js
 import { failureText } from "../values.js";
 import { readDirectRunCheckpoints } from "./direct/direct-state.js";
 import { isDirectWorkflowCard, workflowHandoffLink } from "./workflow-card-link.js";
+import { workflowContextChanged } from "./workflow-revision.js";
 import {
   isActiveEngineCard,
   latestWorkflowCards,
@@ -23,8 +24,12 @@ export function changedWorkflowRevisions(current: SquadManifest, next: SquadMani
   const nextWorkflows = listWorkflows(next);
   for (const workflow of listWorkflows(current)) {
     const replacement = nextWorkflows.find((candidate) => candidate.id === workflow.id);
-    const target = replacement && workflowRevision(replacement);
-    if (!target || workflowRevision(workflow) !== target) changes.set(workflow.id, target);
+    if (!replacement || workflowContextChanged(current, next, workflow, replacement)) {
+      changes.set(workflow.id, undefined);
+    } else {
+      const target = workflowRevision(replacement);
+      if (workflowRevision(workflow) !== target) changes.set(workflow.id, target);
+    }
   }
   return changes;
 }
@@ -72,7 +77,7 @@ export function conflictingWorkflow(
     const newest = newestAll.get(workflow.id);
     if (newest && newest.run > latest.run) continue;
     const states = [...latest.cards.values()];
-    if (!states.length || states.some((card) => card.archived && !isDoneCard(card.status))) continue;
+    if (states.every((card) => card.archived) || states.some((card) => card.archived && !isDoneCard(card.status))) continue;
     const recorded = recordedWorkflowRevision(states);
     if (recorded !== workflowRevision(workflow)) continue;
     const target = changes.get(workflow.id);
@@ -105,7 +110,7 @@ export async function guardWorkflowEdit(
     const lobsterConflict = await openLobsterRunConflict(options?.lobsterStateDir, current.id, workflowId, target);
     if (lobsterConflict) throw new WorkflowEditError(lobsterConflict);
   }
-  const board = await workboard?.listCards(current.id);
+  const board = await workboard?.listCards(current.id, { snapshot: true });
   if (!board?.ok) throw new WorkflowEditError("Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable."));
   const conflict = conflictingWorkflow(current.id, changes, board.value, current);
   if (conflict) {

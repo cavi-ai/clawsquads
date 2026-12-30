@@ -22,6 +22,7 @@ import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboar
 import { directArtifactTransferIssue } from "./artifacts.js";
 import { readDirectRunCheckpointsForWorkflow } from "./direct/direct-state.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
+import { workflowStartConflict } from "./workflow-revision.js";
 import {
   activeWorkflowRunConflict,
   approvalBinding,
@@ -78,7 +79,10 @@ export async function runWorkflowStart(deps: PanelActionDeps, manifest: SquadMan
   }
   const failure = await workflowRouteFailure(deps, manifest, workflow);
   if (failure) return failure;
-  return withWorkflowRunLock(manifest.id, workflow.id, () => startVerifiedWorkflow(deps, manifest, workflow));
+  return withWorkflowRunLock(manifest.id, workflow.id, async () => {
+    const conflict = await workflowStartConflict(manifest, deps.registry?.get(manifest.id)?.path ?? deps.manifestPath);
+    return conflict ? fail(conflict) : startVerifiedWorkflow(deps, manifest, workflow);
+  });
 }
 
 function planWorkflowHolds(input: {

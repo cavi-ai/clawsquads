@@ -17,16 +17,16 @@ Never fabricate or estimate missing numbers. Record any unmeasured or unavailabl
 
 ## Step 1. Pull ground-truth cost, tokens, and unit count (~3 min)
 
-Pull exact cost and token usage directly from the OpenClaw Gateway:
+Collect the run's session keys and timestamps. Query each run-owned session, including child and supervisor sessions, once:
 
 ```sh
-openclaw gateway call usage.cost --json
-openclaw gateway call sessions.usage --json
+openclaw gateway call sessions.usage --params '{"key":"<run-session-key>","range":"all"}' --json
+openclaw gateway call usage.cost --params '{"startDate":"<YYYY-MM-DD>","endDate":"<YYYY-MM-DD>"}' --json
 ```
 
-If invoking via Gateway RPC rather than the CLI, call the matching `usage.cost` and `sessions.usage` methods for the run's time window and session keys.
+Sum the costs and tokens attributable to the run from the session results. For shared sessions, include only usage records verified to belong to the run. Use `usage.cost` for Gateway-wide reconciliation across the dates the run touched. If the session keys or records do not establish the run's total, record that total as `unknown`.
 
-> **Do not rely on `clawsquads ledger` alone.** Child-session attribution is not wired in the ledger yet, so ledger totals can undercount ephemeral or sub-session spend. Always reconcile cost and tokens against Gateway `usage.cost` and `sessions.usage` (note any discrepancy with the ledger if inspected).
+`clawsquads ledger` can undercount spend when child-session attribution is missing. Record any discrepancy if you inspect it.
 
 Reconcile the exact completed unit count against the squad's own source of truth (squad counter, Workboard completed cards, or verified output artifacts). Record:
 - Run start/end timestamps and total duration
@@ -43,7 +43,7 @@ If a Gateway call fails or a metric is missing, write `unknown` and record the g
 Copy [templates/run-entry.md](templates/run-entry.md) and fill every section from observed evidence:
 - **Result:** goal met, partial, or failed; whether quality held; link or ID of the run.
 - **Unit Count Reconciliation:** exact unit count reconciled to the squad's own counter, Workboard cards, or verified artifacts.
-- **Cost & Token Reconciliation:** reconciled directly to Gateway `usage.cost` and `sessions.usage` (never `clawsquads ledger` alone), including supervisor/keeper spend.
+- **Cost & Token Reconciliation:** run-scoped `sessions.usage` totals, supervisor/keeper spend, and comparison with the Gateway-wide `usage.cost` window.
 - **Orchestration:** width (parallelism and budget cap), lanes and roles, models per job, and supervisor/keeper mechanism and cadence.
 - **What Worked:** concrete wins worth keeping in the workflow.
 - **Friction Items:** every measured loss, stall, defect, or unexpected gate, tagged on all 4 axes (Step 4).
@@ -66,7 +66,7 @@ Use [templates/benchmark-row.md](templates/benchmark-row.md) to append a single 
 | `sustained units/hr` | `units / hours` |
 | `peak units/hr` | Best measured 1-hour window (or `unknown`) |
 | `replays` | Count of replayed/duplicated actions |
-| `total cost` | Reconciled Gateway `usage.cost` total |
+| `total cost` | Sum of run-scoped `sessions.usage` costs |
 | `cost/unit` | `total cost / units` (or `unknown`) |
 | `supervisor cost` | Supervisor/keeper session cost from `sessions.usage` (or `unknown`) |
 | `gate pass rate` | Automated gate pass percentage (or `unknown`) |

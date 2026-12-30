@@ -9,6 +9,7 @@ import { workboardPort, type WorkboardPort } from "../host/host-port.js";
 import { usesOpenShellHandoff } from "../host/host-sandbox.js";
 import type { TaskLink } from "../ledger/quality.js";
 import type { LedgerWorkflowApproval } from "../ledger/store.js";
+import { manifestReadDigest } from "../manifest/squad-manifest-file.js";
 import { withWriteLock } from "../memory/fact-file.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
@@ -85,6 +86,12 @@ export function withWorkflowRunLock<T>(squadId: string, workflowId: string, run:
 
 export function workflowRunPath(squadId: string, workflowId: string): string {
   return path.join(resolveStateDir(), "clawsquads", "workflow-runs", squadId, workflowId);
+}
+
+/** A saved workflow can have runs on a board even when the selected engine does not mirror to it. */
+export function requiresWorkflowBoardCheck(manifest: SquadManifest, workflow: SquadWorkflow, manifestPath?: string, board?: WorkboardPort): boolean {
+  return (!!board || Boolean(manifestPath && manifestReadDigest(manifest))) &&
+    listWorkflows(manifest).some((entry) => entry.id === workflow.id);
 }
 
 /** The squad board's cards, archived ones included: every page through the gateway call when one is given, else one CLI run. */
@@ -251,7 +258,7 @@ export function activeWorkflowRunConflict(
   }
   if (!options?.allowWorkboard) {
     const state = workflowRunState(manifest, workflow, cards);
-    if (state.cards.size > 0) {
+    if ([...state.cards.values()].some((card) => !card.archived)) {
       return `Workflow ${workflow.id} already has an unfinished Workboard run (run ${state.run}). Finish or archive its remaining steps before starting another run.`;
     }
   }

@@ -142,6 +142,7 @@ function registerRunCommand(scope: WorkflowCommandScope, readHostConfig: () => u
       }
       const res = await adapter.run({
         manifest,
+        manifestPath: registry.get(squadId)?.path,
         squadRegistry: registry,
         workflow,
         args: {

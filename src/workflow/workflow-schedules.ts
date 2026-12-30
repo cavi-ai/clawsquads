@@ -2,10 +2,11 @@ import path from "node:path";
 import { resolveStateDir } from "../../api.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { listManifestHistory, readManifestRevision, type ManifestChange } from "../manifest/squad-history.js";
-import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listWorkflows, parseSquadManifest, type SquadManifest } from "../manifest/squad-manifest.js";
 import { withWriteLock } from "../memory/fact-file.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { fail, type Failure } from "../values.js";
+import { configuredWorkflowEngine } from "./workflow-revision.js";
 
 const squadSchedulePrefix = (squadId: string) => `clawsquads:workflow:${squadId}:`;
 export const workflowScheduleKey = (squadId: string, workflowId: string): string => squadSchedulePrefix(squadId) + workflowId;
@@ -39,21 +40,13 @@ export async function removeWorkflowSchedules(run: ClawCommandRunner, squadId: s
   return { ok: true, ids };
 }
 
-/** The engine a scheduled workflow run uses (matches `cmd-workflow-schedule.ts`). */
-export function workflowScheduleEngine(
-  manifest: Pick<SquadManifest, "workflowEngine">,
-  workflow: Pick<SquadWorkflow, "engine">,
-): string {
-  return (workflow.engine?.trim() || manifest.workflowEngine?.trim() || "workboard").toLowerCase();
-}
-
 /** Workflow ids whose host schedules must be removed: deleted workflows or workflows whose effective engine changed. */
 export function staleScheduledWorkflowIds(current: SquadManifest, next: SquadManifest): string[] {
   const nextById = new Map(listWorkflows(next).map((workflow) => [workflow.id, workflow]));
   const stale: string[] = [];
   for (const workflow of listWorkflows(current)) {
     const updated = nextById.get(workflow.id);
-    if (!updated || workflowScheduleEngine(current, workflow) !== workflowScheduleEngine(next, updated)) {
+    if (!updated || configuredWorkflowEngine(current, workflow) !== configuredWorkflowEngine(next, updated)) {
       stale.push(workflow.id);
     }
   }
