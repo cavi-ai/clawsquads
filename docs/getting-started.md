@@ -13,14 +13,15 @@ order: 2
 | OpenClaw `>= 2026.12.15` | The plugin's peer dependency |
 | Node.js 24.16 or later on 24.x, or 26.1 or later | ClawSquads uses `node:sqlite` and has no native addons |
 | pnpm | Needed to build from source |
-| `openshell` and `workboard` plugins | Enabled on the Gateway. OpenShell is the default sandbox; Workboard dispatches work and handoffs |
+| OpenShell plugin | Required for squads that use OpenShell, including Guarded Delivery |
+| Workboard plugin | Required for the native Workboard adapter. The internal board can dispatch cards without it |
 | A working model route | Any model your OpenClaw Gateway can reach |
 
 Optional integrations: `memory-wiki` and `lobster`.
 
 ### Set up OpenShell
 
-New managed members run in per-session [OpenShell](https://docs.nvidia.com/openshell/latest/) sandboxes. Install OpenShell on the Gateway host and check it as the account that runs the Gateway:
+New squads use the host runtime unless the preset or manifest enables a sandbox. Guarded Delivery opts into per-session [OpenShell](https://docs.nvidia.com/openshell/latest/) sandboxes and uses the internal board by default. Install OpenShell on the Gateway host and check it as the account that runs the Gateway.
 
 ```sh
 openshell status
@@ -68,7 +69,7 @@ openclaw clawsquads doctor --squad delivery
 | `up` | Provisions every member |
 | `doctor` | Checks the squad against the Gateway's settings |
 
-Add `--up` to `init` to write and provision in one step. Pass `--squad <id>` to any command when more than one squad exists.
+Add `--up` to `init` to write and provision in one step. Use `--squad <id>` to select a saved squad when a command targets one.
 
 ### Check a member's sandbox
 

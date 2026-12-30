@@ -28,7 +28,9 @@ Not boundaries:
 
 ## OpenShell isolation
 
-New managed members default to the OpenShell backend. Install it on the gateway host and check it as the account that runs the gateway:
+New squads use the host runtime unless a preset or manifest enables isolation.
+Guarded Delivery and Media Studio enable OpenShell. For OpenShell squads, install
+the backend on the Gateway host and check it as the account that runs the Gateway.
 
 ```sh
 openshell status
@@ -55,12 +57,12 @@ This starts or reuses a dedicated check session with that member's workspace and
 
 | Runtime | Where work happens | How members exchange results |
 | --- | --- | --- |
-| OpenShell (default for new managed members) | One sandbox per session | Declared Workboard attachments and artifact references |
+| OpenShell (`sandbox.backend: "openshell"`) | One sandbox per session | Declared attachments and artifact references |
 | Docker (`sandbox.backend: "docker"`) | One sandbox per session | A writable team bind at `sharedMount` when the host allows it |
 | Off (`sandbox.enabled: false`) | Host workspace | Host files with the operator's permissions |
 | Attached agent | Existing gateway settings | See the member matrix |
 
-Choose a backend only when creating a squad (`init --backend docker|off`); an existing manifest keeps its host settings. Running with the sandbox off gives members the operator's own permissions.
+Use `init --backend openshell|docker|off` to select the runtime when creating a squad. Reading an existing manifest preserves its sandbox settings. Running with the sandbox off gives managed members the operator's host permissions.
 
 ## Network policy
 
@@ -117,7 +119,7 @@ In chat, when a member retries a command that names a host OpenShell refused ear
 
 ## Approval gates
 
-A workflow step with `approval: { prompt }` does not start until a person approves it. Approval is bound to the specific run and workflow revision: editing the workflow after a request invalidates it.
+A workflow step with `approval: { prompt }` does not start until a person approves it. Approval is bound to a specific run and workflow revision. Complete or resolve affected runs before saving changes to their workflow.
 
 - `squad_assign` creates the gated card blocked and, in a chat session, offers an `allow-once` / `deny` prompt through the host.
 - The operator can also approve in the tab, through a gateway method, or for a Lobster checkpoint with `openclaw clawsquads workflow resume --squad <squad-id> --approval-id <id> --approve` (or `--reject`, `--cancel`).
@@ -136,12 +138,12 @@ With `local-only`, the plugin checks managed model chains, adopted agents, spawn
 
 ## Hook and prompt-modification consent
 
-ClawSquads registers host hooks. The host requires explicit consent for each class:
+ClawSquads registers host hooks with separate settings for prompt modification and conversation access.
 
-| Setting | Effect when `false` or unset |
+| Setting | Effect |
 | --- | --- |
-| `plugins.entries.clawsquads.hooks.allowPromptModification` | The squad brief is not added to members' system prompts |
-| `plugins.entries.clawsquads.hooks.allowConversationAccess` | The host does not run the plugin's Workshop and skill hooks |
+| `plugins.entries.clawsquads.hooks.allowPromptModification` | The host adds the squad brief when this is unset or enabled. Set it to `false` to suppress the brief |
+| `plugins.entries.clawsquads.hooks.allowConversationAccess` | Set to `true` to allow the Workshop and skill hooks |
 
 ```sh
 openclaw config set plugins.entries.clawsquads.hooks.allowConversationAccess true

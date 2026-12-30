@@ -14,7 +14,7 @@ List them with `openclaw clawsquads presets`. Build a squad from one:
 openclaw clawsquads init --id <squad-id> --preset <name> --name "<Display name>" --up
 ```
 
-Without `--preset`, `init` builds `starter-squad`. Pass `--coordinator <agent-id>` to have an existing host agent lead the preset's squad.
+Without `--preset` or an explicit coordinator, `init` builds `starter-squad`. Pass `--coordinator <agent-id>` with `--preset` to have an existing host agent lead the preset's squad. Guarded Delivery and Media Studio enable OpenShell. The other bundled presets use the host runtime unless you select a sandbox with `--backend openshell` or `--backend docker`.
 
 | Preset | Use it to | Members | Workflows |
 | --- | --- | --- | --- |

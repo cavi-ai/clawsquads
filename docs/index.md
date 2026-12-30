@@ -1,6 +1,6 @@
 ---
 title: ClawSquads
-description: Turn one goal into a coordinated, sandboxed team of OpenClaw agents.
+description: Turn one goal into a coordinated team of OpenClaw agents with scoped tools and optional sandboxing.
 order: 1
 ---
 
@@ -8,9 +8,9 @@ order: 1
 
 **Tell your agent what you need. Approve the plan. Watch the squad work.**
 
-ClawSquads is an OpenClaw plugin that turns one goal into a team of agents. Each member is built from a versioned template, scoped to the tools and network endpoints its role needs, and shares a Workboard, a team library and an interactive Control UI tab.
+ClawSquads is an OpenClaw plugin that turns one goal into a team of agents. A squad can provision agents, install them from templates, or attach existing agents. Members share a board, a team library, and an interactive Control UI tab.
 
-OpenClaw runs the agents and dispatches their work through Workboard. ClawSquads supplies the team, the workflow and the controls to inspect each handoff.
+OpenClaw runs the agents. ClawSquads supplies the team, the workflow, and the controls to inspect each handoff on native Workboard or the internal board.
 
 ![Squad home with the crew, task entry box and a workflow proposal.](../.github/assets/clawsquads-tab.jpg)
 
@@ -48,7 +48,7 @@ for cross-squad members, **Members → Staffing & Health** for staffing diagnost
 
 - OpenClaw 2026.12.15 or later
 - Node.js 24.16 or later on 24.x, or 26.1 or later
-- The `openshell` and `workboard` plugins enabled on the Gateway
+- The `openshell` plugin for OpenShell squads and the `workboard` plugin for the native Workboard adapter
 
 ClawSquads does not replace OpenClaw's agent runner, Workboard dispatcher or Lobster engine. It orchestrates who runs what, with which tools and boundaries, and gives operators one surface to approve, inspect and iterate.
 

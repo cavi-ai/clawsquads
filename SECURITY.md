@@ -17,11 +17,11 @@ ClawSquads requires OpenClaw `>= 2026.12.15`.
 
 ## Sandbox model
 
-- **Per-session sandboxes.** New managed members run in OpenShell sandboxes, one per session. Docker and host (`off`) runtimes are explicit choices.
-- **Network denied by default.** Sandboxes start with network access denied. Each member's `openshellPolicy` grants only the presets (`github`, `npm`, `pypi`) or endpoints its role needs.
-- **Non-root.** The first sandboxed tool waits for OpenClaw to create the sandbox, confirm a non-root user and apply the member's network policy.
+- **Runtime selection.** New squads use the host unless the preset or manifest enables a sandbox. Choose OpenShell or Docker for per-session isolation of managed members.
+- **OpenShell network policy.** OpenShell sandboxes start with network access denied. Each member's `openshellPolicy` grants the presets (`github`, `npm`, `pypi`) or endpoints its role needs.
+- **OpenShell non-root check.** The first tool that needs the OpenShell sandbox waits for OpenClaw to create it, confirm a non-root user, and apply the member's network policy.
 - **Operator approval.** Blocked egress surfaces in the Control UI. The operator allows a host once, allows it always, or denies it. Workflow approval gates pause downstream steps until approved.
-- **Scoped tools.** Each member and spawn profile has its own tool allowlist. Members exchange results through declared Workboard attachments and artifact references, not shared host files.
+- **Scoped tools.** Member and profile tool policies limit the tools offered to their sessions. OpenShell workflows exchange results through declared attachments and artifact references.
 - **Local routing.** Local-only model routing blocks any operation without a verified local route.
 - **Gateway-side checks.** `openclaw clawsquads doctor` and `openclaw clawsquads openshell-verify` check the configuration without a model call.
 

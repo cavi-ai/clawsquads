@@ -28,15 +28,16 @@ pnpm install --frozen-lockfile
 
 `pnpm typecheck` and `pnpm build` both report unused local variables and parameters in the root TypeScript project.
 
-CI runs on pull requests unless all changes are limited to the root `README.md`, `CHANGELOG.md` and `LICENSE`.
+CI runs on pull requests unless every change matches an ignored path. The workflow ignores `docs/**`, root Markdown files, and `LICENSE`.
 
 ```sh
 pnpm install --frozen-lockfile --prefer-offline
 pnpm build
+pnpm lint
 pnpm test --pool=threads --maxWorkers=4 --no-isolate
 ```
 
-Run `pnpm typecheck` and `pnpm lint` before you push.
+CI also generates a package file list with `npm pack --dry-run --json` after the build and verifies it with `scripts/verify-package.mjs`. Run `pnpm typecheck` before you push.
 
 ## Project layout
 

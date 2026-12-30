@@ -18,8 +18,8 @@ With the **Guarded Delivery** preset, a researcher pulls in source material from
 
 | Built-in 350-tool sample | One agent, full catalog | ClawSquads profiles |
 | --- | ---: | ---: |
-| Tools in each prompt | 350 | **20 at most** |
-| Tool tokens per turn | 63,000 | **3,600** |
+| MCP schemas in each catalog or profile | 350 | **20 at most** |
+| Estimated MCP schema tokens per turn | 63,000 | **3,600** |
 | Profiles | 1 | 30 |
 | Tools dropped | 0 | **0** |
 
@@ -33,15 +33,15 @@ enabled Gateway MCP servers that have a stdio command or a nonempty
 
 ### Multi-turn encapsulation benchmarks (350-tool catalog)
 
-Measured deterministically from serialized UTF-8 JSON tool schemas (`Math.ceil(bytes / 4)`),
+Modeled deterministically from serialized UTF-8 JSON tool schemas (`Math.ceil(bytes / 4)`),
 including coordinator provisioning grants (`MEMBER_GRANTED_TOOLS`, `dashboard`, and `lobster`)
 on a generic 350-tool MCP catalog clustered into 30 scoped profiles (0 dropped tools):
 
 | Workload | 1-agent monolith | Unbounded director | Encapsulated 3-tier ClawSquads | Reduction vs monolith |
 | --- | ---: | ---: | ---: | ---: |
-| 3-agent fanout (18 turns) | 1,386,486 tokens | 543,240 tokens | **125,334 tokens** | **-91.0%** |
-| 5-agent fanout (30 turns) | 2,382,810 tokens | 638,268 tokens | **220,362 tokens** | **-90.8%** |
-| Peak schema bytes / agent | 294,178 B (377 tools) | 294,178 B (377 tools) | **27,727 B (40 tools)** | **-90.6%** |
+| 3-agent fanout (18 turns) | 1,389,114 tokens | 545,868 tokens | **127,962 tokens** | **-90.8%** |
+| 5-agent fanout (30 turns) | 2,387,190 tokens | 642,648 tokens | **224,742 tokens** | **-90.6%** |
+| Peak schema bytes / agent | 294,762 B (378 tools) | 294,762 B (378 tools) | **28,311 B (41 tools)** | **-90.4%** |
 
 Reproduce: `pnpm build && node scripts/benchmark-encapsulation.mjs`. Full methodology and
 per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
@@ -50,9 +50,10 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 
 - **The plan comes first.** Your agent proposes members, roles, tools and the reason
   for each model. You edit and approve it in the tab; nothing is provisioned before that.
-- **Least privilege by default.** New managed members use NVIDIA OpenShell session
-  sandboxes with network access denied at creation. In Guarded Delivery the researcher
-  reaches GitHub, the builder reaches npm and the reviewer has no network access.
+- **Choose isolation for the squad.** New squads use the host runtime unless the
+  preset or manifest enables a sandbox. Guarded Delivery uses NVIDIA OpenShell with
+  deny-by-default networking. The researcher can reach GitHub, the builder can reach
+  npm, and the reviewer has no network access.
 - **Every chat already knows the team.** Each member's sessions start with the squad
   brief: teammates, workflows and who handles what.
 - **Humans approve what matters.** Open **Workflows → Workflow DAG** to follow dependencies.
@@ -89,19 +90,19 @@ summarizes time and token use, and **Results → Run Records** shows individual 
 
 ## Start with one sentence
 
-Requires OpenClaw 2026.12.15 or later, an up-to-date Node.js release supported by
-your OpenClaw version, and the `openshell` and `workboard` plugins on the Gateway.
-Install from this checkout:
+Requires OpenClaw 2026.12.15 or later and Node.js 24.16 or later on 24.x, or 26.1 or later.
+Install from this checkout.
 
 ```sh
+pnpm install --frozen-lockfile
 pnpm sync:local
 ```
 
-OpenClaw runs the agents and dispatches their work through Workboard. ClawSquads supplies the team, the workflow, and the controls to inspect each handoff. New managed members use per-session OpenShell sandboxes that start with network access denied. The Board shows progress and approval holds. Results shows completed steps, elapsed time, and token use by member and model.
+OpenClaw runs the agents. ClawSquads uses native Workboard or its internal board to dispatch cards and track handoffs. Enable the Workboard plugin for the native board adapter, and enable the OpenShell plugin for squads that use OpenShell. The Board shows progress and approval holds. Results shows completed steps, elapsed time, and token use by member and model.
 
 ## Try Guarded Delivery
 
-Use **OpenClaw 2026.12.15 or later**, a Node.js version supported by your OpenClaw release, pnpm, and a working model route. Set up [OpenShell and Workboard on your Gateway](docs/security.md).
+Use the versions above, pnpm, and a working model route. Set up [OpenShell on your Gateway](docs/security.md#openshell-isolation). Guarded Delivery uses OpenShell and selects the internal board by default.
 
 From the ClawSquads source checkout, install the plugin and review the preset before provisioning its members.
 
@@ -119,7 +120,7 @@ For a custom team, ask your agent, “Set up a ClawSquad to write and review our
 
 ## Give each member the tools it needs
 
-A large MCP catalog can crowd the prompt before an agent starts work. The profiler groups tools by job and creates scoped profiles that the team can call on demand, keeping all 350 bundled sample tools reachable across 30 profiles with at most 20 schemas per prompt (see the tables above and [docs/benchmarks.md](docs/benchmarks.md)). Open **Members → Profile MCP tools** to inspect supported Gateway servers, paste a tool list, or try the built-in 350-tool sample. To profile a saved catalog, run `openclaw clawsquads profile-mcp --file tools.json`.
+A large MCP catalog can crowd the prompt before an agent starts work. The profiler groups tools by job and creates scoped profiles that the team can call on demand. All 350 bundled sample tools are reachable across 30 profiles, with at most 20 MCP schemas per profile in addition to runtime tools. Open **Members → Profile MCP tools** to inspect supported Gateway servers, paste a tool list, or try the built-in 350-tool sample. To profile a saved catalog, run `openclaw clawsquads profile-mcp --file tools.json`.
 
 ## Choose a preset
 

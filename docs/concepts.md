@@ -38,9 +38,9 @@ A private profile needs `memory_search`, `memory_get` and `write` in `tools.allo
 
 | Runtime | Where work happens | How members exchange results |
 | --- | --- | --- |
-| OpenShell (default for new managed members) | One sandbox per session | Declared Workboard attachments and artifact references |
+| OpenShell (`--backend openshell`) | One sandbox per session | Declared attachments and artifact references |
 | Docker (`--backend docker`) | One sandbox per session | A writable team bind at `sharedMount`, when the host allows it |
-| Off (`--backend off`) | Host workspace | Host files with the operator's permissions |
+| Off (`--backend off`, default without an isolation setting) | Host workspace | Host files with the operator's permissions |
 | Attached agent | Existing Gateway settings | Check the member matrix for the actual backend and mount |
 
 See [Security](security.md) for the sandbox model.
@@ -87,4 +87,4 @@ Standing members can store a provider-agnostic `voice` (`voiceId`, and optionall
 
 ## Skill workshop
 
-Click **Teach** on a finished card to run a `skill_workshop` turn. Grade a completed run in **Workflows → Workflow DAG**. In **Workflows → Workshop**, review pending proposals and skill changes. **Squad settings** shows the squad version and the history of manifest changes, with **Restore** and **Undo the last change**.
+On a finished card, select **Save as skill for <member>** to use Skill Workshop, or **Save as project skill** when the card is linked to a project. Grade a completed run in **Workflows → Workflow DAG**. In **Workflows → Workshop**, review pending proposals and skill changes. **Squad settings** shows the squad version and the history of manifest changes, with **Restore** and **Undo the last change**.

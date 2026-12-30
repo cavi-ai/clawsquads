@@ -10,7 +10,7 @@ Agents call **tools**; operator UIs and dashboards call **gateway methods**; bro
 
 ## Agent tools
 
-Every tool answers from the caller's own squad, found through the agent id the host reports for the call. A member never sees, or can ask for, another squad's roster, board or memory. Where a tool lists an `agentId` parameter, it is only needed (or checked) when the host does not identify the caller.
+Squad-member tools resolve the caller from the host's agent identity and scope access to the current squad. Authorized shared services can act in a consumer squad's card session. An optional `agentId` parameter must agree with the host's identity when the tool requires a named caller.
 
 ### Orientation
 
@@ -25,7 +25,7 @@ Every tool answers from the caller's own squad, found through the agent id the h
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
 | `squad_assign` | `member`, `task`; optional `notes`, `priority` (`low`, `normal`, `high`, `urgent`; default `normal`), `board`, `labels`, `parents` (card ids), `workspace` (`{ kind: "dir", path }` — a squad project directory), `workflow` + `step` (for a workflow step) | Assign a Workboard card to one of the squad's standing members or an [authorized shared member](manifest.md#shared-members). Cards go to the squad's board. A repeat call for the same workflow step in the same run returns the existing card. Steps that require approval are held by Workboard. |
-| `squad_card_status` | `cardId` | Read a card's Workboard status: `todo`, `ready`, `running` (unfinished); `review` (finished, awaiting acceptance); `done`; `blocked`. A card held for operator approval says so. Cards on other boards are refused. |
+| `squad_card_status` | `cardId`, optional `action` (`retry`, `accept`, or `reassign`), `member` for reassignment | Read a card's status and latest outcome. In the original assignment conversation, the operator can request a retry, accept a card in review, or reassign an eligible card. Workflow approval holds still require the workflow approval path. |
 | `squad_board` | optional `status`, `member`, `offset` (≥ 0), `agentId` | List the squad board's cards, newest first (id, status, member, title). Archived cards are omitted. The text lists 40 cards at a time; `offset` reads further. |
 | `squad_handoff` | `cardId` (your own card), `fileName` (≤ 240 chars, the declared relative path), `action?` (`read` or `write`), `content?`, `contentBase64?`, `url?` | Reads one declared input by default. On the internal board, use `action: "write"` to publish a declared output with UTF-8 text or an HTTPS reference. Required inputs and outputs are verified on completion. |
 
@@ -34,8 +34,9 @@ Every tool answers from the caller's own squad, found through the agent id the h
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
 | `squad_workflow_propose` | `workflow` (`id`, optional `name`, `goal`, `project`, and `steps`), optional `squad`, `agentId` | Submit a workflow for your squad. A coordinator's submission is saved at once; other members' submissions wait for the operator (the squad's workflow mode can also save standing members' submissions at once). A change that removes an approval from a saved workflow waits for the operator in the Workshop. Resubmitting an existing id replaces that workflow. No agent tool deletes a workflow. |
+| `squad_workflow_run` | `workflowId?`, `agentId?`, `approve?`, Direct `runId?` and `stepId?`, or Lobster `token?` or `approvalId?` | List saved workflows by omitting `workflowId`. Only the coordinator can start or advance a run in a direct operator conversation. To resume or cancel a paused Direct or Lobster checkpoint, pass its identifiers and `approve: true` or `approve: false`. |
 
-Each step: `id`, `title` (≤ 120 chars), `runner` (an owned or authorized shared standing member), and optionally `needs` (step ids in the same workflow; no cycles), `notes`, `priority`, `approval` (`{ prompt }`, human approval before the step runs), `ephemeral` (a profile id for an owned runner), `ephemeralMode` (`"context"` consults the runner's own private notes only), `inputs` and `outputs` (artifact paths), and `check` (a verification condition, ≤ 1000 chars). See [Workflows](./workflows.md).
+Each step has an `id`, a `title` (≤ 120 chars), and a `runner` (an owned or authorized shared standing member, or an ephemeral profile for a manual step). Optional fields include `needs`, `notes`, `priority`, `approval`, `ephemeral`, `ephemeralMode`, `inputs`, `outputs`, and `check`. See [Workflows](./workflows.md#steps) for their meanings and constraints.
 
 ### Planning and proposing a squad
 
@@ -55,7 +56,7 @@ Each step: `id`, `title` (≤ 120 chars), `runner` (an owned or authorized share
 | `squad_memory_recall` | `query`, optional `shared`, `domainShared`, `limit` (1–100), `agentId` | Keyword search. You always see squad-wide facts, your domain's facts and your own, never another member's. `shared` restricts to squad-wide facts. |
 | `squad_memory_forget` | `id`, optional `agentId` | Remove a fact by the id shown in brackets at the start of a `squad_memory_recall` line. You can forget your own facts and facts shared with your domain or the squad. |
 
-A call that does not identify its caller through the host (only through `agentId`) reaches squad-wide memory only.
+Without a host-identified caller, recall requires `shared: true` and searches squad-wide facts only. Store and forget require a host-identified caller.
 
 ### Swarm
 
@@ -66,7 +67,7 @@ A call that does not identify its caller through the host (only through `agentId
 
 ## Gateway methods
 
-Registered through the plugin's gateway interface and declared in `openclaw.plugin.json` as dashboard data bindings and action verbs. Scope `operator.read` methods read state; `operator.write` methods change it. Errors use the codes `INVALID_REQUEST`, `NOT_FOUND`, `UNAVAILABLE` and `INTERNAL`. A refused action answers `INVALID_REQUEST` with its reasons; an unknown squad id answers `NOT_FOUND`.
+ClawSquads registers Gateway methods for operator interfaces. The dashboard bindings and action verbs in `openclaw.plugin.json` expose a subset of these methods. Errors use the codes `INVALID_REQUEST`, `NOT_FOUND`, `UNAVAILABLE` and `INTERNAL`. A refused action returns `INVALID_REQUEST` with its reasons. An unknown squad id returns `NOT_FOUND`.
 
 | Method | Scope | Params | Returns / purpose |
 | --- | --- | --- | --- |
@@ -75,17 +76,19 @@ Registered through the plugin's gateway interface and declared in `openclaw.plug
 | `clawsquads.workflows.list` | read | `squadId?` | Workflows with waves, steps and approval gates. |
 | `clawsquads.usage.summary` | read | `squadId?` | Ledger runs and tokens per member over a 30-day window. |
 | `clawsquads.workflow.grades` | read | `squadId?`, `workflowId?`, `limit?` (default 20) | Impartial grades, trends and operator scores/comments. |
-| `clawsquads.workflow.start` | write | `squadId`, `workflowId` | Start or advance a workflow. |
-| `clawsquads.workflow.approve` | write | `squadId`, `workflowId`, `stepId`, `cardId`, `run` (≥ 1), `revision`, `updatedAt` | Approve a gated step and resume. All fields are required; `revision` and `updatedAt` guard against approving a stale step. |
+| `clawsquads.workflow.start` | write | `squadId`, `workflowId`, `engine?`, `session?` | Start or advance a workflow. Use a verified `session` for conversation-bound notifications and approvals. |
+| `clawsquads.workflow.approve` | write | `squadId`, `workflowId`, plus the gate or checkpoint identifiers below | Approve, deny, or cancel a paused step, as supported by the engine. |
 | `clawsquads.workflow.grade` | write | `squadId`, `workflowId`, `runNumber?` (≥ 1), `auditorModel?` | Grade a run with an isolated impartial auditor. |
 | `clawsquads.workflow.rate` | write | `squadId`, `gradeId`, `score?` (0–100 or null), `comment?` (string or null) | Save an operator score and comment on a grade. |
 | `clawsquads.workflow.gradeSuggestion` | write | `squadId`, `gradeId`, `suggestionId`, `decision` (`apply` or `dismiss`) | Apply or dismiss an improvement suggestion from an audit. |
 | `clawsquads.card.assign` | write | `squadId`, `member`, `task`, `notes?`, `session?` | Assign a task card to a squad member. Quick Assign sends the panel's `sessionKey`, `sessionId`, `agentId` and available `lifecycleRevision` inside `session`. OpenClaw verifies write access before creation. Results and review requests stay bound to that conversation. |
-| `clawsquads.dashboard.design` | write | `squadId`, `prompt` (length-limited) | Hands a custom-dashboard design brief to the coordinator as a card labeled `dashboard`. Returns the card id and whether it started. |
+| `clawsquads.card.approve` | write | `squadId`, `cardId`, `expectedUpdatedAt?` | Accept a card in review. |
+| `clawsquads.card.retry` | write | `squadId`, `cardId`, `expectedUpdatedAt?` | Retry a blocked card. |
+| `clawsquads.dashboard.design` | write | `squadId`, `prompt` (length-limited), `session?` | Hands a custom-dashboard design brief to the coordinator as a card labeled `dashboard`. Returns the card id and whether it started. |
 | `clawsquads.dashboard.seed` | write | `squadId`, `sessionKey?`, `force?` | Create the squad's starter dashboard tab and widgets (same as `dashboard seed`). `UNAVAILABLE` when the host cannot place them. |
-| `clawsquads.openshell.verify` | — | `squadId`, `memberId` | Run the isolated OpenShell check for a provisioned, managed member and return `{ squadId, memberId, sandbox, policyHash }`. Answers `INVALID_REQUEST` unless the member is provisioned with per-session isolation on OpenShell, `UNAVAILABLE` when OpenShell does not confirm the policy. |
+| `clawsquads.openshell.verify` | admin | `squadId`, `memberId` | Run the isolated OpenShell check for a provisioned, managed member and return `{ squadId, memberId, sandbox, policyHash }`. Returns `INVALID_REQUEST` unless the member is provisioned with per-session isolation on OpenShell, or `UNAVAILABLE` when OpenShell cannot confirm the policy. |
 
-Required scope for `clawsquads.openshell.verify` is the host default; it is registered without an explicit scope.
+For a Workboard approval, pass `stepId`, `cardId`, `run` (≥ 1), `revision`, and `updatedAt` from the current gate. For a Direct checkpoint, pass `runId` and the step when needed. For Lobster, pass `token` or `approvalId`. For LangGraph, pass `threadId`, `stepId`, and any returned interrupt ID as `approvalId`. Use `engine` to select the adapter explicitly. The default decision is approval. Pass `approved: false` to decline or `cancel: true` to cancel where the adapter supports cancellation.
 
 ## HTTP routes
 
@@ -98,7 +101,7 @@ All routes are served by the OpenClaw gateway under `/plugins/clawsquads/`.
 | `/plugins/clawsquads/panel/action` | `POST` | plugin | Panel actions (approvals, board writes, clips and others). |
 | `/plugins/clawsquads/clip` | `GET`, `POST` | gateway | Save a page clip into a squad's shared folder; list squads. |
 
-Routes with `auth: gateway` require the gateway's bearer token, checked by the gateway before the handler runs. Routes with `auth: plugin` are authenticated by the plugin's own handler. Handler failures answer `500` with a JSON error body.
+The Gateway authenticates routes with `auth: gateway`. The plugin authenticates its own `auth: plugin` routes. Handlers can return specific status codes for invalid input, stale revisions, oversized requests, or host failures.
 
 ### `POST /plugins/clawsquads/clip`
 
@@ -108,7 +111,8 @@ Request body (JSON object):
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `squad` | yes | Squad id, or `auto` to route the clip to the best-matching squad. |
+| `squad` | yes | Squad id. Use `auto` with `autoRoute: true` to select the best-matching squad. |
+| `autoRoute` | no | When `squad` is `auto`, `true` selects automatic routing even when a squad has that id. Without this flag, a real squad named `auto` takes precedence. |
 | `url` | yes | `http` or `https` URL of the page. It is canonicalized. |
 | `title` | yes | Clip title. |
 | `markdown` | yes | Page content as Markdown (sanitized on save). |
