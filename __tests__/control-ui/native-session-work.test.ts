@@ -116,19 +116,19 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
       .get(`card:${assigned[0]!.id}`);
     expect(JSON.parse(String(destination?.target))).toMatchObject({ sessionId: session.sessionId, sessionKey: session.sessionKey });
 
-    // The dashboard belongs to this conversation. Open its panel before pinning widgets.
-    await page.getByRole("button", { name: "Add side panel tab", exact: true }).click();
-    await page.locator(".side-panel-type-menu__item").filter({ hasText: "Dashboard" }).click();
-    await call("board.update", { ...target, ops: [{ kind: "tab_create", tabId: "squad", title: "Studio Ops" }] });
-    for (const [name, pluginKind] of [["overview", SQUAD_OVERVIEW_PLUGIN_KIND], ["workflows", SQUAD_WORKFLOWS_PLUGIN_KIND]]) {
-      await call("board.widget.put", {
-        ...target, name, title: name, content: { kind: "plugin", pluginKind, props: { squadId: "studio" } },
-        placement: { tabId: "squad", size: "lg" },
-      });
-    }
     const overview = page.locator(".cs-native-widget").getByRole("heading", { name: "Studio Ops", exact: true });
     const start = page.getByRole("button", { name: "Start Publish report" });
     try {
+      // Open Dashboard from the conversation's desktop panel launcher.
+      await page.locator(".side-panel__header-tabs").getByRole("button", { name: "New tab", exact: true }).click();
+      await page.locator(".side-panel-launcher").getByRole("button", { name: /^Dashboard\b/ }).click();
+      await call("board.update", { ...target, ops: [{ kind: "tab_create", tabId: "squad", title: "Studio Ops" }] });
+      for (const [name, pluginKind] of [["overview", SQUAD_OVERVIEW_PLUGIN_KIND], ["workflows", SQUAD_WORKFLOWS_PLUGIN_KIND]]) {
+        await call("board.widget.put", {
+          ...target, name, title: name, content: { kind: "plugin", pluginKind, props: { squadId: "studio" } },
+          placement: { tabId: "squad", size: "lg" },
+        });
+      }
       await overview.waitFor();
       await start.waitFor();
       // OpenClaw only displays the tab strip for boards with multiple tabs.
@@ -139,7 +139,7 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
       await overview.waitFor();
       await start.waitFor();
     } catch (error) {
-      const tabs = await page.getByRole("tab").allTextContents();
+      const tabs = await page.locator(".side-panel__header:visible").allInnerTexts();
       const panels = await page.locator(".side-panel__panel:visible").allInnerTexts();
       throw new Error(JSON.stringify({ tabs, panels: panels.map(text => text.slice(0, 400)), errors }), { cause: error });
     }
