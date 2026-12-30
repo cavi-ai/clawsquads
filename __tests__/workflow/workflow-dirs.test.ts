@@ -276,7 +276,8 @@ describe("organized workflow directories and custom folder linking", () => {
   });
 
   it("refuses a symlinked workflow folder during squad creation without writing to its destination", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-linked-wfdir-"));
+    // Custom workflow directories must use durable paths to reach scaffolding.
+    const root = await fs.mkdtemp(path.join(os.homedir(), ".clawsquads-linked-wfdir-"));
     try {
       const squadsDir = path.join(root, "squads");
       const registry = createSquadRegistry({ squadsDir });
