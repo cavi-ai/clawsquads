@@ -139,13 +139,14 @@ function verdictTargets(plan: SwarmPlan, message: BoardMessage, verifier: boolea
   }
   if (message.text.slice(0, tag.index).trim() || !/^[ \t]/.test(after)) return [];
   const body = after.trimStart();
+  const target = /^([a-z0-9][a-z0-9-]*)(?=[.,:;!?]?(?:\s|$))/i.exec(body)?.[1]?.toLowerCase();
+  const namedStep = target && plan.steps.some((step) => step.id === target);
   // A worker can explicitly report a list of its own completed steps in one handoff.
   // A verifier must address one check at a time, regardless of who owns the other steps.
-  const list = !verifier && message.tag === "done"
+  const list = !namedStep && !verifier && message.tag === "done"
     ? /^completed ([a-z0-9-]+(?: and [a-z0-9-]+)+)(?: @[a-z0-9_-]+)*[.!]?\s*$/i.exec(body.split("\n", 1)[0]!)?.[1]
     : undefined;
-  const target = /^([a-z0-9][a-z0-9-]*)(?=[.,:;!?]?(?:\s|$))/i.exec(body)?.[1];
-  const ids = list ? list.toLowerCase().split(" and ") : target ? [target.toLowerCase()] : [];
+  const ids = list ? list.toLowerCase().split(" and ") : target ? [target] : [];
   const eligible = ids.every((id) => plan.steps.some((step) => step.id === id && (verifier ? step.check : step.worker === message.agent)));
   return eligible ? ids : [];
 }

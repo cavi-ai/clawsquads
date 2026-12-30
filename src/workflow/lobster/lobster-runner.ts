@@ -310,6 +310,7 @@ function directStepRegistry(
   run: ClawCommandRunner,
   runKey: string,
   handoff?: WorkboardPort,
+  onDispatch?: () => void,
 ) {
   const { manifest, registry, hostConfig, approvals } = options;
   const callGateway = approvals?.callGateway;
@@ -332,6 +333,8 @@ function directStepRegistry(
       input: AsyncIterable<unknown>;
       ctx: { assertInvocationCurrent?: () => void; onNonRetryableSideEffect?: () => void };
     }) {
+      // Lobster marks this command's dispatch as consuming the resume capability.
+      onDispatch?.();
       const step = workflow.steps.find((entry) => entry.id === args.step);
       if (!step) throw new Error("Lobster requested a step outside this workflow.");
       for await (const _item of input) { /* Drain the preceding pipeline stage. */ }
@@ -625,6 +628,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       return fail("Lobster approval requires the configured OpenClaw Gateway that started this workflow.");
     }
     let registry: LobsterToolContext["registry"];
+    let dispatched = false;
     let nextBinding: string | undefined;
     if (checkpoint.direct && !options.cancel && options.approve !== false) {
       const run = options.approvals?.run;
@@ -640,7 +644,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (nextStepIndex < 0) return fail("This Lobster approval has changed. Cancel the checkpoint and run the updated workflow.");
       const budget = directBudgetRefusal(options.manifest, workflow, validated.runnableSteps.slice(nextStepIndex), options.registry, options.approvals?.ledger);
       if (budget) return fail(budget);
-      registry = directStepRegistry(options, workflow, run, checkpoint.directRunKey, directBoard);
+      registry = directStepRegistry(options, workflow, run, checkpoint.directRunKey, directBoard, () => { dispatched = true; });
     }
     if (!checkpoint.direct && !options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
       const approvals = options.approvals;
@@ -680,8 +684,8 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
     });
     const result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
     await recordCheckpoint(stateDir, result, { ...checkpoint, binding: nextBinding, pendingSteps: checkpoint.pendingSteps.slice(1) });
-    if (result.ok) {
-      const next = result.status === "needs_approval" ? result.requiresApproval : null;
+    if (result.ok || dispatched) {
+      const next = result.ok && result.status === "needs_approval" ? result.requiresApproval : null;
       for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) {
         if (id && id !== next?.resumeToken && id !== next?.approvalId) await fs.rm(checkpointFile(stateDir, id), { force: true });
       }

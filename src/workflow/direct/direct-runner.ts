@@ -171,7 +171,7 @@ async function resumeBoardCards(options: DirectWorkflowOptions, state: DirectWor
   return listed?.ok ? directRunMirrorCards(state, listed.value) : new Map();
 }
 
-async function cancelDirectMirror(board: WorkboardPort | undefined, cardId: string | undefined): Promise<void> {
+async function closeDirectApprovalMirror(board: WorkboardPort | undefined, cardId: string | undefined, summary: string): Promise<void> {
   if (!board || !cardId) return;
   try {
     const shown = await board.showCard(cardId);
@@ -179,10 +179,10 @@ async function cancelDirectMirror(board: WorkboardPort | undefined, cardId: stri
     const labels = Array.isArray(shown.value.labels) ? shown.value.labels.filter((label) => label !== WORKFLOW_APPROVAL_LABEL) : [];
     await board.updateCard({
       id: cardId, expectedUpdatedAt: shown.value.updatedAt,
-      patch: { status: "blocked", labels: [...new Set([...labels, DIRECT_WORKFLOW_CARD_LABEL])], metadata: { automation: { summary: "Cancelled by operator." } } },
+      patch: { status: "blocked", labels: [...new Set([...labels, DIRECT_WORKFLOW_CARD_LABEL])], metadata: { automation: { summary } } },
     });
   } catch {
-    // The saved run is already cancelled. The board mirror is best-effort.
+    // The saved run is already terminal. The board mirror is best-effort.
   }
 }
 
@@ -414,11 +414,11 @@ async function executeWaves(
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
   const approved = new Set(state.approvedSteps);
   const guidance: Array<{ stepId: string; runner: string; reason: string }> = [];
-  const failWave = async (errors: string[]): Promise<DirectWorkflowResult> => {
+  const failWave = async (errors: string[], afterSave?: () => Promise<void>): Promise<DirectWorkflowResult> => {
     state.status = "failed";
     state.updatedAt = now();
     delete state.pendingApproval;
-    if (!(await saveRunStateIfActive(state, options.stateDir))) return runResult(state, "cancelled", guidance);
+    if (!(await saveRunStateIfActive(state, options.stateDir, afterSave))) return runResult(state, "cancelled", guidance);
     return { ok: false, engine: "direct", errors, runId: state.runId, steps: { ...state.steps } };
   };
   await ensureBoardReady(options);
@@ -449,7 +449,11 @@ async function executeWaves(
 
     // The preceding wave can exhaust the budget after preflight but before this dispatch.
     const budget = budgetRefusal(options, runnable);
-    if (budget) return failWave([budget]);
+    if (budget) {
+      const previousApproval = state.approvedSteps.at(-1);
+      const mirrorId = previousApproval && boardCardIds.get(previousApproval);
+      return failWave([budget], () => closeDirectApprovalMirror(options.board, mirrorId, budget));
+    }
     const useHandoff = usesOpenShellHandoff(manifest, options.hostConfig, workflow);
     const waveStartedAt = now();
     const ready = await Promise.all(
@@ -670,7 +674,7 @@ async function claimDirectWorkflow(
       const listed = await board.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
       if (listed?.ok) await reconcileDirectMirrors(board, state.squadId, listed.value, state);
     }
-    await cancelDirectMirror(options.board, mirrorId);
+    await closeDirectApprovalMirror(options.board, mirrorId, "Cancelled by operator.");
     return runResult(state, "cancelled", []);
   }
   const checked = await preflight(options, state.steps);

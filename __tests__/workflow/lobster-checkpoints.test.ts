@@ -266,6 +266,10 @@ describe("Lobster checkpoints", () => {
         : started;
       expect(result).toMatchObject({ ok: false, errors: [expect.stringMatching(/over its budget/)] });
       expect(commands).toEqual(["lead"]);
+      if (resumed) {
+        fixture.manifest.budget.tokens = 100;
+        await expect(runSquadLobsterWorkflow(options)).resolves.toMatchObject({ ok: true, status: "needs_approval" });
+      }
     } finally {
       ledger.close();
     }

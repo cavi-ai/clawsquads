@@ -152,7 +152,7 @@ export function mountNoticeView(
     openBtn.type = "button";
     openBtn.addEventListener("click", () => {
       if (disposed || ctx.signal.aborted) return;
-      openSquadNotice(host, ctx.props, data.squadId);
+      openSquadNotice(host, ctx.props, data.kind === "proposal" ? undefined : data.squadId);
     });
     footer.append(openBtn);
     card.append(footer);

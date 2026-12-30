@@ -145,6 +145,18 @@ describe("status derivation", () => {
     expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({ ok: true, squad: { completedSteps: [], blockedSteps: ["brief"] } });
   });
 
+  it("treats completed as a step ID when it names a declared step", async () => {
+    const { manifest, runDir } = await exported("completed-step", { workflows: [{
+      id: "handoff", steps: [
+        { id: "completed", title: "Summarize completed work", runner: "composer" },
+        { id: "research", title: "Research", runner: "composer" },
+        { id: "build", title: "Build", runner: "composer" },
+      ],
+    }] });
+    board(runDir, [{ agent: "composer", text: "[done] completed research and build." }]);
+    expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({ ok: true, squad: { completedSteps: ["completed"] } });
+  });
+
   it("walks a board from waiting to done through blocked, re-work and verifier gates", async () => {
     const { runDir } = await exported();
     expect(await state(runDir)).toMatchObject({ status: "waiting", progress: { done: 0, total: 4 }, messageCount: 0 });

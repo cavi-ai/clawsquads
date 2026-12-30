@@ -59,7 +59,7 @@ describe("native Control UI notice view", () => {
       connection: { canWrite: false, canGrant: false },
       request: async (_method: string, params: { squadId?: string }) => {
         const id = params.squadId ?? "home";
-        if (id === "removed") throw new Error("Unknown squad");
+        if (id === "removed" || id === "uninstalled") throw new Error("Unknown squad");
         return { squad: {
           id, name: id.toUpperCase(), panelUrl: "/panel?squad=" + id,
           members: [], workflows: [], ephemerals: [], pendingApprovals: [],
@@ -69,9 +69,9 @@ describe("native Control UI notice view", () => {
     } as unknown as ControlUiHost;
     const notice = document.createElement("section");
     const panel = document.createElement("section");
-    const open = (squadId: string) => {
+    const open = (squadId: string, kind: "gate" | "proposal" = "gate") => {
       const payload = buildSquadNotice({
-        kind: "gate", title: "Review", status: "Pending", tone: "info", squadId,
+        kind, title: "Review", status: "Pending", tone: "info", squadId,
         body: "# Handoff\n\nInspect **all** results.\n\n- One\n- Two\n\n```text\nreport\n```",
       });
       expect(payload.noticeType).toBe(SQUAD_NOTICE_VIEW_ID);
@@ -97,6 +97,10 @@ describe("native Control UI notice view", () => {
     const next = mountSquadPanel(panel, context);
     await vi.waitFor(() => expect(title()).toBe("HOME"));
     next.dispose();
+    open("uninstalled", "proposal");
+    const proposed = mountSquadPanel(panel, context);
+    await vi.waitFor(() => expect(title()).toBe("HOME"));
+    proposed.dispose();
   });
 
   it("registers ClawSquads navigation, the Squad panel and squad-notice@1 during activate()", () => {
