@@ -4,14 +4,14 @@ import { fitRow as tsFitRow, maxRowChars as tsMaxRowChars } from "../../../src/c
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { laneLine } from "../../../src/squad/squad-workflow.js";
-import { tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
+import { loadTab, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 
 describe("BOARD kanban", () => {
   const body = "return { kanbanModel: kanbanModel, kanbanCardMarkup: kanbanCardMarkup, renderCardDrawer: renderCardDrawer, cardStory: cardStory };";
   const statuses = ["triage", "backlog", "todo", "scheduled", "ready", "running", "review", "blocked", "done"];
   type Card = { id: string; title: string; status: string; agentId?: string; updatedAt: number; stranded: boolean; sessionKey?: string };
   const load = (state: unknown) =>
-    makeFn("state", "SNAPSHOT", "KANBAN_STATUSES", "KANBAN_DONE_SHOWN", "faceMarkup", body)(state, { members: [{ id: "vale", displayName: "Vale" }] }, statuses, 10, (m: { id: string }) => "F:" + m.id) as {
+    makeFn("state", "SNAPSHOT", "KANBAN_STATUSES", "KANBAN_DONE_SHOWN", "faceMarkup", "parent", body)(state, { members: [{ id: "vale", displayName: "Vale" }] }, statuses, 10, (m: { id: string }) => "F:" + m.id, {}) as {
       kanbanModel: (list: Card[]) => Array<{ status: string; total: number; cards: Card[] }>;
       kanbanCardMarkup: (c: Card) => string;
       renderCardDrawer: () => string;
@@ -67,7 +67,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
   const body =
     "return { cardStory: cardStory, cardEventWords: cardEventWords, renderCardDrawer: renderCardDrawer };";
   type Api = { cardStory: (c: Record<string, unknown>, now: number) => string; renderCardDrawer: () => string };
-  const load = (state: unknown) => makeFn("state", "SNAPSHOT", body)(state, { members: [{ id: "vale", displayName: "Vale" }], ephemerals: [{ id: "scout", purpose: "Reads the repo" }] }) as Api;
+  const load = (state: unknown) => makeFn("state", "SNAPSHOT", "parent", body)(state, { members: [{ id: "vale", displayName: "Vale" }], ephemerals: [{ id: "scout", purpose: "Reads the repo" }] }, {}) as Api;
   const detail = (status: string, over: Record<string, unknown> = {}) => ({ id: "c1", title: "Write the brief", status, agentId: "vale", priority: "normal", attempts: 1, events: [], updatedAt: Date.now() - 6 * MIN, ...over });
   const drawer = (status: string, over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => load({ cardDetail: { id: "c1", card: detail(status, over) }, ...extra }).renderCardDrawer();
 
@@ -214,8 +214,29 @@ describe("card drawer: the story, the answer and the buttons", () => {
     expect(running).toContain("Open run session");
     expect(running).not.toMatch(/data-card-(start|approve|retry)/);
     expect(drawer("done")).toContain("Teach Vale");
+    expect(drawer("done", { sessionKey: "agent:vale:x" })).toContain('data-card-session="1"');
+    expect(drawer("done", { sessionKey: "agent:vale:x" })).toContain("Open run session");
     expect(drawer("review")).not.toContain("data-card-session");
     expect(drawer("review")).not.toContain(">Close<");
+  });
+
+  it("links a standalone finished card to its run while embedded cards use the host bridge", () => {
+    const card = detail("done", { sessionKey: "agent:vale:workboard:c1", sessionPath: "/console/chat/vale/workboard/c1" });
+    const tab = loadTab({
+      state: { cardDetail: { id: card.id, card } },
+      SNAPSHOT: { members: [{ id: "vale", displayName: "Vale" }], ephemerals: [] },
+    });
+    const drawer = tab.document.createElement("div");
+    drawer.innerHTML = tab.renderCardDrawer();
+    expect(drawer.querySelector("a.btn")?.getAttribute("href")).toBe(card.sessionPath);
+
+    const postMessage = vi.fn();
+    tab.parent = { postMessage };
+    drawer.innerHTML = tab.renderCardDrawer();
+    const button = drawer.querySelector("button[data-card-session]");
+    expect(button).not.toBeNull();
+    tab.onPanelClick({ target: button });
+    expect(postMessage).toHaveBeenCalledWith({ type: "openclaw-plugin-session-open", sessionKey: card.sessionKey, agentId: card.agentId }, "*");
   });
 
   it("shows the Workboard result when the session answer is unavailable", () => {

@@ -253,6 +253,11 @@ document.addEventListener("visibilitychange", function () {
   void pollTick();
 });
 void resumeJob();
+if (state.openCardOnLoad) {
+  var initialCard = state.openCardOnLoad;
+  state.openCardOnLoad = null;
+  openCard(initialCard);
+}
 if (state.openStartOnLoad) {
   state.openStartOnLoad = false;
   try { history.replaceState(null, "", "#fight"); } catch (e) { /* an opaque-origin preview keeps the hash */ }
