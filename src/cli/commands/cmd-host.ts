@@ -19,7 +19,7 @@ import { assertUniqueAgentClaims } from "../../squad/squad-registry.js";
 import { loadManifest, type CliCommand, type CliContext, type IdentitySetOptions } from "../helpers.js";
 
 function registerOpenShellPolicyCommand(command: CliCommand, ctx: CliContext): void {
-  const { api, writeJson, runClawCommand, registry } = ctx;
+  const { api, writeJson, runClawCommand, registry, readHostConfig } = ctx;
   command
     .command("openshell-policy")
     .description("Print, write, lint, or apply least-privilege OpenShell YAML policies for each squad member and tool-scoped ephemeral")
@@ -41,7 +41,7 @@ function registerOpenShellPolicyCommand(command: CliCommand, ctx: CliContext): v
       if (opts.member && !selected.length) {
         throw new Error(`No member or tool-scoped ephemeral "${opts.member}" in squad "${manifest.id}".`);
       }
-      const plugin = openshellPlugin(api.config);
+      const plugin = openshellPlugin(readHostConfig());
       if (opts.sandbox && !opts.apply) throw new Error("--sandbox requires --apply");
       if (opts.apply) {
         assertUniqueAgentClaims(manifest, registry);
@@ -112,7 +112,7 @@ function registerIdentityCommand(command: CliCommand, ctx: CliContext): void {
 }
 
 export function registerHostCommands(command: CliCommand, ctx: CliContext): void {
-  const { api, pluginConfig, writeJson, mutateConfig, runClawCommand, registry } = ctx;
+  const { api, pluginConfig, writeJson, mutateConfig, runClawCommand, registry, readHostConfig } = ctx;
   command
     .command("version")
     .description("Print the installed plugin's version and the commit its dist was built from")
@@ -146,7 +146,7 @@ export function registerHostCommands(command: CliCommand, ctx: CliContext): void
     .option("--json", "Print JSON", false)
     .action(async (opts: { manifest?: string; squad?: string; json?: boolean }) => {
       const { manifest } = await loadManifest(opts, registry);
-      const status = await inspectSquadOpenShellStatus(manifest, { hostConfig: api.config, run: runClawCommand });
+      const status = await inspectSquadOpenShellStatus(manifest, { hostConfig: readHostConfig(), run: runClawCommand });
       if (opts.json) { writeJson(status); return; }
       api.logger.info(`OpenShell (${status.squadId}): plugin=${status.pluginEnabled ? "enabled" : "disabled"}, cli=${status.cliState}`);
       if (status.remediation) api.logger.info(`Action: ${status.remediation}`);

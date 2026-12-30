@@ -1,4 +1,5 @@
 // Resolve one immutable plan for preview, apply and up. Only the locked writer mutates host settings.
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
 
@@ -34,7 +35,7 @@ export function resolveSquadPolicy(manifest: SquadManifest, hostConfig: unknown,
     sandboxEnabled: manifest.sandbox.enabled,
     hostSandboxed: (id) => hostSandboxFacts(hostConfig, id).sandboxed,
     hostBackend: (id) => attachedIds.has(id) ? hostSandboxFacts(hostConfig, id).backend : defaultBackend,
-    sharedDir: manifest.sharedDir,
+    sharedDir: path.resolve(manifest.sharedDir),
     backings,
     runtimeLaneTools: (id) => runtimeLaneToolGrants(profilesForCaller(manifest, id)),
     hasCallableLanes: (id) => profilesForCaller(manifest, id).length > 0,

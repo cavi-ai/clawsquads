@@ -422,4 +422,59 @@ describe("registerWorkflowAuditService", () => {
       ledger.close();
     }
   });
+
+  it("aborts an in-flight audit cleanly on stop() without warning or recording a grade", async () => {
+    const ledger = await tempLedger();
+    const manifest = sampleManifest();
+    const workflow = manifest.workflows![0]!;
+    const cards = workflow.steps.map((step) => {
+      const id = `${step.id}-abort`;
+      ledger.recordRun({
+        cardId: id, member: step.runner, boardId: manifest.id, sessionKey: `agent:${step.runner}:${id}`,
+        status: "completed", model: "openai/gpt-5", startedAt: 10, completedAt: 20, durationMs: 10,
+        tokens: 20, inputTokens: 10, outputTokens: 10, cost: 0, missingCost: false, toolCalls: 0, sampledAt: 20,
+      });
+      return { id, status: "done", metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, step.id) } } };
+    });
+    const warnings: string[] = [];
+    const inferStarted = Promise.withResolvers<void>();
+    const neverFinish = new Promise<{ code: number; stdout: string; stderr: string }>(() => {});
+    let service!: { start: (ctx: unknown) => void; stop: () => Promise<void> };
+    let tick!: () => Promise<void>;
+    registerWorkflowAuditService({
+      registerService: (s: typeof service) => {
+        service = s;
+        s.start({
+          scheduler: { scope: () => ({
+            signal: new AbortController().signal,
+            stop: async () => undefined,
+            schedule: (opts: { run: () => Promise<void> }) => { tick = opts.run; },
+          }) },
+        });
+      },
+      logger: { info() {}, warn: (msg: string) => warnings.push(msg), error() {}, debug() {} },
+    } as never, {
+      ledger,
+      listManifests: () => [manifest],
+      now: () => 50_000,
+      async run(args) {
+        if (args[0] === "workboard") return { code: 0, stdout: JSON.stringify({ cards }), stderr: "" };
+        if (args[0] === "models") {
+          return { code: 0, stdout: JSON.stringify({ models: [{ key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000 }] }), stderr: "" };
+        }
+        if (args[0] === "infer") {
+          inferStarted.resolve();
+          return neverFinish;
+        }
+        return { code: 0, stdout: "{}", stderr: "" };
+      },
+    });
+    const running = tick();
+    await inferStarted.promise;
+    await service.stop();
+    await running;
+    expect(warnings).toEqual([]);
+    expect(ledger.workflowAuditHistory(manifest.id, 0)?.auditsToday).toBe(0);
+    ledger.close();
+  });
 });

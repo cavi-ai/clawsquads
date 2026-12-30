@@ -35,7 +35,7 @@ function registerEnginesCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerExportCommand(scope: WorkflowCommandScope): void {
+function registerExportCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, writeJson, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("export")
@@ -58,7 +58,7 @@ function registerExportCommand(scope: WorkflowCommandScope): void {
       if (!adapter || !adapter.exportSpec) {
         return workflowFail(opts, [`workflow engine ${JSON.stringify(engineId)} does not support export`]);
       }
-      const exported = adapter.exportSpec(manifest, workflow, { format: opts.format, hostConfig: api.config });
+      const exported = adapter.exportSpec(manifest, workflow, { format: opts.format, hostConfig: readHostConfig() });
       if (!exported.ok) return workflowFail(opts, exported.errors);
       if (opts.out?.trim()) {
         const target = path.resolve(opts.out.trim());
@@ -73,7 +73,7 @@ function registerExportCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerCompareCommand(scope: WorkflowCommandScope): void {
+function registerCompareCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, writeJson, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("compare")
@@ -88,7 +88,7 @@ function registerCompareCommand(scope: WorkflowCommandScope): void {
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
       const workflow = listWorkflows(manifest).find((wf) => wf.id === workflowId);
       if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
-      const report = compareWorkflowEngines(manifest, workflow, defaultWorkflowEngineRegistry, api.config);
+      const report = compareWorkflowEngines(manifest, workflow, defaultWorkflowEngineRegistry, readHostConfig());
       if (opts.json) {
         writeJson({ ok: true, ...report });
         return;
@@ -104,7 +104,7 @@ function registerCompareCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerImportGraphCommand(scope: WorkflowCommandScope): void {
+function registerImportGraphCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, writeJson, registry, workflowProposals, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("import-graph")
@@ -136,7 +136,7 @@ function registerImportGraphCommand(scope: WorkflowCommandScope): void {
         ...(opts.project?.trim() ? { project: opts.project.trim() } : {}),
       });
       if (!imported.ok) return workflowFail(opts, imported.errors);
-      const checked = validateWorkflowProposal(manifest, imported.workflow, api.config, registry);
+      const checked = validateWorkflowProposal(manifest, imported.workflow, readHostConfig(), registry);
       if (!checked.ok) return workflowFail(opts, checked.errors);
       const stored = await workflowProposals.put(squadId, checked.workflow, opts.by?.trim() || undefined);
       if (!stored.ok) return workflowFail(opts, stored.errors);
@@ -148,9 +148,9 @@ function registerImportGraphCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-export function registerWorkflowEngineCommands(scope: WorkflowCommandScope): void {
+export function registerWorkflowEngineCommands(scope: WorkflowCommandScope, readHostConfig: () => unknown = () => scope.api.config): void {
   registerEnginesCommand(scope);
-  registerExportCommand(scope);
-  registerCompareCommand(scope);
-  registerImportGraphCommand(scope);
+  registerExportCommand(scope, readHostConfig);
+  registerCompareCommand(scope, readHostConfig);
+  registerImportGraphCommand(scope, readHostConfig);
 }

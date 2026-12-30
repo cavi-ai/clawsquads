@@ -97,6 +97,7 @@ export type AuditServiceDeps = {
 
 const AFTER_RUN_DEBOUNCE_MS = 2_000;
 const FAILED_RUN_BACKOFF_MS = CHECK_INTERVAL_MS;
+const FAILED_RUN_PRUNE_MS = WEEK_MS;
 
 export type WorkflowAuditScheduler = {
   trigger: (squadId: string) => void;
@@ -106,6 +107,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
   const noop: WorkflowAuditScheduler = { trigger: () => undefined };
   if (typeof api.registerService !== "function") return noop;
   let stopScope: (() => Promise<void>) | undefined;
+  let stopController: AbortController | undefined;
   let activeSignal: AbortSignal | undefined;
   const now = deps.now ?? Date.now;
   let lastSquad: string | undefined;
@@ -113,6 +115,26 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
   const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const activeTriggers = new Set<Promise<void>>();
   const squadAudits = createKeyedMutex();
+
+  const pruneFailedRunAt = (currentMs: number, squadId: string, pendingKeys?: ReadonlySet<string>, graded?: Map<string, Set<number>>) => {
+    const prefix = `${squadId}:`;
+    for (const [key, failedAt] of failedRunAt) {
+      if (currentMs - failedAt >= FAILED_RUN_PRUNE_MS) {
+        failedRunAt.delete(key);
+        continue;
+      }
+      if (!key.startsWith(prefix)) continue;
+      if (pendingKeys && !pendingKeys.has(key)) {
+        failedRunAt.delete(key);
+        continue;
+      }
+      const rest = key.slice(prefix.length);
+      const sep = rest.lastIndexOf(":");
+      if (graded && sep > 0 && graded.get(rest.slice(0, sep))?.has(Number(rest.slice(sep + 1)))) {
+        failedRunAt.delete(key);
+      }
+    }
+  };
 
   const auditSquad = (squadId: string, signal: AbortSignal, afterRun = false) =>
     squadAudits.runExclusive(squadId, async () => {
@@ -123,16 +145,19 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
       const currentMs = now();
       const history = deps.ledger.workflowAuditHistory(manifest.id, currentMs - DAY_MS);
       if (!history || history.auditsToday >= audit.maxAuditsPerDay) return false;
+      pruneFailedRunAt(currentMs, manifest.id, undefined, history.graded);
       const minGap = audit.schedule === "weekly" ? WEEK_MS : audit.schedule === "daily" ? DAY_MS : 0;
       if (history.lastScheduled !== undefined && minGap && currentMs - history.lastScheduled < minGap) return false;
 
       const boardPort = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
       const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { share: true, board: boardPort }).catch((error: unknown) => {
-        api.logger?.warn?.(`clawsquads audit (${manifest.id}): ${String(error)}`);
+        if (!signal.aborted) api.logger?.warn?.(`clawsquads audit (${manifest.id}): ${String(error)}`);
         return { ok: false as const };
       });
       if (!board.ok || signal.aborted) return false;
       const pending = await findUngradedCompletedRuns(manifest, deps.ledger, board.cards, history.graded, deps.manifestPathFor?.(manifest.id));
+      const pendingKeys = new Set(pending.map((run) => `${manifest.id}:${run.workflow.id}:${run.runNumber}`));
+      pruneFailedRunAt(currentMs, manifest.id, pendingKeys, history.graded);
       if (!pending.length || signal.aborted) return false;
 
       if (audit.schedule !== "after-run") pending.reverse();
@@ -146,7 +171,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
       if (!next) return false;
       lastSquad = manifest.id;
       const result = await runWorkflowAudit(
-        { run: deps.run, ledger: deps.ledger, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway },
+        { run: deps.run, ledger: deps.ledger, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway, signal },
         {
           manifest,
           workflow: next.workflow,
@@ -156,6 +181,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         },
       );
       if (!result.ok) {
+        if (signal.aborted) return false;
         failedRunAt.set(next.key, now());
         api.logger?.warn?.(`clawsquads audit (${manifest.id}/${next.workflow.id}): ${result.errors.join("; ")}`);
         return false;
@@ -197,21 +223,28 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
     apiVersion: 2,
     start(ctx) {
       const scope = ctx.scheduler.scope();
-      activeSignal = scope.signal;
+      stopController = new AbortController();
+      activeSignal = typeof AbortSignal.any === "function"
+        ? AbortSignal.any([scope.signal, stopController.signal])
+        : scope.signal;
       stopScope = () => scope.stop();
       scope.schedule({
         id: "workflow-audit-tick",
         delayMs: CHECK_INTERVAL_MS,
         everyMs: CHECK_INTERVAL_MS,
-        run: () => tick(scope.signal),
+        run: () => tick(activeSignal!),
       });
     },
     async stop() {
       for (const timer of pendingTimers.values()) clearTimeout(timer);
       pendingTimers.clear();
+      stopController?.abort();
       activeSignal = undefined;
-      await stopScope?.();
-      await Promise.allSettled(activeTriggers);
+      stopController = undefined;
+      await Promise.allSettled([
+        ...(stopScope ? [stopScope()] : []),
+        ...activeTriggers,
+      ]);
       stopScope = undefined;
     },
   });

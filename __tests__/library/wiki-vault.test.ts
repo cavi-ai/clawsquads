@@ -164,6 +164,14 @@ describe("parseFrontmatter", () => {
     const raw = "# Just a heading\nbody text";
     expect(parseFrontmatter(raw)).toEqual({ data: {}, body: raw });
   });
+
+  it("normalizes CRLF line endings in frontmatter and body", () => {
+    const raw = "---\r\npageType: source\r\nid: source.crlf\r\nbridgeAgentIds: [mira, atlas]\r\n---\r\n# CRLF\r\nline 2\r\n";
+    expect(parseFrontmatter(raw)).toEqual({
+      data: { pageType: "source", id: "source.crlf", bridgeAgentIds: "[mira, atlas]" },
+      body: "# CRLF\nline 2\n",
+    });
+  });
 });
 
 describe("extractWikilinks", () => {
@@ -253,6 +261,32 @@ describe("readWikiSlice", () => {
     await expect(readWikiSlice(missing, { agentIds: ["a"] })).rejects.toThrow(`vault not found: ${missing}`);
   });
 
+  it("parses CRLF pages and inline array bridgeAgentIds/sourceIds, and skips unclosed CRLF frontmatter", async () => {
+    const root = await tempDir("wiki-vault-crlf-");
+    await fs.mkdir(path.join(root, "sources"), { recursive: true });
+    await fs.mkdir(path.join(root, "syntheses"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "sources", "inline.md"),
+      "---\r\npageType: source\r\nid: source.inline\r\nbridgeAgentIds: [mira, atlas]\r\n---\r\n# Inline\r\nBody\r\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(root, "syntheses", "ref.md"),
+      "---\r\npageType: synthesis\r\nid: synth.ref\r\nsourceIds: [source.inline]\r\n---\r\n# Ref\r\n",
+      "utf8",
+    );
+    await fs.writeFile(
+      path.join(root, "sources", "unclosed.md"),
+      "---\r\npageType: source\r\nid: source.unclosed\r\n# never closes\r\n",
+      "utf8",
+    );
+    const slice = await readWikiSlice(root, { agentIds: ["mira"] });
+    expect(slice.skipped).toBe(1);
+    expect(slice.pages.map((p) => p.id).sort()).toEqual(["source.inline", "synth.ref"]);
+    expect(slice.pages.find((p) => p.id === "source.inline")?.agentIds).toEqual(["mira", "atlas"]);
+    expect(slice.pages.find((p) => p.id === "synth.ref")?.sourceIds).toEqual(["source.inline"]);
+  });
+
   it("uses an injected fs instead of the real one", async () => {
     const calls: string[] = [];
     const stat = (async (p: string) => {
@@ -270,7 +304,7 @@ describe("readWikiSlice", () => {
 });
 
 describe("readWikiPageBody", () => {
-  it("returns the body and page for a kept page", async () => {
+  it("returns the body and page for a kept page, including .md-less page paths", async () => {
     const root = await tempDir("wiki-vault-body-");
     await buildFixtureVault(root);
     const result = await readWikiPageBody(root, "sources/a1.md", { agentIds: ["a"] });
@@ -278,6 +312,12 @@ describe("readWikiPageBody", () => {
     if (result.ok) {
       expect(result.body).toBe("# A1\nbody a1");
       expect(result.page.id).toBe("source.a1");
+    }
+    const withoutExt = await readWikiPageBody(root, "sources/a1", { agentIds: ["a"] });
+    expect(withoutExt.ok).toBe(true);
+    if (withoutExt.ok) {
+      expect(withoutExt.body).toBe("# A1\nbody a1");
+      expect(withoutExt.page.path).toBe("sources/a1.md");
     }
   });
 
@@ -302,15 +342,15 @@ describe("readWikiPageBody", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("refuses a symlink inside the vault pointing outside it", async () => {
+  it("refuses a symlink inside the vault pointing outside it (with or without .md)", async () => {
     const root = await tempDir("wiki-vault-body-");
     await buildFixtureVault(root);
     const outside = await tempDir("wiki-vault-outside-");
     const secret = path.join(outside, "secret.md");
     await fs.writeFile(secret, "---\npageType: source\nid: source.secret\n---\nsecret body", "utf8");
     await fs.symlink(secret, path.join(root, "sources", "escape.md"));
-    const result = await readWikiPageBody(root, "sources/escape.md", { agentIds: ["a"] });
-    expect(result.ok).toBe(false);
+    expect((await readWikiPageBody(root, "sources/escape.md", { agentIds: ["a"] })).ok).toBe(false);
+    expect((await readWikiPageBody(root, "sources/escape", { agentIds: ["a"] })).ok).toBe(false);
   });
 
   it("refuses a missing file", async () => {

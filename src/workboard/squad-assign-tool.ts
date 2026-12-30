@@ -28,7 +28,7 @@ import {
 } from "../workflow/workflow-run.js";
 import { buildBoardUpsert } from "./board-spec.js";
 import { buildSquadCardSpec, isInsideDir } from "./card-spec.js";
-import { createSquadCard, upsertBoard, type CreateSquadCardResult } from "./workboard-runner.js";
+import { createSquadCard, upsertBoard } from "./workboard-runner.js";
 import { fail, failureText } from "../values.js";
 import { NO_SQUADS, SquadToolError, type SquadToolContext } from "./squad-tool-context.js";
 
@@ -291,14 +291,14 @@ async function assignCard(
     const held = await holdWorkflowStepCard(run, existing, deps.callGateway, port);
     if (!held.ok) throw new SquadToolError(`Could not restore the approval hold on ${existing.id}: ${failureText(held)}`);
   }
-  const createCard = usePort
-    ? async (spec: typeof built.spec): Promise<CreateSquadCardResult> => {
+  const createCard: typeof createSquadCard = usePort
+    ? async (spec) => {
         const res = await port.createCard(spec);
         return res.ok
           ? { ok: true, cardId: res.value.cardId }
           : { ...fail(...res.errors), ...(res.kind === "unreadable" ? { uncertain: true as const } : {}) };
       }
-    : createSquadCard;
+    : (spec, cmdRun, gw) => createSquadCard(spec, cmdRun, gw, port);
   // A replay already has a canonical card. Recreating it can also provision a second worktree.
   const created = existing ? { ok: true as const, cardId: existing.id }
     : await createCardInWorktree({ run, callGateway: deps.callGateway, board: port, create: createCard, git: deps.git ?? cliGitPort(), ledger: deps.ledger }, manifest, built.spec);

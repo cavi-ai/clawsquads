@@ -1,4 +1,5 @@
 import { listFirstClassMembers, listSharedMembers, type SquadFirstClassMember, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listEphemeralBackings } from "../profiles/ephemeral/ephemeral-backing.js";
 import { isAuthorizedSharedRef } from "../squad/squad-registry.js";
 import type { AgentRunPort, AgentUsageByMember, LedgerStatus } from "./ledger-types.js";
 
@@ -30,7 +31,8 @@ export function readBudgetUsage(
   if (!windows.length) return { usage: {}, members };
   const since = Math.min(...windows);
   const owned = roster.map((member) => member.id);
-  const ids = [...new Set([...owned, ...listSharedMembers(manifest).map((ref) => ref.id)])];
+  const backings = listEphemeralBackings(manifest).map((backing) => backing.agentId);
+  const ids = [...new Set([...owned, ...backings, ...listSharedMembers(manifest).map((ref) => ref.id)])];
   const usage = ledger.usageByMember(since, { members: ids, tokenWindows: windows, squadId: manifest.id });
   if (!manifest.budget) return { usage, members };
   const { tokens, period, warnAt } = manifest.budget;

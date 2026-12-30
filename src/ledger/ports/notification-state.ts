@@ -36,18 +36,23 @@ export function openNotificationState(db: DatabaseSync) {
   const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
   const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
   const active = db.prepare(`
-    SELECT binding, approval, requested_at,
-      CASE WHEN json_extract(binding, '$[1]') IN ('card-approve', 'card-retry') AND json_type(binding, '$[3]') = 'integer'
-           THEN json_extract(binding, '$[2]') END AS card_id
+    SELECT binding, approval, requested_at
     FROM gate_prompts
     WHERE approval IS NOT NULL AND expires > ? AND json_valid(binding) AND json_extract(binding, '$[0]') = ?
   `);
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'card:*' LIMIT 1");
+  const watchDirect = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'direct:*' LIMIT 1");
   function remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
     // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
     return db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now).changes === 1;
   }
+  function target(ref: string, board?: string) {
+    const row = existing.get(ref);
+    if (board !== undefined && row?.board !== board) return undefined;
+    return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
+  }
+  const directRouteRef = (squad: string, runId: string) => `direct:${squad}:${runId}`;
   return {
     prune(now: number) {
       withImmediateTx(db, () => {
@@ -61,13 +66,23 @@ export function openNotificationState(db: DatabaseSync) {
     rememberAssignment(squad: string, cardId: string, target: NoticeTarget, localOnly: boolean, assignedAt: number) {
       return remember(`card:${cardId}`, squad, { ...target, localOnly }, assignedAt);
     },
-    target(ref: string, board?: string) {
-      const row = existing.get(ref);
-      if (board !== undefined && row?.board !== board) return undefined;
-      return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
+    rememberDirectRunRoute(squad: string, runId: string, target: NoticeTarget, localOnly: boolean, now: number) {
+      return remember(directRouteRef(squad, runId), squad, { ...target, localOnly }, now);
     },
+    directRunTarget(squad: string, runId: string) {
+      return target(directRouteRef(squad, runId), squad)?.target;
+    },
+    rememberSquadRoute(squad: string, target: NoticeTarget, localOnly: boolean, now: number) {
+      return db.prepare(`INSERT INTO notice_targets (ref, board, target, created) VALUES (?, ?, ?, ?)
+        ON CONFLICT(ref) DO UPDATE SET board = excluded.board, target = excluded.target`)
+        .run(`squad:${squad}`, squad, JSON.stringify({ ...target, localOnly }), now).changes === 1;
+    },
+    target,
     watching(board: string) {
       return !!watch.get(board);
+    },
+    watchingDirect(board: string) {
+      return !!watchDirect.get(board);
     },
     queue(id: string, notice: PendingNotice, now: number) {
       return db.prepare("INSERT OR IGNORE INTO session_notices (id, pending, created) VALUES (?, ?, ?)").run(id, JSON.stringify(notice), now).changes === 1;
@@ -107,13 +122,11 @@ export function openNotificationState(db: DatabaseSync) {
     },
     activePrompts(squad: string, now: number) {
       const byBinding = new Map<string, { approvalId: string; requestedAt?: number }>();
-      const taskIds = new Set<string>();
       for (const row of active.iterate(now, squad)) {
         byBinding.set(String(row.binding), { approvalId: String(row.approval),
           ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}) });
-        if (typeof row.card_id === "string") taskIds.add(row.card_id);
       }
-      return { byBinding, taskIds };
+      return { byBinding, taskIds: new Set<string>() };
     },
     reserve(binding: string, expires: number, now: number) {
       // An interrupted request may have reached the host. Allow a single retry only after it expires.

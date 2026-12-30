@@ -304,6 +304,21 @@ describe("hook registration", () => {
     expect(session.params.label).toBe("eph:scout");
   });
 
+  it("enforces local-only routing when a non-squad caller targets a local-only squad member", async () => {
+    const squad = manifest();
+    squad.modelRouting = "local-only";
+    const handler = harness([squad]).get("before_tool_call")!;
+    for (const toolName of ["sessions_spawn", "sessions_create"]) {
+      expect(await handler({ toolName, params: { agentId: "member-one", model: "cloud/override" } }, { agentId: "main" })).toMatchObject({
+        block: true,
+        blockReason: "Local model verification is unavailable.",
+      });
+    }
+    const open = manifest();
+    const openHandler = harness([open]).get("before_tool_call")!;
+    expect(openHandler({ toolName: "sessions_spawn", params: { agentId: "member-one", model: "cloud/override" } }, { agentId: "main" })).toBeUndefined();
+  });
+
   it("checks ownership before a direct independent session can use private notes", () => {
     const squad = manifest([{ ...scout, owner: "member-one", memory: "private",
       tools: { allow: ["memory_search", "memory_get", "write"] } }]);

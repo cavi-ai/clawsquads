@@ -212,6 +212,10 @@ export async function startUp() {
 async function landOnReady(squadId) {
   state.up = null;
   state.proposalOpen = false;
+  if (SNAPSHOT.configured === false) {
+    reopenOnSquad(squadId, "#journey");
+    return;
+  }
   await switchSquad(squadId);
   if (state.errors && state.errors.length) return;
   go("#journey");

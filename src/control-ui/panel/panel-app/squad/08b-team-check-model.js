@@ -177,7 +177,7 @@ export function renderTeamCheck() {
     var code = model.warns[k].code;
     if (code !== "board-sync" && code !== "memory-sync") otherWarns.push(model.warns[k]);
   }
-  var staffing = typeof staffingChecksModel === "function" ? staffingChecksModel(SNAPSHOT) : [];
+  var staffing = typeof staffingChecksModel === "function" ? staffingChecksModel(SNAPSHOT, state.live?.idleMembers) : [];
   var summary = "Team check";
   if (model.errors.length) summary += " · " + model.errors.length + (model.errors.length === 1 ? " problem" : " problems");
   else if (otherWarns.length + staffing.length) {

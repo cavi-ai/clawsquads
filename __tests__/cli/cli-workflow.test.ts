@@ -89,6 +89,34 @@ describe("Direct workflow CLI", () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("refuses to run or approve-resume a workflow whose runner was deleted from the live host config", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cli-direct-deleted-runner-"));
+    const manifest = { ...squad(), sharedDir: dir, workflows: [{ id: "review", steps: [
+      { id: "one", runner: "ds-lead", title: "First", approval: { prompt: "Review first?" } },
+    ] }] };
+    let liveConfig: Record<string, unknown> = { agents: { entries: { "ds-lead": {} } } };
+    const out: unknown[] = [];
+    const cli = cliHarness({
+      writeJson: (v) => out.push(v),
+      readHostConfig: () => liveConfig,
+      registry: createStaticRegistry([{ id: manifest.id, path: path.join(dir, "squad.json"), manifest }]),
+    }, {}, { agents: { entries: { "ds-lead": {} } } });
+    try {
+      liveConfig = { agents: { entries: { other: {} } } };
+      await cli.run("clawsquads workflow run", { squad: manifest.id, workflow: "review", engine: "workboard", json: true });
+      expect(out[0]).toMatchObject({ ok: false, errors: [expect.stringContaining('step one: Agent "ds-lead" is no longer configured')] });
+      expect(process.exitCode).toBe(1);
+
+      process.exitCode = undefined;
+      out.length = 0;
+      await cli.run("clawsquads workflow resume", { squad: manifest.id, runId: "review-r1", step: "one", approve: true, json: true });
+      expect(out[0]).toMatchObject({ ok: false, errors: [expect.stringContaining('step one: Agent "ds-lead" is no longer configured')] });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("workflow propose", () => {

@@ -8,6 +8,7 @@ import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { buildCli, roots, tempRoot, writeManifest, tempLedger, mkLedgerRun, mkLedgerStamp } from "../helpers/cli-fixtures.js";
 
 afterEach(async () => {
+  process.exitCode = undefined;
   while (roots.length) {
     const root = roots.pop();
     if (root) {
@@ -48,6 +49,7 @@ describe("clawsquads ledger backfill", () => {
     await cli.run("clawsquads ledger backfill", { json: true });
 
     expect(JSON.parse(cli.stdout[0]!)).toEqual({ backfilled: 0, errors: ["no-cost: no such session"] });
+    expect(process.exitCode).toBe(1);
     expect(run).toHaveBeenCalledTimes(1); // only the missing-cost run spawned a call
     ledger.close();
   });

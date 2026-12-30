@@ -495,7 +495,7 @@ function registerRemove(command: CliCommand, ctx: CliContext): void {
         await mutateConfig({
           writeOptions: { allowConfigSizeDrop: true },
           mutate: (draft) =>
-            removeMemberConfigPatch(draft as HostConfigDraft, memberIds, manifest.sharedDir, new Set(detached)),
+            removeMemberConfigPatch(draft as HostConfigDraft, memberIds, path.resolve(manifest.sharedDir), new Set(detached)),
         });
         if (opts.json) {
           writeJson({ removed, detached });

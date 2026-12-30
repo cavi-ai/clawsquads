@@ -24,3 +24,16 @@ it("preserves recorded usage when Workboard supplies a start time after sampling
     toolCalls: 3, cost: 1, missingCost: false, sampledAt: 9000,
   });
 });
+
+it("marks missingCost true when totalCost is absent even if missingCostEntries is 0", async () => {
+  const store = testLedger();
+  const sampler = createLedgerSampler({
+    run: async () => ({ code: 0, stdout: JSON.stringify({ sessions: [{ usage: { totalTokens: 10, missingCostEntries: 0 } }] }), stderr: "" }),
+    store,
+    now: () => 1,
+    readFile: async () => "",
+  });
+
+  await sampler.backfillCardCost("delivery-team", { id: "c-no-cost", agentId: "atlas", status: "review", sessionKey: "sess-no-cost" });
+  expect(store.getRun("c-no-cost")).toMatchObject({ cost: null, missingCost: true });
+});

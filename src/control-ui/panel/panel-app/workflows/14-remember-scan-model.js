@@ -223,6 +223,14 @@ export function onPanelInput(ev) {
     state.teachNewSkillDescription = el.value;
     return;
   }
+  if (el.matches('[data-teach="goal"]')) {
+    state.teachGoal = el.value;
+    return;
+  }
+  if (el.matches('[data-teach="evidence"]')) {
+    state.teachEvidence = el.value;
+    return;
+  }
   if (el.matches("[data-skin-colorpick]")) {
     // The colour picker carries no data-f (readForm() must see only one value per token) — copy its
     // pick into the paired hex text field, then preview from that field the same way a hex paste
@@ -268,11 +276,15 @@ export function onPanelInput(ev) {
     return;
   }
   if (el.matches('#view-create [data-f="sharedDir"]')) {
-    createDraft().sharedDirEdited = true;
+    var sharedDraft = createDraft();
+    sharedDraft.sharedDirEdited = true;
+    sharedDraft.sharedDir = el.value;
     return;
   }
   if (el.matches('#view-create [data-f="privateRoot"]')) {
-    createDraft().privateRootEdited = true;
+    var privDraft = createDraft();
+    privDraft.privateRootEdited = true;
+    privDraft.privateRoot = el.value;
     refreshCreateDerived();
     return;
   }

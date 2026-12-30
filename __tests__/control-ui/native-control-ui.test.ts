@@ -460,8 +460,8 @@ describe("native Control UI plugin", () => {
       expect(find("Export still running")).toHaveLength(1);
       expect(request).toHaveBeenCalledTimes(1);
       await find("Retry once")[0]!.listeners.click![0]!({});
-      expect(request).toHaveBeenLastCalledWith("approval.resolve", { id: "plugin:retry", kind: "plugin", decision: "allow-once" });
-      expect(find("Decision sent")).toHaveLength(1);
+      expect(request).toHaveBeenLastCalledWith("clawsquads.card.retry", { squadId: "studio", cardId: "blocked", expectedUpdatedAt: 120 });
+      expect(find("Retrying")).toHaveLength(1);
       handle.dispose();
       dispose();
     } finally {

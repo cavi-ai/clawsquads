@@ -22,7 +22,7 @@ function librarySelect(bodyId) {
   state.libraryDoc = null;
   if (state.libraryDecrypt && state.libraryDecrypt.raf) cancelAnimationFrame(state.libraryDecrypt.raf);
   state.libraryDecrypt = null;
-  var hash = "#library/node=" + encodeURIComponent(bodyId);
+  var hash = "#library/lib=" + encodeURIComponent(bodyId);
   try {
     history.replaceState(null, "", hash);
   } catch (e) {

@@ -24,14 +24,15 @@ import {
   validateTextAttachmentBase64,
 } from "./internal-board-attachments.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
-import { listFirstClassMembers } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listProjects, type SquadManifest } from "../manifest/squad-manifest.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
 import { asRecord, fail } from "../values.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
-import type { SquadCardSpec } from "./card-spec.js";
+import { isInsideDir, type SquadCardSpec } from "./card-spec.js";
+import { isolatedProjectFor } from "./card-worktree.js";
 import { missingHandoffInputs } from "./handoff-receipts.js";
 import { signalWrite } from "./internal-board-observers.js";
 
@@ -129,20 +130,36 @@ function formatCardPrompt(card: WorkboardCardRecord, cards: readonly WorkboardCa
   const notes = typeof card.notes === "string" ? card.notes.trim() : "";
   if (notes) lines.push(notes);
   const workspace = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspace);
-  if (workspace?.kind === "dir" && typeof workspace.path === "string" && workspace.path.trim()) {
-    lines.push(`Workspace folder: ${workspace.path.trim()}`);
-  }
+  if (workspace?.kind === "dir" && typeof workspace.path === "string" && workspace.path.trim()) lines.push(`Workspace folder: ${workspace.path.trim()}`);
+  const rawComments = asRecord(card.metadata)?.comments;
+  const comments = Array.isArray(rawComments) ? rawComments.flatMap((entry) => {
+    const body = asRecord(entry)?.body;
+    return typeof body === "string" && body.trim() ? [`- ${clipSummary(body.trim())}`] : [];
+  }) : [];
+  if (comments.length) lines.push(`Review / operator notes:\n${comments.join("\n")}`);
   const byId = new Map(cards.map((entry) => [String(entry.id), entry]));
   const prior = cardParents(card).flatMap((parentId) => {
     const parent = byId.get(parentId);
     const summary = parent?.status === "done" ? asRecord(asRecord(parent.metadata)?.automation)?.summary : undefined;
-    return typeof summary === "string" && summary.trim()
-      ? [`- ${parentId}${typeof parent?.title === "string" ? ` (${parent.title})` : ""}: ${clipSummary(summary.trim())}`]
-      : [];
+    return typeof summary === "string" && summary.trim() ? [`- ${parentId}${typeof parent?.title === "string" ? ` (${parent.title})` : ""}: ${clipSummary(summary.trim())}`] : [];
   });
   if (prior.length) lines.push(`Prior step results:\n${prior.join("\n")}`);
   lines.push("Reply concisely with the result, including any file paths or verification output.");
   return lines.join("\n\n");
+}
+
+async function isWorktreeCard(card: WorkboardCardRecord, manifest: SquadManifest | undefined): Promise<boolean> {
+  if (!manifest) return false;
+  const ws = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspace);
+  const wsPath = ws?.kind === "dir" && typeof ws.path === "string" ? ws.path.trim() : "";
+  if (!wsPath) return false;
+  if (isolatedProjectFor(manifest, wsPath)) return true;
+  const realWs = await fs.realpath(wsPath).catch(() => undefined);
+  if (!realWs) return false;
+  for (const project of listProjects(manifest)) {
+    if (project.isolate === "worktree" && isInsideDir(await fs.realpath(project.path).catch(() => project.path), realWs)) return true;
+  }
+  return false;
 }
 
 function clipSummary(text: string): string {
@@ -238,7 +255,7 @@ function applyCardMutation(
   locateCard: (cardId: string) => Promise<{ boardId: string; card: WorkboardCardRecord } | undefined>,
   id: string,
   expectedUpdatedAt: number | undefined,
-  mutate: (card: WorkboardCardRecord) => WorkboardCardRecord,
+  mutate: (card: WorkboardCardRecord, boardId: string) => WorkboardCardRecord,
 ): Promise<HostReply<void>> {
   return locateCard(id).then((found) => {
     if (!found) return refused(`Card ${id} was not found on the internal board.`);
@@ -250,7 +267,7 @@ function applyCardMutation(
         return { result: refused(`Card ${id} changed since revision ${expectedUpdatedAt}; refresh and retry.`) };
       }
       const next = [...cards];
-      next[idx] = mutate(card);
+      next[idx] = mutate(card, found.boardId);
       return { result: { ok: true, value: undefined }, save: next };
     });
   });
@@ -295,23 +312,18 @@ async function runInternalCard(
       ? { ok: false as const, error: `Missing required handoff output(s): ${missing.join(", ")}. Publish them with squad_handoff (action="write").` }
       : outcome;
     const fromStatus = typeof card.status === "string" ? card.status : "running";
-    const toStatus = finalOutcome.ok ? "done" : "blocked";
+    const toStatus = finalOutcome.ok ? (await isWorktreeCard(card, ctx.manifest) ? "review" : "done") : "blocked";
     const summary = clipSummary(finalOutcome.ok ? finalOutcome.text : finalOutcome.error);
     const updated: WorkboardCardRecord = {
-      ...card,
-      status: toStatus,
-      updatedAt: nextRevision(card.updatedAt, at),
-      ...(finalOutcome.ok ? { completedAt: at } : {}),
+      ...card, status: toStatus, updatedAt: nextRevision(card.updatedAt, at),
+      ...(toStatus === "done" ? { completedAt: at } : {}),
       execution: { ...execution, runId, finishedAt: at, ...(finalOutcome.ok ? {} : { error: finalOutcome.error }) },
       metadata: mergeMetadata(card.metadata, { automation: { summary } }),
-      events: appendEvent(
-        { ...card, events: appendEvent(card, { kind: "moved", fromStatus, toStatus, at }) },
-        { kind: finalOutcome.ok ? "completed" : "failed", at },
-      ),
+      events: appendEvent({ ...card, events: appendEvent(card, { kind: "moved", fromStatus, toStatus, at }) }, { kind: finalOutcome.ok ? "completed" : "failed", at }),
     };
     const next = [...cards];
     next[idx] = updated;
-    return { result: { ok: true, value: finalOutcome.ok }, save: next };
+    return { result: { ok: true, value: toStatus === "done" }, save: next };
   });
   const completion = await finish();
   if (!completion.ok) {
@@ -607,16 +619,21 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
         return { result: { ok: true, value: { cardId: String(card.id) } }, save: [...cards, card] };
       }),
 
-    moveCard: ({ id, status, expectedUpdatedAt }) =>
-      applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {
+    async moveCard({ id, status, expectedUpdatedAt }) {
+      let dispatchBoardId: string | undefined;
+      const res = await applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card, boardId) => {
         const at = now();
         const fromStatus = typeof card.status === "string" ? card.status : undefined;
+        if (status === "done" && fromStatus !== "done") dispatchBoardId = boardId;
         return {
           ...card, status, updatedAt: nextRevision(card.updatedAt, at),
           ...(status === "done" ? { completedAt: at } : {}),
           events: appendEvent(card, { kind: "moved", ...(fromStatus ? { fromStatus } : {}), toStatus: status, at }),
         };
-      }),
+      });
+      if (res.ok && dispatchBoardId) await port.dispatch(dispatchBoardId);
+      return res;
+    },
 
     updateCard: ({ id, patch, expectedUpdatedAt }) =>
       applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {

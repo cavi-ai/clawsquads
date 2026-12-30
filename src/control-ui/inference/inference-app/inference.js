@@ -1,4 +1,5 @@
 import { SNAPSHOT, esc, state } from "../../panel/panel-app/core/01-squad-query.js";
+import { refreshSessionNonce } from "../../panel/panel-app/core/11-read-form.js";
 import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
 import { DIR_HINTS, dirBarMarkup, isAbsolutePath } from "../../panel/panel-app/core/13-loadout-set.js";
 import { libraryReloadNow } from "../../library/library-app/reader-and-render.js";
@@ -105,13 +106,14 @@ export function inferenceMarkupFor(scope) {
 
 /** One round trip. A refusal keeps the confirm open and shows the first error; a spent or expired
  * nonce says to reload. Returns the parsed reply or null. */
-export async function inferenceCall(action, args) {
-  var ui = inferState();
+export async function inferenceCall(action, args, _retried) {
   var body = { nonce: SNAPSHOT.nonce, action: action, args: args };
-  if (SNAPSHOT.configured !== false && SNAPSHOT.squad) body.squad = SNAPSHOT.squad.id;
+  var squad = SNAPSHOT.configured !== false && SNAPSHOT.squad ? SNAPSHOT.squad.id : undefined;
+  if (squad) body.squad = squad;
+  var r;
   var parsed;
   try {
-    var r = await fetch("/plugins/clawsquads/panel/action", { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body) });
+    r = await fetch("/plugins/clawsquads/panel/action", { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(body) });
     try {
       parsed = await r.json();
     } catch (e) {
@@ -120,7 +122,14 @@ export async function inferenceCall(action, args) {
   } catch (e) {
     return { ok: false, errors: ["could not reach the gateway: " + String((e && e.message) || e)] };
   }
-  if (parsed.nonce) SNAPSHOT.nonce = parsed.nonce;
+  if (squad && SNAPSHOT.squad && SNAPSHOT.squad.id !== squad) return { ok: false, stale: true, errors: ["squad changed"] };
+  if (!_retried && r.status === 401 && parsed && parsed.code === "nonce") {
+    var refreshed = await refreshSessionNonce();
+    if (squad && SNAPSHOT.squad && SNAPSHOT.squad.id !== squad) return { ok: false, stale: true, errors: ["squad changed"] };
+    if (refreshed) return inferenceCall(action, args, true);
+  }
+  if (parsed && typeof parsed.nonce === "string" && parsed.nonce && SNAPSHOT.nonce === body.nonce) SNAPSHOT.nonce = parsed.nonce;
+  if (!parsed || typeof parsed !== "object") parsed = { ok: false, errors: ["request failed"] };
   if (!parsed.ok && !parsed.errors) parsed.errors = ["request failed"];
   return parsed;
 }

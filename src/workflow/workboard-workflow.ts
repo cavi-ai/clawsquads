@@ -1,10 +1,13 @@
 // Starts a workflow as linked Workboard cards and records the operator's approval of a gated step.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { createHash } from "node:crypto";
+import { readFile, rm } from "node:fs/promises";
 import { str } from "../actions/helpers.js";
 import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
 import { deletedWorkflowRunnerReason } from "../host/host-sandbox.js";
+import { atomicWrite } from "../memory/fact-file.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import { verifyLocalCardRunners, verifyWorkflowRoutes } from "../squad/routing/model-routing.js";
@@ -21,6 +24,7 @@ import {
   approvalBinding,
   approvalKey,
   heldApproval,
+  recordedWorkflowRevision,
   workflowRevision,
   type WorkflowBoardCard,
   type WorkflowRunState,
@@ -32,6 +36,7 @@ import {
   releaseWorkflowStepCard,
   workflowCardHandoff,
   workflowHoldStatus,
+  workflowRunPath,
   withWorkflowRunLock,
 } from "./workflow-run.js";
 
@@ -146,7 +151,7 @@ async function startVerifiedWorkflow(
     now: deps.now,
   });
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
+  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw", registry: deps.registry }) : undefined;
   if (transfer) return fail(transfer.message);
   const createCard = usePort || deps.createLinkedCard === createSquadCard
     ? (spec: SquadCardSpec) => createSquadCard(spec, deps.run, deps.callGateway, port)
@@ -332,6 +337,55 @@ export async function runWorkflowApprove(deps: PanelActionDeps, manifest: SquadM
   return withWorkflowRunLock(manifest.id, workflow.id, () => decideWorkflowGate(deps, manifest, workflow, step, args, approve));
 }
 
+function transitiveDependents(steps: SquadWorkflow["steps"], rootStepId: string): string[] {
+  const dependents = new Set<string>();
+  const queue = [rootStepId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const candidate of steps) {
+      if (candidate.id === rootStepId || dependents.has(candidate.id)) continue;
+      if (candidate.needs?.includes(current)) {
+        dependents.add(candidate.id);
+        queue.push(candidate.id);
+      }
+    }
+  }
+  return [...dependents];
+}
+
+async function cancelHeldGateAndDependents(
+  port: ReturnType<typeof resolveBoardPort>["port"],
+  workflow: SquadWorkflow,
+  state: WorkflowRunState,
+  stepId: string,
+  run: number,
+  cardId: string,
+  updatedAt: number,
+  intent: { file: string; key: string; gateArchived: boolean },
+): Promise<PanelActionResult> {
+  if (!intent.gateArchived) {
+    // Bind recovery to this snapshot before the first archive, including a lost response.
+    await atomicWrite(intent.file, intent.key, { mode: 0o600 });
+    const archived = await port.archiveCard({ id: cardId, expectedUpdatedAt: updatedAt });
+    if (!archived.ok) return fail(...archived.errors);
+  }
+  const archivedDependents: string[] = [];
+  const errors: string[] = [];
+  for (const depStepId of transitiveDependents(workflow.steps, stepId)) {
+    const depCard = state.cards.get(depStepId);
+    if (!depCard || depCard.archived) continue;
+    const res = await port.archiveCard({
+      id: depCard.id,
+      ...(depCard.updatedAt !== undefined ? { expectedUpdatedAt: depCard.updatedAt } : {}),
+    });
+    if (res.ok) archivedDependents.push(depStepId);
+    else errors.push(`step ${depStepId}: ${failureText(res)}`);
+  }
+  if (errors.length) return fail(...errors);
+  await rm(intent.file, { force: true });
+  return { ok: true, stepId, run, ...(archivedDependents.length ? { archivedDependents } : {}) };
+}
+
 async function decideWorkflowGate(
   deps: PanelActionDeps, manifest: SquadManifest, workflow: SquadWorkflow, step: SquadWorkflow["steps"][number], args: Record<string, unknown>, approve: boolean,
 ): Promise<PanelActionResult> {
@@ -352,7 +406,7 @@ async function decideWorkflowGate(
     stateDir: deps.boardStateDir,
     now: deps.now,
   });
-  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port });
+  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port, ...(!approve ? { includeArchived: true } : {}) });
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
@@ -366,19 +420,32 @@ async function decideWorkflowGate(
   const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
   const binding = approvalBinding(workflow, state, step.id);
   const held = heldApproval(workflow, state, step, binding.revision);
+  const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
   if (!latest || workflowRevision(latest) !== binding.revision ||
-      args.run !== binding.run || args.revision !== binding.revision ||
-      args.cardId !== binding.cardId || args.updatedAt !== binding.updatedAt ||
-      (binding.cardId !== null && !held)) {
-    return { ok: false, errors: ["This approval is out of date. Refresh the workflow to see the current step."] };
-  }
+      args.run !== binding.run || args.revision !== binding.revision || args.cardId !== binding.cardId) return stale();
   if (!approve) {
-    if (binding.cardId === null || binding.updatedAt === undefined) {
-      return fail("Workboard could not find the held card to cancel.");
+    const card = state.cards.get(step.id);
+    const updatedAt = args.updatedAt;
+    if (!card) return fail("Workboard could not find the held card to cancel.");
+    if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) return stale();
+    const cardHash = createHash("sha256").update(card.id).digest("hex");
+    const file = `${workflowRunPath(manifest.id, workflow.id)}.cancel-${cardHash}`;
+    const key = approvalKey({ ...binding, updatedAt });
+    try {
+      if (card.archived && card.awaitingApproval && !card.direct && recordedWorkflowRevision([card]) === binding.revision) {
+        if (await readFile(file, "utf8") !== key) return stale();
+      } else if (!held || updatedAt !== binding.updatedAt) {
+        return stale();
+      }
+      return await cancelHeldGateAndDependents(port, workflow, state, step.id, binding.run, card.id, updatedAt, {
+        file, key, gateArchived: card.archived,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" && card.archived) return stale();
+      return fail(formatErrorMessage(error));
     }
-    const archived = await port.archiveCard({ id: binding.cardId, expectedUpdatedAt: binding.updatedAt });
-    return archived.ok ? { ok: true, stepId: step.id, run: binding.run } : fail(...archived.errors);
   }
+  if (args.updatedAt !== binding.updatedAt || (binding.cardId !== null && !held)) return stale();
   const started = await startVerifiedWorkflow(deps, manifest, workflow, board.cards, {
     stepId: step.id,
     record: gate?.state === "needs-approval" ? () => ledger?.recordWorkflowApproval({

@@ -340,10 +340,13 @@ export function registerEphemeralSpawnHook(
       const own = deps.router.squadFor(ctx?.agentId);
       if (typeof params.agentId === "string") {
         const claim = findNativeAgentClaim(deps.listManifests(), normalizeAgentId(params.agentId));
-        if (claim && claim !== "ambiguous" && "tier" in claim.member && own && claim.manifest.id !== own.id &&
-            (own.modelRouting === "local-only" || claim.manifest.modelRouting === "local-only")) {
-          // Verify only the borrowed host route. A sharing grant does not include private profiles.
+        if (claim && claim !== "ambiguous" && "tier" in claim.member && claim.manifest.id !== own?.id &&
+            (own?.modelRouting === "local-only" || claim.manifest.modelRouting === "local-only")) {
           const id = claim.member.id;
+          if (!own) {
+            return checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, agentId: id });
+          }
+          // Verify only the borrowed host route. A sharing grant does not include private profiles.
           if (!isAuthorizedSharedRef(claim.manifest, own, id)) return { block: true, blockReason: `Unauthorized shared member ${id}.` };
           return checkLocalSpawn({ ...own, modelRouting: "local-only", ephemerals: [],
             specialists: [...own.specialists, { id, source: "host" }] }, ctx?.agentId, params);

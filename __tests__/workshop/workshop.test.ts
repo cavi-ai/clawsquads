@@ -57,11 +57,11 @@ describe("squad suggestions in the list", () => {
     ledger.close();
   });
 
-  it("names the host roster when it cannot be read, and still lists the rest", async () => {
+  it("lists workshop items without querying the host agent roster", async () => {
     const { deps, manifest } = await workshopFixture(roots);
     const run: typeof workshopRun = async (args) => (args[0] === "agents" ? { code: 1, stdout: "", stderr: "gateway closed" } : workshopRun(args));
     const { items, squad, notes } = await listWorkshop({ ...deps, sources: { run } }, manifest());
-    expect(notes).toEqual(["host agents were not read: gateway closed"]);
+    expect(notes).toEqual([]);
     expect(squad).toEqual([]);
     expect(items.map((item) => item.id)).toContain(SKILL_ITEM);
   });

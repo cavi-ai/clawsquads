@@ -6,12 +6,28 @@ import { resolveStateDir } from "openclaw/plugin-sdk/state-paths";
 
 const setting = "plugins.entries.clawsquads.config.ledgerPath";
 
+function parseCliJson(output) {
+  const filtered = String(output ?? "")
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith("[plugins]"))
+    .join("\n")
+    .trim();
+  try {
+    return JSON.parse(filtered);
+  } catch {
+    // Pretty-printed containers start on their own line; scalars sit on the final line.
+    const containerStart = filtered.search(/^(?:\{|\[)[ \t]*$/m);
+    const start = containerStart >= 0 ? containerStart : filtered.lastIndexOf("\n") + 1;
+    return JSON.parse(filtered.slice(start));
+  }
+}
+
 function readLedgerPath(openclaw) {
   const result = spawnSync(openclaw, ["config", "get", setting, "--json"], { encoding: "utf8" });
   const failure = `Could not read OpenClaw setting ${setting}.`;
   let value;
   try {
-    value = JSON.parse(result.stdout);
+    value = parseCliJson(result.stdout);
   } catch {
     throw new Error(failure);
   }

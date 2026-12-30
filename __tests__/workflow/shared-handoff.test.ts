@@ -9,7 +9,7 @@ import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildBoardUpsert } from "../../src/workboard/board-spec.js";
 import { handoffFor, readAttachment, verifyAttachment } from "../../src/workboard/handoff.js";
 import { listBoardCards } from "../../src/host/host-port.js";
-import { artifactName } from "../../src/workflow/artifacts.js";
+import { artifactName, openShellHandoffIssues } from "../../src/workflow/artifacts.js";
 import { buildWorkflowStepCardSpec, workflowCardKey } from "../../src/workflow/workflow-run.js";
 
 const parsed = parseSquadManifest({
@@ -200,5 +200,17 @@ describe("Workboard handoff", () => {
     });
     expect(matrix.rows[0]?.slice(1, 6)).toEqual(["OpenShell · non-main only · unreachable", "None", "Workboard", "local/alpha", "local/beta"]);
     expect(matrix.rows[1]?.[1]).toBe("Missing agent");
+  });
+
+  it("accepts authorized shared members as direct artifact producers in openShellHandoffIssues", () => {
+    const home = { ...manifest, id: "shared-home", coordinator: { id: "partner", sharedWith: ["crew"] }, specialists: [] };
+    const consumer = structuredClone(manifest);
+    consumer.sharedMembers = [{ id: "partner", homeSquad: "shared-home" }];
+    consumer.workflows![0]!.steps[0]!.runner = "partner";
+    const registry = { byMember: (id: string) => id === "partner" ? { manifest: home } : undefined };
+    expect(openShellHandoffIssues(consumer, consumer.workflows![0]!, {}, registry)).toEqual([]);
+    const revoked = { ...home, coordinator: { id: "partner", sharedWith: ["other"] } };
+    const revokedRegistry = { byMember: (id: string) => id === "partner" ? { manifest: revoked } : undefined };
+    expect(openShellHandoffIssues(consumer, consumer.workflows![0]!, {}, revokedRegistry)[0]?.message).toContain("direct producer");
   });
 });

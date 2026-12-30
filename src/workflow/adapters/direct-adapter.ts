@@ -50,6 +50,11 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
     const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
     const board = directBoardFor(ctx, run, callGateway, hostConfig);
+    const authorize = ctx.panelDeps?.authorizeAssignment;
+    const origin = await authorize?.();
+    if (authorize && !origin) return { ok: false, engine: "direct", errors: ["OpenClaw could not verify this conversation. Reopen it and try again."] };
+    const notices = origin && ctx.panelDeps?.ledger?.notificationState();
+    if (origin && !notices) return { ok: false, engine: "direct", errors: ["Session notifications are unavailable."] };
     const res = await runDirectWorkflow({
       manifest: ctx.manifest,
       registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
@@ -61,6 +66,9 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
       stateDir: ctx.stateDir,
       ledger: directLedger(ctx),
       now: ctx.panelDeps?.now,
+      rememberRunRoute: origin && notices ? (runId, at) => {
+        notices.rememberDirectRunRoute(ctx.manifest.id, runId, origin, ctx.manifest.modelRouting === "local-only" || !!origin.localOnly, at);
+      } : undefined,
     });
     if (!res.ok) return { ok: false, engine: "direct", errors: res.errors };
     return { ...res };

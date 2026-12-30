@@ -1,5 +1,5 @@
 {
-  "name": "squad_profile_mcp splits a large MCP catalog into lanes that squad_propose accepts and squad_apply leaves to the operator",
+  "name": "squad_profile_mcp splits a large MCP catalog into runtime-scoped lanes that squad_propose accepts and squad_apply routes to operator approval",
   "squads": [
     "studio"
   ],
@@ -241,7 +241,9 @@
         "proposalId": "$proposal"
       },
       "expect": {
-        "block": "Review and approve persistent backing agent IDs directly in the ClawSquads tab."
+        "requireApproval": {
+          "title": "Create squad Toolbox"
+        }
       }
     }
   ]

@@ -491,4 +491,105 @@ describe("adapter-first routing & artifact handoff fixes", () => {
       else process.env.OPENCLAW_STATE_DIR = prevState;
     }
   });
+
+  it("retries CAS conflicts on parallel squad_handoff url writes and honors card.metadata.artifacts in before_tool_call", async () => {
+    const dir = await makeTempDir("cs-handoff-cas-");
+    const manifest = makeOpenShellManifest(dir, {
+      board: { adapter: "openclaw" },
+      workflows: [{
+        id: "ref-wf",
+        steps: [{ id: "publish", title: "Publish refs", runner: "lead", outputs: ["video.mp4", "thumb.png"] }],
+      }],
+    });
+    const wf = manifest.workflows![0]!;
+    const { workflowCardKey, workflowCardLabels } = await import("../../src/workflow/workflow-run.js");
+    const runKey = workflowCardKey(manifest.id, wf.id, 1, "publish");
+    const attemptStartedAt = Date.now() - 50;
+    const cardId = "00000000-0000-4000-8000-000000000001";
+    const sessionKey = `agent:lead:subagent:workboard-${manifest.id}-${cardId}`;
+    const card: Record<string, unknown> = {
+      id: cardId,
+      boardId: manifest.id,
+      status: "running",
+      agentId: "lead",
+      updatedAt: 1,
+      execution: { sessionKey, runId: "run-1", startedAt: attemptStartedAt },
+      labels: workflowCardLabels(wf, "publish", false),
+      metadata: {
+        automation: { boardId: manifest.id, idempotencyKey: runKey },
+        attempts: [{ startedAt: attemptStartedAt }],
+        artifacts: [{ path: "video.mp4", url: "https://example.com/stale", createdAt: attemptStartedAt - 10_000 }],
+      },
+    };
+    let conflictsLeft = 1;
+    let replaceAttempt = false;
+    let updateCalls = 0;
+    const call = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === "workboard.cards.list") return { cards: [structuredClone(card)] };
+      if (method === "workboard.cards.get") return { card: structuredClone(card) };
+      if (method === "workboard.cards.update") {
+        updateCalls += 1;
+        if (conflictsLeft > 0) {
+          conflictsLeft -= 1;
+          card.updatedAt = (card.updatedAt as number) + 1;
+          if (replaceAttempt) card.execution = { sessionKey, runId: "run-2", startedAt: Date.now() };
+          const meta = card.metadata as { artifacts: unknown[] };
+          meta.artifacts = [...meta.artifacts, { path: "thumb.png", url: "https://example.com/thumb", createdAt: Date.now() }];
+          throw new Error("conflict: expectedUpdatedAt mismatch");
+        }
+        const patch = params.patch as { metadata?: { artifacts?: unknown[] } };
+        card.metadata = { ...(card.metadata as object), ...(patch.metadata ?? {}) };
+        card.updatedAt = (card.updatedAt as number) + 1;
+        return { card: structuredClone(card) };
+      }
+      return {};
+    });
+
+    const tools = new Map<string, (ctx: { agentId?: string; sessionKey?: string }) => { execute: (id: string, p: Record<string, unknown>) => Promise<unknown> }>();
+    let beforeToolCall: ((event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string; sessionKey?: string }) => Promise<{ block?: boolean; blockReason?: string; params?: { summary?: string } } | undefined>) | undefined;
+    registerHandoff({
+      registerTool: (factory: unknown, meta: { name: string }) => { tools.set(meta.name, factory as never); },
+      on: (name: string, fn: unknown) => { if (name === "before_tool_call") beforeToolCall = fn as never; },
+    } as unknown as OpenClawPluginApi, {
+      call: call as never,
+      run: async () => ({ code: 0, stdout: "{}", stderr: "" }),
+      workboardSessionBoard: async () => manifest.id,
+      squadForMember: () => manifest,
+      squadForId: (id) => (id === manifest.id ? manifest : undefined),
+      squadIds: () => [manifest.id],
+      readHostConfig: () => OPENSHELL_CFG,
+    });
+
+    const ctx = { agentId: "lead", sessionKey };
+    // Stale artifact from previous attempt must NOT satisfy completion before fresh write.
+    const blockedBefore = await beforeToolCall!({ toolName: "workboard_complete", params: { id: cardId, summary: "done" } }, ctx);
+    expect(blockedBefore?.block).toBe(true);
+
+    // First write conflicts against concurrent thumb write, retries after showCard, and preserves BOTH.
+    await tools.get("squad_handoff")!(ctx).execute("w1", {
+      action: "write", cardId, fileName: "video.mp4", url: "https://example.com/fresh-video",
+    });
+    expect(updateCalls).toBe(2);
+    const paths = ((card.metadata as { artifacts: Array<{ path: string; url: string }> }).artifacts).map((a) => `${a.path}=${a.url}`);
+    expect(paths).toEqual(expect.arrayContaining([
+      "thumb.png=https://example.com/thumb",
+      "video.mp4=https://example.com/fresh-video",
+    ]));
+
+    // workboard_complete without event.params.artifacts succeeds using card.metadata.artifacts.
+    const allowed = await beforeToolCall!({ toolName: "workboard_complete", params: { id: cardId, summary: "done" } }, ctx);
+    expect(allowed?.block).toBeUndefined();
+    expect(allowed?.params?.summary).toContain("Referenced video.mp4");
+    expect(allowed?.params?.summary).toContain("Referenced thumb.png");
+
+    conflictsLeft = 1;
+    replaceAttempt = true;
+    await expect(tools.get("squad_handoff")!(ctx).execute("w2", {
+      action: "write", cardId, fileName: "video.mp4", url: "https://example.com/old-attempt",
+    })).rejects.toThrow(/handoff attempt changed/);
+    expect(updateCalls).toBe(3);
+    expect(card.metadata).not.toEqual(expect.objectContaining({
+      artifacts: expect.arrayContaining([expect.objectContaining({ url: "https://example.com/old-attempt" })]),
+    }));
+  });
 });

@@ -109,6 +109,12 @@ describe("workflow assign gate", () => {
     const { call } = await gate("done", { code: 1, stdout: "", stderr: "down" });
     expect(await call(release)).toBeUndefined();
   });
+
+  it("does not return requireApproval when member does not match step.runner", async () => {
+    const { run, call } = await gate();
+    expect(await call({ ...release, member: "wrong-member" })).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
 });
 
 describe("member token budget", () => {

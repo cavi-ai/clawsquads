@@ -312,7 +312,7 @@ describe("canvas drawing", () => {
 
   it("marks a selected planet with a dashed orbit and draws a selected page's links as arcs", () => {
     const planet = fakeCanvas(1200, 620);
-    load({ canvas: planet.canvas, state: { node: "member:atlas" } }).api.drawSpace(0);
+    load({ canvas: planet.canvas, state: { libraryNode: "member:atlas" } }).api.drawSpace(0);
     expect(planet.calls.filter((c) => c[0] === "setLineDash" && (c[1] as number[]).length === 2)).toHaveLength(1);
     const page = fakeCanvas(1200, 620);
     load({ canvas: page.canvas, state: { librarySel: "page:a.md" } }).api.drawSpace(0);

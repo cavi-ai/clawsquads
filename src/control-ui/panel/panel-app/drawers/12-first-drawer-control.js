@@ -30,7 +30,7 @@ import { syncRunsIn, syncSkinEditor } from "../core/13b-on-browse-click.js";
 import { recordsViewMarkup } from "../views/15-records.js";
 import { renderWorkshopInto } from "../views/16-workshop.js";
 import { restoreSkillBlock, skillBlockKept } from "../views/18-skill-changes.js";
-import { mountSwarmOverview } from "../views/19-swarm-overview.js";
+import { mountSwarmOverview, refreshSwarmOnPoll } from "../views/19-swarm-overview.js";
 import { libraryAfterRender, renderLibraryInto } from "../../../library/library-app/reader-and-render.js";
 import { inferenceAfterRender } from "../../../inference/inference-app/inference.js";
 /** The key naming which drawer control el is, or null when it carries none of the attributes.
@@ -130,7 +130,7 @@ function refreshRosterView(view, html, keptOpen) {
     else if (active.matches("summary") && active.parentElement.hasAttribute("data-keep")) {
       selector = 'details[data-keep="' + CSS.escape(active.parentElement.dataset.keep) + '"] > summary';
     } else {
-      var attr = ["data-f", "data-w", "data-role-model", "data-card", "data-goto", "data-move", "data-gguf-family", "data-gguf-search", "data-create", "href"]
+      var attr = ["data-f", "data-w", "data-member-name", "data-role-model", "data-card", "data-goto", "data-move", "data-gguf-family", "data-gguf-search", "data-create", "href"]
         .find(function (name) { return active.hasAttribute(name); });
       if (attr) {
         selector = scope + active.localName + "[" + attr + '="' + CSS.escape(active.getAttribute(attr)) + '"]';
@@ -165,14 +165,15 @@ function renderWorkflowsInto(view) {
   if (wfTab === "swarm") {
     view.workflowMarkup = null;
     if (view.graphObserver) view.graphObserver.disconnect();
-    view.innerHTML = viewHead("Workflows", "Live swarm runs, outcome threads, worker roster, and screenshots.") + tier2 +
-      '<section id="swarm-overview-root" class="panel sw-panel" aria-label="Swarm overview"></section>';
+    setViewHtmlIfChanged(view, viewHead("Workflows", "Live swarm runs, outcome threads, worker roster, and screenshots.") + tier2 +
+      '<section id="swarm-overview-root" class="panel sw-panel" aria-label="Swarm overview"></section>');
     return;
   }
   var markup = viewHead("Workflows", "The steps the squad runs, who does each one, and where you approve.") + tier2 + renderWorkflowsView();
   // Leave the measured SVG, its observer, focus and open menus in place across identical reads.
   if (view.workflowMarkup === markup && view.firstElementChild) return;
   view.workflowMarkup = markup;
+  delete VIEW_HTML[view.id];
   view.innerHTML = markup;
   if (view.graphObserver) view.graphObserver.disconnect();
   var graph = view.querySelector(".wf-graph");
@@ -215,11 +216,14 @@ function drawerKeyOf(s) {
   return (s.node || "") + "|" + (s.add || "") + "|" + (s.move || "") + "|" + (s.cardView || "");
 }
 function refreshSquadView() {
+  var active = document.activeElement;
   var workEl = document.querySelector('[data-work="task"]');
-  var workFocused = document.activeElement === workEl;
+  var workFocused = active === workEl;
   var workTask = preservedWorkTask(workEl ? workEl.value : "", state.workJustSent === true);
   state.workJustSent = false;
   var workCaret = workFocused && typeof workEl.selectionStart === "number" ? [workEl.selectionStart, workEl.selectionEnd] : null;
+  var pfKey = active && active.matches && active.matches("[data-pf]") ? active.getAttribute("data-pf") : null;
+  var pfCaret = pfKey && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   var skillKept = skillBlockKept();
   var diffCaret = reviewDraftCaret();
   document.getElementById("view-fight").innerHTML = renderSquad();
@@ -234,6 +238,15 @@ function refreshSquadView() {
     }
     commandSync(newWorkEl);
   }
+  if (pfKey) {
+    var nextPf = document.querySelector('#view-fight [data-pf="' + CSS.escape(pfKey) + '"]');
+    if (nextPf && !nextPf.disabled) {
+      nextPf.focus({ preventScroll: true });
+      if (pfCaret && typeof nextPf.setSelectionRange === "function") {
+        try { nextPf.setSelectionRange(pfCaret[0], pfCaret[1]); } catch (e) { /* no caret on select */ }
+      }
+    }
+  }
   batonSettle();
   campSettle();
   trophySettle();
@@ -242,8 +255,20 @@ var VIEW_HTML = Object.create(null);
 function setViewHtmlIfChanged(el, html) {
   if (!el) return;
   if (VIEW_HTML[el.id] === html && el.firstElementChild) return;
+  var active = document.activeElement;
+  var keepPrompt = active && el.contains(active) && active.matches && active.matches("[data-dashboard-prompt]");
+  var promptCaret = keepPrompt && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   VIEW_HTML[el.id] = html;
   el.innerHTML = html;
+  if (keepPrompt) {
+    var nextPrompt = el.querySelector("[data-dashboard-prompt]");
+    if (nextPrompt && !nextPrompt.disabled) {
+      nextPrompt.focus({ preventScroll: true });
+      if (promptCaret && typeof nextPrompt.setSelectionRange === "function") {
+        try { nextPrompt.setSelectionRange(promptCaret[0], promptCaret[1]); } catch (e) { /* no caret */ }
+      }
+    }
+  }
 }
 export function render(discardDrawerDraft, fromPoll) {
   // Only carry drawer field values across a re-render of the *same* target (an error retry, a
@@ -450,6 +475,7 @@ export async function poll() {
     applyCardPatches();
     reconcileWorkflowResults(live);
     refreshOpenCard();
+    refreshSwarmOnPoll();
     if (state.live && state.live.voices && SNAPSHOT.configured !== false) SNAPSHOT.voices = state.live.voices;
     // Workflow proposals an agent submitted while the tab was open ride the live poll.
     if (state.live && Array.isArray(state.live.workflowProposals) && SNAPSHOT.configured !== false) {

@@ -337,10 +337,15 @@ describe("clip route body limit", () => {
     }
   });
 
-  it("refuses a body declared over the size limit without reading it", async () => {
+  it("refuses a body declared over the size limit without reading it and disables keep-alive", async () => {
     const s = setup();
     let read = false;
     const out = { status: 0, body: "" };
+    const res = {
+      shouldKeepAlive: true,
+      writeHead(status: number) { out.status = status; return this; },
+      end(chunk?: string) { out.body = chunk ?? ""; return this; },
+    };
     await s.route.handler(
       {
         method: "POST",
@@ -351,9 +356,10 @@ describe("clip route body limit", () => {
           yield Buffer.from("{}");
         },
       },
-      { writeHead(status: number) { out.status = status; return this; }, end(chunk?: string) { out.body = chunk ?? ""; return this; } },
+      res,
     );
     expect(out.status).toBe(413);
+    expect(res.shouldKeepAlive).toBe(false);
     expect(read).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 // `squad_card_status` and `squad_board`: a member's reads of one card and of its squad's board.
 import { Type } from "typebox";
 import type { OpenClawPluginApi } from "../../api.js";
+import { resolveBoardAdapterId } from "./adapters/index.js";
 import { isWorkboardSessionKey, notAMemberMessage, resolveNamedCaller } from "../squad/squad-registry.js";
 import { cardOutcome, outcomeText } from "./card-outcome.js";
 import { isWorkflowApprovalHeld, readBoardCards } from "../workflow/workflow-run.js";
@@ -34,8 +35,27 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
         const callerSquad = await activeSquad(ctx);
         if (!callerSquad && (ctx.agentId || isWorkboardSessionKey(ctx.sessionKey))) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
         const { cardId, action } = params as { cardId: string; action?: "retry" | "accept" };
-        const { port } = portFor(callerSquad);
-        const shown = await port.showCard(cardId);
+        let { port } = portFor(callerSquad);
+        let shown = await port.showCard(cardId);
+        if (!shown.ok && !callerSquad && deps.squadForId) {
+          const hostConfig = deps.readHostConfig();
+          const tried = new Set([resolveBoardAdapterId(null, hostConfig)]);
+          for (const squadId of squadIds) {
+            const squad = deps.squadForId(squadId);
+            if (!squad) continue;
+            const adapterId = resolveBoardAdapterId(squad, hostConfig);
+            if (adapterId === "internal" && tried.has(adapterId)) continue;
+            if (adapterId === "openclaw" && tried.has(adapterId)) continue;
+            tried.add(adapterId);
+            const candidate = portFor(squad).port;
+            const attempt = await candidate.showCard(cardId);
+            if (attempt.ok) {
+              port = candidate;
+              shown = attempt;
+              break;
+            }
+          }
+        }
         if (!shown.ok && shown.kind === "refused") {
           throw new SquadToolError(`Workboard could not show card ${cardId}: ${failureText(shown)}`);
         }
@@ -52,7 +72,8 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
         } else {
           let verified = false;
           for (const boardId of boards) {
-            const board = await readBoardCards(run, boardId, deps.callGateway, { board: port });
+            const boardPort = callerSquad ? port : portFor(deps.squadForId?.(boardId) ?? null).port;
+            const board = await readBoardCards(run, boardId, deps.callGateway, { board: boardPort });
             if (!board.ok && callerSquad) throw new SquadToolError(`Could not read the ${boardId} board: ${failureText(board)}`);
             if (board.ok && board.cards.some((entry) => entry.id === card.cardId)) {
               verified = true;

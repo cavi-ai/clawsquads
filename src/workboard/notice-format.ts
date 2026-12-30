@@ -67,6 +67,9 @@ function normalizeTable(rawHeaders: string[], rawRows: string[][]): { headers: s
   return rows.length > 0 ? { headers, rows } : undefined;
 }
 
+const matchOpeningFence = (trimmed: string): RegExpExecArray | null =>
+  /^```([\w+-]*)(?:[^`]*)?$/u.exec(trimmed);
+
 /** Parses Markdown text into structured blocks (headings, paragraphs, lists, pipe tables, code). */
 export function parseNoticeBlocks(markdown: string): NoticeBlock[] {
   const lines = markdown.replace(/\r\n?/gu, "\n").split("\n");
@@ -80,7 +83,7 @@ export function parseNoticeBlocks(markdown: string): NoticeBlock[] {
       i += 1;
       continue;
     }
-    const fence = /^```([\w+-]*)\s*$/u.exec(trimmed);
+    const fence = matchOpeningFence(trimmed);
     if (fence) {
       const codeLines: string[] = [];
       i += 1;
@@ -130,7 +133,7 @@ export function parseNoticeBlocks(markdown: string): NoticeBlock[] {
       const cur = lines[i]!.trim();
       if (
         !cur ||
-        cur.startsWith("```") ||
+        (para.length > 0 && matchOpeningFence(cur) !== null) ||
         /^#{1,3}\s+/u.test(cur) ||
         /^[-*+]\s+/u.test(cur) ||
         /^\d+\.\s+/u.test(cur) ||

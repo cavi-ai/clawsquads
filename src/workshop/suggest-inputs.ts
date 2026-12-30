@@ -155,16 +155,8 @@ function hostRoster(sources: SuggestSources): Promise<HostAgent[]> {
   return sources.listAgents ? sources.listAgents() : listHostAgents(sources.run);
 }
 
-export async function gatherWorkshopAuditInput(sources: SuggestSources, manifest: SquadManifest, skills: SkillsByMember) {
-  const { grades, notes } = gatherWorkshopGrades(sources, manifest.id);
-  if (openRoleSlots(manifest, skills).length) {
-    try {
-      await hostRoster(sources);
-    } catch (error) {
-      notes.push(oneLine(`host agents were not read: ${message(error)}`));
-    }
-  }
-  return { grades, notes };
+export async function gatherWorkshopAuditInput(sources: SuggestSources, manifest: SquadManifest, _skills?: SkillsByMember) {
+  return gatherWorkshopGrades(sources, manifest.id);
 }
 
 /**

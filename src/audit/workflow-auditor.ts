@@ -252,6 +252,7 @@ export type RunWorkflowAuditDeps = {
   loadCatalog?: () => Promise<CatalogModel[]>;
   hostConfig?: unknown;
   now?: () => number;
+  signal?: AbortSignal;
 };
 
 export type RunWorkflowAuditParams = {
@@ -304,10 +305,29 @@ export function buildWorkflowRunRecordFromBoard(
   return revision ? { ...record, revision } : record;
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | "aborted"> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.resolve("aborted" as const);
+  }
+  return new Promise<T | "aborted">((resolve, reject) => {
+    const onAbort = () => resolve("aborted");
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 export async function runWorkflowAudit(
   deps: RunWorkflowAuditDeps,
   params: RunWorkflowAuditParams,
 ): Promise<RunWorkflowAuditResult> {
+  if (deps.signal?.aborted) {
+    return { ok: false, errors: ["Workflow audit aborted."] };
+  }
   if (deps.ledger.unavailable) {
     return { ok: false, errors: [`Workflow grade store unavailable: ${deps.ledger.unavailable}`] };
   }
@@ -378,13 +398,22 @@ export async function runWorkflowAudit(
     priorGrades,
   });
   const now = (deps.now ?? Date.now)();
-  const ask = await askModelForJson(deps.run, {
-    agentId: params.manifest.coordinator.id,
-    model: selection.model,
-    modelRouting: params.manifest.modelRouting,
-    prompt,
-    schema: workflowAuditResponseSchema,
-  });
+  if (deps.signal?.aborted) {
+    return { ok: false, errors: ["Workflow audit aborted."] };
+  }
+  const ask = await raceWithAbort(
+    askModelForJson(deps.run, {
+      agentId: params.manifest.coordinator.id,
+      model: selection.model,
+      modelRouting: params.manifest.modelRouting,
+      prompt,
+      schema: workflowAuditResponseSchema,
+    }),
+    deps.signal,
+  );
+  if (ask === "aborted" || deps.signal?.aborted) {
+    return { ok: false, errors: ["Workflow audit aborted."] };
+  }
   if (!ask.ok) {
     return { ok: false, errors: ask.errors };
   }

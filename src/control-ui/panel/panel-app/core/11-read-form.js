@@ -106,6 +106,7 @@ export function syncMemberRuntime() {
  * Existing-agent form) the currently chosen hostAgent standing in for one.
  * @returns {(import("../../../../tab-rules/edit-model.js").NodeForm & { editModel?: string }) | null} */
 export function currentForm() {
+  if (state.cardView) return null;
   var base = null;
   var pick = state.add ? hostAddPick() : "";
   if (state.move === "assign") {
@@ -183,7 +184,7 @@ export function copyText(text) {
  * Fetches a fresh write nonce from the gateway-authenticated GET `?snapshot=1` route so a POST
  * that hit a 401 `{ code: "nonce" }` can transparently retry once without losing the page state.
  */
-async function refreshSessionNonce() {
+export async function refreshSessionNonce() {
   if (typeof SNAPSHOT === "undefined" || !SNAPSHOT || !SNAPSHOT.readToken) return false;
   var squad = SNAPSHOT.configured === false ? undefined : SNAPSHOT.squad && SNAPSHOT.squad.id;
   try {

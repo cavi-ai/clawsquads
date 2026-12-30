@@ -106,6 +106,7 @@ export function squadToolContext(deps: SquadWorkboardToolDeps) {
       hostConfig: deps.readHostConfig(),
       readHostConfig: deps.readHostConfig,
       squadForMember: deps.squadForMember,
+      ...(deps.ledger ? { ledger: deps.ledger } : {}),
       workboard: deps.workboard,
       stateDir: deps.boardStateDir,
     });

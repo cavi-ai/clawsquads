@@ -273,8 +273,8 @@ export function renderTeachForm(c) {
     '<span class="lbl">New skill name</span><input data-teach="newSkillName" value="' + esc(state.teachNewSkillName) + '">' +
     '<span class="lbl">New skill description</span><input data-teach="newSkillDescription" value="' + esc(state.teachNewSkillDescription) + '">' +
     "</div>" +
-    '<div class="field"><span class="lbl">Goal</span><input data-teach="goal" value="' + esc(c.title || c.id) + '"></div>' +
-    '<div class="field"><span class="lbl">Evidence</span><textarea data-teach="evidence">' + esc(teachEvidenceDraft(c)) + "</textarea></div>" +
+    '<div class="field"><span class="lbl">Goal</span><input data-teach="goal" value="' + esc(state.teachGoal != null ? state.teachGoal : (c.title || c.id)) + '"></div>' +
+    '<div class="field"><span class="lbl">Evidence</span><textarea data-teach="evidence">' + esc(state.teachEvidence != null ? state.teachEvidence : teachEvidenceDraft(c)) + "</textarea></div>" +
     "</div>" +
     errorsMarkup("drawer") +
     resultHtml +
@@ -293,12 +293,16 @@ export function beginTeach(cardId) {
   state.teachSkill = "__new__";
   state.teachNewSkillName = "";
   state.teachNewSkillDescription = "";
+  state.teachGoal = null;
+  state.teachEvidence = null;
   clearErrors();
   render();
 }
 export function cancelTeach() {
   state.teachFor = null;
   state.teachResult = null;
+  state.teachGoal = null;
+  state.teachEvidence = null;
   render();
 }
 /** Posts workshop-teach and, on ok, shows the skill change in place of the form, then polls so the SKILL CHANGES strip picks up the new row.
@@ -313,8 +317,8 @@ export async function submitTeach() {
   var goalEl = document.querySelector('[data-teach="goal"]');
   var evidenceEl = document.querySelector('[data-teach="evidence"]');
   var skill = state.teachSkill;
-  var goal = goalEl ? goalEl.value.trim() : "";
-  var evidence = evidenceEl ? evidenceEl.value.trim() : "";
+  var goal = (goalEl ? goalEl.value : (state.teachGoal != null ? state.teachGoal : (c.title || c.id))).trim();
+  var evidence = (evidenceEl ? evidenceEl.value : (state.teachEvidence != null ? state.teachEvidence : teachEvidenceDraft(c))).trim();
   if (!goal || !evidence) {
     setErrors(["Teach needs a goal and evidence"], "drawer");
     render();

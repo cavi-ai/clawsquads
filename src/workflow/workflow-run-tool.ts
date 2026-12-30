@@ -7,6 +7,7 @@ import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadNotifications } from "../notifications.js";
+import { latestWorkflowCards, type WorkflowBoardCard } from "./workflow-run.js";
 import { requireOperatorChat, SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
@@ -14,12 +15,98 @@ export type SquadWorkflowRunToolDeps = {
   router: SquadRouter;
   workboardSessionBoard?: WorkboardSessionBoardLookup;
   captureSession: SquadNotifications["captureSession"];
+  onAssignment?: SquadNotifications["onAssignment"];
+  listCards?: (manifest: SquadManifest) => Promise<WorkflowBoardCard[] | undefined>;
   startWorkflow: (
     manifest: SquadManifest,
     workflowId: string,
     authorizeAssignment: NonNullable<PanelActionDeps["authorizeAssignment"]>,
   ) => Promise<PanelActionResult>;
 };
+
+function summarizeRunResult(workflowId: string, result: Extract<PanelActionResult, { ok: true }>): string[] {
+  const started = Array.isArray(result.started) ? result.started : [];
+  const created = Array.isArray(result.created) ? result.created : [];
+  const reused = Array.isArray(result.reused) ? result.reused : [];
+  const startFailures = Array.isArray(result.startFailures) ? result.startFailures : [];
+  const pendingApprovals = Array.isArray(result.pendingApprovals) ? result.pendingApprovals : [];
+  const engine = typeof result.engine === "string" ? result.engine : undefined;
+  const hasWorkboardCounts = Array.isArray(result.started) || Array.isArray(result.created) || Array.isArray(result.reused);
+  const lines: string[] = [];
+  if (hasWorkboardCounts) {
+    lines.push(
+      `Workflow \`${workflowId}\` run ${String(result.run ?? "?")} is active: ` +
+        `${started.length} started${started.length ? ` (${started.join(", ")})` : ""}, ` +
+        `${created.length} created, ${reused.length} reused.`,
+    );
+  } else if (engine === "direct") {
+    const completed = Array.isArray(result.completedSteps) ? result.completedSteps : [];
+    const runLabel = result.runId ?? result.run ?? "?";
+    lines.push(
+      `Workflow \`${workflowId}\` (direct) run ${String(runLabel)}: status \`${String(result.status ?? "ok")}\`` +
+        `${completed.length ? `, ${completed.length} completed (${completed.join(", ")})` : ""}.`,
+    );
+  } else if (engine === "lobster") {
+    const outputCount = Array.isArray(result.output) ? result.output.length : 0;
+    const approval = result.requiresApproval as { prompt?: unknown } | null | undefined;
+    lines.push(
+      `Workflow \`${workflowId}\` (lobster): status \`${String(result.status ?? "ok")}\`` +
+        `${outputCount ? `, ${outputCount} output item(s)` : ""}.`,
+    );
+    if (approval?.prompt) lines.push(`Approval required: ${String(approval.prompt)}`);
+  } else if (engine === "swarm") {
+    const runDir = typeof result.runDir === "string" ? result.runDir : undefined;
+    lines.push(`Workflow \`${workflowId}\` (swarm) bundle exported for run \`${String(result.runId ?? "?")}\`${runDir ? ` at ${runDir}` : ""}.`);
+    if (typeof result.message === "string" && result.message) lines.push(result.message);
+  } else if (engine === "langgraph") {
+    const threadId = typeof result.threadId === "string" ? result.threadId : undefined;
+    lines.push(`Workflow \`${workflowId}\` (langgraph)${threadId ? ` thread \`${threadId}\`` : ""}: status \`${String(result.status ?? "ok")}\`.`);
+  } else {
+    lines.push(`Workflow \`${workflowId}\`${engine ? ` (${engine})` : ""}: status \`${String(result.status ?? "ok")}\`.`);
+  }
+  if (startFailures.length) {
+    lines.push(`Start issues: ${startFailures.map((f) => `${String((f as { stepId?: unknown }).stepId)}: ${String((f as { error?: unknown }).error)}`).join("; ")}`);
+  }
+  if (pendingApprovals.length) {
+    lines.push(`Opt-in approval gates waiting: ${pendingApprovals.map((p) => typeof p === "string" ? p : String((p as { stepId?: unknown }).stepId)).join(", ")}`);
+  }
+  return lines;
+}
+
+async function bindResultRoutes(
+  deps: SquadWorkflowRunToolDeps,
+  ctx: Parameters<SquadNotifications["onAssignment"]>[0],
+  manifest: SquadManifest,
+  workflowId: string,
+  result: Extract<PanelActionResult, { ok: true }>,
+  assignedAt: number,
+): Promise<void> {
+  if (!deps.onAssignment) return;
+  const created = Array.isArray(result.created) ? result.created : [];
+  const reused = Array.isArray(result.reused) ? result.reused : [];
+  const cardIds = new Set<string>();
+  for (const entry of created) {
+    const id = (entry as { cardId?: unknown } | undefined)?.cardId;
+    if (typeof id === "string" && id) cardIds.add(id);
+  }
+  const reusedSteps: string[] = [];
+  for (const entry of reused) {
+    if (typeof entry === "string" && entry) reusedSteps.push(entry);
+    else {
+      const id = (entry as { cardId?: unknown } | undefined)?.cardId;
+      if (typeof id === "string" && id) cardIds.add(id);
+    }
+  }
+  if (reusedSteps.length && deps.listCards) {
+    const cards = await deps.listCards(manifest).catch(() => undefined);
+    const runCards = cards ? latestWorkflowCards(manifest.id, cards, "workboard").get(workflowId)?.cards : undefined;
+    for (const stepId of reusedSteps) {
+      const cardId = runCards?.get(stepId)?.id;
+      if (typeof cardId === "string" && cardId) cardIds.add(cardId);
+    }
+  }
+  for (const cardId of cardIds) await deps.onAssignment(ctx, manifest.id, cardId, assignedAt);
+}
 
 function summarizeWorkflow(wf: SquadWorkflow): string {
   const head = `- \`${wf.id}\`${wf.name ? ` — ${wf.name}` : ""}${wf.goal ? `: ${wf.goal}` : ""}`;
@@ -84,6 +171,7 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
           );
         }
         requireOperatorChat(ctx);
+        const assignedAt = Date.now();
         const result = await deps.startWorkflow(manifest, workflow.id, async () => {
           const target = await deps.captureSession(ctx);
           requireOperatorChat(ctx);
@@ -92,22 +180,8 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
         if (!result.ok) {
           throw new SquadToolError(`Could not start workflow ${workflow.id}: ${failureText(result)}`);
         }
-        const started = Array.isArray(result.started) ? result.started : [];
-        const created = Array.isArray(result.created) ? result.created : [];
-        const reused = Array.isArray(result.reused) ? result.reused : [];
-        const startFailures = Array.isArray(result.startFailures) ? result.startFailures : [];
-        const pendingApprovals = Array.isArray(result.pendingApprovals) ? result.pendingApprovals : [];
-        const lines = [
-          `Workflow \`${workflow.id}\` run ${String(result.run ?? "?")} is active: ` +
-            `${started.length} started${started.length ? ` (${started.join(", ")})` : ""}, ` +
-            `${created.length} created, ${reused.length} reused.`,
-        ];
-        if (startFailures.length) {
-          lines.push(`Start issues: ${startFailures.map((f) => `${String((f as { stepId?: unknown }).stepId)}: ${String((f as { error?: unknown }).error)}`).join("; ")}`);
-        }
-        if (pendingApprovals.length) {
-          lines.push(`Opt-in approval gates waiting: ${pendingApprovals.map((p) => String((p as { stepId?: unknown }).stepId)).join(", ")}`);
-        }
+        await bindResultRoutes(deps, ctx, manifest, workflow.id, result, assignedAt);
+        const lines = summarizeRunResult(workflow.id, result);
         return {
           content: [{ type: "text", text: lines.join("\n") }],
           details: { ...result, squad: manifest.id },

@@ -179,7 +179,7 @@ async function backfillCardCostWith(deps: Pick<LedgerSamplerDeps, "run" | "store
         ? { outputTokens: usage.output }
         : {}),
     cost: missing > 0 ? null : typeof usage.totalCost === "number" ? usage.totalCost : null,
-    missingCost: missing > 0,
+    missingCost: missing > 0 || typeof usage.totalCost !== "number",
     ...(existing?.toolCalls !== undefined
       ? { toolCalls: existing.toolCalls }
       : typeof usage.toolUsage?.totalCalls === "number"

@@ -31,11 +31,15 @@ it("blocks stale workflow buttons and preserves an in-flight start across a refr
     oldButton.click();
     expect(request).toHaveBeenCalledWith("clawsquads.workflow.start", { squadId: "studio", workflowId: "release" });
 
+    const statusCallsBefore = request.mock.calls.filter(([method]) => method === "clawsquads.squad.status").length;
     widget.update(ctx);
+    expect(request.mock.calls.filter(([method]) => method === "clawsquads.squad.status")).toHaveLength(statusCallsBefore);
+
+    widget.update({ ...ctx, props: { ...ctx.props, sessionKey: "agent:lead:other" } });
     expect(oldButton.disabled).toBe(true);
     oldButton.click();
     refresh.resolve({ squad });
-    await vi.waitFor(() => expect(document.querySelector("button")).not.toBe(oldButton));
+    await vi.waitFor(() => expect(document.querySelector("button")?.textContent).toBe("Start Release"));
     expect(document.querySelector("button")?.disabled).toBe(true);
     expect(document.body.textContent).toContain("Starting Release");
 

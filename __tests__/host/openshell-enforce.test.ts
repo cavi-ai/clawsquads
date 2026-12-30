@@ -176,6 +176,43 @@ describe("OpenShell policy enforcement before sandbox startup", () => {
     expect(enforcer.status()).toEqual([]);
   });
 
+  it("decouples one caller's abort signal from a concurrent healthy peer", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-os-abort-"));
+    try {
+      const manifest = squad();
+      const host = config(await writeBaselineOpenShellPolicy(root));
+      let release!: (sandbox: string) => void;
+      let sharedSignal: AbortSignal | undefined;
+      const enforcer = createOpenShellPolicyEnforcer({
+        listManifests: () => [manifest],
+        readHostConfig: () => host,
+        resolveRuntime: (_agentId, _sessionKey, _cfg, signal) => {
+          sharedSignal = signal;
+          return new Promise<string>((resolve) => {
+            release = resolve;
+          });
+        },
+        exec: async (_command, args) =>
+          args.includes("get")
+            ? { stdout: JSON.stringify({ policy: { network_policies: {} } }), stderr: "" }
+            : { stdout: "Policy applied", stderr: "" },
+      });
+      const callerA = new AbortController();
+      const callerB = new AbortController();
+      const first = enforcer.ensureBefore("scout", SESSION, callerA.signal);
+      const second = enforcer.ensureBefore("scout", SESSION, callerB.signal);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      callerA.abort();
+      expect(await first).toMatchObject({ state: "failed", error: expect.stringContaining("cancelled") });
+      expect(sharedSignal?.aborted).toBe(false);
+      release("sandbox-shared");
+      expect(await second).toEqual({ state: "applied" });
+      expect(enforcer.session("scout", SESSION)).toMatchObject({ sandbox: "sandbox-shared" });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("reapplies the role policy when the native runtime for the same session changes", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-os-enf-"));
     try {

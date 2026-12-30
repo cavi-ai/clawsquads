@@ -9,7 +9,7 @@ import { libraryApplyMatrixStyle, libraryCounters, libraryMaybeDecrypt } from ".
 import { drawSpace } from "./canvas-draw.js";
 export function librarySelectedNodeId() {
   if (state.librarySel) return state.librarySel;
-  var n = state.node;
+  var n = state.libraryNode;
   return n === "sun" || (n && String(n).indexOf("member:") === 0) ? n : null;
 }
 /** Whether the map is shown: the view opens on it, until the visitor turns it off. */
@@ -72,7 +72,7 @@ function libraryReaderHtml(all) {
   var item = librarySelectedItem(all);
   if (item) return errors + libraryReaderMarkup(item, state.library, state.libraryDoc, libraryClipSendState(item.key));
   var scene = libraryScene();
-  var node = scene && state.node ? scene.byId[state.node] : null;
+  var node = scene && state.libraryNode ? scene.byId[state.libraryNode] : null;
   if (node && node.kind !== "moon") return errors + libraryOwnerReaderMarkup(node, scene);
   return errors + libraryReaderMarkup(null, state.library, null);
 }

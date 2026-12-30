@@ -46,7 +46,10 @@ export function createClipHandler(deps: ClipRouteDeps) {
     if (req.method !== "POST") return send(res, 405, fail("POST only"));
 
     // A body declared over the limit is refused before any of it is read.
-    if (Number(req.headers["content-length"]) > CLIP_MAX_BODY_BYTES) return send(res, 413, fail("body is over the size limit"));
+    if (Number(req.headers["content-length"]) > CLIP_MAX_BODY_BYTES) {
+      res.shouldKeepAlive = false;
+      return send(res, 413, fail("body is over the size limit"));
+    }
     const read = await readClipBody(req.iterator({ destroyOnReturn: false }), { maxBodyBytes: CLIP_MAX_BODY_BYTES, maxFileBytes: CLIP_MAX_FILE_BYTES, maxFiles: CLIP_MAX_FILES, maxTextBytes: CLIP_MAX_TEXT_BYTES });
     if (!read.ok) {
       // At the total limit the reader stops before the request ends. Close after flushing the 413.

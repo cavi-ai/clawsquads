@@ -34,7 +34,13 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       timer = setTimeout(resolve, BOARD_READ_LIMIT_MS);
     });
     try {
-      const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+      const board = boardPortFor(manifest, {
+        run: deps.run,
+        callGateway: deps.callGateway,
+        hostConfig: deps.readHostConfig?.(),
+        ledger: deps.ledger,
+        squadForMember: deps.squadForMember,
+      });
       const result = await Promise.race([readBoardCards(deps.run, manifest.id, deps.callGateway, { board }), timeout]);
       return result?.ok ? result.cards : undefined;
     } catch {
@@ -60,7 +66,7 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       if (typeof workflowId !== "string" || typeof stepId !== "string") return undefined;
       const workflow = manifest ? listWorkflows(manifest).find((entry) => entry.id === workflowId) : undefined;
       const step = workflow?.steps.find((entry) => entry.id === stepId);
-      if (!manifest || !workflow || !step?.approval) return undefined;
+      if (!manifest || !workflow || !step?.approval || step.runner !== member) return undefined;
       const cards = await readBoard(manifest);
       // Without the board there is no prompt to offer; squad_assign still creates the card blocked until approved.
       if (!cards) return undefined;

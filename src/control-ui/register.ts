@@ -352,7 +352,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
     decideCard: (manifest: SquadManifest, decision: CardDecision, authorize: () => Promise<boolean>) =>
       runBoardWrite(gatewayDeps, manifest, decision.action, {
         cardId: decision.cardId, expectedUpdatedAt: decision.updatedAt,
-      }, { approvalVia: "prompt" }, authorize),
+      }, {}, authorize),
     approveGate: (manifest: SquadManifest, gate: ReviewGate) =>
       runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
         ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId }

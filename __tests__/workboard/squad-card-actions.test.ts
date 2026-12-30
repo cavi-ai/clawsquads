@@ -1,9 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
+import { openLedger } from "../../src/ledger/store.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
+import { squadToolContext } from "../../src/workboard/squad-tool-context.js";
 import { registerSquadWorkboardTools } from "../../src/workboard/tools.js";
 import { WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
+
+const dirs: string[] = [];
+afterEach(async () => {
+  while (dirs.length) await fs.rm(dirs.pop()!, { recursive: true, force: true });
+});
 
 function squad(): SquadManifest {
   return {
@@ -89,5 +100,82 @@ describe("squad_card_status direct chat actions", () => {
     await expect(h.call(input, { sessionKey: "agent:member-one:clawsquads:squad-alpha:card:worker" })).rejects.toThrow(/operator conversation/);
     await expect(h.call(input, { sessionId: "other-chat" })).rejects.toThrow(/original assignment conversation/);
     expect(h.decideCard).not.toHaveBeenCalled();
+  });
+
+  it("locates an internal-board card when ctx.agentId is absent and refuses action without callerSquad", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-card-status-ib-"));
+    dirs.push(dir);
+    const osSquad: SquadManifest = {
+      ...squad(),
+      id: "os-squad",
+      sandbox: { enabled: true, backend: "openshell" },
+      board: { adapter: "internal" },
+    };
+    const internal = createInternalBoardPort({ stateDir: dir, run: async () => ({ code: 0, stdout: "{}", stderr: "" }) });
+    const created = await internal.createCard({ boardId: osSquad.id, agentId: "member-one", title: "Internal task", priority: "normal" });
+    if (!created.ok) throw new Error(created.errors.join("; "));
+    await internal.moveCard({ id: created.value.cardId, status: "review" });
+
+    const registered = new Map<string, (ctx: OpenClawPluginToolContext) => {
+      execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; details: { card: { cardId: string; status: string } } }>;
+    }>();
+    registerSquadWorkboardTools({
+      registerTool(entry: unknown, opts?: { name?: string }) {
+        const factory = entry as (ctx: OpenClawPluginToolContext) => { name: string; execute: never };
+        registered.set(opts?.name ?? factory({}).name, factory as never);
+      },
+    } as unknown as OpenClawPluginApi, {
+      readHostConfig: () => ({}),
+      boardStateDir: dir,
+      squadForMember: (m) => (m === "member-one" ? osSquad : null),
+      squadForId: (id) => (id === osSquad.id ? osSquad : null),
+      squadIds: () => [osSquad.id],
+      run: async () => ({ code: 1, stdout: "", stderr: "card not found on openclaw" }),
+      decideCard: vi.fn(async () => ({ ok: true })),
+    });
+
+    const found = await registered.get("squad_card_status")!({}).execute("c-read", { cardId: created.value.cardId });
+    expect(found.details.card).toMatchObject({ cardId: created.value.cardId, status: "review", boardId: osSquad.id });
+
+    await expect(
+      registered.get("squad_card_status")!({}).execute("c-act", { cardId: created.value.cardId, action: "accept" }),
+    ).rejects.toThrow(/operator conversation/);
+  });
+
+  it("passes ledger into resolveBoardPort so squadToolContext enforces internal-board budgets", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-tool-ctx-budget-"));
+    dirs.push(dir);
+    const ledger = openLedger(path.join(dir, "ledger.sqlite"));
+    try {
+      const now = Date.now();
+      const osSquad: SquadManifest = {
+        ...squad(),
+        id: "budget-squad",
+        sandbox: { enabled: true, backend: "openshell" },
+        board: { adapter: "internal" },
+        budget: { tokens: 50, period: "day" },
+      };
+      ledger.recordAgentRun({
+        runId: "spent-1", squadId: osSquad.id, member: "member-one",
+        startedAt: now - 1000, endedAt: now, success: true,
+        inputTokens: 100, outputTokens: 0, tokens: 100, calls: 1,
+      });
+      const run = vi.fn(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+      const ctx = squadToolContext({
+        readHostConfig: () => ({ agents: { defaults: { sandbox: { mode: "all", backend: "openshell" } } } }),
+        boardStateDir: dir,
+        ledger,
+        run,
+        squadForMember: (m) => (m === "member-one" ? osSquad : null),
+        squadIds: () => [osSquad.id],
+      });
+      const { port } = ctx.portFor(osSquad);
+      const created = await port.createCard({ boardId: osSquad.id, agentId: "member-one", title: "Over budget", priority: "normal" });
+      if (!created.ok) throw new Error(created.errors.join("; "));
+      expect(await port.startCard(created.value.cardId)).toMatchObject({ ok: false, errors: [expect.stringMatching(/over its budget/i)] });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      ledger.close();
+    }
   });
 });

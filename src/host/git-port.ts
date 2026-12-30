@@ -270,6 +270,10 @@ async function discardCardWorktree(run: GitRunner, git: DirGit, { repo, branch, 
   }
   const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
   if (!exists.ok) return { ok: true, value: undefined };
+  if (!entry) {
+    // A missing directory leaves stale worktree admin metadata that blocks `branch -D`.
+    await git(repo, ["worktree", "prune"]);
+  }
   const deleted = await git(repo, ["branch", "-D", branch]);
   return deleted.ok ? { ok: true, value: undefined } : deleted;
 }

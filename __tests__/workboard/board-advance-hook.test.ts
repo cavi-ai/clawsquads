@@ -21,11 +21,17 @@ function manifest(id: string, coordinator: string, specialists: string[] = []): 
 
 const MANIFESTS = [manifest("squad-alpha", "member-one", ["member-two"]), manifest("squad-beta", "member-nine")];
 
-function setup(run: (args: string[]) => Promise<ClawCommandResult>, callGateway?: GatewayRpcCaller, manifests = MANIFESTS, afterPass?: (squadId: string) => Promise<void>) {
+function setup(
+  run: (args: string[]) => Promise<ClawCommandResult>,
+  callGateway?: GatewayRpcCaller,
+  manifests = MANIFESTS,
+  afterPass?: (squadId: string) => Promise<void>,
+  hostConfig: unknown = { agents: { entries: { "member-one": {}, "member-two": {}, "member-nine": {} } } },
+) {
   const handlers: Record<string, (event: unknown, ctx: unknown) => void> = {};
   const warn = vi.fn();
   const api = { on: (name: string, fn: (event: unknown, ctx: unknown) => void) => { handlers[name] = fn; }, logger: { warn, info() {}, error() {}, debug() {} } } as unknown as OpenClawPluginApi;
-  registerBoardAdvanceHook(api, { listManifests: () => manifests, run, readHostConfig: () => ({ agents: { entries: { "member-one": {} } } }), ...(callGateway ? { callGateway } : {}), ...(afterPass ? { afterPass } : {}) });
+  registerBoardAdvanceHook(api, { listManifests: () => manifests, run, readHostConfig: () => hostConfig, ...(callGateway ? { callGateway } : {}), ...(afterPass ? { afterPass } : {}) });
   return { end: (agentId: string | undefined) => handlers["agent_end"]!({ success: true }, { agentId }), warn };
 }
 
@@ -146,6 +152,40 @@ describe("registerBoardAdvanceHook", () => {
     await flush();
     expect(afterPass).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(expect.arrayContaining([expect.stringMatching(/branch review for squad-alpha failed: ledger closed/)]));
+  });
+
+  it("holds auto-dispatch when a ready card belongs to an agent deleted from OpenClaw config", async () => {
+    const calls: string[] = [];
+    const callGateway = vi.fn(async (method: string) => {
+      calls.push(method);
+      if (method === "workboard.cards.list") {
+        return { cards: [{ id: "c-del", status: "ready", agentId: "member-two" }] };
+      }
+      throw new Error(`unexpected ${method}`);
+    });
+    const run = vi.fn(async (): Promise<ClawCommandResult> => ({ code: 0, stdout: "{}", stderr: "" }));
+    const { end, warn } = setup(run, callGateway as unknown as GatewayRpcCaller, MANIFESTS, undefined, { agents: { entries: { "member-one": {} } } });
+    end("member-one");
+    await flush();
+    expect(calls).toEqual(["workboard.cards.list"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/member-two.*no longer configured/));
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("still dispatches when a deleted member has no ready cards", async () => {
+    const calls: string[] = [];
+    const callGateway = vi.fn(async (method: string) => {
+      calls.push(method);
+      if (method === "workboard.cards.list") {
+        return { cards: [{ id: "c-done", status: "done", agentId: "member-two" }, { id: "c-ok", status: "ready", agentId: "member-one" }] };
+      }
+      return { started: ["c-ok"], startFailures: [] };
+    });
+    const run = vi.fn(async (): Promise<ClawCommandResult> => ({ code: 0, stdout: "{}", stderr: "" }));
+    const { end } = setup(run, callGateway as unknown as GatewayRpcCaller, MANIFESTS, undefined, { agents: { entries: { "member-one": {} } } });
+    end("member-one");
+    await flush();
+    expect(calls).toEqual(["workboard.cards.list", "workboard.cards.dispatch"]);
   });
 
   it("logs a failing pass and never throws", async () => {
