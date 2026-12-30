@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { memberFolder } from "../host/member/member-folder.js";
-import { MEMBER_SKILL_NAME, skillFrontmatterName } from "./member/member-skill.js";
+import { MEMBER_SKILL_NAME, skillFrontmatterName } from "./member/member-skill-paths.js";
 import { profilePersonaSchema } from "../manifest/squad-manifest.js";
 
 const SKILL_TOOL_REF_RE = /`((?:(?:mcp__)?[a-z0-9][a-z0-9_-]*?__[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+))(?:\s*\([^`]*\))?`/gu;

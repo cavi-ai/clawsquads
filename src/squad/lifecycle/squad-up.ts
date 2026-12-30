@@ -63,17 +63,16 @@ export type RunUpDeps = {
   writePipelines?: () => Promise<PipelinesResult>;
   /** Writes OpenShell YAML policies into the plugin state directory and points the host at the baseline. */
   writePolicies?: () => Promise<string[]>;
-  /** Renders and writes each member's `clawsquads-member` skill, and the squad section of its AGENTS.md
-   * and IDENTITY.md, into that member's workspace (every source alike), so a roster change reaches
-   * members that are never created again.
-   * Skipped when omitted or a member failed to install. */
+  /** Materializes manifest-declared `skills` and `persona` (`PERSONA.md`) into member and backing
+   * workspaces. Never writes plugin-managed `clawsquads-member` skills or `AGENTS.md`/`IDENTITY.md`
+   * sections. Skipped when omitted or a member failed to install. */
   writeMemberSkills?: () => Promise<MemberSkillsResult>;
 };
 
 export type MemberSkillsResult = {
-  /** Member ids whose skill file or squad section was created or rewritten. */
+  /** Member and backing agent ids whose declared skills or `PERSONA.md` were created, updated, or removed. */
   written: string[];
-  /** Members whose skill or squad section was not written, with why (a foreign SKILL.md at the path, no workspace). */
+  /** Members or backings whose declared skills or `PERSONA.md` could not be materialized, with why. */
   skipped: { id: string; reason: string }[];
 };
 
@@ -108,9 +107,9 @@ export type UpResult = {
   pipelinesSkipped: { id: string; reason: string }[];
   /** Policy file paths written for OpenShell squads. Present when `writePolicies` ran and wrote files. */
   policiesWritten?: string[];
-  /** Member ids whose `clawsquads-member` skill was created or rewritten this run. */
+  /** Member and backing agent ids whose declared skills or `PERSONA.md` were written this run. */
   skillsWritten: string[];
-  /** Members whose skill was not written, with why. */
+  /** Members or backings whose declared skills or `PERSONA.md` were skipped, with why. */
   skillsSkipped: { id: string; reason: string }[];
   /** Whether every member is now installed (nothing missing, nothing failed). */
   installedComplete: boolean;

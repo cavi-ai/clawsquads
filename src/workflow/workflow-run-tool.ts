@@ -104,7 +104,7 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
       label: "Squad workflow run",
       description:
         "List your squad's saved workflows, start/advance one, or approve/cancel a paused Direct or Lobster checkpoint in chat without requiring the ClawSquads tab. " +
-        "Omit `workflowId` to list saved workflows. In a direct operator conversation, pass `workflowId` to start ready steps, or pass `approve` with a Direct `runId` or a Lobster `token` or `approvalId` to resume.",
+        "Omit `workflowId` to list saved workflows (any member). Only the squad's coordinator can start, advance, or resume a workflow in a direct operator conversation.",
       parameters: Type.Object({
         workflowId: Type.Optional(Type.String({ description: "Id of the saved workflow to start, advance, or resume. Omit to list saved workflows." })),
         agentId: Type.Optional(Type.String({ description: "Your own agent id. Optional: it is only checked against the caller the host names." })),
@@ -163,6 +163,11 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
             `No workflow ${JSON.stringify(workflowId)} in squad ${manifest.id}` +
               (known.length ? ` (known: ${known.join(", ")})` : " (this squad declares none)") +
               ".",
+          );
+        }
+        if (caller.agentId !== manifest.coordinator.id) {
+          throw new SquadToolError(
+            `Only squad ${manifest.id}'s coordinator (${manifest.coordinator.id}) can start or resume workflows; ask ${manifest.coordinator.id} to run ${workflow.id}.`,
           );
         }
         requireOperatorChat(ctx);

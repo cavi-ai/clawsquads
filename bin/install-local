@@ -114,7 +114,7 @@ stage() {
     [ -n "$dir" ] && [ -d "$SOURCE/$dir" ] && cp -R "$SOURCE/$dir" "$STAGE/$dir"
   done <<< "$surface_dirs"
   while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$SOURCE/$f" ] && cp "$SOURCE/$f" "$STAGE/$f"
+    [ -n "$f" ] && [ -f "$SOURCE/$f" ] && { mkdir -p "$(dirname "$STAGE/$f")"; cp "$SOURCE/$f" "$STAGE/$f"; }
   done <<< "$surface_files"
   local sig="$STAGE/.dep-signature" cur
   cur="$(shasum "$STAGE/package.json" | awk '{print $1}')"

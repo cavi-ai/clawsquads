@@ -61,20 +61,26 @@ describe("registerBoardAdvanceHook", () => {
   });
 
   it("runs one board dispatch for the squad of a member whose run ended", async () => {
-    const run = vi.fn(async (): Promise<ClawCommandResult> => ({ code: 0, stdout: "{}", stderr: "" }));
+    const run = vi.fn(async (args: string[]): Promise<ClawCommandResult> => ({
+      code: 0, stdout: args[1] === "list" ? '{"cards":[]}' : "{}", stderr: "",
+    }));
     const { end } = setup(run);
     end("member-two");
     await flush();
-    expect(run.mock.calls.map((c) => (c as unknown as string[][])[0])).toEqual([["workboard", "dispatch", "--board", "squad-alpha", "--json"]]);
+    expect(run.mock.calls.map((c) => (c as unknown as string[][])[0])).toEqual([
+      ["workboard", "list", "--board", "squad-alpha", "--json"],
+      ["workboard", "dispatch", "--board", "squad-alpha", "--json"],
+    ]);
   });
 
-  it("with the in-process gateway call, a finished run makes one gateway call and starts no CLI process", async () => {
+  it("with the in-process gateway call, a finished run uses gateway RPC and starts no CLI process", async () => {
     const run = vi.fn(async (): Promise<ClawCommandResult> => ({ code: 0, stdout: "{}", stderr: "" }));
-    const callGateway = vi.fn(async () => ({}));
+    const callGateway = vi.fn(async (method: string) => (method === "workboard.cards.list" ? { cards: [] } : {}));
     const { end } = setup(run, callGateway as unknown as GatewayRpcCaller);
     end("member-two");
     await flush();
     expect(callGateway.mock.calls).toEqual([
+      ["workboard.cards.list", { boardId: "squad-alpha" }],
       ["workboard.cards.dispatchWithOptions", { boardId: "squad-alpha", maxStarts: 3 }, { scopes: ["operator.write", "operator.read"] }],
     ]);
     expect(run).not.toHaveBeenCalled();
@@ -154,21 +160,40 @@ describe("registerBoardAdvanceHook", () => {
     expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(expect.arrayContaining([expect.stringMatching(/branch review for squad-alpha failed: ledger closed/)]));
   });
 
-  it("holds auto-dispatch when a ready card belongs to an agent deleted from OpenClaw config", async () => {
-    const calls: string[] = [];
-    const callGateway = vi.fn(async (method: string) => {
-      calls.push(method);
+  it("quarantines orphaned queued cards to blocked while healthy cards still dispatch", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const callGateway = vi.fn(async (method: string, params?: unknown) => {
+      calls.push({ method, params });
       if (method === "workboard.cards.list") {
-        return { cards: [{ id: "c-del", status: "ready", agentId: "member-two" }] };
+        return {
+          cards: [
+            { id: "c-del", status: "ready", agentId: "member-two", updatedAt: 10 },
+            { id: "c-removed", status: "todo", agentId: "removed-member", updatedAt: 11 },
+            { id: "c-backlog", status: "backlog", agentId: "member-two", updatedAt: 12 },
+            { id: "c-ok", status: "ready", agentId: "member-one", updatedAt: 13 },
+          ],
+        };
       }
+      if (method === "workboard.cards.update") return {};
+      if (method === "workboard.cards.dispatchWithOptions") return { started: ["c-ok"], startFailures: [] };
       throw new Error(`unexpected ${method}`);
     });
     const run = vi.fn(async (): Promise<ClawCommandResult> => ({ code: 0, stdout: "{}", stderr: "" }));
     const { end, warn } = setup(run, callGateway as unknown as GatewayRpcCaller, MANIFESTS, undefined, { agents: { entries: { "member-one": {} } } });
     end("member-one");
     await flush();
-    expect(calls).toEqual(["workboard.cards.list"]);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/member-two.*no longer configured/));
+    expect(calls.map((c) => c.method)).toEqual([
+      "workboard.cards.list",
+      "workboard.cards.update",
+      "workboard.cards.update",
+      "workboard.cards.update",
+      "workboard.cards.dispatchWithOptions",
+    ]);
+    expect(calls[1]?.params).toMatchObject({ id: "c-del", expectedUpdatedAt: 10, patch: { status: "blocked" } });
+    expect(calls[2]?.params).toMatchObject({ id: "c-removed", expectedUpdatedAt: 11, patch: { status: "blocked" } });
+    expect(calls[3]?.params).toMatchObject({ id: "c-backlog", expectedUpdatedAt: 12, patch: { status: "blocked" } });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/c-del.*member-two.*no longer configured/));
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/c-removed.*removed-member.*no longer a member/));
     expect(run).not.toHaveBeenCalled();
   });
 

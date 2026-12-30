@@ -1,16 +1,9 @@
 import { DEFAULT_PROVIDER, resolveAllowedModelRef } from "openclaw/plugin-sdk/agent-runtime";
-import { normalizeProviderId } from "openclaw/plugin-sdk/provider-model-shared";
 import { configuredAgentModel, hostModelFallbacks } from "../../host/catalog/model-catalog.js";
+import { exactLaneModel, laneModelKey } from "../../manifest/lane-model-key.js";
 import { asRecord } from "../../values.js";
 
-export function exactLaneModel(value: unknown): value is string {
-  return typeof value === "string" && /^[^/\s*@\x00-\x1f\x7f]+\/[^\s*@\x00-\x1f\x7f]+$/.test(value);
-}
-
-export function laneModelKey(value: string) {
-  const split = value.indexOf("/");
-  return normalizeProviderId(value.slice(0, split)) + value.slice(split);
-}
+export { exactLaneModel, laneModelKey } from "../../manifest/lane-model-key.js";
 
 /** Process-level operator policy, shared by the Gateway and CLI. Invalid policy fails closed. */
 export function readReservedLaneModels(raw = process.env.CLAWSQUADS_RESERVED_LANE_MODELS): string[] {

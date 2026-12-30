@@ -1,8 +1,8 @@
 import path from "node:path";
 import { resolveStateDir } from "../../api.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
-import type { ManifestChange } from "../manifest/squad-history.js";
-import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listManifestHistory, readManifestRevision, type ManifestChange } from "../manifest/squad-history.js";
+import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { withWriteLock } from "../memory/fact-file.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { fail, type Failure } from "../values.js";
@@ -39,19 +39,72 @@ export async function removeWorkflowSchedules(run: ClawCommandRunner, squadId: s
   return { ok: true, ids };
 }
 
-/** Schedule creation and workflow deletion must observe the same manifest lifetime. */
+/** The engine a scheduled workflow run uses (matches `cmd-workflow-schedule.ts`). */
+export function workflowScheduleEngine(
+  manifest: Pick<SquadManifest, "workflowEngine">,
+  workflow: Pick<SquadWorkflow, "engine">,
+): string {
+  return (workflow.engine?.trim() || manifest.workflowEngine?.trim() || "workboard").toLowerCase();
+}
+
+/** Workflow ids whose host schedules must be removed: deleted workflows or workflows whose effective engine changed. */
+export function staleScheduledWorkflowIds(current: SquadManifest, next: SquadManifest): string[] {
+  const nextById = new Map(listWorkflows(next).map((workflow) => [workflow.id, workflow]));
+  const stale: string[] = [];
+  for (const workflow of listWorkflows(current)) {
+    const updated = nextById.get(workflow.id);
+    if (!updated || workflowScheduleEngine(current, workflow) !== workflowScheduleEngine(next, updated)) {
+      stale.push(workflow.id);
+    }
+  }
+  return stale;
+}
+
+/** Schedule creation, workflow deletion, and engine changes must observe the same manifest lifetime. */
 export async function writeWithWorkflowScheduleCleanup(
   run: ClawCommandRunner,
   current: SquadManifest,
   next: SquadManifest,
   write: (change?: Pick<ManifestChange, "beforeReplace">) => Promise<void>,
 ): Promise<void> {
-  const remaining = new Set(listWorkflows(next).map((workflow) => workflow.id));
-  const removed = listWorkflows(current).filter((workflow) => !remaining.has(workflow.id)).map((workflow) => workflow.id);
-  if (!removed.length) return write();
+  const stale = staleScheduledWorkflowIds(current, next);
+  if (!stale.length) return write();
   return withWorkflowScheduleLock(current.id, () => write({
     beforeReplace: async () => {
-      const result = await removeWorkflowSchedules(run, current.id, removed);
+      const result = await removeWorkflowSchedules(run, current.id, stale);
+      if (!result.ok) throw new Error(result.errors.join("; "));
+    },
+  }));
+}
+
+function parseManifestText(text: string | undefined): SquadManifest | undefined {
+  if (!text) return undefined;
+  try {
+    const parsed = parseSquadManifest(JSON.parse(text));
+    return parsed.ok ? parsed.manifest : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Cleans up stale host schedules when restoring/undoing a manifest revision deletes a workflow or changes its engine. */
+export async function restoreWithWorkflowScheduleCleanup<T>(
+  run: ClawCommandRunner,
+  manifestPath: string,
+  targetRev: number | undefined,
+  restore: (change?: Pick<ManifestChange, "beforeReplace">) => Promise<T>,
+): Promise<T> {
+  const current = parseManifestText((await readManifestRevision(manifestPath))?.text);
+  if (!current) return restore();
+  const rev = targetRev ?? (await listManifestHistory(manifestPath)).revisions[0]?.rev;
+  if (rev === undefined) return restore();
+  const next = parseManifestText((await readManifestRevision(manifestPath, rev))?.text);
+  if (!next) return restore();
+  const stale = staleScheduledWorkflowIds(current, next);
+  if (!stale.length) return restore();
+  return withWorkflowScheduleLock(current.id, () => restore({
+    beforeReplace: async () => {
+      const result = await removeWorkflowSchedules(run, current.id, stale);
       if (!result.ok) throw new Error(result.errors.join("; "));
     },
   }));

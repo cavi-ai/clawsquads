@@ -1,6 +1,3 @@
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { hasEphemeralBacking, isRuntimeScopedProfile, listEphemeralBackings } from "../../src/profiles/ephemeral/ephemeral-backing.js";
@@ -14,9 +11,6 @@ import {
   resolveLaneToolsAllow,
 } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
 import { decideSpawn } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
-import { renderMemberNote } from "../../src/profiles/member/member-note.js";
-import { renderMemberSkill } from "../../src/profiles/member/member-skill.js";
-import { syncSquadMemberDocs } from "../../src/profiles/member/member-sync.js";
 import { resolveSquadPolicy } from "../../src/squad/lifecycle/squad-provisioning.js";
 import { SQUAD_CONTEXT_MAX_CHARS, SQUAD_DIRECTOR_CONTEXT_MAX_CHARS, squadContextFor } from "../../src/squad/squad-context-hook.js";
 import { buildMemberConfigPatch } from "../../src/squad/squad-config-patch.js";
@@ -359,42 +353,26 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     });
   });
 
-  it("renders director delegation rules in SKILL.md, AGENTS.md, and prompt context without truncation", () => {
-    const manyLanes = Array.from({ length: 14 }, (_, i) => ({
-      id: `lane-${i + 1}`,
-      purpose: `Lane ${i + 1} purpose`,
-      model: "openai/gpt-6.2-sol",
-    }));
-    const devManifest = mediaManifest({ specialists: [], ephemerals: manyLanes });
-    const devNote = renderMemberNote(devManifest, { ...devManifest.coordinator, tier: "coordinator" })["AGENTS.md"];
-    expect(devNote).toContain("`lane-14`");
-    expect(devNote).not.toContain("more.");
-
+  it("renders director delegation rules in prompt context without truncation and respects explicit-only tool restrictions", () => {
     const manifest = mediaManifest();
-    const director = { ...manifest.specialists[0]!, tier: "specialist" as const };
-    const skill = renderMemberSkill(manifest, director);
-    expect(skill).toContain("## As domain director");
-    expect(skill).toContain('sessions_spawn(label="eph:<id>")');
-    expect(skill).toContain("model: anthropic/claude-sonnet-5-5");
-    expect(skill).not.toContain("do NOT execute lane work directly");
-    expect(skill).not.toContain("do **not** have direct access to MCPs");
-
-    const note = renderMemberNote(manifest, director)["AGENTS.md"];
-    expect(note).toContain('sessions_spawn(label="eph:<id>")');
-    expect(note).not.toContain("do NOT have access to MCPs");
-
-    // Open domain specialist (no tools.allow) gets accurate non-blocking prose in SKILL.md and AGENTS.md.
-    const openDirector = { ...director, tools: undefined };
-    expect(renderMemberSkill(manifest, openDirector)).toContain("keep your normal host and MCP tools");
-    expect(renderMemberNote(manifest, openDirector)["AGENTS.md"]).toContain("keep your normal host tools");
-
     const directorCtx = squadContextFor({ squadForMember: () => manifest, readHostConfig: () => ({}) }, "arranger")!;
     expect(directorCtx.length).toBeGreaterThan(SQUAD_CONTEXT_MAX_CHARS > 0 ? 10 : 0);
     expect(directorCtx.length).toBeLessThanOrEqual(SQUAD_DIRECTOR_CONTEXT_MAX_CHARS);
     expect(directorCtx).toContain('Lanes (sessions_spawn label="eph:<id>"):');
+    expect(directorCtx).toContain("Use the `clawsquads-member` skill");
+    expect(directorCtx).toContain("Coordinator: lead");
+    expect(directorCtx).toContain('Tools: restricted to manifest `tools.allow`; delegate lane-only tools via `sessions_spawn(label="eph:<id>")`.');
     expect(directorCtx).not.toContain("Director rule:");
     expect(directorCtx).not.toContain("you do not have access to MCPs");
     expect(directorCtx).toContain("`music-compose` [anthropic/claude-sonnet-5-5]");
+
+    // Open domain specialist (no tools.allow) gets no tool-restriction note in prompt context.
+    const openManifest = mediaManifest({
+      specialists: manifest.specialists.map((s) => (s.id === "arranger" ? { ...s, tools: undefined } : s)),
+    });
+    const openDirectorCtx = squadContextFor({ squadForMember: () => openManifest, readHostConfig: () => ({}) }, "arranger")!;
+    expect(openDirectorCtx).not.toContain("tools.allow");
+    expect(openDirectorCtx).toContain('Lanes (sessions_spawn label="eph:<id>"):');
 
     const laneCtx = squadContextFor(
       {
@@ -410,46 +388,6 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     expect(laneCtx).toContain("## Squad lane context");
     expect(laneCtx).toContain("Skills (read each SKILL.md before executing): arrangement.");
     expect(laneCtx).toContain("Stay in the requested genre and tempo.");
-  });
-
-  it("syncs SKILL.md and AGENTS.md squad sections via syncSquadMemberDocs", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-sync-"));
-    try {
-      await fs.writeFile(path.join(dir, "AGENTS.md"), "# Arranger\n", "utf8");
-      await fs.writeFile(path.join(dir, "IDENTITY.md"), "- **Name:** Arranger\n", "utf8");
-      const manifest = mediaManifest({
-        specialists: [
-          {
-            id: "arranger",
-            role: "music director",
-            domain: "music",
-            source: "host",
-            model: "google/gemini-4-neon",
-            tools: { allow: ["read", "sessions_spawn"] },
-          },
-        ],
-        ephemerals: [
-          {
-            id: "music-compose",
-            purpose: "Composition and arrangement",
-            domain: "music",
-            owner: "arranger",
-            model: "anthropic/claude-sonnet-5-5",
-            tools: { allow: ["read", "write", "edit", "music_generate"] },
-            skills: ["arrangement"],
-          },
-        ],
-      });
-      const { outcomes, failures } = await syncSquadMemberDocs(manifest, () => ({ agents: { entries: { arranger: { workspace: dir } } } }));
-      expect(outcomes).toEqual([{ id: "arranger", skillState: "created", notesChanged: true, notesSettled: true }]);
-      expect(failures).toEqual([]);
-      expect(await fs.readFile(path.join(dir, "skills/clawsquads-member/SKILL.md"), "utf8")).toContain("## As domain director");
-      const agentsMd = await fs.readFile(path.join(dir, "AGENTS.md"), "utf8");
-      expect(agentsMd).toContain('sessions_spawn(label="eph:<id>")');
-      expect(agentsMd).not.toContain("do NOT have access to MCPs");
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true });
-    }
   });
 
 });

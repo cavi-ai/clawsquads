@@ -22,6 +22,10 @@ export type DirectStepState = {
 
 export type DirectPendingApproval = { stepId: string; title: string; prompt: string; runner: string };
 export type DirectRunIdentity = { workflowId: string; runId: string; run: number };
+export type DirectActiveRun = DirectRunIdentity & {
+  status: "running" | "needs_approval" | "interrupted";
+  revision: string;
+};
 export type SavedDirectApproval = DirectPendingApproval & DirectRunIdentity & { stale: boolean; requestedAt: number; cardId?: string };
 
 export type DirectWorkflowRunState = DirectRunIdentity & {
@@ -131,14 +135,18 @@ export function directRunStale(state: DirectWorkflowRunState, binding: ReturnTyp
 
 export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir?: string, now = Date.now()): Promise<{
   empty: boolean;
+  running: DirectRunIdentity[];
   approvals: SavedDirectApproval[];
   pendingMirrors: Map<string, SavedDirectApproval>;
   interrupted: DirectRunIdentity[];
+  active: DirectActiveRun[];
 }> {
   const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, directRunBinding(manifest, workflow)]));
+  const running: DirectRunIdentity[] = [];
   const approvals: SavedDirectApproval[] = [];
   const pendingMirrors = new Map<string, SavedDirectApproval>();
   const interrupted: DirectRunIdentity[] = [];
+  const active: DirectActiveRun[] = [];
   const files = workflows.size ? await runFiles(directRunsDir(manifest.id, stateDir)) : [];
   for (const id of files) {
     if (!SAFE_RUN_ID_RE.test(id)) continue;
@@ -160,15 +168,46 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
       if (!state) continue;
     }
     const identity = { workflowId: state.workflowId, runId: id, run: state.run };
-    if (state.status === "interrupted") interrupted.push(identity);
-    if (state.status === "needs_approval" && state.pendingApproval) {
-      const stale = directRunStale(state, binding);
-      const approval = { ...state.pendingApproval, ...identity, stale, requestedAt: state.updatedAt };
-      approvals.push(approval);
-      if (!stale && state.mirrorBoard !== false) {
-        pendingMirrors.set(workflowCardKey(manifest.id, state.workflowId, state.run, approval.stepId, "direct"), approval);
+    if (state.status === "running") {
+      running.push(identity);
+      active.push({ ...identity, status: "running", revision: state.revision });
+    }
+    if (state.status === "interrupted") {
+      interrupted.push(identity);
+      active.push({ ...identity, status: "interrupted", revision: state.revision });
+    }
+    if (state.status === "needs_approval") {
+      active.push({ ...identity, status: "needs_approval", revision: state.revision });
+      if (state.pendingApproval) {
+        const stale = directRunStale(state, binding);
+        const approval = { ...state.pendingApproval, ...identity, stale, requestedAt: state.updatedAt };
+        approvals.push(approval);
+        if (!stale && state.mirrorBoard !== false) {
+          pendingMirrors.set(workflowCardKey(manifest.id, state.workflowId, state.run, approval.stepId, "direct"), approval);
+        }
       }
     }
   }
-  return { empty: !files.length, approvals: approvals.sort((a, b) => b.run - a.run), pendingMirrors, interrupted: interrupted.sort((a, b) => b.run - a.run) };
+  return {
+    empty: !files.length,
+    running: running.sort((a, b) => b.run - a.run),
+    approvals: approvals.sort((a, b) => b.run - a.run),
+    pendingMirrors,
+    interrupted: interrupted.sort((a, b) => b.run - a.run),
+    active: active.sort((a, b) => b.run - a.run),
+  };
+}
+
+/** Reads Direct checkpoints ensuring `workflow` is included even when a caller passes it outside `manifest.workflows`. */
+export function readDirectRunCheckpointsForWorkflow(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  stateDir?: string,
+  now = Date.now(),
+) {
+  const listed = manifest.workflows ?? [];
+  const withWorkflow = listed.some((entry) => entry.id === workflow.id)
+    ? manifest
+    : { ...manifest, workflows: [...listed, workflow] };
+  return readDirectRunCheckpoints(withWorkflow, stateDir, now);
 }

@@ -1,6 +1,6 @@
-// Disbanding a squad: its members stop being members and stay agents. The squad section and the
-// member skill leave each workspace, the per-member config this plugin wrote is unwritten, and the
-// squad's own files are removed. Member workspaces and files in the shared folder are kept.
+// Disbanding a squad: its members stop being members and stay agents. The per-member config this
+// plugin wrote is unwritten, and the squad's own files are removed. Member workspaces and files
+// in the shared folder are kept.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
@@ -8,7 +8,6 @@ import { memberFolder, resolveMemberWorkspace } from "../../host/member/member-f
 import { removeManifestHistory, SQUAD_HISTORY_DIR } from "../../manifest/squad-history.js";
 import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
-import { removeMemberNotes, removeMemberSkill } from "../../profiles/member/member-note.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { squadPipelinePath, validateSquadPipeline } from "../../workflow/lobster/lobster-pipeline.js";
 import { removeWorkflowSchedules, withWorkflowScheduleLock } from "../../workflow/workflow-schedules.js";
@@ -146,14 +145,6 @@ async function disbandAfterUnscheduling(deps: DisbandDeps, manifest: SquadManife
     for (const candidate of new Set([workspace, planned])) {
       const real = candidate ? await realOrUndefined(candidate) : undefined;
       if (real && isInside(squadDir, real)) keep.add(real);
-    }
-    if (!workspace || !(await realOrUndefined(workspace))) {
-      skipped.push({ id: member.id, reason: workspace ? "its workspace is not on disk" : "the host roster reports no workspace" });
-      continue;
-    }
-    for (const outcome of [...(await removeMemberNotes(workspace, manifest.id)), await removeMemberSkill(workspace, manifest.id)]) {
-      if (outcome.state === "removed") cleaned.push(`${member.id}: ${outcome.file}`);
-      else if (outcome.state === "refused") skipped.push({ id: member.id, reason: outcome.reason ?? `${outcome.file} was not changed` });
     }
   }
 

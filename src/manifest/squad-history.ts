@@ -6,9 +6,10 @@ import path from "node:path";
 
 import { atomicWrite, viaTempFile, withWriteLock } from "../memory/fact-file.js";
 import type { WorkboardPort } from "../host/host-port.js";
-import { guardWorkflowEdit } from "../workflow/workflow-edit.js";
+import { changedWorkflowIds, guardWorkflowEdit } from "../workflow/workflow-edit.js";
+import { withWorkflowRunLock } from "../workflow/workflow-run.js";
 import { manifestDigest, SquadManifestError } from "./squad-manifest-file.js";
-import { parseSquadManifest } from "./squad-manifest.js";
+import { parseSquadManifest, type SquadManifest } from "./squad-manifest.js";
 import { bumpSquadVersion, type SquadVersionPart } from "./squad-version.js";
 
 export const SQUAD_HISTORY_DIR = ".history";
@@ -210,28 +211,35 @@ export function withManifestUpdate<T>(manifestPath: string, update: (write: Mani
   return withWriteLock(manifestPath, () => update((text, change = {}) => writeManifestTextLocked(manifestPath, text, change, fs)));
 }
 
-async function guardManifestRewrite(before: string, after: string, change: ManifestChange) {
+function parseManifestWorkflowChange(before: string, after: string): { from: SquadManifest; to: SquadManifest; workflowIds: string[] } | undefined {
   let previous: unknown;
   try {
     previous = JSON.parse(before);
   } catch {
     // A corrupted file has no runnable definition. Keep history restore available.
-    return;
+    return undefined;
   }
   if (!previous || typeof previous !== "object" || !("workflows" in previous) ||
-      !Array.isArray(previous.workflows) || !previous.workflows.length) return;
+      !Array.isArray(previous.workflows) || !previous.workflows.length) return undefined;
   let next: unknown;
   try {
     next = JSON.parse(after);
   } catch (error) {
     throw new SquadManifestError("Invalid workflow manifest", [formatErrorMessage(error)]);
   }
-  if (JSON.stringify(previous.workflows) === JSON.stringify((next as { workflows?: unknown } | null)?.workflows)) return;
+  if (JSON.stringify(previous.workflows) === JSON.stringify((next as { workflows?: unknown } | null)?.workflows)) return undefined;
   const from = parseSquadManifest(previous);
-  if (!from.ok) return;
+  if (!from.ok) return undefined;
   const to = parseSquadManifest(next);
   if (!to.ok) throw new SquadManifestError("Invalid workflow manifest", to.errors);
-  await guardWorkflowEdit(from.manifest, to.manifest, change.workboard);
+  const workflowIds = changedWorkflowIds(from.manifest, to.manifest);
+  return workflowIds.length ? { from: from.manifest, to: to.manifest, workflowIds } : undefined;
+}
+
+async function withWorkflowRunLocks<T>(squadId: string, workflowIds: readonly string[], run: () => Promise<T>): Promise<T> {
+  const [first, ...rest] = workflowIds;
+  if (!first) return run();
+  return withWorkflowRunLock(squadId, first, () => withWorkflowRunLocks(squadId, rest, run));
 }
 
 async function writeManifestTextLocked(
@@ -246,50 +254,57 @@ async function writeManifestTextLocked(
   if (createOnly && current) throw new ManifestExistsError(manifestPath);
   if (change.baseDigest !== undefined && current?.digest !== change.baseDigest) throw new ManifestConflictError(manifestPath);
   if (current?.text === text) return metaOf(current);
-  // Check the actual revision being replaced under the same lock as restore,
-  // undo and ordinary edits. Never archive or write a refused change.
-  if (current) await guardManifestRewrite(current.text, text, change);
-  const head: ManifestRevisionMeta = {
-    rev: lastRev + 1,
-    digest: manifestDigest(text),
-    at: now().toISOString(),
-    actor: change.actor ?? DEFAULT_ACTOR,
-    summary: change.summary ?? summarizeManifestChange(current?.text, text),
-  };
-  const headPath = headFile(manifestPath);
-  const written: { archive?: string; head: boolean } = { head: false };
-  try {
-    await viaTempFile(manifestPath, text, async (tmp) => {
-      if (current && !stored.includes(current.rev)) {
-        const archivePath = revisionFile(manifestPath, current.rev);
-        await atomicWrite(archivePath, serialize(current));
-        written.archive = archivePath;
-      }
-      await atomicWrite(headPath, serialize(head));
-      written.head = true;
-      if (!createOnly) {
-        await change.beforeReplace?.();
-        return ops.rename(tmp, manifestPath);
-      }
-      await fs.link(tmp, manifestPath).catch((error: NodeJS.ErrnoException) => {
-        throw error.code === "EEXIST" ? new ManifestExistsError(manifestPath) : error;
-      });
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
-    }, { ops });
-  } catch (error) {
-    const cleanup: Promise<void>[] = [];
-    if (written.head) cleanup.push(previousHead ? atomicWrite(headPath, serialize(previousHead)) : fs.rm(headPath, { force: true }));
-    if (written.archive) cleanup.push(fs.rm(written.archive, { force: true }));
-    const failures = (await Promise.allSettled(cleanup)).filter((result) => result.status === "rejected");
-    if (failures.length) throw new AggregateError([error, ...failures.map((failure) => failure.reason)], "Manifest write and cleanup failed");
-    throw error;
-  }
-  if (current) {
-    for (const old of stored.filter((revision) => revision !== current.rev).slice(SQUAD_HISTORY_MAX - 1)) {
-      await fs.rm(revisionFile(manifestPath, old), { force: true }).catch(() => undefined);
+  const workflowChange = current ? parseManifestWorkflowChange(current.text, text) : undefined;
+  const commit = async (): Promise<ManifestRevisionMeta> => {
+    const head: ManifestRevisionMeta = {
+      rev: lastRev + 1,
+      digest: manifestDigest(text),
+      at: now().toISOString(),
+      actor: change.actor ?? DEFAULT_ACTOR,
+      summary: change.summary ?? summarizeManifestChange(current?.text, text),
+    };
+    const headPath = headFile(manifestPath);
+    const written: { archive?: string; head: boolean } = { head: false };
+    try {
+      await viaTempFile(manifestPath, text, async (tmp) => {
+        if (current && !stored.includes(current.rev)) {
+          const archivePath = revisionFile(manifestPath, current.rev);
+          await atomicWrite(archivePath, serialize(current));
+          written.archive = archivePath;
+        }
+        await atomicWrite(headPath, serialize(head));
+        written.head = true;
+        if (!createOnly) {
+          await change.beforeReplace?.();
+          return ops.rename(tmp, manifestPath);
+        }
+        await fs.link(tmp, manifestPath).catch((error: NodeJS.ErrnoException) => {
+          throw error.code === "EEXIST" ? new ManifestExistsError(manifestPath) : error;
+        });
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+      }, { ops });
+    } catch (error) {
+      const cleanup: Promise<void>[] = [];
+      if (written.head) cleanup.push(previousHead ? atomicWrite(headPath, serialize(previousHead)) : fs.rm(headPath, { force: true }));
+      if (written.archive) cleanup.push(fs.rm(written.archive, { force: true }));
+      const failures = (await Promise.allSettled(cleanup)).filter((result) => result.status === "rejected");
+      if (failures.length) throw new AggregateError([error, ...failures.map((failure) => failure.reason)], "Manifest write and cleanup failed");
+      throw error;
     }
-  }
-  return head;
+    if (current) {
+      for (const old of stored.filter((revision) => revision !== current.rev).slice(SQUAD_HISTORY_MAX - 1)) {
+        await fs.rm(revisionFile(manifestPath, old), { force: true }).catch(() => undefined);
+      }
+    }
+    return head;
+  };
+  if (!workflowChange) return commit();
+  // Hold sorted workflow run locks across both active-run verification and manifest rename so a
+  // concurrent start cannot allocate a run for the replaced revision in between.
+  return withWorkflowRunLocks(workflowChange.from.id, workflowChange.workflowIds, async () => {
+    await guardWorkflowEdit(workflowChange.from, workflowChange.to, change.workboard);
+    return commit();
+  });
 }
 
 /** Creates a manifest exclusively with its initial history metadata. */

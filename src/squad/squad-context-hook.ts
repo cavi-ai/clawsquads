@@ -9,9 +9,9 @@ import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-polic
 import { isDirectorRole } from "../profiles/director-profiles.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import { formatToolArgRule, isSpawnedRun } from "../profiles/ephemeral/lane-runtime-enforce.js";
-import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
+import { MEMBER_SKILL_NAME } from "../profiles/member/member-skill-paths.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
-import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listProjects, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
 import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { lookupNativeWorkboardBoard, memberSessionSquad } from "./squad-registry.js";
 import { buildSquadBrief, formatAcpSwarmLine, renderSquadRouting } from "./health/squad-brief.js";
@@ -146,7 +146,7 @@ function serviceCardContext(
   const lines = [
     `## Squad service-card context`,
     `You are \`${ref.id}\`${rolePart}, home squad \`${homeManifest.id}\`, serving a card on consumer squad \`${consumerManifest.id}\`${domainPart}.`,
-    `Your home workspace SKILL.md stays owned by \`${homeManifest.id}\`.`,
+    `Your home workspace stays owned by \`${homeManifest.id}\`.`,
     `Memory scope in this session is strictly limited to \`${consumerManifest.id}\`'s squad-shared scope (\`shared: true\`); private home and consumer member notes are isolated.`,
     handoffLine,
   ];
@@ -185,7 +185,9 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   const hosts = describeNetwork ? reachableHosts(manifest, member) : [];
   const networkSummary = describeNetwork ? `\n${networkLine(hosts, 0)}` : "";
 
-  const identity = `## Squad context\nYou are \`${member.id}\`, ${member.tier === "coordinator" ? "the coordinator" : "a specialist"}`;
+  const displayName = member.identity?.name?.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+  const whoAmI = displayName && displayName !== member.id ? `${displayName} (\`${member.id}\`)` : `\`${member.id}\``;
+  const identity = `## Squad context\nYou are ${whoAmI}, ${member.tier === "coordinator" ? "the coordinator" : "a specialist"}`;
   const membership = ` of squad \`${manifest.id}\`${member.domain ? `, owner of the ${member.domain} domain` : ""}.`;
   const role = member.role?.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
   const roleLabel = role ? ` (${JSON.stringify(role)})` : "";
@@ -193,14 +195,30 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
   if (text.length + roleLabel.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) {
     text = identity + roleLabel + membership;
   }
-  const skillLine = `\nBefore squad work, read \`${MEMBER_SKILL_PATH}\` in your workspace: it says how this squad works.`;
-  if (text.length + skillLine.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) text += skillLine;
+  const appendStandingLine = (line: string): void => {
+    if (text.length + line.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) text += line;
+  };
+  appendStandingLine(`\nUse the \`${MEMBER_SKILL_NAME}\` skill for squad coordination, handoffs, workflows, and shared memory.`);
+  if (member.tier === "specialist") appendStandingLine(`\nCoordinator: ${manifest.coordinator.id}`);
+  if (member.persona) appendStandingLine("\nRead `PERSONA.md` in your workspace for your operating persona.");
+  if (member.tools?.allow?.length) {
+    appendStandingLine('\nTools: restricted to manifest `tools.allow`; delegate lane-only tools via `sessions_spawn(label="eph:<id>")`.');
+  }
   const portable = sandboxed && facts.backend === "openshell";
   const folder = sandboxed ? (manifest.sandbox.enabled && hasSharedBind(hostConfig, agentId, manifest) ? manifest.sharedMount : undefined) : manifest.sharedDir;
   if (portable || folder) {
     const handoffLine = usesInternalHandoff(manifest, hostConfig) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : HANDOFF_INSTRUCTION;
     const folderLine = portable ? "\n" + handoffLine : `\nShared folder: ${JSON.stringify(folder)}`;
-    if (text.length + folderLine.length + networkSummary.length <= SQUAD_CONTEXT_MAX_CHARS) text += folderLine;
+    appendStandingLine(folderLine);
+  }
+  const projects = listProjects(manifest);
+  if (projects.length) {
+    const projectsLine = compactIdLine(
+      "Projects",
+      projects.map((project) => `${project.id} (${project.path})`),
+      SQUAD_CONTEXT_MAX_CHARS - text.length - networkSummary.length,
+    );
+    if (projectsLine) text += projectsLine;
   }
 
   let out = text + networkSummary;

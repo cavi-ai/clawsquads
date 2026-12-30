@@ -5,8 +5,7 @@ import { isToolAllowed, resolveSandboxRuntimeStatusAsync } from "openclaw/plugin
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openLedger } from "../../src/ledger/store.js";
-import { listFirstClassMembers, parseSquadManifest } from "../../src/manifest/squad-manifest.js";
-import { MEMBER_SKILL_PATH, renderMemberSkill } from "../../src/profiles/member/member-skill.js";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { execUp } from "../../src/squad/lifecycle/squad-up-exec.js";
 import { applyMemberConfigPatch, buildMemberConfigPatch, removeMemberConfigPatch, type ConfigAgentEntry, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
@@ -199,9 +198,19 @@ describe("standing member tool policy", () => {
   });
 });
 
-describe("host coordinator member skill", () => {
-  async function up(workspace: string) {
-    const manifest = squad();
+describe("host coordinator workspace materialization", () => {
+  async function up(workspace: string, skills?: string[]) {
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "studio",
+      sharedDir: path.join(root, "shared"),
+      privateRoot: path.join(root, "private"),
+      coordinator: { id: "lead", role: "planner", source: "host", ...(skills ? { skills } : {}) },
+      specialists: [],
+      sandbox: { enabled: false },
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const manifest = parsed.manifest;
     const manifestPath = path.join(root, "squad.json");
     await fs.writeFile(manifestPath, JSON.stringify(manifest));
     const draft = { agents: { entries: { lead: { workspace } } } };
@@ -229,48 +238,53 @@ describe("host coordinator member skill", () => {
     }
   }
 
-  it("creates and refreshes an owned skill and skips unchanged content", async () => {
+  it("writes zero files into a host workspace when no member skills or persona are declared", async () => {
     const workspace = path.join(root, "workspace");
     await fs.mkdir(workspace);
-    const target = path.join(workspace, MEMBER_SKILL_PATH);
-    const expected = renderMemberSkill(squad(), listFirstClassMembers(squad())[0]!);
-    expect((await up(workspace)).skillsWritten).toEqual(["lead"]);
-    expect(await fs.readFile(target, "utf8")).toBe(expected);
-    expect((await up(workspace)).skillsWritten).toEqual([]);
-    await fs.appendFile(target, "Old version");
-    expect((await up(workspace)).skillsWritten).toEqual(["lead"]);
-    expect(await fs.readFile(target, "utf8")).toBe(expected);
-  });
-
-  it("reports a skipped foreign skill without claiming it was installed", async () => {
-    const workspace = path.join(root, "workspace");
-    const target = path.join(workspace, MEMBER_SKILL_PATH);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, "Custom skill");
+    await fs.writeFile(path.join(workspace, "AGENTS.md"), "# Lead\n", "utf8");
+    await fs.writeFile(path.join(workspace, "IDENTITY.md"), "- **Name:** Lead\n", "utf8");
     const result = await up(workspace);
-    expect(result.skillsSkipped).toContainEqual({ id: "lead", reason: expect.stringContaining("left untouched") });
-    expect(result.skillsWritten).not.toContain("lead");
-    expect(await fs.readFile(target, "utf8")).toBe("Custom skill");
+    expect(result.skillsWritten).toEqual([]);
+    expect(result.skillsSkipped).toEqual([]);
+    expect(await fs.readdir(workspace)).toEqual(["AGENTS.md", "IDENTITY.md"]);
+    expect(await fs.readFile(path.join(workspace, "AGENTS.md"), "utf8")).toBe("# Lead\n");
+    expect(await fs.readFile(path.join(workspace, "IDENTITY.md"), "utf8")).toBe("- **Name:** Lead\n");
   });
 
-  it("reports a skipped linked skill and leaves its target alone", async () => {
+  it("materializes declared member skills idempotently without writing clawsquads-member", async () => {
     const workspace = path.join(root, "workspace");
-    const target = path.join(workspace, MEMBER_SKILL_PATH);
+    await fs.mkdir(workspace);
+    const skillDir = path.join(root, "src-skills", "lead-qa");
+    await fs.mkdir(skillDir, { recursive: true });
+    const content = "---\nname: lead-qa\ndescription: Verify deliverables\n---\nCheck.\n";
+    await fs.writeFile(path.join(skillDir, "SKILL.md"), content, "utf8");
+
+    expect((await up(workspace, ["src-skills/lead-qa"])).skillsWritten).toEqual(["lead"]);
+    expect(await fs.readFile(path.join(workspace, "skills", "lead-qa", "SKILL.md"), "utf8")).toBe(content);
+    await expect(fs.stat(path.join(workspace, "skills", "clawsquads-member"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await up(workspace, ["src-skills/lead-qa"])).skillsWritten).toEqual([]);
+  });
+
+  it("refuses a linked skill target and reports a missing host workspace when skills are declared", async () => {
+    const skillDir = path.join(root, "src-skills", "lead-qa");
+    await fs.mkdir(skillDir, { recursive: true });
+    await fs.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: lead-qa\ndescription: Verify\n---\nCheck.\n", "utf8");
+
+    const workspace = path.join(root, "workspace");
+    const target = path.join(workspace, "skills", "lead-qa", "SKILL.md");
     const original = path.join(root, "original");
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(original, "Local content");
     await fs.symlink(original, target);
-    const result = await up(workspace);
-    expect(result.skillsSkipped).toContainEqual({ id: "lead", reason: expect.stringContaining("not written") });
-    expect(result.skillsWritten).not.toContain("lead");
+    const linked = await up(workspace, ["src-skills/lead-qa"]);
+    expect(linked.skillsSkipped).toContainEqual({ id: "lead:src-skills/lead-qa", reason: expect.stringMatching(/could not materialize/i) });
+    expect(linked.skillsWritten).not.toContain("lead");
     expect(await fs.readFile(original, "utf8")).toBe("Local content");
-  });
 
-  it("reports a missing host workspace instead of creating it", async () => {
-    const workspace = path.join(root, "missing");
-    const result = await up(workspace);
-    expect(result.skillsSkipped).toContainEqual({ id: "lead", reason: expect.stringMatching(/workspace/i) });
-    expect(result.skillsWritten).not.toContain("lead");
-    await expect(fs.stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
+    const missing = path.join(root, "missing");
+    const missingResult = await up(missing, ["src-skills/lead-qa"]);
+    expect(missingResult.skillsSkipped).toContainEqual({ id: "lead", reason: expect.stringMatching(/workspace/i) });
+    expect(missingResult.skillsWritten).not.toContain("lead");
+    await expect(fs.stat(missing)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

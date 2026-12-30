@@ -151,6 +151,7 @@ export function formForEphemeral(snapshot: PanelModelSnapshot, id: string): Node
     fields: {
       name: eph?.identity?.name || "", emoji: eph?.identity?.emoji || "", role: eph?.role || "", domain: eph?.domain || "",
       purpose: eph?.purpose || "", owner: eph?.owner || "", memory: eph?.memory || "", model: eph?.model || "",
+      allowedModels: (eph?.allowedModels || []).join(", "),
       thinking: eph?.thinking || "", toolsAllow: (eph?.tools?.allow || []).join(", "), toolsDeny: (eph?.tools?.deny || []).join(", "),
       skills: (eph?.skills || []).join(", "), sharedRoots: (eph?.sharedRoots || []).join(", "),
       runTimeoutSeconds: eph?.runTimeoutSeconds != null ? String(eph.runTimeoutSeconds) : "",
@@ -308,7 +309,7 @@ export function formForArchetype(archetype: ArchetypeSeed): NodeForm {
       isNew: true,
       fields: {
         name: "", emoji: "", role: archetype.role || "", domain: archetype.domain || "",
-        purpose: archetype.purpose || "", owner: "", memory: "", model: "", thinking: "",
+        purpose: archetype.purpose || "", owner: "", memory: "", model: "", allowedModels: "", thinking: "",
         toolsAllow: "", toolsDeny: "", skills: "", sharedRoots: "", runTimeoutSeconds: "",
       },
     };
@@ -616,7 +617,7 @@ export function buildProposedManifest(
       else if (target.tools) delete target.tools[key];
     }
     if (target.tools && !Object.keys(target.tools).length) delete target.tools;
-    for (const key of ["skills", "sharedRoots"] as const) {
+    for (const key of ["allowedModels", "skills", "sharedRoots"] as const) {
       if (fields[key] === undefined || fields[key] === (target[key] ?? []).join(", ")) continue;
       const list = splitList(fields[key]);
       if (list.length) target[key] = list;

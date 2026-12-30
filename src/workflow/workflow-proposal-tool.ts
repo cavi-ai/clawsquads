@@ -12,6 +12,7 @@ import type { WorkshopMode } from "../config.js";
 import type { SquadNotifications } from "../notifications.js";
 import { notAMemberMessage, resolveNamedCaller, type SquadRegistry, type SquadRouter } from "../squad/squad-registry.js";
 import type { WorkflowApplier } from "./workflow-apply.js";
+import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
@@ -41,6 +42,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
           ? "A standing member's submission is saved to the squad at once. "
           : "A coordinator's submission is saved to the squad at once. Other members' submissions wait for the operator. ") +
         "A change that removes an approval from a saved workflow waits for the operator in the Workshop. " +
+        "Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready. " +
         "Every step's runner must be an owned or authorized shared standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
       parameters: Type.Object({
         workflow: Type.Object(
@@ -106,10 +108,18 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
           retry = { retryFrom: existing ? workflowRevision(existing) : null };
           const pending = (await store.list(manifest.id)).find((entry) => entry.workflow.id === checked.workflow.id);
           expectedProposalId = pending ? workflowProposalId(pending) : null;
-          const applied = await apply(manifest.id, checked.workflow, {
-            actor: caller.agentId, expectedRevision: retry.retryFrom,
-            ...(isCoordinator ? { coordinator: caller.agentId } : {}),
-          });
+          let applied: Awaited<ReturnType<WorkflowApplier>>;
+          try {
+            applied = await apply(manifest.id, checked.workflow, {
+              actor: caller.agentId, expectedRevision: retry.retryFrom,
+              ...(isCoordinator ? { coordinator: caller.agentId } : {}),
+            });
+          } catch (error) {
+            if (error instanceof WorkflowEditError) {
+              throw new SquadToolError(`Workflow ${checked.workflow.id} was not updated: ${error.message}`);
+            }
+            throw error;
+          }
           if (applied.ok) {
             const cleared = !expectedProposalId || await store.remove(manifest.id, checked.workflow.id, {
               proposalId: expectedProposalId,
@@ -119,12 +129,15 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
               content: [
                 {
                   type: "text",
-                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab.` +
+                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
                     (cleared ? "" : " Check the pending proposal in the Workshop. Its removal could not be verified."),
                 },
               ],
               details: { ok: true, squad: manifest.id, workflowId: checked.workflow.id, applied: true, ...(!cleared ? { cleanupPending: true } : {}) },
             };
+          }
+          if (applied.editBlocked) {
+            throw new SquadToolError(`Workflow ${checked.workflow.id} was not updated: ${applied.errors.join("; ")}`);
           }
           if (applied.needsApproval) needsApproval = applied.needsApproval;
           else applyFailure = applied.errors.join("; ");

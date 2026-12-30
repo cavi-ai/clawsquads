@@ -1,19 +1,168 @@
 // Keeps a board moving without a click: when a squad member's run ends, one `workboard dispatch`
 // pass starts whatever became ready (a card whose parents just finished). One pass per squad at a
 // time; an `agent_end` that lands during a pass asks for one more pass instead of a second process.
+import { randomUUID } from "node:crypto";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
+import type { HostReply, WorkboardCardRecord, WorkboardDispatchReply, WorkboardPort } from "../host/host-port.js";
 import type { Ledger } from "../ledger/store.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
-import { deletedHostAgentReason } from "../host/host-sandbox.js";
+import { cardAssigneeGoneReason } from "../host/host-sandbox.js";
 import { resolveBoardPort } from "./adapters/index.js";
 import { onInternalBoardWrite } from "./internal-board-observers.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
-import { listFirstClassMembers, listSharedMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { findNativeAgentClaim, isAuthorizedSharedRef } from "../squad/squad-registry.js";
-import { dispatchDiagnostic } from "./dispatch-confinement.js";
+import { cardConfinementIssue, dispatchDiagnostic } from "./dispatch-confinement.js";
 import { verifyBoardDispatch } from "../squad/routing/model-routing.js";
-import { failureText } from "../values.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
+import { isQueuedStatus, isWorkflowApprovalHeld, staleWorkflowCard } from "../workflow/workflow-run.js";
+import { asRecord, failureText } from "../values.js";
+
+export type OrphanedCardBlock = { cardId: string; agentId?: string; reason: string };
+
+/** Transitions queued (`todo | ready | backlog`, non-archived, non-held, non-direct) cards whose assignee is gone to `blocked` with an error summary, preserving healthy cards' dispatch. */
+export async function blockOrphanedQueuedCards(
+  port: Pick<WorkboardPort, "listCards" | "updateCard">,
+  manifest: SquadManifest,
+  hostConfig: unknown,
+  squadForMember?: (id: string) => SquadManifest | null | undefined,
+  cards?: readonly WorkboardCardRecord[],
+): Promise<{ blocked: OrphanedCardBlock[]; errors: string[]; cards: WorkboardCardRecord[] }> {
+  let list: WorkboardCardRecord[];
+  if (cards) {
+    list = [...cards];
+  } else {
+    const listed = await port.listCards(manifest.id);
+    if (!listed.ok) return { blocked: [], errors: listed.errors, cards: [] };
+    list = listed.value;
+  }
+  const blocked: OrphanedCardBlock[] = [];
+  const errors: string[] = [];
+  const remaining: WorkboardCardRecord[] = [];
+  for (const card of list) {
+    const meta = asRecord(card.metadata);
+    const queued = typeof card.id === "string" &&
+      meta?.archivedAt === undefined &&
+      isQueuedStatus(card.status) &&
+      !isWorkflowApprovalHeld(card) &&
+      !isDirectWorkflowCard(card);
+    if (!queued) {
+      remaining.push(card);
+      continue;
+    }
+    const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
+    const reason = agentId ? cardAssigneeGoneReason(manifest, hostConfig, agentId, squadForMember) : undefined;
+    if (!reason) {
+      remaining.push(card);
+      continue;
+    }
+    const expectedUpdatedAt = typeof card.updatedAt === "number" && Number.isSafeInteger(card.updatedAt) ? card.updatedAt : undefined;
+    const existingComments = Array.isArray(meta?.comments) ? meta.comments : [];
+    const updated = await port.updateCard({
+      id: card.id as string,
+      ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+      patch: {
+        status: "blocked",
+        metadata: {
+          automation: { summary: reason },
+          comments: [...existingComments, { id: randomUUID(), body: reason, createdAt: Date.now() }],
+        },
+      },
+    });
+    if (updated.ok) {
+      blocked.push({ cardId: card.id as string, ...(agentId ? { agentId } : {}), reason });
+      remaining.push({ ...card, status: "blocked" });
+    } else {
+      errors.push(`${String(card.id)}: ${failureText(updated)}`);
+      remaining.push(card);
+    }
+  }
+  return { blocked, errors, cards: remaining };
+}
+
+const OPENCLAW_DISPATCH_MAX_STARTS = 3;
+
+function cardParents(card: WorkboardCardRecord): string[] {
+  if (Array.isArray(card.parents)) {
+    return card.parents.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+  }
+  const links = asRecord(card.metadata)?.links;
+  if (!Array.isArray(links)) return [];
+  return links
+    .map((link) => asRecord(link))
+    .filter((link) => link?.type === "parent" && typeof link.targetCardId === "string" && link.targetCardId.length > 0)
+    .map((link) => link!.targetCardId as string);
+}
+
+/** Dispatches a board while guaranteeing stale workflow cards are never started on an `openclaw` adapter.
+ * When stale queued workflow cards exist on `openclaw`, starts only eligible non-stale queued cards whose
+ * parents are all `done` and pass confinement checks, capped at `OPENCLAW_DISPATCH_MAX_STARTS`. */
+export async function dispatchBoardWithStaleGuard(params: {
+  adapterId: string;
+  port: Pick<WorkboardPort, "dispatch" | "startCard">;
+  manifest: SquadManifest;
+  hostConfig: unknown;
+  cards: readonly WorkboardCardRecord[];
+  onStale?: (cardId: string, reason: string) => void;
+}): Promise<HostReply<WorkboardDispatchReply>> {
+  const { adapterId, port, manifest, hostConfig, cards, onStale } = params;
+  const stale = staleQueuedWorkflowCards(manifest, cards);
+  if (!stale.length || adapterId !== "openclaw") {
+    return port.dispatch(manifest.id);
+  }
+  const staleIds = new Set(stale.map((entry) => String(entry.card.id)));
+  for (const entry of stale) {
+    onStale?.(String(entry.card.id), entry.reason);
+  }
+  const byId = new Map(cards.map((card) => [String(card.id), card]));
+  const eligible = cards.filter((card) =>
+    typeof card.id === "string" &&
+    !staleIds.has(card.id) &&
+    asRecord(card.metadata)?.archivedAt === undefined &&
+    isQueuedStatus(card.status) &&
+    !isWorkflowApprovalHeld(card) &&
+    !isDirectWorkflowCard(card) &&
+    cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+  );
+  const started: string[] = [];
+  const startFailures: Array<{ cardId: string; error: string }> = [];
+  for (const card of eligible) {
+    if (started.length >= OPENCLAW_DISPATCH_MAX_STARTS) break;
+    const cardId = card.id as string;
+    const confinement = cardConfinementIssue(card, hostConfig);
+    if (confinement) {
+      startFailures.push({ cardId, error: confinement });
+      continue;
+    }
+    const unrestricted = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspaceAccess)?.unrestricted;
+    const startAssignee = unrestricted === false ? undefined : (typeof card.agentId === "string" ? card.agentId : undefined);
+    const res = await port.startCard(cardId, startAssignee);
+    if (res.ok) started.push(cardId);
+    else startFailures.push({ cardId, error: failureText(res) });
+  }
+  return { ok: true, value: { started, startFailures } };
+}
+
+function staleQueuedWorkflowCards(
+  manifest: SquadManifest,
+  cards: readonly WorkboardCardRecord[],
+): Array<{ card: WorkboardCardRecord; reason: string }> {
+  const workflows = listWorkflows(manifest);
+  const out: Array<{ card: WorkboardCardRecord; reason: string }> = [];
+  for (const card of cards) {
+    const meta = asRecord(card.metadata);
+    if (typeof card.id !== "string" || meta?.archivedAt !== undefined ||
+        !isQueuedStatus(card.status) || isWorkflowApprovalHeld(card) || isDirectWorkflowCard(card)) continue;
+    const link = workflowLinkOfCard(card);
+    if (!link || link.squadId !== manifest.id) continue;
+    const workflow = workflows.find((entry) => entry.id === link.workflowId);
+    const step = workflow?.steps.find((entry) => entry.id === link.stepId);
+    const reason = staleWorkflowCard(workflow, step, card);
+    if (reason) out.push({ card, reason });
+  }
+  return out;
+}
 
 /** The ids of the squads whose owned members or authorized `sharedMembers` include `agentId`. */
 export function squadIdsForMember(manifests: readonly SquadManifest[], agentId: string | undefined): string[] {
@@ -118,28 +267,25 @@ export function registerBoardAdvanceHook(api: OpenClawPluginApi, deps: BoardAdva
           squadForMember,
           ...(deps.ledger ? { ledger: deps.ledger } : {}),
         });
-        await verifyBoardDispatch(manifest, port, deps.run, hostConfig, deps.callGateway, squadForMember);
-        const hasDeletedMember = adapterId === "openclaw" &&
-          [...listFirstClassMembers(manifest), ...listSharedMembers(manifest)]
-            .some((member) => deletedHostAgentReason(hostConfig, member.id) !== undefined);
-        if (hasDeletedMember) {
-          const listed = await port.listCards(squadId);
-          if (!listed.ok) {
-            api.logger.warn(`clawsquads: board pass for ${squadId} held: ${failureText(listed).trim().slice(0, 200)}`);
-            return;
-          }
-          for (const card of listed.value) {
-            const meta = card.metadata as { archivedAt?: unknown } | undefined;
-            if (meta?.archivedAt !== undefined || card.status !== "ready") continue;
-            const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
-            const missing = agentId ? deletedHostAgentReason(hostConfig, agentId) : undefined;
-            if (missing) {
-              api.logger.warn(`clawsquads: board pass for ${squadId} held: ${missing}`);
-              return;
-            }
-          }
+        const quarantined = await blockOrphanedQueuedCards(port, manifest, hostConfig, squadForMember);
+        for (const item of quarantined.blocked) {
+          api.logger.warn(`clawsquads: blocked orphaned card ${item.cardId} for ${squadId}: ${item.reason}`);
         }
-        const dispatched = await port.dispatch(squadId);
+        if (quarantined.errors.length) {
+          api.logger.warn(`clawsquads: board pass for ${squadId} held: ${quarantined.errors.join("; ").trim().slice(0, 200)}`);
+          return;
+        }
+        await verifyBoardDispatch(manifest, port, deps.run, hostConfig, deps.callGateway, squadForMember, quarantined.cards);
+        const dispatched = await dispatchBoardWithStaleGuard({
+          adapterId,
+          port,
+          manifest,
+          hostConfig,
+          cards: quarantined.cards,
+          onStale: (cardId, reason) => {
+            api.logger.warn(`clawsquads: skipped stale workflow card ${cardId} for ${squadId}: ${reason}`);
+          },
+        });
         const diagnostic = dispatchDiagnostic(dispatched);
         if (diagnostic) {
           api.logger.warn(`clawsquads: board pass for ${squadId}: ${diagnostic}`);

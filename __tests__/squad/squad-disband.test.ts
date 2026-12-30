@@ -7,8 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { listFirstClassMembers, parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
-import { writeMemberNotes } from "../../src/profiles/member/member-note.js";
-import { MEMBER_SKILL_PATH, renderMemberSkill, writeMemberSkill } from "../../src/profiles/member/member-skill.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { applyMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { disbandSquad } from "../../src/squad/lifecycle/squad-disband.js";
@@ -63,8 +61,6 @@ async function squadOnDisk() {
     await fs.writeFile(path.join(ws, "AGENTS.md"), AGENTS);
     await fs.writeFile(path.join(ws, "IDENTITY.md"), IDENTITY);
     await fs.writeFile(path.join(ws, "MEMORY.md"), "what I learned\n");
-    await writeMemberNotes(ws, manifest, member);
-    await writeMemberSkill(ws, renderMemberSkill(manifest, member));
   }
   const roster = [{ id: "alpha-lead", workspace: leadWs }, { id: "vale", workspace: valeWs }];
   const run = async (args: string[]) => {
@@ -75,10 +71,9 @@ async function squadOnDisk() {
 }
 
 describe("disbandSquad", () => {
-  it("keeps every agent's workspace, takes the squad section and skill out, and removes the squad's own files", async () => {
+  it("keeps every agent's workspace untouched and removes the squad's own files and host config", async () => {
     const s = await squadOnDisk();
     await fs.writeFile(path.join(s.shared, "deliverable.md"), "the work\n");
-    expect(await fs.readFile(path.join(s.leadWs, "AGENTS.md"), "utf8")).toContain("the coordinator of the `alpha` squad");
     const draft: HostConfigDraft = { agents: { entries: { "alpha-lead": { subagents: { allowAgents: ["vale"] } } } } };
     const writes: unknown[] = [];
     const result = await disbandSquad(
@@ -101,9 +96,9 @@ describe("disbandSquad", () => {
       expect(await fs.readFile(path.join(ws, "AGENTS.md"), "utf8")).toBe(AGENTS);
       expect(await fs.readFile(path.join(ws, "IDENTITY.md"), "utf8")).toBe(IDENTITY);
       expect(await fs.readFile(path.join(ws, "MEMORY.md"), "utf8")).toBe("what I learned\n");
-      expect(await exists(path.join(ws, MEMBER_SKILL_PATH))).toBe(false);
     }
-    expect(result.cleaned).toEqual(expect.arrayContaining(["alpha-lead: AGENTS.md", "alpha-lead: IDENTITY.md", `vale: ${MEMBER_SKILL_PATH}`]));
+    expect(result.cleaned).toEqual([]);
+    expect(result.skipped).toEqual([]);
     expect(await exists(s.manifestPath)).toBe(false);
     expect(await exists(path.join(s.squadDir, ".history"))).toBe(false);
     expect(await exists(path.join(s.shared, "SQUAD.md"))).toBe(false);
@@ -118,7 +113,7 @@ describe("disbandSquad", () => {
     const result = await disbandSquad({ run: s.run }, s.manifest, s.squadDir);
     expect(result.kept).toEqual([]);
     expect(result.config).toBe("left");
-    expect(result.skipped).toEqual([{ id: "alpha-lead", reason: "its workspace is not on disk" }]);
+    expect(result.skipped).toEqual([]);
     expect(await exists(s.squadDir)).toBe(false);
     expect(await fs.readFile(path.join(s.valeWs, "AGENTS.md"), "utf8")).toBe(AGENTS);
   });
@@ -130,7 +125,7 @@ describe("disbandSquad", () => {
     }, s.manifest, s.squadDir);
     expect(result.kept).toEqual([s.leadWs]);
     expect(await fs.readFile(path.join(s.leadWs, "AGENTS.md"), "utf8")).toBe(AGENTS);
-    expect(result.skipped).toEqual([{ id: "vale", reason: "the host roster reports no workspace" }]);
+    expect(result.skipped).toEqual([]);
   });
 
   it("keeps unrelated files inside the squad home and shared pipeline folder", async () => {
@@ -267,7 +262,7 @@ describe("clawsquads disband", () => {
 });
 
 describe("up then disband", () => {
-  it("up writes the squad section into the files the host seeded, and disband restores them byte for byte", async () => {
+  it("leaves host-seeded workspace files untouched across up and disband", async () => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-up-note-")));
     roots.push(root);
     const squadDir = path.join(root, "squads", "crew");
@@ -317,11 +312,10 @@ describe("up then disband", () => {
       logger: { info: () => {} },
     });
     expect(result.failed).toBeUndefined();
-    expect(result.skillsWritten).toContain("lead");
-    const agents = await fs.readFile(path.join(leadWs, "AGENTS.md"), "utf8");
-    expect(agents.startsWith(AGENTS)).toBe(true);
-    expect(agents).toContain("You are `lead`, the coordinator of the `crew` squad, working as director.");
-    expect(await fs.readFile(path.join(leadWs, "IDENTITY.md"), "utf8")).toContain("- **Squad:** Crew (`crew`), coordinator, director");
+    expect(result.skillsWritten).toEqual([]);
+    expect(await fs.readFile(path.join(leadWs, "AGENTS.md"), "utf8")).toBe(AGENTS);
+    expect(await fs.readFile(path.join(leadWs, "IDENTITY.md"), "utf8")).toBe(IDENTITY);
+    expect(await exists(path.join(leadWs, "skills", "clawsquads-member", "SKILL.md"))).toBe(false);
 
     const disbanded = await disbandSquad({ run, mutateConfig }, parsed.manifest, await fs.realpath(squadDir));
     expect(disbanded.agents).toEqual(["lead"]);

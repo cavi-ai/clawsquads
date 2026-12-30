@@ -76,6 +76,8 @@ export type ControlUiPanelDeps = {
   workflowProposals?: WorkflowProposalStore;
   /** Saves a workflow into a squad's manifest; injected by the plugin entry so the tool and the tab share one writer, otherwise built over `registry`. */
   applyWorkflow?: WorkflowApplier;
+  /** Per-squad write mutex shared with plugin-entry manifest writers; defaults to a panel-local mutex. */
+  squadWriteMutex?: KeyedMutex;
   /** Where discarded Workshop suggestions are kept; defaults to `workshop/` beside the ledger. */
   workshopDir?: string;
   /** The plugin config's `workshop.mode`, which the Workshop view names; defaults to `propose`. */

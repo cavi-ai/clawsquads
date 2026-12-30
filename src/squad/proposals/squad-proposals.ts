@@ -23,6 +23,7 @@ import {
   openShellPolicyConfigSchema,
   parseSquadManifest,
   profileEffortSchema,
+  profilePermittedModels,
   profilePersonaSchema,
   profileThinkingSchema,
   squadHostBoundary,
@@ -78,6 +79,7 @@ export const proposalEphemeralSchema = z
     owner: short(48).optional(),
     memory: z.literal("private").optional(),
     model: short(200).optional(),
+    allowedModels: z.array(short(200)).min(1).max(16).optional(),
     modelWhy: short(600).optional(),
     thinking: profileThinkingSchema.optional(),
     effort: profileEffortSchema.optional(),
@@ -131,11 +133,12 @@ const storedProposalInputSchema = z
   .strict();
 
 const proposalModelPairSchema = storedProposalInputSchema.superRefine(({ squad }, ctx) => {
-  const checkModel = (entry: { model?: string; modelWhy?: string }, path: (string | number)[]) => {
-    if (entry.model !== undefined && !entry.modelWhy?.trim()) {
+  const checkModel = (entry: { model?: string; allowedModels?: readonly string[]; modelWhy?: string }, path: (string | number)[]) => {
+    const hasAllowed = Boolean(entry.allowedModels?.length);
+    if ((entry.model !== undefined || hasAllowed) && !entry.modelWhy?.trim()) {
       ctx.addIssue({ code: "custom", path: [...path, "modelWhy"], message: "explain why this model was chosen (modelWhy)" });
     }
-    if ((entry.model !== undefined || entry.modelWhy !== undefined) && !entry.model?.trim()) {
+    if ((entry.model !== undefined && !entry.model.trim()) || (entry.modelWhy !== undefined && !entry.model?.trim() && !hasAllowed)) {
       ctx.addIssue({ code: "custom", path: [...path, "model"], message: "choose the model that this rationale describes" });
     }
   };
@@ -168,7 +171,7 @@ export const squadProposalInputSchema = proposalModelPairSchema.superRefine(({ s
           profile.isolation !== "runtime" &&
           (profile.isolation === "backing" || profile.memory === "private" || profile.openshellPolicy !== undefined),
       );
-      if (profile.model && needsBacking && !profile.backingWhy?.trim()) {
+      if ((profile.model || profile.allowedModels?.length) && needsBacking && !profile.backingWhy?.trim()) {
         addIssue(["squad", "ephemerals", index, "backingWhy"], backingWhyRequired);
       }
     });
@@ -191,9 +194,25 @@ const approvalSchema = squadProposalInputSchema.superRefine(({ squad }, ctx) => 
       if (!exactLaneModel(profile.model)) addIssue([...path, "model"], "choose an explicit provider/model key for this lane");
       if (!profile.modelWhy?.trim()) addIssue([...path, "modelWhy"], "explain why this model fits this lane");
     }
+    if (profile.allowedModels !== undefined) {
+      const seen = new Set<string>();
+      profile.allowedModels.forEach((entry, allowedIndex) => {
+        if (!exactLaneModel(entry)) {
+          addIssue([...path, "allowedModels", allowedIndex], "choose an explicit provider/model key for this lane");
+          return;
+        }
+        const key = laneModelKey(entry);
+        if (seen.has(key)) {
+          addIssue([...path, "allowedModels", allowedIndex], `duplicate allowedModels entry ${JSON.stringify(entry)}`);
+          return;
+        }
+        seen.add(key);
+      });
+      if (!profile.modelWhy?.trim()) addIssue([...path, "modelWhy"], "explain why these models fit this lane");
+    }
     const needsBacking = hasEphemeralBacking(profile as SquadManifest["ephemerals"][number]);
     if (needsBacking && !profile.backingWhy?.trim() &&
-        !(profile.model && squadHostBoundary(squad) === "host-attached")) {
+        !((profile.model || profile.allowedModels?.length) && squadHostBoundary(squad) === "host-attached")) {
       addIssue([...path, "backingWhy"], backingWhyRequired);
     }
   });
@@ -267,6 +286,7 @@ function manifestEphemeral(ephemeral: ProposalEphemeral): Record<string, unknown
     ...(ephemeral.owner ? { owner: ephemeral.owner } : {}),
     ...(ephemeral.memory ? { memory: ephemeral.memory } : {}),
     ...(ephemeral.model ? { model: ephemeral.model } : {}),
+    ...(ephemeral.allowedModels?.length ? { allowedModels: [...ephemeral.allowedModels] } : {}),
     ...(ephemeral.thinking ? { thinking: ephemeral.thinking } : {}),
     ...(ephemeral.effort ? { effort: ephemeral.effort } : {}),
     ...(ephemeral.persona ? { persona: ephemeral.persona } : {}),
@@ -351,8 +371,10 @@ export async function evaluateProposal(
   try {
     const reserved = new Set(readReservedLaneModels().map(laneModelKey));
     for (const entry of parsed.manifest.ephemerals) {
-      if (exactLaneModel(entry.model) && reserved.has(laneModelKey(entry.model))) {
-        policyIssues.push({ code: "reserved-lane-model", message: `${entry.id}: ${entry.model} is reserved for non-lane use by the Gateway operator.` });
+      for (const candidate of profilePermittedModels(entry)) {
+        if (exactLaneModel(candidate) && reserved.has(laneModelKey(candidate))) {
+          policyIssues.push({ code: "reserved-lane-model", message: `${entry.id}: ${candidate} is reserved for non-lane use by the Gateway operator.` });
+        }
       }
     }
   } catch (error) {

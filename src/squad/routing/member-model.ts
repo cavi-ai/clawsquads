@@ -1,8 +1,9 @@
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { availableLocalModel, configuredAgentModel, configuredChildModel, configuredModel, type ModelFact } from "../../host/catalog/model-catalog.js";
-import { listFirstClassMembers, type ModelRouting, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, profilePermittedModels, type ModelRouting, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { exactLaneModel, laneModelKey } from "./lane-model-policy.js";
 
 type MemberModel = { model?: string; source: string; agentId?: string };
 type ModelContext = { callerId?: string; callerModel?: string; override?: string; preview?: boolean; spawn?: boolean };
@@ -40,6 +41,16 @@ export function explainMemberModel(
   const unknown = { agentId, source: "Unknown model" };
   const choice = (model: string | undefined, source: string): MemberModel =>
     model ? { agentId, model, source } : unknown;
+  if (profile?.allowedModels?.length) {
+    const permitted = profilePermittedModels(profile);
+    if (options.override) {
+      const trimmed = options.override.trim();
+      const reqKey = exactLaneModel(trimmed) ? laneModelKey(trimmed) : trimmed;
+      const matched = permitted.find((entry) => (exactLaneModel(entry) ? laneModelKey(entry) : entry) === reqKey);
+      if (matched) return choice(matched, "Profile allowed override");
+    }
+    return choice(profile.model ?? profile.allowedModels[0], profile.model ? "Profile default" : "Profile allowed default");
+  }
   if (profile?.model) return choice(profile.model, "Profile override");
   if (options.override) return choice(options.override, spawn ? "Spawn override" : "Session override");
   if (options.spawn && !profile) {

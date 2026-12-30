@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { squadWorkflowSchema, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { squadWorkflowSchema, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import type { WorkflowBoardCard } from "./workflow-card-link.js";
 
 export const WORKFLOW_REVISION_PREFIX = "clawsquads:v:";
@@ -28,4 +28,10 @@ export function recordedWorkflowRevision(cards: readonly WorkflowBoardCard[]): s
     revision = value;
   }
   return revision;
+}
+
+export function staleWorkflowCard(workflow: SquadWorkflow | undefined, step: SquadWorkflowStep | undefined, card: WorkflowBoardCard): string | undefined {
+  if (!workflow || !step || recordedWorkflowRevision([card]) !== workflowRevision(workflow)) {
+    return "This card no longer matches the saved workflow. Restore its revision before restarting.";
+  }
 }

@@ -367,7 +367,16 @@ describe("execUp writeback for a provisioned-only squad on an OpenShell-default 
     expect(draft.agents?.entries?.lead?.thinkingDefault).toBe("xhigh");
     expect(await fs.readFile(path.join(leadWs, "PERSONA.md"), "utf8")).toContain("Own final QA sign-off.");
     expect(await fs.readFile(path.join(mixerWs, "PERSONA.md"), "utf8")).toContain("Preserve headroom at -1 dBTP.");
-    expect(await fs.readFile(path.join(leadWs, "skills", "clawsquads-member", "SKILL.md"), "utf8")).toContain("PERSONA.md");
+    await expect(fs.stat(path.join(leadWs, "skills", "clawsquads-member", "SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("writes zero files into member workspaces when no member skills or persona are declared", async () => {
+    const { result, root } = await up({ defaults: { mode: "off" } }, { enabled: false });
+    expect(result.result.failed).toBeUndefined();
+    expect(result.result.skillsWritten).toEqual([]);
+    expect(result.result.skillsSkipped).toEqual([]);
+    const workspace = path.join(root, "host-workspace");
+    expect(await fs.readdir(workspace)).toEqual([]);
   });
 });
 

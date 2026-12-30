@@ -13,6 +13,7 @@ import { squadBudgetRefusal } from "../../ledger/member-budget.js";
 import { verifyWorkflowRoutes } from "../../squad/routing/model-routing.js";
 import { authorizedSharedHome, type SquadRegistry } from "../../squad/squad-registry.js";
 import { deletedHostAgentReason, deletedWorkflowRunnerReason, usesOpenShellHandoff } from "../../host/host-sandbox.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
@@ -23,12 +24,12 @@ import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, 
 import {
   DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
   directRunBinding, directRunStale, latestDirectRunNumber, loadDirectWorkflowRun,
-  recoverDirectRun, runStatePath, saveRunState,
+  readDirectRunCheckpointsForWorkflow, recoverDirectRun, runStatePath, saveRunState,
   type DirectPendingApproval, type DirectStepState, type DirectWorkflowRunState,
 } from "./direct-state.js";
 import {
-  WORKFLOW_APPROVAL_LABEL, buildWorkflowStepCardSpec, isWorkflowApprovalHeld,
-  latestWorkflowCards, withWorkflowRunLock, workflowCardLabels,
+  WORKFLOW_APPROVAL_LABEL, activeWorkflowRunConflict, buildWorkflowStepCardSpec, isWorkflowApprovalHeld,
+  latestWorkflowCards, openLobsterRunConflict, withWorkflowRunLock, workflowCardLabels,
 } from "../workflow-run.js";
 
 export { directRunsDir, latestDirectRunNumber, loadDirectWorkflowRun } from "./direct-state.js";
@@ -575,10 +576,20 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
   if ("errors" in checked) return { ok: false, engine: "direct", errors: checked.errors };
   const now = (options.now ?? Date.now)();
   const { manifest, workflow, board, stateDir } = options;
-  const state = await withWorkflowRunLock(manifest.id, workflow.id, async () => {
-    const listed = await board?.listCards(manifest.id, { includeArchived: true }).catch(() => undefined);
-    if (!listed?.ok && usesOpenShellHandoff(manifest, options.hostConfig, workflow) &&
-        workflow.steps.some((step) => step.inputs?.length || step.outputs?.length)) return undefined;
+  const allocated = await withWorkflowRunLock(manifest.id, workflow.id, async () => {
+    const lobsterConflict = await openLobsterRunConflict(undefined, manifest.id, workflow.id);
+    if (lobsterConflict) return { ok: false as const, error: lobsterConflict };
+    const checkBoard = board ?? boardPortFor(manifest, {
+      run: options.run, callGateway: options.callGateway, hostConfig: options.hostConfig, readOnly: true,
+    });
+    const listed = await checkBoard.listCards(manifest.id, { includeArchived: true }).catch(() => undefined);
+    if ((!board || !listed?.ok) && usesOpenShellHandoff(manifest, options.hostConfig, workflow) &&
+        workflow.steps.some((step) => step.inputs?.length || step.outputs?.length)) {
+      return { ok: false as const, error: "The board is unavailable for this workflow's artifact handoffs." };
+    }
+    const checkpoints = await readDirectRunCheckpointsForWorkflow(manifest, workflow, stateDir, now);
+    const conflict = activeWorkflowRunConflict(manifest, workflow, listed?.ok ? listed.value : [], checkpoints);
+    if (conflict) return { ok: false as const, error: conflict };
     const boardRun = listed?.ok ? latestWorkflowCards(manifest.id, listed.value).get(workflow.id)?.run ?? 0 : 0;
     const run = Math.max(boardRun, await latestDirectRunNumber(manifest.id, workflow.id, stateDir)) + 1;
     const started: DirectWorkflowRunState = {
@@ -589,7 +600,7 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
       run,
       status: "running",
       ...executionOwner,
-      ...(!listed?.ok ? { mirrorBoard: false as const } : {}),
+      ...(!board || !listed?.ok ? { mirrorBoard: false as const } : {}),
       approvedSteps: [],
       steps: {},
       createdAt: now,
@@ -597,10 +608,10 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
     };
     await saveRunState(started, options.stateDir);
     options.rememberRunRoute?.(started.runId, now);
-    return started;
+    return { ok: true as const, state: started };
   });
-  if (!state) return { ok: false, engine: "direct", errors: ["The board is unavailable for this workflow's artifact handoffs."] };
-  return executeWaves(options, state, checked.waves);
+  if (!allocated.ok) return { ok: false, engine: "direct", errors: [allocated.error] };
+  return executeWaves(options, allocated.state, checked.waves);
 }
 
 /** Approves or cancels a paused direct workflow run and continues remaining waves. */

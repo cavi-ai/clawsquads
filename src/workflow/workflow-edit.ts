@@ -1,36 +1,113 @@
 import type { WorkboardPort } from "../host/host-port.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { failureText } from "../values.js";
-import { recordedWorkflowRevision, workflowCardLinks, workflowRevision, WORKFLOW_DONE_STATUSES, type WorkflowBoardCard } from "./workflow-run.js";
+import { readDirectRunCheckpoints } from "./direct/direct-state.js";
+import { isDirectWorkflowCard, workflowHandoffLink } from "./workflow-card-link.js";
+import {
+  isActiveEngineCard,
+  latestWorkflowCards,
+  openLobsterRunConflict,
+  recordedWorkflowRevision,
+  workflowRevision,
+  WORKFLOW_DONE_STATUSES,
+  type WorkflowBoardCard,
+} from "./workflow-run.js";
 
 export class WorkflowEditError extends Error {}
 
-/** Check every unfinished run, including an older run reopened from review. A
- * restore to the revision already on the board is a valid way to recover. */
-export function conflictingWorkflow(squadId: string, changes: Map<string, string | undefined>, cards: readonly WorkflowBoardCard[]) {
-  const links = workflowCardLinks(squadId, cards);
+export type WorkflowEditConflict = { workflow: string; step: string; run: number | string };
+
+/** Workflows present in `current` whose revision changes or which are removed in `next`. */
+export function changedWorkflowRevisions(current: SquadManifest, next: SquadManifest): Map<string, string | undefined> {
+  const changes = new Map<string, string | undefined>();
+  const nextWorkflows = listWorkflows(next);
+  for (const workflow of listWorkflows(current)) {
+    const replacement = nextWorkflows.find((candidate) => candidate.id === workflow.id);
+    const target = replacement && workflowRevision(replacement);
+    if (!target || workflowRevision(workflow) !== target) changes.set(workflow.id, target);
+  }
+  return changes;
+}
+
+/** Sorted workflow ids changed or removed between `current` and `next` (for deterministic lock ordering). */
+export function changedWorkflowIds(current: SquadManifest, next: SquadManifest): string[] {
+  return [...changedWorkflowRevisions(current, next).keys()].sort();
+}
+
+const isDoneCard = (status: unknown): boolean => typeof status === "string" && WORKFLOW_DONE_STATUSES.includes(status);
+
+/**
+ * Check every unfinished run across Workboard cards, Direct mirror cards, Lobster handoff cards,
+ * and partially-carded Workboard runs (where earlier steps are done and later steps have no card yet).
+ * A restore to the revision already on the board is a valid way to recover.
+ */
+export function conflictingWorkflow(
+  squadId: string,
+  changes: Map<string, string | undefined>,
+  cards: readonly WorkflowBoardCard[],
+  previous?: Pick<SquadManifest, "workflows" | "ephemerals">,
+): WorkflowEditConflict | undefined {
   for (const card of cards) {
-    const link = typeof card.id === "string" ? links.get(card.id) : undefined;
-    if (!link || !changes.has(link.workflow) || (card.metadata as { archivedAt?: number })?.archivedAt !== undefined ||
-        (typeof card.status === "string" && WORKFLOW_DONE_STATUSES.includes(card.status))) continue;
-    const target = changes.get(link.workflow);
-    if (!target || recordedWorkflowRevision([card]) !== target) return link;
+    if ((card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) continue;
+    if (isDoneCard(card.status)) continue;
+    const link = workflowHandoffLink(card);
+    if (!link || link.squadId !== squadId || !changes.has(link.workflowId)) continue;
+    // Direct mirror and Lobster handoff cards stay blocked after terminal failure/cancellation;
+    // ignore non-held blocked cards and rely on Direct/Lobster checkpoint checks for active runs.
+    const externalEngine = !("run" in link) || isDirectWorkflowCard(card, link);
+    if (externalEngine && !isActiveEngineCard(card)) continue;
+    const target = changes.get(link.workflowId);
+    if (!target || recordedWorkflowRevision([card]) !== target) {
+      return { workflow: link.workflowId, step: link.stepId, run: "run" in link ? link.run : link.runKey };
+    }
+  }
+  if (!previous) return undefined;
+  const ephemerals = new Set((previous.ephemerals ?? []).map((entry) => entry.id));
+  const newestAll = latestWorkflowCards(squadId, cards);
+  const newestWorkboard = latestWorkflowCards(squadId, cards, "workboard");
+  for (const workflow of previous.workflows ?? []) {
+    if (!changes.has(workflow.id)) continue;
+    const latest = newestWorkboard.get(workflow.id);
+    if (!latest) continue;
+    const newest = newestAll.get(workflow.id);
+    if (newest && newest.run > latest.run) continue;
+    const states = [...latest.cards.values()];
+    if (!states.length || states.some((card) => card.archived && !isDoneCard(card.status))) continue;
+    const recorded = recordedWorkflowRevision(states);
+    if (recorded !== workflowRevision(workflow)) continue;
+    const target = changes.get(workflow.id);
+    if (target && recorded === target) continue;
+    const missing = workflow.steps.find((step) => !ephemerals.has(step.runner) && !latest.cards.has(step.id));
+    if (missing) return { workflow: workflow.id, step: missing.id, run: latest.run };
   }
   return undefined;
 }
 
-/** Only replacing or removing a saved workflow needs a live board read. */
-export async function guardWorkflowEdit(current: SquadManifest, next: SquadManifest, workboard?: Pick<WorkboardPort, "listCards">) {
-  const changes = new Map<string, string | undefined>();
-  for (const workflow of listWorkflows(current)) {
-    const replacement = listWorkflows(next).find(candidate => candidate.id === workflow.id);
-    const target = replacement && workflowRevision(replacement);
-    if (!target || workflowRevision(workflow) !== target) changes.set(workflow.id, target);
-  }
+/** Only replacing or removing a saved workflow needs live board, Direct, and Lobster checks. */
+export async function guardWorkflowEdit(
+  current: SquadManifest,
+  next: SquadManifest,
+  workboard?: Pick<WorkboardPort, "listCards">,
+  options?: { directStateDir?: string; lobsterStateDir?: string; now?: number },
+): Promise<void> {
+  const changes = changedWorkflowRevisions(current, next);
   if (!changes.size) return;
+  const checkpoints = await readDirectRunCheckpoints(current, options?.directStateDir, options?.now);
+  for (const active of checkpoints.active) {
+    if (!changes.has(active.workflowId)) continue;
+    const target = changes.get(active.workflowId);
+    if (target && active.revision === target) continue;
+    throw new WorkflowEditError(
+      `Finish or cancel the active Direct run ${active.runId} of ${active.workflowId} (${active.status}) before changing this workflow.`,
+    );
+  }
+  for (const [workflowId, target] of changes) {
+    const lobsterConflict = await openLobsterRunConflict(options?.lobsterStateDir, current.id, workflowId, target);
+    if (lobsterConflict) throw new WorkflowEditError(lobsterConflict);
+  }
   const board = await workboard?.listCards(current.id);
   if (!board?.ok) throw new WorkflowEditError("Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable."));
-  const conflict = conflictingWorkflow(current.id, changes, board.value);
+  const conflict = conflictingWorkflow(current.id, changes, board.value, current);
   if (conflict) {
     throw new WorkflowEditError(`Finish or archive the remaining cards of ${conflict.workflow} run ${conflict.run} before changing this workflow.`);
   }

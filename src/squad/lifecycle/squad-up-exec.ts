@@ -19,8 +19,6 @@ import { createLedgerSampler } from "../../ledger/sampler.js";
 import type { Ledger } from "../../ledger/store.js";
 import { renderSquadPipeline } from "../../workflow/lobster/lobster-pipeline.js";
 import { writeSquadPipelineFile } from "../../workflow/pipeline-file.js";
-import { writeMemberNotes } from "../../profiles/member/member-note.js";
-import { renderMemberSkill, writeMemberSkill } from "../../profiles/member/member-skill.js";
 import { materializeProfilePersona, materializeProfileSkills } from "../../profiles/profile-skills.js";
 import { applySquadPlan } from "./squad-apply.js";
 import {
@@ -138,11 +136,12 @@ export async function execUp(
       const skipped: { id: string; reason: string }[] = [];
       const manifestDir = path.dirname(manifestPath);
       for (const member of listFirstClassMembers(manifest)) {
+        const hasDeclared = Boolean(member.skills?.length || member.persona);
         const rosterWorkspace = hostAgents.find((agent) => agent.id === member.id)?.workspace;
         let workspace =
           member.source === "agent" ? rosterWorkspace || resolveMemberWorkspace(manifest, member.id) : rosterWorkspace;
         if (!workspace) {
-          skipped.push({ id: member.id, reason: "host roster reports no workspace" });
+          if (hasDeclared) skipped.push({ id: member.id, reason: "host roster reports no workspace" });
           continue;
         }
         if (member.source === "host") {
@@ -150,18 +149,14 @@ export async function execUp(
           // Use the resolved root for every writer; each still rejects unsafe paths inside it.
           const resolved = await fs.realpath(workspace).catch(() => undefined);
           if (!resolved || !(await fs.stat(resolved).catch(() => undefined))?.isDirectory()) {
-            skipped.push({ id: member.id, reason: "host workspace is missing, inaccessible or not a directory" });
+            if (hasDeclared) skipped.push({ id: member.id, reason: "host workspace is missing, inaccessible or not a directory" });
             continue;
           }
           workspace = resolved;
+        } else if (!hasDeclared && !(await fs.stat(workspace).catch(() => undefined))?.isDirectory()) {
+          continue;
         }
-        const outcome = await writeMemberSkill(workspace, renderMemberSkill(manifest, member));
-        let memberChanged = outcome.state === "created" || outcome.state === "updated";
-        if (outcome.state === "refused") skipped.push({ id: member.id, reason: outcome.reason });
-        for (const note of await writeMemberNotes(workspace, manifest, member)) {
-          if (note.state === "written") memberChanged = true;
-          else if (note.state === "refused") skipped.push({ id: `${member.id}:${note.file}`, reason: note.reason ?? `${note.file} was not changed` });
-        }
+        let memberChanged = false;
         if (member.skills?.length) {
           const mat = await materializeProfileSkills(workspace, member.skills, { baseDir: manifestDir });
           if (mat.written.length) memberChanged = true;

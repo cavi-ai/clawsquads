@@ -270,9 +270,14 @@ function unverifiedEngine(manifest: SquadManifest, adapter: WorkflowEngineAdapte
   return manifest.modelRouting === "local-only" && !BUILTIN_VERIFIED_ENGINES.has(adapter);
 }
 
-function deletedRunnerForExternalEngine(adapter: WorkflowEngineAdapter, hostConfig: unknown, workflow: SquadWorkflow): string | undefined {
+function deletedRunnerForExternalEngine(
+  adapter: WorkflowEngineAdapter,
+  hostConfig: unknown,
+  workflow: SquadWorkflow,
+  manualProfiles: SquadManifest["ephemerals"] = [],
+): string | undefined {
   if (BUILTIN_VERIFIED_ENGINES.has(adapter) && adapter.id !== "swarm") return undefined;
-  return deletedWorkflowRunnerReason(hostConfig, workflow.steps);
+  return deletedWorkflowRunnerReason(hostConfig, workflow.steps, manualProfiles);
 }
 
 /** Starts a workflow through the resolved `WorkflowEngineAdapter` (defaulting to `workboard` with automatic compatibility fallback). */
@@ -312,7 +317,7 @@ export async function runWorkflowStartAction(
   if (deps.authorizeAssignment && !origin) {
     return { ok: false, errors: ["OpenClaw could not verify this conversation. Reopen it and try again."] };
   }
-  const missingRunner = deletedRunnerForExternalEngine(resolved.adapter, hostConfig, workflow);
+  const missingRunner = deletedRunnerForExternalEngine(resolved.adapter, hostConfig, workflow, manifest.ephemerals);
   if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await resolved.adapter.run({
     manifest,
@@ -363,7 +368,7 @@ export async function runWorkflowApproveAction(
     return { ok: false, errors: ["Local only requires a verified OpenClaw workflow engine."] };
   }
   const approved = args.cancel !== true && args.approve !== false && args.approved !== false;
-  const missingRunner = approved && deletedRunnerForExternalEngine(resolved.adapter, hostConfig, workflow);
+  const missingRunner = approved && deletedRunnerForExternalEngine(resolved.adapter, hostConfig, workflow, manifest.ephemerals);
   if (missingRunner) return { ok: false, errors: [missingRunner] };
   const res = await resolved.adapter.resume({
     manifest,

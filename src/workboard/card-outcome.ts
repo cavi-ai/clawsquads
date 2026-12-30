@@ -5,7 +5,9 @@ import { isDirectWorkflowCard, type WorkflowBoardCard } from "../workflow/workfl
 import { hasWorkflowApprovalLabel } from "../workflow/workflow-run.js";
 
 type CardEvent = { id: string; kind: string; createdAt: number; message?: string; runId?: string };
-export type CardDecision = { cardId: string; updatedAt: number; action: "card-approve" | "card-retry" };
+export type CardDecision =
+  | { cardId: string; updatedAt: number; action: "card-approve" | "card-retry" }
+  | { cardId: string; updatedAt: number; action: "card-reassign"; member: string };
 
 function singleLineExcerpt(value: unknown, limit = 240) {
   const raw = trimmedString(value);

@@ -12,6 +12,7 @@
   ],
   "files": [
     "LICENSE",
-    "README.md"
+    "README.md",
+    "docs/principles.md"
   ]
 }

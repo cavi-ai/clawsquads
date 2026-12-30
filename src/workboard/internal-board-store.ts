@@ -8,43 +8,22 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { ensureVisibleRunSession } from "../runners/run-session.js";
 
 import { resolveStateDir } from "../../api.js";
-import type {
-  BoardAttachmentRecord,
-  HostReply,
-  WorkboardBoardRecord,
-  WorkboardCardRecord,
-  WorkboardDispatchReply,
-  WorkboardPort,
-} from "../host/host-port.js";
-import {
-  loadInternalAttachment,
-  missingRequiredOutputs,
-  removeInternalAttachment,
-  saveInternalAttachment,
-  validateAttachmentFileName,
-  validateTextAttachmentBase64,
-} from "./internal-board-attachments.js";
+import type { BoardAttachmentRecord, HostReply, WorkboardBoardRecord, WorkboardCardRecord, WorkboardDispatchReply, WorkboardPort } from "../host/host-port.js";
+import { loadInternalAttachment, missingRequiredOutputs, removeInternalAttachment, saveInternalAttachment, validateAttachmentFileName, validateTextAttachmentBase64 } from "./internal-board-attachments.js";
+import { cardAssigneeGoneReason, deletedHostAgentReason } from "../host/host-sandbox.js";
+import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
 import { executionOwner } from "../runners/execution-owner.js";
 import { asRecord, fail } from "../values.js";
-import { isDirectWorkflowCard } from "../workflow/workflow-card-link.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
+import { staleWorkflowCard } from "../workflow/workflow-revision.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
 import type { SquadCardSpec } from "./card-spec.js";
 import { missingHandoffInputs } from "./handoff-receipts.js";
 import { sharedBoardCards, signalWrite } from "./internal-board-observers.js";
-import {
-  appendEvent,
-  hasPendingCompletions,
-  interruptedInternalRun,
-  isSharedWorkflowCard,
-  isWorktreeCard,
-  mergeMetadata,
-  nextRevision,
-  recoverBoardCards,
-  registerPendingCompletion,
-} from "./internal-board-recovery.js";
+import { appendEvent, hasPendingCompletions, interruptedInternalRun, isSharedWorkflowCard, isWorktreeCard, mergeMetadata, nextRevision, recoverBoardCards, registerPendingCompletion } from "./internal-board-recovery.js";
 
 const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
 const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -258,6 +237,38 @@ async function runInternalCard(
   }
 }
 
+function staleCardReason(manifest: SquadManifest | undefined, card: WorkboardCardRecord): string | undefined {
+  const link = manifest ? workflowLinkOfCard(card) : undefined;
+  if (!manifest || !link || link.squadId !== manifest.id) return undefined;
+  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
+  return staleWorkflowCard(workflow, workflow?.steps.find((entry) => entry.id === link.stepId), card);
+}
+
+function goneAssigneeReason(ctx: BoardAdapterContext, agentId: string): string | undefined {
+  const hostConfig = ctx.readHostConfig?.() ?? ctx.hostConfig;
+  return ctx.manifest ? cardAssigneeGoneReason(ctx.manifest, hostConfig, agentId, ctx.squadForMember) : deletedHostAgentReason(hostConfig, agentId);
+}
+
+async function blockOrphanInternalCard(withBoard: BoardTx, boardId: string, cardId: string, reason: string, now: () => number): Promise<void> {
+  await withBoard(boardId, async (cards) => {
+    const idx = cards.findIndex((entry) => entry.id === cardId);
+    const card = idx === -1 ? undefined : cards[idx];
+    const meta = asRecord(card?.metadata);
+    if (!card || meta?.archivedAt !== undefined || !QUEUED_STATUSES.has(String(card.status)) || isApprovalHeld(card) || isDirectWorkflowCard(card)) {
+      return { result: { ok: true, value: undefined } };
+    }
+    const at = now();
+    const comments = [...(Array.isArray(meta?.comments) ? meta.comments : []), { id: randomUUID(), body: reason, createdAt: at }];
+    const next = [...cards];
+    next[idx] = {
+      ...card, status: "blocked", updatedAt: nextRevision(card.updatedAt, at),
+      metadata: mergeMetadata(card.metadata, { automation: { summary: clipSummary(reason) }, comments }),
+      events: appendEvent(card, { kind: "moved", fromStatus: typeof card.status === "string" ? card.status : "todo", toStatus: "blocked", at }),
+    };
+    return { result: { ok: true, value: undefined }, save: next };
+  });
+}
+
 async function startInternalCard(
   ctx: BoardAdapterContext,
   boardsDir: string,
@@ -271,10 +282,16 @@ async function startInternalCard(
   if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
   const manifest = ctx.manifest;
   const strict = manifest?.modelRouting === "local-only";
-  const checkedAgent = typeof found.card.agentId === "string" ? found.card.agentId.trim() : found.card.agentId;
+  const checkedAgent = typeof found.card.agentId === "string" ? found.card.agentId.trim() : "";
+  const preStale = staleCardReason(manifest, found.card);
+  if (preStale) return refused(preStale);
+  if (checkedAgent && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card) && !isDirectWorkflowCard(found.card)) {
+    const preGone = goneAssigneeReason(ctx, checkedAgent);
+    if (preGone) return refused(preGone);
+  }
   const sharedWorkflow = isSharedWorkflowCard(manifest, found.card, checkedAgent);
   let verifiedAgent: string | undefined;
-  if (manifest && (strict || sharedWorkflow) && typeof checkedAgent === "string" && checkedAgent && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
+  if (manifest && (strict || sharedWorkflow) && checkedAgent && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
     try {
       // Resolve the live route at dispatch, including when a parent releases this card later.
       const { verifyLocalCardRoute, verifySharedRunnerRoute } = await import("../squad/routing/model-routing.js");
@@ -303,10 +320,14 @@ async function startInternalCard(
     if (waiting.length > 0) return { result: refused(`Card ${cardId} waits on parent card(s): ${waiting.join(", ")}.`) };
     const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
     if (!agentId) return { result: refused(`Card ${cardId} has no assigned agentId.`) };
+    const stale = staleCardReason(manifest, card);
+    if (stale) return { result: refused(stale) };
     const liveSharedWorkflow = isSharedWorkflowCard(manifest, card, agentId);
     if ((strict || sharedWorkflow || liveSharedWorkflow) && verifiedAgent !== agentId) {
       return { result: refused(`Card ${cardId} changed before its runner was verified. Refresh and retry.`) };
     }
+    const gone = goneAssigneeReason(ctx, agentId);
+    if (gone) return { result: refused(gone) };
     if (ctx.canStartCard && QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card)) {
       const check = await ctx.canStartCard(card);
       if (!check.ok) return { result: refused(check.reason) };
@@ -429,6 +450,48 @@ function createBoardCardLocator(boardsDir: string) {
     return undefined;
   };
   return { cardBoards, indexCards, locateCard };
+}
+
+async function dispatchInternalBoard(
+  ctx: BoardAdapterContext,
+  withBoard: BoardTx,
+  readRecoverableCards: (boardId: string, advance?: boolean, share?: boolean) => Promise<HostReply<WorkboardCardRecord[]>>,
+  startCard: (cardId: string) => Promise<HostReply<void>>,
+  now: () => number,
+  boardId: string,
+): Promise<HostReply<WorkboardDispatchReply>> {
+  if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
+  try {
+    const all = await readRecoverableCards(boardId, false);
+    if (!all.ok) return all;
+    const byId = new Map(all.value.map((card) => [String(card.id), card]));
+    const ready = all.value.filter((card) =>
+      asRecord(card.metadata)?.archivedAt === undefined &&
+      QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && !isDirectWorkflowCard(card) &&
+      cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+    );
+    const started: string[] = [];
+    const startFailures: Array<{ cardId: string; error: string }> = [];
+    for (const card of ready) {
+      const cardId = String(card.id);
+      const stale = staleCardReason(ctx.manifest, card);
+      if (stale) {
+        startFailures.push({ cardId, error: stale });
+        continue;
+      }
+      const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
+      const gone = goneAssigneeReason(ctx, agentId);
+      if (gone) {
+        await blockOrphanInternalCard(withBoard, boardId, cardId, gone, now);
+        startFailures.push({ cardId, error: gone });
+        continue;
+      }
+      const res = await startCard(cardId);
+      if (res.ok) started.push(cardId);
+      else startFailures.push({ cardId, error: res.errors.join("; ") });
+    }
+    return { ok: true, value: { started, startFailures } };
+  } catch (error) { return refused(formatErrorMessage(error)); }
 }
 
 export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort {
@@ -598,27 +661,8 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
     startCard: (cardId) =>
       startInternalCard(ctx, boardsDir, withBoard, locateCard, now, (id) => port.dispatch(id), cardId),
 
-    async dispatch(boardId): Promise<HostReply<WorkboardDispatchReply>> {
-      if (!validBoardId(boardId)) return refused(`Invalid internal board id: ${JSON.stringify(boardId)}`);
-      try {
-        const all = await readRecoverableCards(boardId, false);
-        if (!all.ok) return all;
-        const byId = new Map(all.value.map((card) => [String(card.id), card]));
-        const ready = all.value.filter((card) =>
-          asRecord(card.metadata)?.archivedAt === undefined &&
-          QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && !isDirectWorkflowCard(card) &&
-          cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
-        );
-        const started: string[] = [];
-        const startFailures: Array<{ cardId: string; error: string }> = [];
-        for (const card of ready) {
-          const res = await port.startCard(String(card.id));
-          if (res.ok) started.push(String(card.id));
-          else startFailures.push({ cardId: String(card.id), error: res.errors.join("; ") });
-        }
-        return { ok: true, value: { started, startFailures } };
-      } catch (error) { return refused(formatErrorMessage(error)); }
-    },
+    dispatch: (boardId) =>
+      dispatchInternalBoard(ctx, withBoard, readRecoverableCards, (id) => port.startCard(id), now, boardId),
 
     putAttachment: (input) => putInternalAttachment(boardsDir, withBoard, locateCard, now, input),
 

@@ -1,6 +1,7 @@
 // Workflow step keys, run numbers, the approval gate and the step card, shared by the tab,
 // squad_assign, the tool-call gate and the Lobster export.
 import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
 import path from "node:path";
 
 import { resolveStateDir } from "../../api.js";
@@ -11,6 +12,7 @@ import type { LedgerWorkflowApproval } from "../ledger/store.js";
 import { withWriteLock } from "../memory/fact-file.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import { executionOwnerExited } from "../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
@@ -18,11 +20,12 @@ import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
 import { fail, type Failure } from "../values.js";
-import { isDirectWorkflowCard, parseWorkflowCardKey, workflowCardKey, workflowLinkOfCard, type WorkflowBoardCard } from "./workflow-card-link.js";
-import { recordedWorkflowRevision, workflowRevision, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
+import { isDirectWorkflowCard, parseWorkflowCardKey, workflowCardKey, workflowHandoffLink, workflowLinkOfCard, type WorkflowBoardCard } from "./workflow-card-link.js";
+import type { DirectActiveRun, DirectRunIdentity, SavedDirectApproval } from "./direct/direct-state.js";
+import { recordedWorkflowRevision, staleWorkflowCard, workflowRevision, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
 
 export { parseWorkflowCardKey, workflowCardKey, type WorkflowBoardCard } from "./workflow-card-link.js";
-export { recordedWorkflowRevision, workflowRevision } from "./workflow-revision.js";
+export { recordedWorkflowRevision, staleWorkflowCard, workflowRevision } from "./workflow-revision.js";
 
 export const WORKFLOW_DONE_STATUSES = ["done"];
 
@@ -44,6 +47,12 @@ export function isWorkflowApprovalHeld(card: { status?: unknown; labels?: unknow
 
 /** A card Workboard can still start: not begun and not blocked. */
 export const isQueuedStatus = (status: unknown): boolean => status === "todo" || status === "ready" || status === "backlog";
+
+/** True when a Direct mirror or Lobster handoff card represents an active (non-terminal) step. */
+export function isActiveEngineCard(card: WorkflowBoardCard): boolean {
+  return card.status === "running" || isWorkflowApprovalHeld(card) || isQueuedStatus(card.status) ||
+    card.status === "triage" || card.status === "review";
+}
 
 /** Workboard accepts unfinished parents on scheduled cards and keeps them held without a dispatch time. */
 export function workflowHoldStatus(parents: readonly string[], doneCardIds: ReadonlySet<string>): NonNullable<SquadCardSpec["status"]> {
@@ -180,18 +189,81 @@ export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflo
   return workflow.steps.every((step) => manual.has(step.id) || found.has(step.id)) ? next() : currentRun(latest, workflow);
 }
 
+export type DirectCheckpointsSnapshot = {
+  running?: readonly DirectRunIdentity[];
+  approvals: readonly SavedDirectApproval[];
+  interrupted: readonly DirectRunIdentity[];
+  active?: readonly DirectActiveRun[];
+};
+
+function directCheckpointConflict(workflowId: string, checkpoints: DirectCheckpointsSnapshot | undefined): string | undefined {
+  if (!checkpoints) return undefined;
+  const active = checkpoints.active?.find((entry) => entry.workflowId === workflowId);
+  if (active) {
+    if (active.status === "running") return `Workflow ${workflowId} already has an active Direct run (${active.runId}). Wait for it to finish before starting another run.`;
+    if (active.status === "needs_approval") return `Workflow ${workflowId} already has a Direct run awaiting approval (${active.runId}). Approve or cancel it before starting another run.`;
+    return `Workflow ${workflowId} has an interrupted Direct run (${active.runId}). Review and cancel it before starting another run.`;
+  }
+  const running = checkpoints.running?.find((entry) => entry.workflowId === workflowId);
+  if (running) return `Workflow ${workflowId} already has an active Direct run (${running.runId}). Wait for it to finish before starting another run.`;
+  const approval = checkpoints.approvals.find((entry) => entry.workflowId === workflowId);
+  if (approval) return `Workflow ${workflowId} already has a Direct run awaiting approval (${approval.runId}). Approve or cancel it before starting another run.`;
+  const interrupted = checkpoints.interrupted.find((entry) => entry.workflowId === workflowId);
+  if (interrupted) return `Workflow ${workflowId} has an interrupted Direct run (${interrupted.runId}). Review and cancel it before starting another run.`;
+  return undefined;
+}
+
+/**
+ * Checks whether `(manifest.id, workflow.id)` already has an unfinished run on any engine:
+ * non-terminal Direct checkpoints, open Lobster handoff cards, active Direct mirror cards,
+ * or (unless `allowWorkboard` is set) unfinished / partially-carded Workboard runs.
+ */
+export function activeWorkflowRunConflict(
+  manifest: SquadManifest,
+  workflow: SquadWorkflow,
+  cards: readonly WorkflowBoardCard[],
+  directCheckpoints?: DirectCheckpointsSnapshot,
+  options?: { allowWorkboard?: boolean },
+): string | undefined {
+  const checkpointConflict = directCheckpointConflict(workflow.id, directCheckpoints);
+  if (checkpointConflict) return checkpointConflict;
+  for (const card of cards) {
+    if ((card.metadata as { archivedAt?: unknown } | undefined)?.archivedAt !== undefined) continue;
+    if (typeof card.status === "string" && WORKFLOW_DONE_STATUSES.includes(card.status)) continue;
+    const handoff = workflowHandoffLink(card);
+    if (!handoff || handoff.squadId !== manifest.id || handoff.workflowId !== workflow.id) continue;
+    if (!("run" in handoff)) {
+      if (isActiveEngineCard(card)) {
+        return `Workflow ${workflow.id} already has an open Lobster run (${handoff.runKey}, step ${handoff.stepId}). Finish or archive it before starting another run.`;
+      }
+      continue;
+    }
+    const direct = isDirectWorkflowCard(card, handoff);
+    if (direct) {
+      if (isActiveEngineCard(card)) {
+        return `Workflow ${workflow.id} already has an active Direct run (run ${handoff.run}, step ${handoff.stepId}). Finish or cancel it before starting another run.`;
+      }
+      continue;
+    }
+    if (!options?.allowWorkboard) {
+      return `Workflow ${workflow.id} already has an unfinished Workboard run (run ${handoff.run}, step ${handoff.stepId}). Finish or archive it before starting another run.`;
+    }
+  }
+  if (!options?.allowWorkboard) {
+    const state = workflowRunState(manifest, workflow, cards);
+    if (state.cards.size > 0) {
+      return `Workflow ${workflow.id} already has an unfinished Workboard run (run ${state.run}). Finish or archive its remaining steps before starting another run.`;
+    }
+  }
+  return undefined;
+}
+
 export type WorkflowStepGate =
   | { state: "open" }
   | { state: "waiting"; waitingOn: string[] }
   | { state: "needs-approval" }
   | { state: "stale"; error: string }
   | { state: "unavailable"; error: string };
-
-export function staleWorkflowCard(workflow: SquadWorkflow | undefined, step: SquadWorkflowStep | undefined, card: WorkflowBoardCard): string | undefined {
-  if (!workflow || !step || recordedWorkflowRevision([card]) !== workflowRevision(workflow)) {
-    return "This card no longer matches the saved workflow. Restore its revision before restarting.";
-  }
-}
 
 export function workflowStepGate(input: {
   manifest: SquadManifest;
@@ -346,6 +418,47 @@ export function buildWorkflowStepCardSpec(input: {
     ...(inputs.length ? { handoffInputs: inputs } : {}),
   };
   return { ok: true, spec };
+}
+
+export function squadLobsterStateDir(squadId: string): string {
+  return path.join(resolveStateDir(), "clawsquads", "lobster", squadId);
+}
+
+export function activeLobsterMarkerPath(stateDir: string, workflowId: string): string {
+  return path.join(stateDir, "active", `${createHash("sha256").update(workflowId).digest("hex")}.json`);
+}
+
+/** Detects an active in-flight Lobster run marker (live process) or open Lobster approval checkpoint. */
+export async function openLobsterRunConflict(
+  stateDir: string | undefined,
+  squadId: string,
+  workflowId: string,
+  allowedRevision?: string,
+): Promise<string | undefined> {
+  const dir = stateDir ?? squadLobsterStateDir(squadId);
+  const markerPath = activeLobsterMarkerPath(dir, workflowId);
+  const rawMarker = await fs.readFile(markerPath, "utf8").catch(() => undefined);
+  if (rawMarker) {
+    try {
+      const marker = JSON.parse(rawMarker) as { ownerPid?: unknown; ownerStartedAt?: unknown };
+      if (!executionOwnerExited(marker)) return `Workflow ${workflowId} already has an active Lobster run. Wait for it to finish before starting another run.`;
+    } catch { /* Corrupted marker: clean up. */ }
+    await fs.rm(markerPath, { force: true }).catch(() => undefined);
+  }
+  const files = await fs.readdir(path.join(dir, "checkpoints")).catch(() => [] as string[]);
+  for (const name of files) {
+    if (!name.endsWith(".json")) continue;
+    const raw = await fs.readFile(path.join(dir, "checkpoints", name), "utf8").catch(() => undefined);
+    if (!raw) continue;
+    try {
+      const cp = JSON.parse(raw) as { squadId?: unknown; workflowId?: unknown; revision?: unknown };
+      if (cp.squadId === squadId && cp.workflowId === workflowId) {
+        if (allowedRevision && cp.revision === allowedRevision) continue;
+        return `Workflow ${workflowId} already has a Lobster run awaiting approval. Approve or cancel it before starting another run.`;
+      }
+    } catch { /* Ignore damaged checkpoint files. */ }
+  }
+  return undefined;
 }
 
 /** Releases a held step's card once its approval is recorded: back to todo, without the approval label. */

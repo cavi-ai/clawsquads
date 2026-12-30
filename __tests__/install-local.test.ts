@@ -58,6 +58,8 @@ async function fakeCheckout(root: string): Promise<string> {
   await fs.writeFile(path.join(src, "templates", "builder", "CLAW.md"), "---\n{}\n---\n");
   await fs.mkdir(path.join(src, "dashboards"), { recursive: true });
   await fs.writeFile(path.join(src, "dashboards", "overview.json"), "{}\n");
+  await fs.mkdir(path.join(src, "docs"), { recursive: true });
+  await fs.writeFile(path.join(src, "docs", "principles.md"), "# Canonical principles\n");
   await fs.writeFile(path.join(src, "LICENSE"), "MIT\n");
   await fs.writeFile(path.join(src, "README.md"), "# x\n");
   // Must not be staged: sources, tests, and a pnpm store the host's boundary scan refuses.
@@ -89,11 +91,12 @@ describe("bin/install-local --stage-only", () => {
 
     const staged = (await fs.readdir(stage)).filter((name) => !name.startsWith(".")).sort();
     expect(staged).toEqual(
-      expect.arrayContaining(["LICENSE", "README.md", "assets", "dist", "openclaw.plugin.json", "package.json", "presets", "skins", "skills", "skills-operator", "templates", "dashboards"]),
+      expect.arrayContaining(["LICENSE", "README.md", "assets", "dist", "docs", "openclaw.plugin.json", "package.json", "presets", "skins", "skills", "skills-operator", "templates", "dashboards"]),
     );
     expect(staged).not.toContain("src");
     expect(staged).not.toContain("__tests__");
     await expect(fs.stat(path.join(stage, "assets", "clawsquads-pincer.svg"))).resolves.toBeTruthy();
+    await expect(fs.stat(path.join(stage, "docs", "principles.md"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(stage, "dist", "src", "cli.js"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(stage, "dist", "control-ui", "index.js"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(stage, "dist", "control-ui", "index.css"))).resolves.toBeTruthy();

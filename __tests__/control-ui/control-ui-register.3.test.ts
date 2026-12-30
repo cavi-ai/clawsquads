@@ -537,6 +537,9 @@ describe("registerControlUiPanel: panel/action route", () => {
     // fetches the SYNC facts (board-sync/memory-sync), each an extra `run` call beyond "workboard
     // dispatch" itself — a one-shot mock would starve one of those calls and 500 the route.
     const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>(async (args) => {
+      if (args[0] === "workboard" && args[1] === "list") {
+        return ok(JSON.stringify({ cards: [] }));
+      }
       if (args[0] === "workboard" && args[1] === "dispatch") {
         return ok(JSON.stringify({ started: ["c1"], startFailures: [] }));
       }
@@ -568,11 +571,9 @@ describe("registerControlUiPanel: panel/action route", () => {
     expect(body.snapshot.configured).toBe(true);
   });
 
-  it("saves set-identity and reports member docs it could not update", async () => {
+  it("saves set-identity without writing into the member workspace", async () => {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "panel-identity-docs-"));
-    // A file where the member skill folder goes makes the docs write fail.
-    await fs.writeFile(path.join(workspace, "skills"), "", "utf8");
-    const { get, post, logged } = actionHarness({ hostConfig: { agents: { entries: { "member-one": { workspace } } } } });
+    const { get, post } = actionHarness({ hostConfig: { agents: { entries: { "member-one": { workspace } } } } });
     const nonce = await mintedNonce(get);
     const res = fakeRes();
     await post.handler(
@@ -582,8 +583,9 @@ describe("registerControlUiPanel: panel/action route", () => {
     expect(res.res.statusCode).toBe(200);
     const body = JSON.parse(res.res.body);
     expect(body.ok).toBe(true);
-    expect(body.warnings).toEqual([expect.stringContaining("Member docs not updated: member-one: ")]);
-    expect(logged.some((line) => line.includes("member docs not updated: member-one: "))).toBe(true);
+    expect(body.warnings ?? []).toEqual([]);
+    expect(await fs.readdir(workspace)).toEqual([]);
+    await fs.rm(workspace, { recursive: true, force: true });
   });
 
   it("answers a runner failure 500 with one plain sentence, and logs the message", async () => {

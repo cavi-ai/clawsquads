@@ -10,6 +10,7 @@ import type { WorkboardPort } from "../host/host-port.js";
 import { resolveBoardPort } from "./adapters/index.js";
 import { availableLocalModel, strictHostRoute } from "../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
+import { cardAssigneeGoneReason } from "../host/host-sandbox.js";
 import { REVIEW_PRIORITIES, type BranchReviewComment, type CardBranchPort, type LedgerCardBranch } from "../ledger/ports/card-branches.js";
 import type { AgentRunPort, LedgerStatus, RunPort } from "../ledger/ledger-types.js";
 import type { ReviewOutcomePort } from "../ledger/ports/review-outcomes.js";
@@ -221,6 +222,11 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   };
   if (typeof card.updatedAt !== "number") {
     return returnFailed("Workboard did not report the review card's revision, so the card was not sent back.");
+  }
+  const assignee = typeof card.agentId === "string" ? card.agentId : row.member;
+  const assigneeGone = cardAssigneeGoneReason(manifest, deps.readHostConfig?.(), assignee, deps.squadForMember);
+  if (assigneeGone) {
+    return returnFailed(`the card was not sent back: ${assigneeGone}`);
   }
   const sentBack = `sent back, round ${nextRound} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then call workboard_complete again.`;
   const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];

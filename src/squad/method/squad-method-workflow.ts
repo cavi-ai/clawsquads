@@ -1,4 +1,5 @@
 // The team method, part: workflows, the board and the shared memory.
+import { deletedHostAgentReason } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, listProjects, listSharedMembers, listWorkflows } from "../../manifest/squad-manifest.js";
 import { openShellHandoffIssues } from "../../workflow/artifacts.js";
 import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
@@ -157,9 +158,16 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
         ...listFirstClassMembers(m).map((member) => member.id),
         ...listSharedMembers(m).map((ref) => ref.id),
       ]);
+      const hostAgentIds = hostIds(ctx);
       for (const assignee of board.cardAssignees) {
         if (!memberIds.has(assignee)) {
           out.push({ path: "", message: `a card is assigned to ${JSON.stringify(assignee)}, who is no longer a member of this squad` });
+          continue;
+        }
+        if (deletedHostAgentReason(ctx.hostConfig, assignee)) {
+          out.push({ path: "", message: `a card is assigned to ${JSON.stringify(assignee)}, which is missing from OpenClaw agents config` });
+        } else if (hostAgentIds && !hostAgentIds.has(assignee)) {
+          out.push({ path: "", message: `a card is assigned to ${JSON.stringify(assignee)}, who has no matching host agent` });
         }
       }
       return out;

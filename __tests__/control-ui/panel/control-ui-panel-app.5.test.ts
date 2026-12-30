@@ -46,7 +46,7 @@ describe("drawerSections (T4)", () => {
     };
     expect(drawerSections(form)).toEqual({
       simple: ["id", "purpose", "model"],
-      advanced: ["domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"],
+      advanced: ["allowedModels", "domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"],
     });
   });
 

@@ -15,14 +15,13 @@ import { liveSwapRefusal } from "../../host/gateway-active-work.js";
 import { listHostModelsFull } from "../../squad/health/squad-doctor.js";
 import { generateSquadOpenShellPolicies } from "../../host/openshell/openshell-policy.js";
 import { ASYNC_PANEL_ACTIONS, MAX_EDIT_BODY_BYTES } from "./constants.js";
-import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import { asRecord, fail, handlerError } from "../../values.js";
 import { answerFailure, denyNonce, json, readPanelPost } from "./http-helpers.js";
 import { answerSquadlessAction } from "./squadless-actions.js";
 import type { PanelActionBody, PanelActionReply, PanelRouteContext, RouteHandler } from "./types.js";
 
 const BOARD_WRITE_ACTIONS = new Set([
-  "assign", "card-start", "card-approve", "card-retry", "card-return", "review-run", "review-discard", "dispatch",
+  "assign", "card-start", "card-approve", "card-retry", "card-return", "card-reassign", "review-run", "review-discard", "dispatch",
   "workflow-start", "workflow-approve", "workflow-lobster-run", "workflow-lobster-resume",
   "workflow-engine-run", "workflow-engine-resume", "dashboard-design", "skin-design", "avatar-pack-design",
 ]);
@@ -232,12 +231,6 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       if (saved.ok && parsed.action === "set-identity") {
         registry.invalidate();
         ctx.expireCatalog();
-        const latest = getManifest() ?? current;
-        const { failures } = await syncSquadMemberDocs(latest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
-        if (failures.length) {
-          for (const failure of failures) ctx.warn(`clawsquads: member docs not updated: ${failure}`);
-          return { ...saved, warnings: failures.map((failure) => `Saved. Member docs not updated: ${failure}`) };
-        }
       } else if (parsed.action === "model-suggest-apply") {
         registry.invalidate();
         ctx.expireCatalog();

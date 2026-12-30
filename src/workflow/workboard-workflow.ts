@@ -7,7 +7,7 @@ import { str } from "../actions/helpers.js";
 import { asRecord, fail, failureText } from "../values.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import { cliGitPort } from "../host/git-port.js";
-import { deletedWorkflowRunnerReason } from "../host/host-sandbox.js";
+import { deletedHostAgentReason, deletedWorkflowRunnerReason } from "../host/host-sandbox.js";
 import { atomicWrite } from "../memory/fact-file.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listProjects, listWorkflows, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../manifest/squad-manifest.js";
@@ -20,11 +20,14 @@ import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
 import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
+import { readDirectRunCheckpointsForWorkflow } from "./direct/direct-state.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
 import {
+  activeWorkflowRunConflict,
   approvalBinding,
   approvalKey,
   heldApproval,
+  openLobsterRunConflict,
   recordedWorkflowRevision,
   workflowRevision,
   type WorkflowBoardCard,
@@ -121,6 +124,48 @@ function planWorkflowHolds(input: {
   return { ok: true as const, heldSteps, awaitingApproval, pendingApprovals, unavailableApproval };
 }
 
+async function prepareExistingStepCard(input: {
+  deps: PanelActionDeps;
+  port: ReturnType<typeof resolveBoardPort>["port"];
+  usePort: boolean;
+  hostConfig: unknown;
+  step: SquadWorkflowStep;
+  existing: WorkflowRunState["cards"] extends Map<string, infer V> ? V : never;
+  card: WorkflowBoardCard | undefined;
+  parents: string[];
+  doneCardIds: ReadonlySet<string>;
+  held: boolean;
+  approved: ReadonlySet<string>;
+  rememberCard: (cardId: string) => void;
+}): Promise<
+  | { ok: false; error: string }
+  | { ok: true; startFailure?: string; startable?: { stepId: string; cardId: string; parents: string[]; agentId?: string } }
+> {
+  const { deps, port, usePort, hostConfig, step, existing, card, parents, doneCardIds, held, approved, rememberCard } = input;
+  if (!existing.archived && !doneCardIds.has(existing.id)) rememberCard(existing.id);
+  if (held || existing.archived) return { ok: true };
+  if (existing.awaitingApproval && !approved.has(step.id)) return { ok: false, error: "The held card no longer matches this workflow approval." };
+  const cardAgentId = typeof card?.agentId === "string" && card.agentId.trim() ? card.agentId.trim() : step.runner;
+  const missingAgent = deletedHostAgentReason(hostConfig, cardAgentId);
+  if (missingAgent && (existing.awaitingApproval || isQueuedStatus(existing.status))) {
+    return { ok: false, error: `step ${step.id}: ${missingAgent}` };
+  }
+  if (!usePort && (existing.awaitingApproval || (isQueuedStatus(existing.status) && parents.every((id) => doneCardIds.has(id))))) {
+    const issue = cardConfinementIssue(card, hostConfig);
+    if (issue) return { ok: true, startFailure: issue };
+  }
+  if (existing.awaitingApproval) {
+    const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway, port);
+    if (!released.ok) return { ok: false, error: `step ${step.id}: ${failureText(released)}` };
+  }
+  if (existing.awaitingApproval || isQueuedStatus(existing.status)) {
+    const access = asRecord(asRecord(asRecord(card?.metadata)?.automation)?.workspaceAccess);
+    const agentId = access?.unrestricted !== false && typeof card?.agentId === "string" ? card.agentId : undefined;
+    return { ok: true, startable: { stepId: step.id, cardId: existing.id, parents, agentId } };
+  }
+  return { ok: true };
+}
+
 async function startVerifiedWorkflow(
   deps: PanelActionDeps,
   manifest: SquadManifest,
@@ -162,6 +207,14 @@ async function startVerifiedWorkflow(
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
+  const lobsterConflict = await openLobsterRunConflict(undefined, manifest.id, workflow.id);
+  if (lobsterConflict) return { ok: false, errors: [lobsterConflict] };
+  const conflict = activeWorkflowRunConflict(
+    manifest, workflow, board.cards,
+    await readDirectRunCheckpointsForWorkflow(manifest, workflow, undefined, (deps.now ?? Date.now)()),
+    { allowWorkboard: true },
+  );
+  if (conflict) return { ok: false, errors: [conflict] };
   const workflowRun = await loadWorkflowRun(manifest, workflow, board.cards);
   const { state } = workflowRun;
   if (state.stale) return { ok: false, errors: [state.stale] };
@@ -254,26 +307,13 @@ async function startVerifiedWorkflow(
       if (existing) {
         cardIdByStep.set(stepId, existing.id);
         reused.push(stepId);
-        if (!existing.archived && !doneCardIds.has(existing.id)) rememberCard(existing.id);
-        if (held || existing.archived) continue;
-        if (existing.awaitingApproval && !approved.has(stepId)) return { ok: false, errors: ["The held card no longer matches this workflow approval."] };
-        const card = byCardId.get(existing.id);
-        if (!usePort && (existing.awaitingApproval || (isQueuedStatus(existing.status) && parents.every((id) => doneCardIds.has(id))))) {
-          const issue = cardConfinementIssue(card, hostConfig);
-          if (issue) {
-            startFailures.push({ stepId, error: issue });
-            continue;
-          }
-        }
-        if (existing.awaitingApproval) {
-          const released = await releaseWorkflowStepCard(deps.run, existing, deps.callGateway, port);
-          if (!released.ok) return { ok: false, errors: [`step ${stepId}: ${failureText(released)}`] };
-        }
-        if (existing.awaitingApproval || isQueuedStatus(existing.status)) {
-          const access = asRecord(asRecord(asRecord(card?.metadata)?.automation)?.workspaceAccess);
-          const agentId = access?.unrestricted !== false && typeof card?.agentId === "string" ? card.agentId : undefined;
-          startable.push({ stepId, cardId: existing.id, parents, agentId });
-        }
+        const prepared = await prepareExistingStepCard({
+          deps, port, usePort, hostConfig, step, existing, card: byCardId.get(existing.id),
+          parents, doneCardIds, held, approved, rememberCard,
+        });
+        if (!prepared.ok) return { ok: false, errors: [prepared.error] };
+        if (prepared.startFailure) startFailures.push({ stepId, error: prepared.startFailure });
+        if (prepared.startable) startable.push(prepared.startable);
         continue;
       }
       if (refusal) {

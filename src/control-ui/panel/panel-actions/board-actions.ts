@@ -2,13 +2,16 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
 import { squadBudgetRefusal } from "../../../ledger/member-budget.js";
-import { deletedHostAgentReason, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
+import type { AgentRunPort, LedgerStatus } from "../../../ledger/ledger-types.js";
+import { cardAssigneeGoneReason, deletedHostAgentReason, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRoute, verifyModelRoutes, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
 import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
 import { resolveBoardPort } from "../../../workboard/adapters/index.js";
+import { blockOrphanedQueuedCards, dispatchBoardWithStaleGuard } from "../../../workboard/advance-hook.js";
+import { reassignBoardCard } from "../../../workboard/card-reassign.js";
 import { unrestrictedWorkboardAgents } from "../../../workboard/adapters/openclaw-board-adapter.js";
 import { cardConfinementIssue, dispatchDiagnostic } from "../../../workboard/dispatch-confinement.js";
 import { buildBoardUpsert } from "../../../workboard/board-spec.js";
@@ -21,9 +24,17 @@ import { str, strArray } from "../../../actions/helpers.js";
 import type { PanelActionDeps, PanelActionResult } from "../../../actions/types.js";
 import { asRecord, fail, failureText } from "../../../values.js";
 
-function boardOps(deps: PanelActionDeps, manifest: SquadManifest) {
+export type CardReassignDeps = Pick<
+  PanelActionDeps,
+  "run" | "callGateway" | "readHostConfig" | "registry" | "workboard" | "boardAdapters" | "boardStateDir" | "now" | "startCard"
+> & {
+  ledger?: AgentRunPort & LedgerStatus;
+  squadForMember?: (id: string) => SquadManifest | null | undefined;
+};
+
+function boardOps(deps: CardReassignDeps, manifest: SquadManifest) {
   const hostConfig = deps.readHostConfig?.();
-  const squadForMember = (id: string) => deps.registry?.byMember(id)?.manifest;
+  const squadForMember = (id: string) => deps.squadForMember?.(id) ?? deps.registry?.byMember(id)?.manifest;
   const { adapterId, port } = resolveBoardPort(manifest, {
     run: deps.run,
     callGateway: deps.callGateway,
@@ -167,7 +178,7 @@ type BoardCard = {
 };
 
 /** The named card from this squad's board list, or the refusal to return. */
-async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action: string, args: Record<string, unknown>): Promise<{ cardId: string; card: BoardCard; cards: BoardCard[] } | { errors: string[] }> {
+async function boardCard(deps: CardReassignDeps, manifest: SquadManifest, action: string, args: Record<string, unknown>): Promise<{ cardId: string; card: BoardCard; cards: BoardCard[] } | { errors: string[] }> {
   const cardId = str(args.cardId)?.trim();
   if (!cardId) {
     return { errors: [`${action} needs cardId`] };
@@ -200,6 +211,9 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
   }
   if (dispatching) {
     const config = deps.readHostConfig?.();
+    const assignee = typeof card.agentId === "string" ? card.agentId.trim() : "";
+    const assigneeGone = assignee ? cardAssigneeGoneReason(manifest, config, assignee, squadForMember) : undefined;
+    if (assigneeGone) return { errors: [assigneeGone] };
     if (link?.squadId === manifest.id && typeof card.agentId === "string" &&
         !listFirstClassMembers(manifest).some((member) => member.id === card.agentId)) {
       try {
@@ -211,7 +225,7 @@ async function boardCard(deps: PanelActionDeps, manifest: SquadManifest, action:
     const issue = await acpDispatchIssue(manifest, [card.agentId], config) ?? (usePort ? undefined : cardConfinementIssue(card, config));
     if (issue) return { errors: [issue] };
   }
-  if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard") {
+  if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard" && action !== "card-reassign") {
     try {
       await verifyLocalCardRoute(manifest, card, deps.run, deps.readHostConfig?.(), deps.callGateway, squadForMember);
     } catch (error) {
@@ -226,10 +240,6 @@ export async function runCardStart(deps: PanelActionDeps, manifest: SquadManifes
   const found = await boardCard(deps, manifest, "card-start", args);
   if ("errors" in found) return { ok: false, errors: found.errors };
   const ops = boardOps(deps, manifest);
-  if (typeof found.card.agentId === "string") {
-    const missingAgent = deletedHostAgentReason(ops.hostConfig, found.card.agentId);
-    if (missingAgent) return fail(missingAgent);
-  }
   const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
   if (reconcile) {
     const updated = await ops.port.updateCard({
@@ -309,10 +319,6 @@ export async function runCardRetry(deps: PanelActionDeps, manifest: SquadManifes
   const expectedUpdatedAt = found.card.updatedAt;
   if (typeof expectedUpdatedAt !== "number" || !Number.isSafeInteger(expectedUpdatedAt)) return { ok: false, errors: ["Workboard did not report the stopped card's revision."] };
   const ops = boardOps(deps, manifest);
-  if (typeof found.card.agentId === "string") {
-    const missingAgent = deletedHostAgentReason(ops.hostConfig, found.card.agentId);
-    if (missingAgent) return fail(missingAgent);
-  }
   const reconcile = cardWorkspaceReconciliation(ops.adapterId, manifest, ops.hostConfig, found.card);
   const moved = reconcile
     ? await ops.port.updateCard({
@@ -450,22 +456,60 @@ export async function runBranchReview(deps: PanelActionDeps, manifest: SquadMani
     : { ok: true, reviewed: result.reviewed.map((row) => ({ cardId: row.cardId, state: row.state })), errors: result.errors };
 }
 
+/** `card-reassign`: reroutes a non-running, non-done, non-held, non-direct card to an active standing or authorized shared member. */
+export async function runCardReassign(
+  deps: CardReassignDeps,
+  manifest: SquadManifest,
+  args: Record<string, unknown>,
+): Promise<PanelActionResult> {
+  const ops = boardOps(deps, manifest);
+  const expectedUpdatedAt = typeof args.expectedUpdatedAt === "number" ? args.expectedUpdatedAt : undefined;
+  return reassignBoardCard(
+    {
+      port: ops.port,
+      run: deps.run,
+      callGateway: deps.callGateway,
+      hostConfig: ops.hostConfig,
+      squadForMember: ops.squadForMember,
+      ledger: deps.ledger,
+      now: deps.now,
+    },
+    manifest,
+    {
+      cardId: str(args.cardId) ?? "",
+      member: str(args.member) ?? "",
+      ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+      ...(str(args.note) !== undefined ? { note: str(args.note) } : {}),
+    },
+  );
+}
+
 export async function runDispatch(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
   if (args.confirm !== true) {
     return { ok: false, errors: ["dispatch needs confirm:true"] };
   }
-  const { port, squadForMember } = boardOps(deps, manifest);
+  const { adapterId, port, hostConfig, squadForMember } = boardOps(deps, manifest);
+  const quarantined = await blockOrphanedQueuedCards(port, manifest, hostConfig, squadForMember);
+  if (quarantined.errors.length) {
+    return { ok: false, errors: quarantined.errors };
+  }
   try {
-    await verifyBoardDispatch(manifest, port, deps.run, deps.readHostConfig?.(), deps.callGateway, squadForMember);
+    await verifyBoardDispatch(manifest, port, deps.run, hostConfig, deps.callGateway, squadForMember, quarantined.cards);
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
-  const dispatched = await port.dispatch(manifest.id);
+  const dispatched = await dispatchBoardWithStaleGuard({
+    adapterId,
+    port,
+    manifest,
+    hostConfig,
+    cards: quarantined.cards,
+  });
   const diagnostic = dispatchDiagnostic(dispatched);
   if (!dispatched.ok) {
     return { ok: false, errors: diagnostic ? [diagnostic] : dispatched.errors };
   }
   const started = Array.isArray(dispatched.value.started) ? dispatched.value.started.length : 0;
   const failures = Array.isArray(dispatched.value.startFailures) ? dispatched.value.startFailures.length : 0;
-  return { ok: true, started, failures, ...(diagnostic ? { diagnostic } : {}) };
+  return { ok: true, started, failures, ...(quarantined.blocked.length ? { blocked: quarantined.blocked.length } : {}), ...(diagnostic ? { diagnostic } : {}) };
 }

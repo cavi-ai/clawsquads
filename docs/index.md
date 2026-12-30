@@ -32,6 +32,7 @@ for cross-squad members, **Members → Staffing & Health** for staffing diagnost
 | --- | --- |
 | [Getting started](getting-started.md) | Prerequisites, install, and your first squad |
 | [Concepts](concepts.md) | Squads, tiers, templates, presets, the brief, Workboard, ledger and library |
+| [Principles](principles.md) | Canonical operating principles for successful and optimal workflows |
 | [Workflows](workflows.md) | Step graphs, approvals, handoffs, runs and scheduling |
 | [Security](security.md) | Sandboxing, network policy, approval gates and local-only routing |
 | [Presets and templates](presets-and-templates.md) | Every bundled preset and stock template |

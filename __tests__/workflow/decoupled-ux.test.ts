@@ -201,7 +201,7 @@ describe("adapter-first workflow engine UX", () => {
     expect(snap.workflowPipelines?.wf1?.lobster).toContain("clawsquads.step");
   });
 
-  it("preserves Workboard history when both engines allocate on the same board", async () => {
+  it("refuses overlapping cross-engine runs and preserves run history sequentially across engines", async () => {
     const { dir, manifest, workflow } = await makeSquad();
     workflow.id = "history";
     const run = async () => ({ code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "step-ok" }] } }), stderr: "" });
@@ -215,7 +215,7 @@ describe("adapter-first workflow engine UX", () => {
     if (!first.ok || first.value.length !== 1) throw new Error("Workboard run was not recorded");
     const history = first.value[0];
 
-    // Direct reserves its number before publishing a mirror. Workboard must see that reservation.
+    // While Direct is running, a concurrent Workboard start on the same workflow is refused.
     const reachedMirror = Promise.withResolvers<void>();
     const releaseMirror = Promise.withResolvers<void>();
     const directBoard = { ...board, async upsertBoard(spec: Parameters<typeof board.upsertBoard>[0]) {
@@ -226,24 +226,28 @@ describe("adapter-first workflow engine UX", () => {
     const nextDirect = runPanelAction({ ...deps, workboard: directBoard }, "workflow-start", { ...args, engine: "direct" });
     try {
       await Promise.race([reachedMirror.promise, nextDirect.then(() => { throw new Error("Direct run never reached its board mirror"); })]);
-      expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 3 });
+      expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" }))
+        .toMatchObject({ ok: false, errors: [expect.stringMatching(/active Direct run.*history-r2/)] });
     } finally {
       releaseMirror.resolve();
       await nextDirect;
     }
     expect(await nextDirect).toMatchObject({ ok: true, run: 2, status: "ok" });
+
+    // Once Direct run 2 finishes, the next Workboard run allocates run 3 and preserves earlier history.
+    expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 3 });
     await drainInternalBoardRuns(manifest.id);
     const cards = await board.listCards(manifest.id);
     if (!cards.ok) throw new Error(cards.errors.join("\n"));
     expect(cards.value.find((card) => card.id === history?.id)).toEqual(history);
     expect(cards.value.map(workflowLinkOfCard)).toEqual([
       { squadId: manifest.id, workflowId: workflow.id, run: 1, stepId: "plan" },
-      { squadId: manifest.id, workflowId: workflow.id, run: 3, stepId: "plan" },
       { squadId: manifest.id, workflowId: workflow.id, run: 2, stepId: "plan", engine: "direct" },
+      { squadId: manifest.id, workflowId: workflow.id, run: 3, stepId: "plan" },
     ]);
   });
 
-  it("keeps an older Workboard approval actionable alongside a newer Direct approval", async ({ onTestFinished }) => {
+  it("refuses a Direct run while a Workboard approval is open, then runs sequentially after approval completes", async ({ onTestFinished }) => {
     const { dir, manifest, workflow } = await makeSquad();
     workflow.id = "parallel-approvals";
     workflow.steps[0]!.approval = { prompt: "Start the plan?" };
@@ -255,13 +259,14 @@ describe("adapter-first workflow engine UX", () => {
     const args = { workflowId: workflow.id };
 
     expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 1 });
-    expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "direct" })).toMatchObject({ ok: true, run: 2, status: "needs_approval" });
+    expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "direct" }))
+      .toMatchObject({ ok: false, errors: [expect.stringMatching(/unfinished Workboard run/)] });
+
     const live = await buildLiveData(manifest, {}, { run, workboard: board });
     if (!live.cards.ok) throw new Error(live.cards.reason);
     const [workboardApproval] = live.cards.data.pendingApprovals ?? [];
     expect(workboardApproval).toMatchObject({ ...args, run: 1, stepId: "plan" });
     expect(live.cards.data.workflowRuns).toEqual({ [workflow.id]: 1 });
-    expect(live.directApprovals).toMatchObject([{ ...args, run: 2, stepId: "plan" }]);
 
     const listed = await board.listCards(manifest.id);
     if (!listed.ok || !workboardApproval) throw new Error("Workboard approval was lost");
@@ -269,7 +274,15 @@ describe("adapter-first workflow engine UX", () => {
     expect(await runPanelAction(deps, "workflow-approve", workboardApproval)).toMatchObject({ ok: true, engine: "workboard", run: 1 });
     await drainInternalBoardRuns(manifest.id);
     expect(await board.showCard(workboardApproval.cardId)).toMatchObject({ ok: true, value: { status: "done" } });
+
+    // Once Workboard run 1 completes, Direct allocates run 2 and blocks a concurrent Workboard run until cancelled.
+    expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "direct" })).toMatchObject({ ok: true, run: 2, status: "needs_approval" });
     expect(await loadDirectWorkflowRun(manifest.id, "parallel-approvals-r2")).toMatchObject({ status: "needs_approval" });
+    expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" }))
+      .toMatchObject({ ok: false, errors: [expect.stringMatching(/Direct run.*parallel-approvals-r2/)] });
+    expect(await runPanelAction(deps, "workflow-approve", {
+      ...args, engine: "direct", runId: "parallel-approvals-r2", stepId: "plan", approve: false,
+    })).toMatchObject({ ok: true, status: "cancelled" });
     expect(await runPanelAction(deps, "workflow-start", { ...args, engine: "workboard" })).toMatchObject({ ok: true, run: 3 });
   });
 

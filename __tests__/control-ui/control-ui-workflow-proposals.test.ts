@@ -158,7 +158,7 @@ describe("pending workflow proposals in the tab", () => {
     expect(JSON.parse(r.out.body).snapshot.workflowProposals).toEqual([]);
   });
 
-  it("Approve saves and retires the proposal even when member docs cannot sync", async () => {
+  it("Approve saves and retires the proposal without writing into member workspaces", async () => {
     const workspace = mkdtempSync(path.join(os.tmpdir(), "wf-member-"));
     try {
       await writeFile(path.join(workspace, "skills"), "");
@@ -173,13 +173,15 @@ describe("pending workflow proposals in the tab", () => {
         }), response.io);
 
         expect(response.out.statusCode).toBe(200);
-        expect(JSON.parse(response.out.body)).toMatchObject({
+        const body = JSON.parse(response.out.body);
+        expect(body).toMatchObject({
           ok: true,
-          warnings: [expect.stringContaining("Member docs not updated: member-one: ")],
           snapshot: { workflowProposals: [] },
         });
+        expect(body.warnings).toBeUndefined();
         expect(await store.list(m.id)).toEqual([]);
         expect(JSON.parse(await readFile(manifestPath, "utf8")).workflows).toMatchObject([flow]);
+        expect(await readFile(path.join(workspace, "skills"), "utf8")).toBe("");
       } finally {
         ledger.close();
       }

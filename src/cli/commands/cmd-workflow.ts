@@ -6,7 +6,7 @@ import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confi
 import { validateSquadPipeline } from "../../workflow/lobster/lobster-pipeline.js";
 import { loadLobsterRuntime } from "../../workflow/lobster/lobster-runner.js";
 import { removeSquadWorkflow } from "../../workflow/workflow-apply.js";
-import { cliWorkboardPort } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { validateWorkflowProposal, viewPendingProposals } from "../../workflow/workflow-proposals.js";
 import { refuseCommand, unknownSquadText } from "../cli-output.js";
 import { registerWorkflowEngineCommands } from "./cmd-workflow-engines.js";
@@ -63,7 +63,7 @@ function registerListCommand(scope: WorkflowCommandScope): void {
     });
 }
 
-function registerRemoveCommand(scope: WorkflowCommandScope): void {
+function registerRemoveCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
   const { api, writeJson, registry, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("remove")
@@ -78,7 +78,9 @@ function registerRemoveCommand(scope: WorkflowCommandScope): void {
       if (!workflowSquad(squadId)) return workflowFail(opts, [unknownSquad(squadId)]);
       if (!opts.yes) return workflowFail(opts, [`workflow remove deletes ${workflowId} from squad ${squadId}; pass --yes to confirm`]);
       const removed = await removeSquadWorkflow({
-        registry, run: scope.runClawCommand, workboard: cliWorkboardPort(scope.runClawCommand),
+        registry,
+        run: scope.runClawCommand,
+        workboardFor: (manifest) => boardPortFor(manifest, { run: scope.runClawCommand, hostConfig: readHostConfig(), readOnly: true }),
       }, squadId, workflowId);
       if (!removed.ok) return workflowFail(opts, removed.errors);
       if (opts.json) {
@@ -265,7 +267,7 @@ export function registerWorkflowCommands(command: CliCommand, ctx: CliContext): 
 
   const scope: WorkflowCommandScope = { api, deps, writeJson, registry, workflowProposals, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad };
   registerListCommand(scope);
-  registerRemoveCommand(scope);
+  registerRemoveCommand(scope, readHostConfig);
   registerProposeCommand(scope, readHostConfig);
   registerPendingCommand(scope, readHostConfig);
   registerWithdrawCommand(scope);

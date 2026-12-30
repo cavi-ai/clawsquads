@@ -7,8 +7,10 @@
 import { handoffGuidance } from "../workflow/artifacts.js";
 import {
   listFirstClassMembers,
+  listProjects,
   listSharedMembers,
   type SquadManifest,
+  type SquadProject,
 } from "../manifest/squad-manifest.js";
 import {
   formatEphemeralProfiles,
@@ -36,6 +38,7 @@ export type SquadRoster = {
   self?: string;
   members: SquadRosterEntry[];
   ephemerals: ResolvedEphemeralProfile[];
+  projects: SquadProject[];
 };
 
 /**
@@ -73,6 +76,7 @@ export function buildSquadRoster(manifest: SquadManifest, selfId?: string): Squa
       })),
     ],
     ephemerals: profilesForCaller(manifest, normalizedSelf).map((profile) => resolveEphemeralProfile(manifest, profile)),
+    projects: listProjects(manifest),
   };
 }
 
@@ -92,6 +96,13 @@ export function formatSquadRoster(roster: SquadRoster): string {
       `- ${member.id}${marker} — ${member.tier}${member.role ? `, ${member.role}` : ""}${sharedBadge}${domain}` +
         (member.delegates ? ` · may spawn ${member.delegates.join(", ")}` : ""),
     );
+  }
+  if (roster.projects.length) {
+    lines.push("", "Projects:");
+    for (const project of roster.projects) {
+      lines.push(`- ${project.id}${project.name ? ` (${project.name})` : ""}: ${project.path}`);
+    }
+    lines.push("Project skills live in <project>/.agents/skills.");
   }
   lines.push("", formatEphemeralProfiles(roster.ephemerals));
   return lines.join("\n");

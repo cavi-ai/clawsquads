@@ -652,7 +652,7 @@ export var CHOICES = {
   domain: { source: "domains", mode: "list" },
 };
 export var FIELD_LABELS = {
-  role: "Role", model: "Model", domain: "Domain", extraSharedRoots: "Extra shared roots (comma-separated)",
+  role: "Role", model: "Model", allowedModels: "Allowed models (comma-separated)", domain: "Domain", extraSharedRoots: "Extra shared roots (comma-separated)",
   purpose: "Purpose", thinking: "Thinking", toolsAllow: "Tools allow (comma-separated)",
   toolsDeny: "Tools deny (comma-separated)", skills: "Skills",
   sharedRoots: "Shared roots (comma-separated)", runTimeoutSeconds: "Run timeout (seconds)",

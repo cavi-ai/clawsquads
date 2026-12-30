@@ -17,7 +17,6 @@ import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squ
 import { prepareMemberModels } from "../../squad/routing/member-model-write.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
-import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import { commandErrorMessage } from "../../runners/claws-add-runner.js";
 import { syncBackingIdentity } from "../../runners/identity-set.js";
 import { isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
@@ -33,7 +32,7 @@ function modelSelection(manifest: SquadManifest) {
     manifest.modelRouting,
     manifest.audit?.auditorModel,
     listFirstClassMembers(manifest).map(({ id, source, model }) => [id, source, model]),
-    manifest.ephemerals.map(({ id, model }) => [id, model]),
+    manifest.ephemerals.map(({ id, model, allowedModels }) => [id, model, allowedModels]),
   ];
 }
 
@@ -177,7 +176,7 @@ async function writeSquadManifestEdit(
     hostConfig: ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig,
     openclawWorkboard: ctx.deps.host?.workboard,
   };
-  const currentBoard = resolveBoardPort(current, boardContext);
+  const currentBoard = resolveBoardPort(current, { ...boardContext, readOnly: true });
   const nextAdapter = resolveBoardAdapter(next, boardContext.hostConfig);
   if (!nextAdapter) throw new WorkflowEditError(missingBoardMessage(resolveBoardAdapterId(next, boardContext.hostConfig)));
   if (nextAdapter.id !== currentBoard.adapterId) {
@@ -318,8 +317,6 @@ async function saveSquadEdit(
   ctx.expireLive(edit.manifest);
   ctx.expireLibrary(edit.manifest);
   ctx.expireCatalog();
-  const docFailures = cleanupOnly ? [] : (await syncSquadMemberDocs(edit.manifest, () => ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig)).failures;
-  for (const failure of docFailures) ctx.warn(`clawsquads: member docs not updated: ${failure}`);
   if (workflowId && proposalId && edited) {
     const onDisk = await readSquadManifest(manifestPath).catch(() => undefined);
     if (cleanupOnly && (!onDisk || !isDeepStrictEqual(current, onDisk) || (readDigest && manifestReadDigest(onDisk) !== readDigest))) {
@@ -349,8 +346,7 @@ async function saveSquadEdit(
   } else if (identityErrors.length) {
     json(res, 502, cors, { ok: false, code: "identity-sync", nonce, snapshot, errors: ["Squad saved. Retry the save to sync identities with OpenClaw.", ...identityErrors] });
   } else {
-    const warnings = docFailures.map((failure) => `Saved. Member docs not updated: ${failure}`);
-    json(res, 200, cors, { ok: true, nonce, snapshot, ...(warnings.length ? { warnings } : {}) });
+    json(res, 200, cors, { ok: true, nonce, snapshot });
   }
   return true;
 }

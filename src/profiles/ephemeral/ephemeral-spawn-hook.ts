@@ -22,7 +22,7 @@ import { appliedBackingIssue, hasEphemeralBacking, hasRuntimeToolPolicy, isOwned
 import { findEphemeralProfile, profilesForCaller } from "./ephemeral-profile.js";
 import { formatToolArgRule, SCOPED_LANE_LABEL_PREFIX, type LaneSpawnRequest } from "./lane-runtime-enforce.js";
 import { formatInlineRuntimeSkills, isExplicitSkillPath, resolveRuntimeProfileSkills } from "../profile-skills.js";
-import { ephemeralSpawnIssue, listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { ephemeralSpawnIssue, listFirstClassMembers, profilePermittedModels, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { findNativeAgentClaim, isAuthorizedSharedRef, type SquadRouter } from "../../squad/squad-registry.js";
 import { localSpawnTarget, verifyModelRoutes } from "../../squad/routing/model-routing.js";
 import { exactLaneModel, laneModelIssue, laneModelKey, readReservedLaneModels } from "../../squad/routing/lane-model-policy.js";
@@ -139,6 +139,46 @@ function acpProfileIssue(manifest: SquadManifest, profile: SquadManifest["epheme
   }
 }
 
+export type ProfileSpawnModelResult =
+  | { ok: true; model?: string; overridden: boolean }
+  | { ok: false; reason: string };
+
+/**
+ * Resolves the model for a profile spawn.
+ * - Without `allowedModels`: `profile.model` pins; omitted inherits.
+ * - With `allowedModels`: caller's `requested` must match the unique permitted set
+ *   `[...(profile.model ? [profile.model] : []), ...profile.allowedModels]` (canonical `laneModelKey`
+ *   when exact), or the spawn is blocked cleanly; omitted defaults to `profile.model ?? profile.allowedModels[0]`.
+ */
+export function resolveProfileSpawnModel(
+  profile: Pick<SquadEphemeral, "id" | "model" | "allowedModels">,
+  requested: unknown,
+): ProfileSpawnModelResult {
+  if (!profile.allowedModels?.length) {
+    return { ok: true, ...(profile.model !== undefined ? { model: profile.model } : {}), overridden: false };
+  }
+  const permitted = profilePermittedModels(profile);
+  if (requested === undefined) {
+    return { ok: true, model: profile.model ?? profile.allowedModels[0], overridden: false };
+  }
+  if (typeof requested !== "string" || !requested.trim()) {
+    return {
+      ok: false,
+      reason: `Model override for ephemeral profile ${JSON.stringify(profile.id)} must be a non-empty model key. Allowed models: ${permitted.join(", ")}.`,
+    };
+  }
+  const trimmed = requested.trim();
+  const reqKey = exactLaneModel(trimmed) ? laneModelKey(trimmed) : trimmed;
+  const matched = permitted.find((entry) => (exactLaneModel(entry) ? laneModelKey(entry) : entry) === reqKey);
+  if (!matched) {
+    return {
+      ok: false,
+      reason: `Model ${JSON.stringify(trimmed)} is not allowed for ephemeral profile ${JSON.stringify(profile.id)}. Allowed models: ${permitted.join(", ")}.`,
+    };
+  }
+  return { ok: true, model: matched, overridden: true };
+}
+
 export function decideSpawn(
   manifest: SquadManifest | null,
   params: Record<string, unknown>,
@@ -172,11 +212,13 @@ export function decideSpawn(
   // policy, and the caller already opted in by labelling the spawn.
   const next: Record<string, unknown> = { ...params };
   const applied: string[] = [];
-  const { agentId, model, thinking, runTimeoutSeconds } = profile.applied;
+  const { agentId, thinking, runTimeoutSeconds } = profile.applied;
   const member = listFirstClassMembers(manifest).find((entry) => entry.id === callerId);
   const access = ephemeralSpawnIssue(profile, member);
   if (access) return { kind: "block", reason: access };
   const rawProfile = manifest.ephemerals.find((entry) => entry.id === profile.id)!;
+  const modelChoice = resolveProfileSpawnModel(rawProfile, params.model);
+  if (!modelChoice.ok) return { kind: "block", reason: modelChoice.reason };
   if (params.runtime === "acp" || (params.runtime === undefined && rawProfile.runtime === "acp")) {
     const issue = acpProfileIssue(manifest, rawProfile);
     if (issue) return { kind: "block", reason: issue };
@@ -213,9 +255,9 @@ export function decideSpawn(
     if (skills) applied.push("skills");
     if (toolBounds) applied.push("tools");
   }
-  if (model !== undefined) {
-    next.model = model;
-    applied.push(`model=${model}`);
+  if (modelChoice.model !== undefined) {
+    next.model = modelChoice.model;
+    applied.push(`model=${modelChoice.model}`);
   }
   if (thinking !== undefined) {
     next.thinking = thinking;
@@ -405,7 +447,9 @@ export function registerEphemeralSpawnHook(
           const config = deps.readHostConfig?.();
           const configured = configuredAgentModel(config, agentId);
           const child = configuredChildModel(config, agentId)?.model;
-          const model = claim.member.model ?? params.model ?? configured;
+          const modelChoice = resolveProfileSpawnModel(claim.member, params.model);
+          if (!modelChoice.ok) return { block: true, blockReason: modelChoice.reason };
+          const model = modelChoice.model ?? params.model ?? configured;
           const policy = checkLaneModelPolicy(deps, agentId, model, params);
           if (policy && "block" in policy) return policy;
           if (model === undefined) {

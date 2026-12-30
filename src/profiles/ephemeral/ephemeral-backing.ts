@@ -39,6 +39,7 @@ export type EphemeralBacking = {
   toolsAllow: string[];
   toolsDeny?: string[];
   model?: string;
+  allowedModels?: string[];
   skills?: string[];
   persona?: string;
   avatar?: string;
@@ -124,6 +125,7 @@ export function listEphemeralBackings(manifest: SquadManifest): EphemeralBacking
       toolsAllow: [...allow],
       ...(deny.length ? { toolsDeny: [...deny] } : {}),
       ...(ephemeral.model ? { model: ephemeral.model } : {}),
+      ...(ephemeral.allowedModels?.length ? { allowedModels: [...ephemeral.allowedModels] } : {}),
       ...(ephemeral.skills?.length ? { skills: [...ephemeral.skills] } : {}),
       ...(ephemeral.persona ? { persona: ephemeral.persona } : {}),
       ...(ephemeral.identity?.avatar ? { avatar: ephemeral.identity.avatar } : {}),
@@ -183,9 +185,10 @@ export async function addBackingAgents(
     if (known.has(backing.agentId)) {
       existing.push(backing.agentId);
     } else {
+      const initialModel = backing.model ?? backing.allowedModels?.[0];
       const added = await run([
         "agents", "add", backing.agentId, "--non-interactive", "--workspace", backing.workspace,
-        ...(backing.model ? ["--model", backing.model] : []),
+        ...(initialModel ? ["--model", initialModel] : []),
         "--json",
       ]);
       if (added.code !== 0) {
@@ -386,13 +389,14 @@ export function applyBackingConfig(
     }
     // An attached host retains model authority. Fully managed backings may pin a missing primary
     // without replacing an operator-selected route or dropping effective fallbacks.
-    if (canInitializeRoute && !backing.requiresExplicitApproval && exactLaneModel(backing.model) && !configuredModel(target.model)) {
+    const initialModel = backing.model ?? backing.allowedModels?.[0];
+    if (canInitializeRoute && !backing.requiresExplicitApproval && exactLaneModel(initialModel) && !configuredModel(target.model)) {
       const fallbacks = hostModelFallbacks(draft, backing.agentId);
       if (!fallbacks) throw new Error(`Cannot verify the existing model fallbacks for ${backing.agentId}.`);
       const ownModel = recordOrEmpty(target.model);
       target.model = Object.keys(ownModel).length || fallbacks.length
-        ? { ...ownModel, primary: backing.model, ...(fallbacks.length && ownModel.fallbacks === undefined ? { fallbacks } : {}) }
-        : backing.model;
+        ? { ...ownModel, primary: initialModel, ...(fallbacks.length && ownModel.fallbacks === undefined ? { fallbacks } : {}) }
+        : initialModel;
     }
     configureBackingMemory(target, backing, draft);
     Object.assign(target, backingPermissions(target, backing, options?.sandbox, defaultBackend));

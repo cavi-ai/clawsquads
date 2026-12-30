@@ -30,7 +30,10 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
       const known = new Set(ctx.models.map((model) => model.key));
       const all = new Set<string>();
       listFirstClassMembers(m).forEach((member) => member.model && all.add(member.model));
-      m.ephemerals.forEach((ephemeral) => ephemeral.model && all.add(ephemeral.model));
+      m.ephemerals.forEach((ephemeral) => {
+        if (ephemeral.model) all.add(ephemeral.model);
+        ephemeral.allowedModels?.forEach((key) => all.add(key));
+      });
       const unknown = new Set([...all].filter((key) => !known.has(key)));
       return modelFindings(m, unknown, (model) => `model ${JSON.stringify(model)} is not in the host catalog`);
     },
@@ -68,7 +71,9 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
         }
       });
       m.ephemerals.forEach((profile, i) => {
-        if (hasEphemeralBacking(profile) || profile.model) required(profile.model, `ephemerals.${i}.model`);
+        const defaultModel = profile.model ?? profile.allowedModels?.[0];
+        if (hasEphemeralBacking(profile) || profile.model) required(defaultModel, `ephemerals.${i}.model`);
+        profile.allowedModels?.forEach((key, j) => required(key, `ephemerals.${i}.allowedModels.${j}`));
       });
       if (m.audit?.auditorModel) required(m.audit.auditorModel, "audit.auditorModel");
       return findings;

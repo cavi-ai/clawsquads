@@ -81,6 +81,7 @@ async function tempBoardDir(): Promise<string> {
 describe("board pass settlement survives a failing dispatch", () => {
   it("runs checkBoard and the branch review when the host reports an unrelated card failed to start", async () => {
     const callGateway = vi.fn(async (method: string) => {
+      if (method === "workboard.cards.list") return { cards: [] };
       if (method === "workboard.cards.dispatchWithOptions") {
         return { started: ["card-ok"], startFailures: [{ cardId: "card-unrelated", error: "agent session is busy" }] };
       }
@@ -93,7 +94,7 @@ describe("board pass settlement survives a failing dispatch", () => {
 
     end("member-one");
     await flush();
-    expect(callGateway.mock.calls.map((call) => call[0])).toEqual(["workboard.cards.dispatchWithOptions"]);
+    expect(callGateway.mock.calls.map((call) => call[0])).toEqual(["workboard.cards.list", "workboard.cards.dispatchWithOptions"]);
     expect(checkBoard.mock.calls).toEqual([["squad-alpha"]]);
     expect(afterPass.mock.calls).toEqual([["squad-alpha"]]);
     expect(run).not.toHaveBeenCalled();
@@ -104,12 +105,16 @@ describe("board pass settlement survives a failing dispatch", () => {
     ["the CLI dispatch exits non-zero", "cli-exit", /board pass for squad-alpha failed/],
     ["the CLI dispatch cannot spawn", "cli-throw", /spawn ENOENT/],
   ] as const)("runs checkBoard and the branch review when %s", async (_label, mode, warning) => {
-    const run = vi.fn(async (): Promise<ClawCommandResult> => {
+    const run = vi.fn(async (args: string[]): Promise<ClawCommandResult> => {
+      if (args[1] === "list") return { code: 0, stdout: '{"cards":[]}', stderr: "" };
       if (mode === "cli-throw") throw new Error("spawn ENOENT");
       return { code: 1, stdout: "", stderr: "dispatch refused by host" };
     });
     const callGateway = mode === "gateway"
-      ? (vi.fn(async () => { throw new Error("board is locked"); }) as unknown as GatewayRpcCaller)
+      ? (vi.fn(async (method: string) => {
+          if (method === "workboard.cards.list") return { cards: [] };
+          throw new Error("board is locked");
+        }) as unknown as GatewayRpcCaller)
       : undefined;
     const checkBoard = vi.fn();
     const afterPass = vi.fn(async () => {});

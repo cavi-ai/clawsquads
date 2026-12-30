@@ -48,7 +48,7 @@ async function frontmatterOf(packageDir: string): Promise<{ meta: Record<string,
 }
 
 describe("template export", () => {
-  it("writes a Template package per agent member: package.json, CLAW.md and the bundled member skill", async () => {
+  it("writes a Template package per agent member without bundling per-squad clawsquads-member skill", async () => {
     const root = await tempRoot();
     const outDir = path.join(root, "templates");
     const result = await exportSquadTemplates(manifestFor(root), { manifestDir: root, outDir });
@@ -67,13 +67,12 @@ describe("template export", () => {
       identity: { name: "Ada", emoji: "🦉" },
       model: "acme/one",
     });
-    expect(meta.skills).toEqual([{ path: "skills/clawsquads-member" }]);
+    expect(meta.skills).toEqual([]);
     expect(body).toContain("# member-one");
-    expect(body).toContain("skills/clawsquads-member/SKILL.md");
+    expect(body).toContain("`clawsquads-member` skill");
+    expect(body).not.toContain("skills/clawsquads-member/SKILL.md");
     expect(body).not.toMatch(/Alpha|planner|coordinator/);
-    await expect(fs.readFile(path.join(packageDir, "skills/clawsquads-member/SKILL.md"), "utf8")).resolves.toContain(
-      "member-one",
-    );
+    await expect(fs.stat(path.join(packageDir, "skills/clawsquads-member/SKILL.md"))).rejects.toThrow();
     await expect(fs.stat(path.join(packageDir, "profiles"))).rejects.toThrow();
   });
 
@@ -186,8 +185,13 @@ describe("template export", () => {
     const root = await tempRoot();
     const outDir = path.join(root, "templates");
     await exportSquadTemplates(manifestFor(root), { manifestDir: root, outDir });
-    await exportSquadTemplates(manifestFor(root, { name: "Beta" }), { manifestDir: root, outDir });
-    await expect(fs.readFile(path.join(outDir, "member-one", "skills/clawsquads-member/SKILL.md"), "utf8")).resolves.toContain("# Beta: working as a squad member");
+    await exportSquadTemplates(
+      manifestFor(root, { version: "2.0.0", coordinator: { id: "member-one", role: "architect" } }),
+      { manifestDir: root, outDir },
+    );
+    const { meta } = await frontmatterOf(path.join(outDir, "member-one"));
+    expect(meta.agent.description).toBe("architect");
+    expect(JSON.parse(await fs.readFile(path.join(outDir, "member-one", "package.json"), "utf8")).version).toBe("2.0.0");
   });
 
   it("builds each package with templates build when asked, and throws the host's refusal", async () => {

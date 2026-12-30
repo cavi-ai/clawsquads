@@ -73,7 +73,7 @@ const SKILL_MATCHERS: Record<(typeof SPECIALIST_SLOTS)[number], RegExp> = {
 };
 
 /** Plugin meta-skills shipped to every agent must never masquerade as specialist role skills. */
-const DENIED_ROLE_SKILLS = new Set(["build-a-team", "design-a-workflow", "squad-library"]);
+const DENIED_ROLE_SKILLS = new Set(["build-a-team", "design-a-workflow", "squad-library", "clawsquads-member", "journal-run"]);
 
 export type SpecialistSlot = (typeof SPECIALIST_SLOTS)[number];
 
