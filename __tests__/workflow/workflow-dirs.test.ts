@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { applySquadPlan } from "../../src/squad/lifecycle/squad-apply.js";
+import { createSquadFromManifest } from "../../src/squad/lifecycle/create-squad.js";
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
+import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { probeWorkflowDirs, runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildSquadBrief, formatSquadBriefDetail } from "../../src/squad/health/squad-brief.js";
 import { squadContextFor } from "../../src/squad/squad-context-hook.js";
@@ -196,6 +198,107 @@ describe("organized workflow directories and custom folder linking", () => {
 
     const prompt = formatDirectStepPrompt({ manifest, workflow: wf, step: wf.steps[0]!, priorOutputs: {} });
     expect(prompt).toContain(`Workflow folder: ${expectedDir} (briefs/, inputs/, runs/)`);
+
+    const dockerManifest = makeManifest("/srv/ops", {
+      sandbox: { enabled: true, backend: "docker" },
+      specialists: [{ id: "local", source: "host" }],
+    });
+    const hostConfig = { agents: { list: [
+      { id: "lead", sandbox: { mode: "non-main", backend: "docker", docker: { binds: ["/srv/ops/shared:/squad:rw"] } } },
+      { id: "local", sandbox: { mode: "off" } },
+    ] } };
+    const dockerCard = buildWorkflowStepCardSpec({ manifest: dockerManifest, hostConfig, workflow: wf, step: wf.steps[0]!, run: 1, parents: [] });
+    expect(dockerCard.ok && dockerCard.spec.notes).toContain("Workflow folder: /squad/workflows/nightly (briefs/, inputs/, runs/)");
+    expect(formatDirectStepPrompt({ manifest: dockerManifest, hostConfig, workflow: wf, step: wf.steps[0]!, priorOutputs: {} })).toContain(
+      "Workflow folder: /squad/workflows/nightly (briefs/, inputs/, runs/)",
+    );
+    const attachedStep = { ...wf.steps[0]!, runner: "local" };
+    const attachedCard = buildWorkflowStepCardSpec({ manifest: dockerManifest, hostConfig, workflow: wf, step: attachedStep, run: 1, parents: [] });
+    expect(attachedCard.ok && attachedCard.spec.notes).toContain(`Workflow folder: ${expectedDir} (briefs/, inputs/, runs/)`);
+    expect(formatDirectStepPrompt({ manifest: dockerManifest, hostConfig, workflow: wf, step: attachedStep, priorOutputs: {} })).toContain(
+      `Workflow folder: ${expectedDir} (briefs/, inputs/, runs/)`,
+    );
+    expect(formatDirectStepPrompt({
+      manifest: makeManifest("/srv/ops", { sandbox: { enabled: true, backend: "openshell" } }),
+      workflow: wf,
+      step: wf.steps[0]!,
+      priorOutputs: {},
+      handoffInstruction: "Use squad_handoff.",
+    })).not.toContain("Workflow folder:");
+  });
+
+  it("rejects relative and privateRoot-overlapping workflow.dir in validateWorkflowProposal", () => {
+    const manifest = makeManifest("/srv/ops");
+    const rel = validateWorkflowProposal(manifest, {
+      id: "rel-wf",
+      dir: "relative/wf",
+      steps: [{ id: "s1", title: "Run", runner: "lead" }],
+    });
+    expect(rel.ok).toBe(false);
+    if (!rel.ok) expect(rel.errors.some((e) => /absolute path/i.test(e))).toBe(true);
+
+    const priv = validateWorkflowProposal(manifest, {
+      id: "priv-wf",
+      dir: "/srv/ops/private/workflows",
+      steps: [{ id: "s1", title: "Run", runner: "lead" }],
+    });
+    expect(priv.ok).toBe(false);
+    if (!priv.ok) expect(priv.errors.some((e) => /overlaps privateRoot/i.test(e))).toBe(true);
+  });
+
+  it("scaffolds workflow directories during createSquadFromManifest when workflows are present", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-create-wfdirs-"));
+    try {
+      const squadsDir = path.join(root, "squads");
+      const registry = createSquadRegistry({ squadsDir });
+      const created = await createSquadFromManifest(
+        {
+          registry,
+          squadsDir,
+          run: async () => ({ code: 0, stdout: "[]", stderr: "" }),
+        },
+        makeManifest(root),
+      );
+      expect(created.ok, created.ok ? "" : created.errors.join("; ")).toBe(true);
+      if (created.ok) {
+        const wfRoot = resolveWorkflowsRoot(created.manifest);
+        expect((await fs.stat(wfRoot)).isDirectory()).toBe(true);
+        for (const wf of created.manifest.workflows ?? []) {
+          const layout = workflowFolderLayout(created.manifest, wf);
+          for (const dir of [layout.dir, layout.briefs, layout.inputs, layout.runs]) {
+            expect((await fs.stat(dir)).isDirectory()).toBe(true);
+          }
+        }
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a symlinked workflow folder during squad creation without writing to its destination", async () => {
+    // Custom workflow directories must use durable paths to reach scaffolding.
+    const root = await fs.mkdtemp(path.join(os.homedir(), ".clawsquads-linked-wfdir-"));
+    try {
+      const squadsDir = path.join(root, "squads");
+      const registry = createSquadRegistry({ squadsDir });
+      const manifest = makeManifest(root);
+      const destination = path.join(root, "destination");
+      const linked = path.join(root, "linked");
+      await fs.mkdir(destination);
+      await fs.symlink(destination, linked, "dir");
+      manifest.workflows![0]!.dir = linked;
+
+      const result = await createSquadFromManifest({
+        registry,
+        run: async () => ({ code: 0, stdout: "[]", stderr: "" }),
+      }, manifest);
+
+      expect(result).toMatchObject({ ok: false, errors: [`Workflow path is not a directory: ${linked}`] });
+      expect(await fs.readdir(destination)).toEqual([]);
+      await expect(fs.stat(path.join(squadsDir, manifest.id, "squad.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it("round-trips workflowsDir through formForSquad and buildProposedManifest and rejects relative paths", () => {

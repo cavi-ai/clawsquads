@@ -139,6 +139,7 @@ const ephemeral = Type.Object({
     }),
   ),
   skills: Type.Optional(Type.Array(Type.String())),
+  runTimeoutSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 86_400, description: "Optional max runtime in seconds for native subagent runs." })),
   openshellPolicy: openshellPolicyParam,
   why: Type.Optional(Type.String({ description: "One line explaining why this profile exists." })),
   backingWhy: Type.Optional(Type.String({ description: "Required only when requesting isolation: \"backing\", memory: \"private\", or per-profile openshellPolicy. Runtime-scoped tools.allow/deny/rules create zero backing agents." })),

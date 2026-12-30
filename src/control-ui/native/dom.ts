@@ -5,6 +5,27 @@ export function showWorkflowStart(status: HTMLElement, result: WorkflowStartResp
   const lines: string[] = [];
   if (result.started?.length) lines.push(`Started ${result.started.length} step(s).`);
   if (result.pendingApprovals?.length) lines.push(`Approval required: ${result.pendingApprovals.map(({ title }) => title).join(", ")}.`);
+  if (!lines.length && result.engine && result.engine !== "workboard") {
+    const label = result.engine.charAt(0).toUpperCase() + result.engine.slice(1);
+    const ref = result.runId ? ` (${result.runId})` : result.threadId ? ` (${result.threadId})` : "";
+    const state = result.status === "ok"
+      ? "Completed"
+      : result.status === "needs_approval"
+        ? "Waiting for approval"
+        : result.status === "cancelled"
+          ? "Cancelled"
+          : result.status === "exported"
+            ? "Exported"
+            : result.status || "Done";
+    const count = result.completedSteps?.length ? ` (${result.completedSteps.length} step(s))` : "";
+    lines.push(`${label}${ref}: ${state}${count}.`);
+    if (result.requiresApproval?.prompt) lines.push(`Approval required: ${result.requiresApproval.prompt}`);
+    else if (result.approvals?.length) {
+      lines.push(`Approval required: ${result.approvals.map((a) => a.prompt || a.stepId || "step").join(", ")}.`);
+    }
+    if (result.runDir) lines.push(`Output: ${result.runDir}`);
+    if (result.message) lines.push(result.message);
+  }
   if (result.startFailures?.length) {
     status.classList.add("cs-native-status--error");
     lines.push(...result.startFailures.map(({ stepId, error }) => `${stepId}: ${error}`));

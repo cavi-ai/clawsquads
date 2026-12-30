@@ -21,6 +21,8 @@ Submit `goal` and `squad` through `squad_propose`. Include a lower-kebab ID, dis
 
 If the tool is unavailable, file one fenced `clawsquads-proposal` JSON block. A filed proposal is pending setup.
 
+For an explicitly requested shared member, use [Shared Services](../../docs/manifest.md#shared-members) after setup. `sharedMembers` belongs in the squad manifest, outside the proposal.
+
 ## Squad-building anti-patterns
 
 - Recruiting unrelated agents from the host roster because they exist, share a directory or have a familiar name.

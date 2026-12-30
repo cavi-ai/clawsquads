@@ -513,6 +513,28 @@ describe("bin/install-local: live-gateway guard", () => {
     try {
       const result = await run("bash", [INSTALLER, "--verify-only"], { env: { ...process.env, OPENCLAW_BIN: bin } });
       expect(result.stdout).toContain("ClawSquads tab renders");
+
+      await fs.writeFile(
+        bin,
+        [
+          "#!/usr/bin/env bash",
+          'case "$*" in',
+          '  "--version") echo "OpenClaw fake 2026.12.23" ;;',
+          '  "config file") echo "/tmp/fake-openclaw-config.json" ;;',
+          `  "config get gateway.port") printf '${port}\\n' ;;`,
+          '  "config get gateway.auth.token") printf \'{\\n  "source": "env",\\n  "id": "OPENCLAW_GATEWAY_TOKEN"\\n}\\n\' ;;',
+          '  "gateway call health --json") echo \'{"plugins":{"loaded":["clawsquads"]}}\' ;;',
+          '  "plugins doctor") ;;',
+          '  "plugins list") echo "  ClawSquads clawsquads enabled" ;;',
+          '  "clawsquads --help") ;;',
+          '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+          "esac",
+          "",
+        ].join("\n"),
+      );
+      await fs.chmod(bin, 0o755);
+      const secretRef = await run("bash", [INSTALLER, "--verify-only"], { env: { ...process.env, OPENCLAW_BIN: bin } });
+      expect(secretRef.stdout).toContain("secret reference");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

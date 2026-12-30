@@ -6,6 +6,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 *.tgz
+reports/
 
 # --- Test & coverage ---
 coverage/

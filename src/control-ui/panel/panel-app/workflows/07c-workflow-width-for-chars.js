@@ -615,7 +615,7 @@ export function workflowsFolderBarMarkup() {
   if (!root) return "";
   var custom = !!(SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.workflowsDirCustom);
   return (
-    '<div class="wf-folder-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+    '<div class="wf-folder-bar">' +
     '<span class="dim">Workflows folder: <code class="cfile">' + esc(root) + '</code> ' +
     '<span class="chip lo">' + (custom ? "Custom folder" : "Default") + '</span> ' +
     '<span class="dim">(&lt;id&gt;/briefs, inputs, runs)</span></span>' +

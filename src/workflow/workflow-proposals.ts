@@ -25,6 +25,7 @@ import {
   type SquadWorkflowStep,
 } from "../manifest/squad-manifest.js";
 import { findDanglingNeeds, findWorkflowCycle } from "../squad/squad-workflow.js";
+import { pathsRelated } from "../squad/method/squad-method-kit.js";
 import { authorizedSharedHome, sharedWorkflowProfileError, type SquadRegistry } from "../squad/squad-registry.js";
 import { workflowRevision } from "./workflow-run.js";
 import { openShellHandoffIssues } from "./artifacts.js";
@@ -130,6 +131,13 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
   }
   for (const { stepIndex, message } of openShellHandoffIssues(manifest, workflow, hostConfig, registry)) {
     errors.push(`step ${JSON.stringify(workflow.steps[stepIndex]!.id)}: ${message}`);
+  }
+  if (workflow.dir) {
+    if (!path.isAbsolute(workflow.dir)) {
+      errors.push(`dir: workflow ${JSON.stringify(workflow.id)} dir must be an absolute path`);
+    } else if (pathsRelated(workflow.dir, manifest.privateRoot)) {
+      errors.push(`dir: workflow ${JSON.stringify(workflow.id)} dir ${workflow.dir} overlaps privateRoot ${manifest.privateRoot}`);
+    }
   }
   const dirIssue = workflowDirTemporaryIssue(workflow);
   if (dirIssue) errors.push(dirIssue);

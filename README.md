@@ -39,9 +39,9 @@ on a generic 350-tool MCP catalog clustered into 30 scoped profiles (0 dropped t
 
 | Workload | 1-agent monolith | Unbounded director | Encapsulated 3-tier ClawSquads | Reduction vs monolith |
 | --- | ---: | ---: | ---: | ---: |
-| 3-agent fanout (18 turns) | 1,389,114 tokens | 545,868 tokens | **127,962 tokens** | **-90.8%** |
-| 5-agent fanout (30 turns) | 2,387,190 tokens | 642,648 tokens | **224,742 tokens** | **-90.6%** |
-| Peak schema bytes / agent | 294,762 B (378 tools) | 294,762 B (378 tools) | **28,311 B (41 tools)** | **-90.4%** |
+| 3-agent fanout (18 turns) | 1,391,670 tokens | 546,720 tokens | **128,814 tokens** | **-90.7%** |
+| 5-agent fanout (30 turns) | 2,391,450 tokens | 643,500 tokens | **225,594 tokens** | **-90.6%** |
+| Peak schema bytes / agent | 295,332 B (379 tools) | 295,332 B (379 tools) | **28,311 B (41 tools)** | **-90.4%** |
 
 Reproduce: `pnpm build && node scripts/benchmark-encapsulation.mjs`. Full methodology and
 per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).

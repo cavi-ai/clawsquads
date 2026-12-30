@@ -184,6 +184,7 @@ const CORE_TOOLS: readonly string[] = [
   "sessions_spawn",
   "sessions_list",
   "sessions_history",
+  "agents_wait",
   "view_image",
   ...MEMBER_GRANTED_TOOLS,
   ...COORDINATOR_DASHBOARD_TOOLS,
