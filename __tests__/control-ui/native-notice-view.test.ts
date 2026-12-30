@@ -71,8 +71,8 @@ describe("native Control UI notice view", () => {
             title: "Pipeline 20261229-s1",
             squadId: "jobs",
             squadName: "Jobs Crew",
-            memberId: "margaret",
-            memberName: "Margaret",
+            memberId: "lead",
+            memberName: "Lead",
             cardId: "card-1",
             sections: [
               {

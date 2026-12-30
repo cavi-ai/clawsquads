@@ -33,8 +33,18 @@ async function postScanEphemerals(ephemerals) {
   state.discover = null;
   return true;
 }
+/** The squad the page shows now: "" when none is configured. */
+function activeSquadId() {
+  return SNAPSHOT.configured !== false && SNAPSHOT.manifest ? SNAPSHOT.manifest.id : "";
+}
+/** Scans the squad's members for ephemeral candidates. A reply that lands after a squad switch, or once the session
+ * went stale, is dropped: enterSquad() already reset the discover state the new squad owns. */
 export async function fetchDiscoverEphemerals() {
   if (state.discoverBusy) return;
+  var squadId = activeSquadId();
+  var gen = (state.discoverGen || 0) + 1;
+  state.discoverGen = gen;
+  var gone = function () { return state.stale || state.discoverGen !== gen || activeSquadId() !== squadId; };
   state.discoverBusy = true;
   state.discover = null;
   state.discoverUnscanned = [];
@@ -42,10 +52,12 @@ export async function fetchDiscoverEphemerals() {
   try {
     var r = await fetch(location.pathname + "?scan=ephemerals&async=1" + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), { credentials: "include" });
     var body = await r.json();
+    if (gone()) return;
     if (body && body.jobId) {
       var ref = body.jobId + ".scan-ephemerals";
       setJobRef(ref);
       var job = await waitJob(body.jobId, "discover");
+      if (gone()) return;
       finishJobRef(ref, job);
       if (job.state === "done" && job.result && job.result.candidates) {
         state.discover = job.result.candidates;
@@ -61,6 +73,7 @@ export async function fetchDiscoverEphemerals() {
       toast("Discover scan failed: " + ((body && body.errors && body.errors[0]) || "no answer"), "err");
     }
   } catch (e) {
+    if (gone()) return;
     toast("Discover scan failed: " + String((e && e.message) || e), "err");
   }
   state.discoverBusy = false;
@@ -130,12 +143,16 @@ export async function runScanAsk() {
   if (!asked.length) return;
   var names = [];
   for (var j = 0; j < asked.length; j++) names.push(asked[j].name);
+  var askSquadId = activeSquadId();
+  var askGen = (state.scanAskGen || 0) + 1;
+  state.scanAskGen = askGen;
   state.scanAskBusy = true;
   state.scanAskResult = null;
   render();
   var askArgs = { skills: names };
   if (scanLead() !== SNAPSHOT.manifest.coordinator.id) askArgs.lead = scanLead();
   var body = await postJob("scan-propose", askArgs, "scan-ask", "drawer");
+  if (state.stale || state.scanAskGen !== askGen || activeSquadId() !== askSquadId) return;
   state.scanAskBusy = false;
   if (!body || !body.ok) {
     render();

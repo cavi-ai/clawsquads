@@ -45,6 +45,7 @@ type Accumulator = {
   startedAt: number;
   input: number;
   output: number;
+  total?: number;
   calls: number;
   lastAt: number;
 };
@@ -91,6 +92,17 @@ type HookAgentContext = {
 };
 
 const DEFAULT_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+const LATE_OUTPUT_GRACE_MS = 5_000;
+
+export function normalizeUsageTokens(usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total?: number } | undefined): {
+  input: number;
+  output: number;
+  total: number;
+} {
+  const input = (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0);
+  const output = usage?.output ?? 0;
+  return { input, output, total: Math.max(usage?.total ?? 0, input + output) };
+}
 
 function accumulatorKey(ctx: HookAgentContext, runId = ctx.runId): string {
   return `${ctx.sessionKey ?? ""}|${runId ?? ""}`;
@@ -105,6 +117,25 @@ function attributeRun(deps: LedgerHooksDeps, member: string, sessionKey: string 
   return { squadId: active?.id ?? squad.id };
 }
 
+/** A run-less key would match every later run-less output exactly and bypass the late-output
+ * grace window, so only keys naming a run are remembered; run-less output goes through the window. */
+function rememberClosedRun(closed: Map<string, ClosedRun>, key: string, entry: ClosedRun): void {
+  if (!key.endsWith("|")) closed.set(key, entry);
+}
+
+function sweepStale(state: {
+  acc: Map<string, Accumulator>; closed: Map<string, ClosedRun>; lastClosedBySession: Map<string, ClosedRun>; live: Map<string, LiveRun>;
+}, before: number): void {
+  for (const [key, value] of state.acc) if (value.lastAt < before) state.acc.delete(key);
+  for (const [key, value] of state.closed) {
+    if (value.lastAt >= before) continue;
+    state.closed.delete(key);
+    const session = value.run.sessionKey;
+    if (session && state.lastClosedBySession.get(session) === value) state.lastClosedBySession.delete(session);
+  }
+  for (const [key, value] of state.live) if (value.lastAt < before) state.live.delete(key);
+}
+
 /**
  * Binds `llm_output` (accumulate usage) and `agent_end` (flush one `agent_runs` row) so the ledger
  * learns token usage from the host's own hooks.
@@ -115,26 +146,8 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
   const lastClosedBySession = new Map<string, ClosedRun>();
   const live = new Map<string, LiveRun>();
   const staleAfterMs = deps.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
-
-  const sweep = (now: number): void => {
-    for (const [key, value] of acc) {
-      if (now - value.lastAt > staleAfterMs) {
-        acc.delete(key);
-      }
-    }
-    for (const [key, value] of closed) {
-      if (now - value.lastAt > staleAfterMs) {
-        closed.delete(key);
-        const session = value.run.sessionKey;
-        if (session && lastClosedBySession.get(session) === value) lastClosedBySession.delete(session);
-      }
-    }
-    for (const [key, value] of live) {
-      if (now - value.lastAt > staleAfterMs) {
-        live.delete(key);
-      }
-    }
-  };
+  const rememberClosed = (key: string, entry: ClosedRun): void => rememberClosedRun(closed, key, entry);
+  const sweep = (now: number): void => sweepStale({ acc, closed, lastClosedBySession, live }, now - staleAfterMs);
 
   const beat = (member: string, sessionKey: string | undefined, now: number, attribution: RunAttribution): LiveRun | undefined => {
     if (!sessionKey) return undefined;
@@ -170,32 +183,37 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       const key = accumulatorKey(ctx, ctx.runId ?? event.runId);
       const exact = closed.get(outputKey) ?? closed.get(key);
       const session = ctx.sessionKey;
-      const closedEntry = exact ?? (session && !live.has(session) ? lastClosedBySession.get(session) : undefined);
+      const fallback = session && !live.has(session) ? lastClosedBySession.get(session) : undefined;
+      const candidateRunId = event.runId ?? ctx.runId;
+      const canUseFallback = fallback &&
+        now - fallback.lastAt <= LATE_OUTPUT_GRACE_MS &&
+        (!candidateRunId || !fallback.run.runId || candidateRunId === fallback.run.runId);
+      const closedEntry = exact ?? (canUseFallback ? fallback : undefined);
       if (closedEntry?.run.member === member) {
         // agent_end already flushed this run; this llm_output arrived late (observed on a real
         // Workboard-dispatched run, not just a theoretical race) and still belongs to it.
-        const input = event.usage?.input ?? 0;
-        const output = event.usage?.output ?? 0;
+        const tokens = normalizeUsageTokens(event.usage);
         const updated: LedgerAgentRun = {
           ...closedEntry.run,
-          inputTokens: closedEntry.run.inputTokens + input,
-          outputTokens: closedEntry.run.outputTokens + output,
-          tokens: closedEntry.run.tokens + input + output,
+          inputTokens: closedEntry.run.inputTokens + tokens.input,
+          outputTokens: closedEntry.run.outputTokens + tokens.output,
+          tokens: closedEntry.run.tokens + tokens.total,
         };
         recordCall(updated, event);
         deps.store.recordAgentRun(updated);
         closedEntry.run = updated;
         closedEntry.lastAt = now;
-        closed.set(outputKey, closedEntry);
-        closed.set(key, closedEntry);
+        rememberClosed(outputKey, closedEntry);
+        rememberClosed(key, closedEntry);
         return;
       }
       const attribution = attributeRun(deps, member, session) ?? (session ? live.get(session)?.attribution : undefined);
       if (!attribution) return;
+      const tokens = normalizeUsageTokens(event.usage);
       const run = beat(member, session, now, attribution);
       if (run) {
         run.calls += 1;
-        run.tokens += (event.usage?.input ?? 0) + (event.usage?.output ?? 0);
+        run.tokens += tokens.total;
         delete run.thinkingSince;
       }
       const current: Accumulator = acc.get(key) ?? {
@@ -204,11 +222,13 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         startedAt: now,
         input: 0,
         output: 0,
+        total: 0,
         calls: 0,
         lastAt: now,
       };
-      current.input += event.usage?.input ?? 0;
-      current.output += event.usage?.output ?? 0;
+      current.input += tokens.input;
+      current.output += tokens.output;
+      current.total = (current.total ?? 0) + tokens.total;
       recordCall(current, event);
       current.lastAt = now;
       acc.set(key, current);
@@ -284,15 +304,15 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         ...(event.error !== undefined ? { error: event.error } : {}),
         inputTokens: current?.input ?? 0,
         outputTokens: current?.output ?? 0,
-        tokens: (current?.input ?? 0) + (current?.output ?? 0),
+        tokens: current?.total ?? ((current?.input ?? 0) + (current?.output ?? 0)),
         calls: current?.calls ?? 0,
         ...(ctx.sessionKey ? { toolCalls: activity?.completedTools ?? 0 } : {}),
       };
       deps.store.recordAgentRun(run);
       const closedEntry = { run, lastAt: now };
-      closed.set(accumulatorKey(ctx, run.runId), closedEntry);
-      if (ctx.runId) closed.set(key, closedEntry);
-      if (current) closed.set(matchedKey, closedEntry);
+      rememberClosed(accumulatorKey(ctx, run.runId), closedEntry);
+      if (ctx.runId) rememberClosed(key, closedEntry);
+      if (current) rememberClosed(matchedKey, closedEntry);
       if (run.sessionKey) lastClosedBySession.set(run.sessionKey, closedEntry);
     } catch (error) {
       api.logger.warn(

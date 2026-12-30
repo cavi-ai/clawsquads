@@ -109,11 +109,11 @@ describe("clawsquads doctor --lint", () => {
     const squadsDir = await squadsHome({ "squad-solo": solo });
     const out: unknown[] = [];
     const cli = cliHarness({ writeJson: (value) => out.push(value), runClawCommand: host }, { squadsDir });
-    const only = ["clawsquads/specialist-count"];
+    const only = ["clawsquads/no-profile"];
     await cli.run("clawsquads doctor", { lint: true, json: true, squad: "squad-solo", only });
     expect(out[0]).toMatchObject({
       ok: false,
-      findings: [{ checkId: "clawsquads/specialist-count", severity: "warning", target: "squad-solo" }],
+      findings: [{ checkId: "clawsquads/no-profile", severity: "warning", target: "squad-solo" }],
     });
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;

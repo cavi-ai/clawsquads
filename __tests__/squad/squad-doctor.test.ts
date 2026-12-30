@@ -73,27 +73,12 @@ describe("runSquadDoctor", () => {
     expect(codes(m).filter((c) => c === "specialist-domain")).toHaveLength(1);
   });
 
-  it("specialist-count: warn below 2 and above 5, silent at 2 and 5", () => {
-    expect(codes(good({ specialists: [{ id: "rue", role: "reviewer", domain: "review", identity: { emoji: "🔍" } }] }))).toContain("specialist-count");
-    const six = Array.from({ length: 6 }, (_, i) => ({ id: `l${i}`, role: i === 0 ? "reviewer" : "builder", domain: `d${i}`, identity: { emoji: "x" } }));
-    expect(codes(good({ specialists: six }))).toContain("specialist-count");
-    expect(codes(good({ specialists: six.slice(0, 5) }))).not.toContain("specialist-count");
-    expect(codes(good())).not.toContain("specialist-count");
-  });
-
   it("domain-unique: warn on the second specialist sharing a domain", () => {
     const m = good({ specialists: [
       { id: "vale", role: "builder", domain: "delivery", identity: { emoji: "🔨" } },
       { id: "rue", role: "reviewer", domain: "delivery", identity: { emoji: "🔍" } },
     ] });
     expect(runSquadDoctor(m).findings).toContainEqual(expect.objectContaining({ code: "domain-unique", severity: "warn", path: "specialists.1.domain" }));
-  });
-
-  it("review-role: warn when no member reviews, silent for qa/critic/audit roles", () => {
-    expect(codes(good({ specialists: [{ id: "vale", role: "builder", domain: "delivery", identity: { emoji: "🔨" } }, { id: "rue", role: "builder", domain: "b", identity: { emoji: "🔍" } }] }))).toContain("review-role");
-    for (const role of ["QA specialist", "Critic", "code audit"]) {
-      expect(codes(good({ specialists: [{ id: "vale", role: "builder", domain: "delivery", identity: { emoji: "🔨" } }, { id: "rue", role, domain: "b", identity: { emoji: "🔍" } }] }))).not.toContain("review-role");
-    }
   });
 
   it("id-collision: error for a claw member whose id the host owns; host members exempt; skipped without hostAgents", () => {
@@ -127,14 +112,6 @@ describe("runSquadDoctor", () => {
     const m = good({ coordinator: { id: "tony", role: "planner", source: "host", identity: { emoji: "🧭" } } });
     expect(runSquadDoctor(m, { hostAgents: [{ id: "vale" }] }).findings).toContainEqual(expect.objectContaining({ code: "host-member-missing", severity: "error", path: "coordinator.id" }));
     expect(codes(m, { hostAgents: [{ id: "tony" }] })).not.toContain("host-member-missing");
-  });
-
-  it("host-unsandboxed: warn when a host member's sandbox mode is off and the squad sandboxes", () => {
-    const m = good({ coordinator: { id: "tony", role: "planner", source: "host", identity: { emoji: "🧭" } } });
-    expect(codes(m, { hostSandboxModes: { tony: "off" } })).toContain("host-unsandboxed");
-    expect(codes(m, { hostSandboxModes: { tony: "all" } })).not.toContain("host-unsandboxed");
-    expect(codes(good({ ...m, sandbox: { enabled: false } }), { hostSandboxModes: { tony: "off" } })).toContain("host-unsandboxed");
-    expect(codes(m, { hostSandboxModes: { tony: "non-main" } })).toContain("host-unsandboxed");
   });
 
   it("model rules skip an EMPTY catalog: unresolved is not proof the model does not exist", () => {
@@ -235,7 +212,7 @@ describe("runSquadDoctor", () => {
     expect(runSquadDoctor(m).ok).toBe(true);
   });
 
-  it("D5: an all-host squad skips specialist-count, review-role, no-profile, and sandbox-off", () => {
+  it("D5: an all-host squad skips no-profile and sandbox-off", () => {
     const m = parseSquadManifest({
       schemaVersion: 1,
       id: "host-squad",
@@ -248,13 +225,11 @@ describe("runSquadDoctor", () => {
     });
     if (!m.ok) throw new Error(m.errors.join("; "));
     const c = codes(m.manifest);
-    expect(c).not.toContain("specialist-count");
-    expect(c).not.toContain("review-role");
     expect(c).not.toContain("no-profile");
     expect(c).not.toContain("sandbox-off");
   });
 
-  it("D5: a mixed template/host squad still gets specialist-count, review-role, no-profile, and sandbox-off", () => {
+  it("D5: a mixed template/host squad still gets no-profile and sandbox-off", () => {
     const m = parseSquadManifest({
       schemaVersion: 1,
       id: "mixed-squad",
@@ -267,8 +242,6 @@ describe("runSquadDoctor", () => {
     });
     if (!m.ok) throw new Error(m.errors.join("; "));
     const c = codes(m.manifest);
-    expect(c).toContain("specialist-count");
-    expect(c).toContain("review-role");
     expect(c).toContain("no-profile");
     expect(c).toContain("sandbox-off");
   });

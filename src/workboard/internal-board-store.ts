@@ -456,12 +456,12 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
 
   const { cardBoards, indexCards, locateCard } = createBoardCardLocator(boardsDir);
 
-  const readRecoverableCards = (boardId: string, advance = true, share = false) => {
+  const readRecoverableCards = (boardId: string, advance = !ctx.readOnly, share = false) => {
     const file = boardFilePath(boardsDir, boardId);
     const read = () => readBoardCardsFile(boardsDir, boardId);
     return recoverBoardCards(file, boardId, now,
       share ? () => sharedBoardCards(file, read) : read, withBoard,
-      advance ? () => { void port.dispatch(boardId); } : undefined,
+      advance && !ctx.readOnly ? () => { void port.dispatch(boardId); } : undefined,
     );
   };
 

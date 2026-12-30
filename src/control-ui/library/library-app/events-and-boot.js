@@ -2,6 +2,7 @@ import { SNAPSHOT, ago, state } from "../../panel/panel-app/core/01-squad-query.
 import { parseHash } from "../../panel/panel-app/squad/04b-empty-catalog.js";
 import { post } from "../../panel/panel-app/core/11-read-form.js";
 import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
+import { hashWithWf } from "../../panel/panel-app/core/13b-on-browse-click.js";
 import { libraryCamera, libraryClampPitch, libraryClampZoom, libraryResetCamera } from "./camera-and-data.js";
 import { libraryScene } from "./scene-layout.js";
 import { libraryKick, libraryMapOn, libraryReloadNow, openLibraryItem, openLibraryPage, renderLibraryInto, renderLibraryRail, renderLibraryReader } from "./reader-and-render.js";
@@ -22,7 +23,7 @@ function librarySelect(bodyId) {
   state.libraryDoc = null;
   if (state.libraryDecrypt && state.libraryDecrypt.raf) cancelAnimationFrame(state.libraryDecrypt.raf);
   state.libraryDecrypt = null;
-  var hash = "#library/lib=" + encodeURIComponent(bodyId);
+  var hash = hashWithWf("#library/lib=" + encodeURIComponent(bodyId));
   try {
     history.replaceState(null, "", hash);
   } catch (e) {

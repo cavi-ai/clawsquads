@@ -99,7 +99,7 @@ export async function gatherSuggestInput(sources: SuggestSources, manifest: Squa
   const [board, projectFacts, skillsResult] = await Promise.allSettled([
     readBoardCards(sources.run, manifest.id, sources.callGateway, {
       share: true,
-      board: boardPortFor(manifest, { run: sources.run, callGateway: sources.callGateway, hostConfig: sources.readHostConfig?.() }),
+      board: boardPortFor(manifest, { run: sources.run, callGateway: sources.callGateway, hostConfig: sources.readHostConfig?.(), readOnly: true }),
     }).then((result) => {
       if (!result.ok) throw new Error(failureText(result));
       return suggestCardsFromBoard(manifest.id, result.cards);

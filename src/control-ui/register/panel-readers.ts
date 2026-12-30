@@ -29,7 +29,7 @@ export function createPanelReaders(wiring: PanelWiring, deps: ControlUiPanelDeps
           await buildSyncContext(run, manifest, {
             memoryDir: deps.memoryDir,
             hostConfig,
-            workboard: boardPortFor(manifest, { run, callGateway: wiring.directGateway, hostConfig, openclawWorkboard: deps.host?.workboard }),
+            workboard: boardPortFor(manifest, { run, callGateway: wiring.directGateway, hostConfig, openclawWorkboard: deps.host?.workboard, readOnly: true }),
           }),
         )
       : {};

@@ -362,6 +362,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       notifications,
       proposals: { proposals: squadProposals, registry, run, squadUp, hostConfig: readHostConfig },
       readHostConfig,
+      callGateway,
       workspaceFor: (agentId) => resolveAgentWorkspaceDir(readHostConfig(), agentId),
       logger: api.logger,
     });

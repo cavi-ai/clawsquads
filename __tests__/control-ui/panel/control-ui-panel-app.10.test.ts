@@ -131,7 +131,7 @@ describe("runWorkflowStart / renderWorkflowStartResult — created/reused/guidan
   });
 
   it("drops a prior squad's result and pending run on a squad switch", async () => {
-    const state = baseWorkflowState();
+    const state = baseWorkflowState({ sentTimers: [] });
     const snapshot = configured("direct");
     const poll = vi.fn();
     const api = loadWorkflowHelpers(snapshot, state, async () => ({ ok: true, engine: "direct", status: "ok" }), vi.fn(), poll, vi.fn());

@@ -98,6 +98,7 @@ async function readBoard(sources: RecordsSources, manifest: SquadManifest, snaps
           callGateway: sources.callGateway,
           hostConfig: sources.readHostConfig?.(),
           openclawWorkboard: sources.openclawWorkboard,
+          readOnly: true,
         }),
       });
   if (!board.ok) {

@@ -158,7 +158,7 @@ describe("plugin entry", () => {
     "before_tool_call",
     "session_start", "session_end", "before_tool_call",
     "after_tool_call", "before_tool_call", "agent_end", "before_prompt_build", "before_prompt_build", "agent_end", "agent_end",
-    "llm_input", "llm_output", "before_tool_call", "agent_end", "before_tool_call",
+    "llm_input", "llm_output", "before_tool_call", "agent_end", "before_tool_call", "gateway_stop",
     "agent_end", "gateway_start", "after_tool_call", "session_start", "session_end", "before_tool_call", "before_tool_call",
     "gateway_stop", "skill_changed",
   ];

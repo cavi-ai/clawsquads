@@ -237,8 +237,13 @@ describe("Member Matrix model suggestion UI bundle", () => {
     const manifest = mediaSquad({
       sharedDir: path.join(dir, "shared"),
       privateRoot: path.join(dir, "private"),
-      ephemerals: [...base.ephemerals, ...Array.from({ length: 5 }, (_, i) => ({ id: `notes-${i}`, purpose: "Summarize notes" }))],
+      ephemerals: [
+        ...base.ephemerals.map((eph) => eph.id === "music" ? { ...eph, purpose: `${eph.purpose} Follow skills/music-guide/SKILL.md.` } : eph),
+        ...Array.from({ length: 5 }, (_, i) => ({ id: `notes-${i}`, purpose: "Summarize notes" })),
+      ],
     });
+    await fs.mkdir(path.join(dir, "skills", "music-guide"), { recursive: true });
+    await fs.writeFile(path.join(dir, "skills", "music-guide", "SKILL.md"), "# Music guide\n");
     await writeManifestAtomic(manifestPath, manifest);
     const registry = createSquadRegistry({ squadsDir: dir, extraManifestPaths: () => [manifestPath] });
     const routes = new Map<string, RouteHandler>();
@@ -294,17 +299,17 @@ describe("Member Matrix model suggestion UI bundle", () => {
     expect((await listManifestHistory(manifestPath)).current?.summary).toBe("model suggestions (music)");
 
     await members.getByRole("tab", { name: "Staffing & Health" }).click();
-    const timeouts = members.locator('[data-health-code="ephemeral-missing-timeout"]');
-    expect(await timeouts.locator(".health-group-meta").evaluate((node) => getComputedStyle(node).flexBasis)).toBe("auto");
-    expect(await timeouts.locator(".health-item-body").first().evaluate((node) => getComputedStyle(node).flexBasis)).toBe("auto");
-    const quickFix = timeouts.locator('[data-health-fix="set-timeout:music"]');
+    const unbound = members.locator('[data-health-code="ephemeral-prose-skill-unbound"]');
+    expect(await unbound.locator(".health-group-meta").evaluate((node) => getComputedStyle(node).flexBasis)).toBe("auto");
+    expect(await unbound.locator(".health-item-body").first().evaluate((node) => getComputedStyle(node).flexBasis)).toBe("auto");
+    const quickFix = unbound.locator('[data-health-fix="bind-skills:music"]');
     await quickFix.focus();
     await page.evaluate(() => (window as unknown as { poll: () => Promise<void> }).poll());
     expect(await quickFix.evaluate((node) => node === document.activeElement)).toBe(true);
     await quickFix.press("Enter");
     await quickFix.waitFor({ state: "detached" });
-    expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "music")?.runTimeoutSeconds).toBe(300);
-    expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "release")?.runTimeoutSeconds).toBeUndefined();
+    expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "music")?.skills).toEqual(["skills/music-guide/SKILL.md"]);
+    expect(registry.get(manifest.id)?.manifest?.ephemerals.find((role) => role.id === "release")?.skills).toBeUndefined();
     expect(errors).toEqual([]);
   }, 30_000);
 

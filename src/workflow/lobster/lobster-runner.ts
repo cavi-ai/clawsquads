@@ -239,15 +239,18 @@ function buildContext(options: { cwd: string; url: string; token?: string; state
 }
 
 function directBoardFor(
-  manifest: SquadManifest,
-  hostConfig: unknown,
+  options: Pick<RunSquadLobsterOptions, "manifest" | "hostConfig" | "board" | "registry" | "approvals">,
   run: ClawCommandRunner | undefined,
-  callGateway?: GatewayRpcCaller,
-  explicitBoard?: WorkboardPort,
 ): WorkboardPort | undefined {
-  if (explicitBoard) return explicitBoard;
-  if (!run || resolveBoardAdapterId(manifest, hostConfig) === "openclaw") return undefined;
-  return resolveBoardPort(manifest, { run, callGateway, hostConfig }).port;
+  if (options.board) return options.board;
+  if (!run || resolveBoardAdapterId(options.manifest, options.hostConfig) === "openclaw") return undefined;
+  return resolveBoardPort(options.manifest, {
+    run,
+    callGateway: options.approvals?.callGateway,
+    hostConfig: options.hostConfig,
+    ledger: options.approvals?.ledger as (AgentRunPort & LedgerStatus) | undefined,
+    squadForMember: (id) => options.registry?.byMember(id)?.manifest,
+  }).port;
 }
 
 export async function reconcileLobsterHandoffs(board: WorkboardPort, squadId: string, cards: readonly Record<string, unknown>[]): Promise<void> {
@@ -470,7 +473,7 @@ function directBudgetRefusal(
 
 export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
   const direct = options.direct ?? shouldBypassWorkboardForWorkflow(options.manifest, options.workflow, options.hostConfig).bypass;
-  const directBoard = direct ? directBoardFor(options.manifest, options.hostConfig, options.approvals?.run, options.approvals?.callGateway, options.board) : undefined;
+  const directBoard = direct ? directBoardFor(options, options.approvals?.run) : undefined;
   const transfer = direct ? directArtifactTransferIssue(options.manifest, options.workflow, options.hostConfig, { board: directBoard, registry: options.registry }) : undefined;
   if (transfer) return fail(transfer.message);
   const validated = validateSquadPipeline(options.manifest, options.workflow, { direct });
@@ -600,7 +603,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
     if (checkpoint.direct && !options.cancel && options.approve !== false) {
       const run = options.approvals?.run;
       if (!workflow || !run || !checkpoint.directRunKey) return fail("Cancel this checkpoint and start a new direct Lobster workflow.");
-      const directBoard = directBoardFor(options.manifest, options.hostConfig, run, options.approvals?.callGateway, options.board);
+      const directBoard = directBoardFor(options, run);
       const transfer = directArtifactTransferIssue(options.manifest, workflow, options.hostConfig, { board: directBoard, registry: options.registry });
       if (transfer) return fail(transfer.message);
       const validated = validateSquadPipeline(options.manifest, workflow, { direct: true });

@@ -65,7 +65,7 @@ function createLiveViews(wiring: PanelWiring, deps: ControlUiPanelDeps, checkSou
           run,
           workboard: boardPortFor(manifest, {
             run, callGateway: directGateway, hostConfig: readHostConfig(), openclawWorkboard: deps.host?.workboard,
-            ledger, squadForMember: (id) => deps.registry.byMember(id)?.manifest,
+            ledger, squadForMember: (id) => deps.registry.byMember(id)?.manifest, readOnly: true,
           }),
           onBoardRead: deps.onBoardRead,
           readHostAgents: host.listAgents,

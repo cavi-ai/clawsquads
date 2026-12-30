@@ -58,8 +58,6 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 .health-target { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 700; color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, var(--tile)); border: 1px solid var(--border-subtle); white-space: nowrap; }
 .health-msg { color: var(--dim); overflow-wrap: anywhere; }
 .health-item-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
-.health-btn-danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
-.health-btn-danger:hover { border-color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
 .teamcheck-fix-link { margin-top: 10px; }
 .ws-skill-changes { margin-top: 16px; }
 .sc-home-bar { margin: 12px 0; }

@@ -100,7 +100,7 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
     }
   }
   if (manifest.modelRouting === "local-only" && typeof action === "string" && (
-    ["assign", "scan-propose", "workshop-teach", "dashboard-design"].includes(action)
+    ["scan-propose", "workshop-teach"].includes(action)
       || (action === "grade-suggestion" && a.decision === "apply")
   )) {
     try {

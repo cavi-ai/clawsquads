@@ -13,9 +13,9 @@ export function librarySelectedNodeId() {
   var n = state.libraryNode;
   return n === "sun" || (n && String(n).indexOf("member:") === 0) ? n : null;
 }
-/** Whether the map is shown: the view opens on it, until the visitor turns it off. */
+/** Whether the map is shown: the view opens on the searchable list and reader, until the visitor turns the map on. */
 export function libraryMapOn() {
-  return state.libraryMap !== false;
+  return state.libraryMap === true;
 }
 /** What a hidden button says about its node. */
 function libraryNodeLabel(node, scene) {
@@ -158,20 +158,7 @@ function renderLibrary() {
         if (scopeFilter === "member" && isSharedGrp) continue;
         var keptItems = groups[gf].items;
         if (activeTag) {
-          keptItems = [];
-          for (var ki = 0; ki < groups[gf].items.length; ki++) {
-            var cand = groups[gf].items[ki];
-            var hit = false;
-            if (cand.kind === "fact") {
-              hit = (cand.ref.tags || []).indexOf(activeTag) !== -1;
-            } else if (cand.kind === "page" && snapshot.wiki && snapshot.wiki.ok) {
-              var pgs = snapshot.wiki.data.pages || [];
-              for (var pi = 0; pi < pgs.length; pi++) {
-                if (pgs[pi].path === cand.ref && pgs[pi].tags && pgs[pi].tags.indexOf(activeTag) !== -1) hit = true;
-              }
-            }
-            if (hit) keptItems.push(cand);
-          }
+          keptItems = groups[gf].items.filter(function (cand) { return cand.tags.indexOf(activeTag) !== -1; });
         }
         if (keptItems.length) filteredGroups.push({ owner: groups[gf].owner, label: groups[gf].label, raw: groups[gf].raw, items: keptItems });
       }

@@ -24,7 +24,8 @@ export function libraryResetCamera() {
  * belongs to its one agent, or to the squad when it names several or none; a fact belongs to its
  * memory scope; a clip and a file belong to the shared dir. A clip row carries its title, and its
  * site and tags as the detail the search reads. A source page that names agents is a raw memory
- * note (the host's automatic import): raw is true and its title loses the "Memory Bridge (...): " lead. Pure. */
+ * note (the host's automatic import): raw is true and its title loses the "Memory Bridge (...): " lead.
+ * Every row carries tags (string[]; a plain file has none), so one tag filter reads every kind alike. Pure. */
 export function libraryItems(snapshot) {
   var items = [];
   if (!snapshot) return items;
@@ -35,14 +36,15 @@ export function libraryItems(snapshot) {
     var raw = pg.kind === "source" && !!(pg.agentIds && pg.agentIds.length);
     var title = pg.title || pg.path;
     if (raw) title = String(title).replace(/^Memory Bridge \([^)]*\):\s*/, "") || pg.path;
-    items.push({ kind: "page", key: "page:" + pg.path, title: title, sub: pg.kind, owner: owner, updatedAt: pg.updatedAt, ref: pg.path, raw: raw });
+    items.push({ kind: "page", key: "page:" + pg.path, title: title, sub: pg.kind, owner: owner, updatedAt: pg.updatedAt, ref: pg.path, raw: raw, tags: libraryTags(pg.tags) });
   }
   var scopes = (snapshot.memory && snapshot.memory.scopes) || [];
   for (var s2 = 0; s2 < scopes.length; s2++) {
     var facts = scopes[s2].facts || [];
     for (var f = 0; f < facts.length; f++) {
       var fact = facts[f];
-      items.push({ kind: "fact", key: "fact:" + scopes[s2].label + ":" + (fact.id || s2 + ":" + f), title: fact.text, sub: (fact.tags || []).join(", "), owner: scopes[s2].label, updatedAt: fact.updatedAt, ref: fact, raw: false });
+      var factTags = libraryTags(fact.tags);
+      items.push({ kind: "fact", key: "fact:" + scopes[s2].label + ":" + (fact.id || s2 + ":" + f), title: fact.text, sub: factTags.join(", "), owner: scopes[s2].label, updatedAt: fact.updatedAt, ref: fact, raw: false, tags: factTags });
     }
   }
   var files = librarySharedFiles(snapshot);
@@ -50,12 +52,17 @@ export function libraryItems(snapshot) {
     var cm = files[k].clip;
     if (cm) {
       var site = String(cm.source).replace(/^https?:\/\//i, "").split("/")[0];
-      items.push({ kind: "clip", key: "file:" + files[k].name, title: cm.title || files[k].name, sub: [site].concat(cm.tags || []).join(" · "), owner: "shared", updatedAt: files[k].mtime, ref: files[k].name, raw: false });
+      var clipTags = libraryTags(cm.tags);
+      items.push({ kind: "clip", key: "file:" + files[k].name, title: cm.title || files[k].name, sub: [site].concat(clipTags).join(" · "), owner: "shared", updatedAt: files[k].mtime, ref: files[k].name, raw: false, tags: clipTags });
       continue;
     }
-    items.push({ kind: "file", key: "file:" + files[k].name, title: files[k].name, sub: files[k].bytes + " bytes", owner: "shared", updatedAt: files[k].mtime, ref: files[k].name, raw: false });
+    items.push({ kind: "file", key: "file:" + files[k].name, title: files[k].name, sub: files[k].bytes + " bytes", owner: "shared", updatedAt: files[k].mtime, ref: files[k].name, raw: false, tags: [] });
   }
   return items;
+}
+/** A tag list as strings, empty when absent or not a list. Pure. */
+function libraryTags(tags) {
+  return Array.isArray(tags) ? tags.map(String) : [];
 }
 export function librarySharedFiles(snapshot) {
   var files = snapshot && snapshot.shared && snapshot.shared.files;

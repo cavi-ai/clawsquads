@@ -12,6 +12,7 @@ import { initVoiceDraft, saveVoice } from "../forms/09b-restyle-card-markup.js";
 import { syncMemberRuntime } from "./11-read-form.js";
 import { applySkin, save } from "./11b-resume-job.js";
 import { render } from "../drawers/12-first-drawer-control.js";
+import { openCard } from "../drawers/10b-card-drawer.js";
 import { BROWSE, browseClose, browseLoad, browseNextFocus, browseOpen, browseRender, browseUse, isAbsolutePath, onDirFocusOut } from "./13-loadout-set.js";
 import { previewSkinDraft } from "../workflows/14-remember-scan-model.js";
 function onBrowseClick(ev) {
@@ -102,7 +103,16 @@ document.addEventListener("click", onBrowseClick);
 document.addEventListener("change", onBrowseChange);
 document.addEventListener("keydown", onBrowseKeydown, true);
 
-window.addEventListener("hashchange", function () {
+/** Whether the custom-look editor shows its live preview in a drawer this navigation keeps open. */
+function skinEditorStaysOpen(nodeBefore) {
+  var editor = document.querySelector("#drawer [data-skin-editor]");
+  return !!(editor && !editor.hidden && state.node && state.node === nodeBefore);
+}
+/** A hash navigation the tab did not write itself (a link, the address bar, Back): re-derives the view from the hash,
+ * drops the card drawer a hash without /card= left behind, reasserts the skin unless its editor stays open, and opens
+ * the card a #<view>/card=<id> link names. */
+export function onPanelHashChange() {
+  var nodeBefore = state.node;
   parseHash();
   state.projectRows = null;
   syncWfHash();
@@ -116,11 +126,24 @@ window.addEventListener("hashchange", function () {
   if (state.catalogSquadId !== curSquadId) {
     resetCatalog();
   }
+  if (!/\/card=/.test(location.hash || "")) {
+    state.cardView = null;
+    state.cardDetail = null;
+    state.hostScan = null;
+  }
+  if (!skinEditorStaysOpen(nodeBefore)) applySkin(SNAPSHOT.skin);
+  if (state.openCardOnLoad) {
+    var card = state.openCardOnLoad;
+    state.openCardOnLoad = null;
+    openCard(card);
+    return;
+  }
   render();
-});
+}
+window.addEventListener("hashchange", onPanelHashChange);
 /** hash with the picked workflow's &wf=<id> suffix (any earlier one replaced): the WORKFLOWS pick rides
  * every hash the tab writes, so it survives navigation, a poll's re-render and a reload. */
-function hashWithWf(hash) {
+export function hashWithWf(hash) {
   var base = String(hash).replace(/&wf=[^&\/]*/, "").replace(/&job=[^&\/]*/, "");
   if (state.wf) base += "&wf=" + encodeURIComponent(state.wf);
   return state.jobRef ? base + "&job=" + encodeURIComponent(state.jobRef) : base;

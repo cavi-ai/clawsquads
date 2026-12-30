@@ -90,8 +90,12 @@ stage() {
   [ -f "$SOURCE/openclaw.plugin.json" ] || fail "no openclaw.plugin.json in $SOURCE"
   [ -f "$SOURCE/package.json" ] || fail "no package.json in $SOURCE"
   mkdir -p "$STAGE"
-  rm -rf "$STAGE/dist" "$STAGE/presets" "$STAGE/skins" "$STAGE/skills" "$STAGE/skills-operator" "$STAGE/templates" "$STAGE/dashboards" "$STAGE/clawclip"
-  cp -R "$SOURCE/dist" "$STAGE/dist"
+  local surface_dirs surface_files dir f
+  surface_dirs="$(node -e 'const s = require(process.argv[1]); console.log(s.dirs.join("\n"));' "$SOURCE/scripts/runtime-surface.json")"
+  surface_files="$(node -e 'const s = require(process.argv[1]); console.log(s.files.join("\n"));' "$SOURCE/scripts/runtime-surface.json")"
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && rm -rf "$STAGE/$dir"
+  done <<< "$surface_dirs"
   cp "$SOURCE/openclaw.plugin.json" "$SOURCE/package.json" "$STAGE/"
   # Runtime surface only: npm resolves devDependencies before pruning them, which drags the whole
   # openclaw dependency graph (and a stale offline cache) into a stage that never runs them.
@@ -105,20 +109,12 @@ stage() {
     }
     fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
   ' "$STAGE/package.json"
-  [ -d "$SOURCE/presets" ] && cp -R "$SOURCE/presets" "$STAGE/presets"
-  [ -d "$SOURCE/skins" ] && cp -R "$SOURCE/skins" "$STAGE/skins"
-  # The plugin's user-invocable skills (openclaw.plugin.json's "skills" root) become slash commands
-  # only if their directory reaches the install; package.json's "files" governs npm, not this stage.
-  [ -d "$SOURCE/skills" ] && cp -R "$SOURCE/skills" "$STAGE/skills"
-  [ -d "$SOURCE/skills-operator" ] && cp -R "$SOURCE/skills-operator" "$STAGE/skills-operator"
-  # Stock Template packages (`stock:<id>` refs) resolve beside package.json at runtime.
-  [ -d "$SOURCE/templates" ] && cp -R "$SOURCE/templates" "$STAGE/templates"
-  [ -d "$SOURCE/dashboards" ] && cp -R "$SOURCE/dashboards" "$STAGE/dashboards"
-  # The ClawClip browser extension is loaded unpacked from the install; the Library names this folder.
-  [ -d "$SOURCE/clawclip" ] && cp -R "$SOURCE/clawclip" "$STAGE/clawclip"
-  for f in LICENSE README.md; do
-    [ -f "$SOURCE/$f" ] && cp "$SOURCE/$f" "$STAGE/$f"
-  done
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ -d "$SOURCE/$dir" ] && cp -R "$SOURCE/$dir" "$STAGE/$dir"
+  done <<< "$surface_dirs"
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$SOURCE/$f" ] && cp "$SOURCE/$f" "$STAGE/$f"
+  done <<< "$surface_files"
   local sig="$STAGE/.dep-signature" cur
   cur="$(shasum "$STAGE/package.json" | awk '{print $1}')"
   if [ ! -d "$STAGE/node_modules" ] || [ "$(cat "$sig" 2>/dev/null || true)" != "$cur" ]; then
@@ -145,10 +141,16 @@ require_openclaw() {
 # Reads the running gateway's active work. Prints the non-zero counts (e.g. "rootRequests=1") and returns 3
 # when any work is in flight; returns 0 when idle or when no gateway is listening (nothing to swap); returns 4
 # when a gateway listens but does not answer status (a swap through it would stall the same way).
+gateway_port() {
+  local port
+  port="$("$OC" config get gateway.port 2>/dev/null | grep -v '^\[plugins\]' | tail -1 || true)"
+  case "$port" in ''|*[!0-9]*) port=18789 ;; esac
+  printf '%s' "$port"
+}
+
 live_gateway_work() {
   local port status counts
-  port="$("$OC" config get gateway.port 2>/dev/null | tail -1)"
-  case "$port" in ''|*[!0-9]*) port=18789 ;; esac
+  port="$(gateway_port)"
   if ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
     return 0
   fi
@@ -203,9 +205,7 @@ restart_gateway() {
 }
 
 panel_url() {
-  local port; port="$("$OC" config get gateway.port 2>/dev/null | grep -v '^\[plugins\]' | tail -1 || true)"
-  case "$port" in ''|*[!0-9]*) port=18789 ;; esac
-  printf 'http://127.0.0.1:%s/plugins/%s/panel' "$port" "$PLUGIN_ID"
+  printf 'http://127.0.0.1:%s/plugins/%s/panel' "$(gateway_port)" "$PLUGIN_ID"
 }
 
 # Every check is by exit status. The panel probe reads the gateway token from config and never prints it.

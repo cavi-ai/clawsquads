@@ -6,7 +6,9 @@ import path from "node:path";
 
 import { listHostAgents } from "../host/host-roster.js";
 import { grantTools, toolAccess, type ProposerAccess } from "../host/member/proposer-access.js";
-import { squadSessionKey } from "../host/session-key.js";
+import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
+import { ensureVisibleRunSession } from "../runners/run-session.js";
+import { scopedSquadSessionKey, squadSessionKey } from "../host/session-key.js";
 import { atomicWrite } from "../memory/fact-file.js";
 import { resolvePackageDir } from "../package-dir.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../runners/claws-add-runner.js";
@@ -104,10 +106,16 @@ export async function setupSystemAgent(deps: SystemAgentSetupDeps): Promise<Syst
 }
 
 /** One turn of the system agent in the squad's own apply session, never its main chat. */
-export function systemAgentTurn(
+export async function systemAgentTurn(
   run: ClawCommandRunner,
-  input: { agentId: string; squadId: string; message: string },
+  input: { agentId: string; squadId: string; message: string; callGateway?: GatewayRpcCaller },
 ): Promise<ClawCommandResult> {
+  await ensureVisibleRunSession(input.callGateway, {
+    sessionKey: scopedSquadSessionKey(input.agentId, input.squadId, "apply"),
+    agentId: input.agentId,
+    prefix: input.squadId,
+    title: "apply",
+  });
   return run([
     "agent",
     "--agent", input.agentId,

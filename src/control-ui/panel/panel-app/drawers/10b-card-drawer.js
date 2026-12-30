@@ -330,9 +330,23 @@ function loadCardDetail(id) {
       render();
     });
 }
+/** Takes a /node=<id> segment out of the hash so the next poll's parseHash() does not reopen that node's drawer over
+ * the card (and drop its focus and scroll); &wf= and &job= stay. A host that refuses replaceState gets the card in the
+ * hash instead, so the hashchange that follows reopens this card rather than the node. */
+function dropNodeFromHash(id) {
+  var hash = location.hash || "";
+  var nodeSeg = /\/node=[^&\/]*/;
+  if (!nodeSeg.test(hash)) return;
+  try {
+    history.replaceState(null, "", hash.replace(nodeSeg, ""));
+  } catch (e) {
+    location.hash = hash.replace(nodeSeg, "/card=" + encodeURIComponent(id));
+  }
+}
 /** Opens a card's drawer: at once from the detail already read when the board shows the card
  * unchanged, else from the board's own row while the detail loads. */
 export function openCard(id) {
+  dropNodeFromHash(id);
   state.node = null;
   state.cardView = id;
   if (state.returnFor !== id) { state.returnFor = ""; state.returnNote = ""; }

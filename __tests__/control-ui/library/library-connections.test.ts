@@ -6,12 +6,12 @@ import { loadTab } from "../../helpers/tab-script.js";
 function makeLibrarySnapshot(overrides: Record<string, unknown> = {}) {
   return {
     at: 1000,
-    squad: "career-ops",
+    squad: "alpha-squad",
     memoryAdapter: "knowledge",
     tags: [{ tag: "research", count: 1 }],
     backlinks: {},
     memory: {
-      dir: "/data/memory/career-ops",
+      dir: "/data/memory/alpha-squad",
       scopes: [
         {
           label: "squad",
@@ -25,11 +25,11 @@ function makeLibrarySnapshot(overrides: Record<string, unknown> = {}) {
       ],
     },
     shared: {
-      dir: "/data/shared/career-ops",
+      dir: "/data/shared/alpha-squad",
       files: [
         {
           name: "clips/guide.md",
-          path: "/data/shared/career-ops/clips/guide.md",
+          path: "/data/shared/alpha-squad/clips/guide.md",
           kind: "file",
           bytes: 120,
           mtime: "2026-12-29T00:00:00.000Z",
@@ -63,9 +63,9 @@ function loadLibraryTab(library: Record<string, unknown>, stateOverrides: Record
     SNAPSHOT: {
       nonce: "n1",
       configured: true,
-      squad: { id: "career-ops", name: "Career Ops" },
-      manifest: { id: "career-ops", coordinator: { id: "margaret" }, specialists: [], ephemerals: [] },
-      members: [{ id: "margaret", tier: "coordinator", identity: { name: "Margaret" } }],
+      squad: { id: "alpha-squad", name: "Alpha Squad" },
+      manifest: { id: "alpha-squad", coordinator: { id: "lead" }, specialists: [], ephemerals: [] },
+      members: [{ id: "lead", tier: "coordinator", identity: { name: "Lead" } }],
       ephemerals: [],
     },
     state: {
@@ -103,20 +103,20 @@ describe("Library connection status and Connections panel", () => {
   });
 
   it("hides stale snapshot.vaultPath pill when Wiki is not connected", () => {
-    const tab = loadLibraryTab(makeLibrarySnapshot({ vaultPath: "/Volumes/MIRZA/.openclaw/teams/development" }));
+    const tab = loadLibraryTab(makeLibrarySnapshot({ vaultPath: "/data/stale/vault" }));
     const html = tab.renderLibrary();
     const { document } = parseHTML(html);
 
     expect(html).toContain("Wiki: not created yet");
     expect(document.querySelector(".lib-vault-pill")).toBeNull();
-    expect(document.querySelector(".lib-status-bar")?.textContent).not.toContain("/Volumes/MIRZA/.openclaw/teams/development");
+    expect(document.querySelector(".lib-status-bar")?.textContent).not.toContain("/data/stale/vault");
   });
 
   it("keeps the setup panel when the library is genuinely empty with squad-scoped setup first", () => {
     const empty = makeLibrarySnapshot({
       tags: [],
-      memory: { dir: "/data/memory/career-ops", scopes: [{ label: "squad", scope: {}, facts: [] }] },
-      shared: { dir: "/data/shared/career-ops", files: [], clips: { shown: 0, total: 0 } },
+      memory: { dir: "/data/memory/alpha-squad", scopes: [{ label: "squad", scope: {}, facts: [] }] },
+      shared: { dir: "/data/shared/alpha-squad", files: [], clips: { shown: 0, total: 0 } },
     });
     const tab = loadLibraryTab(empty);
     const html = tab.renderLibrary();
@@ -142,9 +142,9 @@ describe("Library connection status and Connections panel", () => {
     expect(squadSection).not.toBeNull();
     expect(hostSection).not.toBeNull();
     expect(squadSection?.querySelector('[data-goto="/node=squad"]')?.textContent).toBe("Squad memory settings");
-    expect(squadSection?.querySelector('[data-conn-id="memory"]')?.textContent).toContain("/data/memory/career-ops");
+    expect(squadSection?.querySelector('[data-conn-id="memory"]')?.textContent).toContain("/data/memory/alpha-squad");
     expect(squadSection?.querySelector('[data-conn-id="memory"]')?.textContent).toContain("3 facts");
-    expect(squadSection?.querySelector('[data-conn-id="shared"]')?.textContent).toContain("/data/shared/career-ops");
+    expect(squadSection?.querySelector('[data-conn-id="shared"]')?.textContent).toContain("/data/shared/alpha-squad");
     expect(squadSection?.querySelector('[data-conn-id="shared"]')?.textContent).toContain("1 clip · 0 files");
     expect(document.querySelectorAll('.lib-connections [data-copy]').length).toBeGreaterThanOrEqual(2);
 
@@ -201,23 +201,23 @@ describe("Library connection status and Connections panel", () => {
     const tab = loadLibraryTab(makeLibrarySnapshot({
       wiki: { ok: true, data: { vaultPath: "/data/wiki", scope: "global", pages: [], total: 0 } },
     }), {
-      live: { knowledge: { enabled: true, memorySlot: "knowledge", store: { key: "k", label: "Career Ops Library", members: ["margaret"] }, missing: [] } },
+      live: { knowledge: { enabled: true, memorySlot: "knowledge", store: { key: "k", label: "Alpha Squad Library", members: ["lead"] }, missing: [] } },
       inference: { library: { vaultPath: "/data/wiki", source: "config", enabled: true, exists: true, scope: "global" } },
     });
     const html = tab.renderLibrary();
     const { document } = parseHTML(html);
 
-    expect(html).toContain("OpenClaw Knowledge · Connected: Career Ops Library");
+    expect(html).toContain("OpenClaw Knowledge · Connected: Alpha Squad Library");
     expect(html).toContain("Wiki · Connected");
     expect(document.querySelector(".lib-vault-pill")?.textContent).toBe("/data/wiki");
     expect(document.querySelector('[data-lib-connections="1"]')?.textContent).toBe("Connections (4/4)");
   });
 
   it.each([
-    { store: { key: "k", label: "Team Library", members: ["margaret"] }, missing: ["editor"], isolated: false, label: "Partial squad access" },
-    { store: { key: "k", label: "Team Library", members: [] }, missing: ["margaret"], isolated: false, label: "No squad access" },
-    { store: null, missing: ["margaret"], isolated: false, label: "No squad store" },
-    { store: null, missing: ["margaret"], isolated: true, label: "Individual libraries" },
+    { store: { key: "k", label: "Team Library", members: ["lead"] }, missing: ["editor"], isolated: false, label: "Partial squad access" },
+    { store: { key: "k", label: "Team Library", members: [] }, missing: ["lead"], isolated: false, label: "No squad access" },
+    { store: null, missing: ["lead"], isolated: false, label: "No squad store" },
+    { store: null, missing: ["lead"], isolated: true, label: "Individual libraries" },
   ])("shows $label and keeps Knowledge configuration under Advanced", ({ label, ...knowledge }) => {
     const tab = loadLibraryTab(makeLibrarySnapshot(), {
       live: { knowledge: { enabled: true, memorySlot: "knowledge", ...knowledge } },
@@ -262,7 +262,7 @@ describe("Library connection status and Connections panel", () => {
     tab.document.body.append(root);
     tab.render = () => { root.innerHTML = tab.renderLibrary(); };
     tab.render();
-    const plan = { changes: [], refusals: [], review: { target: "career-ops", changes: "configure" } };
+    const plan = { changes: [], refusals: [], review: { target: "alpha-squad", changes: "configure" } };
     const result = Promise.withResolvers<{ ok: boolean; errors: string[] }>();
     tab.post = async (_path: string, body: { args: { confirm: boolean } }) => body.args.confirm ? result.promise : { ok: true, plan };
     const click = (selector: string) => root.querySelector<HTMLElement>(selector)!.click();
@@ -276,7 +276,7 @@ describe("Library connection status and Connections panel", () => {
     const run = tab.libSetupRun();
     click('.lib-connections [data-lib-connections]');
     expect(root.querySelector(".lib-connections")).toBeNull();
-    tab.state.live.knowledge = { enabled: true, store: { label: "Team Library", members: ["margaret"] }, missing: [], isolated: false };
+    tab.state.live.knowledge = { enabled: true, store: { label: "Team Library", members: ["lead"] }, missing: [], isolated: false };
     result.resolve({ ok: false, errors: ["Guide card delivery failed"] });
     await run;
     click(toggle);

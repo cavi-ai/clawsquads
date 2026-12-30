@@ -84,45 +84,6 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
     },
   },
   {
-    code: "ephemeral-unreferenced-workflow",
-    severity: "warn",
-    summary: "every ephemeral profile is referenced by at least one workflow step when workflows exist",
-    check: (m) => {
-      const workflows = listWorkflows(m);
-      if (!m.ephemerals.length || !workflows.length) return [];
-      const referenced = new Set<string>();
-      for (const workflow of workflows) {
-        for (const step of workflow.steps) {
-          referenced.add(step.runner);
-          if (step.ephemeral) referenced.add(step.ephemeral);
-        }
-      }
-      return m.ephemerals.flatMap((ephemeral, i) =>
-        referenced.has(ephemeral.id)
-          ? []
-          : [{
-              path: `ephemerals.${i}`,
-              message: `ephemeral ${JSON.stringify(ephemeral.id)} is not referenced by any workflow step (step.ephemeral or step.runner)`,
-              fix: `Reference ${JSON.stringify(ephemeral.id)} in a workflow step or remove unused specialist profiles.`,
-            }],
-      );
-    },
-  },
-  {
-    code: "squad-no-projects",
-    severity: "warn",
-    summary: "workflow-driven or multi-specialist squads register real project roots",
-    check: (m) => {
-      if (listProjects(m).length > 0) return [];
-      if (listWorkflows(m).length === 0 && m.ephemerals.length < 3) return [];
-      return [{
-        path: "projects",
-        message: "no project roots registered; workflows and specialist teams need real project roots to anchor checkout reuse, disk budgets, and workspace boundaries",
-        fix: "Add one or more entries to projects[] with { id, path } pointing to real workspace directories.",
-      }];
-    },
-  },
-  {
     code: "workflow-unknown-ephemeral",
     severity: "error",
     summary: "every workflow step's ephemeral profile exists in the squad",

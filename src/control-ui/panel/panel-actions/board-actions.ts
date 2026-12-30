@@ -4,7 +4,7 @@ import { cliGitPort } from "../../../host/git-port.js";
 import { squadBudgetRefusal } from "../../../ledger/member-budget.js";
 import { deletedHostAgentReason, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
-import { verifyBoardDispatch, verifyLocalCardRoute, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
+import { verifyBoardDispatch, verifyLocalCardRoute, verifyModelRoutes, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
 import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
@@ -85,6 +85,13 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
     return { ok: false, errors: built.errors };
   }
   const { port, usePort, startCard, squadForMember } = boardOps(deps, manifest);
+  if (manifest.modelRouting === "local-only") {
+    try {
+      await verifyModelRoutes(manifest, deps.run, deps.readHostConfig?.(), true, deps.callGateway);
+    } catch (error) {
+      return { ok: false, errors: [formatErrorMessage(error)] };
+    }
+  }
   if (deps.clipIngest?.reconcile) {
     // A lost create response can hide a committed card, including one already archived.
     const listed = await port.listCards(built.spec.boardId, { includeArchived: true });

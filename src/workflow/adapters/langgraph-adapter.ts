@@ -325,11 +325,17 @@ function langGraphInterrupts(payload: unknown, workflow: SquadWorkflow) {
   return { interrupted, approvals };
 }
 
+class LangGraphHttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 async function readLangGraphInterrupts(
   fetchFn: typeof fetch, threadUrl: string, options: RequestInit, workflow: SquadWorkflow,
 ) {
   const response = await fetchFn(`${threadUrl}/state`, options);
-  if (!response.ok) throw new Error(`LangGraph thread state lookup failed (${response.status})`);
+  if (!response.ok) throw new LangGraphHttpError(response.status, `LangGraph thread state lookup failed (${response.status})`);
   const output: unknown = await response.json();
   return { ...langGraphInterrupts(output, workflow), output };
 }
@@ -458,15 +464,27 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
             return { ok: false, engine: "langgraph", errors: ["This workflow already has a LangGraph run waiting for approval."] };
           }
           const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(existing.threadId)}`;
-          const recovered = await readLangGraphInterrupts(fetchFn, threadUrl, options, ctx.workflow);
-          const next = asRecord(recovered.output)?.next;
-          const closed = !recovered.interrupted && Array.isArray(next) && next.length === 0;
-          await saveLangGraphCheckpoint(file, { ...existing, approvals: recovered.approvals, ...(closed ? { closed: true } : {}) });
-          return {
-            ok: true, engine: "langgraph", status: closed ? "ok" : "needs_approval",
-            threadId: existing.threadId, assistantId, output: recovered.output, spec,
-            approvals: recovered.approvals, stale: existing.revision !== revision,
-          };
+          let recovered: Awaited<ReturnType<typeof readLangGraphInterrupts>>;
+          try {
+            recovered = await readLangGraphInterrupts(fetchFn, threadUrl, options, ctx.workflow);
+          } catch (error) {
+            if (error instanceof LangGraphHttpError && error.status === 404) {
+              await saveLangGraphCheckpoint(file, { ...existing, closed: true });
+              recovered = undefined as never;
+            } else {
+              throw error;
+            }
+          }
+          if (recovered) {
+            const next = asRecord(recovered.output)?.next;
+            const closed = !recovered.interrupted && Array.isArray(next) && next.length === 0;
+            await saveLangGraphCheckpoint(file, { ...existing, approvals: recovered.approvals, ...(closed ? { closed: true } : {}) });
+            return {
+              ok: true, engine: "langgraph", status: closed ? "ok" : "needs_approval",
+              threadId: existing.threadId, assistantId, output: recovered.output, spec,
+              approvals: recovered.approvals, stale: existing.revision !== revision,
+            };
+          }
         }
         const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();
         const missingRunner = deletedWorkflowRunnerReason(hostConfig, ctx.workflow.steps, ctx.manifest.ephemerals);
@@ -560,8 +578,19 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
           return { ok: false, engine: "langgraph", errors: ["This LangGraph approval has already been resolved."] };
         }
         if (saved && !saved.closed) {
-          if (saved.threadId !== threadId || saved.assistantId !== assistantId || saved.endpoint !== endpointIdentity(endpoint.url!) ||
-              !saved.approvals.some((approval) => approval.stepId === ctx.stepId && approval.approvalId === ctx.approvalId)) {
+          const matchesApproval = !saved.approvals.length ||
+            saved.approvals.some((approval) => approval.stepId === ctx.stepId && approval.approvalId === ctx.approvalId);
+          if (saved.threadId !== threadId || saved.assistantId !== assistantId) {
+            return { ok: false, engine: "langgraph", errors: ["This approval does not match the saved LangGraph checkpoint."] };
+          }
+          if (saved.endpoint !== endpointIdentity(endpoint.url!)) {
+            if (!ctx.approved && matchesApproval) {
+              await saveLangGraphCheckpoint(file, { ...saved, closed: true });
+              return { ok: true, engine: "langgraph", status: "cancelled", threadId, message: "Closed local checkpoint (LangGraph endpoint changed)." };
+            }
+            return { ok: false, engine: "langgraph", errors: ["This approval does not match the saved LangGraph checkpoint."] };
+          }
+          if (!saved.approvals.some((approval) => approval.stepId === ctx.stepId && approval.approvalId === ctx.approvalId)) {
             return { ok: false, engine: "langgraph", errors: ["This approval does not match the saved LangGraph checkpoint."] };
           }
           if (ctx.approved && saved.revision !== revision) {
@@ -576,7 +605,13 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         const options = requestOptions(ctx, env);
         const threadUrl = `${endpoint.url}/threads/${encodeURIComponent(threadId)}`;
         const thread = await fetchFn(threadUrl, options);
-        if (!thread.ok) return { ok: false, engine: "langgraph", errors: [`LangGraph thread lookup failed (${thread.status})`] };
+        if (!thread.ok) {
+          if (!ctx.approved && thread.status === 404 && saved && !saved.closed && saved.threadId === threadId) {
+            await saveLangGraphCheckpoint(file, { ...saved, closed: true });
+            return { ok: true, engine: "langgraph", status: "cancelled", threadId, message: "Closed local checkpoint (remote LangGraph thread no longer exists)." };
+          }
+          return { ok: false, engine: "langgraph", errors: [`LangGraph thread lookup failed (${thread.status})`] };
+        }
         const { metadata } = (await thread.json()) as { metadata?: Record<string, unknown> };
         if (metadata?.squad_id !== ctx.manifest.id || metadata.workflow_id !== ctx.workflow.id || metadata.assistant_id !== assistantId) {
           return { ok: false, engine: "langgraph", errors: ["The LangGraph thread belongs to a different squad, workflow, or assistant"] };

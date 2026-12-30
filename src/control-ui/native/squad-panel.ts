@@ -136,8 +136,9 @@ function approvalsSection(
         });
         if (!view.isCurrent(seq)) return;
         showWorkflowStart(feedback, result);
-        feedback.className = "cs-native-status";
-        feedback.setAttribute("role", "status");
+        const failed = Boolean(result.startFailures?.length);
+        feedback.className = failed ? "cs-native-status cs-native-status--error" : "cs-native-status";
+        feedback.setAttribute("role", failed ? "alert" : "status");
         feedback.textContent = `Approved ${gate.title}. ${feedback.textContent}`;
         feedback.hidden = false;
         refresh();

@@ -41,6 +41,10 @@ async function fakeCheckout(root: string): Promise<string> {
       scripts: { build: "tsc" },
     }),
   );
+  await fs.mkdir(path.join(src, "assets"), { recursive: true });
+  await fs.writeFile(path.join(src, "assets", "clawsquads-pincer.svg"), "<svg></svg>\n");
+  await fs.mkdir(path.join(src, "scripts"), { recursive: true });
+  await fs.copyFile(path.resolve(__dirname, "..", "scripts", "runtime-surface.json"), path.join(src, "scripts", "runtime-surface.json"));
   await fs.mkdir(path.join(src, "presets"), { recursive: true });
   await fs.writeFile(path.join(src, "presets", "media-production.json"), "{}\n");
   await fs.mkdir(path.join(src, "skins"), { recursive: true });
@@ -85,10 +89,11 @@ describe("bin/install-local --stage-only", () => {
 
     const staged = (await fs.readdir(stage)).filter((name) => !name.startsWith(".")).sort();
     expect(staged).toEqual(
-      expect.arrayContaining(["LICENSE", "README.md", "dist", "openclaw.plugin.json", "package.json", "presets", "skins", "skills", "skills-operator", "templates", "dashboards"]),
+      expect.arrayContaining(["LICENSE", "README.md", "assets", "dist", "openclaw.plugin.json", "package.json", "presets", "skins", "skills", "skills-operator", "templates", "dashboards"]),
     );
     expect(staged).not.toContain("src");
     expect(staged).not.toContain("__tests__");
+    await expect(fs.stat(path.join(stage, "assets", "clawsquads-pincer.svg"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(stage, "dist", "src", "cli.js"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(stage, "dist", "control-ui", "index.js"))).resolves.toBeTruthy();
     await expect(fs.stat(path.join(stage, "dist", "control-ui", "index.css"))).resolves.toBeTruthy();
@@ -498,6 +503,41 @@ describe("bin/install-local: live-gateway guard", () => {
     try {
       const result = await run("bash", [INSTALLER, "--verify-only"], { env: { ...process.env, OPENCLAW_BIN: bin } });
       expect(result.stdout).toContain("ClawSquads tab renders");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("strips [plugins] notices from gateway.port inside live_gateway_work", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const src = await fakeCheckout(root);
+    const stage = path.join(root, "stage");
+    const server = http.createServer((_req, res) => { res.writeHead(200); res.end(); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    const bin = path.join(root, "openclaw");
+    const setting = "plugins.entries.clawsquads.config.ledgerPath";
+    await fs.writeFile(
+      bin,
+      [
+        "#!/usr/bin/env bash",
+        'case "$*" in',
+        '  "--version") echo "OpenClaw fake 2026.12.23" ;;',
+        '  "config file") echo "/tmp/fake-openclaw-config.json" ;;',
+        `  "config get ${setting} --json") printf '{"ok":false,"error":{"message":"Config path is valid but unset: ${setting}."}}\\n'; exit 1 ;;`,
+        `  "config get gateway.port") printf '[plugins] loaded\\n${port}\\n[plugins] shutdown\\n' ;;`,
+        '  "gateway call status --json --timeout 8000") echo \'{"shutdownBudget":{"activeWork":{"rootRequests":1}}}\' ;;',
+        '  "plugins install "*) echo "SHOULD NOT INSTALL" >&2; exit 99 ;;',
+        '  *) echo "unhandled: $*" >&2; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    await fs.chmod(bin, 0o755);
+    try {
+      await expect(run("bash", [INSTALLER, "--source", src, "--no-build", "--no-restart"], {
+        env: { ...process.env, OPENCLAW_BIN: bin, CLAWSQUADS_STAGE_DIR: stage, OPENCLAW_STATE_DIR: path.join(root, "empty-state") },
+      })).rejects.toMatchObject({ code: 3, stderr: expect.stringContaining("rootRequests=1") });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

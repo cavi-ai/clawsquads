@@ -73,7 +73,7 @@ function workflowRating(view: WorkflowView, squadId: string, gradeId: string, st
 }
 
 function workflowRow(view: WorkflowView, squadId: string, workflowId: string, status: HTMLElement, refresh: () => void) {
-  const row = el("li", "cs-native-list-item");
+  const row = el("li", "cs-native-list-item cs-native-wf-row");
   const meta = el("div", "cs-native-wf-info");
   const name = el("strong", "cs-native-member-name");
   const details = el("span", "cs-native-muted");
@@ -124,11 +124,11 @@ function workflowRow(view: WorkflowView, squadId: string, workflowId: string, st
     }
   });
   actions.append(gradeBtn, runBtn);
-  row.append(meta, actions);
-  const rateSlot = el("div");
+  const rateSlot = el("div", "cs-native-rate-slot");
+  row.append(meta, actions, rateSlot);
   let rating: ReturnType<typeof workflowRating> | undefined;
   return {
-    row, rateSlot,
+    row,
     updateAccess(canWrite: boolean) {
       gradeBtn.hidden = runBtn.hidden = !canWrite;
       rating?.updateAccess(canWrite);
@@ -168,10 +168,9 @@ export function workflowsSection(view: WorkflowView, squad: SquadPayload, refres
   };
   const update = (workflows: SquadPayload["workflows"]) => {
     const ids = new Set(workflows.map((wf) => wf.id));
-    for (const [id, { row, rateSlot }] of rows) {
+    for (const [id, { row }] of rows) {
       if (ids.has(id)) continue;
       row.remove();
-      rateSlot.remove();
       rows.delete(id);
     }
     let anchor = list.firstChild;
@@ -182,11 +181,8 @@ export function workflowsSection(view: WorkflowView, squad: SquadPayload, refres
         rows.set(wf.id, item);
       }
       item.update(wf);
-      if (item.row !== anchor) {
-        list.insertBefore(item.row, anchor);
-        list.insertBefore(item.rateSlot, anchor);
-      }
-      anchor = item.rateSlot.nextSibling;
+      if (item.row !== anchor) list.insertBefore(item.row, anchor);
+      anchor = item.row.nextSibling;
     }
     if (!workflows.length) element.replaceChildren();
     else if (element.hidden) element.append(heading, list, status);

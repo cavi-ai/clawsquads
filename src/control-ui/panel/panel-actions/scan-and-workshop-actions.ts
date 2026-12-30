@@ -73,7 +73,7 @@ export async function runScanPropose(deps: PanelActionDeps, manifest: SquadManif
     `is one of "off", "low", "medium", "high". Leave a key out rather than setting it to null.`;
   // A PROPOSAL only — see this file's header. Nothing is written here.
   const result = await askAgentForJson(
-    { run: deps.run },
+    { run: deps.run, callGateway: deps.callGateway },
     { agentId: lead, squadId: manifest.id, purpose: "scan", prompt, schema: scanProposalSchema },
   );
   if (!result.ok) {
@@ -137,13 +137,13 @@ export async function runWorkshopTeach(deps: PanelActionDeps, manifest: SquadMan
   });
 }
 
-export async function teachMemberSkill(deps: Pick<PanelActionDeps, "run" | "now">, squadId: string, member: string, input: TeachPromptInput): Promise<PanelActionResult> {
+export async function teachMemberSkill(deps: Pick<PanelActionDeps, "run" | "callGateway" | "now">, squadId: string, member: string, input: TeachPromptInput): Promise<PanelActionResult> {
   // The member records the lesson itself, through its own `skill_workshop` tool, in its own
   // dedicated teach session. Workshop applies the change at once and keeps a restorable version.
   const now = deps.now ?? Date.now;
   const startedAt = now();
   const taught = await askAgentForJson(
-    { run: deps.run },
+    { run: deps.run, callGateway: deps.callGateway },
     {
       agentId: member,
       squadId,

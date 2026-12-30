@@ -381,13 +381,8 @@ describe("listPresetSummaries", () => {
     }
   });
 
-  it("media-production has only setup warnings with a host lead and specialist-count with its own lead", async () => {
-    const setupWarnings = new Set([
-      "ephemeral-missing-model",
-      "ephemeral-missing-tools",
-      "ephemeral-missing-timeout",
-      "squad-no-projects",
-    ]);
+  it("media-production has only setup warnings with a host lead or its own lead", async () => {
+    const setupWarnings = new Set(["ephemeral-missing-model", "ephemeral-missing-tools"]);
     const findingsFor = async (coordinator?: string) => {
       const parsed = parseSquadManifest(instantiatePreset(await loadPreset("media-production"), { ...INSTALL, coordinator }));
       if (!parsed.ok) throw new Error(parsed.errors.join("; "));
@@ -399,8 +394,7 @@ describe("listPresetSummaries", () => {
     expect(new Set(hostFindings.map((f) => f.code))).toEqual(setupWarnings);
     const ownFindings = await findingsFor();
     expect(ownFindings.filter((f) => f.severity === "error")).toEqual([]);
-    expect(ownFindings.map((finding) => [finding.severity, finding.code])).toContainEqual(["warn", "specialist-count"]);
-    expect(ownFindings.every((f) => f.code === "specialist-count" || setupWarnings.has(f.code))).toBe(true);
+    expect(new Set(ownFindings.map((f) => f.code))).toEqual(setupWarnings);
   });
 });
 

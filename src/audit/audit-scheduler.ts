@@ -149,7 +149,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
       const minGap = audit.schedule === "weekly" ? WEEK_MS : audit.schedule === "daily" ? DAY_MS : 0;
       if (history.lastScheduled !== undefined && minGap && currentMs - history.lastScheduled < minGap) return false;
 
-      const boardPort = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.() });
+      const boardPort = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), readOnly: true });
       const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { share: true, board: boardPort }).catch((error: unknown) => {
         if (!signal.aborted) api.logger?.warn?.(`clawsquads audit (${manifest.id}): ${String(error)}`);
         return { ok: false as const };

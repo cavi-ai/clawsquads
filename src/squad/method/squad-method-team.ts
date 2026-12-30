@@ -2,9 +2,9 @@
 import path from "node:path";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 
-import { listFirstClassMembers, listSharedMembers, listWorkflows } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listSharedMembers } from "../../manifest/squad-manifest.js";
 import { parseRoleRef } from "../../manifest/role-source.js";
-import { agentSandboxMode, hostDefaultBackend } from "../../host/host-sandbox.js";
+import { hostDefaultBackend } from "../../host/host-sandbox.js";
 import {
   DIRECTOR_ORCHESTRATOR_TOOLS,
   isDirectorRole,
@@ -15,11 +15,8 @@ import { assertBackingMemoryScope, backingCollision, hasEphemeralBacking, isOwne
 import { toolPatternsOverlap } from "../../profiles/ephemeral/lane-runtime-enforce.js";
 import { exactLaneModel } from "../routing/lane-model-policy.js";
 import {
-  allHost,
   hostIds,
   memberPath,
-  REVIEW_ROLE,
-  REVIEW_STEP,
   type MethodRule,
   type RuleFinding,
 } from "./squad-method-kit.js";
@@ -50,15 +47,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
       ),
   },
   {
-    code: "specialist-count",
-    severity: "warn",
-    summary: "two to five specialists, skipped for an all-host squad",
-    check: (m) =>
-      allHost(m) || (m.specialists.length >= 2 && m.specialists.length <= 5)
-        ? []
-        : [{ path: "specialists", message: `${m.specialists.length} specialist(s); the method wants two to five` }],
-  },
-  {
     code: "domain-unique",
     severity: "warn",
     summary: "specialists do not share a domain",
@@ -78,21 +66,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
         });
       });
       return out;
-    },
-  },
-  {
-    code: "review-role",
-    severity: "warn",
-    summary: "someone reviews (or a workflow has a check/approval gate), skipped for an all-host squad",
-    check: (m) => {
-      if (allHost(m)) return [];
-      if (listFirstClassMembers(m).some((member) => member.role !== undefined && REVIEW_ROLE.test(member.role))) return [];
-      const hasWorkflowGateOrCheck = listWorkflows(m).some((wf) =>
-        wf.steps.some((step) => Boolean(step.approval?.prompt) || REVIEW_STEP.test(step.id) || REVIEW_STEP.test(step.title)),
-      );
-      return hasWorkflowGateOrCheck
-        ? []
-        : [{ path: "specialists", message: "no member has a review, QA, critic, or audit role", fix: 'add a specialist with role "reviewer"' }];
     },
   },
   {
@@ -245,18 +218,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
     ),
   },
   {
-    code: "ephemeral-missing-timeout",
-    severity: "warn",
-    summary: "every ephemeral declares a positive runTimeoutSeconds",
-    check: (m) => m.ephemerals.flatMap((e, i) =>
-      typeof e.runTimeoutSeconds === "number" && e.runTimeoutSeconds > 0 ? [] : [{
-        path: `ephemerals.${i}.runTimeoutSeconds`,
-        message: `${JSON.stringify(e.id)} omits a positive runTimeoutSeconds; spawned runs can hang or consume unbounded budget`,
-        fix: "Set an explicit positive runTimeoutSeconds matched to the role's workload.",
-      }],
-    ),
-  },
-  {
     code: "ephemeral-prose-skill-unbound",
     severity: "warn",
     summary: "ephemerals that mention skills in prose bind them explicitly in skills[]",
@@ -358,21 +319,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
           ? [{ path: `${memberPath(i)}.id`, message: `no host agent ${JSON.stringify(member.id)} to attach` }]
           : [],
       );
-    },
-  },
-  {
-    code: "host-unsandboxed",
-    severity: "warn",
-    summary: "a host member can mount the shared dir",
-    check: (m, ctx) => {
-      const modes = ctx.hostSandboxModes;
-      if (!modes && ctx.hostConfig === undefined) return [];
-      return listFirstClassMembers(m).flatMap((member, i) => {
-        if (member.source !== "host") return [];
-        const mode = modes?.[member.id] ?? (ctx.hostConfig !== undefined ? agentSandboxMode(ctx.hostConfig, member.id) : undefined);
-        if (mode !== "off" && mode !== "non-main") return [];
-        return [{ path: `${memberPath(i)}.id`, message: `host agent ${JSON.stringify(member.id)} is unsandboxed${mode === "non-main" ? " in its main session" : ""}. Adoption preserves the host setting.` }];
-      });
     },
   },
   {

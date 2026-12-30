@@ -243,10 +243,11 @@ function fieldMarkup(key, value, form) {
     return skinEditorMarkup(skinFields, skinFields.skin === SKIN_CUSTOMIZE_SENTINEL, state.skinImport);
   }
   if (key === "victory") {
-    var vOpts = [["", "Banner (default)"], ["chiptune", "Banner + chiptune and fight sounds"], ["silent", "Silent"]];
+    var vOpts = [["", "Silent (default)"], ["banner", "Banner"], ["chiptune", "Banner + chiptune and fight sounds"]];
+    var vSelected = value === "silent" ? "" : value;
     var vOptHtml = "";
     for (var vo = 0; vo < vOpts.length; vo++) {
-      vOptHtml += '<option value="' + esc(vOpts[vo][0]) + '"' + (value === vOpts[vo][0] ? " selected" : "") + ">" + esc(vOpts[vo][1]) + "</option>";
+      vOptHtml += '<option value="' + esc(vOpts[vo][0]) + '"' + (vSelected === vOpts[vo][0] ? " selected" : "") + ">" + esc(vOpts[vo][1]) + "</option>";
     }
     return (
       '<div class="field"><span class="lbl">' + esc(label) + "</span>" +

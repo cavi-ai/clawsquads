@@ -34,6 +34,8 @@ export type BoardAdapterContext = {
   squadForMember?: (agentId: string) => SquadManifest | null | undefined;
   /** Optional guard evaluated before an internal board transitions a queued card to running. */
   canStartCard?: (card: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** When true, read-only callers avoid side-effecting recovery dispatch passes. */
+  readOnly?: boolean;
   /** Optional ledger handle used by default budget checks when dispatching internal board cards. */
   ledger?: AgentRunPort & LedgerStatus;
   stateDir?: string;

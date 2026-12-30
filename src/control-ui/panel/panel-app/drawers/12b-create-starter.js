@@ -1,6 +1,6 @@
 import { ID_PATTERN, splitList } from "../../../../tab-rules/edit-model.js";
-import { SNAPSHOT, enterSquad, esc, replaceSnapshot, squadTitle, state, switchSquad } from "../core/01-squad-query.js";
-import { victory } from "../journey/03-card-retry-button.js";
+import { SNAPSHOT, enterSquad, esc, replaceSnapshot, state, switchSquad } from "../core/01-squad-query.js";
+import { announceSquadReady } from "../journey/03-card-retry-button.js";
 import { createArgs, modelRoutingFields, newSandboxField, reopenOnSquad } from "../journey/04-journey-after-render.js";
 import { findMember, isHostMember, readinessMarkup } from "../squad/04b-empty-catalog.js";
 import { upCommand } from "../squad/05b-away-recap-markup.js";
@@ -208,7 +208,7 @@ export async function startUp() {
   up.phase = "done";
   await landOnReady(upSquadId(up, result));
 }
-/** Loads the squad's fresh snapshot, shows JOURNEY and the SQUAD READY banner. */
+/** Loads the squad's fresh snapshot, shows JOURNEY and announces the squad is ready. */
 async function landOnReady(squadId) {
   state.up = null;
   state.proposalOpen = false;
@@ -220,7 +220,7 @@ async function landOnReady(squadId) {
   await switchSquad(squadId);
   if (state.errors && state.errors.length) { toast(state.errors.join("; "), "err"); return; }
   go("#journey");
-  victory("banner", null, { title: "SQUAD READY", sub: squadTitle(SNAPSHOT), quiet: false });
+  announceSquadReady();
 }
 function unprovisionedCount() {
   var n = 0;

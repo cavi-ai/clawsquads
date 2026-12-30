@@ -14,6 +14,9 @@ import type { SquadPayload } from "../../src/control-ui/native/payloads.js";
 import { runCardRetry } from "../../src/control-ui/panel/panel-actions/board-actions.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { ensureVisibleRunSession, formatRunSessionTitle } from "../../src/runners/run-session.js";
+import { askAgentForJson } from "../../src/runners/ask-coordinator.js";
+import { systemAgentTurn } from "../../src/squad/system-agent.js";
+import { z } from "zod";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { testLedger } from "../helpers/live-data-fixtures.js";
 import { harness } from "../helpers/panel-actions-harness.js";
@@ -24,18 +27,18 @@ import { runDirectWorkflowStep } from "../../src/workflow/direct/direct-runner.j
 function sampleManifest() {
   const res = parseSquadManifest({
     schemaVersion: 1,
-    id: "career-ops",
-    name: "Career Ops",
-    sharedDir: "/tmp/career-ops/shared",
-    privateRoot: "/tmp/career-ops/private",
-    coordinator: { id: "margaret", role: "coordinator" },
+    id: "alpha-squad",
+    name: "Alpha Squad",
+    sharedDir: "/tmp/alpha-squad/shared",
+    privateRoot: "/tmp/alpha-squad/private",
+    coordinator: { id: "lead", role: "coordinator" },
     specialists: [],
     ephemerals: [],
     workflows: [
       {
         id: "pipeline",
         name: "Pipeline",
-        steps: [{ id: "run", title: "Run shift", runner: "margaret" }],
+        steps: [{ id: "run", title: "Run shift", runner: "lead" }],
       },
     ],
   });
@@ -68,7 +71,7 @@ describe("visible workflow and board run sessions", () => {
     expect(result.ok).toBe(true);
     expect(callGateway).toHaveBeenCalledWith(
       "sessions.create",
-      { key: "agent:margaret:clawsquads:career-ops:wf:pipeline:r2:run", agentId: "margaret", displayName: "Pipeline: Run shift" },
+      { key: "agent:lead:clawsquads:alpha-squad:wf:pipeline:r2:run", agentId: "lead", displayName: "Pipeline: Run shift" },
       { fallbackToCli: false, timeoutMs: 4000 },
     );
     expect(order).toEqual(["rpc:sessions.create:Pipeline: Run shift", "cli:agent"]);
@@ -79,8 +82,71 @@ describe("visible workflow and board run sessions", () => {
       throw new Error("gateway rejected");
     });
     await expect(
-      ensureVisibleRunSession(callGateway, { sessionKey: "agent:margaret:x", agentId: "margaret", title: "Task" }),
+      ensureVisibleRunSession(callGateway, { sessionKey: "agent:lead:x", agentId: "lead", title: "Task" }),
     ).resolves.toBeUndefined();
+  });
+
+  it("labels an adopted session that only carries autoLabel so the sidebar stops treating it as system-created", async () => {
+    const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+    const callGateway = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      calls.push([method, params]);
+      return method === "sessions.create"
+        ? { entry: { sessionId: "s-auto", lifecycleRevision: "rev-2", autoLabel: "Generated summary" } }
+        : { ok: true };
+    });
+    await ensureVisibleRunSession(callGateway, { sessionKey: "agent:lead:clawsquads:alpha-squad:scan", agentId: "lead", prefix: "alpha-squad", title: "scan" });
+    expect(calls.map(([method]) => method)).toEqual(["sessions.create", "sessions.patch"]);
+    expect(calls[1]![1]).toEqual({
+      key: "agent:lead:clawsquads:alpha-squad:scan", agentId: "lead",
+      expectedSessionId: "s-auto", expectedLifecycleRevision: "rev-2", label: "alpha-squad: scan",
+    });
+  });
+
+  it.each([
+    ["label", { label: "Mine" }],
+    ["displayName", { displayName: "Shown" }],
+    ["subject", { subject: "Topic" }],
+  ])("leaves an adopted session that already has a %s untouched", async (_field, named) => {
+    const callGateway = vi.fn(async () => ({ entry: { sessionId: "s-named", ...named } }));
+    await ensureVisibleRunSession(callGateway, { sessionKey: "agent:lead:x", agentId: "lead", title: "Task" });
+    expect(callGateway.mock.calls.map(([method]) => method)).toEqual(["sessions.create"]);
+  });
+
+  it("pre-registers askAgentForJson's squad session before the agent turn", async () => {
+    const order: string[] = [];
+    const callGateway = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      order.push(`rpc:${method}:${String(params?.key)}:${String(params?.displayName)}`);
+      return { ok: true };
+    });
+    const run = vi.fn(async (args: string[]) => {
+      order.push(`cli:${args[0]}:${args[args.indexOf("--session-key") + 1]}`);
+      return { code: 0, stdout: JSON.stringify({ payloads: [{ text: '{"answer":"yes"}' }] }), stderr: "" };
+    });
+    const result = await askAgentForJson({ run, callGateway }, {
+      agentId: "lead", prompt: "Is it ready?", schema: z.object({ answer: z.string() }), squadId: "alpha-squad", purpose: "scan",
+    });
+    expect(result).toMatchObject({ ok: true, data: { answer: "yes" }, sessionKey: "agent:lead:clawsquads:alpha-squad:scan" });
+    expect(order).toEqual([
+      "rpc:sessions.create:agent:lead:clawsquads:alpha-squad:scan:alpha-squad: scan",
+      "cli:agent:clawsquads:alpha-squad:scan",
+    ]);
+  });
+
+  it("pre-registers the system agent's apply session before its turn", async () => {
+    const order: string[] = [];
+    const callGateway = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      order.push(`rpc:${method}:${String(params?.key)}:${String(params?.agentId)}`);
+      return { ok: true };
+    });
+    const run = vi.fn(async (args: string[]) => {
+      order.push(`cli:${args[0]}:${args[args.indexOf("--session-key") + 1]}`);
+      return { code: 0, stdout: "{}", stderr: "" };
+    });
+    await systemAgentTurn(run, { agentId: "main", squadId: "alpha-squad", message: "apply it", callGateway });
+    expect(order).toEqual([
+      "rpc:sessions.create:agent:main:clawsquads:alpha-squad:apply:main",
+      "cli:agent:clawsquads:alpha-squad:apply",
+    ]);
   });
 
   it("pre-registers internal board card sessions with displayName before launching agent", async () => {
@@ -98,7 +164,7 @@ describe("visible workflow and board run sessions", () => {
       });
       const port = createInternalBoardPort({ manifest, run, callGateway }, { stateDir: dir });
       await port.upsertBoard({ id: manifest.id, name: manifest.name });
-      const created = await port.createCard({ boardId: manifest.id, title: "Record shift", agentId: "margaret", status: "todo" });
+      const created = await port.createCard({ boardId: manifest.id, title: "Record shift", agentId: "lead", status: "todo" });
       expect(created.ok).toBe(true);
       const started = await port.startCard(created.ok ? created.value.cardId : "");
       expect(started.ok).toBe(true);
@@ -126,11 +192,11 @@ describe("visible workflow and board run sessions", () => {
       });
       const workboard = createInternalBoardPort({ manifest, run, callGateway }, { stateDir: dir });
       await workboard.upsertBoard({ id: manifest.id, name: manifest.name });
-      const created = await workboard.createCard({ boardId: manifest.id, title: "Record shift", agentId: "margaret", status: "todo" });
+      const created = await workboard.createCard({ boardId: manifest.id, title: "Record shift", agentId: "lead", status: "todo" });
       if (!created.ok) throw new Error(created.errors.join("; "));
       const { cardId } = created.value;
       const bareKey = `clawsquads:${manifest.id}:card:${cardId}`;
-      const sessionKey = `agent:margaret:${bareKey}`;
+      const sessionKey = `agent:lead:${bareKey}`;
       expect(await workboard.moveCard({ id: cardId, status: "blocked" })).toMatchObject({ ok: true });
       const { deps } = harness({ run, callGateway, workboard }, manifest);
       expect(await runCardRetry(deps, manifest, { cardId })).toMatchObject({ ok: true, started: true });
@@ -138,8 +204,8 @@ describe("visible workflow and board run sessions", () => {
       expect(order).toEqual(label ? ["sessions.create", "agent"] : ["sessions.create", "sessions.patch", "agent"]);
       if (!label) {
         expect(callGateway).toHaveBeenNthCalledWith(2, "sessions.patch", {
-          key: sessionKey, agentId: "margaret", expectedSessionId: entry.sessionId,
-          expectedLifecycleRevision: entry.lifecycleRevision, autoLabel: "Record shift",
+          key: sessionKey, agentId: "lead", expectedSessionId: entry.sessionId,
+          expectedLifecycleRevision: entry.lifecycleRevision, label: "Record shift",
         }, { fallbackToCli: false, timeoutMs: 4000 });
       }
       expect(run).toHaveBeenCalledWith(expect.arrayContaining(["--session-key", bareKey]));
@@ -156,11 +222,11 @@ describe("visible workflow and board run sessions", () => {
         id: "c-run",
         title: "Record shift",
         status: "running",
-        agentId: "margaret",
+        agentId: "lead",
         priority: "high",
         startedAt: 1000,
         updatedAt: 2000,
-        sessionKey: "agent:margaret:clawsquads:career-ops:card:c-run",
+        sessionKey: "agent:lead:clawsquads:alpha-squad:card:c-run",
         labels: workflowCardLabels(manifest.workflows![0]!, "run", false),
         notes: "Private instructions",
         metadata: {
@@ -180,7 +246,7 @@ describe("visible workflow and board run sessions", () => {
     registerSquadGatewayMethods({
       registerGatewayMethod: (name: string, fn: (opts: unknown) => Promise<void>) => methods.set(name, fn),
     } as never, {
-      registry: createStaticRegistry([{ id: manifest.id, manifest, path: "/tmp/career-ops.json" }]),
+      registry: createStaticRegistry([{ id: manifest.id, manifest, path: "/tmp/alpha-squad.json" }]),
       run,
       ledger: testLedger(),
       expireLive: () => {},
@@ -204,7 +270,7 @@ describe("visible workflow and board run sessions", () => {
           activeCards: [{
             id: "c-run",
             status: "running",
-            sessionKey: "agent:margaret:clawsquads:career-ops:card:c-run",
+            sessionKey: "agent:lead:clawsquads:alpha-squad:card:c-run",
             startedAt: 1000,
             priority: "high",
             attempts: 1,
@@ -226,10 +292,10 @@ describe("visible workflow and board run sessions", () => {
       const open = vi.fn();
       const host = { connection: { canWrite: true, canGrant: true }, sessions: { open } } as unknown as ControlUiHost;
       const squad = {
-        id: "career-ops",
-        name: "Career Ops",
-        panelUrl: "/plugins/clawsquads/panel?squad=career-ops",
-        members: [{ id: "margaret", name: "Margaret", role: "coordinator", domain: null, known: true }],
+        id: "alpha-squad",
+        name: "Alpha Squad",
+        panelUrl: "/plugins/clawsquads/panel?squad=alpha-squad",
+        members: [{ id: "lead", name: "Lead", role: "coordinator", domain: null, known: true }],
         ephemerals: [],
         workflows: [],
         live: {
@@ -243,8 +309,8 @@ describe("visible workflow and board run sessions", () => {
             id: "c-run",
             title: "Record shift",
             status: "running",
-            agentId: "margaret",
-            sessionKey: "agent:margaret:clawsquads:career-ops:card:c-run",
+            agentId: "lead",
+            sessionKey: "agent:lead:clawsquads:alpha-squad:card:c-run",
             startedAt: 1_751_968_800_000,
             updatedAt: 1_751_968_900_000,
             workflowId: "pipeline",
@@ -256,11 +322,11 @@ describe("visible workflow and board run sessions", () => {
       const section = workSection(host, squad)!;
       expect(section.querySelector("details.cs-native-board-card")).not.toBeNull();
       expect(section.querySelector(".cs-native-board-detail")?.textContent).toContain("pipeline · record");
-      expect(section.querySelector(".cs-native-session-code")?.textContent).toBe("agent:margaret:clawsquads:career-ops:card:c-run");
-      expect(section.querySelector('a[href="/plugins/clawsquads/panel?squad=career-ops#cabinet/card=c-run"]')?.textContent).toBe("Open card");
+      expect(section.querySelector(".cs-native-session-code")?.textContent).toBe("agent:lead:clawsquads:alpha-squad:card:c-run");
+      expect(section.querySelector('a[href="/plugins/clawsquads/panel?squad=alpha-squad#cabinet/card=c-run"]')?.textContent).toBe("Open card");
       const openSessionBtn = [...section.querySelectorAll("button")].find((b) => b.textContent === "Open session")!;
       openSessionBtn.click();
-      expect(open).toHaveBeenCalledWith({ sessionKey: "agent:margaret:clawsquads:career-ops:card:c-run", agentId: "margaret" });
+      expect(open).toHaveBeenCalledWith({ sessionKey: "agent:lead:clawsquads:alpha-squad:card:c-run", agentId: "lead" });
     } finally {
       globalThis.document = prevDoc;
     }
@@ -280,7 +346,7 @@ describe("visible workflow and board run sessions", () => {
         return () => { events.off(event, listener); };
       },
       request: async () => ({ squad: {
-        id: "career-ops", name: "Career Ops", panelUrl: "/panel", members: [], ephemerals: [], workflows: [],
+        id: "alpha-squad", name: "Alpha Squad", panelUrl: "/panel", members: [], ephemerals: [], workflows: [],
         live: { cardsRunning: 1, cardsQueued: 0, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0,
           activeCards: [{ id: "c1", title: "Record shift", status: "running", update }],
         },

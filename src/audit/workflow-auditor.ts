@@ -336,7 +336,7 @@ export async function runWorkflowAudit(
   if (!runRecord) {
     let cards = params.boardCards;
     if (!cards) {
-      const boardPort = boardPortFor(params.manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.hostConfig });
+      const boardPort = boardPortFor(params.manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.hostConfig, readOnly: true });
       const board = await readBoardCards(deps.run, params.manifest.id, deps.callGateway, { share: true, board: boardPort });
       if (!board.ok) return { ok: false, errors: board.errors };
       cards = board.cards;

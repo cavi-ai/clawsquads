@@ -189,11 +189,11 @@ describe("what the agent is told on its next turn", () => {
   const filed = { status: "filed" as const, proposalId: "prop-1", squadId: "docs-crew" };
 
   it("a pending proposal, with its warnings", () => {
-    expect(captureNotice({ ...filed, errors: [], warnings: [{ code: "specialist-count", message: "1 specialist(s); the method wants two to five" }] })).toBe(
+    expect(captureNotice({ ...filed, errors: [], warnings: [{ code: "ephemeral-missing-tools", message: "\"scout\" declares neither tools.allow nor tools.deny" }] })).toBe(
       [
         "## ClawSquads",
         "Proposal prop-1 for squad docs-crew is pending. Tell the user to open the ClawSquads tab to approve it; the squad does not exist yet.",
-        "- warning specialist-count: 1 specialist(s); the method wants two to five",
+        "- warning ephemeral-missing-tools: \"scout\" declares neither tools.allow nor tools.deny",
       ].join("\n"),
     );
   });

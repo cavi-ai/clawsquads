@@ -473,9 +473,13 @@ export function gatewayWorkboardPort(
     },
     async putAttachment({ cardId, fileName, contentBase64 }) {
       try {
-        const res = await callGateway<{ attachment?: BoardAttachmentRecord }>("workboard.cards.attachments.add", { id: cardId, fileName, contentBase64 });
-        return res?.attachment?.id
-          ? { ok: true, value: res.attachment }
+        const res = await callGateway<{ card?: { metadata?: { attachments?: BoardAttachmentRecord[] } } }>("workboard.cards.attachments.add", { id: cardId, fileName, contentBase64 });
+        const attachments = res?.card?.metadata?.attachments;
+        const attachment = Array.isArray(attachments)
+          ? [...attachments].reverse().find((item) => item?.id && item.fileName === fileName)
+          : undefined;
+        return attachment
+          ? { ok: true, value: attachment }
           : unreadable("workboard.cards.attachments.add succeeded but reported no attachment");
       } catch (error) {
         return refused(error);
