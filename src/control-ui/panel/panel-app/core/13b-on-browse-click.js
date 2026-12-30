@@ -151,7 +151,7 @@ export function hashWithWf(hash) {
 /** Keep a reload on the job's squad, including after an in-place squad switch.
  * Unpinned pages still open on the gateway's last selection. */
 function panelNavigationUrl(hash) {
-  if (!SNAPSHOT.squad?.id) return hash;
+  if (!SNAPSHOT.squad?.id || !location.href) return hash;
   var url = new URL(location.href);
   if (!state.jobRef && !url.searchParams.has("squad")) return hash;
   url.searchParams.set("squad", SNAPSHOT.squad.id);

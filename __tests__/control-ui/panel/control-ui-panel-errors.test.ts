@@ -109,6 +109,10 @@ describe("findingSentence", () => {
   it("keeps an unknown path's message with a capital first letter and no name", () => {
     expect(api.findingSentence({ code: "x", severity: "error", path: "sandbox.enabled", message: "the sandbox is off" }, manifest)).toBe("The sandbox is off");
   });
+  it("strips a duplicate leading member id from the message", () => {
+    const finding = { code: "ephemeral-skill-missing", severity: "error", path: "ephemerals.0.skills", message: 'frontend-lead declares skill "x" missing' };
+    expect(api.findingSentence(finding, manifest)).toBe('Frontend Lead: Declares skill "x" missing');
+  });
 });
 
 describe("a manifest save names the manifest it was made from", () => {

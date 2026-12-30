@@ -12,6 +12,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { proposalDigest, validateWorkflowProposal, type WorkflowProposalStore } from "./workflow-proposals.js";
 import { WorkflowEditError } from "./workflow-edit.js";
+import { ensureWorkflowDirs } from "./workflow-dirs.js";
 import { workflowRevision } from "./workflow-run.js";
 import { writeWithWorkflowScheduleCleanup } from "./workflow-schedules.js";
 
@@ -140,6 +141,7 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
     if (!saved || workflowRevision(saved) !== workflowRevision(checked.workflow)) {
       return { ok: false, errors: ["The saved workflow could not be verified. Refresh the Workshop."] };
     }
+    await ensureWorkflowDirs(edit.manifest, saved).catch(() => undefined);
     return options?.sourceRevision ? { ok: true, saved } : { ok: true };
   };
 

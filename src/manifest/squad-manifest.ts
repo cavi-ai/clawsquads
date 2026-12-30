@@ -208,6 +208,8 @@ export const squadWorkflowSchema = z
     goal: z.string().min(1).max(2000).optional(),
     /** Id of a `projects` entry this workflow is scoped to; absent means squad-wide. */
     project: squadIdSchema.optional(),
+    /** Optional custom host-absolute folder for this workflow (defaults to `<workflowsDir>/<id>`). */
+    dir: z.string().min(1).max(2000).optional(),
     /** Optional workflow engine adapter id (runtime default: `"lobster"`). */
     engine: squadIdSchema.optional(),
     steps: z.array(squadWorkflowStepSchema).max(32),
@@ -268,6 +270,11 @@ export const squadManifestSchema = z
      * other's private workspace, so this is the squad's only shared filesystem surface.
      */
     sharedDir: z.string().min(1),
+    /**
+     * Optional custom host-absolute root for organized workflow folders (`<workflowsDir>/<id>/{briefs,inputs,runs}/`).
+     * Absent defaults to `<sharedDir>/workflows`. Never defaulted so untouched manifests stay clean.
+     */
+    workflowsDir: z.string().min(1).max(2000).optional(),
     /**
      * Absolute host directory that holds `<privateRoot>/<memberId>`. Kept separate from sharedDir
      * so a shared root can never contain a private workspace.
@@ -442,6 +449,9 @@ export const squadManifestSchema = z
     };
 
     requireAbsolute(manifest.sharedDir, "sharedDir", ["sharedDir"]);
+    if (manifest.workflowsDir !== undefined) {
+      requireAbsolute(manifest.workflowsDir, "workflowsDir", ["workflowsDir"]);
+    }
     requireAbsolute(manifest.privateRoot, "privateRoot", ["privateRoot"]);
     requireAbsolute(manifest.sharedMount, "sharedMount", ["sharedMount"]);
     manifest.coordinator.extraSharedRoots?.forEach((root, index) =>
@@ -472,6 +482,9 @@ export const squadManifestSchema = z
     }
     const projectIds = new Set((manifest.projects ?? []).map((project) => project.id));
     manifest.workflows?.forEach((workflow, index) => {
+      if (workflow.dir !== undefined) {
+        requireAbsolute(workflow.dir, "workflow dir", ["workflows", index, "dir"]);
+      }
       workflow.steps.forEach((step, i) => {
         const error = workflowContextError(step, manifest.ephemerals);
         if (error) ctx.addIssue({ code: "custom", path: ["workflows", index, "steps", i, "ephemeralMode"], message: error });

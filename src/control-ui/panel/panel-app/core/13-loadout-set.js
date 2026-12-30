@@ -77,6 +77,8 @@ export var BROWSE = null;
  * missing: whether an absent folder is created on save ("create") or is an error ("error"). */
 function dirFieldSpec(key) {
   if (key === "sharedDir") return { mode: "single", missing: "create", label: "shared dir" };
+  if (key === "workflowsDir") return { mode: "single", missing: "create", label: "workflows folder" };
+  if (key === "wfDir") return { mode: "single", missing: "create", label: "workflow folder" };
   if (key === "privateRoot") return { mode: "single", missing: "create", label: "private root" };
   if (key === "libraryPath") return { mode: "single", missing: "error", label: "library folder" };
   if (key === "squadsDirPath") return { mode: "single", missing: "create", label: "squads folder" };

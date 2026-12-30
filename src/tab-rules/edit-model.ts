@@ -235,6 +235,7 @@ export function formForSquad(snapshot: PanelModelSnapshot): NodeForm {
   const resolvedShape = resolveSkinShape(resolvedSkin);
   const fields: Record<string, string> = {
     name: manifest.name || "",
+    workflowsDir: manifest.workflowsDir || "",
     runsIn: runsInOf(manifest.sandbox),
     sandboxImage: manifest.sandbox.image || "",
     sandboxNetwork: manifest.sandbox.network || "",
@@ -371,6 +372,13 @@ function applySquadForm(manifest: SquadManifest, fields: Record<string, string>)
   }
   if (fields.name) manifest.name = fields.name;
   else delete manifest.name;
+  if (fields.workflowsDir !== undefined) {
+    const wfDir = fields.workflowsDir.trim();
+    if (!wfDir) delete manifest.workflowsDir;
+    else if (!ABSOLUTE_PATH_RE.test(wfDir)) {
+      return { errors: ["Workflows folder must be an absolute path."] };
+    } else manifest.workflowsDir = wfDir;
+  }
   if (fields.sandboxImage) manifest.sandbox.image = fields.sandboxImage;
   else delete manifest.sandbox.image;
   if (fields.sandboxNetwork) manifest.sandbox.network = fields.sandboxNetwork;

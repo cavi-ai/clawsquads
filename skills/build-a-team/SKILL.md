@@ -91,7 +91,7 @@ Verify every box before calling `squad_propose`:
 - [ ] **Skills:** zero prose-only skill references; every required skill explicitly bound in `skills[]`.
 - [ ] **Tools:** standing members keep native tools by default unless explicitly narrowed; optional least-privilege `tools.allow` on scoped ephemerals; zero `tools.deny` overlapping allow wildcards.
 - [ ] **Plugins / MCP:** large catalogs (>25 tools) profiled via `squad_profile_mcp` / `clawsquads profile-mcp`; no "all plugins for all agents".
-- [ ] **Workflow gates:** automated proof everywhere (independent verifier with positive/negative checks); human `approval` gate ONLY for decisions the operator explicitly reserves (see [Canonical principles](../../docs/principles.md)).
+- [ ] **Workflow gates:** automated proof everywhere (independent verifier with positive/negative checks); human `approval` gate ONLY for decisions the operator explicitly reserves (see [Canonical principles](../../docs/principles.md)); organized durable workflow folders (`<workflowsDir>/<workflow-id>/{briefs,inputs,runs}/`, default `<sharedDir>/workflows/<workflow-id>/`, or custom linked `workflowsDir`/`dir`; never `tmp`, `.tmp`, or `/tmp`).
 - [ ] **Isolation & negative tests:** verification workflow tests permitted actions and any declared denied actions/paths/tools.
 - [ ] **Doctor clean:** zero errors; every remaining warning either fixed or explicitly justified to the operator (including `shared-ref-*` and `ephemeral-prose-skill-unbound`).
 

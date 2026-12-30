@@ -2,7 +2,7 @@ import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
 import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
 import { SNAPSHOT, esc, fmtTokens, state } from "../core/01-squad-query.js";
 import { displayNameOf } from "../core/03-card-actions.js";
-import { needsGate, renderInterruptedDirectRuns, renderSavedDirectApprovals, renderWorkflowApprovalGates, renderWorkflowInspect, renderWorkflowStartResult, renderWorkflowStepsTable, workflowCardIdMap, workflowCardStatusMap, workflowEngineOccupied, workflowFindingsMarkup, workflowGraphSvg, workflowStartEntry } from "./07c-workflow-width-for-chars.js";
+import { needsGate, renderInterruptedDirectRuns, renderSavedDirectApprovals, renderWorkflowApprovalGates, renderWorkflowInspect, renderWorkflowStartResult, renderWorkflowStepsTable, workflowCardIdMap, workflowCardStatusMap, workflowEngineOccupied, workflowFindingsMarkup, workflowFolderMarkup, workflowGraphSvg, workflowStartEntry, workflowsFolderBarMarkup } from "./07c-workflow-width-for-chars.js";
 import { renderWorkflowEngineCompareResult } from "./08a-workflow-engine-compare.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { durationWords } from "../results/10-dash-task-rows.js";
@@ -95,6 +95,7 @@ function renderWorkflowCard(workflow, index) {
   return (
     '<div class="wf-head"><div class="wf-title"><h3>' + esc(workflow.name || workflow.id) + directChip + "</h3>" +
     (project ? '<p class="dim" data-workflow-project="' + esc(project.id) + '">' + esc(project.name || project.id) + " — " + esc(project.path) + "</p>" : "") +
+    workflowFolderMarkup(workflow) +
     (workflow.goal ? '<p class="dim">' + esc(workflow.goal) + "</p>" : "") + "</div>" +
     '<div class="wf-actions">' +
     '<button type="button" class="btn" data-workflow-start="' + esc(workflow.id) + '" title="' + esc(startTitle) + '"' +
@@ -624,11 +625,12 @@ export function renderWorkflowsBlock() {
   var workflows = SNAPSHOT.manifest.workflows || [];
   var patternsHtml = renderWorkflowPatternsStrip(workflows);
   if (!workflows.length) {
-    return patternsHtml ? '<section class="panel"><div class="panel-head"><h2>Workflows</h2><button type="button" class="btn ghost sm" data-wf-new="1">+ New workflow</button></div>' + patternsHtml + "</section>" : "";
+    return patternsHtml ? '<section class="panel"><div class="panel-head"><h2>Workflows</h2><button type="button" class="btn ghost sm" data-wf-new="1">+ New workflow</button></div>' + workflowsFolderBarMarkup() + patternsHtml + "</section>" : "";
   }
   var picked = workflowPickedIndex(workflows);
   return (
     '<section class="panel"><div class="panel-head"><h2>Workflows</h2><button type="button" class="btn ghost sm" data-wf-new="1">+ New workflow</button></div>' +
+    workflowsFolderBarMarkup() +
     '<div style="margin-bottom:10px">' + renderWorkflowPick(workflows, picked) + "</div>" +
     renderWorkflowCard(workflows[picked], picked) +
     patternsHtml +
@@ -658,7 +660,7 @@ export var FIELD_LABELS = {
   sharedRoots: "Shared roots (comma-separated)", runTimeoutSeconds: "Run timeout (seconds)",
   budgetTokens: "Token budget (empty for none)", budgetPeriod: "Budget counts",
   squadBudgetTokens: "Squad token budget (empty for none)", squadBudgetPeriod: "Squad budget counts", squadBudgetWarnAt: "Warn at percent used (empty for no warning)",
-  name: "Name", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
+  name: "Name", workflowsDir: "Workflows folder", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
   memoryAdapter: "Memory adapter", memoryVaultPath: "Obsidian vault path",
   boardAdapter: "Board adapter", workflowEngine: "Default workflow engine",
   skin: "Look", namingTheme: "Naming theme", dashboards: "Dashboards",

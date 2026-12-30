@@ -25,6 +25,7 @@ import { shouldBypassWorkboardForWorkflow, type EffectiveWorkflowExecution } fro
 import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import type { WorkflowEngineDescriptor } from "../../workflow/engine-adapter.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
+import { resolveWorkflowsRoot, workflowFolderLayout } from "../../workflow/workflow-dirs.js";
 import { computeFanoutCostProof, type FanoutCostProof } from "../../profiles/mcp-profiler.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS } from "../../squad/squad-tools.js";
 import { lobsterGranted } from "../../squad/squad-config-patch.js";
@@ -116,6 +117,8 @@ export type PanelSnapshot =
         name?: string;
         sharedDir: string;
         sharedMount: string;
+        workflowsDir: string;
+        workflowsDirCustom?: boolean;
         sharedState: SquadPathState;
         sandboxEnabled: boolean;
         namingTheme?: string;
@@ -160,6 +163,8 @@ export type PanelSnapshot =
       workflowExecution?: Record<string, EffectiveWorkflowExecution>;
       /** Source revisions for workflow edits, recovered refinements and approval gates. */
       workflowRevisions?: Record<string, string>;
+      /** Resolved folder and custom-link flag per saved workflow id. */
+      workflowDirs?: Record<string, { dir: string; custom: boolean }>;
       nonce?: string;
       readToken?: string;
       /** When the operator last had this squad's tab in view, before this load. */
@@ -428,8 +433,11 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
   const workflowPipelines: Record<string, { lobster: string; mermaid: string }> = {};
   const workflowExecution: Record<string, EffectiveWorkflowExecution> = {};
   const workflowRevisions: Record<string, string> = {};
+  const workflowDirs: Record<string, { dir: string; custom: boolean }> = {};
   const boardAdapter = resolveBoardAdapterId(manifest, o.hostConfig);
   for (const wf of listWorkflows(manifest)) {
+    const layout = workflowFolderLayout(manifest, wf);
+    workflowDirs[wf.id] = { dir: layout.dir, custom: layout.custom };
     const resolved = resolveWorkflowEngine(manifest, wf, o.hostConfig, { defaultEngine: "workboard" });
     const exec: EffectiveWorkflowExecution = resolved.ok
       ? {
@@ -478,6 +486,8 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
       ...(manifest.name ? { name: manifest.name } : {}),
       sharedDir: status.sharedDir,
       sharedMount: status.sharedMount,
+      workflowsDir: resolveWorkflowsRoot(manifest),
+      ...(manifest.workflowsDir ? { workflowsDirCustom: true } : {}),
       sharedState: status.sharedState,
       sandboxEnabled: manifest.sandbox.enabled,
       ...(manifest.ui?.namingTheme ? { namingTheme: manifest.ui.namingTheme } : {}),
@@ -511,6 +521,7 @@ export async function buildPanelSnapshot(o: BuildPanelSnapshotOptions): Promise<
     workflowPipelines,
     workflowExecution,
     workflowRevisions,
+    workflowDirs,
   };
 }
 

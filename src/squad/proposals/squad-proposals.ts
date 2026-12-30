@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import { SQUAD_VERSION_DEFAULT, SQUAD_VERSION_PATTERN } from "../../manifest/squad-version.js";
-import { buildDoctorContext, probeProjectDirs, runSquadDoctor } from "../health/squad-doctor.js";
+import { buildDoctorContext, probeProjectDirs, probeWorkflowDirs, runSquadDoctor } from "../health/squad-doctor.js";
 import type { DoctorContext } from "../squad-method.js";
 import {
   memberVoiceSchema,
@@ -402,6 +402,7 @@ export async function evaluateProposal(
     });
   }
   const projectDirs = await probeProjectDirs(parsed.manifest);
+  const workflowDirs = await probeWorkflowDirs(parsed.manifest);
   const agentWorkspaceExists: Record<string, boolean> = {};
   if (ctx.hostAgents) {
     const byId = new Map(ctx.hostAgents.map((agent) => [agent.id, agent] as const));
@@ -414,6 +415,7 @@ export async function evaluateProposal(
   const mergedCtx: DoctorContext = {
     ...ctx,
     projectDirs,
+    workflowDirs,
     ...(Object.keys(agentWorkspaceExists).length ? { agentWorkspaceExists } : {}),
     ...(deps.proposedBy ? { proposedBy: deps.proposedBy } : {}),
     ...(deps.hostConfig !== undefined ? { hostConfig: deps.hostConfig } : {}),

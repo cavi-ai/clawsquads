@@ -33,7 +33,7 @@ const SAVED_PROFILE_LINE = /^Profile: spawn eph:(\S+)\s*$/;
 export type HandoffInstructionMode = boolean | "workboard" | "internal";
 
 /** Workboard notes shared by the panel and Lobster exports. */
-export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadManifest, handoff: HandoffInstructionMode = Boolean(manifest?.sandbox.enabled && manifest.sandbox.backend === "openshell")): string | undefined {
+export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadManifest, handoff: HandoffInstructionMode = Boolean(manifest?.sandbox.enabled && manifest.sandbox.backend === "openshell"), workflowDir?: string): string | undefined {
   const lines: string[] = [];
   const portable = manifest && Boolean(handoff);
   const describe = (values: string[]) => portable
@@ -42,6 +42,7 @@ export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadMan
   // First on the card: the runner reads who does the step, and how to start it, before the work.
   const context = step.ephemeralMode === "context";
   if (step.ephemeral) lines.push(context ? contextLine(step.ephemeral) : laneLine(step.ephemeral));
+  if (!portable && workflowDir) lines.push(`Workflow folder: ${workflowDir} (briefs/, inputs/, runs/)`);
   if (step.notes) lines.push(step.notes);
   if (step.inputs?.length) lines.push(`Inputs: ${describe(step.inputs)}`);
   if (step.outputs?.length) lines.push(`Outputs: ${describe(step.outputs)}`);
@@ -56,7 +57,7 @@ export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadMan
 }
 
 /** A card's notes read back into the parts `formatStepCardNotes` writes: the words, then what the step spawns, reads, writes and checks. */
-export type StepCardBrief = { text: string; profile?: string; ephemeralMode?: SquadWorkflowStep["ephemeralMode"]; inputs?: string[]; outputs?: string[]; check?: string };
+export type StepCardBrief = { text: string; profile?: string; ephemeralMode?: SquadWorkflowStep["ephemeralMode"]; workflowDir?: string; inputs?: string[]; outputs?: string[]; check?: string };
 
 export function parseStepCardNotes(notes: string): StepCardBrief {
   const text: string[] = [];
@@ -67,6 +68,11 @@ export function parseStepCardNotes(notes: string): StepCardBrief {
     if (context && line === contextLine(context)) {
       brief.profile = context;
       brief.ephemeralMode = "context";
+      continue;
+    }
+    const wfDir = /^Workflow folder: (.+) \(briefs\/, inputs\/, runs\/\)$/.exec(line)?.[1];
+    if (wfDir) {
+      brief.workflowDir = wfDir.trim();
       continue;
     }
     const profile = LANE_LINE.exec(line)?.[1] ?? SAVED_PROFILE_LINE.exec(line)?.[1];

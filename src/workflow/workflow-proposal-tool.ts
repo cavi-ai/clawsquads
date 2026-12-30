@@ -15,6 +15,7 @@ import type { WorkflowApplier } from "./workflow-apply.js";
 import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
+import { resolveWorkflowDir } from "./workflow-dirs.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
@@ -43,7 +44,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
           : "A coordinator's submission is saved to the squad at once. Other members' submissions wait for the operator. ") +
         "A change that removes an approval from a saved workflow waits for the operator in the Workshop. " +
         "Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready. " +
-        "Every step's runner must be an owned or authorized shared standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
+        "Every step's runner must be an owned or authorized shared standing member from squad_roster (ephemeral profiles cannot run a Workboard card), every `needs` id must be a step of the same workflow, and the steps must not form a cycle. Saved workflows must use durable paths for inputs/outputs (never tmp, .tmp, or /tmp). Submitting an id that is already pending or saved replaces that workflow, so reuse an id only to change it. No agent tool deletes a workflow: the operator deletes one on the ClawSquads tab or with `openclaw clawsquads workflow remove`.",
       parameters: Type.Object({
         workflow: Type.Object(
           {
@@ -51,6 +52,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
             name: Type.Optional(Type.String({ description: "Display name." })),
             goal: Type.Optional(Type.String({ description: "What the workflow is for." })),
             project: Type.Optional(Type.String({ description: "A project id from the squad's projects, to scope the workflow." })),
+            dir: Type.Optional(Type.String({ description: "Optional custom absolute folder for this workflow (defaults to <workflowsDir>/<id>/{briefs,inputs,runs}/; never tmp, .tmp, or /tmp)." })),
             steps: Type.Array(
               Type.Object({
                 id: Type.String({ description: "Lower-kebab step id." }),
@@ -68,8 +70,8 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
                   Type.String({ description: "Lane for this step: an ephemeral profile id from squad_roster, bare (\"scout\", not \"eph:scout\"). The runner's card then tells it to start that lane with sessions_spawn." }),
                 ),
                 ephemeralMode: Type.Optional(Type.Literal("context", { description: "Consult the runner's own private notes only. Omit when the profile does the work." })),
-                inputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths consumed by this step." })),
-                outputs: Type.Optional(Type.Array(Type.String(), { description: "Artifact paths produced by this step." })),
+                inputs: Type.Optional(Type.Array(Type.String(), { description: "Durable artifact paths consumed by this step (never tmp, .tmp, or /tmp)." })),
+                outputs: Type.Optional(Type.Array(Type.String(), { description: "Durable artifact paths produced by this step (never tmp, .tmp, or /tmp)." })),
                 check: Type.Optional(Type.String({ description: "Verification condition checked before completing this step (<=1000 chars)." })),
               }),
             ),
@@ -129,7 +131,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
               content: [
                 {
                   type: "text",
-                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
+                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Workflow folder: ${resolveWorkflowDir(manifest, checked.workflow)} (briefs/, inputs/, runs/). Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
                     (cleared ? "" : " Check the pending proposal in the Workshop. Its removal could not be verified."),
                 },
               ],

@@ -11,6 +11,7 @@ import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import { formatToolArgRule, isSpawnedRun } from "../profiles/ephemeral/lane-runtime-enforce.js";
 import { MEMBER_SKILL_NAME } from "../profiles/member/member-skill-paths.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
+import { workflowRootForContext } from "../workflow/workflow-dirs.js";
 import { listFirstClassMembers, listProjects, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
 import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { lookupNativeWorkboardBoard, memberSessionSquad } from "./squad-registry.js";
@@ -210,6 +211,13 @@ export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSan
     const handoffLine = usesInternalHandoff(manifest, hostConfig) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : HANDOFF_INSTRUCTION;
     const folderLine = portable ? "\n" + handoffLine : `\nShared folder: ${JSON.stringify(folder)}`;
     appendStandingLine(folderLine);
+    if (!portable) {
+      const workflowsRoot = workflowRootForContext(manifest, {
+        sandboxed,
+        hasSharedBind: manifest.sandbox.enabled && hasSharedBind(hostConfig, agentId, manifest),
+      });
+      appendStandingLine(`\nWorkflows folder: ${JSON.stringify(workflowsRoot)} (<id>/{briefs,inputs,runs}/)`);
+    }
   }
   const projects = listProjects(manifest);
   if (projects.length) {

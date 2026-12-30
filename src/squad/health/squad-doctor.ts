@@ -19,8 +19,8 @@ import { parseHostCatalog, type HostModelFull, type ModelFact } from "../../host
 import { agentEntry, openshellPlugin } from "../../host/host-sandbox.js";
 import { baselinePolicyPath, creationPolicyError, lintOpenShellPolicyFile, requiredLandlock } from "../../host/openshell/openshell-policy.js";
 import type { ProbeExec } from "../../host/run-readiness.js";
-import { listFirstClassMembers, listProjects, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { collectHostSkillSearchDirs, resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
+import { listFirstClassMembers, listProjects, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { hostRuntimeSkillLookup, resolveRuntimeProfileSkills } from "../../profiles/profile-skills.js";
 import { resolveSquadMemoryDir } from "../squad-memory.js";
 import { SQUAD_METHOD, type DoctorContext, type DoctorFinding } from "../squad-method.js";
 import { failureText } from "../../values.js";
@@ -306,7 +306,7 @@ export async function probeEphemeralSkills(
     if (!profile.skills?.length) continue;
     const ownerWs = profile.owner ? byId.get(profile.owner) : undefined;
     const coordWs = byId.get(manifest.coordinator.id);
-    const searchDirs = collectHostSkillSearchDirs(options.hostConfig, {
+    const lookup = hostRuntimeSkillLookup(options.hostConfig, {
       manifest,
       manifestDir: options.manifestDir,
       ownerWs,
@@ -314,8 +314,7 @@ export async function probeEphemeralSkills(
       includeHostDefaults,
     });
     const result = await resolveRuntimeProfileSkills(profile.skills, {
-      baseDir: options.manifestDir ?? ownerWs ?? coordWs,
-      searchDirs,
+      ...lookup,
       ...(profile.tools?.allow?.length ? { allowedTools: profile.tools.allow } : {}),
     });
     const driftedTools = result.resolved
@@ -354,6 +353,21 @@ export async function probeProjectDirs(manifest: SquadManifest): Promise<NonNull
   for (const project of listProjects(manifest)) {
     const found = await pathState(project.path);
     out[project.path] = found.state === "unreadable" ? { unreadable: found.code } : found.state === "present" && found.stat.isDirectory();
+  }
+  return out;
+}
+
+/** `workflowDirs`' facts: whether each custom `workflowsDir` or `workflow.dir` is a directory on disk. Never throws. */
+export async function probeWorkflowDirs(manifest: SquadManifest): Promise<NonNullable<DoctorContext["workflowDirs"]>> {
+  const out: NonNullable<DoctorContext["workflowDirs"]> = {};
+  const targets = new Set<string>();
+  if (manifest.workflowsDir) targets.add(manifest.workflowsDir);
+  for (const workflow of listWorkflows(manifest)) {
+    if (workflow.dir) targets.add(workflow.dir);
+  }
+  for (const dir of targets) {
+    const found = await pathState(dir);
+    out[dir] = found.state === "unreadable" ? { unreadable: found.code } : found.state === "present" && found.stat.isDirectory();
   }
   return out;
 }

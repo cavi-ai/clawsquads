@@ -55,6 +55,7 @@ describe("the squad brief", () => {
           id: "story",
           name: "Story",
           goal: "Publish a sourced story",
+          dir: "/srv/press/shared/workflows/story",
           runners: ["scout", "writer", "lead"],
           steps: [
             { id: "sources", title: "Find sources", runner: "scout", profile: "pdf-reader" },
@@ -140,7 +141,7 @@ describe("the squad brief", () => {
     expect(formatSquadBriefDetail(buildSquadBrief(manifest(), "lead")!)).toBe(
       [
         "Workflows:",
-        "- story (Story): Publish a sourced story",
+        "- story (Story): Publish a sourced story [folder: /srv/press/shared/workflows/story]",
         "  1. sources, run by scout: Find sources (profile pdf-reader)",
         "  2. draft, run by writer: Draft (needs sources)",
         "  3. publish, run by lead: Publish (needs draft; waits for approval)",

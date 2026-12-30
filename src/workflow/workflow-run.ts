@@ -17,6 +17,7 @@ import { executionOwnerExited } from "../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
+import { resolveWorkflowDir } from "./workflow-dirs.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
@@ -407,7 +408,7 @@ export function buildWorkflowStepCardSpec(input: {
     sharedHome: input.sharedHome,
     member: step.runner,
     task: step.title,
-    notes: formatStepCardNotes(step, manifest, input.handoff),
+    notes: formatStepCardNotes(step, manifest, input.handoff, resolveWorkflowDir(manifest, workflow)),
     priority: step.priority,
     labels: workflowCardLabels(workflow, step.id, !!holdStatus),
     parents,

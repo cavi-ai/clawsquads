@@ -98,6 +98,12 @@ describe("Staffing & Health quick fixes", () => {
     const manifest = makeManifest();
     const tab = loadHealthTab(manifest);
     expect(tab.extractUnboundProseSkills(manifest.ephemerals[0]!)).toEqual(["skills/sourcer/SKILL.md"]);
+    expect(tab.extractUnboundProseSkills({ purpose: "Follow skills/scout/SKILL.md.", skills: ["scout"] })).toEqual([]);
+    const swarmGroups = tab.groupDoctorFindings(
+      [{ code: "swarm-spawn-depth", severity: "warn", path: "", message: "OpenClaw maxSpawnDepth is 3" }],
+      manifest,
+    );
+    expect(swarmGroups[0]?.items[0]?.target).toBeNull();
     expect(tab.extractUnboundProseSkills(manifest.ephemerals[1]!)).toEqual(["skills/writer/SKILL.md"]);
     expect(tab.extractUnboundProseSkills(manifest.ephemerals[2]!)).toEqual([]);
   });
@@ -154,6 +160,20 @@ describe("Staffing & Health quick fixes", () => {
     expect(runSquadDoctor(batch.manifest!).findings.filter((f) => f.code === "ephemeral-prose-skill-unbound")).toEqual([]);
     expect(manifest.ephemerals[0]!.skills).toEqual(["skills/shared/triage.skill"]);
     expect(tab.buildHealthFixManifest(batch.manifest!, "bind-skills", "*")).toEqual({ error: "No unbound skill paths were found in prose." });
+  });
+
+  it("binds an explicit skill path even when the profile already declares its slug", () => {
+    const ref = "/srv/review/scout/SKILL.md";
+    const manifest = makeManifest({
+      ephemerals: [{ id: "scout", purpose: "Follow " + ref, skills: ["scout"] }],
+      workflows: [],
+    });
+    const unbound = (candidate: SquadManifest) => runSquadDoctor(candidate).findings
+      .filter((f) => f.code === "ephemeral-prose-skill-unbound");
+    expect(unbound(manifest)).toEqual([expect.objectContaining({ message: expect.stringContaining(ref) })]);
+    const fixed = loadHealthTab(manifest).buildHealthFixManifest(manifest, "bind-skills", "scout");
+    expect(fixed.manifest?.ephemerals[0]?.skills).toEqual(["scout", ref]);
+    expect(unbound(fixed.manifest!)).toEqual([]);
   });
 
   it("posts a 1-click bind-skills fix as one manifest write, then confirms and re-reads", async () => {

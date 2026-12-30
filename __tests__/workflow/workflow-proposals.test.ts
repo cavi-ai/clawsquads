@@ -56,7 +56,12 @@ describe("validateWorkflowProposal", () => {
       ok: false, errors: [expect.stringMatching(/apply.*one direct producer.*report.md/)],
     });
     expect(validateWorkflowProposal(manifest, draft(["../report.md"], ["find"], "/tmp/report.md"))).toMatchObject({
-      ok: false, errors: [expect.stringMatching(/find.*outputs.*report.md/), expect.stringMatching(/apply.*inputs.*report.md/)],
+      ok: false,
+      errors: [
+        expect.stringMatching(/find.*outputs.*report\.md/),
+        expect.stringMatching(/apply.*inputs.*report\.md/),
+        expect.stringMatching(/find.*outputs.*temporary path.*\/tmp\/report\.md/),
+      ],
     });
     expect(validateWorkflowProposal(manifest, draft(["report.md"], ["find"], manifest.sharedMount + "/report.md")).ok).toBe(true);
     expect(validateWorkflowProposal(manifest, draft(["reports"], ["find"], "reports/")).ok).toBe(true);

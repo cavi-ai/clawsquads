@@ -74,6 +74,9 @@ export type DoctorContext = {
   /** Project path → whether it exists as a directory, or the error code when it cannot be read, probed by
    * `probeProjectDirs`. Absent skips `workflow-project-missing`. */
   projectDirs?: Record<string, boolean | { unreadable: string }>;
+  /** Custom workflow folder path → whether it exists as a directory, or the error code when it cannot be read,
+   * probed by `probeWorkflowDirs`. Absent skips `workflow-dir-missing`. */
+  workflowDirs?: Record<string, boolean | { unreadable: string }>;
   /** Resolved skill status per ephemeral id (`ephemerals[i].id`), probed by `probeEphemeralSkills`. */
   ephemeralSkills?: Record<string, {
     missing: Array<{ ref: string; reason: string }>;

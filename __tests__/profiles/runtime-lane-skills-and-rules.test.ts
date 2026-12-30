@@ -315,6 +315,22 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(String(spawned.params?.task)).toContain("Drive the browser safely");
   });
 
+  it("resolves explicit workspace-style skill paths under a custom skill root", async () => {
+    const workspace = await makeTempDir();
+    const extraSkills = path.join(workspace, "extra-skills");
+    const skillDir = path.join(extraSkills, "scout");
+    await fsp.mkdir(skillDir, { recursive: true });
+    const skillFile = path.join(skillDir, "SKILL.md");
+    await fsp.writeFile(skillFile, "---\nname: scout\n---\nScout steps.\n", "utf8");
+
+    const result = await resolveRuntimeProfileSkills(["skills/scout/SKILL.md"], {
+      baseDir: workspace,
+      searchDirs: collectHostSkillSearchDirs({ skills: { load: { extraDirs: [extraSkills] } } }, { includeHostDefaults: false }),
+    });
+    expect(result.missing).toEqual([]);
+    expect(result.resolved).toEqual([expect.objectContaining({ filePath: skillFile })]);
+  });
+
   it("uses the effective OpenClaw home for extra dirs and the config directory for managed skills", async () => {
     const home = await makeTempDir();
     const effectiveHome = path.join(home, "claw-home");
@@ -408,6 +424,47 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(workspaceResult.missing.map(({ ref }) => ref)).toEqual(["sample-helper"]);
     const trustedResult = await resolveRuntimeProfileSkills(["sample-helper"], { searchDirs: [skillRoot] });
     expect(trustedResult.resolved.map(({ slug }) => slug)).toEqual(["sample-helper"]);
+  });
+
+  it("resolves relative explicit skills/<slug>/SKILL.md from coordinator workspace before manifestDir and treats bare slugs as bound", async () => {
+    const manifestDir = await makeTempDir();
+    const coordWs = await makeTempDir();
+    const skillDir = path.join(coordWs, "skills", "scout");
+    await fsp.mkdir(skillDir, { recursive: true });
+    await fsp.writeFile(path.join(skillDir, "SKILL.md"), "---\nname: scout\n---\nScout steps.\n", "utf8");
+
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "ws-skill-squad",
+      sharedDir: path.join(manifestDir, "shared"),
+      privateRoot: path.join(manifestDir, "private"),
+      coordinator: { id: "lead", role: "lead" },
+      ephemerals: [
+        { id: "finder", purpose: "Follow skills/scout/SKILL.md.", skills: ["skills/scout/SKILL.md"] },
+        { id: "slugged", purpose: "Follow skills/scout/SKILL.md.", skills: ["scout"] },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+
+    const probed = await probeEphemeralSkills(parsed.manifest, {
+      manifestDir,
+      hostAgents: [{ id: "lead", workspace: coordWs }],
+      includeHostDefaults: false,
+    });
+    expect(probed.finder?.missing).toEqual([]);
+    expect(probed.slugged?.missing).toEqual([]);
+
+    const missing = await resolveRuntimeProfileSkills(["../outside/SKILL.md", "skills/missing/SKILL.md"], {
+      baseDir: manifestDir,
+      searchDirs: [coordWs],
+    });
+    expect(missing.missing[0]?.reason).toBe("relative skill path escapes its base directory");
+    expect(missing.missing[1]?.reason).toBe("skill path not found in configured skill directories");
+    expect(missing.missing[1]?.reason).not.toContain("ENOENT");
+
+    const doctor = runSquadDoctor(parsed.manifest, { ephemeralSkills: probed });
+    expect(doctor.findings.filter((f) => f.code === "ephemeral-prose-skill-unbound")).toEqual([]);
+    expect(doctor.findings.filter((f) => f.code === "ephemeral-skill-missing")).toEqual([]);
   });
 
   it("findSkillToolDrift ignores prose snake_case identifiers and data fences while catching real tool refs", () => {

@@ -30,6 +30,7 @@ import { findDanglingNeeds, findWorkflowCycle } from "../squad/squad-workflow.js
 import { authorizedSharedHome, sharedWorkflowProfileError, type SquadRegistry } from "../squad/squad-registry.js";
 import { workflowRevision } from "./workflow-run.js";
 import { openShellHandoffIssues } from "./artifacts.js";
+import { workflowDirTemporaryIssue, workflowTemporaryPathIssues } from "./durable-paths.js";
 import { clipText } from "../values.js";
 
 /** The manifest's own caps on the free-text fields of a workflow (squadWorkflowSchema). */
@@ -133,6 +134,11 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
   }
   for (const { stepIndex, message } of openShellHandoffIssues(manifest, workflow, hostConfig, registry)) {
     errors.push(`step ${JSON.stringify(workflow.steps[stepIndex]!.id)}: ${message}`);
+  }
+  const dirIssue = workflowDirTemporaryIssue(workflow);
+  if (dirIssue) errors.push(dirIssue);
+  for (const issue of workflowTemporaryPathIssues(manifest, workflow)) {
+    errors.push(issue.message);
   }
   for (const dangling of findDanglingNeeds(workflow.steps)) {
     errors.push(

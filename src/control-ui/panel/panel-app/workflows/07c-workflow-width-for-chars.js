@@ -610,6 +610,32 @@ export function renderWorkflowStepsTable(workflow) {
   }
   return '<table class="hs"><thead><tr><th>#</th><th>Step</th><th>Member</th><th>After</th></tr></thead><tbody>' + rows + "</tbody></table>";
 }
+export function workflowsFolderBarMarkup() {
+  var root = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.workflowsDir) || (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.sharedDir ? SNAPSHOT.squad.sharedDir + "/workflows" : "");
+  if (!root) return "";
+  var custom = !!(SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.workflowsDirCustom);
+  return (
+    '<div class="wf-folder-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+    '<span class="dim">Workflows folder: <code class="cfile">' + esc(root) + '</code> ' +
+    '<span class="chip lo">' + (custom ? "Custom folder" : "Default") + '</span> ' +
+    '<span class="dim">(&lt;id&gt;/briefs, inputs, runs)</span></span>' +
+    '<button type="button" class="btn ghost sm" data-goto="/node=squad">Link folder…</button>' +
+    '</div>'
+  );
+}
+export function workflowFolderMarkup(workflow) {
+  var info = (SNAPSHOT && SNAPSHOT.workflowDirs && SNAPSHOT.workflowDirs[workflow.id]) || null;
+  var root = (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.workflowsDir) || (SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.sharedDir ? SNAPSHOT.squad.sharedDir + "/workflows" : "");
+  var dir = (info && info.dir) || workflow.dir || (root ? root + "/" + workflow.id : "");
+  if (!dir) return "";
+  var custom = info ? !!info.custom : !!workflow.dir;
+  return (
+    '<p class="dim wf-folder-line" data-workflow-folder="' + esc(workflow.id) + '">' +
+    'Folder: <code class="cfile">' + esc(dir) + '</code> ' +
+    (custom ? '<span class="chip lo">Custom folder</span> ' : "") +
+    '<span>briefs/ · inputs/ · runs/</span></p>'
+  );
+}
 export function renderWorkflowInspect(workflowId) {
   var pipes = (SNAPSHOT && SNAPSHOT.workflowPipelines) || {};
   var p = Object.prototype.hasOwnProperty.call(pipes, workflowId) ? pipes[workflowId] : null;

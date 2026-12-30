@@ -7,9 +7,11 @@
 import path from "node:path";
 import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 import { handoffGuidance } from "../../workflow/artifacts.js";
+import { resolveWorkflowsRoot, workflowFolderLayout } from "../../workflow/workflow-dirs.js";
 import { memberSoul, resolveMemberAvatar, resolveTemplateSource } from "../../templates/template-package.js";
 import {
   listFirstClassMembers,
+  listWorkflows,
   type SquadFirstClassMember,
   type SquadManifest,
   type SquadMemberTools,
@@ -20,7 +22,7 @@ export type SquadDirectoryAction = {
   kind: "directory";
   /** Absolute host path. */
   target: string;
-  reason: "shared";
+  reason: "shared" | "workflows";
 };
 
 export type SquadFileAction = {
@@ -217,6 +219,11 @@ function squadCharter(manifest: SquadManifest): string {
     roster,
     "",
     ...ephemerals,
+    "## Workflows",
+    "",
+    `- Root: \`${resolveWorkflowsRoot(manifest)}\``,
+    "- Each workflow gets `<workflow-id>/{briefs,inputs,runs}/` (custom folder links override the default).",
+    "",
     "## How this directory works",
     "",
     "- Put only team references and decisions here. Keep drafts in your own workspace.",
@@ -233,6 +240,7 @@ export type SquadPlanOptions = {
 export function buildSquadPlan(manifest: SquadManifest, options: SquadPlanOptions = {}): SquadPlan {
   const sharedDir = path.resolve(manifest.sharedDir);
   const members = listFirstClassMembers(manifest);
+  const workflowsRoot = resolveWorkflowsRoot(manifest);
   const actions: SquadPlanAction[] = [
     { kind: "directory", target: sharedDir, reason: "shared" },
     {
@@ -241,7 +249,17 @@ export function buildSquadPlan(manifest: SquadManifest, options: SquadPlanOption
       contents: squadCharter(manifest),
       overwrite: false,
     },
+    { kind: "directory", target: workflowsRoot, reason: "workflows" },
   ];
+  for (const workflow of listWorkflows(manifest)) {
+    const layout = workflowFolderLayout(manifest, workflow);
+    actions.push(
+      { kind: "directory", target: layout.dir, reason: "workflows" },
+      { kind: "directory", target: layout.briefs, reason: "workflows" },
+      { kind: "directory", target: layout.inputs, reason: "workflows" },
+      { kind: "directory", target: layout.runs, reason: "workflows" },
+    );
+  }
 
   // Only first-class tiers become agents. Ephemerals are spawn profiles, so provisioning
   // them would create exactly the agent identity they exist to avoid.
