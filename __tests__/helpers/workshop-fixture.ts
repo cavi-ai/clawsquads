@@ -20,6 +20,7 @@ export const workshopRun: ClawCommandRunner = async (args) => {
   }
   if (args[0] === "workboard") return ok(JSON.stringify({ cards: [] }));
   if (args[0] === "agents") return ok(JSON.stringify([{ id: "atlas" }, { id: "brick" }, { id: "quill" }]));
+  if (args[0] === "automations") return ok(JSON.stringify({ jobs: [] }));
   return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` };
 };
 
