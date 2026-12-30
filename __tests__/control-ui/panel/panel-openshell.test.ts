@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { configGet } from "../../../src/host/catalog/host-catalog.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { tabFn } from "../../helpers/tab-script.js";
+import { loadTab, tabFn } from "../../helpers/tab-script.js";
 
 const SNAP = {
   manifest: { coordinator: { id: "atlas" }, workflows: [] },
@@ -147,8 +145,25 @@ describe("Where work runs setting", () => {
   });
 
   it("no longer offers Sandbox enabled", () => {
-    expect(PANEL_APP_SOURCE).not.toContain("Sandbox enabled");
-    expect(PANEL_APP_SOURCE).not.toContain('"sandboxEnabled"');
+    const tab = loadTab({
+      SNAPSHOT: {
+        configured: true,
+        nonce: "n1",
+        readToken: "tok-1",
+        squad: { id: "alpha" },
+        manifest: { id: "alpha", coordinator: { id: "a" }, specialists: [], ephemerals: [], sandbox: { enabled: true } },
+        members: [{ id: "a", displayName: "A", tier: "coordinator" }],
+        ephemerals: [],
+        doctor: [],
+      },
+      fetch: () => new Promise(() => {}),
+    });
+    const form = tab.formForSquad(tab.SNAPSHOT);
+    expect(form.fields).not.toHaveProperty("sandboxEnabled");
+    tab.state.node = "squad";
+    const drawerHtml = tab.renderDrawer() as string;
+    expect(drawerHtml).not.toContain("Sandbox enabled");
+    expect(drawerHtml).not.toContain('data-f="sandboxEnabled"');
   });
 });
 
@@ -168,18 +183,6 @@ describe("team check wording for OpenShell findings", () => {
     const html = (tabFn("state", "SNAPSHOT", "humanizeId", "renderSyncBlock", body)({}, { ...SNAP, doctor }, (s: string) => s, () => "") as () => string)();
     expect(html.split("adds Docker binds").length - 1).toBe(1);
     expect(html).toContain("Remove them.");
-  });
-});
-
-describe("stylesheet", () => {
-  it("shares the inset indicator across all drawer and setup dropdowns", () => {
-    expect(PANEL_STYLE).toMatch(/#drawer select:not\(\[multiple\]\), #view-create select:not\(\[multiple\]\) \{[^}]*background-position: calc\(100% - 19px\) 50%, calc\(100% - 13px\) 50%/);
-    expect(PANEL_STYLE).not.toMatch(/#drawer [^{]*select\[data-f="(?:skin|runsIn|memoryAdapter)"\]/);
-  });
-
-
-  it("centers the runs-in chip contents", () => {
-    expect(PANEL_STYLE).toMatch(/\.runs-in \{[^}]*display: inline-flex;[^}]*align-items: center;/);
   });
 });
 

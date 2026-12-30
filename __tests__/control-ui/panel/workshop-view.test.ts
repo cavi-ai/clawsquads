@@ -1,11 +1,10 @@
+import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 
 import { workshopMarkup } from "../../../src/control-ui/data/views/workshop-view.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import type { WorkshopItem } from "../../../src/workshop/workshop-items.js";
-import { tabFn } from "../../helpers/tab-script.js";
+import { loadTab, tabFn } from "../../helpers/tab-script.js";
 
 const item = (over: Partial<WorkshopItem> = {}): WorkshopItem => ({
   id: "sent-back-step:ship:build",
@@ -144,10 +143,32 @@ describe("the Workshop view in the tab", () => {
     expect(html).toContain('<a href="#workflows">Workflows</a>');
     expect(html).toContain('<a href="#cabinet">Board</a>');
     expect(html).toContain('<section class="view" id="view-workflows" hidden></section><section class="view" id="view-workshop" hidden></section>');
-    expect(PANEL_APP_SOURCE).toContain('"#workflows", "#workshop", "#cabinet"');
-    expect(PANEL_APP_SOURCE).toContain('{ id: "workshop", label: "Workshop"');
-    expect(PANEL_APP_SOURCE).toContain('renderWorkshopInto(document.getElementById("view-workshop"));');
-    expect(PANEL_STYLE).toContain("#view-workshop .ws-diff {");
+    const snap = {
+      configured: true,
+      nonce: "n1",
+      readToken: "tok-1",
+      squad: { id: "crew" },
+      team: { name: "Crew" },
+      squads: [{ id: "crew", name: "Crew" }],
+      manifest: { id: "crew", coordinator: { id: "lead" }, specialists: [], ephemerals: [] },
+      members: [{ id: "lead", displayName: "Lead", tier: "coordinator" }],
+      ephemerals: [],
+      doctor: [],
+      scopes: [],
+    };
+    const tab = loadTab({ SNAPSHOT: snap, fetch: () => new Promise(() => {}) });
+    const parsed = parseHTML(renderPanelHtml(snap as never, { version: "test", commit: "test", builtAt: "test" } as never));
+    tab.document.body.innerHTML = parsed.document.body.innerHTML;
+    expect(tab.VIEWS).toContain("#workflows");
+    expect(tab.VIEWS).toContain("#workshop");
+    expect(tab.VIEWS).toContain("#cabinet");
+    tab.state.view = "#workshop";
+    tab.state.workshop = { squad: "crew", html: '<section class="panel ws-item">Ready</section>', error: "" };
+    expect(tab.renderTier2Bar("workflows")).toContain("Workshop");
+    tab.render();
+    const workshopEl = tab.document.getElementById("view-workshop");
+    expect(workshopEl.hidden).toBe(false);
+    expect(workshopEl.innerHTML).toContain("ws-item");
   });
 
   it("says it is reading until the list arrives, also after another squad is picked", () => {

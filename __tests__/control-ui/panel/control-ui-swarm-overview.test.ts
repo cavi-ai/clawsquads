@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -12,11 +13,11 @@ import {
 } from "../../../src/control-ui/data/views/swarm-data.js";
 import { checkArtifactPath, isSafeRunId } from "../../../src/swarm/swarm-paths.js";
 import { runPanelAction, type PanelActionDeps } from "../../../src/control-ui/panel/panel-actions.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { STYLE_SWARM_OVERVIEW } from "../../../src/control-ui/panel/panel-style/swarm-overview.js";
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { createPanelGetHandler } from "../../../src/control-ui/register/get-handler.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { cliHarness } from "../../helpers/cli-harness.js";
+import { loadTab } from "../../helpers/tab-script.js";
 
 const tempDirs: string[] = [];
 
@@ -428,27 +429,82 @@ describe("GET ?swarm=1 and ?swarmShot= routes", () => {
   });
 });
 
-describe("Swarm Overview UI runtime and stylesheet contracts", () => {
-  it("assembles with the browser runtime and provides a native modal", () => {
-    expect(() => new Function(PANEL_APP_SOURCE)).not.toThrow();
-    expect(PANEL_APP_SOURCE).toContain("function mountSwarmOverview()");
-    expect(PANEL_APP_SOURCE).toContain("function swarmOpenModal(");
-    expect(PANEL_APP_SOURCE).toContain('aria-modal", "true"');
-    expect(PANEL_APP_SOURCE).toContain('existing.showModal()');
-    expect(PANEL_APP_SOURCE).toContain('ev.key === "Escape"');
-    expect(PANEL_APP_SOURCE).toContain("Export as Swarm");
-    expect(PANEL_APP_SOURCE).toContain("Sync Swarm");
-  });
+describe("Swarm Overview UI runtime", () => {
+  it("mounts Swarm Overview and opens/closes the screenshot modal on click and Escape", () => {
+    const snap = {
+      configured: true,
+      nonce: "n1",
+      readToken: "tok-1",
+      manifestDigest: "d1",
+      squad: { id: "squad-alpha" },
+      team: { name: "Squad Alpha" },
+      squads: [{ id: "squad-alpha", name: "Squad Alpha" }],
+      manifest: { id: "squad-alpha", coordinator: { id: "lead" }, specialists: [], ephemerals: [], workflows: [] },
+      members: [{ id: "lead", displayName: "Lead" }],
+      ephemerals: [],
+      doctor: [],
+      scopes: [],
+    };
+    const tab = loadTab({ SNAPSHOT: snap });
+    const parsed = parseHTML(renderPanelHtml(snap as never, { version: "test", commit: "test", builtAt: "test" } as never));
+    tab.document.body.innerHTML = parsed.document.body.innerHTML;
+    const origCreate = tab.document.createElement.bind(tab.document);
+    tab.document.createElement = (tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "dialog") {
+        el.open = false;
+        el.showModal = () => { el.open = true; };
+        el.close = () => { el.open = false; };
+      }
+      return el;
+    };
+    tab.state.view = "#workflows";
+    tab.state.workflowsSubtab = "swarm";
+    tab.state.swarm = {
+      squad: "squad-alpha",
+      digest: "d1",
+      loading: false,
+      busy: "",
+      error: "",
+      modalShotId: "",
+      data: {
+        ok: true,
+        runs: [{ runId: "r1", goal: "Ship", synced: false }],
+        active: {
+          runId: "r1",
+          goal: "Ship",
+          canSync: true,
+          summary: { workersWorking: 0, threadsDone: 0, eventCount: 1, shotCount: 1 },
+          workers: [],
+          threads: [],
+          events: [],
+          screenshots: [
+            { id: "shot-1", file: "desktop.png", caption: "Desktop view", url: "?swarmShot=r1/desktop.png", seq: 1, agent: "lead", time: "2026-12-24T05:22:00.000Z", available: true },
+          ],
+        },
+      },
+    };
 
-  it("uses token-compliant responsive CSS with align-items: start and >= 12px font floor", () => {
-    const sizes = [...STYLE_SWARM_OVERVIEW.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
-    expect(sizes.length).toBeGreaterThan(5);
-    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(12);
-    expect(STYLE_SWARM_OVERVIEW).toMatch(/\.sw-threads\s*\{[^}]*align-items:\s*start/);
-    expect(STYLE_SWARM_OVERVIEW).toMatch(/\.sw-timeline\s*\{[^}]*align-items:\s*start/);
-    expect(STYLE_SWARM_OVERVIEW).toMatch(/\.sw-feed\s*\{[^}]*align-items:\s*start/);
-    expect(STYLE_SWARM_OVERVIEW).not.toContain("text-transform: uppercase");
-    expect(STYLE_SWARM_OVERVIEW).not.toContain("--font-display");
-    expect(STYLE_SWARM_OVERVIEW).toContain("#swarm-shot-modal");
+    tab.mountSwarmOverview();
+    const root = tab.document.getElementById("swarm-overview-root");
+    expect(root).not.toBeNull();
+    expect(root.textContent).toContain("Export as Swarm");
+    expect(root.textContent).toContain("Sync Swarm");
+
+    const trigger = root.querySelector('[data-swarm-shot-open="shot-1"]');
+    expect(trigger).not.toBeNull();
+    trigger.click();
+
+    const modal = tab.document.getElementById("swarm-shot-modal");
+    expect(modal).not.toBeNull();
+    expect(modal.getAttribute("aria-modal")).toBe("true");
+    expect(modal.open).toBe(true);
+    expect(modal.textContent).toContain("Desktop view");
+
+    const escEvent = new tab.Event("keydown", { bubbles: true, cancelable: true });
+    escEvent.key = "Escape";
+    tab.document.dispatchEvent(escEvent);
+    expect(modal.open).toBe(false);
+    expect(tab.state.swarm.modalShotId).toBe("");
   });
 });

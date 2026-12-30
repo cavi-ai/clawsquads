@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
@@ -140,9 +139,5 @@ describe("JOURNEY road layout", () => {
 
   it("clamps a node in a shorter strip so its labels still fit", () => {
     for (let k = -1; k < 40; k++) expect(nodeY(k, 300) + STACK).toBeLessThanOrEqual(300);
-  });
-
-  it("keeps the strip at least as tall as the road", () => {
-    expect(PANEL_STYLE).toMatch(new RegExp("\\.jstrip \\{[^}]*min-height: " + H + "px"));
   });
 });

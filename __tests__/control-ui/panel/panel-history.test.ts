@@ -1,6 +1,26 @@
-import { describe, expect, it } from "vitest";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
+import { parseHTML } from "linkedom";
+import { describe, expect, it, vi } from "vitest";
+import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { esc, load } from "../../helpers/panel-function.js";
+import { loadTab } from "../../helpers/tab-script.js";
+
+function historyTab(snap: Record<string, unknown>, overrides: Record<string, unknown>) {
+  const full = {
+    configured: true,
+    team: { name: "Squad S" },
+    squads: [{ id: "s", name: "Squad S" }],
+    members: [],
+    ephemerals: [],
+    doctor: [],
+    scopes: [],
+    manifest: { id: "s", coordinator: { id: "lead" }, specialists: [], ephemerals: [] },
+    ...snap,
+  };
+  const tab = loadTab({ SNAPSHOT: full, fetch: () => new Promise(() => {}), ...overrides });
+  const parsed = parseHTML(renderPanelHtml(full as never, { version: "test", commit: "test", builtAt: "test" } as never));
+  tab.document.body.innerHTML = parsed.document.body.innerHTML;
+  return tab;
+}
 
 describe("the changes block in Squad settings", () => {
   const SNAPSHOT = { nonce: "n1", manifestDigest: "d1", squad: { id: "s" } };
@@ -63,8 +83,34 @@ describe("the changes block in Squad settings", () => {
     expect(busy).toEqual([]);
   });
 
-  it("wires the three controls", () => {
-    for (const attr of ["data-history-load", "data-history-diff", "data-history-undo"]) expect(PANEL_APP_SOURCE).toContain('closest("[' + attr + ']")');
+  it("wires load, diff, and undo controls via real document click delegation", async () => {
+    const fetchCalls: string[] = [];
+    const asked: unknown[] = [];
+    const tab = historyTab({ ...SNAPSHOT, readToken: "tok" }, {
+      fetch: vi.fn(async (url: string) => {
+        fetchCalls.push(String(url));
+        return { ok: true, status: 200, json: async () => ({ ok: true, revisions: rows, diff: ["-a", "+b"] }) };
+      }),
+      confirmDanger: vi.fn(async (opts: unknown) => { asked.push(opts); return false; }),
+    });
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = tab.historyMarkup(null);
+    drawer.querySelector("[data-history-load]").click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchCalls.some((u) => u.includes("history=1"))).toBe(true);
+
+    tab.state.history = { squad: "s", rows };
+    drawer.innerHTML = tab.historyMarkup(tab.state.history);
+    drawer.querySelector("[data-history-diff]").click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchCalls.some((u) => u.includes("history=1&rev="))).toBe(true);
+
+    drawer.querySelector("[data-history-undo]").click();
+    await Promise.resolve();
+    expect(asked).toHaveLength(1);
+    expect((asked[0] as { confirmLabel: string }).confirmLabel).toBe("Undo change");
   });
 
   it("undoes with the digest of the manifest the page holds, then reads the changes again", async () => {
@@ -107,8 +153,28 @@ describe("the changes block in Squad settings", () => {
     }
   });
 
-  it("wires Restore and the version buttons", () => {
-    for (const attr of ["data-history-restore", "data-history-bump"]) expect(PANEL_APP_SOURCE).toContain('closest("[' + attr + ']")');
+  it("wires Restore and the version buttons via real document click delegation", async () => {
+    const asked: unknown[] = [];
+    const posts: unknown[] = [];
+    const tab = historyTab({ ...SNAPSHOT, manifest: { id: "s", version: "1.9.3", coordinator: { id: "lead" }, specialists: [], ephemerals: [] } }, {
+      confirmDanger: vi.fn(async (opts: unknown) => { asked.push(opts); return false; }),
+      post: vi.fn(async (url: string, body: unknown) => {
+        posts.push([url, body]);
+        return { ok: true, to: "1.9.4" };
+      }),
+    });
+    tab.state.history = { squad: "s", rows };
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = tab.historyMarkup(tab.state.history);
+
+    drawer.querySelector('[data-history-restore="2"]').click();
+    await Promise.resolve();
+    expect(asked).toHaveLength(1);
+    expect((asked[0] as { confirmLabel: string }).confirmLabel).toBe("Restore #2");
+
+    drawer.querySelector('[data-history-bump="patch"]').click();
+    await Promise.resolve();
+    expect(posts).toEqual([["/plugins/clawsquads/panel/action", { nonce: "n1", action: "manifest-bump", args: { part: "patch", baseDigest: "d1" } }]]);
   });
 
   it("raises with the part and restores with the revision, each with the digest of the manifest the page holds", async () => {

@@ -9,7 +9,7 @@ import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad
 import { withWriteLock } from "../../src/memory/fact-file.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
-import { onInternalBoardWrite, signalWrite } from "../../src/workboard/internal-board-observers.js";
+import { onInternalBoardWrite } from "../../src/workboard/internal-board-observers.js";
 import { lobsterWorkflowCardKey, workflowCardKey } from "../../src/workflow/workflow-card-link.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 
@@ -188,17 +188,52 @@ describe("internal board recovery and observer regressions", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it("diffs signalWrite notifications by card id so deletions or reorders do not replay unchanged cards", () => {
+  it("diffs onInternalBoardWrite notifications by card id across real create, update, and archive writes", async () => {
+    const dir = await makeTempDir("cs-ib-observer-");
     const run = vi.fn(async () => agentOk("unused"));
-    const listener = vi.fn();
-    const unsub = onInternalBoardWrite(run, listener);
+    const port = createInternalBoardPort({ stateDir: dir, run });
+    const events: Array<{ boardId: string; savedIds: string[]; changedIds: string[] }> = [];
+    const unsub = onInternalBoardWrite(run, (boardId, saved, changed) => {
+      events.push({
+        boardId,
+        savedIds: saved.map((card) => String(card.id)),
+        changedIds: changed.map((card) => String(card.id)),
+      });
+    });
     try {
-      const a = { id: "a", status: "done" };
-      const b = { id: "b", status: "done" };
-      const cOld = { id: "c", status: "todo" };
-      const cNew = { id: "c", status: "running" };
-      signalWrite(run, "os-board", [a, b, cOld], [b, cNew]);
-      expect(listener).toHaveBeenCalledWith("os-board", [b, cNew], [cNew]);
+      const a = await port.createCard({ boardId: "os-board", agentId: "lead", title: "Card A", priority: "normal" });
+      const b = await port.createCard({ boardId: "os-board", agentId: "lead", title: "Card B", priority: "normal" });
+      const c = await port.createCard({ boardId: "os-board", agentId: "dev", title: "Card C", priority: "normal" });
+      if (!a.ok || !b.ok || !c.ok) throw new Error("Failed to create observer test cards");
+
+      expect(events).toEqual([
+        { boardId: "os-board", savedIds: [a.value.cardId], changedIds: [a.value.cardId] },
+        { boardId: "os-board", savedIds: [a.value.cardId, b.value.cardId], changedIds: [b.value.cardId] },
+        { boardId: "os-board", savedIds: [a.value.cardId, b.value.cardId, c.value.cardId], changedIds: [c.value.cardId] },
+      ]);
+
+      events.length = 0;
+      expect((await port.updateCard({ id: c.value.cardId, patch: { status: "running", notes: "in progress" } })).ok).toBe(true);
+      expect(events).toEqual([
+        { boardId: "os-board", savedIds: [a.value.cardId, b.value.cardId, c.value.cardId], changedIds: [c.value.cardId] },
+      ]);
+
+      events.length = 0;
+      expect((await port.archiveCard({ id: a.value.cardId })).ok).toBe(true);
+      expect(events).toEqual([
+        { boardId: "os-board", savedIds: [a.value.cardId, b.value.cardId, c.value.cardId], changedIds: [a.value.cardId] },
+      ]);
+
+      // Remove archived card A and reverse order on disk before updating B: unchanged C must not replay.
+      const boardFile = path.join(dir, "os-board.json");
+      const raw = JSON.parse(await fs.readFile(boardFile, "utf8")) as Array<{ id: string }>;
+      const reordered = raw.filter((card) => card.id !== a.value.cardId).reverse();
+      await fs.writeFile(boardFile, JSON.stringify(reordered, null, 2), "utf8");
+      events.length = 0;
+      expect((await port.updateCard({ id: b.value.cardId, patch: { notes: "edited" } })).ok).toBe(true);
+      expect(events).toEqual([
+        { boardId: "os-board", savedIds: [c.value.cardId, b.value.cardId], changedIds: [b.value.cardId] },
+      ]);
     } finally {
       unsub();
     }

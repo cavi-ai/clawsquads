@@ -14,7 +14,6 @@ import { testLedger } from "../helpers/live-data-fixtures.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
-import type { SquadRegistry } from "../../src/squad/squad-registry.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
 import { baseSquads } from "../helpers/multi-team-squads.js";
@@ -63,27 +62,16 @@ function harness(manifest: SquadManifest | null = sampleManifest(), overrides: P
     },
   } as unknown as OpenClawPluginApi;
 
-  const registry = {
-    list: () => (manifest ? [{ id: manifest.id, path: "/tmp/squad.json", manifest }] : []),
-    get: (id: string) => (manifest && manifest.id === id ? { id: manifest.id, path: "/tmp/squad.json", manifest } : undefined),
-    byMember: (memberId: string) =>
-      manifest && (manifest.coordinator.id === memberId || manifest.specialists.some((s) => s.id === memberId))
-        ? { id: manifest.id, path: "/tmp/squad.json", manifest }
-        : undefined,
-  } as unknown as SquadRegistry;
+  const registry = createStaticRegistry(
+    manifest ? [{ id: manifest.id, path: "/tmp/squad.json", manifest }] : [],
+  );
 
-  const ledger = Object.assign(testLedger(), {
-    usageByMember: vi.fn(() => ({
-      director: { tokens: 1200, inputTokens: 800, outputTokens: 400, runs: 2 },
-      writer: { tokens: 500, inputTokens: 300, outputTokens: 200, runs: 1 },
-      outsider: { tokens: 9999, inputTokens: 5000, outputTokens: 4999, runs: 9 },
-    })),
-    listWorkflowApprovals: vi.fn(() => []),
-    listWorkflowGrades: vi.fn(() => []),
-    recordWorkflowApproval: vi.fn(),
-    findGuardDenial: vi.fn(),
-    decideGuardDenials: vi.fn(),
-  });
+  const now = Date.now();
+  const ledger = testLedger();
+  ledger.recordAgentRun({ runId: "dir-1", member: "director", startedAt: now - 2000, endedAt: now - 1000, success: true, inputTokens: 500, outputTokens: 250, tokens: 750, calls: 1, squadId: "studio" });
+  ledger.recordAgentRun({ runId: "dir-2", member: "director", startedAt: now - 900, endedAt: now - 500, success: true, inputTokens: 300, outputTokens: 150, tokens: 450, calls: 1, squadId: "studio" });
+  ledger.recordAgentRun({ runId: "wri-1", member: "writer", startedAt: now - 800, endedAt: now - 400, success: true, inputTokens: 300, outputTokens: 200, tokens: 500, calls: 1, squadId: "studio" });
+  ledger.recordAgentRun({ runId: "out-1", member: "outsider", startedAt: now - 700, endedAt: now - 300, success: true, inputTokens: 5000, outputTokens: 4999, tokens: 9999, calls: 1, squadId: "other" });
 
   const expireLive = vi.fn();
   const createCard = vi.fn(async (spec) => ({ ok: true as const, cardId: `card:${spec.member}` }));
@@ -151,8 +139,12 @@ describe("every clawsquads gateway method answers the same protocol errors", () 
     const down = () => {
       throw new Error("registry down");
     };
-    const registry = { list: down, get: down, byMember: down } as unknown as SquadRegistry;
-    const answer = await harness(sampleManifest(), { registry }).call(method, { ...params, squadId: "studio", agentId: "director" });
+    const manifest = sampleManifest();
+    const registry = createStaticRegistry([{ id: manifest.id, path: "/tmp/squad.json", manifest }]);
+    vi.spyOn(registry, "get").mockImplementation(down);
+    vi.spyOn(registry, "list").mockImplementation(down);
+    vi.spyOn(registry, "byMember").mockImplementation(down);
+    const answer = await harness(manifest, { registry }).call(method, { ...params, squadId: "studio", agentId: "director" });
     expect(answer).toEqual({ ok: false, payload: undefined, error: { code: "INTERNAL", message: `${method} did not finish: an internal error stopped it. The gateway log has the detail.` } });
   });
 });
@@ -164,6 +156,7 @@ describe("gateway-methods", () => {
     const getLive = vi.fn(async () => { throw new Error("unnecessary live read"); });
     const getLiveCached = vi.fn(() => undefined);
     const h = harness(sampleManifest(), { getLive, getLiveCached });
+    const gradesSpy = vi.spyOn(h.ledger, "listWorkflowGrades");
     const lookup = (agentId: string) => h.call("clawsquads.squad.forSession", { agentId, headerOnly: true });
     const header = await lookup("writer");
     expect(header).toMatchObject({ payload: { matched: true, squad: { id: "studio", name: "Creative Studio" } } });
@@ -171,7 +164,7 @@ describe("gateway-methods", () => {
     expect(await lookup("other")).toMatchObject({ payload: { matched: false, squad: null } });
     expect(getLive).not.toHaveBeenCalled();
     expect(getLiveCached).not.toHaveBeenCalled();
-    expect(h.ledger.listWorkflowGrades).not.toHaveBeenCalled();
+    expect(gradesSpy).not.toHaveBeenCalled();
   });
 
   it("keeps the current OpenClaw model through a warm board refresh after a host edit", async () => {
@@ -241,7 +234,7 @@ describe("gateway-methods", () => {
     }
   });
 
-  it("registers all 13 clawsquads gateway methods with correct scopes", () => {
+  it("registers all 15 clawsquads gateway methods with correct scopes", () => {
     const h = harness();
     expect([...h.entries.keys()]).toEqual([...CLAWSQUADS_GATEWAY_METHODS]);
     expect(h.entries.get("clawsquads.squad.status")?.scope).toBe("operator.read");
@@ -255,6 +248,8 @@ describe("gateway-methods", () => {
     expect(h.entries.get("clawsquads.workflow.rate")?.scope).toBe("operator.write");
     expect(h.entries.get("clawsquads.workflow.gradeSuggestion")?.scope).toBe("operator.write");
     expect(h.entries.get("clawsquads.card.assign")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.card.approve")?.scope).toBe("operator.write");
+    expect(h.entries.get("clawsquads.card.retry")?.scope).toBe("operator.write");
     expect(h.entries.get("clawsquads.dashboard.design")?.scope).toBe("operator.write");
     expect(h.entries.get("clawsquads.dashboard.seed")?.scope).toBe("operator.write");
   });
@@ -351,17 +346,32 @@ describe("gateway-methods", () => {
     }
   });
 
-  it("forwards session authority on workflow.start and dashboard.design", async () => {
+  it("enforces session authority and binds real notification routes on workflow.start and dashboard.design", async () => {
     const h = harness();
-    const withSessionTurnAuthority = vi.fn(async (_target: unknown, fn: (entry: { sessionId: string; lifecycleRevision: number }) => unknown) =>
-      fn({ sessionId: "sid-1", lifecycleRevision: 3 }),
-    );
     const session = { sessionKey: "agent:director:main", agentId: "director", sessionId: "sid-1", lifecycleRevision: 3 };
-    await h.call("clawsquads.workflow.start", { squadId: "studio", workflowId: "launch-reel", session }, withSessionTurnAuthority);
-    await h.call("clawsquads.dashboard.design", { squadId: "studio", prompt: "Live board", session }, withSessionTurnAuthority);
-    expect(withSessionTurnAuthority).toHaveBeenCalledTimes(2);
-    expect(withSessionTurnAuthority.mock.calls[0]![0]).toEqual({ agentId: "director", sessionKey: "agent:director:main", sessionId: "sid-1" });
-    expect(withSessionTurnAuthority.mock.calls[1]![0]).toEqual({ agentId: "director", sessionKey: "agent:director:main", sessionId: "sid-1" });
+    const mismatch = async (_t: unknown, fn: (e: { sessionId: string; lifecycleRevision: number }) => unknown) =>
+      fn({ sessionId: "sid-other", lifecycleRevision: 3 });
+    const allow = async (_t: unknown, fn: (e: { sessionId: string; lifecycleRevision: number }) => unknown) =>
+      fn({ sessionId: "sid-1", lifecycleRevision: 3 });
+    expect(await h.call("clawsquads.workflow.start", { squadId: "studio", workflowId: "launch-reel", session }, mismatch))
+      .toMatchObject({ ok: false, error: { code: "INVALID_REQUEST", message: expect.stringContaining("could not verify") } });
+    expect(await h.call("clawsquads.dashboard.design", { squadId: "studio", prompt: "Live board", session }, mismatch))
+      .toMatchObject({ ok: false, error: { code: "INVALID_REQUEST", message: expect.stringContaining("could not verify") } });
+    expect(h.createLinkedCard).not.toHaveBeenCalled();
+    expect(h.createCard).not.toHaveBeenCalled();
+    expect(h.ledger.notificationState()!.target("squad:studio", "studio")).toBeUndefined();
+
+    const started = await h.call("clawsquads.workflow.start", { squadId: "studio", workflowId: "launch-reel", session }, allow);
+    expect(started.ok).toBe(true);
+    const createdStep = (started.payload as { created: Array<{ cardId: string }> }).created[0]!;
+    const expected = { agentId: "director", sessionKey: "agent:director:main", sessionId: "sid-1", lifecycleRevision: 3, localOnly: false };
+    expect(h.ledger.notificationState()!.target("squad:studio", "studio")?.target).toEqual(expected);
+    expect(h.ledger.notificationState()!.target(`card:${createdStep.cardId}`, "studio")?.target).toEqual(expected);
+
+    const designed = await h.call("clawsquads.dashboard.design", { squadId: "studio", prompt: "Live board", session }, allow);
+    expect(designed.ok).toBe(true);
+    const designCardId = (designed.payload as { cardId: string }).cardId;
+    expect(h.ledger.notificationState()!.target(`card:${designCardId}`, "studio")?.target).toEqual(expected);
   });
 
   it("assigns a card and dispatches a themed dashboard design prompt to the coordinator", async () => {
@@ -500,13 +510,13 @@ describe("gateway-methods", () => {
     expect(bad).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
     const stale = await h.call("clawsquads.workflow.approve", { ...params, cardId: "old-cut" });
     expect(stale).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST", message: expect.stringContaining("out of date") } });
-    expect(h.ledger.recordWorkflowApproval).not.toHaveBeenCalled();
+    expect(h.ledger.listWorkflowApprovals({ squad: "studio", workflow: "launch-reel", run: 1 })).toEqual([]);
 
     const approved = await h.call("clawsquads.workflow.approve", { ...params, cardId: "card-cut" });
     expect(approved.ok).toBe(true);
-    expect(h.ledger.recordWorkflowApproval).toHaveBeenCalledWith(
+    expect(h.ledger.listWorkflowApprovals({ squad: "studio", workflow: "launch-reel", run: 1 })).toEqual([
       expect.objectContaining({ squad: "studio", workflow: "launch-reel", step: "cut", decision: "approved", via: "tab" }),
-    );
+    ]);
     expect(h.expireLive).toHaveBeenCalledTimes(2);
     boardUnavailable = true;
     expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [], approvalError: expect.stringMatching(/workboard/i) } });
