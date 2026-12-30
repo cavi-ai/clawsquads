@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { runWorkflowApproveAction, runWorkflowEngineRun, runWorkflowStartAction } from "../../src/actions/workflow-actions.js";
@@ -59,6 +59,33 @@ function agentOk(text: string): ClawCommandResult {
 }
 
 describe("direct workflow engine (zero Workboard dependency)", () => {
+  it("keeps paused runs routed to the verified conversation that started each one", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-routes-"));
+    dirs.push(stateDir);
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+    const ledger = openLedger(":memory:");
+    ledgers.push(ledger);
+    try {
+      const workflow: SquadWorkflow = { id: "routed", steps: [
+        { id: "publish", title: "Publish", runner: "lead", approval: { prompt: "Publish?" } },
+      ] };
+      const manifest = squad({ workflows: [workflow] });
+      const one = { agentId: "lead", sessionId: "first", sessionKey: "agent:lead:main", lifecycleRevision: "first-revision" };
+      const two = { ...one, sessionId: "second", sessionKey: "agent:lead:second", lifecycleRevision: "second-revision", localOnly: true };
+      const { deps } = harness({ ledger, run: async () => agentOk("done") }, manifest);
+      for (const origin of [one, two]) {
+        await expect(runWorkflowStartAction({ ...deps, authorizeAssignment: async () => origin }, manifest, {
+          workflowId: workflow.id, engine: "direct",
+        })).resolves.toMatchObject({ ok: true, status: "needs_approval" });
+      }
+      const notices = ledger.notificationState()!;
+      expect(notices.directRunTarget(manifest.id, "routed-r1")).toEqual({ ...one, localOnly: false });
+      expect(notices.directRunTarget(manifest.id, "routed-r2")).toEqual(two);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each(["direct", "lobster"])("checks the home policy before dispatching a shared runner via %s", async (engine) => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-shared-direct-"));
     dirs.push(stateDir);

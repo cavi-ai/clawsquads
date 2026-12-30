@@ -35,8 +35,14 @@ export function acceptRequest(host: ControlUiHost, id: string) {
   return host.request("approval.resolve", { id, kind: "plugin", decision: "allow-once" });
 }
 
+export function createWorkFeedback(): HTMLElement {
+  const feedback = el("div");
+  feedback.hidden = true;
+  return feedback;
+}
+
 /** The same results and decisions the operator gets in the conversation. */
-export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?: () => void): HTMLElement | undefined {
+export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?: () => void, feedback?: HTMLElement): HTMLElement | undefined {
   const gates = new Set(squad.pendingApprovals?.map((gate) => "cardId" in gate ? gate.cardId : undefined));
   const activeCards = (squad.live?.activeCards ?? []).filter((item) => !gates.has(item.id));
   const recent = squad.live?.recent ?? [];
@@ -76,13 +82,21 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
         if (button.disabled || !host.connection.canWrite) return;
         button.disabled = true;
         try {
-          await host.request(method, {
+          const result = await host.request<{ started?: boolean; startError?: string }>(method, {
             squadId: squad.id,
             cardId: item.id,
             ...(Number.isSafeInteger(item.updatedAt) ? { expectedUpdatedAt: item.updatedAt } : {}),
           });
-          status.textContent = isReview ? "Accepted" : "Retrying";
+          const requeued = !isReview && result?.started === false;
+          status.textContent = requeued
+            ? `Task requeued. ${result.startError || "Could not start."}`
+            : isReview ? "Accepted" : "Retrying";
           button.remove();
+          if (feedback) {
+            // Keep the start error visible when the board refreshes past the blocked card.
+            feedback.replaceChildren(...(requeued ? [status] : []));
+            feedback.hidden = !requeued;
+          }
           onDecided?.();
         } catch (error) {
           status.textContent = errorText(error, isReview ? "Could not accept this result." : "Could not retry this card.");

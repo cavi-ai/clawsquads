@@ -64,6 +64,10 @@ function stepRunArgsJson(priorNeeds: string[]): string {
 /** Renders `manifest`'s `workflow` as a Lobster `.lobster` YAML document — deterministic for the same
  * manifest id + workflow and directly executable by `@clawdbot/lobster/core`. */
 export function renderSquadPipeline(manifest: SquadManifest, workflow: SquadWorkflow, options?: RenderPipelineOptions): string {
+  return compileSquadPipeline(manifest, workflow, options).yaml;
+}
+
+function compileSquadPipeline(manifest: SquadManifest, workflow: SquadWorkflow, options?: RenderPipelineOptions) {
   const direct = options?.direct === true;
   const ephemeralIds = new Set(manifest.ephemerals.map((ephemeral) => ephemeral.id));
   const manual = new Set(workflow.steps.filter((step) => ephemeralIds.has(step.runner)).map((step) => step.id));
@@ -144,7 +148,7 @@ export function renderSquadPipeline(manifest: SquadManifest, workflow: SquadWork
     }
   }
 
-  return lines.join("\n") + "\n";
+  return { yaml: lines.join("\n") + "\n", runnableSteps: emittedSteps };
 }
 
 export type ValidateSquadPipelineResult =
@@ -183,8 +187,7 @@ export function validateSquadPipeline(
   const runnableWaves = waves
     .map((wave) => wave.filter((stepId) => !manual.has(stepId)))
     .filter((wave) => wave.length);
-  const runnableSteps = runnableWaves.flat();
-  if (runnableSteps.length === 0) {
+  if (runnableWaves.length === 0) {
     errors.push(`workflow ${JSON.stringify(workflow.id)} has no runnable standing-member steps`);
   }
 
@@ -197,13 +200,14 @@ export function validateSquadPipeline(
     return { ok: false, errors };
   }
 
-  let yaml: string;
+  let compiled: ReturnType<typeof compileSquadPipeline>;
   try {
-    yaml = renderSquadPipeline(manifest, workflow, options);
+    compiled = compileSquadPipeline(manifest, workflow, options);
   } catch (error) {
     return { ok: false, errors: [formatErrorMessage(error)] };
   }
 
+  const { yaml, runnableSteps } = compiled;
   const lines = yaml.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = lines[i]!.trim();

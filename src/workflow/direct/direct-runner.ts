@@ -1,5 +1,4 @@
-// Runs squad workflows directly through OpenClaw agent sessions with zero Workboard dependency.
-// Works on OpenShell, Docker, Podman, or unsandboxed hosts without invoking workspace-authority.ts.
+// Runs squad workflows directly through OpenClaw agent sessions across sandbox backends.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { WorkboardCardRecord, WorkboardPort } from "../../host/host-port.js";
 import { withWriteLock } from "../../memory/fact-file.js";
@@ -73,8 +72,8 @@ export type DirectWorkflowOptions = {
   stateDir?: string;
   timeoutSeconds?: number;
   now?: () => number;
-  /** Token use for budget checks. A budgeted squad refuses to start or resume without it. */
   ledger?: AgentRunPort & LedgerStatus;
+  rememberRunRoute?: (runId: string, startedAt: number) => void;
 };
 
 export type ResumeDirectWorkflowOptions = DirectWorkflowOptions & {
@@ -630,6 +629,7 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
       updatedAt: now,
     };
     await saveRunState(started, options.stateDir);
+    options.rememberRunRoute?.(started.runId, now);
     return started;
   });
   if (!state) return { ok: false, engine: "direct", errors: ["The board is unavailable for this workflow's artifact handoffs."] };

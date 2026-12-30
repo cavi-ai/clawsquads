@@ -131,7 +131,7 @@ export function validateWorkflowProposal(manifest: SquadManifest, raw: unknown, 
         : `step ${JSON.stringify(step.id)} runner: ${JSON.stringify(step.runner)} is not a standing member of squad ${manifest.id} (members: ${[...standing.keys()].join(", ")})`,
     );
   }
-  for (const { stepIndex, message } of openShellHandoffIssues(manifest, workflow, hostConfig)) {
+  for (const { stepIndex, message } of openShellHandoffIssues(manifest, workflow, hostConfig, registry)) {
     errors.push(`step ${JSON.stringify(workflow.steps[stepIndex]!.id)}: ${message}`);
   }
   for (const dangling of findDanglingNeeds(workflow.steps)) {

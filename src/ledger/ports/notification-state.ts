@@ -42,10 +42,17 @@ export function openNotificationState(db: DatabaseSync) {
   `);
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'card:*' LIMIT 1");
+  const watchDirect = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'direct:*' LIMIT 1");
   function remember(ref: string, board: string | null, target: NoticeTarget, now: number) {
     // An idempotent re-assignment cannot redirect an existing card's updates to another chat.
     return db.prepare("INSERT OR IGNORE INTO notice_targets VALUES (?, ?, ?, ?)").run(ref, board, JSON.stringify(target), now).changes === 1;
   }
+  function target(ref: string, board?: string) {
+    const row = existing.get(ref);
+    if (board !== undefined && row?.board !== board) return undefined;
+    return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
+  }
+  const directRouteRef = (squad: string, runId: string) => `direct:${squad}:${runId}`;
   return {
     prune(now: number) {
       withImmediateTx(db, () => {
@@ -59,18 +66,23 @@ export function openNotificationState(db: DatabaseSync) {
     rememberAssignment(squad: string, cardId: string, target: NoticeTarget, localOnly: boolean, assignedAt: number) {
       return remember(`card:${cardId}`, squad, { ...target, localOnly }, assignedAt);
     },
+    rememberDirectRunRoute(squad: string, runId: string, target: NoticeTarget, localOnly: boolean, now: number) {
+      return remember(directRouteRef(squad, runId), squad, { ...target, localOnly }, now);
+    },
+    directRunTarget(squad: string, runId: string) {
+      return target(directRouteRef(squad, runId), squad)?.target;
+    },
     rememberSquadRoute(squad: string, target: NoticeTarget, localOnly: boolean, now: number) {
       return db.prepare(`INSERT INTO notice_targets (ref, board, target, created) VALUES (?, ?, ?, ?)
         ON CONFLICT(ref) DO UPDATE SET board = excluded.board, target = excluded.target`)
         .run(`squad:${squad}`, squad, JSON.stringify({ ...target, localOnly }), now).changes === 1;
     },
-    target(ref: string, board?: string) {
-      const row = existing.get(ref);
-      if (board !== undefined && row?.board !== board) return undefined;
-      return row && { target: JSON.parse(String(row.target)) as NoticeTarget, created: Number(row.created) };
-    },
+    target,
     watching(board: string) {
       return !!watch.get(board);
+    },
+    watchingDirect(board: string) {
+      return !!watchDirect.get(board);
     },
     queue(id: string, notice: PendingNotice, now: number) {
       return db.prepare("INSERT OR IGNORE INTO session_notices (id, pending, created) VALUES (?, ?, ?)").run(id, JSON.stringify(notice), now).changes === 1;

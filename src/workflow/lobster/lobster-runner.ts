@@ -467,23 +467,6 @@ function directBudgetRefusal(
   return squadBudgetRefusal(manifest, ledger as (AgentRunPort & LedgerStatus) | undefined, Date.now(), runners, (id) => registry?.byMember(id)?.manifest);
 }
 
-function remainingLobsterSteps(workflow: SquadWorkflow, pendingSteps: readonly string[], runnableSteps: readonly string[]): string[] {
-  if (!pendingSteps.length) return [...runnableSteps];
-  const runnable = new Set(runnableSteps);
-  const seen = new Set(pendingSteps.filter((id) => runnable.has(id)));
-  const queue = [...seen];
-  while (queue.length) {
-    const cur = queue.shift()!;
-    for (const step of workflow.steps) {
-      if (runnable.has(step.id) && !seen.has(step.id) && step.needs?.includes(cur)) {
-        seen.add(step.id);
-        queue.push(step.id);
-      }
-    }
-  }
-  return [...seen];
-}
-
 export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): Promise<LobsterRunResult> {
   const direct = options.direct ?? shouldBypassWorkboardForWorkflow(options.manifest, options.workflow, options.hostConfig).bypass;
   const directBoard = direct ? directBoardFor(options.manifest, options.hostConfig, options.approvals?.run, options.approvals?.callGateway, options.board) : undefined;
@@ -623,7 +606,9 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (!validated.ok || path.basename(checkpoint.pipelinePath) !== `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
-      const budget = directBudgetRefusal(options.manifest, workflow, remainingLobsterSteps(workflow, checkpoint.pendingSteps, validated.runnableSteps), options.registry, options.approvals?.ledger);
+      const nextStepIndex = validated.runnableSteps.indexOf(checkpoint.pendingSteps[0]!);
+      if (nextStepIndex < 0) return fail("This Lobster approval has changed. Cancel the checkpoint and run the updated workflow.");
+      const budget = directBudgetRefusal(options.manifest, workflow, validated.runnableSteps.slice(nextStepIndex), options.registry, options.approvals?.ledger);
       if (budget) return fail(budget);
       registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined);
     }

@@ -144,10 +144,10 @@ export async function verifyOutputs(call: GatewayRpcCaller, transfer: Transfer, 
 
 async function writeHandoffOutput(
   port: WorkboardPort | undefined,
-  boardId: string,
   card: WorkflowBoardCard,
   transfer: Transfer,
   params: { cardId: string; fileName: string; content?: string; contentBase64?: string; url?: string },
+  refresh: () => Promise<{ card?: WorkflowBoardCard; transfer?: Transfer }>,
 ) {
   const isText = transfer.outputs.some((output) => output.name === params.fileName);
   const isRef = transfer.references.includes(params.fileName);
@@ -162,15 +162,18 @@ async function writeHandoffOutput(
     const checked = validateHttpsArtifactUrl(params.url.trim());
     if (!checked.ok) throw new SquadToolError(checked.error);
     const entry = { path: params.fileName, url: checked.url, createdAt: Date.now() };
+    const runKey = workflowHandoffLink(card)?.runKey;
+    const revision = recordedWorkflowRevision([card]);
     const MAX_CAS_RETRIES = 5;
     let current = card;
     let lastErrors: string[] = [];
     for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+      if (typeof current.updatedAt !== "number") throw new Error("Workboard did not report the handoff card's revision.");
       const meta = (current.metadata as Metadata | undefined) ?? {};
       const existing = Array.isArray(meta.artifacts) ? meta.artifacts : [];
       const updated = await port.updateCard({
         id: params.cardId,
-        ...(typeof current.updatedAt === "number" ? { expectedUpdatedAt: current.updatedAt } : {}),
+        expectedUpdatedAt: current.updatedAt,
         patch: { metadata: { artifacts: [...existing, entry] } },
       });
       if (updated.ok) {
@@ -178,10 +181,13 @@ async function writeHandoffOutput(
       }
       lastErrors = updated.errors;
       if (attempt === MAX_CAS_RETRIES - 1) break;
-      const listed = await port.listCards(boardId);
-      const refreshed = listed.ok ? listed.value.find((entry) => entry.id === params.cardId) : undefined;
+      const { card: refreshed, transfer: active } = await refresh();
       if (!refreshed || refreshed.updatedAt === current.updatedAt) break;
-      current = refreshed as WorkflowBoardCard;
+      if (!active?.references.includes(params.fileName) || active.attempt.some((value, i) => value !== transfer.attempt[i]) ||
+          workflowHandoffLink(refreshed)?.runKey !== runKey || recordedWorkflowRevision([refreshed]) !== revision) {
+        throw new SquadToolError("The workflow handoff attempt changed. This output was not recorded.");
+      }
+      current = refreshed;
     }
     throw new Error(`Could not record artifact reference ${params.fileName}: ${failureText({ errors: lastErrors })}`);
   }
@@ -268,7 +274,13 @@ export function registerHandoff(api: OpenClawPluginApi, deps: {
       const card = cards.find((entry) => entry.id === cardId);
       if (inputParams.action === "write") {
         if (!transfer || !card) throw new SquadToolError("This card has no declared outputs for handoff.");
-        const written = await writeHandoffOutput(port, manifest.id, card, transfer, inputParams);
+        const written = await writeHandoffOutput(port, card, transfer, inputParams, async () => {
+          const latestBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+          const latest = activeSquad(ctx, latestBoard);
+          if (latest?.id !== manifest.id) throw new SquadToolError("This session does not own the active workflow card.");
+          const refreshed = await resolve(latest, cardId, ctx);
+          return { card: refreshed.cards.find((entry) => entry.id === cardId), transfer: refreshed.transfer };
+        });
         return { content: [{ type: "text" as const, text: written.text }], details: written.details };
       }
       const input = transfer?.inputs.get(fileName);

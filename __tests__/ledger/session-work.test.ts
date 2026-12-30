@@ -499,6 +499,21 @@ describe("assignment session", () => {
     expect(h.callGateway).not.toHaveBeenCalled();
   });
 
+  it("posts a Direct approval to its own conversation when two runs have different routes", async () => {
+    const h = harness();
+    const other = { ...target, sessionId: "second", sessionKey: "agent:lead:other", lifecycleRevision: "v2" };
+    h.db.rememberDirectRunRoute(manifest.id, "write-r1", target, true, 40);
+    h.db.rememberDirectRunRoute(manifest.id, "write-r2", other, true, 50);
+    h.service.onBoardRead(manifest, [], [], [{
+      workflowId: "write", runId: "write-r1", run: 1, stepId: "ship", title: "Publish", prompt: "Ship?", runner: "editor", stale: false, requestedAt: 50,
+    }]);
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: expect.objectContaining({ sessionId: "first", sessionKey: target.sessionKey }),
+      notice: expect.objectContaining({ data: expect.objectContaining({ kind: "gate", status: "Review required" }) }),
+    })));
+    expect(h.callGateway).not.toHaveBeenCalled();
+  });
+
   it("honors a host decision received after local expiry and cancels denied Direct gates", async () => {
     const h = harness("deny");
     const denyGate = vi.fn(async () => ({ ok: true as const }));

@@ -43,7 +43,15 @@ export const REVIEW_DIFF_MAX_CHARS = 60_000;
 export const REVIEW_MAX_ROUNDS = 3;
 const TASK_NOTES_MAX_CHARS = 1500;
 
-export type ReviewCard = { id?: unknown; status?: unknown; updatedAt?: unknown; notes?: unknown; execution?: { model?: unknown }; metadata?: { comments?: unknown[] } };
+export type ReviewCard = {
+  id?: unknown;
+  status?: unknown;
+  agentId?: unknown;
+  updatedAt?: unknown;
+  notes?: unknown;
+  execution?: { model?: unknown };
+  metadata?: { comments?: unknown[]; automation?: { workspaceAccess?: { unrestricted?: unknown } } };
+};
 
 export type BranchReviewDeps = {
   run: ClawCommandRunner;
@@ -215,6 +223,9 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
     run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), readHostConfig: deps.readHostConfig,
     ledger: deps.ledger, squadForMember: deps.squadForMember, now: deps.now,
   });
+  const restartAssignee = card.agentId === row.member && card.metadata?.automation?.workspaceAccess?.unrestricted !== false
+    ? row.member
+    : undefined;
   const returned = await returnCardWithNotes(port, { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
   if (!returned.ok) {
     deps.ledger.saveCardBranch({ ...reviewed, error: `the card was not sent back: ${failureText(returned)}`, failedState: await branch.settledHead() });
@@ -223,7 +234,7 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: row.member, decision: "sent-back", note: review.summary, at: now() });
   const restarted = adapterId !== "openclaw"
     ? await port.startCard(row.cardId)
-    : await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway, port, row.member);
+    : await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway, port, restartAssignee);
   if (!restarted.ok) {
     const error = `the card was sent back but could not be restarted: ${failureText(restarted)}`;
     const updated = { ...reviewed, error, failedState: await branch.settledHead() };

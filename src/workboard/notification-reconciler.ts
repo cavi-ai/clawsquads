@@ -8,6 +8,11 @@ export function hasWorkflowApprovalGates(manifest: SquadManifest) {
   return listWorkflows(manifest).some((workflow) => workflow.steps.some((step) => step.approval));
 }
 
+export function watchesWorkflowApprovals(manifest: SquadManifest, db: NotificationState) {
+  return hasWorkflowApprovalGates(manifest) &&
+    (manifest.modelRouting !== "local-only" || db.watching(manifest.id) || db.watchingDirect(manifest.id));
+}
+
 /** A host-confirmed unchanged revision returns the same cards, including on a closed panel. */
 export function createNotificationReconciler() {
   let cursor: string | undefined;
@@ -19,7 +24,7 @@ export function createNotificationReconciler() {
       const boards: string[] = [];
       for (let offset = 0; offset < manifests.length && boards.length < BOARDS_PER_PASS; offset++) {
         const manifest = manifests[(start + offset) % manifests.length]!;
-        if ((manifest.modelRouting !== "local-only" && hasWorkflowApprovalGates(manifest)) || db.watching(manifest.id)) boards.push(manifest.id);
+        if (watchesWorkflowApprovals(manifest, db) || db.watching(manifest.id)) boards.push(manifest.id);
       }
       cursor = boards.at(-1);
       return boards;

@@ -80,6 +80,25 @@ describe("validateWorkflowProposal", () => {
     });
   });
 
+  it("checks a shared producer's handoff tools in its home squad", () => {
+    const manifest = squad();
+    manifest.sandbox.backend = "openshell";
+    manifest.board = { adapter: "openclaw" };
+    manifest.sharedMembers = [{ id: "researcher", homeSquad: "services" }];
+    const home: SquadManifest = {
+      ...squad(), id: "services",
+      coordinator: { ...manifest.coordinator, id: "researcher", sharedWith: [manifest.id], tools: { deny: ["workboard_attachment_add"] } },
+    };
+    const registry = createStaticRegistry([{ id: home.id, path: "/services/squad.json", manifest: home }]);
+    const draft = workflow({ steps: [
+      step("find", "researcher", { outputs: ["report.md"] }),
+      step("apply", "mira", { inputs: ["report.md"], needs: ["find"] }),
+    ] });
+    expect(validateWorkflowProposal(manifest, draft, undefined, registry)).toEqual({
+      ok: false, errors: ['step "find": researcher denies workboard_attachment_add for required outputs.'],
+    });
+  });
+
   it("only accepts an owned profile on its owner's step before saving a proposal", () => {
     const manifest = squad();
     manifest.ephemerals[0]!.owner = "scout";

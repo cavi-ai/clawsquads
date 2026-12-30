@@ -15,7 +15,7 @@ import { createBoardAdvancer } from "./workboard/advance-hook.js";
 import { cardContext, cardOutcome } from "./workboard/card-outcome.js";
 import { buildSquadNotice, type NoticeTone } from "./workboard/notice-format.js";
 import { onInternalBoardWrite } from "./workboard/internal-board-observers.js";
-import { createNotificationReconciler, hasWorkflowApprovalGates } from "./workboard/notification-reconciler.js";
+import { createNotificationReconciler, hasWorkflowApprovalGates, watchesWorkflowApprovals } from "./workboard/notification-reconciler.js";
 import { resumeDirectWorkflow } from "./workflow/direct/direct-runner.js";
 import { readDirectRunCheckpoints, type SavedDirectApproval } from "./workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "./workflow/workflow-gates.js";
@@ -152,7 +152,9 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (existing.attempts !== 1) return;
     if (existing.expires > now) return rt.retry(key, existing.expires - now, () => rt.checkBoard(squad));
   }
-  const origin = (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ?? db.target(`squad:${squad}`, squad)?.target;
+  const origin = (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
+    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined) ??
+    db.target(`squad:${squad}`, squad)?.target;
   const local = manifest.modelRouting === "local-only" || !!origin?.localOnly;
   const title = gate.title || gate.stepId;
   const review = () => {
@@ -534,7 +536,6 @@ async function observeBoardState(
     if (receipt?.requestedAt) gate.requestedAt = receipt.requestedAt;
   }
   const gates = cards && reconciler.inspect(manifest, cards, pending, force);
-  if (cards && !gates && !direct?.length) return;
   const squad = manifest.id;
   const checkpoints = direct ?? (hasWorkflowApprovalGates(manifest) ? (await readDirectRunCheckpoints(manifest)).approvals : []);
   if (rt.isStopped()) return;
@@ -575,8 +576,7 @@ export function registerSquadNotifications(api: OpenClawPluginApi, deps: Notific
     if (!manifest || stopped) return;
     const db = state();
     if (!db) return;
-    const watching = db.watching(squad);
-    if (!((watching || manifest.modelRouting !== "local-only") && hasWorkflowApprovalGates(manifest)) && !watching) return;
+    if (!watchesWorkflowApprovals(manifest, db) && !db.watching(squad)) return;
     const board = boardPortFor(manifest, { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), ledger: deps.ledger, squadForMember: (id) => deps.registry.byMember?.(id)?.manifest });
     const result = await readBoardCards(deps.run, squad, deps.callGateway, { share: true, board });
     await observeBoardState(rt, reconciler, manifest, result.ok ? result.cards : undefined, undefined, force);

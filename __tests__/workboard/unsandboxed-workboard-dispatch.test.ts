@@ -350,7 +350,7 @@ describe("unsandboxed Workboard dispatch", () => {
     });
   });
 
-  it("passes configured unrestrictedAgentIds through squad_assign and branch-review restart on OpenClaw Workboard", async () => {
+  it.each([undefined, false])("keeps the branch-review restart within the card's workspace policy (%s)", async (unrestricted) => {
     const fs = await import("node:fs");
     const os = await import("node:os");
     const path = await import("node:path");
@@ -364,7 +364,10 @@ describe("unsandboxed Workboard dispatch", () => {
       const m = makeManifest(true);
       m.projects = [{ id: "web", path: repo, isolate: "worktree" }];
       const calls: { method: string; options: unknown }[] = [];
-      const cardObj = { id: "c-wt", agentId: "atlas", status: "review", updatedAt: 10, metadata: { comments: [] } };
+      const cardObj = {
+        id: "c-wt", agentId: "atlas", status: "review", updatedAt: 10,
+        metadata: { comments: [], ...(unrestricted !== undefined ? { automation: { workspaceAccess: { unrestricted } } } : {}) },
+      };
       const callGateway: GatewayRpcCaller = async (method, params, options) => {
         calls.push({ method, options });
         if (method === "workboard.cards.create") return { card: { id: "c-wt" } } as never;
@@ -422,7 +425,7 @@ describe("unsandboxed Workboard dispatch", () => {
       expect(reviewed.errors).toEqual([]);
       expect(calls.find((c) => c.method === "workboard.cards.start")).toEqual({
         method: "workboard.cards.start",
-        options: { scopes: UNRESTRICTED },
+        options: unrestricted === false ? undefined : { scopes: UNRESTRICTED },
       });
     } finally {
       ledger.close();

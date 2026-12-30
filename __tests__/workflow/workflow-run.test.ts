@@ -240,4 +240,37 @@ describe("cancelling a held Workboard approval gate", () => {
     expect(res).toMatchObject({ ok: true, stepId: "gate", run: 1, archivedDependents: ["build", "ship"] });
     expect(archived).toEqual(["c-gate", "c-build", "c-ship"]);
   });
+
+  it("resumes a partial cancellation only with its original gate binding", async () => {
+    const flow = { id: "cancel-retry", steps: [
+      { id: "gate", title: "Gate", runner: "lead", approval: { prompt: "Go?" } },
+      { id: "build", title: "Build", runner: "lead", needs: ["gate"] },
+    ] };
+    const squad = { ...manifest, workflows: [flow] };
+    const cards = flow.steps.map((step, index) => ({
+      id: `retry-${step.id}`, status: index === 0 ? "blocked" : "scheduled", updatedAt: 10 + index,
+      labels: workflowCardLabels(flow, step.id, index === 0),
+      metadata: { archivedAt: undefined as number | undefined, automation: { idempotencyKey: workflowCardKey(squad.id, flow.id, 1, step.id) } },
+    }));
+    const archiveCard = vi.fn(async ({ id, expectedUpdatedAt }: { id: string; expectedUpdatedAt: number }) => {
+      const card = cards.find((entry) => entry.id === id)!;
+      if (id === "retry-build" && card.updatedAt === 11) card.updatedAt++;
+      if (card.updatedAt !== expectedUpdatedAt) return { ok: false, errors: ["revision conflict"] };
+      card.metadata.archivedAt = ++card.updatedAt;
+      return { ok: true };
+    });
+    const deps = { run: vi.fn(), getManifest: () => squad, workboard: { listCards: async () => ({ ok: true, value: cards }), archiveCard } };
+    const binding = { workflowId: flow.id, stepId: "gate", run: 1, revision: workflowRevision(flow), cardId: "retry-gate", updatedAt: 10 };
+    await expect(runWorkflowApprove(deps as never, squad, binding, false)).resolves.toMatchObject({
+      ok: false, errors: ["step build: revision conflict"],
+    });
+    await expect(runWorkflowApprove(deps as never, squad, { ...binding, updatedAt: 11 }, false)).resolves.toMatchObject({ ok: false });
+    await expect(runWorkflowApprove(deps as never, squad, binding, true)).resolves.toMatchObject({ ok: false });
+    await expect(runWorkflowApprove(deps as never, squad, binding, false)).resolves.toMatchObject({ ok: true, archivedDependents: ["build"] });
+    expect(archiveCard.mock.calls.flat()).toEqual([
+      { id: "retry-gate", expectedUpdatedAt: 10 },
+      { id: "retry-build", expectedUpdatedAt: 11 },
+      { id: "retry-build", expectedUpdatedAt: 12 },
+    ]);
+  });
 });

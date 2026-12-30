@@ -173,6 +173,35 @@ describe("Lobster checkpoints", () => {
     ledger.close();
   });
 
+  it("checks the budget of a later wave outside the gate's dependency chain", async () => {
+    const fixture = await setup();
+    fixture.manifest.specialists[0]!.budget = { tokens: 10, period: "day" };
+    fixture.workflow.steps.push(
+      { id: "prepare", title: "Prepare", runner: "lead" },
+      { id: "write", title: "Write", runner: "writer", needs: ["prepare"] },
+    );
+    const ledger = openLedger(":memory:");
+    try {
+      const run = vi.fn(async () => ({ code: 0, stdout: JSON.stringify({
+        status: "ok", result: { payloads: [{ text: "done" }] },
+      }), stderr: "" }));
+      const options = { ...fixture, direct: true, approvals: { run, ledger } };
+      const paused = await runSquadLobsterWorkflow(options);
+      expect(paused).toMatchObject({ ok: true, status: "needs_approval" });
+      if (!paused.ok || !paused.requiresApproval) throw new Error("Expected an approval checkpoint");
+      expect(run).toHaveBeenCalledTimes(1);
+      ledger.recordAgentRun({
+        runId: "spent", member: "writer", squadId: "team", startedAt: Date.now() - 1000, endedAt: Date.now(),
+        success: true, inputTokens: 20, outputTokens: 0, tokens: 20, calls: 1,
+      });
+      await expect(resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval.resumeToken }))
+        .resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/writer is over budget/)] });
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("reconciles interrupted direct Lobster handoff cards whose owner process exited", async () => {
     const updateCard = vi.fn(async () => ({ ok: true as const }));
     const key = lobsterWorkflowCardKey("team", "publish", "11111111-1111-1111-1111-111111111111", "release");

@@ -71,7 +71,11 @@ export function workflowStepKey(squadId: string, workflowId: string, stepId: str
 
 /** Serialize allocation across the Gateway and CLI, including when they select different engines. */
 export function withWorkflowRunLock<T>(squadId: string, workflowId: string, run: () => Promise<T>): Promise<T> {
-  return withWriteLock(path.join(resolveStateDir(), "clawsquads", "workflow-runs", squadId, workflowId), run);
+  return withWriteLock(workflowRunPath(squadId, workflowId), run);
+}
+
+export function workflowRunPath(squadId: string, workflowId: string): string {
+  return path.join(resolveStateDir(), "clawsquads", "workflow-runs", squadId, workflowId);
 }
 
 /** The squad board's cards, archived ones included: every page through the gateway call when one is given, else one CLI run. */
@@ -79,7 +83,7 @@ export async function readBoardCards(
   run: ClawCommandRunner,
   squadId: string,
   callGateway?: GatewayRpcCaller,
-  options?: { share?: boolean; board?: WorkboardPort },
+  options?: { share?: boolean; includeArchived?: boolean; board?: WorkboardPort },
 ): Promise<{ ok: true; cards: WorkflowBoardCard[] } | Failure> {
   const listed = await (options?.board ?? workboardPort(run, callGateway)).listCards(squadId, options);
   return listed.ok ? { ok: true, cards: listed.value } : fail(...listed.errors);

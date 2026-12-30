@@ -522,6 +522,7 @@ describe("adapter-first routing & artifact handoff fixes", () => {
       },
     };
     let conflictsLeft = 1;
+    let replaceAttempt = false;
     let updateCalls = 0;
     const call = vi.fn(async (method: string, params: Record<string, unknown>) => {
       if (method === "workboard.cards.list") return { cards: [structuredClone(card)] };
@@ -531,6 +532,7 @@ describe("adapter-first routing & artifact handoff fixes", () => {
         if (conflictsLeft > 0) {
           conflictsLeft -= 1;
           card.updatedAt = (card.updatedAt as number) + 1;
+          if (replaceAttempt) card.execution = { sessionKey, runId: "run-2", startedAt: Date.now() };
           const meta = card.metadata as { artifacts: unknown[] };
           meta.artifacts = [...meta.artifacts, { path: "thumb.png", url: "https://example.com/thumb", createdAt: Date.now() }];
           throw new Error("conflict: expectedUpdatedAt mismatch");
@@ -579,5 +581,15 @@ describe("adapter-first routing & artifact handoff fixes", () => {
     expect(allowed?.block).toBeUndefined();
     expect(allowed?.params?.summary).toContain("Referenced video.mp4");
     expect(allowed?.params?.summary).toContain("Referenced thumb.png");
+
+    conflictsLeft = 1;
+    replaceAttempt = true;
+    await expect(tools.get("squad_handoff")!(ctx).execute("w2", {
+      action: "write", cardId, fileName: "video.mp4", url: "https://example.com/old-attempt",
+    })).rejects.toThrow(/handoff attempt changed/);
+    expect(updateCalls).toBe(3);
+    expect(card.metadata).not.toEqual(expect.objectContaining({
+      artifacts: expect.arrayContaining([expect.objectContaining({ url: "https://example.com/old-attempt" })]),
+    }));
   });
 });

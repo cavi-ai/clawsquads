@@ -143,6 +143,10 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
           return () => events.removeEventListener(name, listen);
         },
         request: async (method: string, params: unknown) => {
+          if (method === "clawsquads.card.retry") {
+            squad.live.activeCards.find(card => card.id === "archive")!.status = "todo";
+            return { ok: true, started: false, startError: "The editor is over its budget." };
+          }
           if (method === "approval.resolve") {
             document.body.dataset.decision = JSON.stringify(params);
             squad.pendingApprovals = [];
@@ -174,6 +178,9 @@ it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("keeps outcomes and approvals i
     expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.screenshot({ path: `tmp/session-panel-${width}.png` });
   }
+  await page.getByRole("button", { name: "Retry once" }).click();
+  await page.getByText("Queued", { exact: true }).waitFor({ timeout: 3000 });
+  expect(await page.getByText("Task requeued. The editor is over its budget.", { exact: true }).isVisible()).toBe(true);
   const draft = page.getByLabel("Task to assign");
   const select = page.getByLabel("Assign to member");
   const submit = page.getByRole("button", { name: "Assign", exact: true });

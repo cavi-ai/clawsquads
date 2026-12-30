@@ -1,7 +1,7 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
 import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
-import { acceptRequest, assignmentSession, workSection } from "./session-work.js";
+import { acceptRequest, assignmentSession, createWorkFeedback, workSection } from "./session-work.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 
@@ -512,10 +512,10 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
 
   const root = el("section", "cs-native-root cs-native-panel");
   const body = el("div", "cs-native-stack");
+  let workFeedback = createWorkFeedback();
   const liveRegion = el("div", "cs-native-stack");
   root.append(body);
   container.append(root);
-
   const isCurrent = (seq: number) => !disposed && seq === runSeq && !ctx.signal.aborted;
 
   const renderMessage = (text: string, isError = false) => {
@@ -547,7 +547,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     if (squads.length > 1) pieces.push(squadSwitcher(view, squad, squads));
 
     renderLive(squad);
-    pieces.push(liveRegion);
+    pieces.push(workFeedback, liveRegion);
     renderForms(squad, pieces);
     body.replaceChildren(...pieces);
   };
@@ -565,7 +565,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     if (kpis) pieces.push(kpis);
     const pendingApprovals = squad.pendingApprovals ?? [];
     if (pendingApprovals.length || squad.approvalError) pieces.push(approvalsSection(view, squad, pendingApprovals));
-    const work = workSection(view.ctx.host, squad, requestRefresh);
+    const work = workSection(view.ctx.host, squad, requestRefresh, workFeedback);
     if (work) pieces.push(work);
     liveRegion.replaceChildren(...pieces);
     liveRegion.hidden = !pieces.length;
@@ -639,6 +639,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   const load = async (explicitSquadId?: string, workflowStatus?: HTMLElement) => {
     const seq = ++runSeq;
     activeSquadId = null;
+    workFeedback = createWorkFeedback();
     refreshing = false;
     clearTimeout(refreshTimer);
     refreshTimer = undefined;
