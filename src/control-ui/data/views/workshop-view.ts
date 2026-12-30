@@ -125,9 +125,11 @@ function itemMarkup(item: WorkshopItem): string {
 
 /** A squad audit suggestion: its reason, the button that opens the form to act on it, and Discard. */
 function squadMarkup(suggestion: SquadSuggestion): string {
-  const act = suggestion.member
-    ? `<button type="button" class="btn" data-goto="/node=${esc(encodeURIComponent(suggestion.member.id))}">Open ${esc(suggestion.member.id)}</button>`
-    : "";
+  const act = suggestion.agent
+    ? `<button type="button" class="btn" data-goto="/add=host:${esc(encodeURIComponent(suggestion.agent.id))}?role=${esc(encodeURIComponent(suggestion.agent.slot))}">Add to the squad</button>`
+    : suggestion.member
+      ? `<button type="button" class="btn" data-goto="/node=${esc(encodeURIComponent(suggestion.member.id))}">Open ${esc(suggestion.member.id)}</button>`
+      : "";
   const kindLabel = SQUAD_KIND_LABELS[suggestion.kind] ?? suggestion.kind;
   return (
     `<section class="panel ws-item" data-ws-item="${esc(suggestion.id)}">` +

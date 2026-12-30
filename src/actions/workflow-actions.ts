@@ -5,6 +5,7 @@ import { askModelForJson } from "../runners/ask-model.js";
 import { verifyModelRoutes } from "../squad/routing/model-routing.js";
 import { listFirstClassMembers, listProjects, listSharedMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { authorizedSharedHome } from "../squad/squad-registry.js";
+import { SQUAD_CARD_PRIORITIES } from "../workboard/card-spec.js";
 import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
 import type { WorkflowEngineAdapter } from "../workflow/engine-adapter.js";
 import {
@@ -54,6 +55,7 @@ function workflowRosterPrompt(manifest: SquadManifest, registry: PanelActionDeps
     "Plan from the project brief and prior results. Show each delegated task as a workflow step with one owner, an output and a check.",
     "Include a review or verify the result against the brief in the delivery step. Record evidence before delivery.",
     "Run independent work in parallel within configured limits. Each input must match a durable output from a direct dependency in needs.",
+    `Optional priority values are ${SQUAD_CARD_PRIORITIES.map(value => JSON.stringify(value)).join(", ")}. Omit unset fields.`,
     "Keep the owner's check with the work. Avoid duplicate reviews, invented cutoffs and repeated context. Reconcile uncertain actions before retrying.",
     "Preserve configured decisions. Add an approval only when explicitly requested by the operator.",
     "",
@@ -96,10 +98,10 @@ export async function runWorkflowPropose(deps: PanelActionDeps, manifest: SquadM
     `to accomplish this goal:\n\n${goal}\n\n` +
     (project ? `The workflow is scoped to the project ${JSON.stringify(project.name ?? project.id)} at ${JSON.stringify(project.path)}; plan its steps for work in that folder.\n\n` : "") +
     workflowRosterPrompt(manifest, deps.registry) +
-    `Return JSON. Use lower-kebab IDs up to 48 characters and titles up to 120. Example handoff:\n` +
+    `Return JSON. Use lower-kebab IDs up to 48 characters and titles up to 120. Replace example runners with qualified roster IDs:\n` +
     `{"id":"sales-report","goal":"Reconcile sales by region","steps":[` +
-    `{"id":"export","title":"Export sales","runner":"<roster id>","outputs":["data/sales.csv"],"check":"Row count matches the source."},` +
-    `{"id":"report","title":"Total sales by region","runner":"<roster id>","needs":["export"],"inputs":["data/sales.csv"],"outputs":["report.md"],"check":"Regional totals sum to the export total."}]}`;
+    `{"id":"plan","title":"Define the reporting period and regional breakdown","runner":"planner","outputs":["scope.md"],"check":"Dates and regions match the brief."},` +
+    `{"id":"report","title":"Reconcile regional totals","runner":"analyst","needs":["plan"],"inputs":["scope.md"],"outputs":["report.md"],"check":"Regional totals sum to the source total for the specified period."}]}`;
   const request = { agentId: manifest.coordinator.id, prompt, schema: workflowProposalSchema };
   const failure = await designRouteFailure(deps, manifest, model);
   if (failure) return failure;

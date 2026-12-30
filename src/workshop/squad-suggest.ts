@@ -2,7 +2,7 @@
 // and pending workflow audit suggestions (model swaps, skill patches) for Workshop.
 import type { LedgerWorkflowGrade } from "../ledger/ports/workflow-grades.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import type { SkillsByMember } from "../workflow/workflow-patterns.js";
+import type { SkillsByMember, SpecialistSlot } from "../workflow/workflow-patterns.js";
 
 export const SQUAD_ITEM_PREFIX = "squad:";
 export const IDLE_DAYS = 14;
@@ -33,6 +33,8 @@ export type SquadSuggestion = {
   why: string[];
   /** What the finding rests on: skill names, run times, profile settings, or audit runs. */
   evidence: string[];
+  /** Explicit destination for the manual Existing-agent form. */
+  agent?: { id: string; slot: SpecialistSlot };
   /** idle-member / member-targeted audit items: the member id. */
   member?: { id: string; lastRunAt?: number };
   /** model-assignment: affected ephemeral ids. */
@@ -201,11 +203,7 @@ export function suggestSquadHealthChecks(input: SquadSuggestInput): SquadSuggest
   ];
 }
 
-/**
- * The Workshop's non-workflow audit suggestions for one squad: pending `model_change` and
- * `skill_patch` items from recent workflow audits. Host-agent recruitment cards and staffing
- * health checks live on the Members / Team Check surface instead of Workshop.
- */
+/** Workshop draws squad suggestions only from pending model and skill audits. */
 export function suggestSquadChanges(input: SquadSuggestInput): SquadSuggestion[] {
   return [...auditSuggestions(input)];
 }
