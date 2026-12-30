@@ -56,13 +56,13 @@ export async function sessionGateway() {
   };
   const cli = path.resolve("node_modules/openclaw/openclaw.mjs");
   const server = spawn(process.execPath, [cli, "gateway", "run"], { env, stdio: ["ignore", "pipe", "pipe"] });
-  const exited = once(server, "exit");
+  const closed = once(server, "close");
   let client: GatewayClient | undefined;
   onTestFinished(async () => {
-    client?.stop();
+    await client?.stopAndWait();
     if (server.exitCode === null && !server.signalCode) server.kill();
-    await exited;
-    await fs.rm(root, { recursive: true, force: true });
+    await closed;
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
   }, 15_000);
   let output = "";
   const capture = (chunk: Buffer) => {

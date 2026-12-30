@@ -82,6 +82,10 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
     expect(await call("plugin.approval.list")).toEqual([]);
     await approve.waitFor({ state: "detached" });
     expect(await draft.inputValue()).toBe("Next draft");
+    const summary = page.locator("details > summary").filter({ hasText: "Studio Ops · Approved" });
+    await summary.waitFor();
+    expect(await summary.innerText()).toContain("Send the report");
+    await summary.click();
     const notice = page.locator(".cs-native-notice").filter({ hasText: "Approved" });
     await notice.waitFor();
     expect(await notice.innerText()).toContain("Send the report");

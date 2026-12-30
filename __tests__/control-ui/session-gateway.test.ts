@@ -47,6 +47,10 @@ it("refuses a rotated workflow session before creating any card", async () => {
   try {
     await expect.poll(() => db.prepare("SELECT decision, via FROM workflow_approvals WHERE squad = 'studio'").all(),
       { timeout: 15_000 }).toEqual([{ decision: "approved", via: "prompt" }]);
+    await expect.poll(async () => {
+      const history = await call<{ messages: unknown[] }>("chat.history", { sessionKey: session.sessionKey });
+      return history.messages.filter(message => JSON.stringify(message).includes("Studio Ops · Approved"));
+    }, { timeout: 15_000 }).toHaveLength(1);
   } finally {
     db.close();
   }
