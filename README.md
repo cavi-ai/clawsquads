@@ -83,7 +83,7 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 
 [Watch the 30-second product walkthrough](.github/assets/clawsquads-demo.mp4)
 
-**Board → Kanban** shows cards, while **Board → Journey** maps the run as a road.
+**Board → Kanban** shows cards and their progress.
 **Workflows → Workflow DAG** shows the steps and their runners. **Results → Overview**
 summarizes time and token use, and **Results → Run Records** shows individual runs.
 

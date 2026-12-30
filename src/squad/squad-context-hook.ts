@@ -8,7 +8,7 @@ import { hasSharedBind, hostSandboxFacts, openshellPlugin } from "../host/host-s
 import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-policy.js";
 import { isDirectorRole } from "../profiles/director-profiles.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
-import { formatToolArgRule } from "../profiles/ephemeral/lane-runtime-enforce.js";
+import { formatToolArgRule, isSpawnedRun } from "../profiles/ephemeral/lane-runtime-enforce.js";
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
 import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
@@ -153,9 +153,6 @@ function serviceCardContext(
   const text = lines.join("\n");
   return text.length <= SQUAD_CONTEXT_MAX_CHARS ? text : `${text.slice(0, SQUAD_CONTEXT_MAX_CHARS - 1).trimEnd()}…`;
 }
-
-/** A run a member started with sessions_spawn. A Workboard card's own session is keyed `subagent:workboard-<board>-<card>`. */
-export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
 /** The context block for a standing squad member, or nothing for any other agent. */
 export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSandboxed?: boolean, sessionKey?: string, nativeBoard?: string | null): string | undefined {

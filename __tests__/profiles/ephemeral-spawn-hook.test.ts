@@ -499,9 +499,9 @@ describe("hook registration", () => {
     // Allows non-reserved subagents.model or agent primary.
     expect(spawn({
       agents: { entries: { "member-one": { model: "acme/reserved-flagship", subagents: { model: "acme/fast-worker" } } } },
-    }, {}, { agentId: "member-one" })?.params).toMatchObject({ label: "quick" });
+    }, {}, { agentId: "member-one" })?.params).not.toHaveProperty("model");
     expect(spawn({ agents: { entries: { "member-one": { model: "acme/fast-worker" } } } }, {}, { agentId: "member-one" })?.params)
-      .toMatchObject({ label: "quick" });
+      .toMatchObject({ label: "quick", model: "acme/fast-worker" });
     // With reservedLaneModels empty, omitted model stays allowed even without configured model.
     expect(makeReservedHandler({ agents: { entries: { "member-one": {} } } }, [])(
       { toolName: SPAWN_TOOL_NAME, params: { label: "eph:quick", task: "Run" } },

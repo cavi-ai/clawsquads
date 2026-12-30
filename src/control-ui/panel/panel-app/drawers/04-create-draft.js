@@ -334,8 +334,9 @@ export function presetSandboxMode(preset) {
   return "off";
 }
 
-export function newSandboxField(attribute, selected, attached) {
+export function newSandboxField(attribute, selected, attached, gatewayDefault) {
   var options = [["off", "Host runtime (default)"], ["openshell", "OpenShell"], ["docker", "Docker"]];
+  if (gatewayDefault) options.push(["gateway", "Gateway default"]);
   var label = attached ? "Sandbox for new agents" : "Sandbox";
   return '<label>' + label + '<select ' + attribute + '>' + options.map(function (option) {
     return '<option value="' + option[0] + '"' + ((selected || "off") === option[0] ? " selected" : "") + ">" + option[1] + "</option>";

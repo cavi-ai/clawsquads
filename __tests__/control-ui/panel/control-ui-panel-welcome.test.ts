@@ -264,6 +264,10 @@ describe("proposed squads", () => {
     expect(editorHtml).toContain('<option value="off" selected>Host runtime (default)</option>');
     expect(view.proposalExtrasMarkup({ ...omittedProp.squad, coordinator: { ...omittedProp.squad.coordinator, openshellPolicy: { presets: ["npm"] } } }, true)).not.toContain("OpenShell grants");
 
+    const defaultProp = { ...omittedProp, squad: { ...omittedProp.squad, sandbox: { enabled: true } } };
+    expect(view.proposalCardMarkup(defaultProp, false, false)).toContain("Gateway default sandbox");
+    expect(view.proposalEditorMarkup(defaultProp, defaultProp.squad, false)).toContain('<option value="gateway" selected>Gateway default</option>');
+
     const openShellProp = { ...omittedProp, squad: { ...omittedProp.squad, sandbox: { enabled: true, backend: "openshell" } } };
     expect(view.proposalCardMarkup(openShellProp, false, false)).toContain("OpenShell sandbox");
     expect(view.proposalEditorMarkup(openShellProp, openShellProp.squad, false)).toContain('<option value="openshell" selected>OpenShell</option>');

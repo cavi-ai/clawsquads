@@ -3,6 +3,7 @@ import path from "node:path";
 import { listAgentIds, resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/agent-runtime";
 import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation";
 import { createRuntimeConfigReader, getRuntimeConfigSnapshot } from "openclaw/plugin-sdk/runtime-config-snapshot";
+import { getSessionEntryAsync, resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
 import {
   definePluginEntry,
   type OpenClawPluginApi,
@@ -296,7 +297,10 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const laneRegistry = createLaneSessionRegistry();
     registerLaneRuntimeEnforcement(api, {
       registry: laneRegistry,
-      readHostConfig,
+      readSession: (sessionKey, agentId) => {
+        const storePath = resolveStorePath(readHostConfig()?.session?.store, { agentId });
+        return getSessionEntryAsync({ sessionKey, agentId, storePath, readConsistency: "latest" });
+      },
       squadForId: (id) => registry.get(id)?.manifest ?? undefined,
       listManifests,
     });

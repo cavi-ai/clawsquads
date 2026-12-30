@@ -5,9 +5,11 @@
 // declared `tools.allow` / `tools.deny` / `tools.rules` enforced on both direct calls and proxied
 // `tool_call` / `dispatch_action` invocations without requiring `*-eph-*` backing agents.
 import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
+import { parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
+import type { SessionEntry } from "openclaw/plugin-sdk/session-store-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
 import { isCodeModeControlCall } from "../../host/code-mode.js";
-import type { SquadEphemeral, SquadFirstClassMember, SquadManifest, ToolArgRule } from "../../manifest/squad-manifest.js";
+import { ephemeralSpawnIssue, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type ToolArgRule } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
 import { findNativeAgentClaim } from "../../squad/squad-registry.js";
 import { normalizeRuntimeToolName } from "./ephemeral-profile.js";
@@ -15,6 +17,12 @@ import { normalizeRuntimeToolName } from "./ephemeral-profile.js";
 const PENDING_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING = 256;
 const MAX_ACTIVE = 512;
+
+export const SCOPED_LANE_LABEL_PREFIX = "clawsquads-lane:";
+const SCOPED_LANE_LABEL = /^clawsquads-lane:([a-z0-9-]+)\/([a-z0-9-]+)(?: — |$)/;
+
+/** Native children use the subagent key space, apart from Workboard's own card sessions. */
+export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
 export const TOOL_SEARCH_CONTROL_TOOLS: ReadonlySet<string> = new Set([
   "tool_search",
@@ -98,7 +106,16 @@ type PendingSpawn = LaneSpawnRequest & { createdAt: number };
 
 export function createLaneSessionRegistry(now: () => number = Date.now) {
   const pending: PendingSpawn[] = [];
-  const active = new Map<string, ActiveLane & { boundAt: number }>();
+  const active = new Map<string, ActiveLane>();
+
+  const bind = (sessionKey: string, lane: ActiveLane) => {
+    active.delete(sessionKey);
+    if (active.size >= MAX_ACTIVE) {
+      const oldest = active.keys().next().value;
+      if (oldest) active.delete(oldest);
+    }
+    active.set(sessionKey, lane);
+  };
 
   const prunePending = () => {
     const cutoff = now() - PENDING_TTL_MS;
@@ -121,11 +138,7 @@ export function createLaneSessionRegistry(now: () => number = Date.now) {
         item.requesterSessionKey === event.requesterSessionKey);
       if (idx < 0) return;
       const [resolved] = pending.splice(idx, 1);
-      if (active.size >= MAX_ACTIVE) {
-        const oldest = active.keys().next().value;
-        if (oldest) active.delete(oldest);
-      }
-      active.set(event.childSessionKey, { squadId: resolved!.squadId, profileId: resolved!.profileId, agentId: event.agentId, boundAt: now() });
+      bind(event.childSessionKey, { squadId: resolved!.squadId, profileId: resolved!.profileId, agentId: event.agentId });
     },
     releaseSession(sessionKey: string | undefined) {
       if (sessionKey) active.delete(sessionKey);
@@ -133,8 +146,9 @@ export function createLaneSessionRegistry(now: () => number = Date.now) {
     getActiveLane(sessionKey: string | undefined): ActiveLane | undefined {
       if (!sessionKey) return undefined;
       const found = active.get(sessionKey);
-      return found ? { squadId: found.squadId, profileId: found.profileId, ...(found.agentId ? { agentId: found.agentId } : {}) } : undefined;
+      return found && { ...found };
     },
+    bind,
   };
 }
 
@@ -346,27 +360,21 @@ export function evaluateDirectorToolCall(
 ): ToolGateDecision {
   const role = member.role ?? member.id;
   const lowered = normalizeRuntimeToolName(toolName);
-  if (matchesAny(toolName, member.tools?.deny)) {
+  const deny = member.tools?.deny;
+  if (deny?.length && (matchesAny(toolName, deny) || !toolPolicy.createToolPolicyMatcher({ deny })(toolName))) {
     return { allowed: false, reason: `As ${role}, "${toolName}" is denied by your manifest policy.` };
   }
   const args = evaluateHostToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
   if (!args.allowed) return args;
-  if (!member.tools?.allow?.length) {
-    if (member.tools?.deny?.length && isProxyExecutionTool(toolName)) {
-      const target = extractProxiedToolName(params);
-      if (target && matchesAny(target, member.tools.deny)) {
-        return { allowed: false, reason: `As ${role}, "${target}" is denied by your manifest policy.` };
-      }
-    }
-    return { allowed: true };
-  }
-  if (isProxyExecutionTool(toolName)) {
+  const hasAllow = Boolean(member.tools?.allow?.length);
+  if ((hasAllow || deny?.length) && isProxyExecutionTool(toolName)) {
     const target = extractProxiedToolName(params);
     if (!target) {
       return { allowed: false, reason: `As ${role}, blocked ${lowered} without a target tool id/name.` };
     }
     return evaluateDirectorToolCall(manifest, member, target, extractProxiedToolArgs(params));
   }
+  if (!hasAllow) return { allowed: true };
   const allowed = resolveMemberToolsAllow(member);
   if (
     matchesAny(toolName, allowed) ||
@@ -383,11 +391,47 @@ export function evaluateDirectorToolCall(
 export type LaneRuntimeEnforcementDeps = {
   registry: LaneSessionRegistry;
   readHostConfig?: () => unknown;
+  readSession?: (sessionKey: string, agentId: string) => Promise<Pick<SessionEntry, "label" | "sessionId" | "spawnedBy"> | undefined>;
   squadForId: (squadId: string) => SquadManifest | undefined;
   listManifests: () => readonly SquadManifest[];
 };
 
+type LaneContext = { sessionKey?: string; sessionId?: string; agentId?: string };
+
+async function readScopedLane(
+  deps: LaneRuntimeEnforcementDeps, sessionKey: string, agentId: string, sessionId?: string,
+): Promise<ActiveLane | null | undefined> {
+  let entry;
+  try {
+    entry = await deps.readSession?.(sessionKey, agentId);
+  } catch {
+    return null;
+  }
+  if (!entry) return sessionId ? null : undefined;
+  if (sessionId && entry.sessionId !== sessionId) return null;
+  if (!entry.label?.startsWith(SCOPED_LANE_LABEL_PREFIX)) return undefined;
+  const match = SCOPED_LANE_LABEL.exec(entry.label);
+  if (!match || !entry.spawnedBy || parseAgentSessionKey(entry.spawnedBy)?.agentId !== agentId) return null;
+  const [, squadId, profileId] = match;
+  const claim = findNativeAgentClaim(deps.listManifests(), agentId);
+  if (!claim || claim === "ambiguous" || claim.manifest.id !== squadId || !("tier" in claim.member)) return null;
+  const profile = claim.manifest.ephemerals.find((item) => item.id === profileId);
+  if (!profile || ephemeralSpawnIssue(profile, claim.member)) return null;
+  return { squadId: claim.manifest.id, profileId: profile.id, agentId };
+}
+
 export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: LaneRuntimeEnforcementDeps): void {
+  const withLane = <T>(ctx: LaneContext | undefined, evaluate: (lane: ActiveLane | null | undefined) => T) => {
+    const cached = deps.registry.getActiveLane(ctx?.sessionKey);
+    if (cached || !deps.readSession || !ctx?.sessionKey || !ctx.agentId || !isSpawnedRun(ctx.sessionKey)) {
+      return evaluate(cached);
+    }
+    const sessionKey = ctx.sessionKey;
+    return readScopedLane(deps, sessionKey, ctx.agentId, ctx.sessionId).then((lane) => {
+      if (lane) deps.registry.bind(sessionKey, lane);
+      return evaluate(lane);
+    });
+  };
   api.on("subagent_spawned", (event, ctx) => {
     deps.registry.bindSpawnedSession({ ...event, requesterSessionKey: ctx.requesterSessionKey });
   });
@@ -397,9 +441,9 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
   api.on("session_end", (event) => {
     deps.registry.releaseSession(event.sessionKey);
   });
-  api.on("before_tool_call", (event, ctx) => {
+  api.on("before_tool_call", (event, ctx) => withLane(ctx, (activeLane) => {
     const codeModeControl = isCodeModeControlCall(event, ctx);
-    const activeLane = deps.registry.getActiveLane(ctx?.sessionKey);
+    if (activeLane === null) return { block: true, blockReason: "The child session's tool policy could not be verified." };
     if (activeLane) {
       const manifest = deps.squadForId(activeLane.squadId);
       const profile = manifest?.ephemerals.find((e) => e.id === activeLane.profileId);
@@ -429,9 +473,9 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       return decision.allowed ? undefined : { block: true, blockReason: decision.reason };
     }
     return undefined;
-  }, { priority: 10 });
-  api.on("before_prompt_build", (_event, ctx) => {
-    const activeLane = deps.registry.getActiveLane(ctx?.sessionKey);
+  }), { priority: 10 });
+  api.on("before_prompt_build", (_event, ctx) => withLane(ctx, (activeLane) => {
+    if (activeLane === null) return { toolsAllow: [] };
     if (activeLane) {
       const manifest = deps.squadForId(activeLane.squadId);
       const profile = manifest?.ephemerals.find((e) => e.id === activeLane.profileId);
@@ -447,5 +491,5 @@ export function registerLaneRuntimeEnforcement(api: OpenClawPluginApi, deps: Lan
       return toolsAllow ? { toolsAllow } : undefined;
     }
     return undefined;
-  });
+  }), { priority: 10 });
 }

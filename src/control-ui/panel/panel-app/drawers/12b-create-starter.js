@@ -303,7 +303,7 @@ function proposalExtrasMarkup(squad, policyOnly) {
     };
     describePolicy("Squad", sb.openshellPolicy);
     owners.forEach(function (member) { describePolicy(member.id, member.openshellPolicy); });
-    if (grants.length) html += '<p class="dim">OpenShell grants · ' + esc(grants.join(" / ")) + "</p>";
+    if (grants.length) html += '<p class="dim">' + (sb.backend ? "OpenShell grants" : "Grants if the Gateway uses OpenShell") + ' · ' + esc(grants.join(" / ")) + "</p>";
   }
   if (owners.some(function (member) { return member.source === "host"; })) html += '<p class="dim">Adopted agents keep their host sandbox settings.</p>';
   if (policyOnly) return html;
@@ -407,7 +407,7 @@ function proposalEditorMarkup(p, draft, busy) {
     );
   };
   var sb = draft.sandbox || {};
-  var sbMode = sandboxEnabled(sb) ? (sb.backend || "openshell") : "off";
+  var sbMode = sandboxEnabled(sb) ? (sb.backend || "gateway") : "off";
   var rows = renderMemberRow(draft.coordinator, -1, true);
   var specs = draft.specialists || [];
   for (var s = 0; s < specs.length; s++) rows += renderMemberRow(specs[s], s, false);
@@ -426,7 +426,7 @@ function proposalEditorMarkup(p, draft, busy) {
     '<div class="pedit" style="margin:10px 0">' +
     '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
     '<label>Squad name <input data-pf="name" value="' + esc(draft.name || "") + '"></label>' +
-    newSandboxField('data-pf="sandbox"', sbMode) +
+    newSandboxField('data-pf="sandbox"', sbMode, false, true) +
     modelRoutingFields("data-pf", draft, false) +
     "</div>" + proposalExtrasMarkup(draft, true) + rows + errorsMarkup("proposal") +
     '<div class="row" style="margin-top:8px">' +
@@ -446,8 +446,8 @@ function proposalCardMarkup(p, busy) {
   for (var w = 0; w < warns.length; w++) findings += '<li class="warn">' + esc(warns[w].code) + ": " + esc(warns[w].message) + "</li>";
   var titleId = "prop-" + esc(p.id);
   var sb = p.squad.sandbox || {};
-  var backend = !sandboxEnabled(sb) ? "Sandbox off" : sb.backend === "docker" ? "Docker sandbox" : "OpenShell sandbox";
-  var openshellBadge = members.every(function (m) { return m.source === "host"; }) ? "" : ' <span class="chip lo">' + backend + "</span>";
+  var backend = !sandboxEnabled(sb) ? "Sandbox off" : sb.backend === "docker" ? "Docker sandbox" : sb.backend === "openshell" ? "OpenShell sandbox" : "Gateway default sandbox";
+  var sandboxBadge = members.every(function (m) { return m.source === "host"; }) ? "" : ' <span class="chip lo">' + backend + "</span>";
   var editing = typeof state !== "undefined" && state && state.propEdit && state.propEdit.id === p.id;
   var fresh = typeof state !== "undefined" && state && !(state.planSeen && state.planSeen[p.id]);
   var counts = [members.length + (members.length === 1 ? " member" : " members")];
@@ -463,7 +463,7 @@ function proposalCardMarkup(p, busy) {
   return (
     '<section class="panel prop" aria-labelledby="' + titleId + '"><h2>Proposed squad</h2>' +
     '<h3 class="w-title" id="' + titleId + '">' + esc(p.goal) + "</h3>" +
-    '<p class="dim">' + esc(p.squad.name || p.squad.id) + (p.squad.theme ? " · " + esc(p.squad.theme) : "") + " · proposed by " + esc(p.proposedBy) + openshellBadge + "</p>" +
+    '<p class="dim">' + esc(p.squad.name || p.squad.id) + (p.squad.theme ? " · " + esc(p.squad.theme) : "") + " · proposed by " + esc(p.proposedBy) + sandboxBadge + "</p>" +
     '<p class="plan-sum">' + summary + "</p>" +
     (editing ? proposalEditorMarkup(p, state.propEdit.squad, busy) : '<ul class="ptiles' + (fresh ? ' reveal" data-plan="' + esc(p.id) : "") + '" role="list">' + tiles + "</ul>" + proposalExtrasMarkup(p.squad)) +
     (findings ? '<ul class="pfind">' + findings + "</ul>" : "") +
@@ -507,8 +507,8 @@ export function updateProposalDraftField(path, value) {
   if (path === "modelRouting") { sq.modelRouting = value; render(); return; }
   if (path === "sandbox") {
     sq.sandbox = Object.assign({}, sq.sandbox, { enabled: value !== "off" });
-    if (value === "off") delete sq.sandbox.backend;
-    else sq.sandbox.backend = value;
+    if (value === "docker" || value === "openshell") sq.sandbox.backend = value;
+    else delete sq.sandbox.backend;
     render();
     return;
   }

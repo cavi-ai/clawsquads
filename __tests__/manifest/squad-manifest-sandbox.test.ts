@@ -24,6 +24,14 @@ describe("manifest sandbox.backend", () => {
   it("rejects any other backend", () => {
     expect(parseSquadManifest({ ...base, sandbox: { enabled: true, backend: "podman" } }).ok).toBe(false);
   });
+
+  it.each(["docker", "openshell"] as const)("uses %s when named and honors an explicit opt-out", (backend) => {
+    const requested = { backend };
+    expect(parseSquadManifest({ ...base, sandbox: requested }))
+      .toMatchObject({ ok: true, manifest: { sandbox: newSquadSandbox(requested) } });
+    expect(parseSquadManifest({ ...base, sandbox: { ...requested, enabled: false } }))
+      .toMatchObject({ ok: true, manifest: { sandbox: { enabled: false } } });
+  });
 });
 
 describe("newSquadSandbox", () => {

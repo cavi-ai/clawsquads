@@ -336,6 +336,8 @@ export const MODEL_ROUTING = ["current", "prefer-local", "local-only"] as const;
 export const modelRoutingSchema = z.enum(MODEL_ROUTING);
 export type ModelRouting = z.infer<typeof modelRoutingSchema>;
 
+const sandboxEnabled = ({ enabled, backend }: { enabled?: boolean; backend?: string }) => enabled ?? (backend !== undefined);
+
 export const squadManifestSchema = z
   .object({
     /** Manifest shape version. Bumped only when the on-disk contract changes. */
@@ -382,7 +384,7 @@ export const squadManifestSchema = z
     sandbox: z
       .object({
         /** Squad members run on host runtime by default; opt into docker or openshell for container isolation. */
-        enabled: z.boolean().default(false),
+        enabled: z.boolean().optional(),
         /** Absent follows the gateway's own sandbox backend. */
         backend: z.enum(["docker", "openshell"]).optional(),
         image: z.string().min(1).optional(),
@@ -390,6 +392,7 @@ export const squadManifestSchema = z
         openshellPolicy: openShellPolicyConfigSchema.optional(),
       })
       .strict()
+      .transform((sandbox) => ({ ...sandbox, enabled: sandboxEnabled(sandbox) }))
       .default({ enabled: false }),
     /** Tab UI settings: skin and dashboards. Optional — absent means the tab's own defaults. */
     ui: squadUiSettingsSchema.optional(),
@@ -592,7 +595,7 @@ export function newSquadSandbox(
   requested: Partial<SquadManifest["sandbox"]> = {},
   choice?: "openshell" | "docker" | "off",
 ): SquadManifest["sandbox"] {
-  if (choice === "off" || (!choice && (requested.enabled === false || (requested.enabled !== true && !requested.backend)))) return { enabled: false };
+  if (choice === "off" || (!choice && !sandboxEnabled(requested))) return { enabled: false };
   const backend = choice ?? requested.backend;
   const docker = { ...(requested.image && { image: requested.image }), ...(requested.network && { network: requested.network }) };
   const openshell = { ...(requested.openshellPolicy && { openshellPolicy: requested.openshellPolicy }) };
