@@ -423,14 +423,14 @@ describe("postJob and resume", () => {
     expect(post).toHaveBeenCalledWith("/plugins/clawsquads/panel/action", { nonce: "n0", action: "workshop-teach", args: { cardId: "c1" }, async: true }, "drawer", expect.any(Function));
     expect(outcome).toMatchObject({ ok: true, skill: "triage" });
     expect(posted.refs).toEqual(["job-t.workshop-teach", ""]);
-    expect(posted.toasts).toEqual([["Teach finished.", "ok"]]);
+    expect(posted.toasts).toEqual([["Skill update finished.", "ok"]]);
 
     const api = load({ fetchJobs: [{ state: "running" }, { state: "done", result: { ok: true, nonce: "n9" } }] });
     api.state.jobRef = "job-t2.workshop-teach";
     await api.resumeJob();
     expect(api.state.teachBusy).toBe(false);
     expect(api.refs).toEqual([""]);
-    expect(api.toasts.map((t) => t[0])).toEqual(["Teach finished."]);
+    expect(api.toasts.map((t) => t[0])).toEqual(["Skill update finished."]);
   });
 
   it("a Discover scan that finishes in this page raises the same toast a resumed one does", async () => {

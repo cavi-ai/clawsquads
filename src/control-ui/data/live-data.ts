@@ -4,7 +4,7 @@
 // and each degrades on its own: a disabled Workboard must not hide the roster.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
-import { runStartedAt, workboardExecution, type WorkboardPort } from "../../host/host-port.js";
+import { runStartedAt, workboardDirWorkspacePath, workboardExecution, type WorkboardPort } from "../../host/host-port.js";
 import { boardPortFor } from "../../workboard/adapters/index.js";
 import { listHostAgents, type HostAgent } from "../../host/host-roster.js";
 import { byStamp, summarize, type ModelLocality, type StampSummary, type SummarizeResult } from "../../ledger/report.js";
@@ -227,7 +227,7 @@ type RawBoardCard = {
     links?: Array<{ type?: unknown; targetCardId?: unknown }>;
     diagnostics?: Array<{ kind?: unknown }>;
     archivedAt?: unknown;
-    automation?: { idempotencyKey?: unknown; workspace?: { kind?: unknown; path?: unknown } };
+    automation?: { idempotencyKey?: unknown };
   };
   sessionKey?: unknown;
   runId?: unknown;
@@ -307,6 +307,7 @@ async function readCardsData(
       const key = c.metadata?.automation?.idempotencyKey;
       const gate = held && direct.ok && typeof key === "string" ? direct.data.pendingMirrors.get(key) : undefined;
       if (gate) gate.cardId = c.id;
+      const workspacePath = workboardDirWorkspacePath(c);
       list.push({
         id: c.id,
         title: typeof c.title === "string" ? c.title : "",
@@ -324,9 +325,7 @@ async function readCardsData(
         ...(parentIds(c) ? { parents: parentIds(c) } : {}),
         ...(typeof sessionKey === "string" ? { sessionKey } : {}),
         stranded: (c.metadata?.diagnostics ?? []).some((d) => d.kind === "stranded_ready"),
-        ...(c.metadata?.automation?.workspace?.kind === "dir" && typeof c.metadata.automation.workspace.path === "string"
-          ? { workspacePath: c.metadata.automation.workspace.path }
-          : {}),
+        ...(workspacePath !== undefined ? { workspacePath } : {}),
       });
     }
     if (typeof c.id === "string" && typeof c.agentId === "string" && typeof c.status === "string" && FINISHED_CARD_STATUSES.has(c.status) && typeof sessionKey === "string") {

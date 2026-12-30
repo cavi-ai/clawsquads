@@ -248,7 +248,16 @@ function teachEvidenceDraft(c) {
   if (c.usage) parts.push("usage: " + JSON.stringify(c.usage));
   return parts.join("\n\n");
 }
-/** The "Teach <assignee>" form: a skill picked from those Workshop generated (source "openclaw-workshop", the only kind it can edit), or "New skill…"
+/** The declared manifest project whose folder matches this card's workspacePath, or null. */
+export function teachProjectFor(c) {
+  if (!c || !c.workspacePath) return null;
+  var projects = (SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.projects) || [];
+  for (var i = 0; i < projects.length; i++) {
+    if (projects[i] && projects[i].path === c.workspacePath) return projects[i];
+  }
+  return null;
+}
+/** The "Save as skill" form: a skill picked from those Workshop generated (source "openclaw-workshop", the only kind it can edit), or "New skill…"
  * opening name + description fields (toggled client-side by the [data-teach="skill"] change handler with no render(), so typing keeps focus).
  * The pick and new-skill fields live in state.teach* because poll() rebuilds this <select> on every cycle and would drop a DOM-only choice.
  * Goal/evidence are read from the DOM at submit, like renderWorkForm's task field. */
@@ -258,6 +267,12 @@ export function renderTeachForm(c) {
   if (state.teachResult) {
     return resultHtml + '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap">' + cancelBtn + "</div>";
   }
+  var project = teachProjectFor(c);
+  var memberName = c.agentId ? displayNameOf(c.agentId) : "this member";
+  var heading = project ? "Save project skill" : "Save reusable skill for " + esc(memberName);
+  var sub = project
+    ? "Writes a new SKILL.md into " + esc(project.name || project.id) + "/.agents/skills/ from this completed card."
+    : "Asks " + esc(memberName) + " to create or update a Skill Workshop skill from what worked on this card.";
   var skillsSource = state.catalog && state.catalog.skills;
   var skillOptions = "";
   if (skillsSource && skillsSource.ok) {
@@ -271,22 +286,24 @@ export function renderTeachForm(c) {
   skillOptions += '<option value="__new__"' + (state.teachSkill === "__new__" ? " selected" : "") + ">New skill…</option>";
   var skillsLoading = !skillsSource || !skillsSource.ok ? '<p class="dim">' + esc(skillsSource ? skillsSource.reason : "loading the gateway's skills…") + "</p>" : "";
   return (
+    '<div class="lbl">' + heading + "</div>" +
+    '<p class="dim cskill-note">' + sub + "</p>" +
     '<div class="form">' +
-    '<div class="field"><span class="lbl">Skill</span><select data-teach="skill">' + skillOptions + "</select></div>" +
+    '<div class="field"><span class="lbl">Target skill</span><select data-teach="skill">' + skillOptions + "</select></div>" +
     skillsLoading +
     '<div class="field" data-teach-new' + (state.teachSkill === "__new__" ? "" : " hidden") + '>' +
-    '<span class="lbl">New skill name</span><input data-teach="newSkillName" value="' + esc(state.teachNewSkillName) + '">' +
-    '<span class="lbl">New skill description</span><input data-teach="newSkillDescription" value="' + esc(state.teachNewSkillDescription) + '">' +
+    '<span class="lbl">Skill name</span><input data-teach="newSkillName" placeholder="lowercase-with-hyphens" value="' + esc(state.teachNewSkillName) + '">' +
+    '<span class="lbl">Short description</span><input data-teach="newSkillDescription" placeholder="When the agent should use this skill" value="' + esc(state.teachNewSkillDescription) + '">' +
     "</div>" +
-    '<div class="field"><span class="lbl">Goal</span><input data-teach="goal" value="' + esc(state.teachGoal != null ? state.teachGoal : (c.title || c.id)) + '"></div>' +
-    '<div class="field"><span class="lbl">Evidence</span><textarea data-teach="evidence">' + esc(state.teachEvidence != null ? state.teachEvidence : teachEvidenceDraft(c)) + "</textarea></div>" +
+    '<div class="field"><span class="lbl">What to capture</span><input data-teach="goal" value="' + esc(state.teachGoal != null ? state.teachGoal : (c.title || c.id)) + '"></div>' +
+    '<div class="field"><span class="lbl">Evidence from this card</span><textarea data-teach="evidence">' + esc(state.teachEvidence != null ? state.teachEvidence : teachEvidenceDraft(c)) + "</textarea></div>" +
     "</div>" +
     errorsMarkup("drawer") +
     resultHtml +
     '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
-    '<button type="button" class="btn" data-teach-submit="1"' + (state.teachBusy ? " disabled" : "") + ">" + (state.teachBusy ? "Teaching…" : "Teach") + "</button>" +
+    '<button type="button" class="btn" data-teach-submit="1"' + (state.teachBusy ? " disabled" : "") + ">" + (state.teachBusy ? "Saving skill…" : "Save skill") + "</button>" +
     cancelBtn +
-    "</div>" + progressMarkup("teach", "Waiting for the skill change", state.teachBusy) +
+    "</div>" + progressMarkup("teach", project ? "Writing project skill" : "Saving skill via Skill Workshop", state.teachBusy) +
     (state.teachBusy && c.agentId ? sessionKeyLine(coordinatorSessionKey(c.agentId, "teach")) : "")
   );
 }
@@ -325,7 +342,7 @@ export async function submitTeach() {
   var goal = (goalEl ? goalEl.value : (state.teachGoal != null ? state.teachGoal : (c.title || c.id))).trim();
   var evidence = (evidenceEl ? evidenceEl.value : (state.teachEvidence != null ? state.teachEvidence : teachEvidenceDraft(c))).trim();
   if (!goal || !evidence) {
-    setErrors(["Teach needs a goal and evidence"], "drawer");
+    setErrors(["Enter what to capture and supporting evidence."], "drawer");
     render();
     return;
   }

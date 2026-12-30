@@ -20,6 +20,12 @@ export function workboardExecution(card: WorkboardCardRecord) {
   return { sessionKey: card.sessionKey ?? execution?.sessionKey, runId: card.runId ?? execution?.runId };
 }
 
+export function workboardDirWorkspacePath(card: WorkboardCardRecord): string | undefined {
+  const automation = asRecord(asRecord(card.metadata)?.automation);
+  const workspace = asRecord(automation?.workspace);
+  return workspace?.kind === "dir" && typeof workspace.path === "string" ? workspace.path : undefined;
+}
+
 /** Workboard retains the first start on retries and can clear the execution on failure. */
 export function runStartedAt(card: WorkboardCardRecord): number | undefined {
   let latest: number | undefined;

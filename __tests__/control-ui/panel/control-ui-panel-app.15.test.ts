@@ -145,6 +145,15 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
                 rationale: "Avoids wasted rebuild cycle",
                 status: "pending",
               },
+              {
+                id: "s-2",
+                kind: "skill_patch",
+                target: "lead",
+                skillName: "release-checks",
+                summary: "Check release artifacts",
+                rationale: "Catches missing files",
+                status: "pending",
+              },
             ],
           },
         },
@@ -165,7 +174,8 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     for (const dim of ["Quality", "Completeness", "Efficiency", "Adherence", "Reliability"]) {
       expect(html).toContain(dim);
     }
-    expect(html).toContain(`data-grade-decision="apply" data-grade-id="${gradeId}" data-grade-suggestion="s-1"`);
+    expect(html).toContain(`data-grade-decision="apply" data-grade-id="${gradeId}" data-grade-suggestion="s-1" data-wf-id="ship">Create skill</button>`);
+    expect(html).toContain(`data-grade-decision="apply" data-grade-id="${gradeId}" data-grade-suggestion="s-2" data-wf-id="ship">Update skill</button>`);
     expect(html).toContain(`data-grade-decision="dismiss" data-grade-id="${gradeId}" data-grade-suggestion="s-1"`);
     expect(html).toContain(`data-grade-rate-form="${gradeId}"`);
     expect(html).toContain('value="Great visual pacing"');

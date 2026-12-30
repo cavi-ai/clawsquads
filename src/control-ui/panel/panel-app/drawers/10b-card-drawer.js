@@ -7,7 +7,7 @@ import { findMember } from "../squad/04b-empty-catalog.js";
 import { approvalTime, needsGate, workflowApprovalButton, workflowStartEntry } from "../workflows/07c-workflow-width-for-chars.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { kanbanLabel } from "../forms/09b-restyle-card-markup.js";
-import { KANBAN_DOTS, agoSaid, cardDrawerButtons, cardEventWords, cardReturnMarkup, cardStory, renderTeachForm } from "../results/10a-render-roi-strip.js";
+import { KANBAN_DOTS, agoSaid, cardDrawerButtons, cardEventWords, cardReturnMarkup, cardStory, renderTeachForm, teachProjectFor } from "../results/10a-render-roi-strip.js";
 import { progressMarkup } from "../core/11-read-form.js";
 import { render } from "./12-first-drawer-control.js";
 import { renderMarkdown } from "../../../library/library-app/markdown.js";
@@ -262,10 +262,16 @@ export function renderCardDrawer() {
   var name = c.agentId ? displayNameOf(c.agentId) : "Nobody";
   var teachHtml = "";
   if (loaded && c.status === "done" && c.agentId) {
+    var teachProject = teachProjectFor(c);
+    var memberLabel = displayNameOf(c.agentId);
+    var teachBtnLabel = teachProject ? "Save as project skill" : "Save as skill for " + memberLabel;
+    var teachHelper = teachProject
+      ? "Writes a reusable SKILL.md into " + (teachProject.name || teachProject.id) + "/.agents/skills/ from this run."
+      : "Turns what worked on this card into a reusable Skill Workshop skill for " + memberLabel + ".";
     teachHtml =
       state.teachFor === c.id
-        ? '<div class="teach">' + renderTeachForm(c) + "</div>"
-        : '<div class="cact"><button type="button" class="btn" data-teach-open="1">Teach ' + esc(displayNameOf(c.agentId)) + "</button></div>";
+        ? '<section class="csec cskill"><div class="teach">' + renderTeachForm(c) + "</div></section>"
+        : '<section class="csec cskill"><div class="cact"><button type="button" class="btn ghost sm" data-teach-open="1">' + esc(teachBtnLabel) + '</button></div><p class="dim cskill-note">' + esc(teachHelper) + "</p></section>";
   }
   var buttons = cardDrawerButtons(c);
   var story = cardStory(c, now);

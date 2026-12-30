@@ -575,7 +575,7 @@ describe("control-ui audit fixes", () => {
     tab.state.cardDetail = { id: "c1", card: { id: "c1", status: "done", title: "Done" } };
     expect(tab.renderCardDrawer()).not.toContain("data-teach-open");
     tab.state.cardDetail.card = { id: "c1", status: "done", title: "Done", agentId: "writer" };
-    expect(tab.renderCardDrawer()).toContain("Teach Writer");
+    expect(tab.renderCardDrawer()).toContain("Save as skill for Writer");
 
     tab.state.jobRef = "j1.workshop-teach";
     tab.state.teachBusy = true;

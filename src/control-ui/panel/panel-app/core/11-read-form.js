@@ -483,7 +483,7 @@ export var JOB_LABELS = {
   "workflow-grade": "Workflow grade",
   "grade-suggestion": "Grade suggestion",
   "scan-ephemerals": "Discover scan",
-  "workshop-teach": "Teach",
+  "workshop-teach": "Skill update",
   "workshop-item-apply": "Applying workflow",
   "workshop-item-discard": "Discarding item"
 };

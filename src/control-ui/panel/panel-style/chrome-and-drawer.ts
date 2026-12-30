@@ -184,6 +184,13 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .creturn { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; background: var(--tile2); border-radius: calc(var(--radius) * 0.75); }
 #drawer .creturn textarea { width: 100%; min-height: 72px; resize: vertical; font: inherit; font-size: 14px; }
 #drawer .creturn p { margin: 0; font-size: 12px; }
+#drawer .cskill { padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
+#drawer .cskill-note { margin: 0; font-size: 12px; line-height: 1.45; }
+#drawer .teach { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--tile2); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
+#drawer .teach .form { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+#drawer .teach .field { display: flex; flex-direction: column; gap: 4px; }
+#drawer .teach select, #drawer .teach input, #drawer .teach textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; text-transform: none; letter-spacing: normal; }
+#drawer .teach textarea { min-height: 84px; resize: vertical; }
 #drawer details.chist { padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }
 #drawer details.chist summary { cursor: pointer; color: var(--dim); font-size: 12px; font-weight: 700; }
 #drawer .cevents { list-style: none; margin: 12px 0 0; padding: 0; font-size: 13px; text-transform: none; }
