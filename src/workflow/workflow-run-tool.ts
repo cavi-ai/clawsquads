@@ -11,6 +11,15 @@ import { latestWorkflowCards, type WorkflowBoardCard } from "./workflow-run.js";
 import { requireOperatorChat, SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
+export type WorkflowResumeInput = {
+  workflowId: string;
+  approve: boolean;
+  runId?: string;
+  stepId?: string;
+  token?: string;
+  approvalId?: string;
+};
+
 export type SquadWorkflowRunToolDeps = {
   router: SquadRouter;
   workboardSessionBoard?: WorkboardSessionBoardLookup;
@@ -22,9 +31,13 @@ export type SquadWorkflowRunToolDeps = {
     workflowId: string,
     authorizeAssignment: NonNullable<PanelActionDeps["authorizeAssignment"]>,
   ) => Promise<PanelActionResult>;
+  approveWorkflow?: (
+    manifest: SquadManifest,
+    input: WorkflowResumeInput,
+  ) => Promise<PanelActionResult>;
 };
 
-function summarizeRunResult(workflowId: string, result: Extract<PanelActionResult, { ok: true }>): string[] {
+function summarizeRunResult(workflowId: string, result: Extract<PanelActionResult, { ok: true }>, fallbackStatus = "ok"): string[] {
   const started = Array.isArray(result.started) ? result.started : [];
   const created = Array.isArray(result.created) ? result.created : [];
   const reused = Array.isArray(result.reused) ? result.reused : [];
@@ -62,7 +75,7 @@ function summarizeRunResult(workflowId: string, result: Extract<PanelActionResul
     const threadId = typeof result.threadId === "string" ? result.threadId : undefined;
     lines.push(`Workflow \`${workflowId}\` (langgraph)${threadId ? ` thread \`${threadId}\`` : ""}: status \`${String(result.status ?? "ok")}\`.`);
   } else {
-    lines.push(`Workflow \`${workflowId}\`${engine ? ` (${engine})` : ""}: status \`${String(result.status ?? "ok")}\`.`);
+    lines.push(`Workflow \`${workflowId}\`${engine ? ` (${engine})` : ""}: status \`${String(result.status ?? fallbackStatus)}\`.`);
   }
   if (startFailures.length) {
     lines.push(`Start issues: ${startFailures.map((f) => `${String((f as { stepId?: unknown }).stepId)}: ${String((f as { error?: unknown }).error)}`).join("; ")}`);
@@ -127,14 +140,27 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
       name: "squad_workflow_run",
       label: "Squad workflow run",
       description:
-        "List your squad's saved workflows or start/advance one immediately in chat without requiring the ClawSquads tab. " +
-        "Omit `workflowId` to list saved workflows. In a direct operator conversation, pass `workflowId` to start ready steps.",
+        "List your squad's saved workflows, start/advance one, or approve/cancel a paused Direct or Lobster checkpoint in chat without requiring the ClawSquads tab. " +
+        "Omit `workflowId` to list saved workflows. In a direct operator conversation, pass `workflowId` to start ready steps, or pass `approve` with a checkpoint handle (`runId`, `stepId`, `token`, or `approvalId`) to resume.",
       parameters: Type.Object({
-        workflowId: Type.Optional(Type.String({ description: "Id of the saved workflow to start or advance. Omit to list saved workflows." })),
+        workflowId: Type.Optional(Type.String({ description: "Id of the saved workflow to start, advance, or resume. Omit to list saved workflows." })),
         agentId: Type.Optional(Type.String({ description: "Your own agent id. Optional: it is only checked against the caller the host names." })),
+        approve: Type.Optional(Type.Boolean({ description: "When resuming a paused Direct or Lobster checkpoint, true to approve or false to cancel." })),
+        runId: Type.Optional(Type.String({ description: "Paused Direct workflow run id to resume." })),
+        stepId: Type.Optional(Type.String({ description: "Paused workflow step id to approve or cancel." })),
+        token: Type.Optional(Type.String({ description: "Paused Lobster checkpoint token to resume." })),
+        approvalId: Type.Optional(Type.String({ description: "Paused workflow approval id to resume." })),
       }),
       async execute(_toolCallId, params) {
-        const input = params as { workflowId?: string; agentId?: string };
+        const input = params as {
+          workflowId?: string;
+          agentId?: string;
+          approve?: boolean;
+          runId?: string;
+          stepId?: string;
+          token?: string;
+          approvalId?: string;
+        };
         const caller = resolveNamedCaller(ctx.agentId, input.agentId);
         if (!caller.ok) throw new SquadToolError(`Cannot run workflow: ${failureText(caller)}`);
         const home = deps.router.squadFor(caller.agentId);
@@ -143,7 +169,13 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
         if (!manifest) throw new SquadToolError(notAMemberMessage(caller.agentId, deps.router.squadIds()));
         const workflows = listWorkflows(manifest);
         const workflowId = input.workflowId?.trim();
+        const runId = input.runId?.trim() || undefined;
+        const stepId = input.stepId?.trim() || undefined;
+        const token = input.token?.trim() || undefined;
+        const approvalId = input.approvalId?.trim() || undefined;
+        const isResume = typeof input.approve === "boolean" || Boolean(runId || stepId || token || approvalId);
         if (!workflowId) {
+          if (isResume) throw new SquadToolError("Resuming a paused workflow requires `workflowId`.");
           const text = workflows.length
             ? `Saved workflows for squad ${manifest.id}:\n${workflows.map(summarizeWorkflow).join("\n")}`
             : `Squad ${manifest.id} has no saved workflows yet.`;
@@ -172,6 +204,34 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
         }
         requireOperatorChat(ctx);
         const assignedAt = Date.now();
+        if (isResume) {
+          if (typeof input.approve !== "boolean") {
+            throw new SquadToolError("Resuming a paused workflow requires `approve: true` or `approve: false`.");
+          }
+          if (!runId && !stepId && !token && !approvalId) {
+            throw new SquadToolError("Resuming a paused workflow requires at least one of `runId`, `stepId`, `token`, or `approvalId`.");
+          }
+          if (!deps.approveWorkflow) {
+            throw new SquadToolError("Workflow resume is not available in this chat session.");
+          }
+          const result = await deps.approveWorkflow(manifest, {
+            workflowId: workflow.id,
+            approve: input.approve,
+            ...(runId ? { runId } : {}),
+            ...(stepId ? { stepId } : {}),
+            ...(token ? { token } : {}),
+            ...(approvalId ? { approvalId } : {}),
+          });
+          if (!result.ok) {
+            throw new SquadToolError(`Could not ${input.approve ? "approve" : "cancel"} workflow ${workflow.id}: ${failureText(result)}`);
+          }
+          await bindResultRoutes(deps, ctx, manifest, workflow.id, result, assignedAt);
+          const lines = summarizeRunResult(workflow.id, result, input.approve ? "ok" : "cancelled");
+          return {
+            content: [{ type: "text", text: lines.join("\n") }],
+            details: { ...result, squad: manifest.id },
+          };
+        }
         const result = await deps.startWorkflow(manifest, workflow.id, async () => {
           const target = await deps.captureSession(ctx);
           requireOperatorChat(ctx);

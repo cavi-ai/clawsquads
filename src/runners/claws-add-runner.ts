@@ -83,6 +83,23 @@ const CLI_OVERHEAD_MS = 30_000;
 const DEFAULT_CLI_MAX_BYTES = 16 * 1024 * 1024;
 const SIGKILL_GRACE_MS = 2_000;
 
+const AGENT_VALUE_FLAGS = new Set([
+  "--agent", "-a",
+  "--message", "-m",
+  "--session-id",
+  "--session-key",
+  "--thinking",
+  "--to", "-t",
+  "--channel",
+  "--reply-to",
+  "--reply-channel",
+  "--reply-account",
+  "--account",
+  "--message-id",
+  "--model",
+  "--cwd",
+]);
+
 /** Allow the CLI to start up and deliver the final gateway reply. */
 export function cliCommandTimeoutMs(args: readonly string[]): number {
   // The model command uses a fixed gateway timeout and has no timeout flag.
@@ -90,12 +107,26 @@ export function cliCommandTimeoutMs(args: readonly string[]): number {
     return MODEL_GATEWAY_TIMEOUT_MS + CLI_OVERHEAD_MS;
   }
   if (args[0] !== "agent") return DEFAULT_CLI_TIMEOUT_MS;
-  const flag = args.lastIndexOf("--timeout");
-  if (flag === -1) return DEFAULT_CLI_TIMEOUT_MS;
-  const seconds = Number(args[flag + 1]);
-  return Number.isSafeInteger(seconds) && seconds > 0
-    ? seconds * 1000 + CLI_OVERHEAD_MS
-    : DEFAULT_CLI_TIMEOUT_MS;
+  let seconds: number | undefined;
+  for (let i = 1; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === "--") break;
+    if (token === "--timeout") {
+      const value = Number(args[i + 1]);
+      seconds = Number.isSafeInteger(value) && value > 0 ? value : undefined;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("--timeout=")) {
+      const value = Number(token.slice("--timeout=".length));
+      seconds = Number.isSafeInteger(value) && value > 0 ? value : undefined;
+      continue;
+    }
+    if (AGENT_VALUE_FLAGS.has(token)) {
+      i += 1;
+    }
+  }
+  return seconds !== undefined ? seconds * 1000 + CLI_OVERHEAD_MS : DEFAULT_CLI_TIMEOUT_MS;
 }
 
 /** The argv that runs this same OpenClaw CLI with `args`, carrying the active profile; undefined when the entry is unknown. */

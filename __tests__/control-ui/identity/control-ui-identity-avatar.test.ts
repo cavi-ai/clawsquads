@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,6 +10,8 @@ import {
   type HostMemberIdentity,
   type IdentityAvatarDeps,
 } from "../../../src/control-ui/identity/identity-avatar.js";
+import { createPanelGetHandler } from "../../../src/control-ui/register/get-handler.js";
+import type { PanelRouteContext } from "../../../src/control-ui/register/types.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 
 function manifest(): SquadManifest {
@@ -196,5 +201,90 @@ describe("resolveMemberAvatar host-config boundaries", () => {
       deps({ hostIdentity: () => ({ avatar: { kind: "local", filePath: "/host/ws/atlas/notes.txt" } }) }),
     );
     expect(result).toEqual({ kind: "none", reason: "unsupported-extension" });
+  });
+
+  it("refuses a data URI whose decoded bytes exceed AVATAR_MAX_BYTES", async () => {
+    const m = manifest();
+    const oversized = `data:image/png;base64,${Buffer.alloc(2 * 1024 * 1024 + 1).toString("base64")}`;
+    m.coordinator.identity = { avatar: oversized };
+    expect(await resolveMemberAvatar({ manifest: m, manifestPath: "/s/squad.json", memberId: "atlas" }, deps()))
+      .toEqual({ kind: "none", reason: "too-large" });
+    const overRaw = `data:image/png;base64,${"A".repeat(2 * 1024 * 1024 * 2)}`;
+    m.coordinator.identity = { avatar: overRaw };
+    expect(await resolveMemberAvatar({ manifest: m, manifestPath: "/s/squad.json", memberId: "atlas" }, deps()))
+      .toEqual({ kind: "none", reason: "too-large" });
+  });
+
+  it("rejects absolute manifest avatar paths outside manifestDir and symlinks escaping manifestDir", async () => {
+    const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-avatar-")));
+    const manifestDir = path.join(base, "squad");
+    const outsideDir = path.join(base, "outside");
+    try {
+      await fs.mkdir(manifestDir, { recursive: true });
+      await fs.mkdir(outsideDir, { recursive: true });
+      const outsidePng = path.join(outsideDir, "secret.png");
+      await fs.writeFile(outsidePng, "SECRET");
+      await fs.symlink(outsidePng, path.join(manifestDir, "escape.png"));
+      const insidePng = path.join(manifestDir, "ok.png");
+      await fs.writeFile(insidePng, "OKPNG");
+
+      const m = manifest();
+      const manifestPath = path.join(manifestDir, "squad.json");
+      const realDeps = deps({ stat: (p) => fs.stat(p), readFile: (p) => fs.readFile(p) });
+
+      m.coordinator.identity = { avatar: outsidePng };
+      expect(await resolveMemberAvatar({ manifest: m, manifestPath, memberId: "atlas" }, realDeps))
+        .toEqual({ kind: "none", reason: "outside-directory" });
+
+      m.coordinator.identity = { avatar: "escape.png" };
+      expect(await resolveMemberAvatar({ manifest: m, manifestPath, memberId: "atlas" }, realDeps))
+        .toEqual({ kind: "none", reason: "outside-directory" });
+      expect(await memberHasAvatar({ manifest: m, manifestPath, memberId: "atlas" }, realDeps)).toBe(false);
+
+      m.coordinator.identity = { avatar: insidePng };
+      expect(await resolveMemberAvatar({ manifest: m, manifestPath, memberId: "atlas" }, realDeps))
+        .toEqual({ kind: "bytes", mime: "image/png", body: Buffer.from("OKPNG") });
+    } finally {
+      await fs.rm(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("handleAvatarGet security headers", () => {
+  async function fetchAvatarHeaders(mime: string, body: Buffer) {
+    const m = manifest();
+    const ctx = {
+      select: () => ({ entry: { id: m.id, path: "/s/squad.json", manifest: m }, unknown: false }),
+      reasonFor: () => undefined,
+      readAllowed: () => true,
+      readToken: "tok",
+      resolveAvatar: async () => ({ kind: "bytes" as const, mime, body }),
+    } as unknown as PanelRouteContext;
+    const handler = createPanelGetHandler(ctx);
+    let headers: Record<string, string> = {};
+    let status = 0;
+    const res = {
+      writeHead(code: number, h: Record<string, string>) {
+        status = code;
+        headers = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+      },
+      end() {},
+    };
+    await handler({ url: "/plugins/clawsquads/?avatar=atlas", headers: {} } as never, res as never);
+    return { status, headers };
+  }
+
+  it("sets nosniff on raster avatars and sandboxes SVG avatars as attachments", async () => {
+    const png = await fetchAvatarHeaders("image/png", Buffer.from("PNG"));
+    expect(png.status).toBe(200);
+    expect(png.headers["x-content-type-options"]).toBe("nosniff");
+    expect(png.headers["content-security-policy"]).toBeUndefined();
+    expect(png.headers["content-disposition"]).toBeUndefined();
+
+    const svg = await fetchAvatarHeaders("image/svg+xml", Buffer.from("<svg/>"));
+    expect(svg.status).toBe(200);
+    expect(svg.headers["x-content-type-options"]).toBe("nosniff");
+    expect(svg.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+    expect(svg.headers["content-disposition"]).toBe("attachment");
   });
 });

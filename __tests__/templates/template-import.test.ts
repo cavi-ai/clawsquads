@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createSquadProposalStore, proposalManifestObject } from "../../src/squad/proposals/squad-proposals.js";
 import { exportSquadTemplates, SQUAD_EXPORT_FILE } from "../../src/templates/template-export.js";
-import { importSquadExport } from "../../src/templates/template-import.js";
+import { importSquadExport, reviewSquadExport } from "../../src/templates/template-import.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -116,5 +116,27 @@ describe("importSquadExport", () => {
     const result = await importSquadExport(outDir, { store });
     expect(result.ok).toBe(false);
     expect(await store.list()).toEqual([]);
+  });
+
+  it("deduplicates shared ./pkg paths in importSquadExport and reviewSquadExport", async () => {
+    const { outDir, store } = await exported();
+    const file = path.join(outDir, SQUAD_EXPORT_FILE);
+    const document = JSON.parse(await fs.readFile(file, "utf8")) as {
+      squad: { coordinator: { template: string }; specialists: Array<Record<string, unknown>> };
+    };
+    document.squad.specialists = [
+      { ...document.squad.specialists[0]!, source: "template", template: document.squad.coordinator.template },
+    ];
+    await fs.writeFile(file, JSON.stringify(document));
+
+    const reviewed = await reviewSquadExport(outDir);
+    if (!reviewed.ok) throw new Error(reviewed.errors.join("; "));
+    expect(reviewed.packages).toEqual(["./member-one"]);
+    const filePaths = reviewed.files.map((entry) => entry.path);
+    expect(new Set(filePaths).size).toBe(filePaths.length);
+
+    const imported = await importSquadExport(outDir, { store });
+    if (!imported.ok) throw new Error(imported.errors.join("; "));
+    expect(imported.packages).toEqual([path.join(outDir, "member-one")]);
   });
 });

@@ -161,7 +161,10 @@ export function createOpenShellPolicyEnforcer(deps: OpenShellEnforcerDeps): {
         agentSandboxScope(hostConfig, agentId) !== "session")) {
       return failed(agentId, sessionKey, "Expected per-session OpenShell isolation on every turn. Review the squad plan and reapply it.");
     }
-    if (facts.backend !== "openshell" || mode === "off") return { state: "skipped" };
+    if (facts.backend !== "openshell" || mode === "off") {
+      invalidate(sessionKey);
+      return { state: "skipped" };
+    }
     if (!facts.sandboxed) return failed(agentId, sessionKey, "Unknown OpenShell sandbox mode.");
     const scope = agentSandboxScope(hostConfig, agentId);
     const session = parseAgentSessionKey(sessionKey);

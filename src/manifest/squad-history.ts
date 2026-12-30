@@ -220,8 +220,13 @@ async function guardManifestRewrite(before: string, after: string, change: Manif
   }
   if (!previous || typeof previous !== "object" || !("workflows" in previous) ||
       !Array.isArray(previous.workflows) || !previous.workflows.length) return;
-  const next = JSON.parse(after);
-  if (JSON.stringify(previous.workflows) === JSON.stringify(next?.workflows)) return;
+  let next: unknown;
+  try {
+    next = JSON.parse(after);
+  } catch (error) {
+    throw new SquadManifestError("Invalid workflow manifest", [formatErrorMessage(error)]);
+  }
+  if (JSON.stringify(previous.workflows) === JSON.stringify((next as { workflows?: unknown } | null)?.workflows)) return;
   const from = parseSquadManifest(previous);
   if (!from.ok) return;
   const to = parseSquadManifest(next);

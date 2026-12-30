@@ -58,7 +58,7 @@ export function openNotificationState(db: DatabaseSync) {
       withImmediateTx(db, () => {
         db.prepare("UPDATE session_notices SET pending = NULL WHERE pending IS NOT NULL AND delivery = 'transcript' AND created < ?").run(now - DAY_MS);
         db.prepare("DELETE FROM session_notices WHERE created < ?").run(now - 30 * DAY_MS);
-        db.prepare("DELETE FROM notice_targets WHERE created < ?").run(now - 30 * DAY_MS);
+        db.prepare("DELETE FROM notice_targets WHERE created < ? AND ref NOT LIKE 'squad:%'").run(now - 30 * DAY_MS);
         db.prepare("DELETE FROM gate_prompts WHERE expires < ?").run(now - 30 * DAY_MS);
       });
     },

@@ -324,8 +324,29 @@ export function mountSwarmOverview() {
   }
   var html = renderSwarmOverviewMarkup();
   if (SWARM_HTML.get(root) !== html || !root.firstElementChild) {
+    var focusSel = "";
+    var active = typeof document !== "undefined" ? document.activeElement : null;
+    if (active && root.contains && root.contains(active) && active.getAttribute) {
+      var attrs = ["data-swarm-run", "data-swarm-export", "data-swarm-sync", "data-swarm-shot-open"];
+      for (var ai = 0; ai < attrs.length; ai++) {
+        var val = active.getAttribute(attrs[ai]);
+        if (val !== null) {
+          var escVal = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(val) : String(val).replace(/["\\]/g, "\\$&");
+          focusSel = "[" + attrs[ai] + '="' + escVal + '"]';
+          break;
+        }
+      }
+    }
+    var prevScroll = root.scrollTop || 0;
     SWARM_HTML.set(root, html);
     root.innerHTML = html;
+    if (prevScroll) root.scrollTop = prevScroll;
+    if (focusSel && root.querySelector) {
+      var nextFocus = root.querySelector(focusSel);
+      if (nextFocus && !nextFocus.disabled && typeof nextFocus.focus === "function") {
+        nextFocus.focus({ preventScroll: true });
+      }
+    }
   }
   swarmUpdateBadge();
   swarmSyncModal();

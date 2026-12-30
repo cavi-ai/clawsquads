@@ -93,14 +93,20 @@ async function openSharedFolder(dir: string): Promise<MemberFolder> {
   return memberFolder(dir);
 }
 
+function normalizeClip(clip: Clip): Clip {
+  return {
+    ...clip,
+    url: canonicalizeClipUrl(clip.url),
+    markdown: sanitizeClipMarkdown(clip.markdown),
+    ...(clip.selection ? { selection: sanitizeClipMarkdown(clip.selection) } : {}),
+  };
+}
+
 /** Serialize the extension and panel writers for a shared root. */
 export async function writeClip(sharedDir: string, clip: Clip, now: Date, openRoot: (dir: string) => Promise<MemberFolder> = openSharedFolder): Promise<WriteClipResult> {
   const sharedPath = path.resolve(sharedDir);
   const shared = await openRoot(sharedPath);
-  return pendingWrites.runExclusive(shared.rootReal, () => writeClipInRoot(shared, {
-    ...clip, url: canonicalizeClipUrl(clip.url), markdown: sanitizeClipMarkdown(clip.markdown),
-    ...(clip.selection ? { selection: sanitizeClipMarkdown(clip.selection) } : {}),
-  }, now));
+  return pendingWrites.runExclusive(shared.rootReal, () => writeClipInRoot(shared, normalizeClip(clip), now));
 }
 
 async function writeClipInRoot(shared: SharedRoot, clip: Clip, now: Date, prepareIngest?: (hash: string, existing: boolean) => Promise<void>): Promise<WriteClipResult> {
@@ -160,6 +166,7 @@ export async function saveClip(
   onWritten?: (manifest: SquadManifest) => void,
   routingHint?: ClipRoutingHint,
 ): Promise<WriteClipResult & { card: { id: string; member: string } | null; cardReason?: string }> {
+  const normalized = normalizeClip(clip);
   const shared = await openSharedFolder(path.resolve(manifest.sharedDir));
   let pending: { marker: string; key: string; reconcile: boolean } | undefined;
   // Persist intent before publishing the note. The clip index is disposable and may be rebuilt.
@@ -181,7 +188,7 @@ export async function saveClip(
     pending = { marker, key, reconcile };
   };
   const written = await pendingWrites.runExclusive(shared.rootReal, async () => {
-    const result = await writeClipInRoot(shared, clip, now, clip.ingest ? prepare : undefined);
+    const result = await writeClipInRoot(shared, normalized, now, normalized.ingest ? prepare : undefined);
     if (pending) assigning.add(pending.key);
     return result;
   });
@@ -190,14 +197,14 @@ export async function saveClip(
     if (!pending) return { ...written, card: null };
     const member = (listFirstClassMembers(manifest).find(isClipLibrarian) ?? manifest.coordinator).id;
     const mounted = `${manifest.sharedMount.replace(/\/+$/, "")}/${written.relPath}`;
-    const noteLines = [`Clip saved at ${mounted}`, `Source: ${clip.url}`];
-    if (clip.sourceKind) noteLines.push(`Source kind: ${clip.sourceKind}`);
+    const noteLines = [`Clip saved at ${mounted}`, `Source: ${normalized.url}`];
+    if (normalized.sourceKind) noteLines.push(`Source kind: ${normalized.sourceKind}`);
     if (routingHint) {
       noteLines.push(
         `Suggested domain lead: ${routingHint.squadId}/${routingHint.leadId}${routingHint.domain ? ` (${routingHint.domain})` : ""}`,
       );
     }
-    const result = await assign(manifest, member, `Ingest clip: ${clip.title}`, noteLines.join("\n"), pending.key, pending.reconcile);
+    const result = await assign(manifest, member, `Ingest clip: ${normalized.title}`, noteLines.join("\n"), pending.key, pending.reconcile);
     if (!result.ok) return { ...written, card: null, cardReason: failureText(result) };
     // If recording completion fails, the pending marker still reconciles the exact Workboard key.
     await shared.write(pending.marker, "done\n").catch(() => undefined);

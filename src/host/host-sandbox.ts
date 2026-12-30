@@ -55,7 +55,8 @@ export function agentEntry(hostConfig: unknown, agentId: string): Record<string,
   const entries = asRecord(agents?.entries);
   if (entries) {
     const key = Object.keys(entries).find((k) => k.trim().toLowerCase() === wanted);
-    if (key !== undefined) return asRecord(entries[key]);
+    const entry = key !== undefined ? asRecord(entries[key]) : undefined;
+    if (entry) return entry;
   }
   const list = agents?.list;
   return Array.isArray(list) ? list.map(asRecord).find((agent) => typeof agent?.id === "string" && agent.id.trim().toLowerCase() === wanted) : undefined;

@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { mountWorkflowWidget } from "../../src/control-ui/native/workflow-widget.js";
 import type { WorkflowStartResponse } from "../../src/control-ui/native/payloads.js";
 
-it("blocks stale workflow buttons and preserves an in-flight start across a refresh", async () => {
+it("blocks stale workflow buttons, binds session on start, and gates on canWrite", async () => {
   const { document } = parseHTML("<html><body></body></html>");
   vi.stubGlobal("document", document);
   const squad = { id: "studio", name: "Studio" };
@@ -17,10 +17,15 @@ it("blocks stale workflow buttons and preserves an in-flight start across a refr
     throw new Error(method);
   });
   request.mockResolvedValueOnce({ squad });
+  const connection = { canWrite: true, canGrant: true };
+  const sessions = {
+    normalizeKey: (key: string) => key,
+    rows: [{ key: "agent:lead:main", agentId: "lead", sessionId: "sid-9", lifecycleRevision: 2 }],
+  };
   const ctx = {
-    host: { request } as unknown as ControlUiHost,
+    host: { request, connection, sessions } as unknown as ControlUiHost,
     signal: new AbortController().signal,
-    props: { widget: { name: "workflow-dag", props: { squadId: squad.id } } },
+    props: { agentId: "lead", sessionKey: "agent:lead:main", widget: { name: "workflow-dag", props: { squadId: squad.id } } },
     presented: true,
     mountDefault: () => () => {},
   };
@@ -29,11 +34,22 @@ it("blocks stale workflow buttons and preserves an in-flight start across a refr
     await vi.waitFor(() => expect(document.querySelector("button")?.textContent).toBe("Start Release"));
     const oldButton = document.querySelector("button")!;
     oldButton.click();
-    expect(request).toHaveBeenCalledWith("clawsquads.workflow.start", { squadId: "studio", workflowId: "release" });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("clawsquads.workflow.start", {
+      squadId: "studio",
+      workflowId: "release",
+      session: { sessionKey: "agent:lead:main", agentId: "lead", sessionId: "sid-9", lifecycleRevision: 2 },
+    }));
 
     const statusCallsBefore = request.mock.calls.filter(([method]) => method === "clawsquads.squad.status").length;
     widget.update(ctx);
     expect(request.mock.calls.filter(([method]) => method === "clawsquads.squad.status")).toHaveLength(statusCallsBefore);
+
+    connection.canWrite = false;
+    widget.update({ ...ctx });
+    expect(oldButton.hidden).toBe(true);
+    connection.canWrite = true;
+    widget.update({ ...ctx });
+    expect(oldButton.hidden).toBe(false);
 
     widget.update({ ...ctx, props: { ...ctx.props, sessionKey: "agent:lead:other" } });
     expect(oldButton.disabled).toBe(true);

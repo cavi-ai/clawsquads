@@ -12,7 +12,7 @@ import { baseSquads } from "../helpers/multi-team-squads.js";
 import type { OpenClawPluginApi } from "../../api.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
-import { registerSquadContextHook, squadContextFor, SQUAD_CONTEXT_MAX_CHARS, SQUAD_COORDINATOR_CONTEXT_MAX_CHARS, type SquadContextDeps } from "../../src/squad/squad-context-hook.js";
+import { registerSquadContextHook, squadContextFor, SQUAD_CONTEXT_MAX_CHARS, SQUAD_COORDINATOR_CONTEXT_MAX_CHARS, SQUAD_DIRECTOR_CONTEXT_MAX_CHARS, type SquadContextDeps } from "../../src/squad/squad-context-hook.js";
 
 function manifest(scoutPolicy: unknown = { allowEndpoints: [{ host: "api.scout.example.com", binaries: ["/usr/bin/curl"] }] }): SquadManifest {
   const parsed = parseSquadManifest({
@@ -217,6 +217,36 @@ describe("squad context", () => {
     const specialist = squadContextFor(deps(squad), "scout")!;
     expect(specialist.length).toBeLessThanOrEqual(SQUAD_CONTEXT_MAX_CHARS);
     expect(specialist).toMatch(/Workflows: .*\(\+\d+ more\)/);
+  });
+
+  it("keeps director routing within SQUAD_DIRECTOR_CONTEXT_MAX_CHARS even on last-lane overflow", () => {
+    const squad = manifest();
+    squad.specialists[0]!.role = "engineering director";
+    // Pick lane counts so the final lane hits the exact boundary around SQUAD_DIRECTOR_CONTEXT_MAX_CHARS.
+    for (let count = 6; count <= 24; count += 1) {
+      squad.ephemerals = Array.from({ length: count }, (_, i) => ({
+        id: `lane-${i}`,
+        purpose: "Detailed purpose text that fills the director routing matrix budget cleanly.",
+        model: "anthropic/claude-sonnet-4-6",
+      }));
+      const text = squadContextFor(deps(squad), "scout")!;
+      expect(text.length, `count=${count}`).toBeLessThanOrEqual(SQUAD_DIRECTOR_CONTEXT_MAX_CHARS);
+    }
+  });
+
+  it("falls back to render() when workboardSessionBoard rejects directly", async () => {
+    const squad = manifest();
+    const handlers: Record<string, Handler> = {};
+    const api = { on: (name: string, registered: Handler) => { handlers[name] = registered; } };
+    registerSquadContextHook(api as unknown as OpenClawPluginApi, {
+      ...deps(squad),
+      workboardSessionBoard: async () => {
+        throw new Error("lookup boom");
+      },
+    });
+    const sessionKey = `agent:scout:subagent:workboard-${squad.id}-12345678-1234-4234-8234-123456789abc`;
+    const result = await handlers.before_prompt_build!({}, { agentId: "scout", sessionKey });
+    expect(result).toMatchObject({ appendSystemContext: expect.stringContaining("studio-squad") });
   });
 });
 

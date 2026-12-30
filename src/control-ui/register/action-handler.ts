@@ -317,11 +317,15 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
   if (parsed.action === "workshop-teach") {
     const member = typeof args.member === "string" ? args.member.trim() : "";
     if (member) expireAgentSkills(member);
+  } else if (parsed.action === "grade-suggestion") {
+    if (result.kind === "skill_patch" && typeof result.member === "string" && result.member.trim()) {
+      expireAgentSkills(result.member.trim());
+    }
+    expireWorkshop(current.id);
   } else if (
     isManifestHistoryAction(parsed.action) ||
     parsed.action === "workflow-reject" ||
-    parsed.action === "workflow-grade" ||
-    parsed.action === "grade-suggestion"
+    parsed.action === "workflow-grade"
   ) {
     expireWorkshop(current.id);
   }

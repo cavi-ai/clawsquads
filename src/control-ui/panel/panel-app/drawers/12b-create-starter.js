@@ -213,11 +213,12 @@ async function landOnReady(squadId) {
   state.up = null;
   state.proposalOpen = false;
   if (SNAPSHOT.configured === false) {
+    try { window.name = "clawsquads-ready:" + squadId; } catch (e) { /* frame forbids window.name */ }
     reopenOnSquad(squadId, "#journey");
     return;
   }
   await switchSquad(squadId);
-  if (state.errors && state.errors.length) return;
+  if (state.errors && state.errors.length) { toast(state.errors.join("; "), "err"); return; }
   go("#journey");
   victory("banner", null, { title: "SQUAD READY", sub: squadTitle(SNAPSHOT), quiet: false });
 }

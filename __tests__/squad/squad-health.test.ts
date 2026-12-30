@@ -143,4 +143,34 @@ describe("squad health checks", () => {
       },
     ]);
   });
+
+  it("refreshes context across runs and evicts rejected promises", async () => {
+    let calls = 0;
+    let shouldFail = true;
+    const target = squad("squad-alpha");
+    const checks = createSquadHealthChecks({
+      listSquads: () => [target],
+      contextFor: async () => {
+        calls += 1;
+        if (shouldFail) throw new Error("transient host failure");
+        return { hostAgents: calls === 2 ? ([{ id: "vale" }] as HostAgent[]) : [] };
+      },
+    });
+    const run = () =>
+      runDoctorLintChecks(
+        { mode: "lint", runtime: defaultRuntime, cfg: {}, env: {}, cwd: "/" },
+        { checks, onlyIds: ["clawsquads/id-collision"] },
+      );
+
+    const first = await run();
+    expect(first.findings).toMatchObject([
+      { checkId: "clawsquads/id-collision", message: "health check threw: transient host failure", severity: "error" },
+    ]);
+    shouldFail = false;
+    const second = await run();
+    expect(second.findings.map((f) => f.checkId)).toEqual(["clawsquads/id-collision"]);
+    const third = await run();
+    expect(third.findings).toEqual([]);
+    expect(calls).toBe(3);
+  });
 });

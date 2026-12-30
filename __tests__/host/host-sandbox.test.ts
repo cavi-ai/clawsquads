@@ -69,10 +69,14 @@ describe("agents.entries roster", () => {
   });
 
   it("prefers entries over list and falls through to list when absent from entries", () => {
-    const cfg = { agents: { defaults, entries: { a: own }, list: [{ id: "a", sandbox: { mode: "off" } }, { id: "b", sandbox: { mode: "all", backend: "docker" } }] } };
+    const cfg = { agents: { defaults, entries: { a: own, c: null, d: "bad" }, list: [{ id: "a", sandbox: { mode: "off" } }, { id: "b", sandbox: { mode: "all", backend: "docker" } }, { id: "c", sandbox: { mode: "all", backend: "docker" } }, { id: "d", sandbox: { mode: "all", backend: "openshell" } }] } };
     expect(hostSandboxFacts(cfg, "a").backend).toBe("openshell");
     expect(hostSandboxFacts(cfg, "b")).toMatchObject({ sandboxed: true, backend: "docker" });
+    expect(hostSandboxFacts(cfg, "c")).toMatchObject({ sandboxed: true, backend: "docker" });
+    expect(hostSandboxFacts(cfg, "d")).toMatchObject({ sandboxed: true, backend: "openshell" });
     expect(deletedHostAgentReason(cfg, "b")).toBeUndefined();
+    expect(deletedHostAgentReason(cfg, "c")).toBeUndefined();
+    expect(deletedHostAgentReason(cfg, "d")).toBeUndefined();
     expect(deletedHostAgentReason(cfg, "missing")).toMatch(/no longer configured/);
   });
 });

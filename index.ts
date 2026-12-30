@@ -51,6 +51,7 @@ import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshe
 import { boardPortFor } from "./src/workboard/adapters/index.js";
 import { registerSquadWorkboardTools } from "./src/workboard/tools.js";
 import { registerWorkflowAssignGate } from "./src/workflow/assign-gate.js";
+import { readBoardCards } from "./src/workflow/workflow-run.js";
 import { openLedger, resolveLedgerPath } from "./src/ledger/store.js";
 import { registerLedgerHooks } from "./src/ledger/hooks.js";
 import { registerBoardAdvanceHook } from "./src/workboard/advance-hook.js";
@@ -210,17 +211,21 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const notifications = registerSquadNotifications(api, {
       registry, ledger, run, callGateway, readHostConfig,
       approveGate: (manifest, gate) => panel.approveGate(manifest, gate),
+      denyGate: (manifest, gate) => panel.denyGate(manifest, gate),
       expireLive: (manifest) => panel.expireLive(manifest),
       approveWorkflowProposal: async (manifest, entry, digest, expectedRevision) => {
+        const sourceRevision = entry.audit?.proposal.sourceRevision;
         const result = await applyWorkflow(manifest.id, entry.workflow, {
           actor: "operator",
           operatorApproved: true,
           expectedRevision,
+          ...(sourceRevision !== undefined ? { sourceRevision } : {}),
           pending: { store: workflowProposals, digest },
         });
         if (result.ok) {
           await workflowProposals.remove(manifest.id, entry.workflow.id, {
             only: (item) => proposalDigest(item) === digest,
+            ...(result.saved ? { saved: result.saved } : {}),
           }).catch(() => false);
         }
         return result;
@@ -235,7 +240,18 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       router,
       workboardSessionBoard,
       captureSession: notifications.captureSession,
+      onAssignment: notifications.onAssignment,
+      listCards: async (manifest) => {
+        const read = await readBoardCards(run, manifest.id, callGateway, {
+          board: boardPortFor(manifest, {
+            run, callGateway, hostConfig: readHostConfig(), ledger,
+            squadForMember: (id) => registry.byMember(id)?.manifest,
+          }),
+        });
+        return read.ok ? read.cards : undefined;
+      },
       startWorkflow: (manifest, workflowId, authorizeAssignment) => panel.startWorkflow(manifest, workflowId, authorizeAssignment),
+      approveWorkflow: (manifest, input) => panel.approveWorkflow(manifest, input),
     });
     // The operator's agent proposes whole squads; the tab approves them. One store for the tool and the tab.
     const squadProposals = createSquadProposalStore(resolveSquadProposalsDir(registry.squadsDir));

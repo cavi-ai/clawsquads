@@ -4,7 +4,6 @@
 // later dropped is reported as "orphaned" rather than silently read as installed, since a member
 // `status` calls present is one dispatch can never actually reach.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
@@ -63,11 +62,13 @@ export function isMemberProvisioned(member: SquadMemberStatus): boolean {
 }
 
 async function inspectPath(target: string): Promise<SquadPathState> {
-  if (!existsSync(target)) {
-    return "missing";
+  try {
+    const stat = await fs.lstat(target);
+    return stat.isDirectory() ? "present" : "not-a-directory";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    throw error;
   }
-  const stat = await fs.lstat(target);
-  return stat.isDirectory() ? "present" : "not-a-directory";
 }
 
 export type ReadSquadStatusDeps = {

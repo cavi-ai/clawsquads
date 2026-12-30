@@ -119,7 +119,7 @@ export async function runAssign(deps: PanelActionDeps, manifest: SquadManifest, 
   if (origin && notices) {
     // A fast worker can finish inside startCard. Bind the host-approved generation first.
     try {
-      if (!notices.rememberAssignment(manifest.id, cardId, origin, manifest.modelRouting === "local-only", assignedAt)) {
+      if (!notices.rememberAssignment(manifest.id, cardId, origin, manifest.modelRouting === "local-only" || !!origin.localOnly, assignedAt)) {
         return { ok: true, cardId, started: false, startError: "This task already belongs to a conversation." };
       }
     } catch {

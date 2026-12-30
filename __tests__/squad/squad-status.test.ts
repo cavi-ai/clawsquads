@@ -253,4 +253,20 @@ describe("formatSquadStatus: host roster lines", () => {
     const status = await readSquadStatus(manifest);
     expect(formatSquadStatus(status).some((line) => line.startsWith("Host roster:"))).toBe(false);
   });
+
+  it("reports symlinks (including dangling) as not-a-directory and missing paths as missing", async () => {
+    const root = await tempRoot();
+    const realDir = path.join(root, "real-shared");
+    await fs.mkdir(realDir, { recursive: true });
+    const sharedLink = path.join(root, "shared-link");
+    await fs.symlink(realDir, sharedLink);
+    const danglingWs = path.join(root, "private", "member-one");
+    await fs.mkdir(path.dirname(danglingWs), { recursive: true });
+    await fs.symlink(path.join(root, "does-not-exist"), danglingWs);
+    const manifest = manifestFor(root, { sharedDir: sharedLink });
+    const status = await readSquadStatus(manifest);
+    expect(status.sharedState).toBe("not-a-directory");
+    expect(status.members.find((m) => m.id === "member-one")?.workspaceState).toBe("not-a-directory");
+    expect(status.members.find((m) => m.id === "member-two")?.workspaceState).toBe("missing");
+  });
 });

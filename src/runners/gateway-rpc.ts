@@ -65,6 +65,7 @@ export function createGatewayRpcCaller(deps: GatewayRpcCallerDeps): GatewayRpcCa
       method,
       ...(params !== undefined ? ["--params", JSON.stringify(params)] : []),
       "--json",
+      ...(options?.timeoutMs !== undefined ? ["--timeout", String(timeoutMs)] : []),
     ];
     const res = await deps.run(args);
     if (res.code !== 0) {

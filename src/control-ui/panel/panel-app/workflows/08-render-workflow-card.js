@@ -6,7 +6,7 @@ import { needsGate, renderInterruptedDirectRuns, renderSavedDirectApprovals, ren
 import { renderWorkflowEngineCompareResult } from "./08a-workflow-engine-compare.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { durationWords } from "../results/10-dash-task-rows.js";
-import { post, progressMarkup } from "../core/11-read-form.js";
+import { post, postJob, progressMarkup } from "../core/11-read-form.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { syncWfHash } from "../core/13b-on-browse-click.js";
 function renderWorkflowCard(workflow, index) {
@@ -134,7 +134,7 @@ export async function runWorkflowGrade(workflowId) {
   entry.error = "";
   entry.note = "";
   render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-grade", args: { workflowId: workflowId } }, "work");
+  var body = await postJob("workflow-grade", { workflowId: workflowId }, "wfgrade:" + workflowId, "work");
   if (state.workflowGradeUi?.[workflowId] !== entry) return;
   entry.busy = false;
   if (!body || !body.ok) {
@@ -184,17 +184,16 @@ export async function decideGradeSuggestion(button) {
   entry.error = "";
   entry.note = "";
   render();
-  var body = await post("/plugins/clawsquads/panel/action", {
-    nonce: SNAPSHOT.nonce,
-    action: "grade-suggestion",
-    args: { gradeId: gradeId, suggestionId: suggestionId, decision: decision },
-  }, "work");
+  var body = await postJob("grade-suggestion", { gradeId: gradeId, suggestionId: suggestionId, decision: decision }, "wfg-sug:" + suggestionId, "work");
   if (state.workflowGradeUi?.[workflowId] !== entry) return;
   entry.suggestionBusy = "";
   if (!body || !body.ok) {
     entry.error = (body && body.errors && body.errors.join("; ")) || "Could not update suggestion.";
   } else {
-    if (body.kind === "workflow_patch") state.workshop = null;
+    if (body.kind === "workflow_patch" || body.kind === "skill_patch") {
+      state.workshop = null;
+      void poll();
+    }
     entry.note = decision === "dismiss" ? "Suggestion dismissed." : body.kind === "workflow_patch" ? "Ready for review." : "Skill updated.";
   }
   render();

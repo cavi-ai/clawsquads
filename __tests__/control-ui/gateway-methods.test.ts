@@ -52,6 +52,7 @@ function sampleManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
 type CapturedHandler = (ctx: {
   params?: Record<string, unknown>;
   respond: (ok: boolean, payload?: unknown, error?: { code: string; message: string }) => void;
+  withSessionTurnAuthority?: (target: unknown, fn: (entry: { sessionId: string; lifecycleRevision?: number | null }) => unknown) => Promise<unknown>;
 }) => unknown;
 
 function harness(manifest: SquadManifest | null = sampleManifest(), overrides: Partial<SquadGatewayMethodDeps> = {}) {
@@ -113,12 +114,17 @@ function harness(manifest: SquadManifest | null = sampleManifest(), overrides: P
     ...overrides,
   });
 
-  async function call(method: string, params?: Record<string, unknown>) {
+  async function call(
+    method: string,
+    params?: Record<string, unknown>,
+    withSessionTurnAuthority?: CapturedHandler extends (ctx: infer C) => unknown ? C extends { withSessionTurnAuthority?: infer W } ? W : never : never,
+  ) {
     const entry = entries.get(method);
     if (!entry) throw new Error(`missing method ${method}`);
     let result: { ok: boolean; payload?: unknown; error?: { code: string; message: string } } | undefined;
     await entry.handler({
       params,
+      withSessionTurnAuthority,
       respond(ok, payload, error) {
         result = { ok, payload, error };
       },
@@ -331,6 +337,31 @@ describe("gateway-methods", () => {
     expect(usage.ok).toBe(true);
     expect(usage.payload).toMatchObject({ squadId: "studio", available: true, runs: 3, tokens: 1700 });
     expect((usage.payload as { byMember: Record<string, unknown> }).byMember).not.toHaveProperty("outsider");
+  });
+
+  it("strictly validates expectedUpdatedAt on card.approve and card.retry", async () => {
+    const h = harness();
+    for (const method of ["clawsquads.card.approve", "clawsquads.card.retry"] as const) {
+      for (const bad of ["12", 1.5, null, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(await h.call(method, { squadId: "studio", cardId: "c1", expectedUpdatedAt: bad })).toMatchObject({
+          ok: false,
+          error: { code: "INVALID_REQUEST", message: "expectedUpdatedAt must be a safe integer" },
+        });
+      }
+    }
+  });
+
+  it("forwards session authority on workflow.start and dashboard.design", async () => {
+    const h = harness();
+    const withSessionTurnAuthority = vi.fn(async (_target: unknown, fn: (entry: { sessionId: string; lifecycleRevision: number }) => unknown) =>
+      fn({ sessionId: "sid-1", lifecycleRevision: 3 }),
+    );
+    const session = { sessionKey: "agent:director:main", agentId: "director", sessionId: "sid-1", lifecycleRevision: 3 };
+    await h.call("clawsquads.workflow.start", { squadId: "studio", workflowId: "launch-reel", session }, withSessionTurnAuthority);
+    await h.call("clawsquads.dashboard.design", { squadId: "studio", prompt: "Live board", session }, withSessionTurnAuthority);
+    expect(withSessionTurnAuthority).toHaveBeenCalledTimes(2);
+    expect(withSessionTurnAuthority.mock.calls[0]![0]).toEqual({ agentId: "director", sessionKey: "agent:director:main", sessionId: "sid-1" });
+    expect(withSessionTurnAuthority.mock.calls[1]![0]).toEqual({ agentId: "director", sessionKey: "agent:director:main", sessionId: "sid-1" });
   });
 
   it("assigns a card and dispatches a themed dashboard design prompt to the coordinator", async () => {
@@ -573,9 +604,7 @@ describe("gateway-methods", () => {
     expect(await h.call("clawsquads.squad.status", { squadId: "studio" })).toMatchObject({
       ok: true,
       payload: { squad: { live: {
-        cardsRunning: 1,
-        cardsBlocked: 1,
-        cardsDone: 201,
+        cardsRunning: 1, cardsBlocked: 1, cardsDone: 201,
         activeCards: [expect.objectContaining({ id: "old-running" }), expect.objectContaining({ id: "old-blocked" })],
       } } },
     });
@@ -585,60 +614,21 @@ describe("gateway-methods", () => {
     const manifest = sampleManifest({
       coordinator: { id: "director", role: "creative director", model: "google/gemini-4-neon", identity: { name: "Director", emoji: "🎬" } },
       specialists: [{ id: "writer", role: "writer", domain: "copy", model: "anthropic/claude-sonnet-5-5", identity: { name: "Writer", emoji: "✍️" } }],
-      ephemerals: [
-        { id: "mix-check", purpose: "Check audio sync", owner: "director", domain: "audio", model: "google/gemini-4-hydrogen", tools: { allow: ["read", "exec"] } },
-      ],
+      ephemerals: [{ id: "mix-check", purpose: "Check audio sync", owner: "director", domain: "audio", model: "google/gemini-4-hydrogen", tools: { allow: ["read", "exec"] } }],
     });
     const run = vi.fn(async (args: string[]) => {
       if (args[0] === "workboard" && args[1] === "list") {
-        return {
-          ok: true,
-          code: 0,
-          stderr: "",
-          stdout: JSON.stringify({
-            cards: [
-              { id: "c-run", title: "Mix chorus", status: "running", agentId: "writer", updatedAt: 10 },
-              { id: "c-todo", title: "Plan cover", status: "todo", agentId: "director", updatedAt: 20 },
-              { id: "c-ready", title: "Export stems", status: "ready", agentId: "writer", updatedAt: 30 },
-              { id: "c-rev", title: "Check master", status: "review", agentId: "director", updatedAt: 40 },
-              {
-                id: "c-appr",
-                title: "Approve cut",
-                status: "blocked",
-                labels: workflowCardLabels(manifest.workflows![0]!, "cut", true),
-                agentId: "director",
-                updatedAt: 50,
-                metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "cut") } },
-              },
-              {
-                id: "c-appr-wait",
-                title: "Wait for parent",
-                status: "todo",
-                labels: ["clawsquads:awaiting-approval"],
-                agentId: "director",
-                updatedAt: 55,
-              },
-              {
-                id: "c-appr-stale",
-                title: "Stale approval hold",
-                status: "blocked",
-                labels: ["clawsquads:awaiting-approval"],
-                agentId: "director",
-                updatedAt: 58,
-              },
-              { id: "c-blk", title: "Fix stem", status: "blocked", agentId: "writer", updatedAt: 60 },
-              {
-                id: "c-done",
-                title: "Lock brief",
-                status: "done",
-                agentId: "director",
-                updatedAt: 70,
-                labels: workflowCardLabels(manifest.workflows![0]!, "script", false),
-                metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "script") } },
-              },
-            ],
-          }),
-        };
+        return { ok: true, code: 0, stderr: "", stdout: JSON.stringify({ cards: [
+          { id: "c-run", title: "Mix chorus", status: "running", agentId: "writer", updatedAt: 10 },
+          { id: "c-todo", title: "Plan cover", status: "todo", agentId: "director", updatedAt: 20 },
+          { id: "c-ready", title: "Export stems", status: "ready", agentId: "writer", updatedAt: 30 },
+          { id: "c-rev", title: "Check master", status: "review", agentId: "director", updatedAt: 40 },
+          { id: "c-appr", title: "Approve cut", status: "blocked", labels: workflowCardLabels(manifest.workflows![0]!, "cut", true), agentId: "director", updatedAt: 50, metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "cut") } } },
+          { id: "c-appr-wait", title: "Wait for parent", status: "todo", labels: ["clawsquads:awaiting-approval"], agentId: "director", updatedAt: 55 },
+          { id: "c-appr-stale", title: "Stale approval hold", status: "blocked", labels: ["clawsquads:awaiting-approval"], agentId: "director", updatedAt: 58 },
+          { id: "c-blk", title: "Fix stem", status: "blocked", agentId: "writer", updatedAt: 60 },
+          { id: "c-done", title: "Lock brief", status: "done", agentId: "director", updatedAt: 70, labels: workflowCardLabels(manifest.workflows![0]!, "script", false), metadata: { automation: { idempotencyKey: workflowCardKey("studio", "launch-reel", 1, "script") } } },
+        ] }) };
       }
       return { ok: true, code: 0, stderr: "", stdout: "[]" };
     });

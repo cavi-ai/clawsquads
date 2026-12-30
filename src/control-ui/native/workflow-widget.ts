@@ -2,6 +2,7 @@ import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
 import type { ForSessionResponse, SquadStatusResponse, WorkflowsListResponse, WorkflowStartResponse } from "./payloads.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens } from "./dom.js";
+import { assignmentSession } from "./session-work.js";
 
 type WorkflowStartFeedback = {
   pending: boolean;
@@ -108,15 +109,23 @@ export function mountWorkflowWidget(
         feedback.set(wf.id, start);
         start.button = startBtn;
         startBtn.disabled = start.pending;
+        startBtn.hidden = !ctx.host.connection.canWrite;
         const { note } = start;
         startBtn.addEventListener("click", async () => {
-          if (disposed || ctx.signal.aborted || seq !== runSeq || start.pending) return;
+          if (disposed || ctx.signal.aborted || seq !== runSeq || start.pending || !ctx.host.connection.canWrite) return;
           start.pending = true;
           startBtn.disabled = true;
           note.classList.remove("cs-native-status--error");
           note.textContent = `Starting ${wf.name}…`;
           try {
-            const result = await ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId: squad.id, workflowId: wf.id });
+            const origin = await assignmentSession(ctx.host, ctx.props);
+            if (disposed || ctx.signal.aborted || seq !== runSeq || feedback.get(wf.id) !== start) return;
+            if (!ctx.host.connection.canWrite) throw new Error("You no longer have access to start workflows.");
+            const result = await ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", {
+              squadId: squad.id,
+              workflowId: wf.id,
+              ...origin,
+            });
             if (disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
             showWorkflowStart(note, result);
           } catch (error) {
@@ -173,6 +182,9 @@ export function mountWorkflowWidget(
         nextSquad !== prevSquad ||
         nextWf !== prevWf;
       ctx = nextCtx;
+      for (const start of feedback.values()) {
+        if (start.button) start.button.hidden = !ctx.host.connection.canWrite;
+      }
       if (changed) {
         root.replaceChildren(el("p", "cs-native-muted", "Loading workflows…"));
         void load();

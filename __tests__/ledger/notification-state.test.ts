@@ -137,6 +137,7 @@ describe("notification receipts", () => {
     try {
       const db = openNotificationState(database);
       db.remember("card:one", "writing", target, 100);
+      db.rememberSquadRoute("writing", target, false, 100);
       db.queue("event", { ...notice, local: false }, 100);
       db.transcript("event");
       db.queue("interrupted", { ...notice, local: false }, 100);
@@ -148,6 +149,10 @@ describe("notification receipts", () => {
       db.prune(30 * day + 101);
       expect(db.hasNotice("event")).toBe(false);
       expect(db.watching("writing")).toBe(false);
+      expect(db.target("squad:writing", "writing")).toEqual({ target: { ...target, localOnly: false }, created: 100 });
+      const rotated = { ...target, sessionId: "second", lifecycleRevision: "v2" };
+      db.rememberSquadRoute("writing", rotated, true, 30 * day + 200);
+      expect(db.target("squad:writing", "writing")).toEqual({ target: { ...rotated, localOnly: true }, created: 100 });
     } finally {
       database.close();
     }

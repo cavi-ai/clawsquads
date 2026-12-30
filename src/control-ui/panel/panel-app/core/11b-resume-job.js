@@ -139,6 +139,10 @@ export async function resumeJob() {
       toast("The proposal finished but its skill list is not loaded; open SCAN SKILLS and ask again.", "err");
     }
   } else if (action === "workshop-teach") {
+    if (args.cardId && state.cardView === args.cardId && !state.teachFor) state.teachFor = args.cardId;
+    state.teachResult = outcome.projectSkill
+      ? "Project skill written to " + outcome.projectSkill.path + " (Workshop not used)"
+      : "Skill " + outcome.skill + " updated: " + ((outcome.changes && outcome.changes[0] && outcome.changes[0].summary) || "see Skill changes");
     void poll();
   } else if (running && recovery.entry) {
     recovery.entry.result = workflowStartResult(recovery.id, outcome);

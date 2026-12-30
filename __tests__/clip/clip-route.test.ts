@@ -12,7 +12,7 @@ import { root } from "openclaw/plugin-sdk/security-runtime";
 
 import { parseClipBody } from "../../src/clip/markdown.js";
 import { CLIP_MAX_BODY_BYTES, CLIP_PATH } from "../../src/clip/route.js";
-import { writeClip } from "../../src/clip/storage.js";
+import { saveClip, writeClip } from "../../src/clip/storage.js";
 import { memoryMemberFolder } from "../../src/host/member/member-folder-memory.js";
 import { registerControlUiPanel } from "../../src/control-ui/register.js";
 import { openLedger } from "../../src/ledger/store.js";
@@ -262,6 +262,38 @@ describe("clip index", () => {
     expect(await writeClip("/squad/shared", clip(1), now, open)).toMatchObject({ existing: true, relPath: first.relPath });
     expect([...folder.files.keys()].sort()).toEqual(["clips/.index.json", first.relPath].sort());
     expect(existsSync("/squad/shared")).toBe(false);
+  });
+
+  it("canonicalizes url and sanitizes markdown and selection in saveClip", async () => {
+    const shared = sharedDir();
+    const squadManifest = manifest("clip-norm", shared, [{ id: "cn-lib", role: "librarian" }]);
+    const parsed = parseClipBody({
+      squad: "clip-norm",
+      url: "https://twitter.com/user/status/123?utm_source=x&s=20&fbclid=abc",
+      title: "Unsafe Clip",
+      markdown: "Click [evil](javascript:alert(1))\u200B here",
+      selection: "Sel [bad](data:text/html,<script>alert(1)</script>)\u202E",
+      ingest: true,
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const notes: string[] = [];
+    const res = await saveClip(
+      squadManifest,
+      parsed.clip,
+      now,
+      async (_m, _member, _task, note) => {
+        notes.push(note);
+        return { ok: true, cardId: "card-1" };
+      },
+    );
+    const saved = readFileSync(res.path, "utf8");
+    expect(saved).toContain('url: "https://x.com/user/status/123"');
+    expect(saved).not.toContain("utm_source");
+    expect(saved).not.toContain("\u200B");
+    expect(saved).not.toContain("\u202E");
+    expect(saved).toContain("[evil](blocked-unsafe-url)");
+    expect(saved).toContain("[bad](blocked-unsafe-url)");
+    expect(notes[0]).toContain("Source: https://x.com/user/status/123");
   });
 
   it("rebuilds a missing index from the clip files and still finds the duplicate", async () => {

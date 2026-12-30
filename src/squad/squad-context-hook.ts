@@ -127,7 +127,8 @@ function directorRouting(lanes: readonly SquadEphemeral[], budget: number): stri
     const rest = lanes.length - i - 1;
     const more = rest > 0 ? `\n- (+${rest} more in squad_roster)` : "";
     if (used + 1 + row.length + more.length > budget) {
-      if (rest >= 0) lines.push(`- (+${lanes.length - i} more in squad_roster)`);
+      const overflow = `- (+${lanes.length - i} more in squad_roster)`;
+      if (used + 1 + overflow.length <= budget) lines.push(overflow);
       break;
     }
     lines.push(row);
@@ -277,6 +278,6 @@ export function registerSquadContextHook(api: OpenClawPluginApi, deps: SquadCont
       return { ...(text ? { appendSystemContext: text } : {}), ...(notice ? { prependContext: notice } : {}) };
     };
     const lookup = lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
-    return lookup ? lookup.then(render) : render();
+    return lookup ? lookup.catch(() => undefined).then(render) : render();
   });
 }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { exportSquadTemplates } from "../../src/templates/template-export.js";
+import { resolveMemberAvatar } from "../../src/templates/template-package.js";
 
 const roots: string[] = [];
 const OPENCLAW_BIN = path.resolve(__dirname, "..", "..", "node_modules", ".bin", "openclaw");
@@ -111,6 +112,27 @@ describe("template export", () => {
     const { meta } = await frontmatterOf(packageDir);
     expect(meta.agent.identity.avatar).toBe("avatars/avatar.png");
     expect(meta.workspace.files).toEqual([{ source: "assets/avatar.png", path: "avatars/avatar.png" }]);
+  });
+
+  it("rejects out-of-directory absolute avatar paths and symlinks escaping manifestDir", async () => {
+    const root = await tempRoot();
+    const manifestDir = path.join(root, "squad");
+    const outsideDir = path.join(root, "outside");
+    await fs.mkdir(manifestDir, { recursive: true });
+    await fs.mkdir(outsideDir, { recursive: true });
+    const outsidePng = path.join(outsideDir, "secret.png");
+    await fs.writeFile(outsidePng, "secret");
+    await fs.symlink(outsidePng, path.join(manifestDir, "link.png"));
+    const insidePng = path.join(manifestDir, "inside.png");
+    await fs.writeFile(insidePng, "ok");
+
+    expect(() => resolveMemberAvatar("member-one", outsidePng, undefined)).toThrow(/outside any manifest directory/);
+    expect(() => resolveMemberAvatar("member-one", outsidePng, manifestDir)).toThrow(/escapes manifest directory/);
+    expect(() => resolveMemberAvatar("member-one", "link.png", manifestDir)).toThrow(/escapes manifest directory/);
+    expect(resolveMemberAvatar("member-one", insidePng, manifestDir)).toMatchObject({
+      kind: "file",
+      sourcePath: insidePng,
+    });
   });
 
   it("skips host and template members, naming why", async () => {

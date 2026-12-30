@@ -24,17 +24,26 @@ import {
   validateTextAttachmentBase64,
 } from "./internal-board-attachments.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
-import { listFirstClassMembers, listProjects, type SquadManifest } from "../manifest/squad-manifest.js";
 import { extractAgentReply } from "../runners/ask-coordinator.js";
-import { executionOwner, executionOwnerExited } from "../runners/execution-owner.js";
+import { executionOwner } from "../runners/execution-owner.js";
 import { asRecord, fail } from "../values.js";
-import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
+import { isDirectWorkflowCard } from "../workflow/workflow-card-link.js";
 import type { BoardAdapterContext } from "./board-adapter.js";
 import type { BoardUpsertSpec } from "./board-spec.js";
-import { isInsideDir, type SquadCardSpec } from "./card-spec.js";
-import { isolatedProjectFor } from "./card-worktree.js";
+import type { SquadCardSpec } from "./card-spec.js";
 import { missingHandoffInputs } from "./handoff-receipts.js";
 import { signalWrite } from "./internal-board-observers.js";
+import {
+  appendEvent,
+  hasPendingCompletions,
+  interruptedInternalRun,
+  isSharedWorkflowCard,
+  isWorktreeCard,
+  mergeMetadata,
+  nextRevision,
+  recoverBoardCards,
+  registerPendingCompletion,
+} from "./internal-board-recovery.js";
 
 const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const;
 const SAFE_BOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -45,7 +54,6 @@ const QUEUED_STATUSES = new Set(["todo", "ready", "backlog"]);
 const SUMMARY_MAX_CHARS = 4000;
 
 const inFlightRuns = new Map<string, { boardId: string; boardsDir: string; promise: Promise<void> }>();
-const pendingCompletions = new Map<string, Map<string, () => Promise<HostReply<boolean>>>>();
 
 function refused(message: string) {
   return { ...fail(message), kind: "refused" as const };
@@ -120,8 +128,8 @@ async function listBoardIdsOnDisk(boardsDir: string): Promise<string[]> {
     .filter(validBoardId);
 }
 
-function nextRevision(current: unknown, now: number): number {
-  return typeof current === "number" && Number.isSafeInteger(current) && current >= now ? current + 1 : now;
+function clipSummary(text: string): string {
+  return text.length > SUMMARY_MAX_CHARS ? text.slice(0, SUMMARY_MAX_CHARS) : text;
 }
 
 function formatCardPrompt(card: WorkboardCardRecord, cards: readonly WorkboardCardRecord[] = []): string {
@@ -146,92 +154,6 @@ function formatCardPrompt(card: WorkboardCardRecord, cards: readonly WorkboardCa
   if (prior.length) lines.push(`Prior step results:\n${prior.join("\n")}`);
   lines.push("Reply concisely with the result, including any file paths or verification output.");
   return lines.join("\n\n");
-}
-
-async function isWorktreeCard(card: WorkboardCardRecord, manifest: SquadManifest | undefined): Promise<boolean> {
-  if (!manifest) return false;
-  const ws = asRecord(asRecord(asRecord(card.metadata)?.automation)?.workspace);
-  const wsPath = ws?.kind === "dir" && typeof ws.path === "string" ? ws.path.trim() : "";
-  if (!wsPath) return false;
-  if (isolatedProjectFor(manifest, wsPath)) return true;
-  const realWs = await fs.realpath(wsPath).catch(() => undefined);
-  if (!realWs) return false;
-  for (const project of listProjects(manifest)) {
-    if (project.isolate === "worktree" && isInsideDir(await fs.realpath(project.path).catch(() => project.path), realWs)) return true;
-  }
-  return false;
-}
-
-function clipSummary(text: string): string {
-  return text.length > SUMMARY_MAX_CHARS ? text.slice(0, SUMMARY_MAX_CHARS) : text;
-}
-
-function mergeMetadata(current: unknown, patch: unknown): Record<string, unknown> {
-  const base = asRecord(current) ?? {};
-  const next = asRecord(patch);
-  if (!next) return { ...base };
-  const merged: Record<string, unknown> = { ...base, ...next };
-  if (asRecord(base.automation) || asRecord(next.automation)) {
-    merged.automation = { ...(asRecord(base.automation) ?? {}), ...(asRecord(next.automation) ?? {}) };
-  }
-  if (!("links" in next) && base.links !== undefined) merged.links = base.links;
-  if (!("attempts" in next) && base.attempts !== undefined) merged.attempts = base.attempts;
-  return merged;
-}
-
-function appendEvent(card: WorkboardCardRecord, event: Record<string, unknown>): Record<string, unknown>[] {
-  const existing = Array.isArray(card.events) ? (card.events as Record<string, unknown>[]) : [];
-  return [...existing, event];
-}
-
-function interruptedInternalRun(card: WorkboardCardRecord): boolean {
-  if (card.status !== "running" || asRecord(card.metadata)?.archivedAt !== undefined) return false;
-  const execution = asRecord(card.execution);
-  if (!execution || typeof execution.runId !== "string" || !/^run_[a-f0-9]{12}$/.test(execution.runId)) return false;
-  if (isDirectWorkflowCard(card)) return false;
-  return executionOwnerExited(execution);
-}
-
-function blockInterruptedRun(card: WorkboardCardRecord, at: number): WorkboardCardRecord {
-  const error = "The card was interrupted before its result was recorded. Review its session before retrying.";
-  return {
-    ...card, status: "blocked", updatedAt: nextRevision(card.updatedAt, at),
-    execution: { ...asRecord(card.execution), finishedAt: at, error },
-    metadata: mergeMetadata(card.metadata, { automation: { summary: error } }),
-    events: appendEvent(card, { kind: "moved", fromStatus: "running", toStatus: "blocked", at }),
-  };
-}
-
-async function recoverBoardCards(
-  boardsDir: string,
-  boardId: string,
-  now: () => number,
-  withBoard: BoardTx,
-  advance?: () => void,
-): Promise<HostReply<WorkboardCardRecord[]>> {
-  const file = boardFilePath(boardsDir, boardId);
-  const pending = pendingCompletions.get(file);
-  let released = false;
-  let failure: string[] | undefined;
-  for (const [id, finish] of pending ?? []) {
-    const completion = await finish();
-    if (!completion.ok) {
-      failure ??= completion.errors;
-      continue;
-    }
-    pending?.delete(id);
-    released ||= completion.value;
-  }
-  if (pending?.size === 0 && pendingCompletions.get(file) === pending) pendingCompletions.delete(file);
-  if (released) advance?.();
-  if (failure) return refused(`Could not record finished card: ${failure.join("; ")}`);
-  const scanned = await readBoardCardsFile(boardsDir, boardId);
-  if (!scanned.some(interruptedInternalRun)) return { ok: true, value: scanned };
-  return withBoard(boardId, async (cards) => {
-    const at = now();
-    const recovered = cards.map((card) => interruptedInternalRun(card) ? blockInterruptedRun(card, at) : card);
-    return { result: { ok: true, value: recovered }, save: recovered };
-  });
 }
 
 /** Awaits all currently running (and auto-chained) internal board card executions. */
@@ -327,10 +249,7 @@ async function runInternalCard(
   });
   const completion = await finish();
   if (!completion.ok) {
-    const file = boardFilePath(boardsDir, boardId);
-    const pending = pendingCompletions.get(file) ?? new Map();
-    pending.set(runId, finish);
-    pendingCompletions.set(file, pending);
+    registerPendingCompletion(boardFilePath(boardsDir, boardId), runId, finish);
   } else if (completion.value) {
     await dispatchBoard(boardId);
   }
@@ -349,11 +268,10 @@ async function startInternalCard(
   if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
   const manifest = ctx.manifest;
   const strict = manifest?.modelRouting === "local-only";
-  const checkedAgent = found.card.agentId;
-  const sharedWorkflow = manifest && workflowLinkOfCard(found.card)?.squadId === manifest.id &&
-    !listFirstClassMembers(manifest).some((member) => member.id === checkedAgent);
+  const checkedAgent = typeof found.card.agentId === "string" ? found.card.agentId.trim() : found.card.agentId;
+  const sharedWorkflow = isSharedWorkflowCard(manifest, found.card, checkedAgent);
   let verifiedAgent: string | undefined;
-  if (manifest && (strict || sharedWorkflow) && typeof checkedAgent === "string" && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
+  if (manifest && (strict || sharedWorkflow) && typeof checkedAgent === "string" && checkedAgent && QUEUED_STATUSES.has(String(found.card.status)) && !isApprovalHeld(found.card)) {
     try {
       // Resolve the live route at dispatch, including when a parent releases this card later.
       const { verifyLocalCardRoute, verifySharedRunnerRoute } = await import("../squad/routing/model-routing.js");
@@ -382,7 +300,8 @@ async function startInternalCard(
     if (waiting.length > 0) return { result: refused(`Card ${cardId} waits on parent card(s): ${waiting.join(", ")}.`) };
     const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
     if (!agentId) return { result: refused(`Card ${cardId} has no assigned agentId.`) };
-    if ((strict || sharedWorkflow) && verifiedAgent !== agentId) {
+    const liveSharedWorkflow = isSharedWorkflowCard(manifest, card, agentId);
+    if ((strict || sharedWorkflow || liveSharedWorkflow) && verifiedAgent !== agentId) {
       return { result: refused(`Card ${cardId} changed before its runner was verified. Refresh and retry.`) };
     }
     if (ctx.canStartCard && QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card)) {
@@ -536,7 +455,12 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
   const { cardBoards, indexCards, locateCard } = createBoardCardLocator(boardsDir);
 
   const readRecoverableCards = (boardId: string, advance = true) => recoverBoardCards(
-    boardsDir, boardId, now, withBoard, advance ? () => { void port.dispatch(boardId); } : undefined,
+    boardFilePath(boardsDir, boardId),
+    boardId,
+    now,
+    () => readBoardCardsFile(boardsDir, boardId),
+    withBoard,
+    advance ? () => { void port.dispatch(boardId); } : undefined,
   );
 
   const port: WorkboardPort = {
@@ -594,8 +518,8 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
       try {
         const found = await locateCard(cardId);
         if (!found) return refused(`Card ${cardId} was not found on the internal board.`);
-        if (!pendingCompletions.has(boardFilePath(boardsDir, found.boardId)) &&
-            !interruptedInternalRun(found.card)) return { ok: true, value: found.card };
+        if (!hasPendingCompletions(boardFilePath(boardsDir, found.boardId)) &&
+            !interruptedInternalRun(found.card, found.boardId)) return { ok: true, value: found.card };
         const recovered = await readRecoverableCards(found.boardId);
         if (!recovered.ok) return recovered;
         const card = recovered.value.find((entry) => entry.id === cardId);
@@ -635,11 +559,13 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
       return res;
     },
 
-    updateCard: ({ id, patch, expectedUpdatedAt }) =>
-      applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {
+    async updateCard({ id, patch, expectedUpdatedAt }) {
+      let dispatchBoardId: string | undefined;
+      const res = await applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card, boardId) => {
         const at = now();
         const fromStatus = typeof card.status === "string" ? card.status : undefined;
         const nextStatus = typeof patch.status === "string" ? patch.status : fromStatus;
+        if (nextStatus === "done" && fromStatus !== "done") dispatchBoardId = boardId;
         return {
           ...card, ...patch,
           ...(Array.isArray(patch.labels) ? { labels: [...patch.labels] } : card.labels !== undefined ? { labels: card.labels } : {}),
@@ -650,7 +576,10 @@ export function createInternalBoardPort(ctx: BoardAdapterContext): WorkboardPort
             ? appendEvent(card, { kind: "moved", ...(fromStatus ? { fromStatus } : {}), toStatus: nextStatus, at })
             : (Array.isArray(card.events) ? card.events : []),
         };
-      }),
+      });
+      if (res.ok && dispatchBoardId) await port.dispatch(dispatchBoardId);
+      return res;
+    },
 
     archiveCard: ({ id, expectedUpdatedAt }) =>
       applyCardMutation(withBoard, locateCard, id, expectedUpdatedAt, (card) => {

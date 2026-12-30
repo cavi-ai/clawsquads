@@ -40,4 +40,19 @@ describe("parseNoticeBlocks", () => {
       { type: "paragraph", text: "```foo`bar next line" },
     ]);
   });
+
+  it("does not treat bare horizontal rules or column-mismatched rules as table separators", () => {
+    expect(parseNoticeBlocks("Foo | Bar\n---")).toEqual([
+      { type: "paragraph", text: "Foo | Bar ---" },
+    ]);
+    expect(parseNoticeBlocks("Foo | Bar\n| --- |")).toEqual([
+      { type: "paragraph", text: "Foo | Bar | --- |" },
+    ]);
+    expect(parseNoticeBlocks("| Header |\n| --- |\n| Value |")).toEqual([
+      { type: "table", headers: ["Header"], rows: [["Value"]] },
+    ]);
+    expect(parseNoticeBlocks("| A | B |\n| --- | --- |\n| 1 | 2 |")).toEqual([
+      { type: "table", headers: ["A", "B"], rows: [["1", "2"]] },
+    ]);
+  });
 });
