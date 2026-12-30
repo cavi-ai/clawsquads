@@ -336,11 +336,13 @@ export function renderDrawer() {
   var shared = findSharedMember(id);
   if (shared) {
     var authorized = (SNAPSHOT.authorizedSharedMembers || []).includes(id);
+    var homeEditor = "?squad=" + encodeURIComponent(shared.homeSquad) + "#select/node=" + encodeURIComponent(id);
     return '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>' +
       "<h2>" + esc(authorized ? displayNameOf(id) : id) + "</h2>" +
       '<p class="mlede">' + esc([shared.role, shared.homeSquad].filter(Boolean).join(" · ")) + "</p>" +
       (authorized
-        ? '<div class="kv"><span>Model</span><span>' + esc(selectedMemberModel(shared) || "Unknown") + "</span></div>"
+        ? '<div class="kv"><span>Model</span><span>' + esc(selectedMemberModel(shared) || "Unknown") + "</span></div>" +
+          '<div class="row"><a class="btn ghost" href="' + esc(homeEditor) + '">Open in home squad</a></div>'
         : '<p class="dim">Authorization required</p>');
   }
   var eph = findEphemeral(id);

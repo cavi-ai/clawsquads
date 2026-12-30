@@ -253,7 +253,7 @@ describe("Two-Tier sub-tab bar and live badges", () => {
 });
 
 describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () => {
-  it("inspects an authorized shared member read-only and hides its model after revocation", () => {
+  it("opens an authorized shared member's editor in its home squad", () => {
     const tab = loadTab({ SNAPSHOT: makeSnapshot({ authorizedSharedMembers: ["scout"] }) });
     tab.state.node = "scout";
     tab.state.live = { gateway: { ok: true, data: { scout: { known: true, model: "provider/research" } } } };
@@ -262,10 +262,23 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     expect(drawer.textContent).toContain("shared-services");
     expect(drawer.textContent).toContain("provider/research");
     expect(drawer.querySelector("[data-f], [data-save]")).toBeNull();
+    const link = drawer.querySelector("a")!;
+    const destination = new URL(link.getAttribute("href")!, "https://gateway.test/plugins/clawsquads/panel?squad=media");
+    const home = loadConfiguredTab(makeSnapshot({
+      manifest: makeManifest({ id: destination.searchParams.get("squad"),
+        specialists: [{ id: "scout", model: "provider/research", sharedWith: ["media"] }], sharedMembers: [], ephemerals: [] }),
+      members: [{ id: "scout", tier: "specialist", source: "agent", provisioned: true }],
+    }));
+    home.location.hash = destination.hash;
+    home.parseHash();
+    expect(home.SNAPSHOT.manifest.id).toBe("shared-services");
+    expect(home.state.node).toBe("scout");
+    expect(home.renderDrawer()).toContain('data-f="model"');
     tab.SNAPSHOT.authorizedSharedMembers = [];
     drawer.innerHTML = tab.renderDrawer();
     expect(drawer.textContent).toContain("Authorization required");
     expect(drawer.textContent).not.toContain("provider/research");
+    expect(drawer.querySelector("a")).toBeNull();
   });
 
   it("shows the current primary and sends only deliberate changes from the picker", () => {
