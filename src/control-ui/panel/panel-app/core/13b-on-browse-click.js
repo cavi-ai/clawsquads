@@ -211,7 +211,7 @@ document.addEventListener("keydown", function (ev) {
       void refineWorkflowWithAgent(phase === "__all__" ? "" : phase);
       return;
     }
-    if (ev.target.matches('[data-restyle-input], [data-art-style-custom], [data-f="libraryPath"], [data-f="squadsDirPath"]')) return;
+    if (ev.target.matches('[data-restyle-input], [data-art-style-custom], [data-f="libraryPath"], [data-f="squadsDirPath"], [data-f^="wf"]')) return;
     if (state.move === "voice") { if (state.voiceDraft && String(state.voiceDraft.voiceId || "").trim()) void saveVoice(false); return; }
     void save("save");
   }

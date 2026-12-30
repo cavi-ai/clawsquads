@@ -129,6 +129,15 @@ export type WorkflowsListResponse = {
 };
 
 export type WorkflowStartResponse = {
+  engine?: string;
+  status?: string;
+  runId?: string;
+  threadId?: string;
+  runDir?: string;
+  completedSteps?: string[];
+  requiresApproval?: { prompt?: string } | null;
+  approvals?: Array<{ stepId?: string; prompt?: string }>;
+  message?: string;
   started?: string[];
   startFailures?: Array<{ stepId: string; error: string }>;
   pendingApprovals?: Array<{ title: string }>;

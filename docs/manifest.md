@@ -103,6 +103,7 @@ Related: [Concepts](concepts.md), [Security](security.md), [Workflows](workflows
 | `modelRouting` | `current` \| `prefer-local` \| `local-only` | none (current routing) | See [Security](security.md#local-only-routing) |
 | `budget` | object | none | `tokens` (positive int), `period` (`day` \| `week` \| `month`), optional `warnAt` (int 1–99, percent at which the tab warns). New cards pause when members collectively reach the limit |
 | `sharedDir` | absolute path | required | Squad's shared host directory. Docker can mount it at `sharedMount` when permitted. OpenShell workflow handoffs use attachments and artifact references |
+| `workflowsDir` | absolute path, 1–2000 | `<sharedDir>/workflows` | Optional custom root for organized workflow folders (`<workflowsDir>/<id>/{briefs,inputs,runs}/`). Must not use `tmp`/`.tmp` or overlap `privateRoot` |
 | `privateRoot` | absolute path | required | Parent of `<privateRoot>/<memberId>`. Kept apart from `sharedDir`. Memory defaults to `<privateRoot>/.memory` |
 | `sharedMount` | absolute path | `"/squad"` | Container path where `sharedDir` is mounted |
 | `coordinator` | [member](#members) | required | Exactly one |
@@ -202,6 +203,7 @@ the runtime cannot mount them.
 | `name` | string, 1–120 | none | |
 | `goal` | string, 1–2000 | none | |
 | `project` | project id | none | Must exist in `projects`. Absent means squad-wide |
+| `dir` | absolute path, 1–2000 | `<workflowsDir>/<id>` | Optional custom folder for this workflow (`briefs/`, `inputs/`, `runs/`). Must not use `tmp`/`.tmp` or overlap `privateRoot` |
 | `engine` | id | squad `workflowEngine`, otherwise the start method's default | See [workflow execution defaults](workflows.md#run) |
 | `steps` | array, max 32 | required | |
 

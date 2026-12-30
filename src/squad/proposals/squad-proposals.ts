@@ -93,6 +93,7 @@ export const proposalEphemeralSchema = z
       .strict()
       .optional(),
     skills: z.array(short(300)).max(32).optional(),
+    runTimeoutSeconds: z.number().int().positive().max(86_400).optional(),
     openshellPolicy: openShellPolicyConfigSchema.optional(),
     why: short(400).optional(),
     backingWhy: short(600).optional(),
@@ -292,6 +293,7 @@ function manifestEphemeral(ephemeral: ProposalEphemeral): Record<string, unknown
     ...(ephemeral.persona ? { persona: ephemeral.persona } : {}),
     ...(ephemeral.tools ? { tools: ephemeral.tools } : {}),
     ...(ephemeral.skills ? { skills: ephemeral.skills } : {}),
+    ...(ephemeral.runTimeoutSeconds !== undefined ? { runTimeoutSeconds: ephemeral.runTimeoutSeconds } : {}),
     ...(ephemeral.openshellPolicy ? { openshellPolicy: ephemeral.openshellPolicy } : {}),
     ...(ephemeral.isolation ? { isolation: ephemeral.isolation } : {}),
   };

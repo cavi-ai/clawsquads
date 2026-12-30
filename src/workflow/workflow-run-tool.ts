@@ -5,7 +5,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
-import { resolveWorkflowDir } from "./workflow-dirs.js";
+import { workflowDirForContext } from "./workflow-dirs.js";
 import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadNotifications } from "../notifications.js";
 import { requireOperatorChat, SquadToolError } from "../workboard/squad-tool-context.js";
@@ -86,7 +86,10 @@ export function summarizeRunResult(workflowId: string, result: Extract<PanelActi
 }
 
 function summarizeWorkflow(wf: SquadWorkflow, manifest: SquadManifest): string {
-  const folder = resolveWorkflowDir(manifest, wf);
+  const folder = workflowDirForContext(manifest, wf, {
+    sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker",
+    hasSharedBind: true,
+  });
   const head = `- \`${wf.id}\`${wf.name ? ` — ${wf.name}` : ""}${wf.goal ? `: ${wf.goal}` : ""} [folder: ${folder}]`;
   const steps = wf.steps.map((step, i) => {
     const tags = [
@@ -153,7 +156,10 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
                 id: wf.id,
                 ...(wf.name ? { name: wf.name } : {}),
                 ...(wf.goal ? { goal: wf.goal } : {}),
-                dir: resolveWorkflowDir(manifest, wf),
+                dir: workflowDirForContext(manifest, wf, {
+                  sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker",
+                  hasSharedBind: true,
+                }),
                 steps: wf.steps.map((s) => ({ id: s.id, title: s.title, runner: s.runner, ...(s.needs?.length ? { needs: s.needs } : {}) })),
               })),
             },

@@ -15,7 +15,7 @@ import type { WorkflowApplier } from "./workflow-apply.js";
 import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
-import { resolveWorkflowDir } from "./workflow-dirs.js";
+import { workflowDirForContext } from "./workflow-dirs.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
@@ -131,7 +131,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
               content: [
                 {
                   type: "text",
-                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Workflow folder: ${resolveWorkflowDir(manifest, checked.workflow)} (briefs/, inputs/, runs/). Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
+                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Workflow folder: ${workflowDirForContext(manifest, checked.workflow, { sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker", hasSharedBind: true })} (briefs/, inputs/, runs/). Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
                     (cleared ? "" : " Check the pending proposal in the Workshop. Its removal could not be verified."),
                 },
               ],

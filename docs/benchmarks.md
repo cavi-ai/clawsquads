@@ -21,7 +21,7 @@ Pass `--write` to regenerate this file or `--json` to inspect the raw structured
 - **Clustering**: real `clusterMcpTools(..., { maxPerProfile: 20 })` output — **30 profiles**, max **20 tools/profile**, **0 tools dropped**.
 - **Token formula**: `Math.ceil(utf8Bytes / 4)` applied to exact UTF-8 serialized JSON tool-schema bytes and system prompt text bytes.
 - **History growth**: `1,600 B` per subsequent turn per agent (6 turns per agent).
-- **Tool loadouts**: the encapsulated director has **28 effective tools** after provisioning. Each benchmark ephemeral includes `read`, `write`, `edit`, and `MEMBER_GRANTED_TOOLS` explicitly in its allowlist alongside its MCP slice.
+- **Tool loadouts**: the encapsulated director has **29 effective tools** after provisioning. Each benchmark ephemeral includes `read`, `write`, `edit`, and `MEMBER_GRANTED_TOOLS` explicitly in its allowlist alongside its MCP slice.
 - **Conservative slice selection**: fanout scenarios pick the *largest* profiled slices first so savings are not cherry-picked.
 - **Pricing assumption**: illustrative $3.00 per 1M input tokens (no cache discounts applied).
 
@@ -31,9 +31,9 @@ Total workload: **18 turns** (1 coordinator + 2 ephemerals × 6 turns/agent in m
 
 | Architecture | Peak tools / agent | Peak schema bytes | Peak startup tokens | Sum startup tokens | Total run input tokens | Est. input cost ($3/1M) | vs monolith |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1-agent monolith (all 350 MCP tools) | 378 | 294,762 B | 73,773 | 73,773 | 1,389,114 | $4.1673 | baseline |
-| Unbounded director + scoped ephemerals | 378 | 294,762 B | 73,788 | 87,978 | 545,868 | $1.6376 | -60.7% |
-| **Encapsulated 3-tier ClawSquads** | 41 | 28,311 B | 7,140 | 18,327 | 127,962 | $0.3839 | -90.8% |
+| 1-agent monolith (all 350 MCP tools) | 379 | 295,332 B | 73,915 | 73,915 | 1,391,670 | $4.1750 | baseline |
+| Unbounded director + scoped ephemerals | 379 | 295,332 B | 73,930 | 88,120 | 546,720 | $1.6402 | -60.7% |
+| **Encapsulated 3-tier ClawSquads** | 41 | 28,311 B | 7,140 | 18,469 | 128,814 | $0.3864 | -90.7% |
 
 ## 5-Agent Multi-Turn Fanout
 
@@ -41,15 +41,15 @@ Total workload: **30 turns** (1 coordinator + 4 ephemerals × 6 turns/agent in m
 
 | Architecture | Peak tools / agent | Peak schema bytes | Peak startup tokens | Sum startup tokens | Total run input tokens | Est. input cost ($3/1M) | vs monolith |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1-agent monolith (all 350 MCP tools) | 378 | 294,762 B | 73,773 | 73,773 | 2,387,190 | $7.1616 | baseline |
-| Unbounded director + scoped ephemerals | 378 | 294,762 B | 73,788 | 102,108 | 642,648 | $1.9279 | -73.1% |
-| **Encapsulated 3-tier ClawSquads** | 41 | 28,311 B | 7,140 | 32,457 | 224,742 | $0.6742 | -90.6% |
+| 1-agent monolith (all 350 MCP tools) | 379 | 295,332 B | 73,915 | 73,915 | 2,391,450 | $7.1744 | baseline |
+| Unbounded director + scoped ephemerals | 379 | 295,332 B | 73,930 | 102,250 | 643,500 | $1.9305 | -73.1% |
+| **Encapsulated 3-tier ClawSquads** | 41 | 28,311 B | 7,140 | 32,599 | 225,594 | $0.6768 | -90.6% |
 
 ### Per-agent breakdown (5-agent encapsulated 3-tier)
 
 | Role | Tier | Tools | Schema bytes | Schema tokens | Prompt bytes | Startup tokens | Run total tokens |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| lean-director | coordinator | 28 | 16,157 B | 4,040 | 387 B | 4,137 | 30,822 |
+| lean-director | coordinator | 29 | 16,727 B | 4,182 | 387 B | 4,279 | 31,674 |
 | ephemeral-1 | ephemeral | 41 | 28,311 B | 7,078 | 246 B | 7,140 | 48,840 |
 | ephemeral-2 | ephemeral | 41 | 27,951 B | 6,988 | 246 B | 7,050 | 48,300 |
 | ephemeral-3 | ephemeral | 41 | 28,031 B | 7,008 | 246 B | 7,070 | 48,420 |
@@ -57,6 +57,6 @@ Total workload: **30 turns** (1 coordinator + 4 ephemerals × 6 turns/agent in m
 
 ## Headline Takeaways
 
-- **5-agent run vs monolith**: **224,742** tokens vs **2,387,190** tokens (**-90.6%**, saving **2,162,448** input tokens and **$6.4874** per run).
-- **Why narrowing directors matters**: an unbounded director still carries **294,762 B** (**378 tools**) on every coordinator turn, driving **642,648** total tokens vs **224,742** once the director uses `DIRECTOR_ORCHESTRATOR_TOOLS`.
+- **5-agent run vs monolith**: **225,594** tokens vs **2,391,450** tokens (**-90.6%**, saving **2,165,856** input tokens and **$6.4976** per run).
+- **Why narrowing directors matters**: an unbounded director still carries **295,332 B** (**379 tools**) on every coordinator turn, driving **643,500** total tokens vs **225,594** once the director uses `DIRECTOR_ORCHESTRATOR_TOOLS`.
 - **Zero dropped tools**: all **350** MCP tools remain reachable across **30** scoped profiles.

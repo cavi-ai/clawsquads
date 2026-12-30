@@ -35,7 +35,7 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 - For audio/video squads without confirmed native audio input on any host model, note it in `modelWhy` and ask whether the operator wants to reserve a human listen/watch `approval` gate.
 
 ### 5. Submit via `squad_propose` (or emit a `clawsquads-proposal` block)
-- Pass lower-kebab `id`, display `name`, `theme`, `modelRouting`, `coordinator`, `specialists`, and optional `sharedMembers`, `ephemerals`, `workflows`, `projects`, `sandbox`.
+- Pass lower-kebab `id`, display `name`, `theme`, `modelRouting`, `coordinator`, `specialists`, and optional `ephemerals`, `workflows`, `projects`, `sandbox`. Add `sharedMembers` post-approval in `squad.json` (or Members > Shared Services).
 - If `squad_propose` is unavailable, reply with one fenced `clawsquads-proposal` JSON block and state that the squad does not exist yet.
 
 ### 6. Verify doctor output & hand off

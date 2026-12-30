@@ -36,6 +36,7 @@ export function panelDepsFor(deps: SquadGatewayMethodDeps, manifest: SquadManife
     },
     ledger: deps.ledger,
     workflowProposals: deps.workflowProposals,
+    ...(deps.resolveWorkflowPrompt ? { resolveWorkflowPrompt: deps.resolveWorkflowPrompt } : {}),
   };
 }
 

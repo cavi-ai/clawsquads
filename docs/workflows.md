@@ -114,6 +114,8 @@ An approval is bound to the workflow revision and run number. The editor blocks 
 
 ## Artifact handoffs
 
+Each workflow gets an organized directory at `<workflowsDir>/<workflow-id>/{briefs,inputs,runs}/` (default `<sharedDir>/workflows/<workflow-id>/`). Link a custom squad root with `workflowsDir` or per-workflow folder with `workflows[].dir`. Never point saved workflows at `tmp` or `.tmp`.
+
 Name every handoff in the producer's `outputs` and the consumer's `inputs`, and give the consumer a direct `needs` edge to the producer. Names are relative to the workflow root (`feature/spec.md`); a name prefixed with the shared mount, such as `/squad/feature/spec.md`, refers to the same file. A name may not contain `:`, `\`, control characters, empty segments, or segments starting with `.`.
 
 On OpenShell, follow the handoff instructions on the card for your board adapter:

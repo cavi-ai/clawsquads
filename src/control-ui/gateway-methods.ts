@@ -7,6 +7,7 @@ import type { Ledger } from "../ledger/store.js";
 import type { WorkflowProposalStore } from "../workflow/workflow-proposals.js";
 import { workflowReviewQueue } from "../workflow/workflow-gates.js";
 import { listFirstClassMembers, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import type { PanelActionDeps } from "../actions/types.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
@@ -66,6 +67,7 @@ export type SquadGatewayMethodDeps = {
   registry: SquadRegistry;
   ledger: Ledger;
   workflowProposals?: WorkflowProposalStore;
+  resolveWorkflowPrompt?: PanelActionDeps["resolveWorkflowPrompt"];
   run: ClawCommandRunner;
   getLive?: (manifest: SquadManifest) => Promise<LiveData>;
   getLiveCached?: (manifest: SquadManifest) => LiveData | undefined;

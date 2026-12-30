@@ -193,7 +193,7 @@ export async function readHostDelegation(
   const stream = result.stdout.trim() ? result.stdout : result.stderr;
   if (result.code !== 0) {
     const parsed = parseJsonOutput<{ ok?: boolean; error?: { message?: unknown } }>(stream);
-    if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset/i.test(parsed.error.message)) {
+    if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset|unknown config path/i.test(parsed.error.message)) {
       return {};
     }
     throw new Error(commandErrorMessage(result));
@@ -222,7 +222,7 @@ export async function readHostPluginHooks(
   const stream = result.stdout.trim() ? result.stdout : result.stderr;
   if (result.code !== 0) {
     const parsed = parseJsonOutput<{ ok?: boolean; error?: { message?: unknown } }>(stream);
-    if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset/i.test(parsed.error.message)) {
+    if (parsed?.ok === false && typeof parsed.error?.message === "string" && /valid but unset|unknown config path/i.test(parsed.error.message)) {
       return {};
     }
     throw new Error(commandErrorMessage(result));
