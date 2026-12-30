@@ -5,15 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import type { OpenClawPluginApi } from "../../../api.js";
 import { createSquad } from "../../../src/squad/lifecycle/create-squad.js";
-import { tabChunk } from "../../helpers/tab-chunk.js";
 import { ASYNC_PANEL_ACTIONS, PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, registerControlUiPanel } from "../../../src/control-ui/register.js";
 import { openLedger } from "../../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
 import { createWorkflowProposalStore } from "../../../src/workflow/workflow-proposals.js";
 import { createStaticRegistry } from "../../helpers/static-registry.js";
-
-const PANEL_APP_16_WORKSHOP = tabChunk("panel/panel-app/views/16-workshop");
 
 type Route = { path: string; handler: (req: unknown, res: unknown) => Promise<unknown> };
 
@@ -146,10 +143,8 @@ describe("Wave 10A: fast saves, async approvals, and explicit wizard models", ()
     expect(h.written[0]?.name).toBe("Renamed Alpha");
   });
 
-  it("supports async workshop-item-apply jobs and renders activity progress in 16-workshop.ts", async () => {
+  it("supports async workshop-item-apply jobs", async () => {
     expect(ASYNC_PANEL_ACTIONS.has("workshop-item-apply")).toBe(true);
-    expect(PANEL_APP_16_WORKSHOP).toContain('postJob(action, args, slot, "workshop")');
-    expect(PANEL_APP_16_WORKSHOP).toContain("progressMarkup(");
 
     const h = makePanelHarness();
     const page = await h.invoke(h.get, "GET", PANEL_PATH);

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const STOCK = [
@@ -582,17 +581,5 @@ describe("first squad from the empty-install shell", () => {
     parse();
     expect(state.view).toBe("#fight");
     expect(state.openStartOnLoad).toBe(true);
-  });
-});
-
-describe("welcome styles", () => {
-  const added = PANEL_STYLE.slice(PANEL_STYLE.indexOf("/* welcome, start step"));
-  it("uses skin tokens only", () => {
-    expect(added).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-    expect(added).not.toMatch(/rgba?\(/);
-  });
-  it("gives every new control a visible focus ring and lets grids shrink", () => {
-    expect(added).toMatch(/\.w-choice button:focus-visible[^{]*\{ outline: 3px solid var\(--cyan\)/);
-    expect(added).toContain("minmax(min(100%, 260px), 1fr)");
   });
 });

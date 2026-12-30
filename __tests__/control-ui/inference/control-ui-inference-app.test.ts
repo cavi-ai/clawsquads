@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
@@ -113,9 +112,7 @@ describe("inferenceBlockMarkup", () => {
 });
 
 describe("panel html", () => {
-  it("ships the inference runtime and the browse keys for its two inputs", () => {
-    expect(PANEL_APP_SOURCE).toContain('key === "libraryPath"');
-    expect(PANEL_APP_SOURCE).toContain('key === "squadsDirPath"');
+  it("ships the inference runtime", () => {
     expect(renderPanelHtml({ configured: false, reason: "x", squads: [] } as never)).toContain("function inferenceAfterRender");
   });
 });

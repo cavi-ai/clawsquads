@@ -2,6 +2,7 @@
 import path from "node:path";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
+import { configuredAgentModel } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
 import { recordOrEmpty } from "../../values.js";
@@ -226,6 +227,34 @@ export const HOST_RULES: readonly MethodRule[] = [
             fix: "set agents.defaults.subagents.maxSpawnDepth to 1 (or 2 for coordinator -> director -> lane squads)",
           }]
         : [];
+    },
+  },
+  {
+    code: "host-model-restricted",
+    severity: "error",
+    summary: "each standing member's configured model is permitted by OpenClaw modelPolicy.allow",
+    check: (m, ctx) => {
+      if (ctx.hostConfig === undefined) return [];
+      const defaults = recordOrEmpty(recordOrEmpty(recordOrEmpty(ctx.hostConfig).agents).defaults);
+      return listFirstClassMembers(m).flatMap((member, i) => {
+        const entry = agentEntry(ctx.hostConfig, member.id);
+        if (!entry) return [];
+        const primary = configuredAgentModel(ctx.hostConfig, member.id);
+        if (!primary) return [];
+        const allow = recordOrEmpty(entry.modelPolicy).allow ?? recordOrEmpty(defaults.modelPolicy).allow;
+        if (!Array.isArray(allow) || !allow.length) return [];
+        const permitted = allow.some((raw) => {
+          if (typeof raw !== "string") return false;
+          if (raw === primary) return true;
+          return raw.endsWith("/*") && primary.startsWith(raw.slice(0, -1));
+        });
+        if (permitted) return [];
+        return [{
+          path: `${memberPath(i)}.model`,
+          message: `${member.id} uses model "${primary}", which is blocked by OpenClaw modelPolicy.allow (OpenClaw shows Model as "Not set" and locks selection).`,
+          fix: `Add "${primary}" to agents.defaults.modelPolicy.allow or switch ${member.id} to an allowed model.`,
+        }];
+      });
     },
   },
   {

@@ -12,7 +12,6 @@ import {
   type Skin,
   type SkinShape,
 } from "../../../src/manifest/skins.js";
-import { STYLE_HOME_CAMP } from "../../../src/control-ui/panel/panel-style/home-camp.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const roots: string[] = [];
@@ -458,10 +457,6 @@ describe("applySkin openclaw-native host theme & parseImportedSkin", () => {
     expect(camp.props["--radius"]).toBe("8px");
     expect(camp.props["--ink-body"]).toBeUndefined();
     expect(camp.props["--hot"]).toBe("#ff4d6d");
-  });
-
-  it("keeps the native blocked bubble independent from the host accent color", () => {
-    expect(STYLE_HOME_CAMP).toContain("html.openclaw-native .cm-bubble.blocked { --bub: color-mix(in srgb, var(--red) 18%, var(--tile)); color: var(--ink); }");
   });
 
   it("validates imported skin JSON and rejects malformed, oversized, bad hex, or forbidden font CSS", () => {

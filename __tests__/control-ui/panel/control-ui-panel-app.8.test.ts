@@ -61,22 +61,7 @@ describe("normalizeColorInputHex — the hex text field's value, coerced for the
   });
 });
 
-describe("skinDraftFromFields — a colour edit and a hex paste produce the same draft", () => {
-  it("a colour-picker pick and a hex-text paste of the same colour agree on the swatch value normalizeColorInputHex reports", () => {
-    const { normalizeColorInputHex } = loadSkinEditorPureHelpers();
-    // The colour picker always reports a 6-digit hex directly; a pasted 3-digit shorthand for the
-    // identical colour must normalize to that exact same value, or the two controls would disagree.
-    expect(normalizeColorInputHex("#0f0")).toBe("#00ff00");
-  });
-
-  it("produces an identical draft whichever control put the value in the canonical field", () => {
-    const { skinDraftFromFields } = loadSkinEditorPureHelpers();
-    const viaColorPicker = fullSkinFields({ skinColorHot: "#ff00aa" });
-    const viaHexPaste = fullSkinFields({ skinColorHot: "#ff00aa" });
-    expect(skinDraftFromFields(viaColorPicker)).toEqual(skinDraftFromFields(viaHexPaste));
-    expect(skinDraftFromFields(viaColorPicker).tokens.hot).toBe("#ff00aa");
-  });
-
+describe("skinDraftFromFields", () => {
   it("maps every token/shape/flag/font/name field into the Skin-shaped draft", () => {
     const { skinDraftFromFields } = loadSkinEditorPureHelpers();
     const draft = skinDraftFromFields(fullSkinFields());

@@ -653,4 +653,44 @@ describe("host context", () => {
       ok('{"tony":{"subagents":{"allowAgents":["vale","rue"]}},"vale":{"model":{"primary":"x"}}}');
     expect(await readHostDelegation(run)).toEqual({ tony: ["vale", "rue"], vale: undefined });
   });
+
+  it("flags host-model-restricted when a member model is omitted from OpenClaw modelPolicy.allow", () => {
+    const manifest = good({
+      coordinator: { id: "scout", source: "host", role: "research" },
+      specialists: [],
+      ephemerals: [],
+    });
+    const blocked = runSquadDoctor(manifest, {
+      hostConfig: {
+        agents: {
+          defaults: { modelPolicy: { allow: ["google/gemini-4-neon"] } },
+          entries: { scout: { model: "google/gemini-3.8-flash" } },
+        },
+      },
+    });
+    expect(blocked.findings.find((f) => f.code === "host-model-restricted")).toMatchObject({
+      severity: "error",
+      path: "coordinator.model",
+    });
+
+    const exact = runSquadDoctor(manifest, {
+      hostConfig: {
+        agents: {
+          defaults: { modelPolicy: { allow: ["google/gemini-3.8-flash"] } },
+          entries: { scout: { model: "google/gemini-3.8-flash" } },
+        },
+      },
+    });
+    expect(exact.findings.find((f) => f.code === "host-model-restricted")).toBeUndefined();
+
+    const wildcard = runSquadDoctor(manifest, {
+      hostConfig: {
+        agents: {
+          defaults: { modelPolicy: { allow: ["google/*"] } },
+          entries: { scout: { model: "google/gemini-3.8-flash" } },
+        },
+      },
+    });
+    expect(wildcard.findings.find((f) => f.code === "host-model-restricted")).toBeUndefined();
+  });
 });

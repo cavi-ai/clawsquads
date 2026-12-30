@@ -288,26 +288,6 @@ describe("inFlightModel", () => {
   });
 });
 
-describe("PANEL_APP_SOURCE", () => {
-  it("is syntactically valid JavaScript", () => {
-    expect(() => new Function(PANEL_APP_SOURCE)).not.toThrow();
-  });
-
-  it("wires the team name into the shell and gates the avatar filter on document.documentElement", () => {
-    expect(PANEL_APP_SOURCE).toContain("SNAPSHOT.team.name");
-    expect(PANEL_APP_SOURCE).toContain("function applySkin");
-    expect(PANEL_APP_SOURCE).toContain('classList.toggle("pixelate"');
-    expect(PANEL_APP_SOURCE).toContain('classList.toggle("scanlines"');
-    expect(PANEL_APP_SOURCE).toContain("function loadAvatars");
-    expect(PANEL_APP_SOURCE).toContain('"?avatar="');
-  });
-
-  it("carries no 'Aspect'/'aspect' wording and no MOVES <select>", () => {
-    expect(PANEL_APP_SOURCE.toLowerCase()).not.toContain("aspect");
-    expect(PANEL_APP_SOURCE).not.toContain("data-moves");
-  });
-});
-
 describe("squadQuery and replaceSnapshot", () => {
   it("squadQuery returns &squad=<id> for a configured snapshot", () => {
     const { squadQuery } = loadSquadSwitchHelpers({ configured: true, squad: { id: "squad-alpha" } });

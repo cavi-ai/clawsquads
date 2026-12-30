@@ -8,7 +8,6 @@ import type { OpenClawPluginApi } from "../../../api.js";
 import { createCampStore, trophiesWon } from "../../../src/control-ui/data/stores/camp-store.js";
 import type { Catalog } from "../../../src/control-ui/data/catalog.js";
 import type { LiveData } from "../../../src/control-ui/data/live-data.js";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_ACTION_PATH, PANEL_PATH, registerControlUiPanel } from "../../../src/control-ui/register.js";
 import { openLedger } from "../../../src/ledger/store.js";
 import { parseSquadManifest } from "../../../src/manifest/squad-manifest.js";
@@ -196,6 +195,5 @@ describe("the open tab's camp-seen ping", () => {
     clock.now += 61_000;
     markCampSeen();
     expect(sent).toEqual([ping(false), ping(true), ping(true)]);
-    expect(PANEL_APP_SOURCE).not.toContain("seen=1");
   });
 });

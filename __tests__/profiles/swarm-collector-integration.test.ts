@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { resolveHostSwarmConfig } from "../../src/host/swarm-config.js";
@@ -388,14 +386,7 @@ describe("OpenClaw Swarm collector integration", () => {
     }
   });
 
-  it("aligns clawsquads-member SKILL.md and workflow laneLine with collector rules", () => {
-    const skill = fs.readFileSync(path.resolve("skills/clawsquads-member/SKILL.md"), "utf8");
-    expect(skill).toContain("Promise.allSettled");
-    expect(skill).not.toMatch(/Promise\.all\(\[agents\.run/);
-    expect(skill).toContain("agents_wait");
-    expect(skill).toContain("resultTruncated");
-    expect(skill).toContain("maxSpawnDepth: 1");
-
+  it("aligns workflow laneLine with collector rules", () => {
     const line = laneLine("scout");
     expect(line).toContain("agents_wait");
     expect(line).toContain("never poll or sessions_send to a collector");

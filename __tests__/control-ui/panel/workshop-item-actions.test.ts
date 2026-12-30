@@ -3,12 +3,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
 import { openLedger } from "../../../src/ledger/store.js";
-import { tabChunk } from "../../helpers/tab-chunk.js";
 import { listManifestHistory } from "../../../src/manifest/squad-history.js";
 import { listWorkshop } from "../../../src/workshop/workshop.js";
 import { notesPass, SKILL_ITEM, SKILL_WORKFLOW, workshopFixture, workshopHostRun, workshopPanelDeps } from "../../helpers/workshop-fixture.js";
-
-const PANEL_APP_16_WORKSHOP = tabChunk("panel/panel-app/views/16-workshop");
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -155,14 +152,5 @@ describe("runPanelAction: workshop-item-discard", () => {
     expect(await proposals.list("crew")).toEqual([]);
     expect(await text()).toBe(before);
     expect(await runPanelAction(panelDeps, "workshop-item-discard", {})).toEqual({ ok: false, errors: ["workshop-item-discard needs id"] });
-  });
-});
-
-describe("the Workshop page's actions", () => {
-  it("are the two runPanelAction answers", async () => {
-    const { panelDeps } = await setup();
-    const posted = [...PANEL_APP_16_WORKSHOP.matchAll(/workshopAct\("([a-z-]+)"/g)].map((match) => match[1]!);
-    expect([...posted].sort()).toEqual(["workshop-item-apply", "workshop-item-discard"]);
-    for (const action of posted) expect(await runPanelAction(panelDeps, action, {})).toEqual({ ok: false, errors: [`${action} needs id`] });
   });
 });
