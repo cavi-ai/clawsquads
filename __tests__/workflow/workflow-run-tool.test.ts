@@ -1,12 +1,19 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
+import { runWorkflowApproveAction, runWorkflowStartAction } from "../../src/actions/workflow-actions.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
 import { openLedger } from "../../src/ledger/store.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { routerFor } from "../../src/squad/squad-registry.js";
+import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
+import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-state.js";
 import { registerSquadWorkflowRunTool } from "../../src/workflow/workflow-run-tool.js";
 import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { boardList, harness } from "../helpers/panel-actions-harness.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 function squadManifest(): SquadManifest {
   return {
@@ -41,12 +48,11 @@ function setup() {
   const consumer = { ...squadManifest(), id: "consumer", coordinator: { id: "lead" },
     sharedMembers: [{ id: "margaret", homeSquad: "career" }], workflows: [] };
   manifest.coordinator.sharedWith = [consumer.id];
-  const registry = {
-    get: (id: string) => id === manifest.id ? { manifest } : id === consumer.id ? { manifest: consumer } : undefined,
-    byMember: (id: string) => (id === "margaret" || id === "rev" ? { manifest, path: "/tmp/squad.json" } : undefined),
-    list: () => [{ id: manifest.id, manifest }, { id: consumer.id, manifest: consumer }],
-  };
-  const router = routerFor(registry as never);
+  const registry = createStaticRegistry([
+    { id: manifest.id, path: "/tmp/career/squad.json", manifest },
+    { id: consumer.id, path: "/tmp/consumer/squad.json", manifest: consumer },
+  ]);
+  const router = routerFor(registry);
   const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
   const ledger = openLedger(":memory:");
   onTestFinished(() => ledger.close());
@@ -132,8 +138,8 @@ describe("squad_workflow_run", () => {
 
   it("reports non-Workboard engine outcomes accurately", async () => {
     const manifest = squadManifest();
-    const registry = { get: (id: string) => id === manifest.id ? { manifest } : undefined, byMember: () => ({ manifest, path: "/tmp/s.json" }), list: () => [{ id: manifest.id, manifest }] };
-    const router = routerFor(registry as never);
+    const registry = createStaticRegistry([{ id: manifest.id, path: "/tmp/career/squad.json", manifest }]);
+    const router = routerFor(registry);
     const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ ok: true, engine: "direct", status: "ok", runId: "shift-pipeline-r1", completedSteps: ["run", "record"] }, "(direct) run shift-pipeline-r1: status `ok`, 2 completed (run, record)"],
@@ -152,43 +158,69 @@ describe("squad_workflow_run", () => {
     }
   });
 
-  it("resumes or cancels paused Direct/Lobster checkpoints from operator chat and rejects incomplete resume calls", async () => {
+  it("resumes or cancels real Direct checkpoints on disk via runWorkflowApproveAction and rejects incomplete resume calls", async () => {
+    const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "wf-run-tool-direct-"));
+    const boardDir = path.join(stateDir, "boards");
+    const directDir = path.join(stateDir, "clawsquads", "direct");
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+    onTestFinished(async () => {
+      await drainInternalBoardRuns();
+      vi.unstubAllEnvs();
+      await fs.rm(stateDir, { recursive: true, force: true });
+    });
+
     const manifest = squadManifest();
-    const registry = { get: (id: string) => id === manifest.id ? { manifest } : undefined, byMember: () => ({ manifest, path: "/tmp/s.json" }), list: () => [{ id: manifest.id, manifest }] };
-    const router = routerFor(registry as never);
+    manifest.workflows![0]!.steps[1]!.approval = { prompt: "Approve recording?" };
+    const registry = createStaticRegistry([{ id: manifest.id, path: path.join(stateDir, "squad.json"), manifest }]);
+    const router = routerFor(registry);
     const target = { agentId: "margaret", sessionKey: "agent:margaret:main", sessionId: "chat-1", lifecycleRevision: "v1" };
-    const approveWorkflow = vi.fn<NonNullable<Parameters<typeof registerSquadWorkflowRunTool>[1]["approveWorkflow"]>>(
-      async (_m, input) => ({
-        ok: true,
-        engine: input.engine,
-        status: input.approve ? "ok" : "cancelled",
-        ...(input.runId ? { runId: input.runId } : {}),
-      }),
-    );
+    const run = vi.fn(async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "step done" }] } }) }));
+    const board = createInternalBoardPort({ manifest, stateDir: boardDir, run });
+    const ledger = openLedger(":memory:");
+    onTestFinished(() => ledger.close());
+    const { deps } = harness({
+      run,
+      registry,
+      ledger,
+      workboard: board,
+      boardStateDir: boardDir,
+      readHostConfig: () => ({ agents: { list: [{ id: "margaret" }, { id: "rev" }] } }),
+    }, manifest);
+
     let factory: ((ctx: OpenClawPluginToolContext) => { execute: (id: string, params: unknown) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown> }> }) | undefined;
     registerSquadWorkflowRunTool({ registerTool(f: typeof factory) { factory = f; } } as unknown as OpenClawPluginApi, {
-      router, captureSession: async () => target, startWorkflow: async () => ({ ok: true }), approveWorkflow,
+      router,
+      captureSession: async () => target,
+      startWorkflow: (squad, workflowId, authorizeAssignment) =>
+        runWorkflowStartAction({ ...deps, authorizeAssignment }, squad, { workflowId, engine: "direct" }),
+      approveWorkflow: (squad, input) =>
+        runWorkflowApproveAction(deps, squad, input),
     });
     const call = (params: unknown, sessionKey = target.sessionKey) =>
       factory!({ agentId: "margaret", sessionKey, sessionId: target.sessionId, senderIsOwner: true, inputProvenance: { kind: "external_user" } }).execute("t", params);
 
-    const approved = await call({ workflowId: "shift-pipeline", approve: true, runId: "shift-r1", stepId: "record" });
-    expect(approveWorkflow).toHaveBeenCalledWith(manifest, { workflowId: "shift-pipeline", approve: true, engine: "direct", runId: "shift-r1", stepId: "record" });
-    expect(approved.content[0]!.text).toContain("(direct) run shift-r1: status `ok`");
+    const started1 = await runWorkflowStartAction(deps, manifest, { workflowId: "shift-pipeline", engine: "direct" });
+    expect(started1).toMatchObject({ ok: true, engine: "direct", status: "needs_approval" });
+    const runId1 = String((started1 as { runId: string }).runId);
+    const approved = await call({ workflowId: "shift-pipeline", approve: true, runId: runId1, stepId: "record" });
+    expect(approved.content[0]!.text).toContain(`(direct) run ${runId1}: status \`ok\``);
+    expect(await loadDirectWorkflowRun(manifest.id, runId1, directDir)).toMatchObject({ status: "ok", steps: { record: { status: "done" } } });
 
-    const cancelled = await call({ workflowId: "shift-pipeline", approve: false, token: "tok-123" });
-    expect(approveWorkflow).toHaveBeenCalledWith(manifest, { workflowId: "shift-pipeline", approve: false, engine: "lobster", token: "tok-123" });
-    expect(cancelled.content[0]!.text).toContain("(lobster): status `cancelled`");
+    const started2 = await runWorkflowStartAction(deps, manifest, { workflowId: "shift-pipeline", engine: "direct" });
+    expect(started2).toMatchObject({ ok: true, engine: "direct", status: "needs_approval" });
+    const runId2 = String((started2 as { runId: string }).runId);
+    const cancelled = await call({ workflowId: "shift-pipeline", approve: false, runId: runId2, stepId: "record" });
+    expect(cancelled.content[0]!.text).toContain(`(direct) run ${runId2}: status \`cancelled\``);
+    expect(await loadDirectWorkflowRun(manifest.id, runId2, directDir)).toMatchObject({ status: "cancelled" });
 
-    await expect(call({ approve: true, runId: "shift-r1" })).rejects.toThrow(/requires `workflowId`/);
-    await expect(call({ workflowId: "shift-pipeline", runId: "shift-r1" })).rejects.toThrow(/requires `approve: true` or `approve: false`/);
+    await expect(call({ approve: true, runId: runId1 })).rejects.toThrow(/requires `workflowId`/);
+    await expect(call({ workflowId: "shift-pipeline", runId: runId1 })).rejects.toThrow(/requires `approve: true` or `approve: false`/);
     await expect(call({ workflowId: "shift-pipeline", approve: true })).rejects.toThrow(/requires a Direct `runId` or a Lobster/);
     await expect(call({ workflowId: "shift-pipeline", approve: true, stepId: "record" })).rejects.toThrow(/requires a Direct `runId` or a Lobster/);
-    await expect(call({ workflowId: "shift-pipeline", approve: true, runId: "shift-r1", token: "tok-123" })).rejects.toThrow(/either Direct or Lobster/);
+    await expect(call({ workflowId: "shift-pipeline", approve: true, runId: runId1, token: "tok-123" })).rejects.toThrow(/either Direct or Lobster/);
     await expect(call({ workflowId: "shift-pipeline", approve: true, token: "tok-123" }, "agent:margaret:clawsquads:career:card:assigned")).rejects.toThrow(/operator conversation/);
 
-    approveWorkflow.mockResolvedValueOnce({ ok: false, errors: ["checkpoint expired"] });
-    await expect(call({ workflowId: "shift-pipeline", approve: true, approvalId: "ap-1" })).rejects.toThrow(/Could not approve workflow shift-pipeline: checkpoint expired/);
+    await expect(call({ workflowId: "shift-pipeline", approve: true, runId: "shift-pipeline-r999" })).rejects.toThrow(/Could not approve workflow shift-pipeline:/);
 
     let noDepFactory: typeof factory;
     registerSquadWorkflowRunTool({ registerTool(f: typeof factory) { noDepFactory = f; } } as unknown as OpenClawPluginApi, {

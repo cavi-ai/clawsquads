@@ -677,13 +677,13 @@ async function claimDirectWorkflow(
   const boardCardIds = !board || interrupted ? new Map<string, string>() : await resumeBoardCards(options, state);
   if (!options.approved) {
     const mirrorId = pending && boardCardIds.get(pending.stepId);
+    state.status = "cancelled";
+    delete state.pendingApproval;
+    state.updatedAt = now;
     if (interrupted && board) {
       const listed = await board.listCards(state.squadId, { includeArchived: false }).catch(() => undefined);
       if (listed?.ok) await reconcileDirectMirrors(board, state.squadId, listed.value, state);
     }
-    state.status = "cancelled";
-    delete state.pendingApproval;
-    state.updatedAt = now;
     await saveRunState(state, options.stateDir);
     await cancelDirectMirror(options.board, mirrorId);
     return cancelledRunResult(state, options.workflow.id, []);

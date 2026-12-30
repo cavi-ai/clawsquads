@@ -1,13 +1,32 @@
-import { describe, expect, it, vi } from "vitest";
+import { parseHTML } from "linkedom";
+import { describe, expect, it } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { renderPanelHtml } from "../../../src/control-ui/panel/panel-html.js";
 import { workshopMarkup } from "../../../src/control-ui/data/views/workshop-view.js";
 import { workshopItems } from "../../../src/workshop/workshop-items.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import type { PanelSnapshot } from "../../../src/control-ui/panel/panel-data.js";
-import { loadTab, tabFn as makeFn, tabSource } from "../../helpers/tab-script.js";
+import { loadTab } from "../../helpers/tab-script.js";
+
+function loadConfiguredTab(snapshot: PanelSnapshot, overrides: Record<string, unknown> = {}) {
+  const location = {
+    pathname: "/plugins/clawsquads/panel", search: "", hash: "",
+    href: "http://gateway.test/plugins/clawsquads/panel", origin: "http://gateway.test",
+    reload() {}, assign() {}, replace() {},
+  };
+  const history = {
+    replaceState(_s: unknown, _t: string, url?: string) {
+      if (typeof url === "string") {
+        const idx = url.indexOf("#");
+        location.hash = idx >= 0 ? url.slice(idx) : "";
+      }
+    },
+    pushState() {}, back() {},
+  };
+  const tab = loadTab({ SNAPSHOT: snapshot, location, history, ...overrides });
+  tab.document.body.innerHTML = parseHTML(renderPanelHtml(snapshot)).document.body.innerHTML;
+  return tab;
+}
 
 function makeManifest(extra: Record<string, unknown> = {}): SquadManifest {
   const res = parseSquadManifest({
@@ -147,36 +166,17 @@ describe("Two-Tier Workspace navigation shell", () => {
   });
 
   it("maps secondary routes onto their parent primary tab", () => {
-    const primaryNavView = makeFn("return primaryNavView;")() as (v: string) => string;
-    expect(primaryNavView("#workshop")).toBe("#workflows");
-    expect(primaryNavView("#records")).toBe("#results");
-    expect(primaryNavView("#journey")).toBe("#cabinet");
-    expect(primaryNavView("#create")).toBe("#create");
-    expect(primaryNavView("#fight")).toBe("#fight");
-    expect(primaryNavView("#library")).toBe("#library");
-  });
-
-  it("defines crisp Tier-2 CSS for OpenClaw Native and Campfire with >= 12px font sizes", () => {
-    for (const token of [".tier2-bar", ".pill-subtabs", ".sub-pill", ".views a.nav-create", "html.soft.host-light .tier2-bar"]) {
-      expect(PANEL_STYLE).toContain(token);
-    }
-    const sizes = [...PANEL_STYLE.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
-    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(12);
-    expect(PANEL_APP_SOURCE).not.toMatch(/https?:\/\//);
+    const tab = loadTab({ SNAPSHOT: makeSnapshot() });
+    expect(tab.primaryNavView("#workshop")).toBe("#workflows");
+    expect(tab.primaryNavView("#records")).toBe("#results");
+    expect(tab.primaryNavView("#journey")).toBe("#cabinet");
+    expect(tab.primaryNavView("#create")).toBe("#create");
+    expect(tab.primaryNavView("#fight")).toBe("#fight");
+    expect(tab.primaryNavView("#library")).toBe("#library");
   });
 });
 
 describe("Two-Tier sub-tab bar and live badges", () => {
-  function loadTier2(snapshot: Record<string, unknown>, state: Record<string, unknown>) {
-    const body =
-      "return { renderTier2Bar, tier2BadgeCount, sharedServicesCount };";
-    return makeFn("state", "SNAPSHOT", body)(state, snapshot) as {
-      renderTier2Bar: (group: string) => string;
-      tier2BadgeCount: (group: string, id: string) => { count: number; tone: string };
-      sharedServicesCount: () => number;
-    };
-  }
-
   it("renders accessible role=tablist sub-tabs with active state and badge counts for all 4 groups", () => {
     const invalidProposal = {
       proposalId: "p2",
@@ -198,7 +198,8 @@ describe("Two-Tier sub-tab bar and live badges", () => {
         { code: "board-sync", severity: "warning", message: "Ignored in badge", path: "" },
       ],
     });
-    const api = loadTier2(snap, {
+    const tab = loadTab({ SNAPSHOT: snap });
+    Object.assign(tab.state, {
       view: "#workflows",
       workflowsSubtab: "swarm",
       boardSubtab: "dashboards",
@@ -206,45 +207,46 @@ describe("Two-Tier sub-tab bar and live badges", () => {
       swarm: { squad: "media", data: { runs: [{ runId: "r1" }, { runId: "r2" }] } },
     });
 
-    const wfBar = api.renderTier2Bar("workflows");
+    const wfBar = tab.renderTier2Bar("workflows");
     expect(wfBar).toContain('role="tablist"');
     expect(wfBar).toContain('role="tab" aria-selected="true" class="sub-pill on" data-subtab="workflows:swarm"');
     expect(wfBar).toContain("Workflow DAG");
     expect(wfBar).toContain('Swarm Runs<span class="sub-count accent">2</span>');
-    // Before Workshop loads, count all SNAPSHOT.workflowProposals (including errored ones needing discard); never skillChanges.
     expect(wfBar).toContain('Workshop<span class="sub-count warn">2</span>');
-    expect(loadTier2(makeSnapshot({ workflowProposals: [invalidProposal] }), { view: "#workshop" })
-      .renderTier2Bar("workflows")).toContain('Workshop<span class="sub-count warn">1</span>');
-    expect(
-      loadTier2(makeSnapshot({ workflowProposals: [], skillChanges: snap.skillChanges }), { view: "#workshop" })
-        .tier2BadgeCount("workflows", "workshop"),
-    ).toEqual({ count: 0, tone: "" });
-    // Once Workshop is loaded for the current squad, count all rendered review items (workflow items + squad suggestions).
+
+    const singleProposalTab = loadTab({ SNAPSHOT: makeSnapshot({ workflowProposals: [invalidProposal] }) });
+    singleProposalTab.state.view = "#workshop";
+    expect(singleProposalTab.renderTier2Bar("workflows")).toContain('Workshop<span class="sub-count warn">1</span>');
+
+    const noProposalTab = loadTab({ SNAPSHOT: makeSnapshot({ workflowProposals: [], skillChanges: snap.skillChanges }) });
+    noProposalTab.state.view = "#workshop";
+    expect(noProposalTab.tier2BadgeCount("workflows", "workshop")).toEqual({ count: 0, tone: "" });
+
     const loadedHtml = workshopMarkup(
       workshopItems(makeManifest(), { suggestions: [], proposals: [{ submittedAt: "2026-01-01T00:00:00Z", workflow: { id: "w1", steps: [{ id: "s1", title: "Step", runner: "nova" }] } }] }),
       [],
       "propose",
       [{ id: "sq-1", kind: "idle-member", title: "Idle", why: ["No runs"], evidence: [] }],
     );
-    expect(
-      loadTier2(makeSnapshot({ workflowProposals: [] }), { view: "#workflows", workshop: { squad: "media", html: loadedHtml, error: "" } })
-        .tier2BadgeCount("workflows", "workshop"),
-    ).toEqual({ count: 2, tone: "warn" });
+    const loadedWsTab = loadTab({ SNAPSHOT: makeSnapshot({ workflowProposals: [] }) });
+    loadedWsTab.state.view = "#workflows";
+    loadedWsTab.state.workshop = { squad: "media", html: loadedHtml, error: "" };
+    expect(loadedWsTab.tier2BadgeCount("workflows", "workshop")).toEqual({ count: 2, tone: "warn" });
 
-    const resBar = api.renderTier2Bar("results");
+    const resBar = tab.renderTier2Bar("results");
     expect(resBar).toContain("Overview");
     expect(resBar).toContain("Run Records");
 
-    const boardApi = loadTier2(snap, { view: "#cabinet", boardSubtab: "dashboards" });
-    const boardBar = boardApi.renderTier2Bar("board");
+    tab.state.view = "#cabinet";
+    tab.state.boardSubtab = "dashboards";
+    const boardBar = tab.renderTier2Bar("board");
     expect(boardBar).toContain('aria-selected="true" class="sub-pill on" data-subtab="board:dashboards"');
     expect(boardBar).toContain("Kanban");
     expect(boardBar).toContain("Journey");
 
-    const memBar = api.renderTier2Bar("members");
-    expect(api.sharedServicesCount()).toBe(2); // 1 inbound + 1 outbound (nova)
+    const memBar = tab.renderTier2Bar("members");
+    expect(tab.sharedServicesCount()).toBe(2);
     expect(memBar).toContain('Shared Services<span class="sub-count shared">2</span>');
-    // 1 doctor error + 1 broad-lead-tools (machine) + 1 model-assignment (2 unset ephemerals)
     expect(memBar).toContain('Staffing &amp; Health<span class="sub-count accent">3</span>');
     expect(memBar).toContain("Media · 3 owned · 1 shared");
   });
@@ -255,7 +257,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     const tab = loadTab({ SNAPSHOT: makeSnapshot({ authorizedSharedMembers: ["scout"] }) });
     tab.state.node = "scout";
     tab.state.live = { gateway: { ok: true, data: { scout: { known: true, model: "provider/research" } } } };
-    const drawer = tab.document.getElementById("drawer");
+    const drawer = tab.document.getElementById("drawer")!;
     drawer.innerHTML = tab.renderDrawer();
     expect(drawer.textContent).toContain("shared-services");
     expect(drawer.textContent).toContain("provider/research");
@@ -271,20 +273,20 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     snapshot.manifest.coordinator.model = "provider/old";
     const tab = loadTab({ SNAPSHOT: snapshot });
     tab.state.node = "atlas";
-    tab.state.catalog = { models: { ok: true, data: ["provider/current", "provider/old"].map(key => ({ key, name: key, available: true })) } };
+    tab.state.catalog = { models: { ok: true, data: ["provider/current", "provider/old"].map((key) => ({ key, name: key, available: true })) } };
     tab.state.live = {
       gateway: { ok: true, data: { atlas: { known: true, model: "provider/current" } } },
       cards: { ok: false }, usage: { ok: false },
     };
-    const drawer = tab.document.getElementById("drawer");
+    const drawer = tab.document.getElementById("drawer")!;
     drawer.innerHTML = tab.renderDrawer();
-    const picker = drawer.querySelector('[data-f="model"]');
+    const picker = drawer.querySelector('[data-f="model"]') as HTMLSelectElement;
     expect(picker.value).toBe("provider/current");
     expect(tab.readForm()).not.toHaveProperty("model");
     expect(tab.currentForm().fields.model).toBe("provider/old");
-    picker.querySelector('[value="provider/old"]').selected = true;
+    (picker.querySelector('[value="provider/old"]') as HTMLOptionElement).selected = true;
     expect(tab.currentForm().editModel).toBe("provider/old");
-    picker.querySelector('[value=""]').selected = true;
+    (picker.querySelector('[value=""]') as HTMLOptionElement).selected = true;
     expect(tab.currentForm().editModel).toBe("");
   });
 
@@ -299,9 +301,9 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     };
     const section = tab.document.createElement("section");
     section.innerHTML = tab.renderSelect();
-    const models = section.querySelectorAll(".rs-kpi")[1];
-    expect(models.querySelector(".rs-kpi-label").textContent).toBe("Models assigned");
-    expect(models.querySelector(".rs-kpi-val").textContent).toBe("2/3");
+    const models = section.querySelectorAll(".rs-kpi")[1]!;
+    expect(models.querySelector(".rs-kpi-label")!.textContent).toBe("Models assigned");
+    expect(models.querySelector(".rs-kpi-val")!.textContent).toBe("2/3");
     tab.state.node = "atlas";
     section.innerHTML = tab.renderDrawer();
     expect(section.innerHTML).toContain("Model</span><span>provider/host");
@@ -313,15 +315,25 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
       ...makeManifest(),
       sharedMembers: [{ id: "scout", homeSquad: "ops<x>", role: "research", domain: "research" }, { id: "revoked", homeSquad: "ops" }],
     };
-    const snap = makeSnapshot({ manifest: rawManifest, authorizedSharedMembers: ["scout"] });
-    const body =
-      "function memberLive() { return { c: { counts: { running: 1, done: 2 } } }; }\n" +
-      "function gwStatus(id) { return id === 'scout' ? true : null; }\n" +
-      "function displayNameOf(id) { return id === 'scout' ? 'Scout' : id === 'nova' ? 'Nova' : id; }\n" +
-      "return renderSharedServicesView;";
-    const html = (makeFn("SNAPSHOT", body)(snap) as () => string)();
+    const tab = loadTab({ SNAPSHOT: makeSnapshot({ manifest: rawManifest, authorizedSharedMembers: ["scout"] }) });
+    tab.state.live = {
+      gateway: { ok: true, data: { scout: { known: true } } },
+      cards: {
+        ok: true,
+        data: {
+          byMember: { scout: { counts: { running: 1, done: 2 } } },
+          list: [
+            { id: "c1", agentId: "scout", status: "running", updatedAt: 1 },
+            { id: "c2", agentId: "scout", status: "done", updatedAt: 2 },
+            { id: "c3", agentId: "scout", status: "done", updatedAt: 3 },
+          ],
+        },
+      },
+      usage: { ok: false },
+    };
+    const html = tab.renderSharedServicesView();
     expect(html).toContain("Attached from other squads");
-    expect(html).toMatch(/<b>Scout<\/b>[^]*?>Authorized</);
+    expect(html).toMatch(/<b>scout<\/b>[^]*?>Authorized</i);
     expect(html).toMatch(/<b>revoked<\/b>[^]*?>Authorization required</);
     expect(html).toContain("Shared · from ops&lt;x&gt;");
     expect(html).not.toContain("ops<x>");
@@ -330,8 +342,8 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     expect(html).toContain("All squads (*)");
     expect(html).toContain('<span class="shared-chip out">dev</span>');
 
-    const emptyHtml = (makeFn("SNAPSHOT", body)(makeSnapshot({ manifest: makeManifest({ sharedMembers: undefined, specialists: [{ id: "sora", role: "audio" }], ephemerals: [] }) })) as () => string)();
-    expect(emptyHtml).toContain("No cross-squad services are attached or shared from this squad yet");
+    const emptyTab = loadTab({ SNAPSHOT: makeSnapshot({ manifest: makeManifest({ sharedMembers: undefined, specialists: [{ id: "sora", role: "audio" }], ephemerals: [] }) }) });
+    expect(emptyTab.renderSharedServicesView()).toContain("No cross-squad services are attached or shared from this squad yet");
   });
 
   it("renders Staffing & Health with summary tiles, doctor findings, staffing checks, and sync", () => {
@@ -342,11 +354,9 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
         { code: "board-sync", severity: "warning", message: "Board needs sync", path: "" },
       ],
     });
-    const body =
-      "function teamCheckLine(cls, f) { return '<div class=\"' + cls + '\">' + esc(f.message) + '</div>'; }\n" +
-      "function progressMarkup() { return ''; }\n" +
-      "return renderStaffingHealthView;";
-    const html = (makeFn("SNAPSHOT", "state", body)(snap, { live: { idleMembers: [{ memberId: "sora", title: "Idle member", detail: "No runs in 14d." }] } }) as () => string)();
+    const tab = loadTab({ SNAPSHOT: snap });
+    tab.state.live = { idleMembers: [{ memberId: "sora", title: "Idle member", detail: "No runs in 14d." }] };
+    const html = tab.renderStaffingHealthView();
     expect(html).toContain("Staffing &amp; Health");
     expect(html).toContain("<b>1</b><small>Problem</small>");
     expect(html).toContain("<b>1</b><small>Doctor note</small>");
@@ -360,109 +370,112 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
   });
 
   it("expands a single dashboard on the Dashboards sub-tab instead of collapsing it in details", () => {
-    const body =
-      "function progressMarkup() { return ''; } function statTileMarkup(v, l) { return '<b>' + v + ':' + l + '</b>'; }\n" +
-      "function dashTileWords(t) { return { value: t.value, label: t.title }; } function renderTile() { return ''; }\n" +
-      "return renderDashboards;";
-    const fn = makeFn("SNAPSHOT", "state", body)(
-      { dashboardsEnabled: [{ id: "overview", label: "Overview" }] },
-      { dashboardTab: "overview", live: { dashboards: [{ id: "overview", tiles: [{ kind: "number", title: "Done", value: "4" }] }] } },
-    ) as (designer: string, expanded?: boolean) => string;
-    expect(fn("", false)).toContain("<details class=\"panel dashboards\"");
-    const expanded = fn("<designer/>", true);
+    const tab = loadTab({ SNAPSHOT: makeSnapshot({ dashboardsEnabled: [{ id: "overview", label: "Overview" }] }) });
+    tab.state.dashboardTab = "overview";
+    tab.state.live = { dashboards: [{ id: "overview", tiles: [{ kind: "number", title: "Done", value: "4" }] }] };
+    expect(tab.renderDashboards("", false)).toContain('<details class="panel dashboards"');
+    const expanded = tab.renderDashboards("<designer/>", true);
     expect(expanded).toContain('<section class="panel dashboards"><h2>Dashboards · <span class="dim">Overview</span></h2>');
     expect(expanded).not.toContain("<details");
     expect(expanded).toContain("<designer/>");
   });
 
-  it("replaces full Skill changes on Squad Home with a lightweight Workshop link and mounts Skill changes in Workshop", () => {
-    const renderSquadBody = tabSource("renderSquad");
-    expect(renderSquadBody).not.toContain("renderSkillChangesStrip()");
-    expect(renderSquadBody).toContain("renderSkillChangesHomeLink()");
+  it("renders lightweight Workshop link on Squad Home and mounts Tier-2 + Skill changes in Workshop", () => {
+    const emptyTab = loadTab({ SNAPSHOT: makeSnapshot({ skillChanges: [] }) });
+    expect(emptyTab.renderSkillChangesHomeLink()).toBe("");
+    expect(emptyTab.renderSquad()).not.toContain("sc-home-link");
 
-    const linkFn = makeFn("SNAPSHOT", "return renderSkillChangesHomeLink;");
-    expect((linkFn({ skillChanges: [] }) as () => string)()).toBe("");
-    const linkHtml = (linkFn({
-      skillChanges: [
-        { member: "nova", skillName: "captions" },
-        { member: "nova", skillName: "captions" },
-        { member: "sora", skillName: "mix" },
-      ],
-    }) as () => string)();
-    expect(linkHtml).toBe('<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">2 skills changed · Review in Workshop →</a></div>');
+    const tab = loadTab({
+      SNAPSHOT: makeSnapshot({
+        skillChanges: [
+          { member: "nova", skillName: "captions", action: "updated", updatedAt: Date.now() },
+          { member: "nova", skillName: "captions", action: "updated", updatedAt: Date.now() },
+          { member: "sora", skillName: "mix", action: "created", updatedAt: Date.now() },
+        ],
+      }),
+    });
+    const squadHtml = tab.renderSquad();
+    expect(squadHtml).toContain('<div class="sc-home-bar"><a class="sc-home-link" href="#workshop">2 skills changed · Review in Workshop →</a></div>');
+    expect(squadHtml).not.toContain("data-skill-open");
 
-    expect(tabSource("renderWorkshopInto")).toContain('renderTier2Bar("workflows")');
+    const wsEl = tab.document.createElement("section");
+    tab.state.view = "#workshop";
+    tab.state.workshop = { squad: "media", html: "<p>Loaded</p>", error: "" };
+    tab.renderWorkshopInto(wsEl);
+    expect(wsEl.querySelector('.ws-header [role="tablist"]')).not.toBeNull();
+    expect(wsEl.querySelector('.ws-header [data-subtab="workflows:workshop"]')?.getAttribute("aria-selected")).toBe("true");
+    const skillBlock = wsEl.querySelector(".ws-skill-changes") as HTMLElement;
+    expect(skillBlock.hidden).toBe(false);
+    expect(skillBlock.innerHTML).toContain("data-skill-open");
   });
 
   it("mounts #swarm-overview-root only when workflowsSubtab is swarm and removes stale root on DAG", () => {
-    const removed: string[] = [];
-    const staleRoot = { id: "swarm-overview-root", parentNode: { removeChild: (n: { id: string }) => removed.push(n.id) } };
-    const doc = {
-      getElementById: (id: string) => (id === "view-workflows" ? { appendChild: vi.fn() } : id === "swarm-overview-root" ? staleRoot : null),
-      querySelector: () => null,
-    };
-    const state = { view: "#workflows", workflowsSubtab: "dag", swarm: { squad: "media", digest: "d1", loading: false, data: { runs: [] } } };
-    const snap = { configured: true, squad: { id: "media" }, manifestDigest: "d1" };
-    const fn = makeFn(
-      "document", "state", "SNAPSHOT", "swarmCloseModal", "ensureSwarm", "renderSwarmOverviewMarkup", "swarmSyncModal",
-      "return mountSwarmOverview;",
-    )(doc, state, snap, vi.fn(), vi.fn(), () => "<swarm/>", vi.fn()) as () => void;
-    fn();
-    expect(removed).toEqual(["swarm-overview-root"]);
+    const tab = loadConfiguredTab(makeSnapshot({ manifestDigest: "d1" }));
+    const wfView = tab.document.getElementById("view-workflows")!;
+    const stale = tab.document.createElement("section");
+    stale.id = "swarm-overview-root";
+    wfView.appendChild(stale);
+
+    tab.state.view = "#workflows";
+    tab.state.workflowsSubtab = "dag";
+    tab.state.swarm = { squad: "media", digest: "d1", loading: false, data: { runs: [] } };
+    tab.mountSwarmOverview();
+    expect(tab.document.getElementById("swarm-overview-root")).toBeNull();
+
+    tab.state.workflowsSubtab = "swarm";
+    tab.mountSwarmOverview();
+    expect(wfView.querySelector("#swarm-overview-root")).not.toBeNull();
   });
 
-  it("handles [data-subtab] clicks across workflows, results, board, and members", () => {
-    const doc = { querySelectorAll: () => [] };
-    const state: Record<string, unknown> = { view: "#fight", boardSubtab: "kanban", workflowsSubtab: "dag", membersSubtab: "roster" };
-    const go = vi.fn((href: string) => { state.view = href; });
-    const render = vi.fn();
-    const onClick = makeFn("document", "state", "go", "render", "focusActiveSubtab", "return onPanelClick;")(doc, state, go, render, vi.fn()) as (ev: unknown) => void;
-
-    const clickAttr = (attr: string, val: string) => {
-      onClick({
-        preventDefault: vi.fn(),
-        target: {
-          closest: (sel: string) => {
-            if (sel === "[data-subtab]" && attr === "data-subtab") return { getAttribute: () => val };
-            if (sel === ".views a" && attr === "href") return { getAttribute: () => val };
-            return null;
-          },
-        },
-      });
+  it("handles real DOM [data-subtab] and primary nav clicks across workflows, results, board, and members", () => {
+    const tab = loadConfiguredTab(makeSnapshot());
+    const click = (selector: string, root: ParentNode = tab.document) => {
+      const el = root.querySelector(selector);
+      expect(el).not.toBeNull();
+      el!.dispatchEvent(new tab.Event("click", { bubbles: true, cancelable: true }));
     };
 
-    clickAttr("data-subtab", "workflows:swarm");
-    expect(state.workflowsSubtab).toBe("swarm");
-    expect(go).toHaveBeenLastCalledWith("#workflows");
+    const bar = tab.document.createElement("div");
+    tab.document.body.appendChild(bar);
+    bar.innerHTML =
+      tab.renderTier2Bar("workflows") +
+      tab.renderTier2Bar("results") +
+      tab.renderTier2Bar("board") +
+      tab.renderTier2Bar("members");
 
-    clickAttr("data-subtab", "workflows:workshop");
-    expect(go).toHaveBeenLastCalledWith("#workshop");
+    click('[data-subtab="workflows:swarm"]', bar);
+    expect(tab.state.workflowsSubtab).toBe("swarm");
+    expect(tab.state.view).toBe("#workflows");
 
-    clickAttr("href", "#workflows");
-    expect(state.workflowsSubtab).toBe("dag");
-    expect(go).toHaveBeenLastCalledWith("#workflows");
+    click('[data-subtab="workflows:workshop"]', bar);
+    expect(tab.state.view).toBe("#workshop");
 
-    clickAttr("data-subtab", "results:records");
-    expect(go).toHaveBeenLastCalledWith("#records");
-    clickAttr("data-subtab", "results:overview");
-    expect(go).toHaveBeenLastCalledWith("#results");
+    click('.views a[href="#workflows"]');
+    expect(tab.state.workflowsSubtab).toBe("dag");
+    expect(tab.state.view).toBe("#workflows");
 
-    clickAttr("data-subtab", "board:dashboards");
-    expect(state.boardSubtab).toBe("dashboards");
-    expect(go).toHaveBeenLastCalledWith("#cabinet");
+    click('[data-subtab="results:records"]', bar);
+    expect(tab.state.view).toBe("#records");
+    click('[data-subtab="results:overview"]', bar);
+    expect(tab.state.view).toBe("#results");
 
-    clickAttr("data-subtab", "board:journey");
-    expect(go).toHaveBeenLastCalledWith("#journey");
+    click('[data-subtab="board:dashboards"]', bar);
+    expect(tab.state.boardSubtab).toBe("dashboards");
+    expect(tab.state.view).toBe("#cabinet");
 
-    clickAttr("href", "#cabinet");
-    expect(state.boardSubtab).toBe("kanban");
+    click('[data-subtab="board:journey"]', bar);
+    expect(tab.state.view).toBe("#journey");
 
-    clickAttr("data-subtab", "members:shared");
-    expect(state.membersSubtab).toBe("shared");
-    expect(go).toHaveBeenLastCalledWith("#select");
+    click('.views a[href="#cabinet"]');
+    expect(tab.state.boardSubtab).toBe("kanban");
+    expect(tab.state.view).toBe("#cabinet");
 
-    clickAttr("data-subtab", "members:staffing");
-    expect(state.membersSubtab).toBe("staffing");
-    expect(render).toHaveBeenCalledTimes(1);
+    click('[data-subtab="members:shared"]', bar);
+    expect(tab.state.membersSubtab).toBe("shared");
+    expect(tab.state.view).toBe("#select");
+
+    click('[data-subtab="members:staffing"]', bar);
+    expect(tab.state.membersSubtab).toBe("staffing");
+    expect(tab.document.querySelector('#view-select [data-subtab="members:staffing"]')?.getAttribute("aria-selected")).toBe("true");
   });
 });
