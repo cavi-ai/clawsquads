@@ -108,10 +108,9 @@ function renderJsonBrief(text) {
   if (!parsed || typeof parsed !== "object") return "";
   if (Array.isArray(parsed)) {
     if (!parsed.length) return '<p class="cbrief-lead"><span class="dim">Empty list</span></p>';
-    var html = renderJsonBriefValue(parsed);
     return parsed.length > 4
       ? renderJsonBriefValue(parsed.slice(0, 3)) + '<details class="cbrief-more"><summary>Show ' + (parsed.length - 3) + " more</summary>" + renderJsonBriefValue(parsed.slice(3)) + "</details>"
-      : html;
+      : renderJsonBriefValue(parsed);
   }
   var keys = Object.keys(parsed);
   if (keys.length <= 4) return renderJsonBriefObject(parsed);

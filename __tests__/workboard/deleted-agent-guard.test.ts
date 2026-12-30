@@ -19,10 +19,10 @@ import { runWorkflowStart } from "../../src/workflow/workboard-workflow.js";
 function manifest(): SquadManifest {
   return {
     schemaVersion: 1,
-    id: "career",
-    sharedDir: "/srv/squads/career/shared",
-    privateRoot: "/srv/squads/career/private",
-    coordinator: { id: "margaret" },
+    id: "publishing",
+    sharedDir: "/srv/squads/publishing/shared",
+    privateRoot: "/srv/squads/publishing/private",
+    coordinator: { id: "editor" },
     specialists: [{ id: "rev-deleted" }],
     ephemerals: [],
     sandbox: { enabled: false },
@@ -35,14 +35,14 @@ function manifest(): SquadManifest {
   };
 }
 
-const configWithoutRev = { agents: { list: [{ id: "margaret" }] } };
+const configWithoutRev = { agents: { list: [{ id: "editor" }] } };
 
 describe("deleted host agent dispatch guard", () => {
   it("flags agents absent from a declared host registry and allows undeclared registries", () => {
     expect(deletedHostAgentReason({}, "rev-deleted")).toBeUndefined();
-    expect(deletedHostAgentReason(configWithoutRev, "margaret")).toBeUndefined();
+    expect(deletedHostAgentReason(configWithoutRev, "editor")).toBeUndefined();
     expect(deletedHostAgentReason(configWithoutRev, "rev-deleted")).toContain('"rev-deleted"');
-    expect(deletedHostAgentReason({ agents: { entries: { margaret: {} } } }, "rev-deleted")).toContain("no longer configured in OpenClaw");
+    expect(deletedHostAgentReason({ agents: { entries: { editor: {} } } }, "rev-deleted")).toContain("no longer configured in OpenClaw");
   });
 
   it("refuses squad_assign when target agent was deleted from OpenClaw config", async () => {
@@ -57,12 +57,12 @@ describe("deleted host agent dispatch guard", () => {
     } as unknown as OpenClawPluginApi;
     registerSquadWorkboardTools(api, {
       readHostConfig: () => configWithoutRev,
-      squadForMember: (m) => (m === "margaret" || m === "rev-deleted" ? squad : null),
+      squadForMember: (m) => (m === "editor" || m === "rev-deleted" ? squad : null),
       squadIds: () => [squad.id],
       run,
     });
     await expect(
-      registered.get("squad_assign")!({ agentId: "margaret" }).execute("t1", { member: "rev-deleted", task: "Recover LinkedIn" }),
+      registered.get("squad_assign")!({ agentId: "editor" }).execute("t1", { member: "rev-deleted", task: "Recover catalog" }),
     ).rejects.toThrow(/no longer configured in OpenClaw/);
     expect(run).not.toHaveBeenCalled();
   });
@@ -72,8 +72,8 @@ describe("deleted host agent dispatch guard", () => {
     const createCard = vi.fn(async () => ({ ok: true as const, cardId: "c1" }));
     const startCard = vi.fn(async () => ({ ok: true as const }));
     const callGateway = vi.fn(async (method: string) => {
-      if (method === "workboard.cards.list") return { cards: [{ id: "c1", boardId: "career", status: "blocked", agentId: "rev-deleted", updatedAt: 10 }] };
-      if (method === "workboard.cards.get") return { card: { id: "c1", boardId: "career", status: "blocked", agentId: "rev-deleted", updatedAt: 10 } };
+      if (method === "workboard.cards.list") return { cards: [{ id: "c1", boardId: "publishing", status: "blocked", agentId: "rev-deleted", updatedAt: 10 }] };
+      if (method === "workboard.cards.get") return { card: { id: "c1", boardId: "publishing", status: "blocked", agentId: "rev-deleted", updatedAt: 10 } };
       throw new Error(`unexpected ${method}`);
     });
     const deps = {
@@ -135,7 +135,7 @@ describe("deleted host agent dispatch guard", () => {
     registerOpsCommands(branch("clawsquads") as unknown as CliCommand, ctx);
 
     await expect(
-      registered.get("assign")!({ manifest: manifestPath, member: "rev-deleted", task: "Recover LinkedIn" }),
+      registered.get("assign")!({ manifest: manifestPath, member: "rev-deleted", task: "Recover catalog" }),
     ).rejects.toThrow(/rev-deleted.*no longer configured in OpenClaw/);
     expect(run).not.toHaveBeenCalled();
   });
@@ -152,11 +152,11 @@ describe("deleted host agent dispatch guard", () => {
     } as unknown as WorkboardPort;
 
     const result = await pingMembers(squad, vi.fn(async () => ({ code: 0, stdout: "[]", stderr: "" })), configWithoutRev, { workboard });
-    expect(result.created).toEqual([{ member: "margaret", cardId: "card-margaret" }]);
+    expect(result.created).toEqual([{ member: "editor", cardId: "card-editor" }]);
     expect(result.failed).toEqual([
       { member: "rev-deleted", error: expect.stringMatching(/rev-deleted.*no longer configured in OpenClaw/) },
     ]);
-    expect(created).toEqual(["margaret"]);
+    expect(created).toEqual(["editor"]);
   });
 
   it("refuses runWorkflowStartAction with direct engine before invoking the adapter when a step runner was deleted", async () => {

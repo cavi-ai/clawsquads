@@ -19,6 +19,7 @@ import { isDeepStrictEqual } from "node:util";
 import { commandErrorMessage, type ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
+import { authorizedSharedIds, type SquadRegistry } from "../squad/squad-registry.js";
 import { backingAgentId } from "../profiles/ephemeral/ephemeral-backing.js";
 import { readSquadStamp } from "./squad-stamp.js";
 import type { SessionUsage } from "./ledger-types.js";
@@ -42,6 +43,7 @@ const MAX_SAMPLES_PER_CALL = 20;
 const RETRY_FAILED_AFTER_MS = 60 * 60 * 1000;
 
 export type LedgerSamplerDeps = {
+  registry?: Pick<SquadRegistry, "byMember">;
   run: ClawCommandRunner;
   store: Ledger;
   now: () => number;
@@ -340,6 +342,7 @@ export function createLedgerSampler(deps: LedgerSamplerDeps) {
   function sampleCards(manifest: SquadManifest, cards: readonly FinishedCard[]): Promise<SampleCardsResult> {
     const memberIds = new Set([
       ...listFirstClassMembers(manifest).map((m) => m.id),
+      ...(deps.registry ? authorizedSharedIds(deps.registry, manifest) : []),
       ...manifest.ephemerals.flatMap((e) => [e.id, backingAgentId(manifest.id, e.id)]),
     ]);
     const eligible = new Map<string, FinishedCard>();

@@ -1,7 +1,7 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
 import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
-import { acceptRequest, assignmentSession, createWorkFeedback, workSection } from "./session-work.js";
+import { acceptRequest, assignmentSession, createWorkFeedback, startSessionWorkflow, workSection } from "./session-work.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 
@@ -364,11 +364,8 @@ function workflowsSection(view: SquadPanelView, squad: SquadPayload, refresh: ()
       wfStatus.classList.remove("cs-native-status--error");
       wfStatus.textContent = `Starting ${wf.name}…`;
       try {
-        const origin = await assignmentSession(view.ctx.host, view.ctx.props);
-        if (!view.isCurrent(seq)) return;
-        if (!view.ctx.host.connection.canWrite) throw new Error("You no longer have access to start workflows.");
-        const result = await view.ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId: squad.id, workflowId: wf.id, ...origin });
-        if (!view.isCurrent(seq)) return;
+        const result = await startSessionWorkflow(view.ctx, squad.id, wf.id, () => view.isCurrent(seq));
+        if (!result || !view.isCurrent(seq)) return;
         showWorkflowStart(wfStatus, result);
         refresh();
       } catch (error) {

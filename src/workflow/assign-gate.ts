@@ -9,14 +9,15 @@ import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
+import { activeSessionSquad, type SessionLookup } from "../workboard/squad-tool-context.js";
+import { isWorkboardSessionKey, memberSessionSquad } from "../squad/squad-registry.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
 import { approvalBinding, approvalKey, heldApproval, readBoardCards, workflowApprovalRequest, workflowRevision, type PendingWorkflowApproval } from "./workflow-run.js";
 
 /** Kept under the host's 15 second limit on an awaited before_tool_call hook. */
 const BOARD_READ_LIMIT_MS = 10_000;
 
-export type WorkflowAssignGateDeps = {
-  squadForMember: (memberId: string) => SquadManifest | undefined;
+export type WorkflowAssignGateDeps = SessionLookup & {
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
   readHostConfig?: () => unknown;
@@ -56,8 +57,9 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
       if (event.toolName !== "squad_assign") return undefined;
       const { member, workflow: workflowId, step: stepId } = (event.params ?? {}) as Record<string, unknown>;
       if (typeof member !== "string") return undefined;
-      // Resolve from the caller's squad (the board creating the card), falling back to target's home squad.
-      const manifest = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);
+      const caller = await activeSessionSquad(deps, ctx);
+      if (!caller && isWorkboardSessionKey(ctx.sessionKey)) return block("This session cannot assign work on this board.");
+      const manifest = caller ?? deps.squadForMember(member);
       if (manifest) {
         const now = (deps.now ?? Date.now)();
         const refusal = squadBudgetRefusal(manifest, deps.ledger, now, member, deps.squadForMember);
@@ -92,7 +94,10 @@ export function registerWorkflowAssignGate(api: OpenClawPluginApi, deps: Workflo
           ...workflowApprovalRequest(manifest.id, { workflowId: workflow.id, title: step.id, run: state.run, prompt: step.approval.prompt }),
           onResolution: (decision) => {
             if (decision !== "allow-once" && decision !== "deny") return;
-            const current = (ctx?.agentId ? deps.squadForMember(ctx.agentId) : undefined) ?? deps.squadForMember(member);
+            const home = ctx.agentId && deps.squadForMember(ctx.agentId);
+            const current = home && ctx.agentId
+              ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, manifest.id)
+              : caller ? undefined : deps.squadForMember(member);
             const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflowId);
             if (!latest || workflowRevision(latest) !== binding.revision) return;
             if (deps.ledger.listWorkflowApprovals(filter).filter((row) => row.step === step.id).at(-1)?.id !== previous) return;

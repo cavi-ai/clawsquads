@@ -158,7 +158,6 @@ export function mountNoticeView(
     const metaParts = [
       data.squadName ?? data.squadId,
       data.memberName ?? data.memberId,
-      data.cardId ? `card ${data.cardId}` : undefined,
     ].filter((part): part is string => Boolean(part));
     if (metaParts.length > 0) {
       card.append(el("div", "cs-native-notice__meta", metaParts.join(" · ")));

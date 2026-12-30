@@ -1,8 +1,8 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
-import type { ForSessionResponse, SquadStatusResponse, WorkflowsListResponse, WorkflowStartResponse } from "./payloads.js";
+import type { ForSessionResponse, SquadStatusResponse, WorkflowsListResponse } from "./payloads.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens } from "./dom.js";
-import { assignmentSession } from "./session-work.js";
+import { startSessionWorkflow } from "./session-work.js";
 
 type WorkflowStartFeedback = {
   pending: boolean;
@@ -118,15 +118,9 @@ export function mountWorkflowWidget(
           note.classList.remove("cs-native-status--error");
           note.textContent = `Starting ${wf.name}…`;
           try {
-            const origin = await assignmentSession(ctx.host, ctx.props);
-            if (disposed || ctx.signal.aborted || seq !== runSeq || feedback.get(wf.id) !== start) return;
-            if (!ctx.host.connection.canWrite) throw new Error("You no longer have access to start workflows.");
-            const result = await ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", {
-              squadId: squad.id,
-              workflowId: wf.id,
-              ...origin,
-            });
-            if (disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
+            const result = await startSessionWorkflow(ctx, squad.id, wf.id,
+              () => !disposed && !ctx.signal.aborted && seq === runSeq && feedback.get(wf.id) === start);
+            if (!result || disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
             showWorkflowStart(note, result);
           } catch (error) {
             if (disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;

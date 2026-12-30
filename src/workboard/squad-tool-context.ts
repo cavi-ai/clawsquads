@@ -89,16 +89,25 @@ export function cardStatus(card: Record<string, unknown> | undefined): SquadCard
 
 export type SquadToolContext = ReturnType<typeof squadToolContext>;
 
+export type SessionLookup = Pick<SquadWorkboardToolDeps, "squadForId" | "workboardSessionBoard" | "isAuthorizedConsumer"> & {
+  squadForMember: (id: string) => SquadManifest | null | undefined;
+  squadIds?: () => string[];
+};
+
+export async function activeSessionSquad(deps: SessionLookup, ctx: { agentId?: string; sessionKey?: string }) {
+  const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
+  if (ctx.agentId) {
+    const home = deps.squadForMember(ctx.agentId);
+    return home ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, nativeBoard) : null;
+  }
+  const sid = nativeBoard === undefined ? resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds?.()) : nativeBoard;
+  return sid ? deps.squadForId?.(sid) ?? null : null;
+}
+
 /** The runner, the caller's active squad and that squad's board port, built once per registration. */
 export function squadToolContext(deps: SquadWorkboardToolDeps) {
   const run = deps.run ?? defaultWorkboardRunner();
-  const activeSquad = async (ctx: { agentId?: string; sessionKey?: string }): Promise<SquadManifest | null> => {
-    const nativeBoard = await lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
-    const home = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
-    if (ctx.agentId) return home ? memberSessionSquad(home, ctx.agentId, ctx.sessionKey, deps, nativeBoard) : null;
-    const sid = nativeBoard === undefined ? resolveSessionSquadId(ctx.sessionKey, deps.squadForId, deps.squadIds()) : nativeBoard;
-    return sid ? deps.squadForId?.(sid) ?? null : null;
-  };
+  const activeSquad = (ctx: { agentId?: string; sessionKey?: string }) => activeSessionSquad(deps, ctx);
   const portFor = (manifest: SquadManifest | null) =>
     resolveBoardPort(manifest, {
       run,

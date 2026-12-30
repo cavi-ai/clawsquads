@@ -3,6 +3,8 @@
 import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
 import { boardPortFor, resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import { resumeDirectWorkflow, runDirectWorkflow, validateDirectWorkflow } from "../direct/direct-runner.js";
+import { directRunBinding, directRunStale, loadDirectWorkflowRun } from "../direct/direct-state.js";
+import { submitPendingDecision } from "../approval-prompt.js";
 import type {
   WorkflowEngineAdapter,
   WorkflowEngineCompatibility,
@@ -81,6 +83,18 @@ export const directEngineAdapter: WorkflowEngineAdapter = {
     const runId = typeof ctx.args?.runId === "string" ? ctx.args.runId.trim() : "";
     if (!runId) {
       return { ok: false, engine: "direct", errors: ["direct engine resume requires runId"] };
+    }
+    const deps = ctx.panelDeps;
+    if (deps?.ledger && !deps.approvalVia && ctx.manifest.modelRouting !== "local-only") {
+      const state = await loadDirectWorkflowRun(ctx.manifest.id, runId, ctx.stateDir);
+      if (state?.status === "needs_approval" && state.workflowId === ctx.workflow.id &&
+          state.pendingApproval && state.pendingApproval.stepId === ctx.stepId &&
+          !directRunStale(state, directRunBinding(ctx.manifest, ctx.workflow))) {
+        const submitted = await submitPendingDecision(deps, ctx.manifest.id, {
+          ...state.pendingApproval, runId, run: state.run, workflowId: state.workflowId, requestedAt: state.updatedAt, stale: false,
+        }, ctx.approved);
+        if (submitted) return submitted.ok ? { ...submitted, engine: "direct", status: "needs_approval" } : { ...submitted, engine: "direct" };
+      }
     }
     const callGateway = ctx.callGateway ?? ctx.panelDeps?.callGateway;
     const hostConfig = ctx.hostConfig ?? ctx.panelDeps?.readHostConfig?.();

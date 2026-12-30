@@ -188,6 +188,10 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       {
         run,
         callGateway: ctx.directGateway,
+        resolveWorkflowPrompt: ctx.directGateway && (async (id, approved) => {
+          await ctx.directGateway!("approval.resolve", { kind: "plugin", id, decision: approved ? "allow-once" : "deny" },
+            { scopes: ["operator.approvals"], fallbackToCli: false });
+        }),
         readAgentSkills,
         readModelCatalog: async (agentId) => {
           if (agentId) return listHostModelsFull(run, { agentId, callGateway: ctx.directGateway });

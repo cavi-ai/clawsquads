@@ -1,0 +1,53 @@
+import { expect, it } from "vitest";
+import { sessionGateway } from "../helpers/session-gateway.js";
+import type { SquadStatusResponse } from "../../src/control-ui/native/payloads.js";
+import { DatabaseSync } from "node:sqlite";
+
+it("refuses a rotated workflow session before creating any card", async () => {
+  const { call, session, ledgerPath, decide, diagnostics } = await sessionGateway();
+  const squadId = "studio";
+  const status = () => call<SquadStatusResponse>("clawsquads.squad.status", { squadId });
+  const before = await status();
+  expect(before.squad?.name).toBe("Studio Ops");
+  expect(before.squad?.live?.cardsBlocked).toBe(0);
+  expect(before.squad?.live?.cardsReview).toBe(1);
+  const { entry } = await call<{ entry: typeof session }>("sessions.reset", { key: session.sessionKey });
+  expect([entry.sessionId, entry.lifecycleRevision]).not.toEqual([session.sessionId, session.lifecycleRevision]);
+  await expect(call("clawsquads.workflow.start", { squadId, workflowId: "publish", session }))
+    .rejects.toThrow(/could not verify this conversation/i);
+  const after = await status();
+  expect(after.squad?.live?.cardsBlocked).toBe(0);
+  expect(after.squad?.pendingApprovals).toEqual([]);
+  const describe = async () => (await call<{ session: typeof session }>("sessions.describe",
+    { key: session.sessionKey, agentId: session.agentId })).session;
+  await expect.poll(describe, { timeout: 10_000 }).toMatchObject({
+    sessionId: entry.sessionId, lifecycleRevision: entry.lifecycleRevision,
+  });
+  const next = await describe();
+  await call("clawsquads.workflow.start", { squadId, workflowId: "publish", session: {
+    ...session, sessionId: next.sessionId, lifecycleRevision: next.lifecycleRevision,
+  } });
+  try {
+    await expect.poll(() => call("plugin.approval.list"), { timeout: 10_000 })
+      .toMatchObject([{ request: { pluginId: "clawsquads", sessionKey: session.sessionKey } }]);
+  } catch (error) {
+    throw new Error(`${diagnostics()}\n${JSON.stringify((await status()).squad?.pendingApprovals)}`, { cause: error });
+  }
+  const gate = (await status()).squad?.pendingApprovals?.[0];
+  expect(gate?.approvalId).toBeTruthy();
+  if (!gate || gate.runId) throw new Error("Expected a board approval");
+  const { workflowId, stepId, run, revision, cardId, updatedAt } = gate;
+  const target = { workflowId, stepId, run, revision, cardId, updatedAt };
+  await expect(call("clawsquads.workflow.approve", { ...target, squadId })).rejects.toThrow(/active request in OpenClaw/);
+  await expect(decide({ ...target, updatedAt: updatedAt + 1 })).rejects.toThrow(/out of date/);
+  expect(await call("plugin.approval.list")).toMatchObject([{ id: gate.approvalId }]);
+  expect(await decide(target)).toMatchObject({ ok: true, decisionSent: true });
+  expect(await call("plugin.approval.list")).toEqual([]);
+  const db = new DatabaseSync(ledgerPath, { readOnly: true });
+  try {
+    await expect.poll(() => db.prepare("SELECT decision, via FROM workflow_approvals WHERE squad = 'studio'").all(),
+      { timeout: 15_000 }).toEqual([{ decision: "approved", via: "prompt" }]);
+  } finally {
+    db.close();
+  }
+}, 120_000);

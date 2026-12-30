@@ -6,7 +6,7 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js"
 import type { WorkboardPort } from "../host/host-port.js";
 import { deletedHostAgentReason, usesOpenShellHandoff } from "../host/host-sandbox.js";
 import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
-import { isAuthorizedSharedRef } from "../squad/squad-registry.js";
+import { isAuthorizedSharedRef, isWorkboardSessionKey } from "../squad/squad-registry.js";
 import { cliGitPort } from "../host/git-port.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
@@ -155,9 +155,13 @@ async function workspaceLeavesProjects(manifest: SquadManifest, workspacePath: s
 async function assignTarget(tools: SquadToolContext, ctx: OpenClawPluginToolContext, input: SquadAssignInput) {
   const { deps, run } = tools;
   const targetMember = input.member ?? "";
+  const callerSquad = await tools.activeSquad(ctx);
+  if (!callerSquad && isWorkboardSessionKey(ctx.sessionKey)) {
+    throw new SquadToolError("This session cannot assign work on this board.");
+  }
   const homeManifest = deps.squadForMember(targetMember);
   if (!homeManifest) {
-    const lane = ctx.agentId ? deps.squadForMember(ctx.agentId)?.ephemerals.find((entry) => entry.id === input.member) : undefined;
+    const lane = callerSquad?.ephemerals.find((entry) => entry.id === input.member);
     if (lane) {
       throw new SquadToolError(`${JSON.stringify(lane.id)} is a lane of your squad, not a standing member, so it cannot hold a card. Start it with sessions_spawn and label "eph:${lane.id}".`);
     }
@@ -167,7 +171,6 @@ async function assignTarget(tools: SquadToolContext, ctx: OpenClawPluginToolCont
       : NO_SQUADS;
     throw new SquadToolError(text);
   }
-  const callerSquad = ctx.agentId ? deps.squadForMember(ctx.agentId) : null;
   const requestedBoard = input.board?.trim();
   let manifest = homeManifest;
   let isSharedDispatch = false;
@@ -334,6 +337,13 @@ async function assignCard(
   };
 }
 
+export async function assignSquadTask(tools: SquadToolContext, ctx: OpenClawPluginToolContext, input: SquadAssignInput) {
+  const target = await assignTarget(tools, ctx, input);
+  const assign = () => assignCard(tools, ctx, input, target);
+  const workflow = listWorkflows(target.manifest).find(({ id }) => id === input.workflow);
+  return workflow ? withWorkflowRunLock(target.manifest.id, workflow.id, assign) : assign();
+}
+
 export function registerSquadAssignTool(api: OpenClawPluginApi, tools: SquadToolContext): void {
   api.registerTool(
     (ctx) => ({
@@ -342,13 +352,7 @@ export function registerSquadAssignTool(api: OpenClawPluginApi, tools: SquadTool
       description:
         'Assign a Workboard card to a standing member of your squad. For a workflow step, give workflow and step. Workboard holds steps that require approval. Look up the returned card id with squad_card_status in a later turn. Start on-demand profiles with sessions_spawn and label "eph:<id>".',
       parameters: squadAssignParameters(),
-      async execute(_toolCallId, params) {
-        const input = params as SquadAssignInput;
-        const target = await assignTarget(tools, ctx, input);
-        const assign = () => assignCard(tools, ctx, input, target);
-        const workflow = listWorkflows(target.manifest).find(({ id }) => id === input.workflow);
-        return workflow ? withWorkflowRunLock(target.manifest.id, workflow.id, assign) : assign();
-      },
+      execute: (_toolCallId, params) => assignSquadTask(tools, ctx, params as SquadAssignInput),
     }),
     { name: "squad_assign" },
   );
