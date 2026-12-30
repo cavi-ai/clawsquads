@@ -10,6 +10,7 @@ import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { withWriteLock } from "../../src/memory/fact-file.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { parseStepCardNotes } from "../../src/squad/squad-workflow.js";
 import { cardOutcome } from "../../src/workboard/card-outcome.js";
 import { createBoardAdapterRegistry } from "../../src/workboard/board-adapter.js";
 import {
@@ -20,7 +21,7 @@ import {
   resolveBoardAdapterId,
   resolveBoardPort,
 } from "../../src/workboard/adapters/index.js";
-import { WORKFLOW_APPROVAL_LABEL, workflowCardKey } from "../../src/workflow/workflow-run.js";
+import { buildWorkflowStepCardSpec, WORKFLOW_APPROVAL_LABEL, workflowCardHandoff, workflowCardKey } from "../../src/workflow/workflow-run.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 
 const dirs: string[] = [];
@@ -153,6 +154,86 @@ describe("squad-internal board store & WorkboardPort contract", () => {
     expect(r.ok && (r.value.metadata as { automation?: { summary?: string } }).automation?.summary).toBe("finished-by-lead");
     expect(c.ok && c.value.status).toBe("done");
     expect(c.ok && (c.value.metadata as { automation?: { summary?: string } }).automation?.summary).toBe("finished-by-dev");
+  });
+
+  it("keeps a text-only parent blocked until a retry delivers its result", async () => {
+    const dir = await makeTempDir("cs-ib-result-");
+    const prompts: string[] = [];
+    const port = createInternalBoardPort({
+      stateDir: dir,
+      run: async (args) => {
+        prompts.push(args[args.indexOf("--message") + 1]!);
+        if (prompts.length === 1) return agentOk("Blocked: missing repository access.");
+        return agentOk("Access restored. The old report said “Blocked: no access”.");
+      },
+    });
+    const boardId = "os-board";
+    const root = await port.createCard({ boardId, agentId: "lead", title: "Plan", priority: "normal" });
+    if (!root.ok) throw new Error(root.errors.join("; "));
+    const id = root.value.cardId;
+    const child = await port.createCard({ boardId, agentId: "dev", title: "Build", priority: "normal", parents: [id] });
+    if (!child.ok) throw new Error(child.errors.join("; "));
+
+    expect(await port.startCard(id)).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(boardId);
+    const blocked = await port.showCard(id);
+    expect(blocked).toMatchObject({ ok: true, value: { status: "blocked", execution: { error: "missing repository access." } } });
+    expect(blocked.ok && cardOutcome(blocked.value).result).toContain("missing repository access.");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Blocked:");
+    expect(await port.showCard(child.value.cardId)).toMatchObject({ ok: true, value: { status: "todo" } });
+    expect((await port.startCard(child.value.cardId)).ok).toBe(false);
+
+    expect(await port.moveCard({ id, status: "todo" })).toMatchObject({ ok: true });
+    expect(await port.startCard(id)).toMatchObject({ ok: true });
+    await drainInternalBoardRuns(boardId);
+    expect(prompts).toHaveLength(3);
+    expect(await port.showCard(id)).toMatchObject({ ok: true, value: { status: "done" } });
+    expect(await port.showCard(child.value.cardId)).toMatchObject({ ok: true, value: { status: "done" } });
+  });
+
+  it.each(["delegate", "context"] as const)("uses the selected board's %s instructions even without file transfers", async (mode) => {
+    const dir = await makeTempDir("cs-ib-notes-");
+    const manifest = makeManifest(dir, { sandbox: { enabled: false } });
+    const workflow = manifest.workflows![0]!;
+    const step = { ...workflow.steps[0]!, ephemeral: "scout", ...(mode === "context" ? { ephemeralMode: mode } : {}) };
+    const render = (config: unknown) => {
+      const handoff = workflowCardHandoff(manifest, workflow, config);
+      const card = buildWorkflowStepCardSpec({ manifest, workflow, step, parents: [], run: 1, handoff });
+      if (!card.ok) throw new Error(card.errors.join("; "));
+      return card.spec.notes!;
+    };
+    const local = render({ plugins: { entries: { workboard: { enabled: false } } } });
+    const native = render({});
+    expect(local).not.toMatch(/workboard_(?:complete|block)|claim token|squad_handoff/);
+    expect(local).toContain("Workflow folder:");
+    expect(native).toContain("workboard_complete");
+    expect(native).toContain("workboard_block");
+    expect(parseStepCardNotes(local)).toEqual(parseStepCardNotes(native));
+    expect(parseStepCardNotes(local)).toMatchObject({ profile: "scout", ...(mode === "context" ? { ephemeralMode: mode } : {}) });
+  });
+
+  it("keeps OpenShell handoff receipts on the parent of a delegated lane", async () => {
+    const dir = await makeTempDir("cs-ib-lane-");
+    const manifest = makeManifest(dir, {
+      ephemerals: [{ id: "scout", purpose: "Review the plan" }],
+      workflows: [{ id: "ship", steps: [
+        { id: "plan", title: "Plan", runner: "lead", outputs: ["brief.md"] },
+        { id: "review", title: "Review", runner: "lead", ephemeral: "scout", needs: ["plan"], inputs: ["brief.md"], outputs: ["review.md"] },
+      ] }],
+    });
+    const workflow = manifest.workflows![0]!;
+    const card = buildWorkflowStepCardSpec({
+      manifest, workflow, step: workflow.steps[1]!, parents: ["plan-id"], run: 1,
+      handoff: workflowCardHandoff(manifest, workflow, {}),
+    });
+    if (!card.ok) throw new Error(card.errors.join("; "));
+    expect(card.spec).toMatchObject({
+      agentId: "lead", handoffInputs: ["brief.md"], handoffOutputs: { text: ["review.md"], references: [] },
+    });
+    expect(card.spec.notes).toContain('label exactly "eph:scout"');
+    expect(card.spec.notes).toContain("squad_handoff");
+    expect(card.spec.notes).not.toMatch(/workboard_|claim token|Workflow folder:/);
   });
 
   it("blocks cards on failed agent runs and refuses to start approval-held cards", async () => {

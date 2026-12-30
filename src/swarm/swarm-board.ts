@@ -128,23 +128,52 @@ function mentionsStep(text: string, stepId: string): boolean {
 
 type StepFlags = { explicit: Map<string, SwarmStatus>; workerDone: Set<string>; verified: Set<string> };
 
-function applyMessage(plan: SwarmPlan, message: BoardMessage, flags: StepFlags, posted: Set<string>): void {
-  posted.add(message.agent);
+function verdictTargets(plan: SwarmPlan, message: BoardMessage, verifier: boolean): string[] {
+  const tag = TAG_RE.exec(message.text);
+  if (!tag) return [];
+  const after = message.text.slice(tag.index + tag[0].length);
+  if (TAG_RE.test(after)) return [];
+  if (!after.trim() && !verifier) {
+    const owned = plan.steps.filter((step) => step.worker === message.agent);
+    return owned.length === 1 ? [owned[0]!.id] : [];
+  }
+  if (message.text.slice(0, tag.index).trim() || !/^[ \t]/.test(after)) return [];
+  const body = after.trimStart();
+  const target = /^([a-z0-9][a-z0-9-]*)(?=[.,:;!?]?(?:\s|$))/i.exec(body)?.[1]?.toLowerCase();
+  const namedStep = target && plan.steps.some((step) => step.id === target);
+  // A worker can explicitly report a list of its own completed steps in one handoff.
+  // A verifier must address one check at a time, regardless of who owns the other steps.
+  const list = !namedStep && !verifier && message.tag === "done"
+    ? /^completed ([a-z0-9-]+(?: and [a-z0-9-]+)+)(?: @[a-z0-9_-]+)*[.!]?\s*$/i.exec(body.split("\n", 1)[0]!)?.[1]
+    : undefined;
+  const ids = list ? list.toLowerCase().split(" and ") : target ? [target] : [];
+  const eligible = ids.every((id) => plan.steps.some((step) => step.id === id && (verifier ? step.check : step.worker === message.agent)));
+  return eligible ? ids : [];
+}
+
+function applyVerdict(plan: SwarmPlan, message: BoardMessage, flags: StepFlags, verifier: boolean): void {
+  for (const id of verdictTargets(plan, message, verifier)) {
+    if (message.tag === "blocked") {
+      flags.workerDone.delete(id);
+      flags.verified.delete(id);
+      flags.explicit.set(id, "blocked");
+    } else if (verifier) {
+      if (flags.workerDone.has(id)) flags.verified.add(id);
+    } else {
+      flags.workerDone.add(id);
+      flags.verified.delete(id);
+      flags.explicit.set(id, "done");
+    }
+  }
+}
+
+function applyProgress(plan: SwarmPlan, message: BoardMessage, flags: StepFlags): void {
   const mine = plan.steps.filter((step) => step.worker === message.agent);
-  const named = plan.steps.filter((step) => mentionsStep(message.text, step.id));
   if (!mine.length) return;
+  const named = plan.steps.filter((step) => mentionsStep(message.text, step.id));
   const own = named.filter((step) => step.worker === message.agent);
-  const targets = named.length ? own : message.tag && mine.length !== 1 ? [] : mine;
-  for (const step of targets) {
-    if (message.tag === "done") {
-      flags.workerDone.add(step.id);
-      flags.verified.delete(step.id);
-      flags.explicit.set(step.id, "done");
-    } else if (message.tag === "blocked") {
-      flags.workerDone.delete(step.id);
-      flags.verified.delete(step.id);
-      flags.explicit.set(step.id, "blocked");
-    } else if (flags.explicit.get(step.id) === "blocked") {
+  for (const step of named.length ? own : mine) {
+    if (flags.explicit.get(step.id) === "blocked") {
       flags.explicit.set(step.id, "working");
       flags.workerDone.delete(step.id);
     } else if (!flags.explicit.has(step.id) && (step.needs.every((need) => flags.explicit.get(need) === "done") || own.length)) {
@@ -233,12 +262,10 @@ export function foldSwarmBoard(plan: SwarmPlan, workers: readonly Pick<SwarmWork
     if (!known.has(message.agent)) unknown.add(message.agent);
     const seen = counts.get(message.agent) ?? { messages: 0 };
     counts.set(message.agent, { messages: seen.messages + 1, lastSeq: message.seq, ...(message.tag ? { tag: message.tag } : seen.tag ? { tag: seen.tag } : {}) });
-    if (verifierNames.has(message.agent)) {
-      posted.add(message.agent);
-      applyVerifier(plan, message, flags);
-    } else {
-      applyMessage(plan, message, flags, posted);
-    }
+    posted.add(message.agent);
+    const verifier = verifierNames.has(message.agent);
+    if (message.tag) applyVerdict(plan, message, flags, verifier);
+    else if (!verifier) applyProgress(plan, message, flags);
     for (const line of message.text.split("\n")) {
       const match = SCREENSHOT_RE.exec(line);
       if (!match) continue;
@@ -287,23 +314,6 @@ export function foldSwarmBoard(plan: SwarmPlan, workers: readonly Pick<SwarmWork
     progress: { done: steps.filter((step) => step.status === "done").length, total: steps.length },
     threads, workers: workerStates, steps, feed, eventCount: messages.length, screenshots, rejected, warnings,
   };
-}
-
-function applyVerifier(plan: SwarmPlan, message: BoardMessage, flags: StepFlags): void {
-  if (!message.tag) return;
-  const gated = plan.steps.filter((step) => step.check);
-  const named = plan.steps.filter((step) => mentionsStep(message.text, step.id));
-  const pending = gated.filter((step) => flags.workerDone.has(step.id) && !flags.verified.has(step.id));
-  const targets = named.length ? named.filter((step) => step.check) : pending.length === 1 ? pending : [];
-  for (const step of targets) {
-    if (message.tag === "done") {
-      if (flags.workerDone.has(step.id)) flags.verified.add(step.id);
-    } else {
-      flags.verified.delete(step.id);
-      flags.workerDone.delete(step.id);
-      flags.explicit.set(step.id, "blocked");
-    }
-  }
 }
 
 function verifierStatus(steps: readonly SwarmStepState[], gated: ReadonlySet<string>, flags: StepFlags, tag: BoardTag | undefined, posted: boolean): SwarmStatus {

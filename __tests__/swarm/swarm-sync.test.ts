@@ -99,11 +99,62 @@ describe("board parsing", () => {
 });
 
 describe("status derivation", () => {
+  it("resolves a terminal tag by sole worker ownership but never guesses the verifier's target", async () => {
+    const { runDir } = await exported("worker-target");
+    board(runDir, [
+      { agent: "director", text: "[done] brief" },
+      { agent: "composer", text: "Track ready [done]" },
+      { agent: "verifier", text: "Looks good [done]" },
+      { agent: "visuals", text: "Render failed [blocked]" },
+    ]);
+    const result = await state(runDir);
+    expect(byId(result.steps, "audio").awaitingVerification).toBe(true);
+    expect(byId(result.steps, "scenes").status).toBe("blocked");
+  });
+
+  it("applies each worker or verifier tag only to its explicit target", async () => {
+    const { manifest, runDir } = await exported("targeted", { workflows: [{
+      id: "handoff", steps: [
+        { id: "research", title: "Research", runner: "composer", check: "Verify sources" },
+        { id: "build", title: "Build", runner: "composer", check: "Run tests" },
+      ],
+    }] });
+    const first = { agent: "composer", text: "[done] research ready, see build.md" };
+    board(runDir, [first]);
+    const started = await state(runDir);
+    expect(byId(started.steps, "research").awaitingVerification).toBe(true);
+    expect(byId(started.steps, "build").awaitingVerification).toBe(false);
+    const finished = [first, { agent: "composer", text: "[done] build ready" }];
+    board(runDir, [...finished, { agent: "verifier", text: "[done] research passed, build still needs verification" }]);
+    const verified = await ingestSwarmRun(manifest, runDir);
+    expect(verified).toMatchObject({ ok: true, squad: { completedSteps: ["research"], blockedSteps: [] } });
+    board(runDir, [...finished, { agent: "verifier", text: "[blocked] build needs research @composer" }]);
+    const blocked = await state(runDir);
+    expect(byId(blocked.steps, "research").awaitingVerification).toBe(true);
+    expect(byId(blocked.steps, "build").status).toBe("blocked");
+    for (const text of ["[done] build.md uploaded", "[done] @research", "[done] build [blocked] research"]) {
+      board(runDir, [...finished, { agent: "verifier", text }]);
+      expect((await state(runDir)).steps.every((step) => step.awaitingVerification)).toBe(true);
+    }
+  });
+
   it("withholds completion when a worker reports done before its prerequisite", async () => {
     const { manifest, runDir } = await exported("blocked-parent");
     board(runDir, [{ agent: "director", text: "[blocked] brief" }, { agent: "visuals", text: "[done] scenes" }]);
     expect(byId((await state(runDir)).steps, "scenes")).toMatchObject({ status: "waiting" });
     expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({ ok: true, squad: { completedSteps: [], blockedSteps: ["brief"] } });
+  });
+
+  it("treats completed as a step ID when it names a declared step", async () => {
+    const { manifest, runDir } = await exported("completed-step", { workflows: [{
+      id: "handoff", steps: [
+        { id: "completed", title: "Summarize completed work", runner: "composer" },
+        { id: "research", title: "Research", runner: "composer" },
+        { id: "build", title: "Build", runner: "composer" },
+      ],
+    }] });
+    board(runDir, [{ agent: "composer", text: "[done] completed research and build." }]);
+    expect(await ingestSwarmRun(manifest, runDir)).toMatchObject({ ok: true, squad: { completedSteps: ["completed"] } });
   });
 
   it("walks a board from waiting to done through blocked, re-work and verifier gates", async () => {

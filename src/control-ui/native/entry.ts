@@ -16,7 +16,7 @@ export function activate(host: ControlUiHost) {
     host.ui.registerPanel({
       id: "squad",
       label: "Squad",
-      mount: (container, ctx) => mountSquadPanel(container, ctx),
+      mount: (container, ctx) => mountSquadPanel(container, ctx, host),
     }),
     host.ui.registerAccessory({
       id: "squad-chip",

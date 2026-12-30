@@ -1,39 +1,11 @@
 // Native Control UI notice view for ClawSquads chat notifications (`squad-notice@1`).
 // Uses only DOM primitives and host-provided components; zero bare runtime imports or innerHTML.
 import type { ControlUiComponentHandle, ControlUiHost, ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
+import { NOTICE_TONES, type NoticeTone, type NoticeBlock, type SquadNoticeData } from "../../notice-contract.js";
 import { el } from "./dom.js";
+import { openSquadNotice } from "./squad-navigation.js";
 
-export const SQUAD_NOTICE_VIEW_ID = "squad-notice";
-export const SQUAD_NOTICE_VIEW_VERSION = 1;
-
-type NoticeTone = "info" | "success" | "warning" | "danger" | "neutral";
-
-type NoticeBlock =
-  | { type: "heading"; level: 1 | 2 | 3; text: string }
-  | { type: "paragraph"; text: string }
-  | { type: "list"; ordered: boolean; items: string[] }
-  | { type: "table"; headers: string[]; rows: string[][] }
-  | { type: "code"; lang?: string; text: string };
-
-type NoticeSection = {
-  label?: string;
-  blocks: NoticeBlock[];
-};
-
-type SquadNoticeData = {
-  version?: number;
-  kind?: string;
-  tone?: NoticeTone;
-  status?: string;
-  title?: string;
-  summary?: string;
-  squadId?: string;
-  squadName?: string;
-  memberId?: string;
-  memberName?: string;
-  cardId?: string;
-  sections?: NoticeSection[];
-};
+export { SQUAD_NOTICE_TYPE as SQUAD_NOTICE_VIEW_ID, SQUAD_NOTICE_VIEW_VERSION } from "../../notice-contract.js";
 
 type NoticeProps = {
   agentId: string;
@@ -42,8 +14,6 @@ type NoticeProps = {
   noticeType: string;
   data: Record<string, unknown>;
 };
-
-const VALID_TONES = new Set<NoticeTone>(["info", "success", "warning", "danger", "neutral"]);
 
 function appendInlineFormatted(parent: HTMLElement, text: string): void {
   const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/gu;
@@ -130,8 +100,8 @@ export function mountNoticeView(
   const render = (ctx: ControlUiViewContext<NoticeProps>) => {
     if (disposed) return;
     disposeHandles();
-    const data = ctx.props.data as SquadNoticeData;
-    const tone: NoticeTone = data.tone && VALID_TONES.has(data.tone) ? data.tone : "neutral";
+    const data = ctx.props.data as Partial<SquadNoticeData>;
+    const tone: NoticeTone = data.tone && NOTICE_TONES.includes(data.tone) ? data.tone : "neutral";
     const card = el("div", "cs-native-notice");
 
     const header = el("div", "cs-native-notice__header");
@@ -181,7 +151,8 @@ export function mountNoticeView(
     const openBtn = el("button", "cs-native-btn cs-native-btn--ghost", "Open Squad");
     openBtn.type = "button";
     openBtn.addEventListener("click", () => {
-      host.ui.openPanel("squad", { agentId: ctx.props.agentId, sessionKey: ctx.props.sessionKey });
+      if (disposed || ctx.signal.aborted) return;
+      openSquadNotice(host, ctx.props, data.kind === "proposal" ? undefined : data.squadId);
     });
     footer.append(openBtn);
     card.append(footer);

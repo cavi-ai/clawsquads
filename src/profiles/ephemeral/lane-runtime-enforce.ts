@@ -4,7 +4,6 @@
 // declares `tools.allow`, `tools.deny`, or `tools.rules`. Spawned ephemeral lanes get their
 // declared `tools.allow` / `tools.deny` / `tools.rules` enforced on both direct calls and proxied
 // `tool_call` / `dispatch_action` invocations without requiring `*-eph-*` backing agents.
-import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
 import type { SessionEntry } from "openclaw/plugin-sdk/session-store-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
@@ -17,10 +16,12 @@ import {
   TOOL_SEARCH_CONTROL_TOOLS,
   allowsMcpTools as allowsMcp,
   allowsSpawnCollectors,
-  matchesAnyToolPattern,
+  createToolDenyMatcher,
+  expandAllowlistWithMcp,
   matchesToolPattern,
   normalizeMcpToolName,
   normalizeRuntimeToolName,
+  policyAllowsTool,
   scopedPromptTools,
 } from "./ephemeral-profile.js";
 
@@ -60,8 +61,6 @@ export function toolPatternsOverlap(left: string, right: string): boolean {
   return (aPrefix.startsWith(bPrefix) || bPrefix.startsWith(aPrefix)) &&
     (aSuffix.endsWith(bSuffix) || bSuffix.endsWith(aSuffix));
 }
-
-const matchesAny = matchesAnyToolPattern;
 
 export type ActiveLane = { squadId: string; profileId: string; agentId?: string };
 export type LaneSpawnRequest = { requesterSessionKey: string; targetAgentId: string; squadId: string; profileId: string; label: string };
@@ -270,7 +269,8 @@ export function evaluateLaneToolCall(
   const lowered = normalizeRuntimeToolName(toolName);
   const allow = profile.tools?.allow;
   const deny = profile.tools?.deny;
-  if (matchesAny(toolName, deny)) {
+  const denied = createToolDenyMatcher(deny);
+  if (denied(toolName)) {
     return { allowed: false, reason: `Lane "${profile.id}" denies "${toolName}".` };
   }
   const args = evaluateToolArgRules(`Lane "${profile.id}"`, profile.tools?.rules, toolName, params);
@@ -284,12 +284,12 @@ export function evaluateLaneToolCall(
   }
   if (lowered === COLLECTOR_STRUCTURED_OUTPUT_TOOL) return { allowed: true };
   if (lowered === "tool_search" || lowered === "tool_describe") {
-    if (!allow?.length || allowsMcp(allow) || matchesAny(lowered, allow)) {
+    if (!allow?.length || allowsMcp(allow) || policyAllowsTool(lowered, allow, deny)) {
       return { allowed: true };
     }
     return { allowed: false, reason: `Lane "${profile.id}" does not allow MCP discovery tool "${toolName}".` };
   }
-  if (allow?.length && !matchesAny(toolName, allow)) {
+  if (allow?.length && !policyAllowsTool(toolName, allow, deny)) {
     return { allowed: false, reason: `Lane "${profile.id}" restricts tools to [${allow.join(", ")}]; "${toolName}" is not permitted.` };
   }
   return args;
@@ -302,10 +302,9 @@ export function resolveLaneToolsAllow(profile: SquadEphemeral): string[] | undef
   return scopedPromptTools(allow, profile.tools?.deny);
 }
 
-function resolveMemberToolsAllow(member: SquadFirstClassMember): string[] {
+function memberToolSelectors(member: SquadFirstClassMember): string[] {
   const collector = allowsSpawnCollectors(member.tools?.allow, member.tools?.deny) ? SWARM_COLLECTOR_TOOLS : [];
-  const allow = [...(member.tools?.allow ?? []), ...memberToolGrants(member), ...collector];
-  return scopedPromptTools(allow, member.tools?.deny);
+  return [...(member.tools?.allow ?? []), ...memberToolGrants(member), ...collector];
 }
 
 /** Prompt-level `toolsAllow` list for standing members that declare an explicit `tools.allow`. */
@@ -314,7 +313,7 @@ export function resolveDirectorToolsAllow(
   member: SquadFirstClassMember,
 ): string[] | undefined {
   if (!member.tools?.allow?.length) return undefined;
-  return resolveMemberToolsAllow(member);
+  return scopedPromptTools(memberToolSelectors(member), member.tools?.deny);
 }
 
 export function evaluateDirectorToolCall(
@@ -327,7 +326,8 @@ export function evaluateDirectorToolCall(
   const role = member.role ?? member.id;
   const lowered = normalizeRuntimeToolName(toolName);
   const deny = member.tools?.deny;
-  if (deny?.length && (matchesAny(toolName, deny) || !toolPolicy.createToolPolicyMatcher({ deny })(toolName))) {
+  const denied = createToolDenyMatcher(deny);
+  if (denied(toolName)) {
     return { allowed: false, reason: `As ${role}, "${toolName}" is denied by your manifest policy.` };
   }
   const args = evaluateHostToolArgRules(`As ${role}`, member.tools?.rules, toolName, params);
@@ -342,11 +342,8 @@ export function evaluateDirectorToolCall(
   }
   if (isSpawned && lowered === COLLECTOR_STRUCTURED_OUTPUT_TOOL) return { allowed: true };
   if (!hasAllow) return { allowed: true };
-  const allowed = resolveMemberToolsAllow(member);
-  if (
-    matchesAny(toolName, allowed) ||
-    (allowed.some((entry) => entry.startsWith("group:")) && toolPolicy.createToolPolicyMatcher({ allow: allowed })(toolName))
-  ) {
+  const allowed = expandAllowlistWithMcp(memberToolSelectors(member), deny);
+  if (policyAllowsTool(toolName, allowed, deny)) {
     return { allowed: true };
   }
   return {

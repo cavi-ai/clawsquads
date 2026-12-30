@@ -86,23 +86,24 @@
           "title": "Prepare UTM schema and conversion tracking spec",
           "runner": "analyst",
           "needs": ["brief"],
-          "ephemeral": "seo-auditor",
           "inputs": ["/squad/campaign/brief.md"],
-          "outputs": ["/squad/campaign/tracking-spec.md"]
+          "outputs": ["/squad/campaign/tracking-spec.md"],
+          "check": "Map the primary KPI to an event, trigger, reporting destination and verification method. Include the UTM naming rule and a worked link. Flag missing inputs."
         },
         {
           "id": "qa-check",
           "title": "Review messaging consistency and measurement plan",
           "runner": "lead",
+          "ephemeral": "seo-auditor",
           "needs": ["channel-plan", "copy-kit", "tracking-spec"],
           "inputs": ["/squad/campaign/channel-plan.md", "/squad/campaign/copy-kit.md", "/squad/campaign/tracking-spec.md"],
           "outputs": ["/squad/campaign/launch-checklist.md"],
-          "check": "Tone, CTAs, UTMs, and launch checklist verified."
+          "check": "Check landing copy, search intent, calls to action and tracking links against the channel plan and tracking specification. List broken links, missing inputs and any conversion checks still awaiting evidence."
         },
         {
           "id": "launch-handoff",
           "title": "Package the approved launch handoff",
-          "notes": "Record the approved copy, rollout, tracking links, checklist status, and any missing launch details. Give the operator the release packet for publication.",
+          "notes": "Record the approved copy, rollout, tracking links, checklist status and missing launch details. Give the operator the release packet for publication. Leave campaign activation to the operator.",
           "runner": "lead",
           "needs": ["channel-plan", "copy-kit", "tracking-spec", "qa-check"],
           "inputs": ["/squad/campaign/channel-plan.md", "/squad/campaign/copy-kit.md", "/squad/campaign/tracking-spec.md", "/squad/campaign/launch-checklist.md"],

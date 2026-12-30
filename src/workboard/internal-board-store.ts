@@ -13,7 +13,7 @@ import { loadInternalAttachment, missingRequiredOutputs, removeInternalAttachmen
 import { cardAssigneeGoneReason, deletedHostAgentReason } from "../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { atomicWrite, withWriteLock } from "../memory/fact-file.js";
-import { extractAgentReply } from "../runners/ask-coordinator.js";
+import { extractWorkerReply, WORKER_RESULT_INSTRUCTION } from "./worker-result.js";
 import { executionOwner } from "../runners/execution-owner.js";
 import { asRecord, fail } from "../values.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
@@ -132,7 +132,7 @@ function formatCardPrompt(card: WorkboardCardRecord, cards: readonly WorkboardCa
     return typeof summary === "string" && summary.trim() ? [`- ${parentId}${typeof parent?.title === "string" ? ` (${parent.title})` : ""}: ${clipSummary(summary.trim())}`] : [];
   });
   if (prior.length) lines.push(`Prior step results:\n${prior.join("\n")}`);
-  lines.push("Reply concisely with the result, including any file paths or verification output.");
+  lines.push("Reply concisely with the result, including any file paths or verification output.", WORKER_RESULT_INSTRUCTION);
   return lines.join("\n\n");
 }
 
@@ -192,7 +192,7 @@ async function runInternalCard(
       "agent", "--agent", agentId, "--session-key", bareKey,
       "--message", prompt, "--json", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS),
     ]);
-    const reply = extractAgentReply(res, `card ${cardId} (${agentId})`);
+    const reply = extractWorkerReply(res, `card ${cardId} (${agentId})`);
     outcome = "error" in reply ? { ok: false, error: reply.error } : { ok: true, text: reply.text };
   } catch (error) {
     outcome = { ok: false, error: formatErrorMessage(error) };

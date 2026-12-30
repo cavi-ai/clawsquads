@@ -172,6 +172,20 @@ export function matchesToolPattern(toolName: string, pattern: string): boolean {
 export const matchesAnyToolPattern = (toolName: string, patterns: readonly string[] | undefined): boolean =>
   Boolean(patterns?.some((pattern) => matchesToolPattern(toolName, pattern)));
 
+const isToolGroup = (entry: string) => normalizeRuntimeToolName(entry).startsWith("group:");
+
+/** Keep MCP pattern matching and delegate group membership to the host. */
+export function policyAllowsTool(name: string, allow: readonly string[], deny?: readonly string[]): boolean {
+  return matchesAnyToolPattern(name, allow) ||
+    (allow.some(isToolGroup) && toolPolicy.createToolPolicyMatcher({ allow: [...allow], deny: deny && [...deny] })(name));
+}
+
+export function createToolDenyMatcher(deny: readonly string[] | undefined): (name: string) => boolean {
+  if (!deny?.length) return () => false;
+  const permits = toolPolicy.createToolPolicyMatcher({ deny: [...deny] });
+  return (name) => matchesAnyToolPattern(name, deny) || !permits(name);
+}
+
 export const allowsMcpTools = (patterns: readonly string[] | undefined): boolean =>
   Boolean(patterns?.some((p) => p.includes("__") || p.trim() === "*"));
 
@@ -180,14 +194,9 @@ export function allowsSpawnCollectors(
   allow: readonly string[] | undefined,
   deny: readonly string[] | undefined,
 ): boolean {
-  const permits = toolPolicy.createToolPolicyMatcher({ deny: deny && [...deny] });
-  if (matchesAnyToolPattern("sessions_spawn", deny) || matchesAnyToolPattern("agents_wait", deny) ||
-      !permits("sessions_spawn") || !permits("agents_wait")) return false;
-  if (allow === undefined) return true;
-  return (
-    matchesAnyToolPattern("sessions_spawn", allow) ||
-    (allow.length > 0 && toolPolicy.createToolPolicyMatcher({ allow: [...allow] })("sessions_spawn"))
-  );
+  const denied = createToolDenyMatcher(deny);
+  if (denied("sessions_spawn") || denied("agents_wait")) return false;
+  return allow === undefined || policyAllowsTool("sessions_spawn", allow, deny);
 }
 
 export function expandMcpToolNames(list: readonly string[]): string[] {
@@ -198,13 +207,9 @@ export function expandMcpToolNames(list: readonly string[]): string[] {
 }
 
 export function scopedPromptTools(allow: readonly string[], deny: readonly string[] | undefined): string[] {
-  const kept = allow.filter((entry) => !matchesAnyToolPattern(entry, deny));
-  if (allowsMcpTools(kept)) {
-    for (const control of TOOL_SEARCH_CONTROL_TOOLS) {
-      if (!matchesAnyToolPattern(control, deny)) kept.push(control);
-    }
-  }
-  return expandMcpToolNames(kept);
+  const denied = createToolDenyMatcher(deny);
+  const expanded = allow.some(isToolGroup) ? toolPolicy.expandToolGroups([...allow]) : allow;
+  return expandAllowlistWithMcp(expanded, deny).filter((entry) => !denied(entry));
 }
 
 /** Expands MCP entries and adds discovery/proxy control tools for allowlists that permit MCP. */
@@ -220,14 +225,14 @@ export function expandAllowlistWithMcp(allow: readonly string[], deny: readonly 
 }
 
 export function runtimeLaneToolGrants(profiles: readonly SquadEphemeral[]): string[] {
-  // Lane rules match tool names and patterns, while OpenClaw expands group selectors.
+  // A lane may use a group the parent already has, but cannot grant that group to the parent.
   return [...new Set(
     profiles
       .filter((profile) => !hasEphemeralBacking(profile))
       .flatMap((profile) => {
         const allow = (profile.tools?.allow ?? [])
           .map(normalizeRuntimeToolName)
-          .filter((tool) => tool && !tool.startsWith("group:"));
+          .filter((tool) => tool && !isToolGroup(tool));
         return allow.length ? scopedPromptTools(allow, profile.tools?.deny) : [];
       }),
   )];

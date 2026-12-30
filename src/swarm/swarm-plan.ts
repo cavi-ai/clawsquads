@@ -101,7 +101,7 @@ export type CompileSwarmOptions = { runId: string; monitor?: boolean };
 const WRITE_TOOLS = ["write", "edit", "apply_patch"];
 const READ_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "memory_search", "memory_get"]);
 const VERIFIER_PERSONA =
-  "Read-only verifier. Never edit, move or delete files. Check each finished step against its stated check, then post `[done]` with the evidence or `[blocked]` with the exact failure and an @mention of the worker who must fix it. For approval gates, ask the operator and wait; never approve on their behalf.";
+  "Read-only verifier. Never edit, move or delete files. Check each finished step against its stated check. Start each verdict with `[done] <step-id>` and the evidence or `[blocked] <step-id>` and the exact failure. Mention the worker who must fix it. For approval gates, ask the operator and wait for their decision.";
 const MONITOR_PERSONA =
   "Read-only monitor. Watch the board for stalls, unanswered @mentions and workers that went quiet. Post one short nudge to the lead when progress stops; never do a worker's job.";
 
@@ -112,8 +112,25 @@ function clip(text: string, max: number): string {
 
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 
+export function swarmExportRestrictions(manifest: SquadManifest, workflow?: SquadWorkflow): string[] {
+  if (manifest.modelRouting === "local-only") {
+    return ["A local-only squad must use a native workflow engine that can verify model routing."];
+  }
+  if (!workflow) return [];
+  const profiles = new Map(manifest.ephemerals.map((profile) => [profile.id, profile]));
+  return workflow.steps.flatMap((step) => {
+    if (step.ephemeralMode === "context") {
+      return [`step ${JSON.stringify(step.id)} requires a native workflow engine for its private context consultation`];
+    }
+    const profile = profiles.get(workerOf(step));
+    return profile?.memory === "private" || (profile?.owner && profile.owner !== manifest.coordinator.id)
+      ? [`step ${JSON.stringify(step.id)} needs its native profile owner or private workspace`]
+      : [];
+  });
+}
+
 export function validateSwarmWorkflow(manifest: SquadManifest, workflow: SquadWorkflow): WorkflowEngineValidation {
-  const errors: string[] = [];
+  const errors = swarmExportRestrictions(manifest, workflow);
   if (workflow.project && !listProjects(manifest).some((entry) => entry.id === workflow.project)) {
     errors.push(`workflow ${JSON.stringify(workflow.id)} names unknown project ${JSON.stringify(workflow.project)}`);
   }
@@ -131,17 +148,11 @@ export function validateSwarmWorkflow(manifest: SquadManifest, workflow: SquadWo
   if (errors.length) return { ok: false, errors };
 
   const known = new Set([...listFirstClassMembers(manifest).map((member) => member.id), ...manifest.ephemerals.map((entry) => entry.id)]);
-  const profiles = new Map(manifest.ephemerals.map((profile) => [profile.id, profile]));
   const warnings: string[] = [];
   for (const step of workflow.steps) {
     if (!known.has(step.runner)) warnings.push(`step ${JSON.stringify(step.id)} runner ${JSON.stringify(step.runner)} is not a squad member or profile`);
     if (step.ephemeral && !known.has(step.ephemeral)) warnings.push(`step ${JSON.stringify(step.id)} names unknown profile ${JSON.stringify(step.ephemeral)}`);
-    const profile = profiles.get(workerOf(step));
-    if (profile?.memory === "private" || (profile?.owner && profile.owner !== manifest.coordinator.id)) {
-      errors.push(`step ${JSON.stringify(step.id)} needs its native profile owner or private workspace`);
-    }
   }
-  if (errors.length) return { ok: false, errors };
   const runnableSteps = waves.flat();
   const approvalSteps = runnableSteps.filter((id) => workflow.steps.some((step) => step.id === id && step.approval));
   return { ok: true, waves, approvalSteps, runnableSteps, ...(warnings.length ? { warnings } : {}) };
@@ -154,12 +165,12 @@ function workerOf(step: SquadWorkflowStep): string {
 
 function stepTask(step: SquadWorkflowStep): string {
   const parts = [`[${step.id}] ${step.title}`];
-  if (step.notes) parts.push(clip(step.notes, 400));
+  if (step.notes) parts.push(step.notes);
   if (step.needs?.length) parts.push(`Waits for: ${step.needs.join(", ")}.`);
   if (step.inputs?.length) parts.push(`Inputs: ${step.inputs.join(", ")}.`);
   if (step.outputs?.length) parts.push(`Outputs: ${step.outputs.join(", ")}.`);
-  if (step.check) parts.push(`Check: ${clip(step.check, 300)}`);
-  if (step.approval) parts.push(`Operator approval required: ${clip(step.approval.prompt, 200)}`);
+  if (step.check) parts.push(`Check: ${step.check}`);
+  if (step.approval) parts.push(`Operator approval required: ${step.approval.prompt}`);
   return parts.join(" ");
 }
 
@@ -250,8 +261,9 @@ export function compileSwarmBundle(
   selectedWorkflow: SquadWorkflow | undefined,
   options: CompileSwarmOptions,
 ): { ok: true; bundle: SwarmBundle } | { ok: false; errors: string[] } {
-  if (manifest.modelRouting === "local-only") {
-    return { ok: false, errors: ["A local-only squad must use a native workflow engine that can verify model routing."] };
+  if (!selectedWorkflow) {
+    const errors = swarmExportRestrictions(manifest);
+    if (errors.length) return { ok: false, errors };
   }
   const workflow: SquadWorkflow = selectedWorkflow ?? { id: manifest.id, name: manifest.name, steps: [] };
   const valid = selectedWorkflow
@@ -304,7 +316,7 @@ export function compileSwarmBundle(
 
   const workers: SwarmWorker[] = drafts.map((draft) => {
     const mine = ordered.filter((step) => stepWorker.get(step.id) === draft.name);
-    const checks = mine.flatMap((step) => (step.check ? [`${step.id}: ${clip(step.check, 300)}`] : []));
+    const checks = mine.flatMap((step) => (step.check ? [`${step.id}: ${step.check}`] : []));
     const terminal = !(handoffs.get(draft.name)?.length) && draft.name !== lead;
     const owner = owners.get(draft.name) ?? (draft.kind === "profile" ? ordered.find((step) => workerOf(step) === draft.name)?.runner : undefined);
     return {
@@ -325,8 +337,8 @@ export function compileSwarmBundle(
   if (verifier) {
     tasks[verifier.name] = gated
       .map((step) => (step.approval
-        ? `[${step.id}] Hold the approval gate: ask the operator "${clip(step.approval.prompt, 200)}" and wait for their answer.${step.check ? ` Then check: ${clip(step.check, 300)}` : ""}`
-        : `[${step.id}] Verify ${JSON.stringify(step.title)} from @${workerOf(step)}: ${clip(step.check ?? "", 300)}`))
+        ? `[${step.id}] Hold the approval gate: ask the operator "${step.approval.prompt}" and wait for their answer.${step.check ? ` Then check: ${step.check}` : ""}`
+        : `[${step.id}] Verify ${JSON.stringify(step.title)} from @${workerOf(step)}: ${step.check ?? ""}`))
       .join("\n");
   }
   const monitor = gates.find((gate) => gate.kind === "monitor");
@@ -335,7 +347,7 @@ export function compileSwarmBundle(
   const { threads, steps } = buildThreads(workflow, manifest, valid.waves);
   const title = clip(workflow.name ?? workflow.id, 120);
   const goal = selectedWorkflow
-    ? clip(workflow.goal ?? `Run the ${workflow.name ?? workflow.id} workflow for squad ${manifest.name ?? manifest.id}`, 240)
+    ? workflow.goal ?? `Run the ${workflow.name ?? workflow.id} workflow for squad ${manifest.name ?? manifest.id}`
     : `${title} swarm run`;
   if (!selectedWorkflow) threads.push({ id: "thread-main", title: "Coordinator track", goal, tasks: [lead] });
   const plan: SwarmPlan = {
@@ -367,7 +379,7 @@ function profileFor(manifest: SquadManifest, worker: SwarmWorker): SwarmProfile 
   if (member) return { name: worker.name, kind: worker.kind, purpose: worker.role, ...(member.persona ? { persona: member.persona } : {}), ...(member.domain ? { domain: member.domain } : {}) };
   const profile = manifest.ephemerals.find((entry) => entry.id === worker.name);
   return {
-    name: worker.name, kind: worker.kind, purpose: worker.role,
+    name: worker.name, kind: worker.kind, purpose: profile?.purpose ?? worker.role,
     ...(profile?.persona ? { persona: profile.persona } : {}),
     ...(profile?.owner ? { owner: profile.owner } : {}),
     ...(profile?.domain ? { domain: profile.domain } : {}),

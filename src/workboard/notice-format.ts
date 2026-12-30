@@ -1,37 +1,9 @@
 import type { MessagePresentation, MessagePresentationBlock } from "openclaw/plugin-sdk/interactive-runtime";
+import { SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION, type NoticeTone, type NoticeBlock, type NoticeSection, type SquadNoticeData } from "../notice-contract.js";
 import { summarizeBody } from "./card-outcome.js";
 
-export const SQUAD_NOTICE_TYPE = "squad-notice";
-export const SQUAD_NOTICE_VIEW_VERSION = 1;
-
-export type NoticeTone = "info" | "success" | "warning" | "danger" | "neutral";
-
-export type NoticeBlock =
-  | { type: "heading"; level: 1 | 2 | 3; text: string }
-  | { type: "paragraph"; text: string }
-  | { type: "list"; ordered: boolean; items: string[] }
-  | { type: "table"; headers: string[]; rows: string[][] }
-  | { type: "code"; lang?: string; text: string };
-
-export type NoticeSection = {
-  label?: string;
-  blocks: NoticeBlock[];
-};
-
-export type SquadNoticeData = {
-  version: 1;
-  kind: "card" | "gate" | "proposal" | "workflow";
-  tone: NoticeTone;
-  status: string;
-  title: string;
-  summary?: string;
-  squadId?: string;
-  squadName?: string;
-  memberId?: string;
-  memberName?: string;
-  cardId?: string;
-  sections?: NoticeSection[];
-};
+export { SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION };
+export type { NoticeTone, NoticeBlock, NoticeSection, SquadNoticeData };
 
 const MAX_TABLE_COLS = 8;
 const MAX_TABLE_ROWS = 20;

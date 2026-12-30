@@ -451,10 +451,15 @@
   border-color: var(--cs-gold, var(--accent, #ffc857));
 }
 
+.cs-native-squad-picker,
 .cs-native-input,
 .cs-native-select {
   min-width: 0;
   flex: 1 1 140px;
+}
+
+.cs-native-input,
+.cs-native-select {
   padding: 7px 10px;
   border-radius: calc(var(--cs-radius) * 0.8);
   border: 1px solid color-mix(in srgb, var(--cs-ink) 16%, transparent);

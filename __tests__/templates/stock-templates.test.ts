@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { formatStepCardNotes } from "../../src/squad/squad-workflow.js";
+import { DEFAULT_PRESET, instantiatePreset, listPresetNames, loadPreset } from "../../src/templates/presets.js";
+import { transferNames } from "../../src/workflow/artifacts.js";
 
 const TEMPLATES_DIR = path.resolve(__dirname, "..", "..", "templates");
 const ROLES = ["coordinator", "builder", "reviewer", "researcher", "librarian"] as const;
@@ -27,6 +31,63 @@ function readPackage(role: string) {
 }
 
 describe("stock template instructions", () => {
+  const install = { squadId: "demo", sharedDir: "/srv/demo/shared", privateRoot: "/srv/demo/private" };
+
+  it("gives the default plan one producer and supplies every dependent specialist", async () => {
+    const parsed = parseSquadManifest(instantiatePreset(await loadPreset(DEFAULT_PRESET), install));
+    if (!parsed.ok) throw new Error(parsed.errors.join(", "));
+    const { coordinator, workflows } = parsed.manifest;
+    const steps = workflows![0]!.steps;
+    const plan = steps.find(step => step.id === "plan")!;
+    expect(plan.runner).toBe(coordinator.id);
+    expect(coordinator.template).toBe("stock:coordinator");
+    const role = readPackage("coordinator").body;
+    expect(role).not.toMatch(/do not write files|never write files/i);
+    expect(role).toMatch(/write .{0,40}plan/i);
+    expect(plan.notes).toMatch(/do not create .{0,25}cards/i);
+    expect(plan.outputs).toEqual([path.join(install.sharedDir, "starter/plan.md")]);
+    const consumers = steps.filter(step => step.inputs?.includes(plan.outputs![0]!));
+    expect(consumers.map(step => step.id)).toEqual(["research", "build", "review"]);
+    expect(consumers.map(step => step.runner).sort()).toEqual(parsed.manifest.specialists.map(member => member.id).sort());
+  });
+
+  it("keeps every shipped role usable when there is no native Workboard claim", () => {
+    for (const role of ROLES) {
+      const { body } = readPackage(role);
+      expect(body, role).not.toMatch(/\bworkboard_\w+/);
+      expect(body, role).toMatch(/handoff/i);
+    }
+  });
+
+  it("resolves every stock handoff to a single direct producer on the internal board", async () => {
+    for (const name of await listPresetNames()) {
+      const parsed = parseSquadManifest(instantiatePreset(await loadPreset(name), { ...install, backend: "openshell" }));
+      if (!parsed.ok) throw new Error(name + " " + parsed.errors.join(", "));
+      const { manifest } = parsed;
+      const members = [manifest.coordinator, ...manifest.specialists];
+      for (const workflow of manifest.workflows ?? []) {
+        for (const step of workflow.steps) {
+          const label = [name, workflow.id, step.id, step.runner].join(" / ");
+          const owner = members.find(member => member.id === step.runner);
+          expect(owner, label).toBeDefined();
+          if (step.ephemeral) {
+            const profile = manifest.ephemerals.find(entry => entry.id === step.ephemeral);
+            expect(profile, label).toBeDefined();
+            if (profile?.owner) expect(profile.owner, label).toBe(step.runner);
+          }
+          const card = formatStepCardNotes(step, manifest, "internal") ?? "";
+          expect(card, label).not.toMatch(/\bworkboard_(?:complete|block|heartbeat)\b/);
+          for (const input of transferNames(manifest, step.inputs)) {
+            const providers = workflow.steps.filter(parent =>
+              step.needs?.includes(parent.id) && transferNames(manifest, parent.outputs).includes(input));
+            expect(providers, label + " / " + input).toHaveLength(1);
+            expect(card, label).toContain(input);
+          }
+        }
+      }
+    }
+  });
+
   it("has the coordinator split work with the squad's own assign tool and read it back from the squad board", () => {
     const { body } = readPackage("coordinator");
     expect(body).toContain("create each piece with squad_assign");

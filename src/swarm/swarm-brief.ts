@@ -43,7 +43,7 @@ export function renderSwarmBrief(bundle: SwarmBundle): string {
     "## Board protocol",
     "",
     "- Post every update to the board as one short message; `@mention` the next worker when you hand off.",
-    "- End a finished step with `[done]` and a blocked one with `[blocked]` plus the reason. Name the step id (for example `[done] draft`) when a worker owns several steps.",
+    "- Start each verdict with `[done] <step-id>` or `[blocked] <step-id>`, then give the evidence or reason. Send one verdict per message.",
     "- Report a screenshot as its own line: `Screenshot: <path inside the run directory> | <what changed, at most 10 words>`.",
     ...(gate ? [`- @${gate.name} is read-only: it checks finished steps and holds operator approval gates. Never approve a gate on the operator's behalf.`] : []),
     "- Save the board transcript to `events.jsonl` in this run directory (one JSON message per line: `seq`, `agent`, `text`, `time`).",

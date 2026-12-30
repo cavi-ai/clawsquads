@@ -83,7 +83,7 @@
           "inputs": [
             "/squad/engineering/spec.md"
           ],
-          "notes": "Use the source at the base revision from spec.md. Report missing source or test dependencies before claiming verification.",
+          "notes": "Use the source at the base revision from spec.md. Report missing source or test dependencies before claiming verification. For UI changes include the tested revision, viewports, keyboard results and accessible references to rendered evidence in verification.md. Mark any unavailable checks explicitly.",
           "outputs": [
             "/squad/engineering/build.patch",
             "/squad/engineering/verification.md"
@@ -92,7 +92,7 @@
         },
         {
           "id": "ui-polish",
-          "title": "Check hierarchy, accessibility, and responsive layout",
+          "title": "Define layout, keyboard and accessibility checks from the spec",
           "runner": "lead",
           "needs": [
             "audit-and-spec"
@@ -104,7 +104,7 @@
           "outputs": [
             "/squad/engineering/ui-notes.md"
           ],
-          "check": "ui-notes.md verifies design tokens, focus/ARIA states, and responsive breakpoints (or records no UI surface affected)."
+          "check": "ui-notes.md specifies expected hierarchy, design tokens, focus order, accessible names and breakpoint behavior, or records that no UI surface is affected."
         },
         {
           "id": "hygiene-pass",
@@ -128,16 +128,18 @@
           "id": "impartial-review",
           "title": "Run impartial read-only diff and contract review",
           "runner": "reviewer",
-          "notes": "Review the supplied attachments and record findings in review.md. Leave edits to the builder.",
+          "notes": "Compare the submitted patch and verification results with the spec. For changed UI, check the rendered evidence against ui-notes.md and report any missing evidence as unverified. Record findings in review.md and leave edits to the builder.",
           "needs": [
             "audit-and-spec",
             "build",
+            "ui-polish",
             "hygiene-pass"
           ],
           "inputs": [
             "/squad/engineering/spec.md",
             "/squad/engineering/build.patch",
             "/squad/engineering/verification.md",
+            "/squad/engineering/ui-notes.md",
             "/squad/engineering/hygiene.md"
           ],
           "outputs": [

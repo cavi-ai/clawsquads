@@ -21,9 +21,9 @@ import { resolveWorkflowDir } from "./workflow-dirs.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
 import { buildSquadCardSpec, type BuildSquadCardSpecResult, type SquadCardSpec } from "../workboard/card-spec.js";
-import { fail, type Failure } from "../values.js";
+import { asRecord, fail, type Failure } from "../values.js";
 import { isDirectWorkflowCard, parseWorkflowCardKey, workflowCardKey, workflowHandoffLink, workflowLinkOfCard, type WorkflowBoardCard } from "./workflow-card-link.js";
-import type { DirectActiveRun, DirectRunIdentity, SavedDirectApproval } from "./direct/direct-state.js";
+import type { DirectActiveRun } from "./direct/direct-state.js";
 import { recordedWorkflowRevision, staleWorkflowCard, workflowRevision, WORKFLOW_REVISION_PREFIX } from "./workflow-revision.js";
 
 export { parseWorkflowCardKey, workflowCardKey, type WorkflowBoardCard } from "./workflow-card-link.js";
@@ -198,27 +198,18 @@ export function workflowRunState(manifest: SquadManifest, workflow: SquadWorkflo
 }
 
 export type DirectCheckpointsSnapshot = {
-  running?: readonly DirectRunIdentity[];
-  approvals: readonly SavedDirectApproval[];
-  interrupted: readonly DirectRunIdentity[];
-  active?: readonly DirectActiveRun[];
+  unverified: ReadonlyMap<string, string>;
+  active: readonly DirectActiveRun[];
 };
 
-function directCheckpointConflict(workflowId: string, checkpoints: DirectCheckpointsSnapshot | undefined): string | undefined {
-  if (!checkpoints) return undefined;
-  const active = checkpoints.active?.find((entry) => entry.workflowId === workflowId);
-  if (active) {
-    if (active.status === "running") return `Workflow ${workflowId} already has an active Direct run (${active.runId}). Wait for it to finish before starting another run.`;
-    if (active.status === "needs_approval") return `Workflow ${workflowId} already has a Direct run awaiting approval (${active.runId}). Approve or cancel it before starting another run.`;
-    return `Workflow ${workflowId} has an interrupted Direct run (${active.runId}). Review and cancel it before starting another run.`;
-  }
-  const running = checkpoints.running?.find((entry) => entry.workflowId === workflowId);
-  if (running) return `Workflow ${workflowId} already has an active Direct run (${running.runId}). Wait for it to finish before starting another run.`;
-  const approval = checkpoints.approvals.find((entry) => entry.workflowId === workflowId);
-  if (approval) return `Workflow ${workflowId} already has a Direct run awaiting approval (${approval.runId}). Approve or cancel it before starting another run.`;
-  const interrupted = checkpoints.interrupted.find((entry) => entry.workflowId === workflowId);
-  if (interrupted) return `Workflow ${workflowId} has an interrupted Direct run (${interrupted.runId}). Review and cancel it before starting another run.`;
-  return undefined;
+function directCheckpointConflict(workflowId: string, checkpoints: DirectCheckpointsSnapshot): string | undefined {
+  const unverified = checkpoints.unverified.get(workflowId);
+  if (unverified) return unverified;
+  const active = checkpoints.active.find((entry) => entry.workflowId === workflowId);
+  if (!active) return undefined;
+  if (active.status === "running") return `Workflow ${workflowId} already has an active Direct run (${active.runId}). Wait for it to finish before starting another run.`;
+  if (active.status === "needs_approval") return `Workflow ${workflowId} already has a Direct run awaiting approval (${active.runId}). Approve or cancel it before starting another run.`;
+  return `Workflow ${workflowId} has an interrupted Direct run (${active.runId}). Review and cancel it before starting another run.`;
 }
 
 /**
@@ -230,7 +221,7 @@ export function activeWorkflowRunConflict(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
   cards: readonly WorkflowBoardCard[],
-  directCheckpoints?: DirectCheckpointsSnapshot,
+  directCheckpoints: DirectCheckpointsSnapshot,
   options?: { allowWorkboard?: boolean },
 ): string | undefined {
   const checkpointConflict = directCheckpointConflict(workflow.id, directCheckpoints);
@@ -348,7 +339,9 @@ function workflowProject(manifest: SquadManifest, workflow: SquadWorkflow) {
 }
 
 export function workflowCardHandoff(manifest: SquadManifest, workflow: SquadWorkflow, hostConfig: unknown, adapterId = resolveBoardAdapterId(manifest, hostConfig)): HandoffInstructionMode {
-  return usesOpenShellHandoff(manifest, hostConfig, workflow) && (adapterId === "openclaw" ? "workboard" : "internal");
+  const transfer = usesOpenShellHandoff(manifest, hostConfig, workflow);
+  if (adapterId === "openclaw") return transfer;
+  return transfer ? "internal" : "internal-shared";
 }
 
 /** Held cards the operator can release now, including a retry after a recorded approval failed to release its card. */
@@ -389,6 +382,22 @@ export function approvedSteps(rows: readonly Pick<LedgerWorkflowApproval, "step"
   return approved;
 }
 
+/** Assignments and workflow dispatch must ask for exactly the evidence the selected board checks. */
+export function workflowCardDelivery(
+  manifest: SquadManifest, step: SquadWorkflowStep, handoff?: HandoffInstructionMode, workflowDir?: string,
+): Pick<SquadCardSpec, "notes" | "handoffInputs" | "handoffOutputs"> {
+  const notes = formatStepCardNotes(step, manifest, handoff, workflowDir);
+  if (handoff !== "internal") return { notes };
+  const text = textArtifacts(manifest, step.outputs);
+  const references = referenceArtifacts(manifest, step.outputs);
+  const inputs = transferNames(manifest, step.inputs);
+  return {
+    notes,
+    ...(text.length || references.length ? { handoffOutputs: { text, references } } : {}),
+    ...(inputs.length ? { handoffInputs: inputs } : {}),
+  };
+}
+
 /** The card a workflow step gets in one run; a project workflow's card runs in the project folder. */
 export function buildWorkflowStepCardSpec(input: {
   manifest: SquadManifest;
@@ -403,12 +412,14 @@ export function buildWorkflowStepCardSpec(input: {
 }): BuildSquadCardSpecResult {
   const { manifest, workflow, step, run, parents, holdStatus } = input;
   const project = workflowProject(manifest, workflow);
+  const handoff = input.engine === "direct" && !input.handoff ? "internal-shared" : input.handoff;
+  const { notes, ...evidence } = workflowCardDelivery(manifest, step, handoff, resolveWorkflowDir(manifest, workflow));
   const built = buildSquadCardSpec({
     manifest,
     sharedHome: input.sharedHome,
     member: step.runner,
     task: step.title,
-    notes: formatStepCardNotes(step, manifest, input.handoff, resolveWorkflowDir(manifest, workflow)),
+    notes,
     priority: step.priority,
     labels: workflowCardLabels(workflow, step.id, !!holdStatus),
     parents,
@@ -416,14 +427,10 @@ export function buildWorkflowStepCardSpec(input: {
     ...(project ? { workspace: { kind: "dir", path: project.path } } : {}),
   });
   if (!built.ok) return built;
-  const text = input.handoff === "internal" ? textArtifacts(manifest, step.outputs) : [];
-  const references = input.handoff === "internal" ? referenceArtifacts(manifest, step.outputs) : [];
-  const inputs = input.handoff === "internal" ? transferNames(manifest, step.inputs) : [];
   const spec: SquadCardSpec = {
     ...built.spec,
+    ...evidence,
     ...(holdStatus ? { status: holdStatus } : {}),
-    ...(text.length || references.length ? { handoffOutputs: { text, references } } : {}),
-    ...(inputs.length ? { handoffInputs: inputs } : {}),
   };
   return { ok: true, spec };
 }
@@ -436,6 +443,17 @@ export function activeLobsterMarkerPath(stateDir: string, workflowId: string): s
   return path.join(stateDir, "active", `${createHash("sha256").update(workflowId).digest("hex")}.json`);
 }
 
+/** A file removed by a completed run is absent. Any other failure leaves its ownership uncertain. */
+async function readLobsterRecord(file: string) {
+  try {
+    const record = asRecord(JSON.parse(await fs.readFile(file, "utf8")));
+    if (typeof record?.squadId !== "string" || !record.squadId || typeof record.workflowId !== "string" || !record.workflowId) return null;
+    return record;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
+  }
+}
+
 /** Detects an active in-flight Lobster run marker (live process) or open Lobster approval checkpoint. */
 export async function openLobsterRunConflict(
   stateDir: string | undefined,
@@ -445,26 +463,24 @@ export async function openLobsterRunConflict(
 ): Promise<string | undefined> {
   const dir = stateDir ?? squadLobsterStateDir(squadId);
   const markerPath = activeLobsterMarkerPath(dir, workflowId);
-  const rawMarker = await fs.readFile(markerPath, "utf8").catch(() => undefined);
-  if (rawMarker) {
-    try {
-      const marker = JSON.parse(rawMarker) as { ownerPid?: unknown; ownerStartedAt?: unknown };
-      if (!executionOwnerExited(marker)) return `Workflow ${workflowId} already has an active Lobster run. Wait for it to finish before starting another run.`;
-    } catch { /* Corrupted marker: clean up. */ }
+  const marker = await readLobsterRecord(markerPath);
+  if (marker !== undefined) {
+    if (!marker || marker.squadId !== squadId || marker.workflowId !== workflowId) {
+      return `Cannot verify the active Lobster run for ${workflowId}. Check the run marker before retrying.`;
+    }
+    if (!executionOwnerExited(marker)) return `Workflow ${workflowId} already has an active Lobster run. Wait for it to finish before starting another run.`;
     await fs.rm(markerPath, { force: true }).catch(() => undefined);
   }
-  const files = await fs.readdir(path.join(dir, "checkpoints")).catch(() => [] as string[]);
+  const checkpointDir = path.join(dir, "checkpoints");
+  const files = await fs.readdir(checkpointDir).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? [] : null);
+  if (!files) return `Cannot verify Lobster checkpoints for squad ${squadId}. Check the directory permissions before retrying.`;
   for (const name of files) {
     if (!name.endsWith(".json")) continue;
-    const raw = await fs.readFile(path.join(dir, "checkpoints", name), "utf8").catch(() => undefined);
-    if (!raw) continue;
-    try {
-      const cp = JSON.parse(raw) as { squadId?: unknown; workflowId?: unknown; revision?: unknown };
-      if (cp.squadId === squadId && cp.workflowId === workflowId) {
-        if (allowedRevision && cp.revision === allowedRevision) continue;
-        return `Workflow ${workflowId} already has a Lobster run awaiting approval. Approve or cancel it before starting another run.`;
-      }
-    } catch { /* Ignore damaged checkpoint files. */ }
+    const cp = await readLobsterRecord(path.join(checkpointDir, name));
+    if (cp === null) return `Cannot verify Lobster checkpoint ${name} for squad ${squadId}. Check its contents and permissions before retrying.`;
+    if (cp?.squadId !== squadId || cp.workflowId !== workflowId) continue;
+    if (allowedRevision && cp.revision === allowedRevision) continue;
+    return `Workflow ${workflowId} already has a Lobster run awaiting approval. Approve or cancel it before starting another run.`;
   }
   return undefined;
 }

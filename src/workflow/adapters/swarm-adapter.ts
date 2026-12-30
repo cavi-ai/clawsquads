@@ -3,7 +3,7 @@
 // lead can launch. `run` materializes the bundle under `<sharedDir>/swarms/<runId>/`; the board
 // comes back through `squad_swarm_sync` / `clawsquads swarm sync`.
 import { renderSwarmBrief } from "../../swarm/swarm-brief.js";
-import { compileSwarmBundle, SWARM_PLAN_SCHEMA, validateSwarmWorkflow } from "../../swarm/swarm-plan.js";
+import { compileSwarmBundle, SWARM_PLAN_SCHEMA, swarmExportRestrictions, validateSwarmWorkflow } from "../../swarm/swarm-plan.js";
 import { defaultSwarmRunId, exportSquadSwarmBundle } from "../../swarm/swarm-sync.js";
 import type { SquadManifest, SquadWorkflow } from "../../manifest/squad-manifest.js";
 import type {
@@ -45,8 +45,9 @@ export const swarmEngineAdapter: WorkflowEngineAdapter = {
     exportFormat: SWARM_PLAN_SCHEMA,
   },
   validate: validateSwarmWorkflow,
-  compatibility(): WorkflowEngineCompatibility {
-    return { compatible: true };
+  compatibility(manifest, workflow): WorkflowEngineCompatibility {
+    const errors = swarmExportRestrictions(manifest, workflow);
+    return errors.length ? { compatible: false, reason: errors.join("; ") } : { compatible: true };
   },
   exportSpec: exportSwarm,
   async run(ctx: WorkflowEngineRunContext): Promise<WorkflowEngineRunResult> {

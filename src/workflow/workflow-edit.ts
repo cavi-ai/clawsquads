@@ -98,6 +98,9 @@ export async function guardWorkflowEdit(
   const changes = changedWorkflowRevisions(current, next);
   if (!changes.size) return;
   const checkpoints = await readDirectRunCheckpoints(current, options?.directStateDir, options?.now);
+  for (const [workflowId, error] of checkpoints.unverified) {
+    if (changes.has(workflowId)) throw new WorkflowEditError(error);
+  }
   for (const active of checkpoints.active) {
     if (!changes.has(active.workflowId)) continue;
     const target = changes.get(active.workflowId);

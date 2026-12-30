@@ -89,9 +89,15 @@ Open **Workflows → Workflow DAG** to inspect step state and open a step's card
 
 `workflow engines` lists registered adapters. Use `workflow compare` to check compatibility and exports for a workflow, `workflow export` to render a spec for a chosen adapter, or `workflow import-graph --file <graph.json>` to propose a workflow from a declarative Graph v1 file. See the [CLI reference](cli.md#engine-adapters) for flags.
 
+For an internal board card or a Direct step, start the final reply with `Blocked:` and the reason when the task or a required check cannot finish. The board holds dependent work. A normal result summary signals completion, subject to the required artifact checks. On a claimed OpenClaw Workboard card, use the native completion and blocking actions.
+
+Swarm export requires a workflow that can run outside the native owner session. Keep private context consultations and local-only routing on a native engine. In an exported run, start a verdict with `[done] <step-id>` or `[blocked] <step-id>` followed by evidence. A verifier addresses one check per message. An operator decides each approval gate.
+
 ## Approval gates
 
 A step with `approval` does not start until a person approves it.
+
+While an OpenClaw request is active, use the native approval controls. Expiry leaves the step pending. With no active request, the [workflow decision method](tools.md) accepts `operator.write` for the current checkpoint. Account for that permission when assigning writer access.
 
 - In a chat session `squad_assign` offers an allow-once/deny prompt. With `modelRouting: "local-only"` it does not; approve in the tab.
 - In the tab, approve from the step's card.
