@@ -74,7 +74,7 @@ describe("live read", () => {
 
   it("reports the library status the CLI reports", async () => {
     const host = hostFixture({
-      plugins: { slots: { memory: "knowledge" }, entries: { knowledge: { enabled: true, config: { stores: { "squad-garden": { label: "Garden library", agents: ["lead"] } } } } } },
+      plugins: { slots: { memory: "knowledge" }, entries: { knowledge: { enabled: true, config: { stores: { "squad-garden": { label: "Garden library", agents: ["lead", "guest"] } } } } } },
     });
     const live = await buildLiveData(manifest(), {}, { run: host.run });
     expect(live.knowledge).toEqual({
@@ -82,12 +82,24 @@ describe("live read", () => {
       memorySlot: "knowledge",
       store: { key: "squad-garden", label: "Garden library", members: ["lead"] },
       missing: ["builder"],
+      isolated: false,
     });
   });
 
   it("reports an unset library as disabled with no store", async () => {
     const live = await buildLiveData(manifest(), {}, { run: hostFixture().run });
-    expect(live.knowledge).toEqual({ enabled: false, memorySlot: null, store: null, missing: ["lead", "builder"] });
+    expect(live.knowledge).toEqual({ enabled: false, memorySlot: null, store: null, missing: ["lead", "builder"], isolated: false });
+  });
+
+  it("distinguishes individual Knowledge libraries from members assigned to a different store", async () => {
+    const config = { stores: { "other-squad": { agents: ["guest"] } } };
+    const host = { plugins: { slots: { memory: "knowledge" }, entries: { knowledge: { enabled: true, config } } } };
+    const individual = await buildLiveData(manifest(), {}, { run: hostFixture(host).run });
+    config.stores["other-squad"].agents.push("builder");
+    const elsewhere = await buildLiveData(manifest(), {}, { run: hostFixture(host).run });
+
+    expect(individual.knowledge).toMatchObject({ enabled: true, store: null, isolated: true });
+    expect(elsewhere.knowledge).toMatchObject({ enabled: true, store: null, isolated: false });
   });
 
   it("reports { error, errorSummary } when the host config cannot be read", async () => {

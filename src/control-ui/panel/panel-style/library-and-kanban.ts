@@ -128,7 +128,7 @@ export const STYLE_LIBRARY_AND_KANBAN = `/* LIBRARY view — a deep-space map of
 #view-library .lib-conn-section + .lib-conn-section { padding-top: 12px; border-top: 1px solid var(--border-subtle); }
 #view-library .lib-conn-section-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; font-size: 13px; color: var(--ink); }
 #view-library .lib-conn-section-sub { margin: 2px 0 0; font-size: 12px; color: var(--dim); line-height: 1.45; }
-#view-library .lib-scope-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 11px; font-weight: 700; white-space: nowrap; }
+#view-library .lib-scope-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 700; white-space: nowrap; }
 #view-library .lib-scope-badge.host { color: var(--orange); border: 1px solid color-mix(in srgb, var(--orange) 42%, transparent); background: color-mix(in srgb, var(--orange) 12%, transparent); }
 #view-library .lib-host-advanced { margin-top: 4px; background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 2px); padding: 0 12px; }
 #view-library .lib-host-advanced > summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: 8px; list-style: none; color: var(--dim); font-size: 12.5px; font-weight: 600; }
@@ -139,7 +139,7 @@ export const STYLE_LIBRARY_AND_KANBAN = `/* LIBRARY view — a deep-space map of
 #view-library .lib-host-advanced[open] { padding-bottom: 12px; }
 #view-library .lib-host-advanced .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 #view-library .lib-host-warning { margin: 4px 0 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5; color: var(--ink); background: color-mix(in srgb, var(--orange) 10%, var(--tile)); border: 1px solid color-mix(in srgb, var(--orange) 45%, transparent); border-radius: calc(var(--radius) * 0.75); }
-#view-library .lib-host-warning code { font-size: 11.5px; background: var(--bg2); padding: 1px 5px; border-radius: calc(var(--radius) * 0.4); }
+#view-library .lib-host-warning code { font-size: 12px; background: var(--bg2); padding: 1px 5px; border-radius: calc(var(--radius) * 0.4); }
 #view-library .lib-clip-panel { margin: 0 0 12px; padding: 14px 16px; background: color-mix(in srgb, var(--tile) 94%, transparent); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 6px); display: grid; gap: 12px; }
 #view-library .lib-conn-list { display: grid; gap: 8px; }
 #view-library .lib-conn-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; padding: 10px 12px; background: var(--tile2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 2px); }

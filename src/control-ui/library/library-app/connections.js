@@ -1,6 +1,7 @@
 import { esc, state } from "../../panel/panel-app/core/01-squad-query.js";
 import { inferenceMarkupFor } from "../../inference/inference-app/inference.js";
-import { libSetupApplies, libSetupKnowledgeMarkup, libSetupState } from "./markup-and-setup.js";
+import { librarySharedFiles } from "./camera-and-data.js";
+import { libraryConnectionsChoice, libraryConnectionsExpanded, libSetupKnowledgeMarkup, libSetupState } from "./markup-and-setup.js";
 
 function libraryAdapterLabel(adapterId) {
   if (adapterId === "obsidian-vault") return "Obsidian Vault";
@@ -27,11 +28,10 @@ export function libraryConnectionsModel(snapshot) {
     if (scopes[si].error) memErrors += 1;
   }
   var allMemErrored = scopes.length > 0 && memErrors === scopes.length;
-  var files = snapshot && snapshot.shared && Array.isArray(snapshot.shared.files) ? snapshot.shared.files : [];
+  var files = librarySharedFiles(snapshot);
   var clipCount = 0;
   var fileCount = 0;
   for (var fi = 0; fi < files.length; fi++) {
-    if (files[fi].hidden) continue;
     if (files[fi].clip) clipCount += 1;
     else fileCount += 1;
   }
@@ -77,22 +77,28 @@ export function libraryConnectionsModel(snapshot) {
     out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: "checking", statusLabel: "Checking…", detail: "Reading host Knowledge status.", path: "", countLabel: "", action: null });
   } else if (k.error) {
     out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: "error", statusLabel: "Unavailable", detail: String(k.error), path: "", countLabel: "", action: null });
+  } else if (k.enabled && k.store) {
+    var memberCount = k.store.members.length;
+    var connected = memberCount > 0 && !k.missing.length;
+    var kDetail = k.store.label + " · " + memberCount + (memberCount === 1 ? " squad member" : " squad members");
+    out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: connected ? "connected" : "off", statusLabel: connected ? "Connected" : memberCount ? "Partial squad access" : "No squad access", detail: kDetail, path: "", countLabel: "", action: null });
   } else if (k.enabled) {
-    var kDetail = k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on for this host";
-    out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: "connected", statusLabel: "Connected", detail: kDetail, path: "", countLabel: "", action: null });
+    var label = k.isolated ? "Individual libraries" : "No squad store";
+    var detail = k.isolated ? "Each squad member has a separate Knowledge store." : "Knowledge is active on this host.";
+    out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: k.isolated ? "individual" : "off", statusLabel: label, detail: detail, path: "", countLabel: "", action: null });
   } else {
     out.push({ id: "knowledge", scope: "host", name: "OpenClaw Knowledge", status: "off", statusLabel: "Off on host", detail: "Knowledge plugin is off on this OpenClaw host.", path: "", countLabel: "", action: null });
   }
   var wikiPath = (wiki && wiki.ok && wiki.data && wiki.data.vaultPath) || (lib && lib.vaultPath) || "";
   var wikiScopeNote = lib && lib.scope === "agent" ? "One per agent on host." : "Host-wide wiki vault.";
-  if ((wiki && wiki.ok && wikiPages > 0) || (lib && lib.exists && lib.enabled)) {
+  if (wiki && wiki.ok) {
     out.push({ id: "wiki", scope: "host", name: "OpenClaw Memory Wiki", status: "connected", statusLabel: "Connected", detail: wikiScopeNote, path: wikiPath, countLabel: wikiPages + (wikiPages === 1 ? " page" : " pages"), action: null });
   } else if (lib && lib.exists && !lib.enabled) {
     out.push({ id: "wiki", scope: "host", name: "OpenClaw Memory Wiki", status: "off", statusLabel: "Plugin off", detail: "Folder exists on host, but memory-wiki is disabled. " + wikiScopeNote, path: wikiPath, countLabel: "", action: null });
   } else if (lib && !lib.exists) {
     out.push({ id: "wiki", scope: "host", name: "OpenClaw Memory Wiki", status: "off", statusLabel: "Not created yet", detail: "No host wiki folder created yet. " + wikiScopeNote, path: wikiPath, countLabel: "", action: null });
   } else if (wiki && wiki.ok === false) {
-    out.push({ id: "wiki", scope: "host", name: "OpenClaw Memory Wiki", status: "off", statusLabel: "Not connected", detail: String(wiki.reason || "Wiki unavailable on host."), path: wikiPath, countLabel: "", action: null });
+    out.push({ id: "wiki", scope: "host", name: "OpenClaw Memory Wiki", status: "error", statusLabel: "Unavailable", detail: String(wiki.reason || "Wiki unavailable on host."), path: wikiPath, countLabel: "", action: null });
   } else {
     out.push({ id: "wiki", scope: "host", name: "OpenClaw Memory Wiki", status: "checking", statusLabel: "Checking…", detail: "Reading host wiki status.", path: wikiPath, countLabel: "", action: null });
   }
@@ -104,10 +110,12 @@ export function libraryStatusBarInnerMarkup(snapshot, counts, tagsCount) {
   var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
   var k = state.live && state.live.knowledge;
   var entries = libraryConnectionsModel(snapshot);
+  var knowledgeEntry = null;
   var wikiEntry = null;
   var connectedCount = 0;
   for (var i = 0; i < entries.length; i++) {
     if (entries[i].status === "connected") connectedCount += 1;
+    if (entries[i].id === "knowledge") knowledgeEntry = entries[i];
     if (entries[i].id === "wiki") wikiEntry = entries[i];
   }
   var pills = "";
@@ -116,25 +124,26 @@ export function libraryStatusBarInnerMarkup(snapshot, counts, tagsCount) {
     var obsOk = !!(snapshot && snapshot.wiki && snapshot.wiki.ok);
     pills += statusPill(obsOk ? "Obsidian Vault · Connected" : "Obsidian Vault · Unavailable", obsOk ? "ok" : "err");
     if (obsOk) connectedVaultPath = (snapshot && snapshot.vaultPath) || (snapshot.wiki.data && snapshot.wiki.data.vaultPath) || "";
-  } else if (k && !k.error && k.enabled) {
-    pills += statusPill("OpenClaw Knowledge · Connected" + (k.store && k.store.label ? ": " + k.store.label : ""), "ok");
-    if (wikiEntry && wikiEntry.status === "connected") {
-      pills += statusPill("Wiki · Connected", "ok");
-      connectedVaultPath = wikiEntry.path || "";
-    }
   } else {
-    pills += statusPill(adapterId === "knowledge" ? "Local folder" : libraryAdapterLabel(adapterId) + " · Local", "ok");
-    if (k && !k.error && k.enabled === false) pills += statusPill("Knowledge: off", "off");
+    if (knowledgeEntry.status !== "connected") {
+      pills += statusPill(adapterId === "knowledge" ? "Local folder" : libraryAdapterLabel(adapterId) + " · Local", "ok");
+    }
+    if (k && !k.error && k.enabled === false) {
+      pills += statusPill("Knowledge: off", "off");
+    } else if (knowledgeEntry.status !== "checking") {
+      var storeLabel = knowledgeEntry.status === "connected" && k.store.label ? ": " + k.store.label : "";
+      pills += statusPill(knowledgeEntry.name + " · " + knowledgeEntry.statusLabel + storeLabel, knowledgeEntry.status);
+    }
     if (wikiEntry) {
       if (wikiEntry.status === "connected") {
         pills += statusPill("Wiki · Connected", "ok");
         connectedVaultPath = wikiEntry.path || "";
-      } else if (wikiEntry.status === "off") {
-        pills += statusPill("Wiki: " + wikiEntry.statusLabel.toLowerCase(), "off");
+      } else if (wikiEntry.status !== "checking") {
+        pills += statusPill("Wiki: " + wikiEntry.statusLabel.toLowerCase(), wikiEntry.status);
       }
     }
   }
-  var expanded = !!state.libraryConnectionsOpen || (!libSetupApplies(snapshot) && !!(state.libSetup && (state.libSetup.choice === "knowledge" || state.libSetup.choice === "wiki")));
+  var expanded = libraryConnectionsExpanded(snapshot);
   var vaultPill = connectedVaultPath ? '<code class="lib-vault-pill" title="' + esc(connectedVaultPath) + '">' + esc(connectedVaultPath) + "</code>" : "";
   return (
     pills + vaultPill +
@@ -170,9 +179,8 @@ function renderConnectionRows(list) {
 /** Collapsible Connections panel separating per-squad storage from read-only host-wide services. */
 export function libraryConnectionsPanelMarkup(snapshot) {
   var u = libSetupState();
-  var adapterId = (snapshot && snapshot.memoryAdapter) || "knowledge";
-  var inlineSetup = adapterId !== "obsidian-vault" && !libSetupApplies(snapshot) && (u.choice === "knowledge" || u.choice === "wiki");
-  if (!state.libraryConnectionsOpen && !inlineSetup) return "";
+  if (!libraryConnectionsExpanded(snapshot)) return "";
+  var choice = libraryConnectionsChoice(snapshot);
   var entries = libraryConnectionsModel(snapshot);
   var squadEntries = [];
   var hostEntries = [];
@@ -190,24 +198,23 @@ export function libraryConnectionsPanelMarkup(snapshot) {
     '<div class="lib-conn-list">' + renderConnectionRows(squadEntries) + "</div></div>";
   var hostSection = "";
   if (hostEntries.length) {
-    var setupBody = inlineSetup
+    var advDis = u.busy || u.planning ? " disabled" : "";
+    var setupBody = choice
       ? '<div class="lib-conn-setup"><div class="lib-conn-head"><b>' +
-        (u.choice === "knowledge" ? "Configure host-wide Knowledge" : "Configure host-wide memory-wiki") +
-        '</b><button type="button" class="btn ghost sm" data-libsetup-choice="">Close</button></div>' +
-        (u.choice === "knowledge" ? libSetupKnowledgeMarkup(u) : inferenceMarkupFor("library")) +
+        (choice === "knowledge" ? "Configure host-wide Knowledge" : "Configure host-wide memory-wiki") +
+        '</b><button type="button" class="btn ghost sm" data-libsetup-choice=""' + advDis + '>Close</button></div>' +
+        (choice === "knowledge" ? libSetupKnowledgeMarkup(u) : inferenceMarkupFor("library")) +
         "</div>"
       : "";
-    var advDis = u.busy || u.planning ? " disabled" : "";
     var advancedHtml =
-      '<details class="lib-host-advanced" data-keep="lib-host-advanced"' + (inlineSetup ? " open" : "") + ">" +
+      '<details class="lib-host-advanced" data-keep="lib-host-advanced"' + (choice ? " open" : "") + ">" +
       "<summary>Advanced: edit host-wide OpenClaw config…</summary>" +
       '<div class="lib-host-warning" role="note">' +
       "<b>Host-wide config:</b> changes below modify global OpenClaw settings (<code>slots.memory</code> or <code>plugins.entries.memory-wiki.config.vault.path</code>) for ALL squads and agents on this host. To link a folder for this squad only, use Squad memory settings above." +
       "</div>" +
       '<div class="row">' +
-      '<button type="button" class="btn ghost sm" data-libsetup-choice="knowledge" aria-pressed="' + (u.choice === "knowledge") + '"' + advDis + ">Configure host Knowledge</button>" +
-      '<button type="button" class="btn ghost sm" data-libsetup-choice="wiki" aria-pressed="' + (u.choice === "wiki") + '"' + advDis + ">Configure host memory-wiki</button>" +
-      (inlineSetup ? '<button type="button" class="btn ghost sm" data-libsetup-choice="">Close</button>' : "") +
+      '<button type="button" class="btn ghost sm" data-libsetup-choice="knowledge" aria-pressed="' + (choice === "knowledge") + '"' + advDis + ">Configure host Knowledge</button>" +
+      '<button type="button" class="btn ghost sm" data-libsetup-choice="wiki" aria-pressed="' + (choice === "wiki") + '"' + advDis + ">Configure host memory-wiki</button>" +
       "</div>" +
       setupBody +
       "</details>";

@@ -4,7 +4,7 @@ import { degradedNote } from "../../panel/panel-app/squad/04b-empty-catalog.js";
 import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
 import { post, progressMarkup } from "../../panel/panel-app/core/11-read-form.js";
 import { poll, render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
-import { libraryItems } from "./camera-and-data.js";
+import { libraryItems, librarySharedFiles } from "./camera-and-data.js";
 import { renderMarkdown } from "./markdown.js";
 import { libraryReloadNow, openLibraryItem } from "./reader-and-render.js";
 import { agoIso } from "./events-and-boot.js";
@@ -93,7 +93,7 @@ export function libraryRowMarkup(item, selectedKey) {
 
 /** The LIBRARY setup flow's own state: which choice is open, the plan the host answered, and the run. */
 export function libSetupState() {
-  if (!state.libSetup) state.libSetup = { choice: null, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false, errors: null };
+  if (!state.libSetup) state.libSetup = { choice: null, inConnections: false, mode: null, switchMemory: false, plan: null, planning: false, busy: false, done: false, errors: null };
   return state.libSetup;
 }
 /** True when the snapshot already holds saved facts, non-hidden shared files/clips, or wiki pages. */
@@ -103,21 +103,33 @@ function libraryHasSavedItems(snapshot) {
   for (var i = 0; i < scopes.length; i++) {
     if (scopes[i] && Array.isArray(scopes[i].facts) && scopes[i].facts.length > 0) return true;
   }
-  var files = snapshot.shared && Array.isArray(snapshot.shared.files) ? snapshot.shared.files : [];
-  for (var j = 0; j < files.length; j++) {
-    if (files[j] && !files[j].hidden) return true;
-  }
+  if (librarySharedFiles(snapshot).length) return true;
   return !!(snapshot.wiki && snapshot.wiki.ok && snapshot.wiki.data && Array.isArray(snapshot.wiki.data.pages) && snapshot.wiki.data.pages.length > 0);
 }
 /** True while the squad has no library home and no saved items yet: Knowledge is off and no wiki folder exists. */
-export function libSetupApplies(snapshot) {
-  if (state.libSetup && state.libSetup.done) return false;
+function libSetupApplies(snapshot) {
+  var u = state.libSetup;
+  if ((u && (u.done || u.inConnections)) || libraryHasSavedItems(snapshot)) return false;
   // A poll can see Knowledge enabled while the operator still has a preview or an unfinished setup.
-  if (state.libSetup && state.libSetup.choice === "knowledge" && state.libSetup.mode) return true;
-  if (libraryHasSavedItems(snapshot)) return false;
+  if (u && u.choice === "knowledge" && u.mode) return true;
   var k = state.live && state.live.knowledge;
   var lib = state.inference && state.inference.library;
   return !!(k && !k.error && k.enabled === false && lib && lib.exists === false);
+}
+function libSetupNeedsCompletion(u) {
+  var k = state.live && state.live.knowledge;
+  return !!(k && !k.error && k.enabled && u.choice === "knowledge" && u.plan && (u.busy || u.errors));
+}
+function libSetupCompletionInHeader(u, snapshot) {
+  return !u.inConnections && libSetupNeedsCompletion(u) && !libraryHasSavedItems(snapshot);
+}
+export function libraryConnectionsChoice(snapshot) {
+  var u = state.libSetup;
+  if (!u || (snapshot && snapshot.memoryAdapter === "obsidian-vault") || libSetupApplies(snapshot) || libSetupCompletionInHeader(u, snapshot)) return null;
+  return u.choice;
+}
+export function libraryConnectionsExpanded(snapshot) {
+  return !!state.libraryConnectionsOpen || !!(libraryConnectionsChoice(snapshot) && !state.libSetup.inConnections);
 }
 /** One planned config change in plain words. */
 function libSetupChangeText(change) {
@@ -177,6 +189,8 @@ function libSetupSubmitMarkup(u) {
 }
 /** The Knowledge sharing options + plan + submit markup, shared by the empty-state panel and Connections. */
 export function libSetupKnowledgeMarkup(u) {
+  // Once the switch takes effect, the remaining work is to deliver the guide and cards.
+  if (libSetupNeedsCompletion(u)) return errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u);
   return (
     '<fieldset class="libq"' + (u.busy || u.planning ? " disabled" : "") + '><legend>How should the library be shared?</legend>' +
     '<label class="chk"><input type="radio" name="libmode" data-libsetup-mode="team"' + (u.mode === "team" ? " checked" : "") + "> One shared library for the team</label>" +
@@ -279,7 +293,7 @@ export function libClipDrawerMarkup() {
 /** The library the squad reads and how many members share it ("Crew library · 4 members"), "" while knowledge is off. */
 export function libraryStoreLine() {
   var k = state.live && state.live.knowledge;
-  if (!k || k.error || !k.enabled || libSetupApplies()) return "";
+  if (!k || k.error || !k.enabled || libSetupApplies(state.library)) return "";
   return k.store ? k.store.label + " · " + k.store.members.length + (k.store.members.length === 1 ? " member" : " members") : "Knowledge is on";
 }
 /** What the LIBRARY view opens with: only alerts, retry/completion banners, or the genuine empty-state setup panel. */
@@ -292,9 +306,8 @@ export function libraryHeaderMarkup(snapshot) {
   var html = "";
   if (u.done) html += '<p class="ok" role="status">Library ready. Each member got a card with the guide.</p>';
   if (k && k.error) html += degradedNote([[{ ok: false, reason: k.error, errorSummary: k.errorSummary }, "Library"]]);
-  // Once the switch has taken effect, only the unfinished guide and cards need a retry.
-  if (k && !k.error && k.enabled && u.choice === "knowledge" && u.plan && (u.busy || u.errors)) {
-    return html + '<section class="panel libsetup">' + errorsMarkup("libsetup", u.errors) + libSetupSubmitMarkup(u) + "</section>";
+  if (libSetupCompletionInHeader(u, snapshot)) {
+    return html + '<section class="panel libsetup">' + libSetupKnowledgeMarkup(u) + "</section>";
   }
   if (libSetupApplies(snapshot)) return html + libSetupPanelMarkup();
   if (k && !k.error && k.enabled && k.store && k.missing && k.missing.length) {
@@ -392,6 +405,8 @@ async function libSetupRun() {
     u.done = true;
     u.plan = null;
     u.choice = null;
+    u.mode = null;
+    u.switchMemory = false;
     libraryReloadNow();
     void poll();
     return;
@@ -410,17 +425,22 @@ document.addEventListener("click", function (ev) {
     return;
   }
   if (ev.target.closest && ev.target.closest("[data-lib-connections]")) {
-    var nextOpen = !state.libraryConnectionsOpen;
-    state.libraryConnectionsOpen = nextOpen;
-    if (!nextOpen && state.libSetup) state.libSetup.choice = null;
+    var wasOpen = libraryConnectionsExpanded(state.library);
+    if (wasOpen && libraryConnectionsChoice(state.library)) libSetupState().inConnections = true;
+    state.libraryConnectionsOpen = !wasOpen;
     render();
     return;
   }
   var choice = ev.target.closest && ev.target.closest("[data-libsetup-choice]");
   if (choice) {
+    var u = libSetupState();
+    if (u.busy || u.planning) return;
     var picked = choice.getAttribute("data-libsetup-choice") || null;
-    libSetupState().choice = picked;
-    if (picked && !libSetupApplies(state.library)) state.libraryConnectionsOpen = true;
+    var inConnections = !!choice.closest(".lib-connections");
+    u.choice = picked;
+    u.inConnections = !!picked && inConnections;
+    if (inConnections) state.libraryConnectionsOpen = true;
+    if (picked === "knowledge") u.done = false;
     render();
     return;
   }

@@ -143,7 +143,7 @@ details { margin: 8px 0 }
 .infer { margin: 8px 0; }
 .infer .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .infer-line { margin: 6px 0; word-break: break-word; overflow-wrap: anywhere; line-height: 1.5; }
-.infer-scope { display: inline-flex; align-items: center; padding: 1px 7px; margin: 0 4px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 11px; font-weight: 700; color: var(--orange); border: 1px solid color-mix(in srgb, var(--orange) 42%, transparent); background: color-mix(in srgb, var(--orange) 12%, transparent); vertical-align: middle; }
+.infer-scope { display: inline-flex; align-items: center; padding: 1px 7px; margin: 0 4px; border-radius: min(999px, calc(var(--radius) * 100)); font-size: 12px; font-weight: 700; color: var(--orange); border: 1px solid color-mix(in srgb, var(--orange) 42%, transparent); background: color-mix(in srgb, var(--orange) 12%, transparent); vertical-align: middle; }
 .infer-edit { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; padding: 12px; background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 2px); }
 .infer-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--dim); }
 .infer-edit input { width: 100%; min-width: 0; font: inherit; font-size: 13px; text-transform: none; letter-spacing: normal; padding: 8px 10px; background: var(--tile); color: var(--ink); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); box-sizing: border-box; }
