@@ -418,6 +418,12 @@ async function decideWorkflowGate(
     return { ok: false, errors: board.errors };
   }
   const { state, gates } = await loadWorkflowRun(manifest, workflow, board.cards);
+  const binding = approvalBinding(workflow, state, step.id);
+  const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
+  if ((typeof args.run === "number" && args.run !== binding.run) ||
+      (typeof args.revision === "string" && args.revision !== binding.revision)) {
+    return stale();
+  }
   const gate = approve ? gates(ledger).gateFor(step) : undefined;
   if (gate?.state === "stale" || gate?.state === "unavailable") return { ok: false, errors: [gate.error] };
   if (gate?.state === "waiting") {
@@ -425,9 +431,7 @@ async function decideWorkflowGate(
   }
   const current = deps.getManifest();
   const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
-  const binding = approvalBinding(workflow, state, step.id);
   const held = heldApproval(workflow, state, step, binding.revision);
-  const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision || args.cardId !== binding.cardId) return stale();
   if (!approve) {

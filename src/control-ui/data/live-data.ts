@@ -18,13 +18,15 @@ import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
 import { reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
-import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
-import { workflowReviewQueue } from "../../workflow/workflow-gates.js";
+import { latestDirectRunNumber, readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
+import { projectWorkflowLiveData, type WorkflowGateLiveState } from "./workflow-live.js";
 import { readLangGraphApprovals } from "../../workflow/adapters/langgraph-checkpoints.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
 import { createSwrCache } from "./stores/swr-cache.js";
 import { memberMatrix } from "./views/member-matrix.js";
-import { approvalKey, isWorkflowApprovalHeld, latestWorkflowCards, parseWorkflowCardKey, pendingWorkflowApprovals, workflowRevision, workflowStepKey, type PendingWorkflowApproval } from "../../workflow/workflow-run.js";
+import { isWorkflowApprovalHeld, parseWorkflowCardKey, type PendingWorkflowApproval } from "../../workflow/workflow-run.js";
+
+export type { WorkflowGateLiveState } from "./workflow-live.js";
 import type { GuardData } from "../../host/openshell/openshell-guard.js";
 import { parentIds, stringList } from "../../workboard/card-links.js";
 import type { PanelReviewItem } from "../../workboard/review-queue.js";
@@ -43,7 +45,7 @@ export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: b
 export type CardBrief = { id: string; title: string; status: string; priority: string; updatedAt: number; stranded: boolean };
 /** One live (not archived) card on the squad's board, for the BOARD kanban. */
 export type BoardCard = { id: string; title: string; status: string; priority: string; agentId?: string; updatedAt: number; createdAt?: number; startedAt?: number; completedAt?: number; labels?: string[]; parents?: string[]; sessionKey?: string; stranded: boolean; awaitingApproval?: boolean; /** This held card mirrors a current Direct approval checkpoint. */ awaitingDirectApproval?: true; /** The workflow run the card is a step of, and the name that run shows. */ run?: string; runName?: string; /** `metadata.automation.workspace.path` of a `dir` card: the project folder it runs in. */ workspacePath?: string };
-export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[] };
+export type CardsByMember = { boardId: string; byMember: Record<string, { counts: Record<string, number>; current?: CardBrief; stranded: number; lastEventAt?: number }>; finished: FinishedCard[]; list: BoardCard[]; /** Counts and preview across all nonarchived cards, before the Board list limit. */ summary: ReturnType<typeof summarizeBoardCards>; /** Step statuses of the displayed workflow run, including archived cards. */ workflowStatuses?: Record<string, string>; /** The displayed run, prioritizing actionable Workboard approvals, by workflow id. */ workflowRuns?: Record<string, number>; /** The newest decision per step of that run, keyed by workflow step key. */ workflowApprovals?: Record<string, { decision: LedgerWorkflowApproval["decision"]; via: LedgerWorkflowApproval["via"]; requestedBy?: string; at: number }>; /** Card ids of that run, keyed by workflow step key. */ workflowCardIds?: Record<string, string>; pendingApprovals?: PendingWorkflowApproval[]; workflowGates?: Record<string, WorkflowGateLiveState>; workflowRunErrors?: Record<string, string> };
 export type UsageByMember = Record<string, { tokens30d: number; cost30d: number | null; missingCostEntries: number; lastActivityAt?: number; model?: string; source: "ledger"; budget?: Omit<MemberBudgetState, "member">; shared?: true; homeSquad?: string }>;
 /** The ledger sampling result, grown with the last-30-days summary and each member's bounded stamp
  * history — both computed on the server from the same pure functions `clawsquads ledger
@@ -350,53 +352,28 @@ async function readCardsData(
   }
   const finished = finishedCandidates.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_FINISHED_CARDS).map((f) => f.card);
   list.sort((a, b) => b.updatedAt - a.updatedAt);
-  const workflowStatuses: Record<string, string> = {};
-  const workflowCardIds: Record<string, string> = {};
-  const workflowRuns: Record<string, number> = {};
-  const latestWorkflows = latestWorkflowCards(manifest.id, boardCards as RawBoardCard[]);
-  const latestWorkboard = latestWorkflowCards(manifest.id, boardCards as RawBoardCard[], "workboard");
-  const { workboard: pendingApprovals } = workflowReviewQueue(
-    pendingWorkflowApprovals(manifest, latestWorkboard),
-    direct.ok ? direct.data.approvals : [],
+  const latestDirectRuns = new Map<string, number>(
+    await Promise.all(
+      listWorkflows(manifest).map(async (wf) => [wf.id, await latestDirectRunNumber(manifest.id, wf.id)] as const),
+    ),
   );
-  for (const gate of pendingApprovals) {
-    const workboard = latestWorkboard.get(gate.workflowId);
-    if (workboard) latestWorkflows.set(gate.workflowId, workboard);
-  }
-  for (const [workflowId, latest] of latestWorkflows) {
-    workflowRuns[workflowId] = latest.run;
-    for (const [stepId, card] of latest.cards) {
-      const stepKey = workflowStepKey(manifest.id, workflowId, stepId);
-      if (typeof card.status === "string") workflowStatuses[stepKey] = card.awaitingApproval ? "awaiting-approval" : card.status;
-      workflowCardIds[stepKey] = card.id;
-    }
-  }
-  const workflowApprovals: NonNullable<CardsByMember["workflowApprovals"]> = {};
-  deps.onBoardRead?.(manifest, boardCards, pendingApprovals, direct.ok ? direct.data.approvals : []);
-  const pendingKeys = new Map(pendingApprovals.map((target) => [target.cardId, approvalKey(target)]));
-  const revisions = new Map<string, string>();
-  for (const row of deps.readWorkflowApprovals?.(manifest.id) ?? []) {
-    if (row.run !== workflowRuns[row.workflow]) continue;
-    const card = latestWorkflows.get(row.workflow)?.cards.get(row.step);
-    if (card?.awaitingApproval && row.binding !== pendingKeys.get(card.id)) continue;
-    if (!card) {
-      if (!revisions.has(row.workflow)) {
-        const flow = listWorkflows(manifest).find((entry) => entry.id === row.workflow);
-        if (!flow) continue;
-        revisions.set(row.workflow, workflowRevision(flow));
-      }
-      if (row.binding !== approvalKey({ run: row.run, revision: revisions.get(row.workflow)!, cardId: null })) continue;
-    }
-    workflowApprovals[workflowStepKey(manifest.id, row.workflow, row.step)] = {
-      decision: row.decision,
-      via: row.via,
-      ...(row.requested_by ? { requestedBy: row.requested_by } : {}),
-      at: row.at,
-    };
-  }
+  const directApprovals = direct.ok ? direct.data.approvals : [];
+  const approvalRows = deps.readWorkflowApprovals?.(manifest.id) ?? [];
+  const projected = projectWorkflowLiveData({
+    manifest,
+    boardCards: boardCards as RawBoardCard[],
+    directApprovals,
+    approvalRows,
+    latestDirectRuns,
+  });
+  deps.onBoardRead?.(manifest, boardCards, projected.pendingApprovals, directApprovals);
   return {
-    boardId: manifest.id, byMember, finished, list: list.slice(0, MAX_BOARD_CARDS), summary: summarizeBoardCards(list, pendingApprovals),
-    workflowStatuses, workflowCardIds, workflowRuns, workflowApprovals, pendingApprovals,
+    boardId: manifest.id,
+    byMember,
+    finished,
+    list: list.slice(0, MAX_BOARD_CARDS),
+    summary: summarizeBoardCards(list, projected.pendingApprovals),
+    ...projected,
   };
 }
 

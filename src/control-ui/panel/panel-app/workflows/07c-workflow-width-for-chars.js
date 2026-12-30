@@ -437,11 +437,14 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   var statuses = stepStatuses || {};
   var shownRun = liveRun;
   // A start that opened a newer run has no card on the board yet, so the live cards are an older run's.
-  if (entry.result && entry.result.run > liveRun && (entry.result.engine !== "direct" || !pending.length)) {
+  var freshStart = !!(entry.result && entry.result.run > liveRun && (entry.result.engine !== "direct" || !pending.length));
+  if (freshStart) {
     statuses = {};
     approvals = {};
     shownRun = entry.result.run;
   }
+  var serverGates = !freshStart && liveData && liveData.workflowGates ? liveData.workflowGates : null;
+  var runError = !freshStart && liveData && liveData.workflowRunErrors ? liveData.workflowRunErrors[workflow.id] : "";
   var stepMap = Object.create(null);
   for (var s = 0; s < (workflow.steps || []).length; s++) stepMap[workflow.steps[s].id] = workflow.steps[s];
   var ephemeralIds = new Set((SNAPSHOT.ephemerals || []).map(function (e) { return e.id; }));
@@ -514,11 +517,32 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
         return row.cardId === cardId && row.revision === revision && row.run === shownRun;
       });
       var needsCard = !!cardId || statuses[gate.id] === "awaiting-approval";
+      var serverGate = serverGates && Object.prototype.hasOwnProperty.call(serverGates, key) ? serverGates[key] : null;
+      var gateTarget;
+      var gateDisabled;
+      if (serverGate) {
+        if (serverGate.state === "stale" || serverGate.state === "unavailable") {
+          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
+          gateDisabled = true;
+          hint = serverGate.error;
+        } else if (serverGate.state === "waiting") {
+          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
+          gateDisabled = true;
+        } else if (serverGate.state === "needs-approval") {
+          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: serverGate.run, revision: serverGate.revision, cardId: serverGate.cardId, updatedAt: serverGate.updatedAt, readyAt: serverGate.readyAt };
+          gateDisabled = !!(entry.busy || invalidDependency || manualGate || !liveData || live?.staleSince || !gateTarget.revision || (needsCard && !heldGate));
+        } else {
+          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
+          gateDisabled = true;
+        }
+      } else {
+        gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
+        gateDisabled = !!(entry.busy || invalidDependency || manualGate || !ready || !liveData || live?.staleSince || !revision || (needsCard && !heldGate) || runError);
+        if (runError) hint = runError;
+      }
       if (live?.staleSince) hint = "Waiting for the board to reconnect.";
       else if (!hint && needsCard && !heldGate) hint = "Check the held card against the current workflow before continuing.";
-      actions = (heldGate ? approvalTime(heldGate) : "") + workflowApprovalButton(
-        heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision },
-        entry.busy || invalidDependency || manualGate || !ready || !liveData || live?.staleSince || !revision || (needsCard && !heldGate), false) +
+      actions = (heldGate ? approvalTime(heldGate) : "") + workflowApprovalButton(gateTarget, gateDisabled, false) +
         deniedChip +
         (hint ? ' <span class="wf-gate-hint">' + esc(hint) + "</span>" : "");
     }
