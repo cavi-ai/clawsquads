@@ -31,14 +31,21 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")(
     expect(await slot.evaluate(node => getComputedStyle(node).display)).toBe("flex");
     const divider = page.getByLabel("Resize side panel", { exact: true }).filter({ visible: true });
     for (const width of [790, 460, 340, 790]) {
+      // The divider moves as OpenClaw opens the panel. Wait for a stable pointer target.
+      await divider.hover();
       const bounds = (await slot.boundingBox())!;
       const handle = (await divider.boundingBox())!;
       const x = handle.x + handle.width / 2;
       const y = handle.y + handle.height / 2;
-      await page.mouse.move(x, y);
       await page.mouse.down();
-      await page.mouse.move(x + (bounds.width - width) * (x < bounds.x + bounds.width / 2 ? 1 : -1), y, { steps: 10 });
-      await page.mouse.up();
+      try {
+        expect(await divider.evaluate(node => node.classList.contains("dragging"))).toBe(true);
+        const direction = x < bounds.x + bounds.width / 2 ? 1 : -1;
+        await page.mouse.move(x + (bounds.width - width) * direction, y, { steps: 10 });
+        await expect.poll(async () => (await slot.boundingBox())!.width).toBeCloseTo(width, 0);
+      } finally {
+        await page.mouse.up();
+      }
       await expect.poll(async () => (await slot.boundingBox())!.width).toBeCloseTo(width, 0);
       await slot.screenshot({ path: `tmp/squad-slot-${width}.png` });
       const box = (await slot.boundingBox())!;
