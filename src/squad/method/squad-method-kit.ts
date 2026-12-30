@@ -108,10 +108,6 @@ export type MethodRule = {
   check: (manifest: SquadManifest, ctx: DoctorContext) => RuleFinding[];
 };
 
-export const ROUTINE_ROLE = /inbox|record|receipt|clip|filing|triage|scrape|log|archive/i;
-export const HEAVY_MODEL_RE = /(?:^|\/)(?:claude-opus|gpt-6|o1\b|o3\b|.*-ultra|.*-max)/i;
-export const LIGHT_MODEL_RE = /(?:flash|haiku|mini|hydrogen|lite|nano)/i;
-
 export function pathsRelated(a: string, b: string): boolean {
   const ra = path.resolve(a);
   const rb = path.resolve(b);

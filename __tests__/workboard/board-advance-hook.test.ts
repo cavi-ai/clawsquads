@@ -75,7 +75,7 @@ describe("registerBoardAdvanceHook", () => {
     end("member-two");
     await flush();
     expect(callGateway.mock.calls).toEqual([
-      ["workboard.cards.dispatch", { boardId: "squad-alpha" }, { scopes: ["operator.write", "operator.read"] }],
+      ["workboard.cards.dispatchWithOptions", { boardId: "squad-alpha", maxStarts: 3 }, { scopes: ["operator.write", "operator.read"] }],
     ]);
     expect(run).not.toHaveBeenCalled();
   });
@@ -185,7 +185,7 @@ describe("registerBoardAdvanceHook", () => {
     const { end } = setup(run, callGateway as unknown as GatewayRpcCaller, MANIFESTS, undefined, { agents: { entries: { "member-one": {} } } });
     end("member-one");
     await flush();
-    expect(calls).toEqual(["workboard.cards.list", "workboard.cards.dispatch"]);
+    expect(calls).toEqual(["workboard.cards.list", "workboard.cards.dispatchWithOptions"]);
   });
 
   it("logs a failing pass and never throws", async () => {

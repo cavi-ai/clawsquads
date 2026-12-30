@@ -51,8 +51,8 @@ function makeGrade(overrides: Partial<LedgerWorkflowGrade> = {}): LedgerWorkflow
   };
 }
 
-describe("broad-lead-tools and model-assignment suggestions", () => {
-  it("flags coordinator and director/lead specialists omitting tools.allow when ephemerals exist", () => {
+describe("model-assignment health checks", () => {
+  it("stays quiet when leads omit tools.allow or when ephemerals omit explicit models", () => {
     const manifest = squad({
       coordinator: { id: "atlas", role: "director" },
       specialists: [
@@ -65,27 +65,8 @@ describe("broad-lead-tools and model-assignment suggestions", () => {
         { id: "helper-b", owner: "brick", purpose: "Runs checks." },
       ],
     });
-    const found = suggestSquadHealthChecks({ manifest, now: NOW });
-    expect(found.filter((s) => s.kind === "broad-lead-tools").map((s) => s.id)).toEqual([
-      "squad:broad-lead-tools:atlas",
-      "squad:broad-lead-tools:brick",
-    ]);
-    expect(found.find((s) => s.id === "squad:model-assignment:crew")).toMatchObject({
-      kind: "model-assignment",
-      targets: ["helper-a", "helper-b"],
-    });
+    expect(suggestSquadHealthChecks({ manifest, availableModels: ["provider/a", "provider/b"], now: NOW })).toEqual([]);
     expect(suggestSquadChanges({ manifest, now: NOW })).toEqual([]);
-  });
-
-  it("stays quiet on broad-lead-tools when no ephemerals exist or when leads set tools.allow", () => {
-    const noEph = squad({ coordinator: { id: "atlas", role: "director" } });
-    expect(suggestSquadHealthChecks({ manifest: noEph, now: NOW }).some((s) => s.kind === "broad-lead-tools")).toBe(false);
-
-    const narrowed = squad({
-      coordinator: { id: "atlas", role: "director", tools: { allow: ["read", "sessions_spawn"] } },
-      ephemerals: [{ id: "helper", owner: "atlas", purpose: "Single helper.", model: "fast-model" }],
-    });
-    expect(suggestSquadHealthChecks({ manifest: narrowed, now: NOW })).toEqual([]);
   });
 
   it("flags homogeneous explicit ephemeral models only when alternative models exist", () => {

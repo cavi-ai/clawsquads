@@ -3,10 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buildJourney, diffJourney } from "../../src/tab-rules/journey.js";
-import { TAB_RULES_SOURCE } from "../../src/tab-rules/index.js";
 import { runPanelAction, runSquadProposalAction } from "../../src/control-ui/panel/panel-actions.js";
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { applyMemberConfigPatch, buildMemberConfigPatch } from "../../src/squad/squad-config-patch.js";
@@ -108,7 +105,7 @@ describe("M1 doctor rules", () => {
     expect(found[0]?.message).toContain("workboard_complete, workboard_block");
   });
 
-  it("catches host-agent-dead, provider-monoculture, model-tier-waste, host-agent-unrelated, and proposer-excluded", () => {
+  it("catches host-agent-dead, host-agent-unrelated, and proposer-excluded", () => {
     const m = baseManifest({
       projects: [{ id: "app", path: "/projects/app" }],
       coordinator: { id: "lead", source: "host", role: "coordinator", model: "anthropic/claude-opus-5-5" },
@@ -138,8 +135,6 @@ describe("M1 doctor rules", () => {
     }).findings;
     const codes = findings.map((f) => f.code);
     expect(codes).toContain("host-agent-dead");
-    expect(codes).toContain("provider-monoculture");
-    expect(codes).toContain("model-tier-waste");
     expect(codes).toContain("host-agent-unrelated");
     expect(codes).toContain("proposer-excluded");
   });
@@ -328,7 +323,7 @@ describe("M1 proposal validation, plan context, update, and transactional approv
   });
 });
 
-describe("M1 template model/identity parity, remove-squad, and journey TS parity", () => {
+describe("M1 template model/identity parity and remove-squad", () => {
   it("carries model and identity for template members into plan and config patch", () => {
     const parsed = parseSquadManifest({
       schemaVersion: 1,
@@ -392,80 +387,9 @@ describe("M1 template model/identity parity, remove-squad, and journey TS parity
     expect(removed).toMatchObject({ ok: true, removed: "bye", agents: ["bye-lead"], kept: [] });
     await expect(fs.stat(sqDir)).rejects.toThrow();
   });
-
-  it("the tab's journey source matches the typed journey and src/ has zero new Function calls", async () => {
-    const cards = [
-      { id: "c1", title: "Root", status: "running", createdAt: 1, agentId: "a" },
-      { id: "c2", title: "Child", status: "done", createdAt: 2, parents: ["c1"], agentId: "b", updatedAt: 10 },
-    ];
-    const members = [{ id: "a" }, { id: "b" }];
-    const es5 = new Function(`${TAB_RULES_SOURCE}\nreturn { buildJourney, diffJourney };`)() as {
-      buildJourney: typeof buildJourney;
-      diffJourney: typeof diffJourney;
-    };
-    const tsPrev = buildJourney({ cards, members });
-    const es5Prev = es5.buildJourney({ cards, members });
-    expect(tsPrev).toEqual(es5Prev);
-    const tsNext = buildJourney({ cards: [{ ...cards[0]!, status: "done" }, cards[1]!], members });
-    const es5Next = es5.buildJourney({ cards: [{ ...cards[0]!, status: "done" }, cards[1]!], members });
-    expect(diffJourney(tsPrev, tsNext)).toEqual(es5.diffJourney(es5Prev, es5Next));
-    expect(PANEL_APP_SOURCE).toContain("openclaw:widget-theme");
-    expect(PANEL_APP_SOURCE).toContain("openclaw-plugin-session-open");
-    const journeySrc = await fs.readFile(path.resolve(__dirname, "..", "..", "src", "tab-rules", "journey.ts"), "utf8");
-    expect(journeySrc).not.toContain("new Function");
-  });
 });
 
-describe("first-class agent promotion bar", () => {
-  it("warns via first-class-bloat when adding new first-class agents grows an existing picker past 10 or promotes routine roles", () => {
-    const parsed = parseSquadManifest({
-      schemaVersion: 1,
-      id: "bloated",
-      sharedDir: "/tmp/bloated/shared",
-      privateRoot: "/tmp/bloated/private",
-      coordinator: { id: "new-lead", role: "coordinator" },
-      specialists: [{ id: "inbox-agent", role: "inbox triage", domain: "triage" }],
-    });
-    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
-    const hostAgents = Array.from({ length: 10 }, (_, i) => ({ id: `existing-${i}`, workspace: `/tmp/ws/${i}` }));
-    const doctor = runSquadDoctor(parsed.manifest, { hostAgents });
-    const bloat = doctor.findings.filter((f) => f.code === "first-class-bloat");
-    expect(bloat.length).toBeGreaterThanOrEqual(2);
-    expect(bloat.some((f) => f.message.includes("from 10 to 12"))).toBe(true);
-    expect(bloat.some((f) => f.message.includes("inbox-agent"))).toBe(true);
-  });
-
-  it("emits zero first-class-bloat warnings when attaching an existing host lead with scoped ephemerals", () => {
-    const parsed = parseSquadManifest({
-      schemaVersion: 1,
-      id: "lean",
-      sharedDir: "/tmp/lean/shared",
-      privateRoot: "/tmp/lean/private",
-      coordinator: { id: "existing-0", source: "host", role: "lead" },
-      specialists: [],
-      ephemerals: [{ id: "triage-lane", purpose: "Inbox triage lane" }],
-    });
-    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
-    const hostAgents = Array.from({ length: 10 }, (_, i) => ({ id: `existing-${i}`, workspace: `/tmp/ws/${i}` }));
-    const doctor = runSquadDoctor(parsed.manifest, { hostAgents });
-    expect(doctor.findings.filter((f) => f.code === "first-class-bloat")).toEqual([]);
-  });
-
-  it("does not count provisioned standing agents as new picker entries", () => {
-    const parsed = parseSquadManifest({
-      schemaVersion: 1,
-      id: "provisioned",
-      sharedDir: "/tmp/provisioned/shared",
-      privateRoot: "/tmp/provisioned/private",
-      coordinator: { id: "existing-0", role: "lead" },
-      specialists: [{ id: "existing-1", role: "builder", domain: "delivery" }],
-    });
-    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
-    const hostAgents = Array.from({ length: 10 }, (_, i) => ({ id: `existing-${i}`, workspace: `/tmp/ws/${i}` }));
-    const doctor = runSquadDoctor(parsed.manifest, { hostAgents });
-    expect(doctor.findings.filter((f) => f.code === "first-class-bloat")).toEqual([]);
-  });
-
+describe("squad_plan_context picker guidance", () => {
   it("reports OpenClaw picker size and ephemeral-by-default guidance from squad_plan_context", async () => {
     const root = await tempRoot();
     const squadsDir = path.join(root, "squads");
@@ -491,6 +415,8 @@ describe("first-class agent promotion bar", () => {
     const text = out.content[0]!.text;
     expect(text).toContain("Current OpenClaw agent picker size: 2 agent(s).");
     expect(text).toContain("OpenShell probe: disabled");
+    expect(text).toContain("New squads default to host runtime (sandbox: { enabled: false })");
+    expect(text).toContain("Ephemeral model and modelWhy are optional");
     expect(text).toContain("sandbox=unknown");
     expect(text).toContain("Default to ephemerals");
     expect(text).toContain("persistent cross-session memory");

@@ -2,8 +2,8 @@ import { PANEL_VALUES } from "../../panel-values.js";
 import { SNAPSHOT, activateSubtab, state, switchSquad } from "./01-squad-query.js";
 import { addProjectRow, removeProjectRow } from "./01b-creature-face.js";
 import { askGuardRevoke, runGuardAllow, runOpenShellAction, saveOpenShellPresets, startCard } from "../forms/02b-preserved-work-task.js";
-import { approveCard, giveWork, retryCard, returnCard, victory } from "../journey/03-card-retry-button.js";
-import { submitCreate } from "../journey/04-journey-after-render.js";
+import { approveCard, giveWork, retryCard, returnCard } from "./03-card-actions.js";
+import { submitCreate } from "../drawers/04-create-draft.js";
 import { modelSuggestClick, refreshCatalog } from "../squad/04b-empty-catalog.js";
 import { commandFill, needsSkip } from "../squad/05-member-status.js";
 import { rejectPendingWorkflow, reviewPendingWorkflow } from "../squad/05b-away-recap-markup.js";
@@ -37,7 +37,6 @@ export function onPanelClick(ev) {
     ev.preventDefault();
     var navHref = v.getAttribute("href");
     if (navHref === "#workflows" && state.view === "#workshop") state.workflowsSubtab = "dag";
-    if (navHref === "#cabinet" && state.view === "#journey") state.boardSubtab = "kanban";
     go(navHref);
     return;
   }
@@ -79,12 +78,6 @@ export function onPanelClick(ev) {
   if (ev.target.closest("[data-away-close]")) {
     if (state.away) state.away.closed = true;
     render();
-    return;
-  }
-  if (ev.target.closest("[data-away-replay]")) {
-    state.replaySince = state.away ? state.away.since : 0;
-    if (state.away) state.away.closed = true;
-    go("#journey");
     return;
   }
   var ca = ev.target.closest("[data-card-approve]");
@@ -545,12 +538,6 @@ export function onPanelClick(ev) {
     return;
   }
   if (modelSuggestClick(ev)) return;
-  var vt = ev.target.closest("[data-victory-test]");
-  if (vt) {
-    var vsel = document.querySelector('#drawer select[data-f="victory"]');
-    victory((vsel && vsel.value) || "silent", null);
-    return;
-  }
   var dt = ev.target.closest("[data-dashtab]");
   if (dt) {
     state.dashboardTab = dt.dataset.dashtab;
@@ -598,7 +585,6 @@ export function onPanelClick(ev) {
   }
   var kc = ev.target.closest("[data-card]");
   if (kc) {
-    if (kc.classList.contains("jnode")) state.journeyReturn = kc.getAttribute("data-card");
     openCard(kc.getAttribute("data-card"));
     return;
   }

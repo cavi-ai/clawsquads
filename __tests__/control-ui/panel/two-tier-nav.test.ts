@@ -156,11 +156,12 @@ describe("Two-Tier Workspace navigation shell", () => {
       { href: "#create", cls: "nav-create", label: "+ New squad" },
     ]);
     for (const id of [
-      "view-fight", "view-journey", "view-select", "view-workflows", "view-workshop",
+      "view-fight", "view-select", "view-workflows", "view-workshop",
       "view-cabinet", "view-results", "view-records", "view-library", "view-create",
     ]) {
       expect(html).toContain(`id="${id}"`);
     }
+    expect(html).not.toContain('id="view-journey"');
     expect(html).toContain('class="upd" id="upd"');
     expect(html).toContain('class="ver"');
   });
@@ -169,7 +170,6 @@ describe("Two-Tier Workspace navigation shell", () => {
     const tab = loadTab({ SNAPSHOT: makeSnapshot() });
     expect(tab.primaryNavView("#workshop")).toBe("#workflows");
     expect(tab.primaryNavView("#records")).toBe("#results");
-    expect(tab.primaryNavView("#journey")).toBe("#cabinet");
     expect(tab.primaryNavView("#create")).toBe("#create");
     expect(tab.primaryNavView("#fight")).toBe("#fight");
     expect(tab.primaryNavView("#library")).toBe("#library");
@@ -242,12 +242,12 @@ describe("Two-Tier sub-tab bar and live badges", () => {
     const boardBar = tab.renderTier2Bar("board");
     expect(boardBar).toContain('aria-selected="true" class="sub-pill on" data-subtab="board:dashboards"');
     expect(boardBar).toContain("Kanban");
-    expect(boardBar).toContain("Journey");
+    expect(boardBar).not.toContain("Journey");
 
     const memBar = tab.renderTier2Bar("members");
     expect(tab.sharedServicesCount()).toBe(2);
     expect(memBar).toContain('Shared Services<span class="sub-count shared">2</span>');
-    expect(memBar).toContain('Staffing &amp; Health<span class="sub-count accent">3</span>');
+    expect(memBar).toContain('Staffing &amp; Health<span class="sub-count accent">1</span>');
     expect(memBar).toContain("Media · 3 owned · 1 shared");
   });
 });
@@ -348,6 +348,12 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
 
   it("renders Staffing & Health with summary tiles, doctor findings, staffing checks, and sync", () => {
     const snap = makeSnapshot({
+      manifest: makeManifest({
+        ephemerals: [
+          { id: "cut", purpose: "Cut audio", model: "openai/gpt-5.4-mini" },
+          { id: "mix", purpose: "Mix audio", model: "openai/gpt-5.4-mini" },
+        ],
+      }),
       doctor: [
         { code: "model-invalid", severity: "error", message: "Missing model", path: "coordinator.model" },
         { code: "hint", severity: "warning", message: "Optional note", path: "" },
@@ -360,13 +366,31 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     expect(html).toContain("Staffing &amp; Health");
     expect(html).toContain("<b>1</b><small>Problem</small>");
     expect(html).toContain("<b>1</b><small>Doctor note</small>");
-    expect(html).toContain("<b>3</b><small>Staffing checks</small>");
+    expect(html).toContain("<b>2</b><small>Staffing checks</small>");
     expect(html).toContain("Missing model");
     expect(html).toContain("Optional note");
-    expect(html).toContain("Narrow atlas&#39;s tool allowlist");
+    expect(html).not.toContain("Narrow atlas");
+    expect(html).toContain("Review shared model across 2 ephemerals");
     expect(html).toContain("Idle member");
     expect(html).toContain("Board needs sync");
     expect(html).toContain("Reconcile");
+
+    // Unscoped ephemerals with omitted models stay neutral in KPI tiles and produce zero staffing nags.
+    const unscopedSnap = makeSnapshot({
+      manifest: makeManifest({
+        ephemerals: [
+          { id: "cut", purpose: "Cut audio" },
+          { id: "mix", purpose: "Mix audio" },
+        ],
+      }),
+    });
+    const unscopedTab = loadTab({ SNAPSHOT: unscopedSnap });
+    expect(unscopedTab.staffingChecksModel(unscopedSnap, [])).toEqual([]);
+    const selectHtml = unscopedTab.renderSelect();
+    expect(selectHtml).toContain("Inherits host default");
+    expect(selectHtml).toContain("Optional");
+    expect(selectHtml).not.toContain("rs-bad");
+    expect(selectHtml).not.toContain("All scoped");
   });
 
   it("expands a single dashboard on the Dashboards sub-tab instead of collapsing it in details", () => {
@@ -463,10 +487,7 @@ describe("Shared Services, Staffing & Health, Dashboards, and Squad Home", () =>
     expect(tab.state.boardSubtab).toBe("dashboards");
     expect(tab.state.view).toBe("#cabinet");
 
-    click('[data-subtab="board:journey"]', bar);
-    expect(tab.state.view).toBe("#journey");
-
-    click('.views a[href="#cabinet"]');
+    click('[data-subtab="board:kanban"]', bar);
     expect(tab.state.boardSubtab).toBe("kanban");
     expect(tab.state.view).toBe("#cabinet");
 

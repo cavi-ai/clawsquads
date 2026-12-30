@@ -1,7 +1,7 @@
 import { ID_PATTERN, splitList } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, enterSquad, esc, replaceSnapshot, state, switchSquad } from "../core/01-squad-query.js";
-import { announceSquadReady } from "../journey/03-card-retry-button.js";
-import { createArgs, modelRoutingFields, newSandboxField, reopenOnSquad } from "../journey/04-journey-after-render.js";
+import { announceSquadReady } from "../core/03-card-actions.js";
+import { createArgs, modelRoutingFields, newSandboxField, reopenOnSquad } from "./04-create-draft.js";
 import { findMember, isHostMember, readinessMarkup } from "../squad/04b-empty-catalog.js";
 import { upCommand } from "../squad/05b-away-recap-markup.js";
 import { clearErrors, errorsMarkup, setErrors } from "../forms/09-field-markup.js";
@@ -208,18 +208,18 @@ export async function startUp() {
   up.phase = "done";
   await landOnReady(upSquadId(up, result));
 }
-/** Loads the squad's fresh snapshot, shows JOURNEY and announces the squad is ready. */
+/** Loads the squad's fresh snapshot, shows SQUAD and announces the squad is ready. */
 async function landOnReady(squadId) {
   state.up = null;
   state.proposalOpen = false;
   if (SNAPSHOT.configured === false) {
     try { window.name = "clawsquads-ready:" + squadId; } catch (e) { /* frame forbids window.name */ }
-    reopenOnSquad(squadId, "#journey");
+    reopenOnSquad(squadId, "#fight");
     return;
   }
   await switchSquad(squadId);
   if (state.errors && state.errors.length) { toast(state.errors.join("; "), "err"); return; }
-  go("#journey");
+  go("#fight");
   announceSquadReady();
 }
 function unprovisionedCount() {
@@ -285,13 +285,16 @@ function proposalTileMarkup(m) {
     (m.why ? '<span class="why">' + esc(m.why) + "</span>" : "") + "</li>"
   );
 }
+function sandboxEnabled(sb) {
+  return Boolean(sb && sb.enabled !== false && (sb.enabled === true || Boolean(sb.backend)));
+}
 function proposalExtrasMarkup(squad, policyOnly) {
   var html = "";
   var ephs = squad.ephemerals || [];
   var sb = squad.sandbox || {};
   var owners = [squad.coordinator].concat(squad.specialists || [], ephs).filter(Boolean);
   var grants = [];
-  if (sb.enabled !== false && (!sb.backend || sb.backend === "openshell")) {
+  if (sandboxEnabled(sb) && (!sb.backend || sb.backend === "openshell")) {
     var describePolicy = function (owner, policy) {
       if (!policy) return;
       var access = (policy.presets || []).concat((policy.allowEndpoints || []).map(function (ep) { return ep.host; }));
@@ -404,7 +407,7 @@ function proposalEditorMarkup(p, draft, busy) {
     );
   };
   var sb = draft.sandbox || {};
-  var sbMode = sb.enabled === false ? "off" : (sb.backend || "openshell");
+  var sbMode = sandboxEnabled(sb) ? (sb.backend || "openshell") : "off";
   var rows = renderMemberRow(draft.coordinator, -1, true);
   var specs = draft.specialists || [];
   for (var s = 0; s < specs.length; s++) rows += renderMemberRow(specs[s], s, false);
@@ -443,7 +446,7 @@ function proposalCardMarkup(p, busy) {
   for (var w = 0; w < warns.length; w++) findings += '<li class="warn">' + esc(warns[w].code) + ": " + esc(warns[w].message) + "</li>";
   var titleId = "prop-" + esc(p.id);
   var sb = p.squad.sandbox || {};
-  var backend = sb.enabled === false ? "Sandbox off" : sb.backend === "docker" ? "Docker sandbox" : "OpenShell sandbox";
+  var backend = !sandboxEnabled(sb) ? "Sandbox off" : sb.backend === "docker" ? "Docker sandbox" : "OpenShell sandbox";
   var openshellBadge = members.every(function (m) { return m.source === "host"; }) ? "" : ' <span class="chip lo">' + backend + "</span>";
   var editing = typeof state !== "undefined" && state && state.propEdit && state.propEdit.id === p.id;
   var fresh = typeof state !== "undefined" && state && !(state.planSeen && state.planSeen[p.id]);

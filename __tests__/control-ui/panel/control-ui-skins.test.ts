@@ -312,7 +312,6 @@ function expectedShapeCss(shape: SkinShape, tables: ShapeCssTables): Record<stri
     "--tile-bevel": tables.TILE_BEVEL[shape.tileStyle]!,
     "--anim-blink": motionOn ? "blink" : "none",
     "--anim-pulse": motionOn ? "pulse" : "none",
-    "--anim-victory-shake": motionOn ? "victory-shake" : "none",
     "--anim-bob": motionOn ? "avatar-bob" : "none",
   };
 }

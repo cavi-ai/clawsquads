@@ -421,11 +421,11 @@ const CATALOG_AGENTS_OK = {
 describe("renderCreate", () => {
   it("labels isolation as applying to new agents when attaching a host roster", () => {
     const { createDraft, renderCreate } = loadCreateHelpers({ presets: [], squads: [], squadsDir: "/srv/squads" }, null, CATALOG_AGENTS_OK);
-    expect(renderCreate()).toContain('<label>Sandbox for new agents<select data-f="backend"><option value="openshell" selected>OpenShell</option>');
-    Object.assign(createDraft(), { members: ["atlas"], backend: "off" });
+    expect(renderCreate()).toContain('<label>Sandbox for new agents<select data-f="backend"><option value="off" selected>Host runtime (default)</option>');
+    Object.assign(createDraft(), { members: ["atlas"], backend: "openshell" });
     const html = renderCreate();
     expect(html.match(/data-f="backend"/g)).toHaveLength(1);
-    expect(html).toContain('<option value="off" selected>Off</option>');
+    expect(html).toContain('<option value="openshell" selected>OpenShell</option>');
   });
 
   it("renders a None option first, one <option> per preset, and the id field under Advanced", () => {

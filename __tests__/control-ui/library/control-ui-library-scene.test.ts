@@ -90,7 +90,7 @@ function load(opts: { state?: Record<string, unknown>; motion?: boolean; dpr?: n
     addEventListener() {},
     getElementById: (id: string) => (id === "lib-space" ? opts.canvas ?? null : null),
   };
-  const names = ["state", "SNAPSHOT", "document", "window", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "findMember", "displayNameOf", "journeyMotionOn", "viewHead", "inferenceMarkupFor", "ageWords", "ago", "degradedNote"];
+  const names = ["state", "SNAPSHOT", "document", "window", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "findMember", "displayNameOf", "prefersReducedMotion", "viewHead", "inferenceMarkupFor", "ageWords", "ago", "degradedNote"];
   const names2 = Object.keys({} as Record<string, never>);
   const body =
     "return { " + ["libraryOrbitRadii", "libraryMoonSlots", "librarySceneBuild", "libraryItems", "libraryPlanets", "libraryPlace", "libraryFitCamera", "libraryLabelPlan", "libraryPlaceLabels", "libraryMatchMap", "libraryNodeListMarkup", "libraryCanvasLabel", "librarySunLabel", "libraryBackingSize", "libraryPlanetDiameter", "renderLibrary", "libraryScene", "drawSpace"].join(", ") + " };";
@@ -105,7 +105,7 @@ function load(opts: { state?: Record<string, unknown>; motion?: boolean; dpr?: n
     () => {},
     (id: string) => crew.find((m) => m.id === id),
     (id: string) => crew.find((m) => m.id === id)?.displayName ?? id,
-    () => opts.motion ?? true,
+    () => !(opts.motion ?? true),
     () => "<h2>Library</h2>",
     () => "",
     () => "just now",

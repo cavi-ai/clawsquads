@@ -192,10 +192,10 @@ describe("squad_apply caller", () => {
 });
 
 describe("the squad_apply approval prompt", () => {
-  it("blocks the default OpenShell plan before asking when the native plugin is disabled", async () => {
+  it("blocks an OpenShell plan before asking when the native plugin is disabled", async () => {
     const w = await world();
     const input = proposal();
-    const stored = await w.store.put({ ...input, squad: { ...input.squad, sandbox: undefined } }, "main");
+    const stored = await w.store.put({ ...input, squad: { ...input.squad, sandbox: { enabled: true, backend: "openshell" as const } } }, "main");
     expect(await w.prompt("ops", stored.id)).toMatchObject({ block: true, blockReason: expect.stringContaining("openshell-plugin-off") });
     expect(await w.squadDirs()).toEqual([]);
     expect(w.added()).toEqual([]);
@@ -241,7 +241,7 @@ describe("the squad_apply approval prompt", () => {
     const plugin = { enabled: true, config: { from: "image:1", gatewayEndpoint: "https://private.example.org", policy: "" } };
     const w = await world({ hostConfig: { ...SYSTEM, plugins: { entries: { openshell: plugin } } } });
     const input = proposal();
-    const stored = await w.store.put({ ...input, squad: { ...input.squad, sandbox: undefined } }, "main");
+    const stored = await w.store.put({ ...input, squad: { ...input.squad, sandbox: { enabled: true, backend: "openshell" as const } } }, "main");
     const request = (await w.prompt("ops", stored.id))!.requireApproval!;
     expect(request.description).toContain("set no-network creation policy for all new Gateway OpenShell sandboxes");
     expect(request.description).not.toContain("private.example.org");

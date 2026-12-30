@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 const TEMPLATES_DIR = path.resolve(__dirname, "..", "..", "templates");
 const ROLES = ["coordinator", "builder", "reviewer", "researcher", "librarian"] as const;
-const WORKER_TOOLS = ["workboard_heartbeat", "workboard_complete", "workboard_block"];
 
 function readPackage(role: string) {
   const dir = path.join(TEMPLATES_DIR, role);
@@ -18,9 +17,9 @@ function readPackage(role: string) {
   const manifest = JSON.parse(match[1]!) as {
     agent: {
       id: string;
-      identity: { avatar: string };
+      identity: { avatar: string; theme?: unknown };
       model?: unknown;
-      tools: { profile: string; allow: string[]; alsoAllow?: unknown };
+      tools?: unknown;
     };
     workspace: { files: { source: string; path: string }[] };
   };
@@ -29,14 +28,11 @@ function readPackage(role: string) {
 
 describe("stock template instructions", () => {
   it("has the coordinator split work with the squad's own assign tool and read it back from the squad board", () => {
-    const { body, manifest } = readPackage("coordinator");
+    const { body } = readPackage("coordinator");
     expect(body).toContain("create each piece with squad_assign");
     expect(body).toContain("lists each piece's card id and member");
     expect(body).toContain("read the pieces with squad_board");
     expect(body).not.toMatch(/workboard_decompose|workboard_list|Dispatch each child/);
-    for (const tool of ["workboard_create", "workboard_link", "workboard_specify", "workboard_decompose", "workboard_dispatch"]) {
-      expect(manifest.agent.tools.allow).not.toContain(tool);
-    }
   });
 
   it.each(ROLES)("names no teammate by a role the squad may not have (%s)", (role) => {
@@ -62,14 +58,10 @@ describe.each(ROLES)("stock template %s", (role) => {
     expect(stat.size).toBeLessThan(20 * 1024);
   });
 
-  it("uses profile full with a concrete allowlist that carries the Workboard worker tools and no model", () => {
+  it("omits restrictive tools, model, and arcade theme so provisioned agents inherit native OpenClaw tools", () => {
     const { manifest } = readPackage(role);
-    const { tools } = manifest.agent;
-    expect(tools.profile).toBe("full");
-    expect(tools.allow.length).toBeGreaterThan(0);
-    expect(tools.allow.some((name) => name.includes("*"))).toBe(false);
-    expect(tools.alsoAllow).toBeUndefined();
-    for (const tool of WORKER_TOOLS) expect(tools.allow).toContain(tool);
+    expect("tools" in manifest.agent).toBe(false);
     expect("model" in manifest.agent).toBe(false);
+    expect("theme" in manifest.agent.identity).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { SNAPSHOT, ago, esc, squadQuery, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
 import { progressMarkup } from "../core/11-read-form.js";
 import { render } from "../drawers/12-first-drawer-control.js";

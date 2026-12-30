@@ -12,7 +12,7 @@ import type { LiveData } from "../../src/control-ui/data/live-data.js";
 import { runPanelAction, runSquadProposalAction, type SquadProposalActionDeps } from "../../src/control-ui/panel/panel-actions.js";
 import { PANEL_ACTION_PATH, PANEL_PATH, registerControlUiPanel } from "../../src/control-ui/register.js";
 import { openLedger } from "../../src/ledger/store.js";
-import { createSquadProposalStore, resolveSquadProposalsDir, SQUAD_PROPOSALS_MAX } from "../../src/squad/proposals/squad-proposals.js";
+import { createSquadProposalStore, parseSquadProposalInput, resolveSquadProposalsDir, SQUAD_PROPOSALS_MAX } from "../../src/squad/proposals/squad-proposals.js";
 import { registerSquadProposalTool } from "../../src/squad/proposals/squad-proposal-tool.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { createJobStore, type JobStore } from "../../src/control-ui/data/stores/job-store.js";
@@ -682,5 +682,19 @@ describe("the tab's route", () => {
     expect(stored?.squad.ephemerals?.[0]?.effort).toBe("max");
     expect(stored?.squad.ephemerals?.[0]?.skills).toEqual([longSkillPath]);
     expect(stored?.squad.workflows?.[0]?.steps[0]?.check).toBe(longCheck);
+  });
+
+  it("accepts proposals whose ephemerals omit model while still validating explicit model keys", async () => {
+    const base = proposal("inherit-crew");
+    const omitted = { ...base, squad: { ...base.squad, ephemerals: [{ id: "helper", purpose: "Inherit host default model" }] } };
+    expect(parseSquadProposalInput(omitted, { approval: true }).ok).toBe(true);
+    const bad = { ...base, squad: { ...base.squad, ephemerals: [{ id: "helper", purpose: "Bad key", model: "bad-key", modelWhy: "test" }] } };
+    expect(parseSquadProposalInput(bad, { approval: true })).toEqual({
+      ok: false,
+      errors: [expect.stringContaining("provider/model")],
+    });
+    const okResult = await toolFor(await world(), { withRun: true })("main", omitted);
+    expect(okResult.details.ok).toBe(true);
+    expect(okResult.details.doctor.errors).toEqual([]);
   });
 });

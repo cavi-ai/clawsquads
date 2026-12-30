@@ -57,18 +57,6 @@ describe("squad health checks", () => {
     });
   });
 
-  it("reports missing lead tool allowlists in the host lint adapter", async () => {
-    const unbounded = squad("squad-alpha", {
-      coordinator: { id: "atlas", role: "planner" },
-      specialists: [{ id: "vale", role: "engineering lead", domain: "delivery" }],
-    });
-    const { findings } = await lint([unbounded], ["clawsquads/broad-lead-tools"]);
-    expect(findings).toMatchObject([
-      { severity: "warning", details: { field: "coordinator.tools.allow" } },
-      { severity: "warning", details: { field: "specialists.0.tools.allow" } },
-    ]);
-  });
-
   it("reports a broken rule in the host's finding shape, under the rule's own check id", async () => {
     const broken = squad("squad-alpha", { coordinator: { id: "atlas", identity: { emoji: "🧭" } } });
     expect(await lint([broken], ["clawsquads/coordinator-role"])).toEqual({

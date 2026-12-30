@@ -86,8 +86,8 @@ describe("the recap after an absence", () => {
   const snapshot = { ...SNAPSHOT };
   const clock = { now: 10_000_000 };
   const api = run(
-    ["state", "SNAPSHOT", "esc", "displayNameOf", "journeyMotionOn", "Date"],
-    [state, snapshot, esc, (id: string) => id.toUpperCase(), () => true, { now: () => clock.now }],
+    ["state", "SNAPSHOT", "esc", "displayNameOf", "Date"],
+    [state, snapshot, esc, (id: string) => id.toUpperCase(), { now: () => clock.now }],
     "var AWAY_MIN_MS = 1800000;\n" +
       "return { recap: awayRecap, note: awayNote, back: awayReturn, markup: awayRecapMarkup };",
   ) as { recap: (live: unknown, since: number) => Record<string, unknown> | null; note: () => unknown; back: (gone: number, now: number) => void; markup: () => string };
@@ -107,7 +107,7 @@ describe("the recap after an absence", () => {
     expect(api.recap(moved, 0)).toBeNull();
   });
 
-  it("shows nothing after a short absence and the recap after half an hour, with a replay of what was cleared", () => {
+  it("shows nothing after a short absence and the recap after half an hour", () => {
     state.live = moved;
     snapshot.seenAt = clock.now - 60_000;
     expect(api.markup()).toBe("");
@@ -118,7 +118,7 @@ describe("the recap after an absence", () => {
     const html = api.markup();
     expect(html).toContain('<li class="ok"><b>3</b>cards cleared<span class="dim">ATLAS 2 · SCOUT 1</span></li>');
     expect(html).toContain('<li class="gold"><b>2</b>waiting on you</li>');
-    expect(html).toContain('data-away-replay="1"');
+    expect(html).toContain('data-away-close="1"');
     (state.away as { closed: boolean }).closed = true;
     expect(api.markup()).toBe("");
   });
@@ -141,17 +141,17 @@ describe("the trophy shelf and the live pulse", () => {
   ) as { shelf: (trophies: unknown[] | null, seen: Record<string, boolean> | null) => string; delay: (live: unknown, hidden: boolean, staleReads?: number) => number };
   const won = Array.from({ length: 8 }, (_, i) => ({ id: "t" + i, title: "Boss " + i, at: i + 1, agentId: "atlas" }));
 
-  it("shows the newest six cups, counts the older ones and names each boss", () => {
+  it("shows the newest six cups, counts the older ones and names each milestone", () => {
     const html = api.shelf(won, null);
-    expect(html).toContain('aria-label="8 bosses beaten"');
-    expect(html).toContain('<span class="trophy-label">8 bosses beaten</span>');
+    expect(html).toContain('aria-label="8 milestones"');
+    expect(html).toContain('<span class="trophy-label">8 milestones</span>');
     expect(html).toContain('<span class="trophy-more">+2</span>');
     expect(html.match(/data-trophy="/g)).toHaveLength(6);
     expect(html).not.toContain('data-trophy="t1"');
     expect(html).toContain('data-trophy="t7" title="Boss 7 · ATLAS · 3 d ago"');
     expect(api.shelf([], null)).toBe("");
-    expect(api.shelf([won[0]], null)).toContain('aria-label="1 boss beaten"');
-    expect(api.shelf([won[0]], null)).toContain('<span class="trophy-label">1 boss beaten</span>');
+    expect(api.shelf([won[0]], null)).toContain('aria-label="1 milestone"');
+    expect(api.shelf([won[0]], null)).toContain('<span class="trophy-label">1 milestone</span>');
   });
 
   it("lands a cup once: only one the shelf has not shown yet", () => {
@@ -190,7 +190,7 @@ describe("live reads in flight", () => {
         if (requests.length === 2) throw new Error("Disconnected");
         return { ok: true, json: async () => ({ ...board([]), refreshAfterMs: requests.length === 1 ? 0 : 15000 }) };
       },
-      parseHash() {}, render() {}, journeyFromLive() {}, journeyBanner() {}, victoryMark() {},
+      parseHash() {}, render() {},
     });
     tab.state.view = "#cabinet";
     await tab.poll();
@@ -222,8 +222,8 @@ describe("live reads in flight", () => {
     const reads = [Promise.withResolvers<unknown>(), Promise.withResolvers<unknown>()];
     const responses = reads.map(({ promise }) => ({ ok: true, json: () => promise }));
     const poll = run(
-      ["state", "SNAPSHOT", "location", "fetch", "squadQuery", "parseHash", "journeyFromLive", "journeyBanner", "victoryMark", "render", "refreshOpenCard"],
-      [state, snapshot, { pathname: "/panel" }, async () => responses.shift(), () => "", () => {}, () => null, () => null, () => null, () => {}, () => {}],
+      ["state", "SNAPSHOT", "location", "fetch", "squadQuery", "parseHash", "render", "refreshOpenCard"],
+      [state, snapshot, { pathname: "/panel" }, async () => responses.shift(), () => "", () => {}, () => {}, () => {}],
       "var LIVE_STALE_MS = 20000;\nreturn poll;",
     ) as () => Promise<void>;
     const earlier = poll();

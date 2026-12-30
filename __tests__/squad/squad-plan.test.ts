@@ -44,7 +44,7 @@ describe("squad manifest", () => {
   it("defaults the shared mount, sandbox, specialists, and ephemerals", () => {
     const manifest = parsed();
     expect(manifest.sharedMount).toBe("/squad");
-    expect(manifest.sandbox.enabled).toBe(true);
+    expect(manifest.sandbox.enabled).toBe(false);
     expect(manifest.ephemerals).toEqual([]);
   });
 
@@ -169,7 +169,7 @@ describe("squad plan", () => {
   });
 
   it("mounts the shared directory read-write and allowlists only that root", () => {
-    for (const member of agentsOf(parsed())) {
+    for (const member of agentsOf(parsed({ sandbox: { enabled: true } }))) {
       expect(member.sharedMountConfig?.binds).toEqual([
         `${path.resolve("/srv/squads/alpha/shared")}:/squad:rw`,
       ]);
@@ -193,6 +193,7 @@ describe("squad plan", () => {
   it("adds member-scoped extra roots without widening other members", () => {
     const members = agentsOf(
       parsed({
+        sandbox: { enabled: true },
         coordinator: { id: "member-one", extraSharedRoots: ["/srv/reference"] },
         specialists: [{ id: "member-two" }],
       }),
@@ -268,6 +269,7 @@ describe("squad plan", () => {
 describe("template member plan", () => {
   it("plans templates add from the source resolved against the manifest directory, with no workspace of its own", () => {
     const manifest = parsed({
+      sandbox: { enabled: true },
       specialists: [
         { id: "member-two", source: "template", template: "./templates/researcher" },
         { id: "member-three", source: "template", template: "@publisher/writer" },
@@ -296,7 +298,7 @@ describe("template member plan", () => {
 
 describe("shared mount patch", () => {
   it("keys the mount config by standing member id", () => {
-    const patch = buildMemberConfigPatch(agentsOf(parsed()));
+    const patch = buildMemberConfigPatch(agentsOf(parsed({ sandbox: { enabled: true } })));
     expect(Object.keys(patch.agents.entries)).toEqual(["member-one", "member-two"]);
     expect(patch.agents.entries["member-one"]?.sandbox?.docker.binds).toEqual([
       `${path.resolve("/srv/squads/alpha/shared")}:/squad:rw`,
@@ -339,7 +341,7 @@ describe("shared mount patch", () => {
     // call squad_roster or squad_assign as itself. alsoAllow adds to the defaults, never narrows.
     // member-one is the coordinator (spec slice 5): unset `lobster` defaults to on for it, off for
     // the specialist member-two.
-    const patch = buildMemberConfigPatch(agentsOf(parsed()));
+    const patch = buildMemberConfigPatch(agentsOf(parsed({ sandbox: { enabled: true } })));
     expect(patch.agents.entries["member-one"]?.tools).toEqual({
       alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard"],
       sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS] } },
@@ -410,7 +412,7 @@ describe("host-source member plan", () => {
   });
 
   it("yields exactly one attach action and no package for a host-source member", () => {
-    const manifest = withHostSpecialist();
+    const manifest = withHostSpecialist({ sandbox: { enabled: true } });
     const plan = buildSquadPlan(manifest);
     const attaches = attachesOf(manifest);
     const sharedDir = path.resolve("/srv/squads/alpha/shared");
@@ -432,6 +434,7 @@ describe("host-source member plan", () => {
 
   it("carries role, domain, and sandbox wiring on the attach action like a created member", () => {
     const manifest = withHostSpecialist({
+      sandbox: { enabled: true },
       specialists: [{ id: "member-two", source: "host", role: "reviewer", domain: "qa" }],
     });
     const [attach] = attachesOf(manifest);
@@ -476,7 +479,7 @@ describe("host-source member config patch", () => {
   });
 
   it("writes the sandbox block only when hostSandboxed says the host already sandboxes it", () => {
-    const manifest = parsed({ specialists: [{ id: "member-two", source: "host" }] });
+    const manifest = parsed({ sandbox: { enabled: true }, specialists: [{ id: "member-two", source: "host" }] });
     const patch = buildMemberConfigPatch(attachesOf(manifest), { hostSandboxed: () => true });
     expect(patch.agents.entries["member-two"]?.sandbox?.docker.binds).toEqual([
       `${path.resolve("/srv/squads/alpha/shared")}:/squad:rw`,

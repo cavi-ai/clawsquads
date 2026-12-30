@@ -509,15 +509,17 @@ describe("registerControlUiPanel", () => {
 });
 
 describe("registerControlUiPanel: the doctor gates every manifest save", () => {
-  it("a GET embeds the doctor's findings, sandbox-off included, without host context", async () => {
+  it("a GET embeds doctor findings without warning on sandbox off", async () => {
     const disabled = JSON.parse(JSON.stringify(manifest())) as SquadManifest;
     disabled.sandbox.enabled = false;
+    disabled.ephemerals = [];
     const registry = createStaticRegistry([{ id: "squad-alpha", path: ALPHA_PATH, manifest: disabled }]);
     const { routes } = harness(registry, { archetypes: async () => [] });
     const { res, io } = fakeRes();
     await routes[0]!.handler(fakeReq(PANEL_PATH), io);
     expect(res.body).toContain('"doctor":[');
-    expect(res.body).toContain('"code":"sandbox-off"');
+    expect(res.body).toContain('"code":"no-profile"');
+    expect(res.body).not.toContain('"code":"sandbox-off"');
   });
 
   it("a manifest POST that drops every specialist's domain is refused 422 naming specialist-domain first", async () => {
@@ -540,7 +542,7 @@ describe("registerControlUiPanel: the doctor gates every manifest save", () => {
     expect(refusal.errors[0]).toMatch(/^error specialist-domain/);
   });
 
-  it("a manifest POST that only disables the sandbox is accepted, with sandbox-off in the snapshot's doctor", async () => {
+  it("a manifest POST that disables the sandbox is accepted with no sandbox-off warning", async () => {
     const { routes } = harness(one(), { writeManifest: async () => {} });
     const get = routes.find((r) => r.path === PANEL_PATH)!;
     const post = routes.find((r) => r.path === PANEL_MANIFEST_PATH)!;
@@ -556,6 +558,6 @@ describe("registerControlUiPanel: the doctor gates every manifest save", () => {
     expect(b.res.statusCode).toBe(200);
     const body = JSON.parse(b.res.body);
     expect(body.ok).toBe(true);
-    expect(body.snapshot.doctor.map((f: { code: string }) => f.code)).toContain("sandbox-off");
+    expect(body.snapshot.doctor.map((f: { code: string }) => f.code)).not.toContain("sandbox-off");
   });
 });

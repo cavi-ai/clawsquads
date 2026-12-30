@@ -1,5 +1,5 @@
 import { SNAPSHOT, state } from "../../panel/panel-app/core/01-squad-query.js";
-import { displayNameOf } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { displayNameOf } from "../../panel/panel-app/core/03-card-actions.js";
 import { libraryItems, libraryShownItems } from "./camera-and-data.js";
 import { bodyPosition, projectPoint } from "./projection-and-matrix.js";
 function libraryOrbitRadii(n) {

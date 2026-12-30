@@ -1,6 +1,5 @@
 import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
-import { journeyCompact } from "../journey/03b-journey-battle.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { findMember } from "../squad/04b-empty-catalog.js";
 import { ageWords } from "../squad/05b-away-recap-markup.js";
 import { errorsMarkup, setErrors } from "./09-field-markup.js";
@@ -112,25 +111,8 @@ function guardCardEvents(card) {
   }
   return out;
 }
-function guardCountFor(cardId) {
-  var list = boardList(state.live);
-  for (var i = 0; i < list.length; i++) if (list[i].id === cardId) return guardCardEvents(list[i]).length;
-  return 0;
-}
 function guardCountWords(n) {
   return "OpenShell blocked " + n + (n === 1 ? " action" : " actions");
-}
-/** The small round shield with a count on a JOURNEY node whose card was hit; "" when it was not. */
-export function guardBadgeMarkup(cardId) {
-  var n = guardCountFor(cardId);
-  if (!n) return "";
-  return '<span class="guard-badge" title="' + esc(guardCountWords(n)) + '">' + shieldGlyph(10) + n + "</span>";
-}
-/** The "Blocked N" chip of the JOURNEY row; "" when nothing was blocked. */
-export function guardChipMarkup() {
-  var n = guardEvents().length;
-  if (!n) return "";
-  return '<span class="pill warn">' + shieldGlyph(16) + "Blocked " + n + "</span>";
 }
 /** The home view's line under the Runs in chip: a button that opens the list; "" when nothing was blocked in the last day. */
 export function guardLineMarkup() {
@@ -422,6 +404,11 @@ export function bindRefusedText(r) {
 export function bindSettingName(memberId) {
   return "agents.entries." + memberId + ".sandbox.docker.dangerouslyAllowExternalBindSources";
 }
+function compactCount(n) {
+  if (n >= 1000000) return Math.round(n / 100000) / 10 + "M";
+  if (n >= 1000) return Math.round(n / 1000) + "k";
+  return String(Math.round(n));
+}
 /** A running card's trail from its member's run so far: the count of tool steps with the last tool and when it began, or thinking before the first tool; then the tokens once the host reports them. "" when the host reported nothing for the card. */
 export function cardBeat(card, nowMs) {
   var a = state.live && state.live.activity ? state.live.activity[card.id] : null;
@@ -435,7 +422,7 @@ export function cardBeat(card, nowMs) {
   } else {
     parts.push("last step " + agoSaid(a.lastAt, nowMs));
   }
-  if (a.tokens > 0) parts.push(journeyCompact(a.tokens) + " tokens");
+  if (a.tokens > 0) parts.push(compactCount(a.tokens) + " tokens");
   return parts.join(" · ");
 }
 /** The line under the command bar for the just-sent card: { text, tone } with tone "ok" or "bad";

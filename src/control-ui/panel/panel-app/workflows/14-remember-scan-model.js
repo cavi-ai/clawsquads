@@ -1,6 +1,6 @@
 import { SKIN_SHAPE_DEFAULTS, SKIN_SHAPE_FIELDS, SKIN_TOKEN_KEYS, capitalize } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, state } from "../core/01-squad-query.js";
-import { createDraft, deriveCreateDirs, kebab } from "../journey/04-journey-after-render.js";
+import { createDraft, deriveCreateDirs, kebab } from "../drawers/04-create-draft.js";
 import { refreshCatalog } from "../squad/04b-empty-catalog.js";
 import { scanDraft } from "../squad/06-render-ephemeral-facts.js";
 import { pickWorkflow } from "./08-render-workflow-card.js";
@@ -56,7 +56,7 @@ document.addEventListener("change", function (ev) {
     render();
     return;
   }
-  if (ev.target.matches && ev.target.matches('[data-w="lead"],[data-w="localModel"],[data-w="specialistModel"]')) {
+  if (ev.target.matches && ev.target.matches('[data-w="lead"],[data-w="backend"],[data-w="localModel"],[data-w="specialistModel"]')) {
     var w = welcomeDraft();
     w[ev.target.dataset.w] = ev.target.value;
     if (ev.target.dataset.w === "lead" && w.roleModels) {

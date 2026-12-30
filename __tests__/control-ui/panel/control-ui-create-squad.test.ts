@@ -107,7 +107,7 @@ describe("createSquad", () => {
     if (!result.ok) return;
     expect(result.manifestPath).toBe(path.join(squadsDir, "lab", "squad.json"));
     expect(result.manifest.name).toBe("The Lab");
-    expect(result.manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
+    expect(result.manifest.sandbox).toEqual({ enabled: false });
     expect(result.manifest.sharedDir).toBe(path.join(squadsDir, "lab", "shared"));
     expect(registry.get("lab")?.manifest?.coordinator.id).toBe("lab-lead");
   });
@@ -232,7 +232,7 @@ describe("createSquad: members path (host roster, no preset)", () => {
     if (result.ok) expect(result.manifest.coordinator.model).toBeUndefined();
   });
 
-  it("preserves host roles and records OpenShell for future managed members", async () => {
+  it("preserves host roles and defaults to host runtime for future managed members", async () => {
     const squadsDir = path.join(await tempRoot(), "squads");
     const registry = createSquadRegistry({ squadsDir });
     const result = await createSquad(
@@ -246,7 +246,7 @@ describe("createSquad: members path (host roster, no preset)", () => {
     expect(result.findings.map((f) => f.code)).toEqual(["coordinator-undelegated"]);
     expect(result.manifest.coordinator).toEqual({ id: "atlas", source: "host", role: "planner" });
     expect(result.manifest.specialists).toEqual([{ id: "vale", source: "host", role: "member", domain: "support-desk" }]);
-    expect(result.manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
+    expect(result.manifest.sandbox).toEqual({ enabled: false });
     expect(result.manifest.ui).toBeUndefined();
     expect(result.manifest.sharedDir).toBe(path.join(squadsDir, "roster-squad", "shared"));
     expect(result.manifest.privateRoot).toBe(path.join(squadsDir, "roster-squad", "private"));
@@ -266,7 +266,7 @@ describe("createSquad: members path (host roster, no preset)", () => {
       plugins: { entries: { openshell: { enabled: false } } },
     };
     const result = await createSquad({ registry, run, hostConfig }, {
-      id: "adopted", members: [{ id: "atlas" }, { id: "vale" }],
+      id: "adopted", backend: "openshell", members: [{ id: "atlas" }, { id: "vale" }],
     });
     if (!result.ok) throw new Error(result.errors.join("; "));
     const saved = registry.get("adopted")!.manifest!;

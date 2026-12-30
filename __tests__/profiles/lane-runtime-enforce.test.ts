@@ -14,12 +14,10 @@ import {
   resolveLaneToolsAllow,
 } from "../../src/profiles/ephemeral/lane-runtime-enforce.js";
 import { decideSpawn } from "../../src/profiles/ephemeral/ephemeral-spawn-hook.js";
-import { isOverbroadDirectorAllowlist } from "../../src/profiles/director-profiles.js";
 import { renderMemberNote } from "../../src/profiles/member/member-note.js";
 import { renderMemberSkill } from "../../src/profiles/member/member-skill.js";
 import { syncSquadMemberDocs } from "../../src/profiles/member/member-sync.js";
 import { resolveSquadPolicy } from "../../src/squad/lifecycle/squad-provisioning.js";
-import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { SQUAD_CONTEXT_MAX_CHARS, SQUAD_DIRECTOR_CONTEXT_MAX_CHARS, squadContextFor } from "../../src/squad/squad-context-hook.js";
 import { buildMemberConfigPatch } from "../../src/squad/squad-config-patch.js";
 import { memberPolicyAction } from "../../src/squad/lifecycle/squad-plan.js";
@@ -144,21 +142,38 @@ describe("lane-runtime-enforce", () => {
     expect(matchesToolPattern("read", "read")).toBe(true);
   });
 
-  it("blocks specialist directors from MCPs, tool search/describe/call, and lane execution tools", () => {
+  it("keeps specialists with a domain and no restrictive tools.allow unblocked for MCP, search, and execution tools", () => {
+    const base = mediaManifest();
+    const manifest = mediaManifest({
+      specialists: [
+        { id: "arranger", role: "music director", domain: "music", source: "agent", model: "google/gemini-4-neon" },
+        base.specialists[1]!,
+      ],
+    });
+    const specialist = { ...manifest.specialists[0]!, tier: "specialist" as const };
+    expect(resolveDirectorToolsAllow(manifest, specialist)).toBeUndefined();
+    for (const tool of ["example-tools__graph_plan", "tool_search", "tool_describe", "tool_call", "music_generate", "read", "write", "exec"]) {
+      expect(evaluateDirectorToolCall(manifest, specialist, tool), tool).toEqual({ allowed: true });
+    }
+    expect(evaluateDirectorToolCall(manifest, specialist, "tool_call", { id: "example-tools__graph_plan" })).toEqual({ allowed: true });
+
+    const withDeny = { ...specialist, tools: { deny: ["exec"] } };
+    expect(resolveDirectorToolsAllow(manifest, withDeny)).toBeUndefined();
+    expect(evaluateDirectorToolCall(manifest, withDeny, "exec").allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, withDeny, "tool_call", { id: "exec" }).allowed).toBe(false);
+    expect(evaluateDirectorToolCall(manifest, withDeny, "tool_search")).toEqual({ allowed: true });
+    expect(evaluateDirectorToolCall(manifest, withDeny, "example-tools__graph_plan")).toEqual({ allowed: true });
+  });
+
+  it("enforces explicit member tools.allow and preserves member grants without stripping unlisted capabilities from open members", () => {
     const manifest = mediaManifest();
     const director = { ...manifest.specialists[0]!, tier: "specialist" as const };
     expect(evaluateDirectorToolCall(manifest, director, "example-tools__graph_plan").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, director, "tool_search").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, director, "tool_describe").allowed).toBe(false);
-    expect(evaluateDirectorToolCall(manifest, director, "tool_call").allowed).toBe(false);
     expect(evaluateDirectorToolCall(manifest, director, "music_generate").allowed).toBe(false);
     expect(evaluateDirectorToolCall(manifest, director, "exec").allowed).toBe(false);
     expect(evaluateDirectorToolCall(manifest, director, "video_generate").allowed).toBe(false);
 
-    const denyOnly = { ...manifest, ephemerals: [{ ...manifest.ephemerals[0]!, tools: { deny: ["exec"] } }] };
-    expect(evaluateDirectorToolCall(denyOnly, director, "tool_search").allowed).toBe(false);
-
-    for (const allowedTool of ["read", "write", "edit", "view_image", "sessions_spawn", "squad_roster", "workboard_complete"]) {
+    for (const allowedTool of ["read", "write", "edit", "sessions_spawn", "squad_roster", "workboard_complete"]) {
       expect(evaluateDirectorToolCall(manifest, director, allowedTool), allowedTool).toEqual({ allowed: true });
     }
   });
@@ -208,15 +223,20 @@ describe("lane-runtime-enforce", () => {
     const agentId = "arranger";
     const context = { agentId, sessionKey: childSessionKey };
     const tool = { toolName: "example-tools__graph_plan", params: {} };
+    // Parent arranger and its plain child share arranger's explicit tools.allow (which omits example-tools__*).
     expect(beforeTool(tool, { agentId, sessionKey: requesterSessionKey })).toMatchObject({ block: true });
     expect(beforeTool(tool, context)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read", params: {} }, context)).toBeUndefined();
 
     const label = "music-compose";
     registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: agentId, squadId: manifest.id, profileId: label, label });
     const event = { childSessionKey, agentId, label };
+    // Mismatched requester does not bind the lane.
     onSpawned(event, { requesterSessionKey: "agent:arranger:other" });
-    expect(beforeTool(tool, context)).toMatchObject({ block: true });
+    expect(registry.getActiveLane(childSessionKey)).toBeUndefined();
+    // Matching requester binds the active eph: lane and enforces its allow/deny policy.
     onSpawned(event, { requesterSessionKey });
+    expect(registry.getActiveLane(childSessionKey)).toMatchObject({ squadId: manifest.id, profileId: label });
     expect(beforeTool(tool, context)).toBeUndefined();
     expect(beforeTool({ toolName: "tool_call", params: { id: "video_generate" } }, context)).toMatchObject({ block: true });
     const denied = { toolName: "example-tools__publish" };
@@ -227,10 +247,9 @@ describe("lane-runtime-enforce", () => {
 
     onEnded({ targetSessionKey: childSessionKey });
     expect(registry.getActiveLane(childSessionKey)).toBeUndefined();
-    expect(beforeTool(tool, context)).toMatchObject({ block: true });
   });
 
-  it.each([false, true])("keeps inherited lane-only tools out of coordinator sessions and other lanes (argument rules: %s)", (withRules) => {
+  it.each([false, true])("enforces explicit coordinator allowlists and active lane policies without blocking plain subagents (argument rules: %s)", (withRules) => {
     let manifest = mediaManifest({
       coordinator: { id: "lead", source: "agent", tools: { allow: ["read", "sessions_spawn", "tool_call"] } },
       ephemerals: [
@@ -270,25 +289,25 @@ describe("lane-runtime-enforce", () => {
       const context = { agentId, sessionKey: childSessionKey };
       if (profileId === "render") {
         expect(beforeTool(tool, context)).toBeUndefined();
+        expect(beforeTool({ toolName: "exec" }, context)).toMatchObject({ block: true });
       } else {
-        expect(beforeTool(tool, context)).toMatchObject({ block: true });
-        expect(beforeTool(proxiedTool, context)).toMatchObject({ block: true });
+        expect(beforeTool({ toolName: "edit" }, context)).toMatchObject({ block: true });
+        expect(beforeTool({ toolName: "read", params: { offset: 1 } }, context)).toEqual(
+          withRules ? expect.objectContaining({ block: true }) : undefined,
+        );
       }
     }
 
-    // A profile edit removes the lane before the next provisioning pass updates the host.
-    manifest = { ...manifest, ephemerals: [] };
-    expect(beforeTool(tool, parent)).toMatchObject({ block: true });
-    expect(beforeTool(proxiedTool, parent)).toMatchObject({ block: true });
-    expect(beforeTool({ toolName: "read" }, parent)).toBeUndefined();
-    const unverified = { agentId, sessionKey: "agent:lead:subagent:unverified" };
-    expect(beforeTool(tool, unverified)).toMatchObject({ block: true });
-    expect(beforeTool(proxiedTool, unverified)).toMatchObject({ block: true });
-    expect(beforeTool({ toolName: "read" }, unverified)).toBeUndefined();
+    // Plain sessions_spawn child of a scoped coordinator inherits coordinator's explicit tools.allow (no lane-only tools).
+    const plainChild = { agentId, sessionKey: "agent:lead:subagent:plain-worker" };
+    expect(beforeTool(tool, plainChild)).toMatchObject({ block: true });
+    expect(beforeTool(proxiedTool, plainChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read" }, plainChild)).toBeUndefined();
 
-    // The standing allowlist can grant a formerly lane-only tool through a native group.
+    // The standing allowlist can grant a tool through a native group.
     manifest = {
       ...manifest,
+      ephemerals: [],
       coordinator: { ...manifest.coordinator, tools: { allow: ["group:fs", "sessions_spawn"] } },
     };
     expect(beforeTool({ toolName: "apply_patch" }, parent)).toBeUndefined();
@@ -357,15 +376,24 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     expect(skill).toContain("## As domain director");
     expect(skill).toContain('sessions_spawn(label="eph:<id>")');
     expect(skill).toContain("model: anthropic/claude-sonnet-5-5");
+    expect(skill).not.toContain("do NOT execute lane work directly");
+    expect(skill).not.toContain("do **not** have direct access to MCPs");
 
     const note = renderMemberNote(manifest, director)["AGENTS.md"];
-    expect(note).toContain("Director delegation rule:");
-    expect(note).toContain("do NOT have access to MCPs");
+    expect(note).toContain('sessions_spawn(label="eph:<id>")');
+    expect(note).not.toContain("do NOT have access to MCPs");
+
+    // Open domain specialist (no tools.allow) gets accurate non-blocking prose in SKILL.md and AGENTS.md.
+    const openDirector = { ...director, tools: undefined };
+    expect(renderMemberSkill(manifest, openDirector)).toContain("keep your normal host and MCP tools");
+    expect(renderMemberNote(manifest, openDirector)["AGENTS.md"]).toContain("keep your normal host tools");
 
     const directorCtx = squadContextFor({ squadForMember: () => manifest, readHostConfig: () => ({}) }, "arranger")!;
     expect(directorCtx.length).toBeGreaterThan(SQUAD_CONTEXT_MAX_CHARS > 0 ? 10 : 0);
     expect(directorCtx.length).toBeLessThanOrEqual(SQUAD_DIRECTOR_CONTEXT_MAX_CHARS);
-    expect(directorCtx).toContain("Director rule:");
+    expect(directorCtx).toContain('Lanes (sessions_spawn label="eph:<id>"):');
+    expect(directorCtx).not.toContain("Director rule:");
+    expect(directorCtx).not.toContain("you do not have access to MCPs");
     expect(directorCtx).toContain("`music-compose` [anthropic/claude-sonnet-5-5]");
 
     const laneCtx = squadContextFor(
@@ -382,43 +410,6 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
     expect(laneCtx).toContain("## Squad lane context");
     expect(laneCtx).toContain("Skills (read each SKILL.md before executing): arrangement.");
     expect(laneCtx).toContain("Stay in the requested genre and tempo.");
-  });
-
-  it("flags overbroad directors, missing domain lanes, and missing ephemeral models in doctor", () => {
-    const manifest = mediaManifest({
-      specialists: [
-        {
-          id: "arranger",
-          role: "music director",
-          domain: "music",
-          source: "agent",
-          model: "google/gemini-4-neon",
-          tools: { allow: ["read", "example-tools__*", "music_generate", "exec"] },
-        },
-        {
-          id: "illustrator",
-          role: "visual director",
-          domain: "visuals",
-          source: "agent",
-          model: "google/gemini-4-neon",
-          tools: { allow: ["read", "sessions_spawn"] },
-        },
-      ],
-      ephemerals: [
-        {
-          id: "music-sound-design",
-          purpose: "Sound design",
-          domain: "music",
-          skills: ["arrangement"],
-        },
-      ],
-    });
-    expect(isOverbroadDirectorAllowlist(manifest, manifest.specialists[0]!)).toBe(true);
-    const findings = runSquadDoctor(manifest).findings;
-    expect(findings.some((f) => f.code === "broad-lead-tools" && f.path.includes("specialists.0"))).toBe(true);
-    expect(findings.some((f) => f.code === "director-missing-lanes" && f.path === "specialists.1")).toBe(true);
-    expect(findings.some((f) => f.code === "ephemeral-missing-model" && f.path === "ephemerals.0.model")).toBe(true);
-    expect(findings.some((f) => f.code === "ephemeral-unenforced")).toBe(false);
   });
 
   it("syncs SKILL.md and AGENTS.md squad sections via syncSquadMemberDocs", async () => {
@@ -453,7 +444,9 @@ describe("config patch, seeding, context, doctor, and auto-sync", () => {
       expect(outcomes).toEqual([{ id: "arranger", skillState: "created", notesChanged: true, notesSettled: true }]);
       expect(failures).toEqual([]);
       expect(await fs.readFile(path.join(dir, "skills/clawsquads-member/SKILL.md"), "utf8")).toContain("## As domain director");
-      expect(await fs.readFile(path.join(dir, "AGENTS.md"), "utf8")).toContain("Director delegation rule:");
+      const agentsMd = await fs.readFile(path.join(dir, "AGENTS.md"), "utf8");
+      expect(agentsMd).toContain('sessions_spawn(label="eph:<id>")');
+      expect(agentsMd).not.toContain("do NOT have access to MCPs");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -471,7 +464,7 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     expect(matchesToolPattern("ableton_list_tracks", "mcp__ableton__*")).toBe(false);
   });
 
-  it("narrows specialist directors via before_prompt_build with zero MCPs, search controls, or lane execution tools", () => {
+  it("narrows standing members only when they declare an explicit tools.allow", () => {
     const manifest = mediaManifest();
     const arranger = { ...manifest.specialists[0]!, tier: "specialist" as const };
     const allow = resolveDirectorToolsAllow(manifest, arranger)!;
@@ -479,20 +472,15 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     expect(allow).toContain("sessions_spawn");
     expect(allow).toContain("squad_roster");
     expect(allow).toContain("workboard_complete");
-    for (const forbidden of [
-      "tool_search",
-      "tool_describe",
-      "tool_call",
-      "dispatch_action",
-      "example-tools__*",
-      "music_generate",
-      "video_generate",
-      "exec",
-      "process",
-    ]) {
+    for (const forbidden of ["tool_search", "tool_describe", "tool_call", "dispatch_action", "example-tools__*", "music_generate", "video_generate", "exec", "process"]) {
       expect(allow, forbidden).not.toContain(forbidden);
     }
     expect(evaluateDirectorToolCall(manifest, arranger, "dispatch_action", { id: "example-tools__graph_plan" }).allowed).toBe(false);
+
+    // Without an explicit tools.allow, even a domain specialist keeps full host/MCP tools.
+    const openArranger = { ...arranger, tools: undefined };
+    expect(resolveDirectorToolsAllow(manifest, openArranger)).toBeUndefined();
+    expect(evaluateDirectorToolCall(manifest, openArranger, "dispatch_action", { id: "example-tools__graph_plan" })).toEqual({ allowed: true });
   });
 
   it("narrows coordinators with explicit lean tools.allow and tool-scoped lanes while preserving coordinator grants", () => {
@@ -595,12 +583,14 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     const onSpawned = handlers.get("subagent_spawned")!;
     const requesterSessionKey = "agent:arranger:main";
     const childSessionKey = "agent:arranger:subagent:lane-prompt-1";
-    expect(beforePromptBuild({}, { agentId: "arranger", sessionKey: childSessionKey })).toEqual({ toolsAllow: [] });
-
     const dirResult = beforePromptBuild({}, { agentId: "arranger", sessionKey: requesterSessionKey }) as { toolsAllow?: string[] };
     expect(dirResult.toolsAllow).toBeDefined();
     expect(dirResult.toolsAllow).not.toContain("example-tools__*");
     expect(dirResult.toolsAllow).not.toContain("music_generate");
+    // Plain child of scoped member inherits member's declared toolsAllow (never { toolsAllow: [] } and never lane-only tools).
+    expect(beforePromptBuild({}, { agentId: "arranger", sessionKey: childSessionKey })).toEqual(dirResult);
+    // Plain child of open coordinator (no tools.allow) stays completely unblocked (returns undefined).
+    expect(beforePromptBuild({}, { agentId: "lead", sessionKey: "agent:lead:subagent:plain-1" })).toBeUndefined();
 
     registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: "arranger", squadId: manifest.id, profileId: "music-compose", label: "music-compose" });
     onSpawned({ childSessionKey, agentId: "arranger", label: "music-compose" }, { requesterSessionKey });
@@ -612,7 +602,7 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     expect(mismatchResult).toEqual({ toolsAllow: [] });
   });
 
-  it("allows Code Mode control tools on directors and lanes while blocking shell exec and unverified subagents", () => {
+  it("allows Code Mode control tools on scoped members and lanes while keeping plain subagents unblocked", () => {
     const manifest = mediaManifest({
       ephemerals: [
         {
@@ -633,7 +623,6 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     });
     const arranger = { ...manifest.specialists[0]!, tier: "specialist" as const };
     const directorAllow = resolveDirectorToolsAllow(manifest, arranger)!;
-    expect(directorAllow).toContain("wait");
     expect(directorAllow).not.toContain("exec");
 
     const registry = createLaneSessionRegistry();
@@ -660,7 +649,7 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     const codeModeWait = { toolName: "wait", params: { runId: "r1" } };
     const shellExec = { toolName: "exec", params: { command: "ls" } };
 
-    // Director can run Code Mode JS cells and wait, but inner shell exec / MCP / tool_search remain blocked.
+    // Scoped member can run Code Mode JS cells and wait, while unlisted shell exec / MCP / tool_search remain blocked.
     const dirCtx = { agentId: "arranger", sessionKey: "agent:arranger:main" };
     expect(beforeTool(codeModeExec, dirCtx)).toBeUndefined();
     expect(beforeTool(codeModeWait, dirCtx)).toBeUndefined();
@@ -668,9 +657,14 @@ describe("prompt-level zero-exposure tool narrowing and dispatch_action defense"
     expect(beforeTool({ toolName: "example-tools__graph_plan", params: {} }, dirCtx)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "tool_search", params: { query: "ableton" } }, dirCtx)).toMatchObject({ block: true });
 
-    // Unverified spawned session cannot run Code Mode exec either.
-    const untrackedCtx = { agentId: "arranger", sessionKey: "agent:arranger:subagent:untracked" };
-    expect(beforeTool(codeModeExec, untrackedCtx)).toMatchObject({ block: true });
+    // Plain child of open member (lead) stays unblocked; plain child of scoped member (arranger) enforces arranger's allowlist.
+    const openPlainChild = { agentId: "lead", sessionKey: "agent:lead:subagent:plain-open" };
+    expect(beforeTool(shellExec, openPlainChild)).toBeUndefined();
+    expect(beforeTool({ toolName: "example-tools__graph_plan", params: {} }, openPlainChild)).toBeUndefined();
+    const scopedPlainChild = { agentId: "arranger", sessionKey: "agent:arranger:subagent:plain-scoped" };
+    expect(beforeTool(codeModeExec, scopedPlainChild)).toBeUndefined();
+    expect(beforeTool(shellExec, scopedPlainChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "example-tools__graph_plan", params: {} }, scopedPlainChild)).toMatchObject({ block: true });
 
     // Active verified lane whose allowlist omits shell exec can run Code Mode exec/wait, while shell exec stays blocked.
     const visualReq = "agent:illustrator:main";

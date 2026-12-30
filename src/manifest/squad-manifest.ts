@@ -381,8 +381,8 @@ export const squadManifestSchema = z
     projects: z.array(squadProjectSchema).max(32).optional(),
     sandbox: z
       .object({
-        /** Squad members are sandboxed by default; the mount set is the privacy boundary. */
-        enabled: z.boolean().default(true),
+        /** Squad members run on host runtime by default; opt into docker or openshell for container isolation. */
+        enabled: z.boolean().default(false),
         /** Absent follows the gateway's own sandbox backend. */
         backend: z.enum(["docker", "openshell"]).optional(),
         image: z.string().min(1).optional(),
@@ -390,7 +390,7 @@ export const squadManifestSchema = z
         openshellPolicy: openShellPolicyConfigSchema.optional(),
       })
       .strict()
-      .default({ enabled: true }),
+      .default({ enabled: false }),
     /** Tab UI settings: skin and dashboards. Optional — absent means the tab's own defaults. */
     ui: squadUiSettingsSchema.optional(),
     /** Opt-in workflow audit settings. Absent means manual on-demand grading only. */
@@ -592,12 +592,13 @@ export function newSquadSandbox(
   requested: Partial<SquadManifest["sandbox"]> = {},
   choice?: "openshell" | "docker" | "off",
 ): SquadManifest["sandbox"] {
-  if (choice === "off" || (!choice && requested.enabled === false)) return { enabled: false };
-  const backend = choice ?? requested.backend ?? "openshell";
-  if (backend === "docker") {
-    return { enabled: true, backend, ...(requested.image && { image: requested.image }), ...(requested.network && { network: requested.network }) };
-  }
-  return { enabled: true, backend, ...(requested.openshellPolicy && { openshellPolicy: requested.openshellPolicy }) };
+  if (choice === "off" || (!choice && (requested.enabled === false || (requested.enabled !== true && !requested.backend)))) return { enabled: false };
+  const backend = choice ?? requested.backend;
+  const docker = { ...(requested.image && { image: requested.image }), ...(requested.network && { network: requested.network }) };
+  const openshell = { ...(requested.openshellPolicy && { openshellPolicy: requested.openshellPolicy }) };
+  if (backend === "docker") return { enabled: true, backend, ...docker };
+  if (backend === "openshell") return { enabled: true, backend, ...openshell };
+  return { enabled: true, ...docker, ...openshell };
 }
 export type SquadMemberIdentity = z.infer<typeof memberIdentitySchema>;
 export type SquadUiSettings = z.infer<typeof squadUiSettingsSchema>;

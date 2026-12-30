@@ -42,7 +42,6 @@ export const STYLE_TOKENS_AND_BASE = `/* OpenClaw Native base: the values every 
   --tile-bevel: none;
   --anim-blink: none;
   --anim-pulse: none;
-  --anim-victory-shake: none;
   --anim-bob: none;
   --radius-panel: var(--radius);
 }
@@ -84,16 +83,7 @@ html:not(.openclaw-native) body {
     radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--orange) 16%, transparent), transparent 60%),
     var(--bg);
 }
-/* DISPLAY tier: the pixel face, only for the JOURNEY percent and the victory banner, always 20px or larger.
-   Every other label is the CONTENT face at 700, no case change, no tracking. */
-.jpct,
-#victory .v-title {
-  font-family: var(--font-display);
-  font-weight: 500;
-  letter-spacing: calc(0.06em * var(--case-tracking-scale));
-  text-transform: var(--case-transform);
-  text-shadow: none;
-}
+/* Labels use the CONTENT face at 700, no case change, no tracking. */
 nav.views a,
 .btn,
 .tag,

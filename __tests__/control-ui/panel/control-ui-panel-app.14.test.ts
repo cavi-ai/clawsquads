@@ -347,20 +347,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(PANEL_STYLE).not.toContain("#view-cabinet .scopes");
   });
 
-  it("JOURNEY's HUD sets a 14px pill bar filled lime to gold, the percent beside it at 22px in the content face, and 13px pills on tile2 with 16px icons", () => {
-    const bar = PANEL_STYLE.match(/\.jbar \{[^}]*\}/)![0];
-    expect(bar).toContain("height: 14px");
-    expect(bar).toContain("border-radius: min(999px, calc(var(--radius) * 100))");
-    expect(PANEL_STYLE).toMatch(/\.jbar i \{[^}]*background: linear-gradient\(90deg, var\(--lime\), var\(--gold\)\)/);
-    const pct = PANEL_STYLE.match(/\.jpct \{[^}]*\}/)![0];
-    expect(pct).toContain("font-size: 22px");
-    expect(pct).toContain("font-family: var(--font-content)");
-    expect(pct).not.toContain("position: absolute");
-    const pill = PANEL_STYLE.match(/\.jpills \.pill, html\.soft \.jpills \.pill \{[^}]*\}/)![0];
-    for (const decl of ["font-size: 13px", "font-weight: 700", "background: var(--tile2)", "border-radius: min(999px"]) expect(pill).toContain(decl);
-    expect(PANEL_STYLE).toMatch(/\.jpills \.jico \{ width: 16px; height: 16px; \}/);
-  });
-
   it("shows a member's displayName, not its id, in workflow runner options and skill changes", () => {
     const wf = loadWorkflowHelpers({ members, ephemerals: [{ id: "rue" }] }, baseWorkflowState(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
     const steps = [workflowStep("build", "Build it", "m-brick")];

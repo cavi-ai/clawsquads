@@ -5,7 +5,6 @@
   "coordinator": {
     "id": "producer",
     "role": "series producer",
-    "tools": { "allow": ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"] },
     "identity": { "name": "Producer", "emoji": "🎬" }
   },
   "specialists": [
@@ -15,14 +14,12 @@
       "domain": "audio",
       "identity": { "name": "Audio director", "emoji": "🎧" },
       "delegates": ["mixer"],
-      "tools": { "allow": ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history"] },
       "persona": "Own the sonic direction and final listening notes. Use the squad roster to delegate technical audio review to the mixer. Keep only approved continuity decisions in your private notes profile."
     },
     {
       "id": "mixer",
       "role": "mix engineer",
       "domain": "mix",
-      "tools": { "allow": ["read", "write"] },
       "identity": { "name": "Mixer", "emoji": "🎚️" },
       "persona": "Assess dialogue clarity, level balance, clipping and sync on the supplied mix. Return timestamped findings and distinguish measurements from listening judgments."
     },
@@ -32,14 +29,12 @@
       "domain": "video",
       "identity": { "name": "Video director", "emoji": "🎥" },
       "delegates": ["editor"],
-      "tools": { "allow": ["read", "write", "edit", "memory_search", "memory_get", "sessions_spawn", "sessions_list", "sessions_history", "view_image"] },
       "persona": "Own pacing and visual continuity. Use the squad roster to delegate the cut review to the editor. Keep only approved continuity decisions in your private notes profile."
     },
     {
       "id": "editor",
       "role": "video editor",
       "domain": "edit",
-      "tools": { "allow": ["read", "write", "view_image"] },
       "identity": { "name": "Editor", "emoji": "✂️" },
       "persona": "Check cut timing, framing and captions against the approved treatment. Return a timecoded edit list with a reason for each proposed change."
     }

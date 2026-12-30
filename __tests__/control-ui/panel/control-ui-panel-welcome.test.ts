@@ -11,13 +11,16 @@ const STOCK = [
 ];
 
 function loadView(state: Record<string, unknown>, snapshot: Record<string, unknown>, extra = "") {
-  const body = extra + "\nreturn { createViewMarkup, startStepMarkup, proposalCardMarkup, upCanStart, welcomeMarkup };";
+  const body = extra + "\nreturn { createViewMarkup, startStepMarkup, proposalCardMarkup, proposalEditorMarkup, proposalExtrasMarkup, upCanStart, welcomeMarkup, presetSandboxMode };";
   const withCatalog = { presets: [{ name: "starter-squad" }], ...snapshot };
   return tabFn("state", "SNAPSHOT", "renderCreate", "errorsMarkup", body)(state, withCatalog, () => "<form>CREATE FORM</form>", () => "") as {
     createViewMarkup: () => string;
     startStepMarkup: (up: unknown, command: string) => string;
     proposalCardMarkup: (p: unknown, busy: boolean, rejecting: boolean) => string;
+    proposalEditorMarkup: (p: unknown, draft: unknown, busy: boolean) => string;
+    proposalExtrasMarkup: (squad: unknown, policyOnly?: boolean) => string;
     upCanStart: (up: unknown) => boolean;
+    presetSandboxMode: (preset: unknown) => string;
   };
 }
 
@@ -110,6 +113,26 @@ describe("welcome", () => {
     const empty = loadView({ stock: STOCK }, { configured: false, presets: [] }).createViewMarkup();
     expect(empty).toContain("No squad preset is available.");
     expect(empty).toContain('data-w-create="1" disabled');
+  });
+
+  it("defaults the sandbox selector to each preset's sandbox in Welcome and New squad", () => {
+    const presets = [
+      { name: "starter-squad", displayName: "Starter Squad", sandbox: { enabled: false }, coordinator: { id: "atlas", role: "coordinator" }, specialists: [], ephemerals: [] },
+      { name: "guarded-crew", displayName: "Guarded Delivery", sandbox: { enabled: true, backend: "openshell" }, coordinator: { id: "planner", role: "planner" }, specialists: [], ephemerals: [] },
+    ];
+    const starterView = loadView({ stock: STOCK, catalog: {}, proposals: [], welcome: { id: "my-squad", name: "My Squad", preset: "starter-squad" } }, { configured: false, presets });
+    expect(starterView.presetSandboxMode(presets[0])).toBe("off");
+    expect(starterView.presetSandboxMode(presets[1])).toBe("openshell");
+    expect(starterView.createViewMarkup()).toContain('<option value="off" selected>Host runtime (default)</option>');
+
+    const guardedView = loadView({ stock: STOCK, catalog: {}, proposals: [], welcome: { id: "guarded", name: "Guarded", preset: "guarded-crew" } }, { configured: false, presets });
+    expect(guardedView.createViewMarkup()).toContain('<option value="openshell" selected>OpenShell</option>');
+
+    const createHtml = tabFn("state", "SNAPSHOT", "return renderCreate();")(
+      { create: { preset: "guarded-crew", name: "Guarded", id: "guarded", members: [], coordinator: "", memberNames: {} }, catalog: { agents: { ok: true, data: [] } } },
+      { configured: true, squadsDir: "/tmp/squads", presets, squads: [], manifest: { id: "s" } },
+    ) as string;
+    expect(createHtml).toContain('<option value="openshell" selected>OpenShell</option>');
   });
 });
 
@@ -231,8 +254,19 @@ describe("proposed squads", () => {
     expect(html).toContain("Loadout: 3 tools");
     expect(html).toContain("Loadout: 2 tools");
     expect(html).toContain("Loadout: open");
+    expect(html).toContain("Sandbox off");
+    expect(html).not.toContain("OpenShell sandbox");
     expect(html).toContain("no-model: uses the host default");
     expect(html).not.toMatch(/data-prop-approve="p1" disabled/);
+
+    const omittedProp = proposal([]);
+    const editorHtml = view.proposalEditorMarkup(omittedProp, omittedProp.squad, false);
+    expect(editorHtml).toContain('<option value="off" selected>Host runtime (default)</option>');
+    expect(view.proposalExtrasMarkup({ ...omittedProp.squad, coordinator: { ...omittedProp.squad.coordinator, openshellPolicy: { presets: ["npm"] } } }, true)).not.toContain("OpenShell grants");
+
+    const openShellProp = { ...omittedProp, squad: { ...omittedProp.squad, sandbox: { enabled: true, backend: "openshell" } } };
+    expect(view.proposalCardMarkup(openShellProp, false, false)).toContain("OpenShell sandbox");
+    expect(view.proposalEditorMarkup(openShellProp, openShellProp.squad, false)).toContain('<option value="openshell" selected>OpenShell</option>');
   });
 
   it("flips a plan's roster in the first time it shows, and counts what the plan holds", () => {
@@ -539,7 +573,7 @@ describe("first squad from the empty-install shell", () => {
     const body = "return parseHash;";
     const state = { jobRef: "", view: "", node: null, add: null, move: null, live: null } as Record<string, unknown>;
     const parse = tabFn("state", "SNAPSHOT", "location", "VIEWS", "isStrandedSquad", body)(
-      state, { configured: true, members: [] }, { hash: "#fight&up=1" }, ["#fight", "#journey"], () => false,
+      state, { configured: true, members: [] }, { hash: "#fight&up=1" }, ["#fight", "#cabinet"], () => false,
     ) as () => void;
     parse();
     expect(state.view).toBe("#fight");

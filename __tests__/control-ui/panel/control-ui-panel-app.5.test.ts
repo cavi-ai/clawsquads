@@ -73,11 +73,11 @@ describe("drawerSections (T4)", () => {
     const { drawerSections } = loadDrawerSectionsHelpers();
     const form = {
       kind: "squad", isNew: false,
-      fields: { name: "", runsIn: "", sandboxImage: "", sandboxNetwork: "", squadBudgetTokens: "", squadBudgetPeriod: "month", squadBudgetWarnAt: "", skin: "", dashboards: "", victory: "" },
+      fields: { name: "", runsIn: "", sandboxImage: "", sandboxNetwork: "", squadBudgetTokens: "", squadBudgetPeriod: "month", squadBudgetWarnAt: "", skin: "", dashboards: "" },
     };
     expect(drawerSections(form)).toEqual({
       simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"],
-      advanced: ["sandboxImage", "sandboxNetwork", "squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt", "dashboards", "victory"],
+      advanced: ["sandboxImage", "sandboxNetwork", "squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt", "dashboards"],
     });
   });
 
@@ -85,11 +85,11 @@ describe("drawerSections (T4)", () => {
     const { drawerSections } = loadDrawerSectionsHelpers();
     const form = {
       kind: "squad", isNew: false,
-      fields: { name: "", runsIn: "", sandboxImage: "", sandboxNetwork: "", skin: "", dashboards: "", victory: "" },
+      fields: { name: "", runsIn: "", sandboxImage: "", sandboxNetwork: "", skin: "", dashboards: "" },
     };
     expect(drawerSections(form)).toEqual({
       simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"],
-      advanced: ["sandboxImage", "sandboxNetwork", "dashboards", "victory"],
+      advanced: ["sandboxImage", "sandboxNetwork", "dashboards"],
     });
   });
 

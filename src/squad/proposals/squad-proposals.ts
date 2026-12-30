@@ -187,8 +187,10 @@ const approvalSchema = squadProposalInputSchema.superRefine(({ squad }, ctx) => 
   }
   squad.ephemerals?.forEach((profile, index) => {
     const path = ["squad", "ephemerals", index];
-    if (!profile.model || !exactLaneModel(profile.model)) addIssue([...path, "model"], "choose an explicit provider/model key for this lane");
-    if (!profile.modelWhy?.trim()) addIssue([...path, "modelWhy"], "explain why this model fits this lane");
+    if (profile.model !== undefined) {
+      if (!exactLaneModel(profile.model)) addIssue([...path, "model"], "choose an explicit provider/model key for this lane");
+      if (!profile.modelWhy?.trim()) addIssue([...path, "modelWhy"], "explain why this model fits this lane");
+    }
     const needsBacking = hasEphemeralBacking(profile as SquadManifest["ephemerals"][number]);
     if (needsBacking && !profile.backingWhy?.trim() &&
         !(profile.model && squadHostBoundary(squad) === "host-attached")) {

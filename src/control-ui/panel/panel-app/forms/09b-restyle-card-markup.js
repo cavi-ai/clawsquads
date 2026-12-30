@@ -4,7 +4,7 @@ import { SNAPSHOT, esc, faceMarkup, state, updatedFooter } from "../core/01-squa
 import { existingLeadDomains, squadFormWithProjects } from "../core/01b-creature-face.js";
 import { formForAssign, formForIdentity, formForTemplate, hostAddPick, memberCard, selectedMemberModel } from "./02-form-for-host-agent.js";
 import { renderGuardDrawer } from "./02b-preserved-work-task.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { catalogOrLoading, findEphemeral, findMember, findSharedMember, gatewayKnownCount, renderWiring, totalFacts } from "../squad/04b-empty-catalog.js";
 import { memberCardInner } from "../squad/05-member-status.js";
 import { renderMemberFacts, upCommand } from "../squad/05b-away-recap-markup.js";
@@ -388,8 +388,9 @@ function memoryScopesMarkup() {
   for (var ei = 0; ei < ephs.length; ei++) {
     var ep = ephs[ei] || {};
     var scope = ":ephemerals." + ei + ".";
-    if (ep.model && !doctor.has("ephemeral-missing-model" + scope + "model")) ephModels++;
-    if (!doctor.has("ephemeral-missing-tools" + scope + "tools")) ephTools++;
+    if (ep.model && String(ep.model).trim()) ephModels++;
+    var hasTools = Boolean(ep.tools && ((ep.tools.allow && ep.tools.allow.length) || (ep.tools.deny && ep.tools.deny.length) || (ep.tools.rules && ep.tools.rules.length)));
+    if (hasTools) ephTools++;
     if (ep.skills && ep.skills.length && !doctor.has("ephemeral-skill-missing" + scope + "skills")) ephSkills++;
     if (wfRefs.has(ep.id)) ephCovered++;
   }
@@ -420,9 +421,9 @@ function memoryScopesMarkup() {
         '<b class="rs-kpi-val">' + totalRoster + '</b>' +
         '<small>' + members.length + (members.length === 1 ? ' member' : ' members') + ' · ' + ephs.length + ' on-demand</small>' +
       '</div>' +
-      kpiTile("Models assigned", withModels, totalRoster, withModels === totalRoster ? "All assigned" : "Needs model keys", true) +
+      kpiTile("Models assigned", withModels, totalRoster, withModels === totalRoster ? "All explicit" : "Inherits host default", false) +
       (ephs.length
-        ? kpiTile("Tool policies", ephTools, ephs.length, ephTools === ephs.length ? "All scoped" : "Unscoped lanes", true) +
+        ? kpiTile("Tool policies", ephTools, ephs.length, ephTools === ephs.length ? "All scoped" : "Optional", false) +
           kpiTile("Bound skills", ephSkills, ephs.length, ephSkills === ephs.length ? "All bound" : "Check SKILL.md bindings", false) +
           kpiTile("In workflows", ephCovered, ephs.length, workflows.length + (workflows.length === 1 ? " saved workflow" : " saved workflows"), false)
         : '') +

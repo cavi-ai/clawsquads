@@ -178,22 +178,6 @@ details { margin: 8px 0 }
 #browse button:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
 #browse .btn[disabled] { opacity: 0.45; cursor: default; }
 
-/* victory — the banner poll() shows (unless the squad's ui.victory is "silent") when a card
-   reaches done. Display tier throughout; fixed and centered so it reads over any view. */
-#victory { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 999; text-align: center; pointer-events: none; background: var(--tile); border: calc(2px * var(--border-scale)) solid var(--tile2); border-radius: var(--radius); padding: 20px 32px; box-shadow: var(--shadow-soft); }
-body:has(.view:not([hidden]) .panel.start) #victory { display: none; }
-#victory .v-title {
-  letter-spacing: calc(0.12em * var(--case-tracking-scale));
-  font-size: 44px; color: var(--gold);
-  animation: var(--anim-victory-shake) 0.09s steps(1) 6 alternate;
-}
-#victory .v-sub {
-  margin-top: 8px; font-family: var(--font-content); font-weight: 700; text-transform: none;
-  letter-spacing: 0; font-size: 16px; color: var(--ink);
-}
-#victory.quiet { top: 64px; transform: translate(-50%, 0); padding: 10px 20px; max-width: min(560px, calc(100% - 32px)); }
-#victory.quiet .v-title { font-size: 16px; animation: none; }
-#victory.quiet .v-sub { margin-top: 4px; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prog { min-height: 30px; margin: 6px 0 2px; visibility: hidden; }
 .prog.on { visibility: visible; }
 .prog .prog-bar { height: 6px; background: var(--tile2); overflow: hidden; position: relative; border-radius: var(--radius); }
@@ -206,10 +190,6 @@ body:has(.view:not([hidden]) .panel.start) #victory { display: none; }
 .toast span { flex: 1 1 auto; }
 .toast .x { position: static; flex: none; }
 @media (prefers-reduced-motion: reduce) { .prog .prog-bar i { animation: none; width: 100%; opacity: 0.45; } .prog .prog-bar i.det { opacity: 1; } }
-@keyframes victory-shake {
-  0% { transform: translate(-3px, 0); }
-  100% { transform: translate(3px, 0); }
-}
 
 /* Destructive-action confirm: OpenClaw's confirm dialog (a native modal <dialog>, its exec-approval card) in the tab's tokens. */
 dialog.danger-confirm { width: min(540px, calc(100vw - 48px)); max-width: calc(100vw - 48px); max-height: calc(100dvh - 48px); margin: auto; padding: 0; border: 0; border-radius: var(--radius-panel); background: transparent; color: var(--ink); overflow: auto; box-shadow: var(--shadow-soft); }

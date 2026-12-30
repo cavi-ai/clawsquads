@@ -1,5 +1,5 @@
 import { SNAPSHOT, esc, squadQuery, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { workflowPickedIndex } from "../workflows/08-render-workflow-card.js";
 import { post, toast } from "../core/11-read-form.js";
 // SWARM OVERVIEW: native Swarm run view (outcome threads, worker roster, board feed, and

@@ -1,7 +1,7 @@
 import { compareStamps } from "../../../../tab-rules/compare-stamps.js";
 import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, state } from "../core/01-squad-query.js";
 import { guardEvents } from "../forms/02b-preserved-work-task.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { findMember, memberLive } from "../squad/04b-empty-catalog.js";
 import { roleLineOf } from "../squad/05-member-status.js";
 import { firstClassIds } from "../squad/05b-away-recap-markup.js";

@@ -34,23 +34,6 @@ export function snapshot() {
   return { manifest: manifest(), members: [], ephemerals: [] };
 }
 
-/** A minimal valid manifest carrying only the given `ui` block — for victory tests that need ui
- * shapes the shared `manifest()` fixture (skin + dashboards, no victory) does not cover. */
-export function manifestWithUi(ui: Record<string, unknown>): SquadManifest {
-  const result = parseSquadManifest({
-    schemaVersion: 1,
-    id: "squad-alpha",
-    sharedDir: "/s/shared",
-    privateRoot: "/s/private",
-    coordinator: { id: "atlas" },
-    specialists: [],
-    ephemerals: [],
-    ui,
-  });
-  if (!result.ok) throw new Error(`fixture manifest invalid: ${result.errors.join("; ")}`);
-  return result.manifest;
-}
-
 export function catalogWithAgents(agents: Catalog["agents"]): Catalog {
   return {
     at: 0,

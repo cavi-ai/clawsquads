@@ -463,7 +463,6 @@ describe("drawer focus preservation", () => {
     expect(drawerFocusKey(fakeEl({ "data-f": "role" }))).toBe("data-f=role");
     expect(drawerFocusKey(fakeEl({ "data-goto": "/add=host" }))).toBe("data-goto=/add=host");
     expect(drawerFocusKey(fakeEl({ "data-f": "skills" }, { type: "checkbox", value: "1password" }))).toBe("data-f=skills&value=1password");
-    expect(drawerFocusKey(fakeEl({ "data-victory-test": "1" }))).toBe("data-victory-test=1");
     expect(drawerFocusKey(fakeEl({ class: "tile" }))).toBeNull();
     expect(drawerFocusKey(null)).toBeNull();
   });

@@ -87,7 +87,7 @@ describe("control-ui audit fixes", () => {
     const go = vi.fn();
     const tab = loadTab({
       SNAPSHOT: { configured: false, squads: [], errors: [], nonce: "n", readToken: "r" },
-      reopenOnSquad, switchSquad, go, victory: vi.fn(), toast: vi.fn(),
+      reopenOnSquad, switchSquad, go, toast: vi.fn(),
     });
     tab.state.up = { phase: "done" };
     tab.state.proposalOpen = true;
@@ -95,7 +95,7 @@ describe("control-ui audit fixes", () => {
     expect(tab.state.up).toBeNull();
     expect(tab.state.proposalOpen).toBe(false);
     expect(tab.window.name).toBe("clawsquads-ready:new-squad");
-    expect(reopenOnSquad).toHaveBeenCalledWith("new-squad", "#journey");
+    expect(reopenOnSquad).toHaveBeenCalledWith("new-squad", "#fight");
     expect(switchSquad).not.toHaveBeenCalled();
     expect(go).not.toHaveBeenCalled();
 
@@ -103,7 +103,7 @@ describe("control-ui audit fixes", () => {
       SNAPSHOT: panelSnapshot(manifest()),
       reopenOnSquad: vi.fn(),
       switchSquad: vi.fn(async () => { failTab.state.errors = ["could not load squad s2: HTTP 500"]; }),
-      go: vi.fn(), victory: vi.fn(), toast: vi.fn(),
+      go: vi.fn(), toast: vi.fn(),
     });
     await failTab.landOnReady("s2");
     expect(failTab.toast).toHaveBeenCalledWith("could not load squad s2: HTTP 500", "err");

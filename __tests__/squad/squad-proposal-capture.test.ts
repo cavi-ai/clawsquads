@@ -57,14 +57,20 @@ const reply = (body: unknown) => ({ role: "assistant", content: `Here is the squ
 const user = { role: "user", content: "Set up a docs squad." };
 
 describe("a squad proposal written in chat", () => {
-  it("keeps a pending default plan blocked until native OpenShell is enabled", async () => {
+  it("files a default host-runtime plan cleanly and keeps an OpenShell plan blocked until native OpenShell is enabled", async () => {
     const w = await world();
-    const result = await captureSquadProposal(w.deps, { agentId: "main", messages: [reply(proposal())] });
-    expect(result).toMatchObject({
+    const hostResult = await captureSquadProposal(w.deps, { agentId: "main", messages: [reply(proposal())] });
+    expect(hostResult).toMatchObject({ status: "filed", errors: [] });
+    expect(await w.pendingSquads()).toEqual(["docs-crew"]);
+
+    const base = proposal("guarded-crew");
+    const openShellProposal = { ...base, squad: { ...base.squad, sandbox: { enabled: true, backend: "openshell" as const } } };
+    const openShellResult = await captureSquadProposal(w.deps, { agentId: "main", messages: [reply(openShellProposal)] });
+    expect(openShellResult).toMatchObject({
       status: "filed",
       errors: expect.arrayContaining([expect.objectContaining({ code: "openshell-plugin-off" })]),
     });
-    expect(await w.pendingSquads()).toEqual(["docs-crew"]);
+    expect(await w.pendingSquads()).toEqual(["docs-crew", "guarded-crew"]);
   });
 
   it("files nothing when the host permissions cannot be read", async () => {

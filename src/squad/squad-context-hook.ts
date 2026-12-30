@@ -107,17 +107,12 @@ function activeLaneContext(manifest: SquadManifest, profile: SquadEphemeral, bud
   return prefix + (persona.length <= remaining ? persona : `${persona.slice(0, remaining - 1).trimEnd()}…`);
 }
 
-/** Concise director routing matrix: directors plan and spawn isolated lanes, never execute MCPs directly. */
+/** Concise lane routing matrix for directors and specialists with callable lanes. */
 function directorRouting(lanes: readonly SquadEphemeral[], budget: number): string {
-  const head = 'Director rule: plan, use your lane matrix, and spawn isolated lanes via sessions_spawn(label="eph:<id>") — you do not have access to MCPs or lane execution tools.';
+  const head = 'Lanes (sessions_spawn label="eph:<id>"):';
   if (!lanes.length || head.length > budget) return "";
   const lines = [head];
   let used = head.length;
-  const codeModeTip = 'Code Mode: in one JS exec cell call await squad_roster({}) and fan out independent lanes via Promise.all([agents.run(task, { label: "eph:<id>" }), ...]) (or sessions_spawn).';
-  if (used + 1 + codeModeTip.length <= budget) {
-    lines.push(codeModeTip);
-    used += 1 + codeModeTip.length;
-  }
   for (let i = 0; i < lanes.length; i += 1) {
     const lane = lanes[i]!;
     const purpose = lane.purpose.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();

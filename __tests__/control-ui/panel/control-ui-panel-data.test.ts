@@ -65,7 +65,7 @@ describe("buildPanelSnapshot", () => {
       squads: [], squadsDir: "/srv/squads", presets: [],
     });
     if (!snap.configured) throw new Error("expected configured");
-    expect(snap.squad).toMatchObject({ id: "squad-alpha", name: "Alpha", sharedMount: "/squad", sandboxEnabled: true });
+    expect(snap.squad).toMatchObject({ id: "squad-alpha", name: "Alpha", sharedMount: "/squad", sandboxEnabled: false });
     // Agent members: a workspace on disk with no roster read is provisioned; no workspace is not.
     expect(snap.members.map((x) => [x.id, x.provisioned])).toEqual([["member-one", false], ["member-two", true], ["member-three", false]]);
     expect(snap.domains).toEqual([{ id: "delivery", specialists: ["member-two"] }]);

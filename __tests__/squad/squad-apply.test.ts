@@ -119,7 +119,7 @@ describe("member identity and avatar", () => {
 describe("shared mount patch", () => {
   it("emits binds and allowlisted roots per member", async () => {
     const root = await tempRoot();
-    const result = await applySquadPlan(buildSquadPlan(manifestFor(root)));
+    const result = await applySquadPlan(buildSquadPlan(manifestFor(root, { sandbox: { enabled: true } })));
     const patch = buildMemberConfigPatch(result.agents);
     expect(Object.keys(patch.agents.entries)).toEqual(["member-one", "member-two"]);
     expect(patch.agents.entries["member-one"]?.sandbox?.docker.binds).toEqual([

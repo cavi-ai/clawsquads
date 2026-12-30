@@ -50,8 +50,5 @@ declare global {
     readOnly: any;
     src: any;
   }
-  interface Window {
-    webkitAudioContext: any;
-  }
 }
 export {};

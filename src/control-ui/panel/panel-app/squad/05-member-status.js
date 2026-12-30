@@ -1,9 +1,7 @@
 import { capitalize } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, esc, faceMarkup, state } from "../core/01-squad-query.js";
 import { memberCard } from "../forms/02-form-for-host-agent.js";
-import { displayNameOf, journeyMotionOn } from "../journey/03-card-retry-button.js";
-import { journeyTimedRemove } from "../journey/03a-journey-who-card.js";
-import { JOURNEY_SLASH_ART, journeyBattleBeat, journeyEmote, journeyHash, journeyHeroFigure, journeySwing } from "../journey/03b-journey-battle.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { findMember } from "./04b-empty-catalog.js";
 import { ageWords, cardPill, currentWorkMember, firstClassIds, inFlightModel } from "./05b-away-recap-markup.js";
 import { render } from "../drawers/12-first-drawer-control.js";
@@ -170,7 +168,7 @@ function campStars() {
   return html;
 }
 /** The camp's sky as one SVG (gradient, far and near hills) followed by its 48 stars, coloured from the
- * skin's --sky-* and --hill-* properties. The camp and the JOURNEY road draw it; uid keeps each gradient id unique. */
+ * skin's --sky-* and --hill-* properties. uid keeps each gradient id unique. */
 export function skyBackdropMarkup(uid) {
   var stretch = "preserve" + "Asp" + "ectRatio";
   var stops = [0, 0.38, 0.58, 0.7, 0.74];
@@ -185,7 +183,7 @@ export function skyBackdropMarkup(uid) {
     "</svg>" + campStars()
   );
 }
-/** The ground colour under the camp and under every JOURNEY strip. */
+/** The ground colour under the camp. */
 export function skyGroundColour() {
   return "var(--sky-ground)";
 }
@@ -259,17 +257,11 @@ function campEmbersMarkup() {
   }
   return html;
 }
-/** The stance a member takes at camp for what it is doing: it fights while its card runs, presents one in review, is stunned by a blocked one and rests with none. */
-function campStance(activity) {
-  return activity === "running" ? "fight" : activity === "review" ? "present" : activity === "blocked" ? "stunned" : "rest";
-}
-/** One member at camp as the fighter it is on the Journey, facing the fire: state bubble (only with an active card), fighter, name tag. */
+/** One member at camp: state bubble (only with an active card), avatar face, and name tag. */
 function campmateMarkup(entry, left, high) {
   var act = entry.activity;
-  var stance = campStance(act.state);
-  var fighter =
-    '<span class="jhero cm-hero c-' + entry.weapon + " s-" + stance + (entry.lead ? " lead" : "") + (left > 50 ? " left" : "") + '" data-camper="' + esc(entry.id) + '" data-stance="' + stance + '" data-class="' + entry.weapon +
-    '" style="--hc:var(--' + entry.tone + ')" aria-hidden="true">' + journeyHeroFigure(entry.face, entry.weapon, entry.lead) + (stance === "rest" ? journeyEmote(stance) : "") + "</span>";
+  var avatar =
+    '<span class="face avatar cm-face' + (entry.lead ? " lead" : "") + '" data-camper="' + esc(entry.id) + '" data-state="' + esc(act.state) + '" aria-hidden="true">' + entry.face + "</span>";
   var bubble = "";
   var doing = "at camp";
   if (act.state !== "idle") {
@@ -281,7 +273,7 @@ function campmateMarkup(entry, left, high) {
   return (
     '<button type="button" class="campmate' + (act.state === "running" ? " on" : "") + (act.state === "review" ? " ask" : "") + (entry.notStarted ? " away" : "") + '" style="left:' + left + '%" data-goto="' +
     esc("/node=" + encodeURIComponent(entry.id)) + '" aria-label="' + esc(entry.name + ", " + entry.role + ", " + doing) + '">' +
-    '<span class="cm-shadow"></span><span class="cm-lift">' + bubble + fighter + "</span>" +
+    '<span class="cm-shadow"></span><span class="cm-lift">' + bubble + avatar + "</span>" +
     '<span class="cm-tag">' + esc(tag) + "</span></button>"
   );
 }
@@ -300,7 +292,7 @@ export function campSceneMarkup(entries, prevBaton, trophies) {
   mates += campBatonMarkup(holder, holderLeft, prevBaton);
   var more = entries.length - shown.length;
   return (
-    '<section class="camp' + (journeyMotionOn() ? " jmotion" : "") + '" aria-label="The squad at camp">' + skyBackdropMarkup("camp") +
+    '<section class="camp" aria-label="The squad at camp">' + skyBackdropMarkup("camp") +
     '<span class="camp-moon"></span>' + campTreesMarkup() + '<span class="camp-ground" style="background:' + skyGroundColour() + '"></span>' + campTentsMarkup() +
     '<span class="camp-glow"></span>' + campFireMarkup() + campEmbersMarkup() + (trophies || "") +
     mates + (more > 0 ? '<span class="camp-more">+' + more + "</span>" : "") +
@@ -333,54 +325,6 @@ export function batonSettle() {
   requestAnimationFrame(function () {
     requestAnimationFrame(function () { el.style.left = left + "%"; el.classList.add("fly"); });
   });
-}
-var CAMP_BEAT_MS = 300;
-/** A camper's practice blow: its weapon's swing, then a slash, an orb's ring or an arrow leaving it. */
-function campSwing(hero, heavy) {
-  var rig = hero.querySelector(".jh-rig");
-  var arm = hero.querySelector(".jh-arm");
-  var flip = hero.querySelector(".jh-flip");
-  if (!rig || !arm || !flip || !rig.animate) return;
-  var cls = hero.getAttribute("data-class");
-  setTimeout(function () {
-    if (!hero.isConnected) return;
-    var fx = document.createElement("span");
-    fx.className = "cm-fx " + (cls === "staff" ? "jring" : cls === "bow" ? "jbolt arrow" : "jslash") + (heavy ? " big" : "");
-    if (cls !== "staff" && cls !== "bow") fx.innerHTML = JOURNEY_SLASH_ART;
-    flip.appendChild(fx);
-    if (cls === "bow" && fx.animate) fx.animate([{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(110px)", opacity: 0 }], { duration: 300, easing: "ease-out", fill: "forwards" });
-    journeyTimedRemove(fx, 520);
-  }, journeySwing(rig, arm, cls, heavy));
-}
-/** The camp's beat: every member with a running card swings on the fight's rhythm while the Squad view shows and motion is on. */
-function campTick() {
-  var camp = document.querySelector("#view-fight .camp");
-  if (!camp || state.view !== "#fight" || !journeyMotionOn()) {
-    clearInterval(state.campTimer);
-    state.campTimer = null;
-    return;
-  }
-  if (document.hidden) return;
-  if (!state.campBeat) state.campBeat = { next: {}, count: {} };
-  var b = state.campBeat;
-  var now = Date.now();
-  var heroes = camp.querySelectorAll('.cm-hero[data-stance="fight"]');
-  for (var i = 0; i < heroes.length; i++) {
-    var id = heroes[i].getAttribute("data-camper");
-    if (b.next[id] === undefined) {
-      b.next[id] = now + 500 + (journeyHash(id) % 1500);
-      continue;
-    }
-    if (now < b.next[id]) continue;
-    var n = (b.count[id] = (b.count[id] || 0) + 1);
-    var beat = journeyBattleBeat("fight", n, journeyHash(id + ":" + n));
-    b.next[id] = now + beat.wait;
-    campSwing(heroes[i], beat.move === "heavy");
-  }
-}
-/** After a render: keeps the camp's beat running. */
-export function campSettle() {
-  if (!state.campTimer && state.view === "#fight" && journeyMotionOn()) state.campTimer = setInterval(campTick, CAMP_BEAT_MS);
 }
 /** A name as the command bar matches it: lower case, every other run of characters a dash. */
 function commandKey(text) {

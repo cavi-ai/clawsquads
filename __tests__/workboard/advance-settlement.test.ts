@@ -81,7 +81,7 @@ async function tempBoardDir(): Promise<string> {
 describe("board pass settlement survives a failing dispatch", () => {
   it("runs checkBoard and the branch review when the host reports an unrelated card failed to start", async () => {
     const callGateway = vi.fn(async (method: string) => {
-      if (method === "workboard.cards.dispatch") {
+      if (method === "workboard.cards.dispatchWithOptions") {
         return { started: ["card-ok"], startFailures: [{ cardId: "card-unrelated", error: "agent session is busy" }] };
       }
       throw new Error(`unexpected ${method}`);
@@ -93,7 +93,7 @@ describe("board pass settlement survives a failing dispatch", () => {
 
     end("member-one");
     await flush();
-    expect(callGateway.mock.calls.map((call) => call[0])).toEqual(["workboard.cards.dispatch"]);
+    expect(callGateway.mock.calls.map((call) => call[0])).toEqual(["workboard.cards.dispatchWithOptions"]);
     expect(checkBoard.mock.calls).toEqual([["squad-alpha"]]);
     expect(afterPass.mock.calls).toEqual([["squad-alpha"]]);
     expect(run).not.toHaveBeenCalled();

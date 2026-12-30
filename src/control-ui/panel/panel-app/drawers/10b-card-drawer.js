@@ -1,8 +1,7 @@
 import { capitalize } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, esc, faceMarkup, squadQuery, state } from "../core/01-squad-query.js";
 import { bindRefusedText, bindSettingName, cardBeat, guardSectionMarkup, readinessOf } from "../forms/02b-preserved-work-task.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
-import { journeyLiveCard } from "../journey/03b-journey-battle.js";
+import { displayNameOf, liveCardById } from "../core/03-card-actions.js";
 import { findMember } from "../squad/04b-empty-catalog.js";
 import { approvalTime, needsGate, workflowApprovalButton, workflowStartEntry } from "../workflows/07c-workflow-width-for-chars.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
@@ -255,7 +254,7 @@ export function renderCardDrawer() {
   var d = state.cardDetail;
   var head = '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>';
   var loaded = d && d.card ? d.card : null;
-  var c = loaded || (d ? journeyLiveCard(d.id) : null);
+  var c = loaded || (d ? liveCardById(d.id) : null);
   var failed = d && d.error ? '<p class="warn">Could not load the card: ' + esc(d.error) + "</p>" : "";
   if (!c) return head + "<h2>Card</h2>" + (failed || progressMarkup("card", "Loading the card", true));
   var now = Date.now();
@@ -356,7 +355,7 @@ export function openCard(id) {
   state.teachGoal = null;
   state.teachEvidence = null;
   var kept = CARD_DETAILS.get(JSON.stringify([squadQuery(), id]));
-  var known = journeyLiveCard(id);
+  var known = liveCardById(id);
   var current = !!(kept && known && cardDetailKey(kept) === cardDetailKey(known));
   state.cardDetail = current ? { id: id, card: kept } : { id: id, loading: true };
   render();
@@ -366,7 +365,7 @@ export function openCard(id) {
 export function refreshOpenCard() {
   var d = state.cardDetail;
   if (!state.cardView || !d || !d.card) return;
-  var known = journeyLiveCard(state.cardView);
+  var known = liveCardById(state.cardView);
   if (!known || state.live?.cards?.staleSince) return;
   var changed = cardDetailKey(known) !== cardDetailKey(d.card);
   if (!changed && !d.card.answerUnavailable) return;

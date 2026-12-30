@@ -1,17 +1,12 @@
 // The team method, part: how well the squad fits the work and the host.
 import { listFirstClassMembers, listProjects } from "../../manifest/squad-manifest.js";
 import {
-  HEAVY_MODEL_RE,
-  hostIds,
-  LIGHT_MODEL_RE,
   memberPath,
   pathsRelated,
-  ROUTINE_ROLE,
   type MethodRule,
   type RuleFinding,
 } from "./squad-method-kit.js";
 import { WORKBOARD_WORKER_TOOLS } from "../squad-tools.js";
-import { modelProvider } from "../../values.js";
 
 export const FITNESS_RULES: readonly MethodRule[] = [
   {
@@ -64,62 +59,6 @@ export const FITNESS_RULES: readonly MethodRule[] = [
     },
   },
   {
-    code: "provider-monoculture",
-    severity: "warn",
-    summary: "multi-member squads diversify across available providers or local models",
-    check: (m, ctx) => {
-      const members = listFirstClassMembers(m).filter((member) => typeof member.model === "string" && member.model.trim());
-      if (members.length < 3) return [];
-      const catalog = ctx.modelsFull?.length
-        ? ctx.modelsFull
-        : (ctx.models ?? []).map((model) => ({ ...model, local: null as boolean | null }));
-      if (!catalog.length) return [];
-      const localKeys = new Set(catalog.filter((model) => model.local === true).map((model) => model.key));
-      const chosenProviders = new Set(members.map((member) => modelProvider(member.model!)));
-      if (chosenProviders.size !== 1) return [];
-      const onlyProvider = [...chosenProviders][0]!;
-      const allLocal = members.every((member) => localKeys.has(member.model!));
-      if (allLocal) return [];
-      const availableCatalog = catalog.filter((model) => model.available === true);
-      const availableProviders = new Set(availableCatalog.map((model) => modelProvider(model.key)));
-      const hasLocalAlt = availableCatalog.some((model) => model.local === true);
-      if (availableProviders.size < 2 && !hasLocalAlt) return [];
-      return [
-        {
-          path: "specialists",
-          message: `all ${members.length} members with explicit models use provider ${JSON.stringify(onlyProvider)} while other providers/local models are available`,
-          fix: "assign the best-fit model per role across available providers and local models instead of defaulting to one vendor",
-        },
-      ];
-    },
-  },
-  {
-    code: "model-tier-waste",
-    severity: "warn",
-    summary: "routine roles use lighter or local models when available",
-    check: (m, ctx) => {
-      const catalog = ctx.modelsFull?.length ? ctx.modelsFull : undefined;
-      if (!catalog) return [];
-      const lighter = catalog.filter(
-        (model) => model.available === true && (model.local === true || LIGHT_MODEL_RE.test(model.key)),
-      );
-      if (!lighter.length) return [];
-      const suggestions = lighter.slice(0, 3).map((model) => model.key).join(", ");
-      return listFirstClassMembers(m).flatMap((member, i) => {
-        if (!member.model || !HEAVY_MODEL_RE.test(member.model)) return [];
-        const label = [member.role ?? "", member.domain ?? ""].join(" ");
-        if (!ROUTINE_ROLE.test(label)) return [];
-        return [
-          {
-            path: `${memberPath(i)}.model`,
-            message: `${JSON.stringify(member.id)} handles a routine role (${member.role ?? member.domain}) on heavyweight model ${JSON.stringify(member.model)}`,
-            fix: `consider a lighter or local model such as ${suggestions}`,
-          },
-        ];
-      });
-    },
-  },
-  {
     code: "host-agent-unrelated",
     severity: "warn",
     summary: "attached host agents belong to a workspace related to the squad's projects",
@@ -161,46 +100,6 @@ export const FITNESS_RULES: readonly MethodRule[] = [
           fix: `attach ${JSON.stringify(ctx.proposedBy)} with source: "host" as coordinator instead of cloning a new lead`,
         },
       ];
-    },
-  },
-  {
-    code: "first-class-bloat",
-    severity: "warn",
-    summary: "new first-class agents justify persistent memory and global agent picker cost",
-    check: (m, ctx) => {
-      const registered = hostIds(ctx);
-      const newStanding = listFirstClassMembers(m)
-        .map((member, index) => ({ member, index }))
-        .filter(({ member }) => member.source !== "host" && !registered?.has(member.id));
-      if (!newStanding.length) return [];
-      const out: RuleFinding[] = [];
-      if (registered?.size) {
-        const nextTotal = registered.size + newStanding.length;
-        if (nextTotal > 10) {
-          out.push({
-            path: newStanding.some(({ member }) => member.tier === "specialist") ? "specialists" : "coordinator",
-            message: `creating ${newStanding.length} new first-class agent(s) grows the host agent picker from ${registered.size} to ${nextTotal} entries`,
-            fix: "promote only roles that genuinely need persistent memory, a dedicated workspace, or direct chat presence; keep isolated/task-scoped lanes in ephemerals",
-          });
-        } else if (newStanding.length > 2 && m.ephemerals.length === 0) {
-          out.push({
-            path: "specialists",
-            message: `proposing ${newStanding.length} new first-class agents with no ephemerals adds permanent picker entries and workspaces`,
-            fix: "move task-scoped or sub-team lanes to ephemerals unless each role genuinely requires persistent memory or direct chat",
-          });
-        }
-      }
-      for (const { member, index } of newStanding) {
-        if (member.tier !== "specialist") continue;
-        const label = [member.role ?? "", member.domain ?? ""].join(" ");
-        if (!ROUTINE_ROLE.test(label)) continue;
-        out.push({
-          path: memberPath(index),
-          message: `${JSON.stringify(member.id)} (${member.role ?? member.domain}) is a routine/task-scoped role promoted to a first-class agent`,
-          fix: "define it as an ephemeral profile instead unless it genuinely requires persistent cross-session memory or independent chat presence",
-        });
-      }
-      return out;
     },
   },
   {

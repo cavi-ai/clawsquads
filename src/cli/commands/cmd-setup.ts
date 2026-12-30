@@ -62,7 +62,7 @@ function registerInit(command: CliCommand, ctx: CliContext): void {
       .option("--skin <skin>", "Override the preset's tab skin")
       .option("--model-routing <mode>", "Inference routing: current, prefer-local, or local-only")
       .option("--local-model <key>", "Host-listed local model for new members and profiles")
-      .option("--backend <backend>", "Sandbox backend: openshell (default), docker or off")
+      .option("--backend <backend>", "Sandbox backend: off (host runtime, default), openshell or docker")
       .option("--openshell-presets <presets>", "Comma-separated OpenShell network presets (github,npm,pypi)")
       .option("--shared <path>", "Shared directory (default: <squadsDir>/<id>/shared)")
       .option("--private <path>", "Private workspaces root (default: <squadsDir>/<id>/private)")

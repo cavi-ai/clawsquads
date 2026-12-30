@@ -207,7 +207,6 @@ const ARCADE_SHAPE_PROPS = {
   "--tile-bevel": "inset -6px -6px 0 rgba(0,0,0,0.25)",
   "--anim-blink": "blink",
   "--anim-pulse": "pulse",
-  "--anim-victory-shake": "victory-shake",
   "--anim-bob": "avatar-bob",
 };
 
@@ -237,7 +236,6 @@ describe("applySkin — v2 geometry (skins.ts's SkinShape)", () => {
       "--tile-bevel": "none",
       "--anim-blink": "none",
       "--anim-pulse": "none",
-      "--anim-victory-shake": "none",
       "--anim-bob": "none",
     });
   });
@@ -277,20 +275,17 @@ describe("PANEL_STYLE — v2 geometry reads applySkin's custom properties, not a
     expect(PANEL_STYLE).toContain("box-shadow: var(--tile-bevel)");
   });
 
-  it("has no hardcoded 'text-transform: uppercase' literal left; the DISPLAY tier reads var(--case-transform)", () => {
+  it("has no hardcoded 'text-transform: uppercase' literal left", () => {
     expect(PANEL_STYLE).not.toContain("text-transform: uppercase;");
     expect(PANEL_STYLE).not.toContain("letter-spacing: 0.06em;");
-    const caseCount = [...PANEL_STYLE.matchAll(/text-transform: var\(--case-transform\)/g)].length;
-    expect(caseCount).toBeGreaterThanOrEqual(1);
     // Content-tier resets (table.hs td.title, #drawer .form input, .tile .role/.meta, etc.) stay
     // hardcoded "none" — they are never uppercase regardless of skin, so caseStyle does not apply.
     expect(PANEL_STYLE).toContain("text-transform: none;");
   });
 
-  it("gates blink/pulse/victory-shake by animation-name so motion: none stops them outright, not just slows them", () => {
+  it("gates blink/pulse by animation-name so motion: none stops them outright, not just slows them", () => {
     expect(PANEL_STYLE).toContain("animation: var(--anim-blink) 1s steps(2, start) infinite;");
     expect(PANEL_STYLE).toContain("animation: var(--anim-pulse) 1.6s ease-in-out infinite;");
-    expect(PANEL_STYLE).toContain("animation: var(--anim-victory-shake) 0.09s steps(1) 6 alternate;");
   });
 
   it("still keeps the pixelate/scanlines root classes and every existing color token untouched", () => {

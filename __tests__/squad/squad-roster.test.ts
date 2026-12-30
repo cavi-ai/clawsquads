@@ -56,10 +56,14 @@ describe("squad roster", () => {
   });
 
   it("tells the model where shared work goes", () => {
-    const text = formatSquadRoster(buildSquadRoster(manifest(), "member-one"));
-    expect(text).toContain("/squad");
-    expect(text).toContain("member-one (you)");
-    expect(text).toContain("builder");
+    const hostText = formatSquadRoster(buildSquadRoster(manifest(), "member-one"));
+    expect(hostText).toContain("shared directory");
+    expect(hostText).toContain("member-one (you)");
+    expect(hostText).toContain("builder");
+
+    const sandboxed = { ...manifest(), sandbox: { enabled: true } };
+    const sandboxText = formatSquadRoster(buildSquadRoster(sandboxed, "member-one"));
+    expect(sandboxText).toContain("/squad");
   });
 });
 

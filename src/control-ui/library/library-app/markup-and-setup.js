@@ -1,5 +1,5 @@
 import { SNAPSHOT, esc, state } from "../../panel/panel-app/core/01-squad-query.js";
-import { displayNameOf } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { displayNameOf } from "../../panel/panel-app/core/03-card-actions.js";
 import { degradedNote } from "../../panel/panel-app/squad/04b-empty-catalog.js";
 import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
 import { post, progressMarkup } from "../../panel/panel-app/core/11-read-form.js";

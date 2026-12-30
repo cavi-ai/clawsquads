@@ -163,7 +163,6 @@ try {
   // Views, each at two widths.
   const views = [
     ["#fight", "view-fight", "squad"],
-    ["#journey", "view-journey", "journey"],
     ["#select", "view-select", "members"],
     ["#workflows", "view-workflows", "workflows"],
     ["#workshop", "view-workshop", "workshop"],

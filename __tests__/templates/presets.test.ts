@@ -93,11 +93,12 @@ describe("instantiate preset", () => {
     expect(manifest.sharedMount).toBe("/squad");
   });
 
-  it("media-production defaults to OpenShell and has five lanes and a workflow that ends in an approval", async () => {
+  it("media-production defaults to host runtime and has five lanes and a workflow that ends in an approval", async () => {
     const result = parseSquadManifest(instantiatePreset(await loadPreset("media-production"), INSTALL));
     if (!result.ok) throw new Error(result.errors.join("; "));
     const { manifest } = result;
     expect(manifest.coordinator).toMatchObject({ id: "squad-alpha-lead", role: "media lead" });
+    expect(manifest.coordinator.tools).toBeUndefined();
     expect(manifest.specialists).toEqual([]);
     expect(manifest.ephemerals.map((ephemeral) => ephemeral.id)).toEqual([
       "squad-alpha-music",
@@ -106,7 +107,7 @@ describe("instantiate preset", () => {
       "squad-alpha-captions",
       "squad-alpha-release",
     ]);
-    expect(manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
+    expect(manifest.sandbox).toEqual({ enabled: false });
     expect(manifest.workflows?.map((wf) => wf.id)).toEqual(["short-form-production", "music-video-production"]);
     const mvSteps = manifest.workflows![1]!.steps;
     expect(mvSteps.map((step) => step.id)).toEqual([
@@ -278,6 +279,11 @@ describe("listPresetSummaries", () => {
     const byName = Object.fromEntries(summaries.map((s) => [s.name, s]));
     expect(byName["guarded-crew"].coordinator.id).toBe("planner");
     expect(byName["guarded-crew"].displayName).toBe("Guarded Delivery");
+    expect(byName["guarded-crew"].sandbox).toEqual({ enabled: true, backend: "openshell" });
+    expect(byName["media-studio"].sandbox).toEqual({ enabled: true, backend: "openshell" });
+    for (const hostPreset of ["starter-squad", "engineering-studio", "librarian", "marketing-growth", "media-production", "knowledge-lab"]) {
+      expect(byName[hostPreset]!.sandbox, hostPreset).toEqual({ enabled: false });
+    }
     for (const summary of summaries) {
       for (const specialist of summary.specialists) {
         expect(specialist.domain).toBeTruthy();
@@ -293,7 +299,7 @@ describe("listPresetSummaries", () => {
     }
   });
 
-  it("librarian ships Sage with three scoped helpers, OpenShell, and three Lobster workflows", async () => {
+  it("librarian ships Sage with three scoped helpers, host runtime, and three Lobster workflows", async () => {
     const preset = await loadPreset("librarian");
     const parsed = parseSquadManifest(
       instantiatePreset(preset, {
@@ -322,7 +328,7 @@ describe("listPresetSummaries", () => {
       purpose: preset.ephemerals?.find((e) => e.id === "intake-elf")?.purpose,
     });
     expect(manifest.ui?.skin).toBe("campfire");
-    expect(manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
+    expect(manifest.sandbox).toEqual({ enabled: false });
     expect(runSquadDoctor(manifest).findings.filter((f) => f.severity === "error")).toEqual([]);
     expect(manifest.workflows?.map((wf) => wf.id)).toEqual([
       "clip-intake-and-route",
@@ -339,7 +345,7 @@ describe("listPresetSummaries", () => {
     }
   });
 
-  it("engineering-studio passes parser, doctor, OpenShell policy generation, and Lobster compilation", async () => {
+  it("engineering-studio defaults to host runtime and passes parser, doctor, and Lobster compilation", async () => {
     const preset = await loadPreset("engineering-studio");
     const parsed = parseSquadManifest(
       instantiatePreset(preset, {
@@ -351,17 +357,17 @@ describe("listPresetSummaries", () => {
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     const { manifest } = parsed;
     expect(manifest.coordinator.identity?.name).toBe("Director");
-    expect(manifest.specialists.find((s) => s.id === "squad-alpha-builder")?.identity?.name).toBe("Maker");
+    expect(manifest.coordinator.tools).toBeUndefined();
+    const builder = manifest.specialists.find((s) => s.id === "squad-alpha-builder");
+    expect(builder?.identity?.name).toBe("Maker");
+    expect(builder?.openshellPolicy).toBeUndefined();
     expect(manifest.ephemerals.find((e) => e.id === "squad-alpha-auditor")).toMatchObject({
       identity: { name: "Scout" },
       purpose: preset.ephemerals?.find((e) => e.id === "auditor")?.purpose,
     });
     expect(manifest.ui?.skin).toBe("campfire");
-    expect(manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
+    expect(manifest.sandbox).toEqual({ enabled: false });
     expect(runSquadDoctor(manifest).findings.filter((f) => f.severity === "error")).toEqual([]);
-    const policies = generateSquadOpenShellPolicies(manifest);
-    expect(policies.find((p) => p.memberId === "squad-alpha-builder")?.presets).toEqual(["npm"]);
-    expect(policies.find((p) => p.memberId === "squad-alpha-reviewer")?.networkMode).toBe("none");
     for (const wf of manifest.workflows ?? []) {
       expect(validateSquadPipeline(manifest, wf).ok).toBe(true);
     }
@@ -381,20 +387,14 @@ describe("listPresetSummaries", () => {
     }
   });
 
-  it("media-production has only setup warnings with a host lead or its own lead", async () => {
-    const setupWarnings = new Set(["ephemeral-missing-model", "ephemeral-missing-tools"]);
+  it("media-production has zero doctor findings with a host lead or its own lead", async () => {
     const findingsFor = async (coordinator?: string) => {
       const parsed = parseSquadManifest(instantiatePreset(await loadPreset("media-production"), { ...INSTALL, coordinator }));
       if (!parsed.ok) throw new Error(parsed.errors.join("; "));
       return runSquadDoctor(parsed.manifest, {}).findings;
     };
-    const hostFindings = await findingsFor("vale");
-    expect(hostFindings.filter((f) => f.severity === "error")).toEqual([]);
-    expect(hostFindings.every((f) => setupWarnings.has(f.code))).toBe(true);
-    expect(new Set(hostFindings.map((f) => f.code))).toEqual(setupWarnings);
-    const ownFindings = await findingsFor();
-    expect(ownFindings.filter((f) => f.severity === "error")).toEqual([]);
-    expect(new Set(ownFindings.map((f) => f.code))).toEqual(setupWarnings);
+    expect(await findingsFor("vale")).toEqual([]);
+    expect(await findingsFor()).toEqual([]);
   });
 });
 
@@ -411,11 +411,15 @@ describe("preset descriptions", () => {
 });
 
 describe("starter-squad preset", () => {
-  it("sends the starter plan through Workboard and gives each consumer a direct producer", async () => {
-    const parsed = parseSquadManifest(instantiatePreset(await loadPreset("starter-squad"), INSTALL));
+  it("defaults to host runtime and sends the starter plan through Workboard when opting into OpenShell", async () => {
+    const hostParsed = parseSquadManifest(instantiatePreset(await loadPreset("starter-squad"), INSTALL));
+    if (!hostParsed.ok) throw new Error(hostParsed.errors.join("; "));
+    expect(hostParsed.manifest.sandbox).toEqual({ enabled: false });
+
+    const parsed = parseSquadManifest(instantiatePreset(await loadPreset("starter-squad"), { ...INSTALL, backend: "openshell" }));
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     const { manifest } = parsed;
-    expect(manifest.sandbox.backend).toBe("openshell");
+    expect(manifest.sandbox).toEqual({ enabled: true, backend: "openshell" });
     const steps = manifest.workflows![0]!.steps;
     const notes = steps.map((step) => formatStepCardNotes(step, manifest));
     expect(notes[0]).toContain("Required attachments: starter/plan.md");
@@ -451,7 +455,7 @@ describe("starter-squad preset", () => {
     }
   });
 
-  it("is Atlas with Brick, Hawk and Scout, each a stock Template member with that Template's tools as its loadout", async () => {
+  it("is Atlas with Brick, Hawk and Scout, each a stock Template member with no restrictive tool allowlist", async () => {
     const result = parseSquadManifest(instantiatePreset(await loadPreset("starter-squad"), INSTALL));
     if (!result.ok) throw new Error(result.errors.join("; "));
     const { manifest } = result;
@@ -466,7 +470,8 @@ describe("starter-squad preset", () => {
     for (const member of members) {
       expect(member.source).toBe("template");
       expect(member.template).toMatch(/^stock:/);
-      expect(member.tools?.allow).toEqual(stock[member.template!]!.tools);
+      expect(member.tools).toBeUndefined();
+      expect(stock[member.template!]!.tools).toEqual([]);
     }
     expect(manifest.name).toBe("Starter Squad");
     expect(manifest.ui?.skin).toBe("openclaw");

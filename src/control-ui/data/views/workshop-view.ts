@@ -23,7 +23,6 @@ const KIND_LABELS: Record<WorkshopItem["kind"], string> = {
 
 const SQUAD_KIND_LABELS: Record<SquadSuggestion["kind"], string> = {
   "idle-member": "Idle member",
-  "broad-lead-tools": "Lead tools",
   "model-assignment": "Model fit",
   "audit-model-change": "Model swap",
   "audit-skill-patch": "Skill patch",

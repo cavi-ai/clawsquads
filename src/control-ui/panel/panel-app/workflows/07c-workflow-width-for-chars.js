@@ -1,7 +1,7 @@
 import { WORKFLOW_RUNNER_FONT, fitRow, maxRowChars } from "../../../../tab-rules/graph-layout.js";
 import { computeWaves, workboardDependencyErrors } from "../../../../tab-rules/workflow-waves.js";
 import { SNAPSHOT, ago, esc, faceMarkup, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { findMember } from "../squad/04b-empty-catalog.js";
 import { workflowFindStep } from "./07b-render-workflow-proposal-review.js";
 import { renderWorkflowLangGraphResult, renderWorkflowLobsterResult, workflowLangGraphEntry, workflowLobsterEntry } from "./08-render-workflow-card.js";

@@ -1,5 +1,5 @@
 import { SNAPSHOT, activateSubtab, esc, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { startModelSuggest } from "./04b-empty-catalog.js";
 import { renderStaffingCheckItems, renderSyncBlock, staffingChecksModel, teamCheckModel } from "./08b-team-check-model.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
@@ -140,20 +140,11 @@ function gotoAttr(target) {
 }
 
 function groupMeta(code) {
-  if (code === "ephemeral-missing-tools") {
-    return { title: "Ephemerals missing a tool policy", hint: "Scope each ephemeral to least-privilege tools so it does not inherit the full host catalog." };
-  }
   if (code === "ephemeral-prose-skill-unbound") {
     return { title: "Unbound skills referenced in prose", hint: "Bind referenced skill paths into skills[] so they load reliably at runtime." };
   }
-  if (code === "ephemeral-missing-model") {
-    return { title: "Ephemerals missing a model", hint: "Assign an explicit provider/model key so spawns are not blocked." };
-  }
-  if (code === "model-unknown" || code === "model-tier-waste" || code === "provider-monoculture") {
-    return { title: humanizeCode(code), hint: "Review model assignments across the squad to match cost, availability, and diversity." };
-  }
-  if (code === "broad-lead-tools") {
-    return { title: "Lead tool allowlist is broad", hint: "Narrow tools.allow on coordinators and directors that delegate to ephemeral profiles." };
+  if (code === "model-unknown") {
+    return { title: humanizeCode(code), hint: "Review model assignments across the squad to match availability." };
   }
   if (code === "sandbox-worker-tools") {
     return { title: "Sandbox worker tools missing", hint: "" };
@@ -213,20 +204,16 @@ export function groupDoctorFindings(findings, manifest) {
 function groupHeaderActions(group, manifest, busy) {
   var code = group.code;
   var acts = [];
-  if (code === "ephemeral-missing-tools") {
-    acts.push(actionBtn("Profile MCP tools", gotoAttr("/add=mcp"), "btn sm"));
-  } else if (code === "ephemeral-prose-skill-unbound") {
+  if (code === "ephemeral-prose-skill-unbound") {
     var bindable = group.items.filter(function (entry) { return entry.unboundSkills.length > 0; }).length;
     if (bindable > 0) acts.push(actionBtn("Bind all skills (" + bindable + ")", 'data-health-fix="bind-skills:*"', "btn sm", busy));
-  } else if (code === "ephemeral-missing-model" || code === "model-unknown" || code === "model-tier-waste" || code === "provider-monoculture") {
+  } else if (code === "model-unknown") {
     acts.push(actionBtn("Suggest models", 'data-health-suggest-models="1"', "btn sm"));
   } else if (/^openshell-/.test(code)) {
     acts.push(actionBtn("OpenShell policies", 'data-move="guard"', "btn sm"));
     acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
   } else if (code === "sandbox-worker-tools") {
     acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
-  } else if (code === "broad-lead-tools") {
-    acts.push(actionBtn("Profile MCP tools", gotoAttr("/add=mcp"), "btn ghost sm"));
   } else if (manifest && manifest.coordinator && manifest.coordinator.id && !group.items.some(function (entry) { return entry.target; })) {
     acts.push(actionBtn("Ask " + safeDisplayName(manifest.coordinator.id), 'data-chat-member="' + esc(manifest.coordinator.id) + '"', "btn ghost sm"));
   }
@@ -236,22 +223,13 @@ function groupHeaderActions(group, manifest, busy) {
 function itemActions(code, entry, busy) {
   var target = entry.target;
   var acts = [];
-  if (code === "ephemeral-missing-tools") {
-    if (target && target.kind === "ephemeral") acts.push(actionBtn("Edit tools", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-    acts.push(actionBtn("Profile MCP", gotoAttr("/add=mcp"), "btn ghost sm"));
-  } else if (code === "ephemeral-prose-skill-unbound") {
+  if (code === "ephemeral-prose-skill-unbound") {
     if (target && target.kind === "ephemeral") {
       if (entry.unboundSkills.length > 0) {
         acts.push(actionBtn("Bind skills", 'data-health-fix="' + esc("bind-skills:" + target.id) + '"', "btn ghost sm", busy));
       }
       acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
     }
-  } else if (code === "ephemeral-missing-model") {
-    if (target && target.kind === "ephemeral") acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-    acts.push(actionBtn("Suggest models", 'data-health-suggest-models="' + esc(target ? "profile:" + target.id : "row") + '"', "btn ghost sm"));
-  } else if (code === "broad-lead-tools") {
-    if (target && target.kind === "member") acts.push(actionBtn("Edit " + target.label, gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-    acts.push(actionBtn("Profile MCP", gotoAttr("/add=mcp"), "btn ghost sm"));
   } else if (target) {
     if (target.kind === "member" || target.kind === "ephemeral") {
       acts.push(actionBtn("Edit " + target.label, gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));

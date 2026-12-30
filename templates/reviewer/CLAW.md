@@ -12,27 +12,8 @@
     ],
     "identity": {
       "name": "Hawk",
-      "theme": "arcade",
       "emoji": "🦅",
       "avatar": "avatars/avatar.webp"
-    },
-    "tools": {
-      "profile": "full",
-      "allow": [
-        "read",
-        "workboard_read",
-        "workboard_comment",
-        "workboard_proof",
-        "workboard_verify",
-        "workboard_heartbeat",
-        "workboard_complete",
-        "workboard_block",
-        "knowledge_lookup",
-        "knowledge_grep",
-        "knowledge_records",
-        "knowledge_record",
-        "knowledge_recall"
-      ]
     }
   },
   "workspace": {

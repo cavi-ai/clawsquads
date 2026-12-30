@@ -199,6 +199,7 @@ export type PresetSummary = {
   description?: string;
   category?: string;
   domains?: string[];
+  sandbox?: { enabled: boolean; backend?: "docker" | "openshell" };
   coordinator: { id: string; role?: string; emoji?: string };
   specialists: { id: string; role?: string; domain?: string; emoji?: string; delegates?: string[] }[];
   ephemerals: { id: string; purpose: string; emoji?: string; owner?: string; memory?: "private" }[];
@@ -216,12 +217,14 @@ export async function listPresetSummaries(): Promise<PresetSummary[]> {
       // A preset that does not load is left out of the list.
       continue;
     }
+    const resolvedSandbox = newSquadSandbox(preset.sandbox);
     summaries.push({
       name,
       ...(preset.name ? { displayName: preset.name } : {}),
       ...(preset.description ? { description: preset.description } : {}),
       ...(preset.category ? { category: preset.category } : {}),
       ...(preset.domains?.length ? { domains: preset.domains } : {}),
+      sandbox: { enabled: resolvedSandbox.enabled, ...(resolvedSandbox.backend ? { backend: resolvedSandbox.backend } : {}) },
       coordinator: { id: preset.coordinator.id, ...(preset.coordinator.role ? { role: preset.coordinator.role } : {}), ...(preset.coordinator.identity?.emoji ? { emoji: preset.coordinator.identity.emoji } : {}) },
       specialists: (preset.specialists ?? []).map((s) => ({
         id: s.id, ...(s.role ? { role: s.role } : {}), ...(s.domain ? { domain: s.domain } : {}),

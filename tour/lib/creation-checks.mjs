@@ -21,7 +21,7 @@ export async function runCreationChecks({ frame, page, snap, squadSwitcher, chec
     if (starter && await preset.count() && await routing.count()) {
       await preset.selectOption(starter);
       const backend = frame.locator('#view-create [data-f="backend"]');
-      check("view:create", "a new preset squad defaults to OpenShell", await backend.count() === 1 && await backend.inputValue() === "openshell");
+      check("view:create", "a new preset squad defaults to host runtime", await backend.count() === 1 && await backend.inputValue() === "off");
       await routing.focus();
       await routing.selectOption("local-only");
       check("view:create", "routing retains keyboard focus after the form refresh", await routing.evaluate(el => el === document.activeElement));

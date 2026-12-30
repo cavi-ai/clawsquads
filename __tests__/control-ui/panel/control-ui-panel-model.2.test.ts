@@ -12,7 +12,7 @@ import {
 } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { tabFn } from "../../helpers/tab-script.js";
-import { manifest, snapshot, manifestWithUi, catalogWithAgents } from "../../helpers/panel-model-fixtures.js";
+import { manifest, snapshot, catalogWithAgents } from "../../helpers/panel-model-fixtures.js";
 
 describe("buildProposedManifest", () => {
   it("adds a template specialist with its ref, and an edit keeps the ref", () => {
@@ -233,30 +233,6 @@ describe("buildProposedManifest", () => {
     form.fields.skin = "";
     form.fields.dashboards = "";
     const result = buildProposedManifest(snapshot(), form) as { manifest: SquadManifest };
-    expect(result.manifest.ui).toBeUndefined();
-  });
-
-  it("writes ui.victory when set, keeping sibling ui fields", () => {
-    const snap = { manifest: manifestWithUi({ skin: "noir" }), members: [], ephemerals: [] };
-    const form = formForSquad(snap);
-    form.fields.victory = "silent";
-    const result = buildProposedManifest(snap, form) as { manifest: SquadManifest };
-    expect(result.manifest.ui).toEqual({ skin: "noir", victory: "silent" });
-  });
-
-  it("blanking the victory field drops ui.victory but keeps sibling ui fields", () => {
-    const snap = { manifest: manifestWithUi({ skin: "noir", victory: "banner" }), members: [], ephemerals: [] };
-    const form = formForSquad(snap);
-    form.fields.victory = "";
-    const result = buildProposedManifest(snap, form) as { manifest: SquadManifest };
-    expect(result.manifest.ui).toEqual({ skin: "noir" });
-  });
-
-  it("drops the whole ui block when victory is the only field and it is blanked", () => {
-    const snap = { manifest: manifestWithUi({ victory: "chiptune" }), members: [], ephemerals: [] };
-    const form = formForSquad(snap);
-    form.fields.victory = "";
-    const result = buildProposedManifest(snap, form) as { manifest: SquadManifest };
     expect(result.manifest.ui).toBeUndefined();
   });
 

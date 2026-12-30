@@ -48,61 +48,16 @@ describe("camp scene", () => {
     expect(html).toContain("Name 0, Coordinator, at camp");
   });
 
-  it("stands each member as its Journey fighter: its role's weapon, the coordinator caped, facing the fire, in the stance of its card", () => {
+  it("stands each member at camp with its avatar, coordinator lead styling, and current card state", () => {
     const html = mk(4, [], board([{ id: "c1", title: "Build the hero", status: "running", agentId: "m1" }, { id: "c2", title: "Check the copy", status: "review", agentId: "m2" }, { id: "c3", title: "Fix login", status: "blocked", agentId: "m3" }]), [], ["coordinator", "builder", "reviewer", "researcher"]).scene();
-    expect(html).toContain('<section class="camp jmotion" aria-label="The squad at camp">');
-    const fighter = (id: string) => new RegExp('style="left:(\\d+)%" data-goto="/node=' + id + '".*?<span class="(jhero cm-hero[^"]*)" data-camper="' + id + '" data-stance="([a-z]+)" data-class="([a-z]+)" style="--hc:var\\(--[a-z]+\\)" aria-hidden="true">(.*?)</button>').exec(html)!.slice(1, 6);
-    const [restLeft, restClass, restStance, restWeapon, restBody] = fighter("m0");
-    expect([restLeft, restClass, restStance, restWeapon]).toEqual(["60", "jhero cm-hero c-staff s-rest lead left", "rest", "staff"]);
-    expect(restBody).toContain('class="h-cape"');
-    expect(restBody).toContain('class="jh-emote e-zz"');
-    expect(fighter("m1").slice(0, 4)).toEqual(["40", "jhero cm-hero c-hammer s-fight", "fight", "hammer"]);
-    expect(fighter("m2").slice(0, 4)).toEqual(["72", "jhero cm-hero c-blade s-present left", "present", "blade"]);
-    expect(fighter("m3").slice(0, 4)).toEqual(["28", "jhero cm-hero c-bow s-stunned", "stunned", "bow"]);
-    for (const id of ["m1", "m2", "m3"]) expect(fighter(id)[4]).not.toContain("jh-emote");
-    expect(html.match(/class="jh-head face"/g)).toHaveLength(4);
-    expect(html).not.toContain("cm-face");
-  });
-
-  it("swings a camper with a running card on the fight's beat, and stops the beat away from the Squad view", () => {
-    const swings: unknown[][] = [];
-    const later: (() => void)[] = [];
-    const added: { className: string }[] = [];
-    const timers: unknown[][] = [];
-    const cleared: unknown[] = [];
-    const parts: Record<string, unknown> = { ".jh-rig": { animate: () => {} }, ".jh-arm": {}, ".jh-flip": { appendChild: (el: { className: string }) => added.push(el) } };
-    const hero = { isConnected: true, getAttribute: (name: string) => ({ "data-camper": "m1", "data-class": "hammer" })[name], querySelector: (selector: string) => parts[selector] ?? null };
-    const camp = { querySelectorAll: (selector: string) => (selector === '.cm-hero[data-stance="fight"]' ? [hero] : []) };
-    const document = { hidden: false, querySelector: (selector: string) => (selector === "#view-fight .camp" ? camp : null), createElement: () => ({ className: "", innerHTML: "" }) };
-    const state: { view: string; campTimer: unknown } = { view: "#fight", campTimer: null };
-    const clock = { t: 1000 };
-    const api = run(
-      ["state", "document", "journeyMotionOn", "journeySwing", "journeyTimedRemove", "JOURNEY_SLASH_ART", "setTimeout", "setInterval", "clearInterval", "Date"],
-      [state, document, () => true, (...args: unknown[]) => { swings.push(args); return 240; }, () => {}, "<svg></svg>", (fn: () => void) => { later.push(fn); }, (...args: unknown[]) => { timers.push(args); return 7; }, (id: unknown) => { cleared.push(id); }, { now: () => clock.t }],
-      "var CAMP_BEAT_MS = 300;\nreturn { tick: campTick, settle: campSettle };",
-    ) as { tick: () => void; settle: () => void };
-    api.settle();
-    api.settle();
-    expect(timers).toHaveLength(1);
-    expect(timers[0]![1]).toBe(300);
-    api.tick();
-    expect(swings).toHaveLength(0);
-    clock.t += 2000;
-    document.hidden = true;
-    api.tick();
-    expect(swings).toHaveLength(0);
-    document.hidden = false;
-    api.tick();
-    expect(swings).toEqual([[parts[".jh-rig"], parts[".jh-arm"], "hammer", false]]);
-    later[0]!();
-    expect(added.map((el) => el.className)).toEqual(["cm-fx jslash"]);
-    clock.t += 300;
-    api.tick();
-    expect(swings).toHaveLength(1);
-    state.view = "#journey";
-    api.tick();
-    expect(cleared).toEqual([7]);
-    expect(state.campTimer).toBeNull();
+    expect(html).toContain('<section class="camp" aria-label="The squad at camp">');
+    const camper = (id: string) => new RegExp('style="left:(\\d+)%" data-goto="/node=' + id + '".*?<span class="(face avatar cm-face[^"]*)" data-camper="' + id + '" data-state="([a-z]+)" aria-hidden="true">').exec(html)!.slice(1, 4);
+    expect(camper("m0")).toEqual(["60", "face avatar cm-face lead", "idle"]);
+    expect(camper("m1")).toEqual(["40", "face avatar cm-face", "running"]);
+    expect(camper("m2")).toEqual(["72", "face avatar cm-face", "review"]);
+    expect(camper("m3")).toEqual(["28", "face avatar cm-face", "blocked"]);
+    expect(html.match(/class="face avatar cm-face/g)).toHaveLength(4);
+    expect(html).not.toContain("jhero");
   });
 
   it("keeps every member in its own seat whatever it is doing, and a ninth member becomes +1", () => {
@@ -149,21 +104,15 @@ describe("camp scene", () => {
     expect(html.match(/class="cm-shadow"/g)).toHaveLength(3);
   });
 
-  it("draws the same sky in the camp and in a JOURNEY world strip: one gradient, two hills, 48 stars, the camp's ground colour", () => {
-    const strip = (run([], [], "var JOURNEY_H = 300; var JOURNEY_GROUND = 48;\nreturn journeyScene;") as (w: number, uid: string) => string)(900, "w0");
+  it("draws the camp sky with one gradient, two hills, 48 stars, and the camp's ground colour", () => {
     const camp = mk(2, [], board([])).scene();
-    for (const html of [strip, camp]) {
-      expect(html.match(/class="star/g)).toHaveLength(48);
-      for (const paint of ["stop-color:var(--sky-0)", "stop-color:var(--sky-4)", "fill:var(--hill-far)", "fill:var(--hill-near)"]) expect(html).toContain(paint);
-    }
-    expect(strip).toContain('id="sky-w0"');
+    expect(camp.match(/class="star/g)).toHaveLength(48);
+    for (const paint of ["stop-color:var(--sky-0)", "stop-color:var(--sky-4)", "fill:var(--hill-far)", "fill:var(--hill-near)"]) expect(camp).toContain(paint);
     expect(camp).toContain('id="sky-camp"');
-    expect(strip).toContain('style="fill:var(--sky-ground)"');
     expect(camp).toContain("background:var(--sky-ground)");
     for (const name of ["--sky-0", "--sky-1", "--sky-2", "--sky-3", "--sky-4", "--hill-far", "--hill-near", "--sky-ground"]) {
       expect(PANEL_STYLE).toContain(name + ": color-mix(in srgb, var(--");
     }
-    expect(strip).not.toContain("jcloud");
   });
 
   it("places 48 stars the same way on every render, every sixth one twinkling", () => {

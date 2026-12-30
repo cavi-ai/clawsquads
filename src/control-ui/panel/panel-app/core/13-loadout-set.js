@@ -1,7 +1,7 @@
 import { splitList } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, esc } from "./01-squad-query.js";
 import { creatureFace } from "./01b-creature-face.js";
-import { kebab } from "../journey/04-journey-after-render.js";
+import { kebab } from "../drawers/04-create-draft.js";
 import { findEphemeral, findMember } from "../squad/04b-empty-catalog.js";
 import { render } from "../drawers/12-first-drawer-control.js";
 import { STOCK_DOMAINS, catalogStock, stockFind, stockForRole, toolsWord } from "../drawers/12a-welcome-view.js";

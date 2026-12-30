@@ -1,15 +1,11 @@
 import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
-import { diffJourney } from "../../../../tab-rules/journey.js";
 import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
 import { SESSION_EXPIRED, SNAPSHOT, VIEWS, focusActiveSubtab, primaryNavView, renderSwitcher, renderTier2Bar, sharedServicesCount, squadQuery, state, updatedLine } from "../core/01-squad-query.js";
 import { SKIN_CUSTOMIZE_SENTINEL } from "../core/01b-creature-face.js";
 import { applyCardPatches, preservedWorkTask } from "../forms/02b-preserved-work-task.js";
-import { announceSquadReady, displayNameOf, journeyFromLive, newestDoneCardDetail, victory, victoryFired, victoryMark, victoryMode } from "../journey/03-card-retry-button.js";
-import { journeyBeforeRender, journeyReplayStart, renderJourney } from "../journey/03a-journey-who-card.js";
-import { journeyCutClear, journeyCutTakes } from "../journey/03c-journey-theater.js";
-import { journeyAfterRender, journeyBanner } from "../journey/04-journey-after-render.js";
+import { announceSquadReady, displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, ensureCatalog, keepLastGood, parseHash, renderSharedServicesView, viewHead } from "../squad/04b-empty-catalog.js";
-import { batonSettle, campSettle, commandSync, needsBadgeSync } from "../squad/05-member-status.js";
+import { batonSettle, commandSync, needsBadgeSync } from "../squad/05-member-status.js";
 import { liveIsStale, pulseSync, renderSquad, syncLibraryLivePoll, trophySettle } from "../squad/05b-away-recap-markup.js";
 import { reviewDraftCaret, reviewDraftRestore } from "../squad/05d-review-diff.js";
 import { drawerHostAgent, ensureFullDoctor, ensureHostScan } from "../squad/06-render-ephemeral-facts.js";
@@ -303,7 +299,6 @@ function refreshSquadView() {
     view.scrollTop = saved.scrollTop;
   }
   batonSettle();
-  campSettle();
   trophySettle();
 }
 var VIEW_HTML = Object.create(null);
@@ -400,19 +395,6 @@ export function render(discardDrawerDraft, fromPoll) {
     degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"], [state.live && state.live.usage, "Usage"]]) + renderCabinet());
   if (state.view === "#results") setViewHtmlIfChanged(document.getElementById("view-results"), viewHead("Results", "What the squad finished, and what it took.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + renderResults());
   if (state.view === "#records") setViewHtmlIfChanged(document.getElementById("view-records"), viewHead("Records", "Every finished task: how it ended, its review, its time and its tokens.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("results") : "") + recordsViewMarkup());
-  if (state.view !== "#journey") {
-    state.journeyReplay = null;
-    if (state.journeyBattle) journeyCutClear();
-  } else if (!state.journeyReplay) {
-    var journeyCtx = journeyBeforeRender();
-    document.getElementById("view-journey").innerHTML = viewHead("Journey", "Every card as a step on the road.") + (typeof renderTier2Bar === "function" ? renderTier2Bar("board") : "") + degradedNote([[state.live && state.live.cards, SNAPSHOT && SNAPSHOT.workboard && SNAPSHOT.workboard.adapter === "internal" ? "Internal board" : "Workboard"]]) + renderJourney();
-    journeyAfterRender(journeyCtx);
-    if (state.replaySince && state.view === "#journey") {
-      var replayFrom = state.replaySince;
-      state.replaySince = 0;
-      journeyReplayStart(replayFrom);
-    }
-  }
   var lib = document.getElementById("view-library");
   if (lib && state.view === "#library") renderLibraryInto(lib);
   restoreDetailsOpen(keptOpen);
@@ -542,22 +524,6 @@ export async function poll() {
   // for the same input), and an explicit hash still wins over the stranded redirect either way, so
   // this is a no-op on every poll after the first live fetch, except the one transition that matters.
   parseHash();
-  var journey = journeyFromLive(state.live);
-  var journeyEvents = [];
-  if (journey) {
-    if (state.journeySquad === SNAPSHOT.squad.id) journeyEvents = diffJourney(state.journey, journey);
-    state.journey = journey;
-    state.journeySquad = SNAPSHOT.squad.id;
-  }
-  state.journeyPending = journeyEvents;
-  var banner = journeyBanner(journeyEvents);
-  var mark = victoryMark(state.live);
-  var markFired = !!(mark && state.victoryMark && victoryFired(state.victoryMark, mark));
-  if (mark) state.victoryMark = mark;
-  var mode = victoryMode();
-  if (banner && !banner.quiet) victory(mode, null, banner, journeyCutTakes(journeyEvents));
-  else if (markFired) victory(mode, newestDoneCardDetail(state.live));
-  else if (banner) victory(mode, null, banner);
   render(false, true);
 }
 

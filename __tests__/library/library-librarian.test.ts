@@ -3,7 +3,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const WORKER_TOOLS = ["workboard_heartbeat", "workboard_complete", "workboard_block"];
 
 function readLibrarian() {
   const dir = path.join(ROOT, "templates", "librarian");
@@ -17,9 +16,9 @@ function readLibrarian() {
   const manifest = JSON.parse(match[1]!) as {
     agent: {
       id: string;
-      identity: { name: string; emoji: string; theme: string; avatar: string };
+      identity: { name: string; emoji: string; theme?: string; avatar: string };
       model?: unknown;
-      tools: { profile: string; allow: string[]; alsoAllow?: unknown };
+      tools?: unknown;
     };
     workspace: { files: { source: string; path: string }[] };
   };
@@ -31,7 +30,8 @@ describe("librarian template", () => {
     const { pkg, manifest, body } = readLibrarian();
     expect(pkg.name).toBe("clawsquads-librarian");
     expect(manifest.agent.id).toBe("librarian");
-    expect(manifest.agent.identity).toMatchObject({ name: "Sage", emoji: "📚", theme: "arcade" });
+    expect(manifest.agent.identity).toMatchObject({ name: "Sage", emoji: "📚" });
+    expect("theme" in manifest.agent.identity).toBe(false);
     const lines = body.replace(/\n$/, "").split("\n");
     expect(lines.filter((line) => line.trim()).length).toBeGreaterThanOrEqual(25);
     expect(lines.length).toBeLessThanOrEqual(45);
@@ -49,16 +49,9 @@ describe("librarian template", () => {
     expect(avatar.toString("ascii", 8, 12)).toBe("WEBP");
   });
 
-  it("uses profile full with a concrete allowlist, the worker tools, the Knowledge tools and no model", () => {
+  it("omits restrictive tools and model so provisioned agents inherit native OpenClaw tools", () => {
     const { manifest } = readLibrarian();
-    const { tools } = manifest.agent;
-    expect(tools.profile).toBe("full");
-    expect(tools.allow.some((name) => name.includes("*"))).toBe(false);
-    expect(tools.alsoAllow).toBeUndefined();
-    for (const tool of [...WORKER_TOOLS, "workboard_read", "workboard_comment", "read"]) expect(tools.allow).toContain(tool);
-    for (const tool of ["knowledge_lookup", "knowledge_grep", "knowledge_remember", "knowledge_correct", "knowledge_attach_file", "knowledge_attachment"]) {
-      expect(tools.allow).toContain(tool);
-    }
+    expect("tools" in manifest.agent).toBe(false);
     expect("model" in manifest.agent).toBe(false);
   });
 });

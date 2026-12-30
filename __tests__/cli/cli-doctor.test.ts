@@ -166,10 +166,10 @@ describe("clawsquads doctor", () => {
 
   it("human mode logs one line per finding and exits clean on warnings only", async () => {
     const root = await tempRoot();
-    const manifest = await writeManifest(root, { sandbox: { enabled: false } });
+    const manifest = await writeManifest(root, { ephemerals: [] });
     const cli = cliHarness({ writeJson: () => {}, runClawCommand: hostRunner([], []) });
     await cli.run("clawsquads doctor", { manifest });
-    expect(cli.logs.some((l) => l.startsWith("warn sandbox-off sandbox.enabled: "))).toBe(true);
+    expect(cli.logs.some((l) => l.startsWith("warn no-profile ephemerals: "))).toBe(true);
   });
 
   it("an unreachable host is one warning, not a failure", async () => {
@@ -305,14 +305,14 @@ describe("clawsquads doctor", () => {
 
     it("a CLI failure leaves board absent; the doctor still runs and returns its other findings", async () => {
       const root = await tempRoot();
-      const manifest = await writeManifest(root, { sandbox: { enabled: false } });
+      const manifest = await writeManifest(root, { ephemerals: [] });
       const runner = syncHostRunner({ workboardCode: 1 });
       const out: unknown[] = [];
       const cli = cliHarness({ writeJson: (v) => out.push(v), runClawCommand: runner });
       await cli.run("clawsquads doctor", { manifest, json: true, sync: true });
       const doc = out[0] as { ok: boolean; findings: { code: string }[] };
       expect(doc.findings.some((f) => f.code === "board-sync")).toBe(false);
-      expect(doc.findings.map((f) => f.code)).toEqual(expect.arrayContaining(["sandbox-off"]));
+      expect(doc.findings.map((f) => f.code)).toEqual(expect.arrayContaining(["no-profile"]));
     });
   });
 });

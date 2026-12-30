@@ -158,7 +158,7 @@ describe("live lane model policy", () => {
 
   it("pins the reviewed model instead of inheriting the lead or accepting a caller override", () => {
     expect(dispatch({ model: reserved })({ model: reserved })).toMatchObject({ params: { model: primary } });
-    expect(dispatch({ model: reserved }, null)()).toMatchObject({ block: true, blockReason: expect.stringContaining("explicit") });
+    expect(dispatch({ model: reserved }, null)()).toMatchObject({ block: true, blockReason: expect.stringContaining("reserved") });
   });
 
   it("blocks reserved primaries, prohibited eligible fallbacks, and the host allowlist", () => {

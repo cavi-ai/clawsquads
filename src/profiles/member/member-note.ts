@@ -4,7 +4,6 @@ import path from "node:path";
 import { FsSafeError } from "openclaw/plugin-sdk/security-runtime";
 import { memberFolder } from "../../host/member/member-folder.js";
 import { listFirstClassMembers, type SquadFirstClassMember, type SquadManifest } from "../../manifest/squad-manifest.js";
-import { isDirectorRole } from "../director-profiles.js";
 import { profilesForCaller } from "../ephemeral/ephemeral-profile.js";
 import { MEMBER_SKILL_NAME, MEMBER_SKILL_PATH, memberSkillSquadId, skillFrontmatterName } from "./member-skill.js";
 
@@ -38,11 +37,10 @@ export function renderMemberNote(manifest: SquadManifest, member: SquadFirstClas
   const isCoordinator = member.tier === "coordinator";
   const others = listFirstClassMembers(manifest).filter((entry) => entry.id !== member.id).map((entry) => entry.id);
   const lanes = profilesForCaller(manifest, member.id).map((ephemeral) => ephemeral.id);
-  const isDomainDirector = !isCoordinator && (isDirectorRole(member.role) || Boolean(member.domain)) && lanes.length > 0;
   const laneLine = lanes.length
-    ? isDomainDirector
-      ? `- **Director delegation rule:** Plan, consult your routing matrix, and spawn isolated lanes via \`sessions_spawn(label="eph:<id>")\` — you do NOT have access to MCPs or lane execution tools. Lanes: ${idList(lanes)}.`
-      : `- Delegate task-scoped work to lanes via \`sessions_spawn(label="eph:<id>")\`: ${idList(lanes)}.`
+    ? member.tools?.allow?.length
+      ? `- Delegate focused work to lanes via \`sessions_spawn(label="eph:<id>")\` (your manifest declares an explicit \`tools.allow\` policy): ${idList(lanes)}.`
+      : `- You keep your normal host tools and can delegate focused work to lanes via \`sessions_spawn(label="eph:<id>")\` when useful: ${idList(lanes)}.`
     : undefined;
   const displayName = label(member.identity?.name);
   const hasDistinctName = Boolean(displayName && displayName !== member.id);

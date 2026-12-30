@@ -1,22 +1,10 @@
 {
   "schemaVersion": 1,
   "name": "Engineering Studio",
-  "description": "OpenShell engineering studio for repository audits, isolated builds, artifact-based review, codebase hygiene, and UI craft",
+  "description": "Engineering studio for repository audits, builds, artifact-based review, codebase hygiene, and UI craft",
   "coordinator": {
     "id": "lead",
     "role": "tech lead",
-    "tools": {
-      "allow": [
-        "read",
-        "write",
-        "edit",
-        "memory_search",
-        "memory_get",
-        "sessions_spawn",
-        "sessions_list",
-        "sessions_history"
-      ]
-    },
     "identity": {
       "name": "Tech Lead",
       "emoji": "📐"
@@ -30,11 +18,6 @@
       "identity": {
         "name": "Builder",
         "emoji": "🔨"
-      },
-      "openshellPolicy": {
-        "presets": [
-          "npm"
-        ]
       }
     },
     {
@@ -272,8 +255,7 @@
     }
   ],
   "sandbox": {
-    "enabled": true,
-    "backend": "openshell"
+    "enabled": false
   },
   "ui": {
     "skin": "openclaw",

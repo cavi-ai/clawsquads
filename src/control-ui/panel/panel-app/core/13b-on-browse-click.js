@@ -1,8 +1,8 @@
 import { MEMORY_ADAPTER_HELP, deriveDomain, inferHostRole } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, state, switchSquad } from "./01-squad-query.js";
 import { CUSTOM_SENTINEL, SKIN_CUSTOMIZE_SENTINEL, existingLeadDomains } from "./01b-creature-face.js";
-import { audioCtx, giveWork } from "../journey/03-card-retry-button.js";
-import { createDraft, setCoordinator, toggleMember } from "../journey/04-journey-after-render.js";
+import { giveWork } from "./03-card-actions.js";
+import { createDraft, presetSandboxMode, setCoordinator, toggleMember } from "../drawers/04-create-draft.js";
 import { catalogOrLoading, parseHash, resetCatalog } from "../squad/04b-empty-catalog.js";
 import { ensureHostScan, hostScanMarkup, scanDraft } from "../squad/06-render-ephemeral-facts.js";
 import { refineWorkflowWithAgent } from "../workflows/07b-render-workflow-proposal-review.js";
@@ -199,19 +199,6 @@ export function go(hash) {
   applySkin(SNAPSHOT.skin);
   render();
 }
-// Chiptune victory sound needs a real user gesture inside this opaque-origin frame before the
-// AudioContext will run at all — capture (not bubble) so it sees every keydown/click on the page,
-// not just ones inside the drawer, and resumes as early as possible.
-function resumeAudioForGesture() {
-  try {
-    audioCtx().resume();
-  } catch (e) {
-    // no AudioContext in this environment (or resume() rejected) — playFanfare/victory() re-check
-    // ctx.state before making sound, so this is silently best-effort.
-  }
-}
-document.addEventListener("keydown", resumeAudioForGesture, true);
-document.addEventListener("click", resumeAudioForGesture, true);
 document.addEventListener("keydown", function (ev) {
   var inDrawer = ev.target && ev.target.closest && ev.target.closest("#drawer");
   if (!inDrawer) return;
@@ -307,6 +294,8 @@ export function onDrawerChange(ev) {
   if (createChoice) {
     createDraft()[createChoice.dataset.f] = createChoice.value;
     if (createChoice.dataset.f === "preset") {
+      var chosenPreset = (SNAPSHOT.presets || []).find(function (p) { return p.name === createChoice.value; });
+      createDraft().backend = chosenPreset ? presetSandboxMode(chosenPreset) : "off";
       delete createDraft().roleModels;
       delete createDraft().specialistModel;
       createDraft().coordinator = createChoice.value ? "" : createDraft().members[0] || "";

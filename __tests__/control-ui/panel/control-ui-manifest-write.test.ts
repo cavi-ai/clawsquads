@@ -91,12 +91,6 @@ describe("applyManifestEdit", () => {
     const r = applyManifestEdit(m(), { ...base, ui: { dashboards: ["bogus"] } }, []);
     expect(r.ok).toBe(true);
   });
-
-  it("round-trips ui.victory through an edit", () => {
-    const r = applyManifestEdit(m(), { ...base, ui: { victory: "chiptune" } }, []);
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.manifest.ui).toEqual({ victory: "chiptune" });
-  });
 });
 
 describe("writeManifestAtomic", () => {

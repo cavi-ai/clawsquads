@@ -86,6 +86,6 @@
       ]
     }
   ],
-  "sandbox": { "enabled": true },
+  "sandbox": { "enabled": false },
   "ui": { "dashboards": ["overview"] }
 }

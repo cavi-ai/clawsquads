@@ -89,4 +89,55 @@ describe("tool_call proxy enforcement", () => {
     });
     expect(hookOpts.get("before_tool_call")).toEqual({ priority: 10 });
   });
+
+  it("enforces standing member tools.deny and tools.allow on plain spawned child sessions while leaving open members unblocked", () => {
+    const manifest = mediaManifest({
+      coordinator: { id: "lead", role: "lead", source: "host" },
+      specialists: [
+        { id: "deny-only", role: "reviewer", domain: "review", source: "agent", tools: { deny: ["exec"] } },
+        { id: "scoped", role: "planner", domain: "plan", source: "agent", tools: { allow: ["read", "sessions_spawn"] } },
+      ],
+      ephemerals: [
+        { id: "runner", purpose: "Exec lane", owner: "scoped", tools: { allow: ["exec", "read"] } },
+      ],
+    });
+    const registry = createLaneSessionRegistry();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+    registerLaneRuntimeEnforcement(api, {
+      registry,
+      squadForId: (id) => (id === manifest.id ? manifest : undefined),
+      listManifests: () => [manifest],
+    });
+    const beforeTool = handlers.get("before_tool_call")!;
+    const beforePrompt = handlers.get("before_prompt_build")!;
+    const onSpawned = handlers.get("subagent_spawned")!;
+
+    // Open member plain child: completely unblocked.
+    const openChild = { agentId: "lead", sessionKey: "agent:lead:subagent:plain-1" };
+    expect(beforePrompt({}, openChild)).toBeUndefined();
+    expect(beforeTool({ toolName: "exec", params: {} }, openChild)).toBeUndefined();
+    expect(beforeTool({ toolName: "mcp__srv__run", params: {} }, openChild)).toBeUndefined();
+
+    // Member with explicit tools.deny (no tools.allow): plain child still enforces tools.deny.
+    const denyChild = { agentId: "deny-only", sessionKey: "agent:deny-only:subagent:plain-1" };
+    expect(beforePrompt({}, denyChild)).toBeUndefined();
+    expect(beforeTool({ toolName: "exec", params: {} }, denyChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "tool_call", params: { name: "exec" } }, denyChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read", params: {} }, denyChild)).toBeUndefined();
+
+    // Member with explicit tools.allow + lane with exec: plain child gets member toolsAllow (no exec), bound lane gets exec.
+    const scopedChild = { agentId: "scoped", sessionKey: "agent:scoped:subagent:plain-1" };
+    const promptRes = beforePrompt({}, scopedChild) as { toolsAllow?: string[] };
+    expect(promptRes.toolsAllow).toContain("read");
+    expect(promptRes.toolsAllow).not.toContain("exec");
+    expect(beforeTool({ toolName: "exec", params: {} }, scopedChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "read", params: {} }, scopedChild)).toBeUndefined();
+
+    const laneChild = { agentId: "scoped", sessionKey: "agent:scoped:subagent:lane-1" };
+    registry.recordPendingSpawn({ requesterSessionKey: "agent:scoped:main", targetAgentId: "scoped", squadId: manifest.id, profileId: "runner", label: "runner" });
+    onSpawned({ childSessionKey: laneChild.sessionKey, agentId: "scoped", label: "runner" }, { requesterSessionKey: "agent:scoped:main" });
+    expect((beforePrompt({}, laneChild) as { toolsAllow?: string[] }).toolsAllow).toContain("exec");
+    expect(beforeTool({ toolName: "exec", params: {} }, laneChild)).toBeUndefined();
+  });
 });

@@ -67,18 +67,15 @@ export const STYLE_HOME_CAMP = `/* Home
 .camp-fire .fl-c { fill: #fff1c1; animation-duration: 0.8s; }
 .campmate { position: absolute; bottom: 34px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; margin: 0; background: none; border: 0; font: inherit; color: var(--ink); cursor: pointer; }
 .campmate.away { opacity: 0.45; }
-.campmate:hover .cm-hero { filter: drop-shadow(0 0 12px color-mix(in srgb, var(--orange) 70%, transparent)); }
+.campmate:hover .cm-face { filter: drop-shadow(0 0 12px color-mix(in srgb, var(--orange) 70%, transparent)); }
 .campmate:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; border-radius: calc(var(--radius) * 0.75); }
 .campmate.on .cm-bubble { animation: camp-bob 0.6s steps(2) infinite alternate; }
 .cm-lift { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .cm-shadow { position: absolute; left: 50%; bottom: 29px; width: 64px; height: 10px; margin-left: -32px; border-radius: 50%; background: #000; opacity: 0.28; pointer-events: none; }
-.camp .cm-hero { position: relative; z-index: auto; flex: none; width: 64px; height: 78px; zoom: 1.4; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--orange) 32%, transparent)); }
-.camp .cm-hero .jh-flip { top: 0; }
-.camp .cm-hero .h-shadow { opacity: 0; }
-.camp .cm-hero .e-zz { top: -4px; }
-.camp .cm-fx { position: absolute; left: 66px; top: 44px; }
-.camp .cm-fx.jring { left: 58px; top: 12px; }
-.camp .cm-fx.jbolt { left: 56px; top: 50px; }
+.camp .cm-face { position: relative; flex: none; width: 56px; height: 56px; display: grid; place-items: center; overflow: hidden; border-radius: 34%; font-size: 28px; line-height: 1; background: color-mix(in srgb, var(--tile2) 85%, var(--bg)); border: 2px solid color-mix(in srgb, var(--ink) 24%, transparent); box-shadow: 0 2px 0 var(--shadow); filter: drop-shadow(0 0 8px color-mix(in srgb, var(--orange) 32%, transparent)); }
+.camp .cm-face.lead { border-color: var(--gold); box-shadow: 0 0 8px color-mix(in srgb, var(--gold) 40%, transparent), 0 2px 0 var(--shadow); }
+.camp .cm-face svg, .camp .cm-face img { width: 100%; height: 100%; padding: 4px; object-fit: cover; }
+.camp .cm-face img { padding: 0; }
 .cm-tag { position: relative; font-family: var(--font-content); font-size: 13px; font-weight: 800; line-height: 18px; color: var(--ink); background: color-mix(in srgb, var(--bg) 78%, transparent); border-radius: min(999px, calc(var(--radius) * 100)); padding: 2px 10px; white-space: nowrap; }
 .cm-bubble { --bub: var(--cyan); position: relative; max-width: 240px; padding: 6px 12px; border-radius: calc(var(--radius) * 0.875); background: var(--bub); font-family: var(--font-content); font-size: 13px; font-weight: 700; line-height: 1.25; }
 .cm-bubble .t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: normal; text-align: center; overflow-wrap: anywhere; }
@@ -102,7 +99,7 @@ html.openclaw-native .cm-bubble.blocked { --bub: color-mix(in srgb, var(--red) 1
 .camp-baton.fly i { animation: camp-baton-arc 1.1s ease-in-out 1; }
 @keyframes camp-baton { from { transform: translateY(0) scale(0.9); } to { transform: translateY(-5px) scale(1.1); } }
 @keyframes camp-baton-arc { 0% { transform: translateY(0) scale(1); } 50% { transform: translateY(-52px) scale(1.4); } 100% { transform: translateY(0) scale(1); } }
-.campmate.ask .jh-head { box-shadow: 0 0 0 2px var(--gold), 0 0 10px color-mix(in srgb, var(--gold) 60%, transparent); }
+.campmate.ask .cm-face { box-shadow: 0 0 0 2px var(--gold), 0 0 10px color-mix(in srgb, var(--gold) 60%, transparent); }
 @media (prefers-reduced-motion: reduce) { .camp-baton { transition: none; } .camp-baton i, .camp-baton.fly i { animation: none; } }
 .cmd { position: relative; z-index: 2; margin: -28px auto 0; width: min(860px, calc(100% - 32px)); background: var(--tile); border-radius: calc(var(--radius) * 1.25); padding: 10px 10px 10px 18px; box-shadow: 0 16px 40px color-mix(in srgb, var(--shadow) 55%, transparent); border: 1px solid rgba(255,255,255,0.10); }
 .cmd:focus-within { border-color: color-mix(in srgb, var(--gold) 70%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 40%, transparent), 0 16px 40px color-mix(in srgb, var(--shadow) 55%, transparent); }
@@ -269,7 +266,7 @@ html .quiet-row details.teamcheck[open] { flex: 1 0 100%; padding: 4px 0 8px; }
   .camp { height: 268px; }
   .camp-trophies { left: 10px; top: 8px; padding: 4px 8px; }
   .campmate { bottom: 30px; }
-  .camp .cm-hero { zoom: 1.0; }
+  .camp .cm-face { width: 46px; height: 46px; font-size: 22px; }
   .cm-bubble { max-width: 164px; padding: 5px 10px; font-size: 12px; }
   .cm-bubble.hi { margin-bottom: 18px; }
   .cmd { width: calc(100% - 16px); padding: 10px 12px; }
@@ -281,7 +278,7 @@ html .quiet-row details.teamcheck[open] { flex: 1 0 100%; padding: 4px 0 8px; }
   .home-head h1 { font-size: 30px; }
 }
 @media (max-width: 480px) {
-  .camp .cm-hero { zoom: 0.9; }
+  .camp .cm-face { width: 40px; height: 40px; font-size: 20px; }
   .cm-tag { max-width: 58px; padding: 1px 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {

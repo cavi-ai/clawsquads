@@ -156,7 +156,7 @@ describe("runLibrarySetup", () => {
 
   it("applies the plan, writes LIBRARY.md and creates one card per member", async () => {
     const host = hostFixture();
-    const squad = manifest();
+    const squad = { ...manifest(), sandbox: { enabled: true, backend: "docker" as const } };
     const sandbox = { mode: "all", backend: "docker", docker: { binds: [`${squad.sharedDir}:/squad:rw`] } };
     const hostConfig = { agents: { entries: { lead: { sandbox }, builder: {} } } };
     const result = await runLibrarySetup({ manifest: squad, hostConfig, mode: "team", run: host.run, mutateConfig: host.mutateConfig });

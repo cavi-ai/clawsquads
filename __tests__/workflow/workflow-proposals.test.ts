@@ -49,9 +49,9 @@ describe("validateWorkflowProposal", () => {
       step("find", "scout", { outputs: [output] }),
       step("apply", "mira", { inputs, needs }),
     ] });
-    manifest.sandbox.backend = "docker";
+    manifest.sandbox = { enabled: true, backend: "docker" };
     expect(validateWorkflowProposal(manifest, draft(["report.md"], [])).ok).toBe(true);
-    manifest.sandbox.backend = "openshell";
+    manifest.sandbox = { enabled: true, backend: "openshell" };
     expect(validateWorkflowProposal(manifest, draft(["report.md"], []))).toMatchObject({
       ok: false, errors: [expect.stringMatching(/apply.*one direct producer.*report.md/)],
     });
@@ -64,7 +64,7 @@ describe("validateWorkflowProposal", () => {
 
   it("rejects OpenShell handoffs when tool deny patterns cover required transfers", () => {
     const manifest = squad();
-    manifest.sandbox.backend = "openshell";
+    manifest.sandbox = { enabled: true, backend: "openshell" };
     manifest.board = { adapter: "openclaw" };
     manifest.specialists[0]!.tools = { deny: ["WORKBOARD_*"] };
     manifest.coordinator.tools = { deny: ["SQUAD_HANDOFF"] };
@@ -82,7 +82,7 @@ describe("validateWorkflowProposal", () => {
 
   it("checks a shared producer's handoff tools in its home squad", () => {
     const manifest = squad();
-    manifest.sandbox.backend = "openshell";
+    manifest.sandbox = { enabled: true, backend: "openshell" };
     manifest.board = { adapter: "openclaw" };
     manifest.sharedMembers = [{ id: "researcher", homeSquad: "services" }];
     const home: SquadManifest = {

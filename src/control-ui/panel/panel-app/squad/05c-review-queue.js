@@ -1,5 +1,5 @@
 import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { clipTitle } from "./05-member-status.js";
 import { inFlightModel } from "./05b-away-recap-markup.js";
 import { reviewDiffMarkup } from "./05d-review-diff.js";

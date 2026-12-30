@@ -150,7 +150,7 @@ describe("registerControlUiPanel: create-squad action", () => {
     expect(registry.get("roster-squad")?.manifest).toMatchObject({
       coordinator: { id: "atlas", source: "host", role: "planner" },
       specialists: [{ id: "vale", source: "host", role: "member", domain: "support-desk" }],
-      sandbox: { enabled: true, backend: "openshell" },
+      sandbox: { enabled: false },
     });
   });
 

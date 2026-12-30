@@ -212,6 +212,7 @@ document.addEventListener("change", function (ev) {
 document.addEventListener("change", function (ev) {
   if (!ev.target || !ev.target.matches || !ev.target.matches('select[data-w="preset"]')) return;
   welcomeDraft().preset = ev.target.value;
+  delete welcomeDraft().backend;
   delete welcomeDraft().roleModels;
   delete welcomeDraft().specialistModel;
   delete welcomeDraft().lead;

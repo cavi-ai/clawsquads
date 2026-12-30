@@ -102,18 +102,4 @@ describe("squad ui block", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.errors.some((e) => e.includes("ui"))).toBe(true);
   });
-
-  it("accepts victory: banner, chiptune, or silent", () => {
-    for (const victory of ["banner", "chiptune", "silent"] as const) {
-      const result = parseSquadManifest({ ...base, ui: { victory } });
-      expect(result.ok).toBe(true);
-      if (result.ok) expect(result.manifest.ui).toEqual({ victory });
-    }
-  });
-
-  it("rejects an unknown victory value", () => {
-    const result = parseSquadManifest({ ...base, ui: { victory: "loud" } });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.errors.some((e) => e.startsWith("ui.victory"))).toBe(true);
-  });
 });

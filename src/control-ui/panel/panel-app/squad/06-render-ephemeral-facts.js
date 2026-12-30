@@ -1,5 +1,5 @@
 import { SNAPSHOT, coordinatorSessionKey, esc, faceMarkup, sessionKeyLine, squadQuery, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { modelChoiceRows, optionsMarkup } from "./08b-team-check-model.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { progressMarkup } from "../core/11-read-form.js";

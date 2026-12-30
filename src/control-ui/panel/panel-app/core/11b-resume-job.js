@@ -2,8 +2,8 @@ import { appendEphemerals, buildProposedManifest, resolveSkinShape } from "../..
 import { SNAPSHOT, squadQuery, state } from "./01-squad-query.js";
 import { SKIN_CUSTOMIZE_SENTINEL, quantizePixels } from "./01b-creature-face.js";
 import { actionBody } from "../forms/02-form-for-host-agent.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
-import { kebab } from "../journey/04-journey-after-render.js";
+import { displayNameOf } from "./03-card-actions.js";
+import { kebab } from "../drawers/04-create-draft.js";
 import { hostScanProposals, scanCandidates } from "../squad/06-render-ephemeral-facts.js";
 import { newWorkflowId, resetWorkflowDraft } from "../workflows/07b-render-workflow-proposal-review.js";
 import { workflowStartEntry, workflowStartResult } from "../workflows/07c-workflow-width-for-chars.js";
@@ -437,7 +437,7 @@ export var MOTION_ON = { arcade: true, none: false };
 
 /** Applies a resolved skin to the document: a CSS custom property per token, the skin's font on the display tier only (--font-display; content stays system sans),
  * the pixelate/scanlines root classes panel-style.ts gates its avatar filter and CRT overlay on, and one custom property per geometry decision
- * (radius, border weight, density, display case/tracking, shadow form, tile bevel, whether blink/pulse/victory-shake keyframes run).
+ * (radius, border weight, density, display case/tracking, shadow form, tile bevel, whether blink/pulse keyframes run).
  * Called on boot and after every snapshot update, so a skin switch applies without a reload. */
 export function applySkin(skin) {
   if (!skin) return;
@@ -469,7 +469,6 @@ export function applySkin(skin) {
   var motionOn = MOTION_ON[shape.motion];
   root.style.setProperty("--anim-blink", motionOn ? "blink" : "none");
   root.style.setProperty("--anim-pulse", motionOn ? "pulse" : "none");
-  root.style.setProperty("--anim-victory-shake", motionOn ? "victory-shake" : "none");
   root.style.setProperty("--anim-bob", motionOn ? "avatar-bob" : "none");
   root.style.removeProperty("--font-content");
   root.style.removeProperty("--font-mono");
@@ -535,4 +534,4 @@ export function applySkin(skin) {
 
 // The drawer attributes that identify one focusable control across a re-render (render() rebuilds the innerHTML and destroys the focused element).
 // First match wins; a checkbox or radio group shares one data-f, so its value is part of the key.
-export var DRAWER_FOCUS_ATTRS = ["data-return-note", "data-teach", "data-openshell-write", "data-openshell-lint", "data-openshell-apply", "data-openshell-preset", "data-openshell-save-presets", "data-guard-allow", "data-guard-revoke", "data-history-load", "data-history-diff", "data-history-undo", "data-history-restore", "data-history-bump", "data-voice-field", "data-voice-clear", "data-voice-save", "data-native-preview", "data-native-apply", "data-native-restore", "data-wf-refine-input", "data-wf-refine-step", "data-wf-refine-all", "data-wf-phase-select", "data-wf-toggle-all", "data-wf-step-add", "data-wf-step-move", "data-wf-step-remove", "data-workflow-ask", "data-workflow-approve", "data-wfpending-reject", "data-workflow-discard", "data-wf-blank", "data-f", "data-f-custom", "data-goto", "data-move", "data-face", "data-copy", "data-close", "data-save", "data-remove", "data-f-eph-model", "data-refresh-catalog", "data-victory-test", "data-dispatch", "data-tok-input", "data-tok-remove", "data-tok-add", "data-loadout-fill", "data-stock-pick"];
+export var DRAWER_FOCUS_ATTRS = ["data-return-note", "data-teach", "data-openshell-write", "data-openshell-lint", "data-openshell-apply", "data-openshell-preset", "data-openshell-save-presets", "data-guard-allow", "data-guard-revoke", "data-history-load", "data-history-diff", "data-history-undo", "data-history-restore", "data-history-bump", "data-voice-field", "data-voice-clear", "data-voice-save", "data-native-preview", "data-native-apply", "data-native-restore", "data-wf-refine-input", "data-wf-refine-step", "data-wf-refine-all", "data-wf-phase-select", "data-wf-toggle-all", "data-wf-step-add", "data-wf-step-move", "data-wf-step-remove", "data-workflow-ask", "data-workflow-approve", "data-wfpending-reject", "data-workflow-discard", "data-wf-blank", "data-f", "data-f-custom", "data-goto", "data-move", "data-face", "data-copy", "data-close", "data-save", "data-remove", "data-f-eph-model", "data-refresh-catalog", "data-dispatch", "data-tok-input", "data-tok-remove", "data-tok-add", "data-loadout-fill", "data-stock-pick"];
