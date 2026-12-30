@@ -13,7 +13,7 @@ import {
 } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { tabFn } from "../../helpers/tab-script.js";
-import { snapshot, manifestWithUi, catalogWithAgents } from "../../helpers/panel-model-fixtures.js";
+import { snapshot, catalogWithAgents } from "../../helpers/panel-model-fixtures.js";
 
 /** Evaluates `nextStepsModel` exactly as it appears in PANEL_APP_SOURCE — pure, no closure over
  * SNAPSHOT/state (see its own doc comment there), so it runs against the same `(manifest, catalog)`
@@ -146,7 +146,7 @@ describe("formForSquad", () => {
   it("prefills name and sandbox settings", () => {
     const form = formForSquad(snapshot());
     expect(form.kind).toBe("squad");
-    expect(form.fields.runsIn).toBe("");
+    expect(form.fields.runsIn).toBe("off");
     expect(form.fields.name).toBe("");
     expect(form.fields.sandboxImage).toBe("");
     expect(form.fields.sandboxNetwork).toBe("");
@@ -160,12 +160,6 @@ describe("formForSquad", () => {
   it("prefills dashboards from ui.dashboards, comma-joined", () => {
     const form = formForSquad(snapshot());
     expect(form.fields.dashboards).toBe("ops");
-  });
-
-  it("prefills victory from ui.victory, defaulting to an empty string when absent", () => {
-    expect(formForSquad(snapshot()).fields.victory).toBe("");
-    const withVictory = { manifest: manifestWithUi({ victory: "chiptune" }), members: [], ephemerals: [] };
-    expect(formForSquad(withVictory).fields.victory).toBe("chiptune");
   });
 });
 

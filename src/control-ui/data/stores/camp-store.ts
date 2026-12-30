@@ -1,8 +1,19 @@
 import { readJsonState } from "../../../fs-probe.js";
 import { atomicWrite } from "../../../memory/fact-file.js";
-import { buildJourney, type JourneyCard } from "../../../tab-rules/journey.js";
 
-/** A boss the squad beat. It stays on the shelf after its card leaves the board. */
+/** A minimal board card shape needed to detect completed parent-card milestones. */
+export type MilestoneCard = {
+  id: string;
+  title: string;
+  status: string;
+  agentId?: string;
+  parents?: string[];
+  createdAt?: number;
+  updatedAt?: number;
+  run?: string;
+};
+
+/** A completed milestone card kept on the squad shelf after its card leaves the board. */
 export type Trophy = { id: string; title: string; at: number; agentId?: string };
 export type CampState = { seenAt?: number; trophies: Trophy[] };
 
@@ -20,14 +31,57 @@ export type CampStore = {
 
 const SEEN_SAVE_GAP_MS = 60_000;
 
-/** The beaten bosses among these cards: a done card that other cards depend on. */
-export function trophiesWon(cards: JourneyCard[]): Trophy[] {
-  const out: Trophy[] = [];
-  for (const world of buildJourney({ cards, members: [] }).worlds) {
-    for (const node of world.nodes) {
-      if (node.kind !== "boss" || node.state !== "cleared") continue;
-      out.push({ id: node.id, title: node.title, at: node.updatedAt, ...(node.agentId ? { agentId: node.agentId } : {}) });
+function compareMilestoneCards(a: MilestoneCard, b: MilestoneCard): number {
+  const ac = a.createdAt || 0;
+  const bc = b.createdAt || 0;
+  if (ac !== bc) return ac - bc;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** Terminal step of a workflow run: the last step in dependency order that no other step in the run needs. */
+function runTerminalCard(runCards: MilestoneCard[]): MilestoneCard {
+  const inRun = new Set(runCards.map((c) => c.id));
+  const placed = new Set<string>();
+  const ordered: MilestoneCard[] = [];
+  while (ordered.length < runCards.length) {
+    const open = runCards.filter((c) => !placed.has(c.id));
+    const next = open.find((c) => (c.parents || []).every((id) => !inRun.has(id) || placed.has(id) || id === c.id)) ?? open[0]!;
+    placed.add(next.id);
+    ordered.push(next);
+  }
+  const needed = new Set<string>();
+  for (const card of ordered) for (const id of card.parents || []) if (id !== card.id) needed.add(id);
+  for (let i = ordered.length - 1; i >= 0; i--) if (!needed.has(ordered[i]!.id)) return ordered[i]!;
+  return ordered[ordered.length - 1]!;
+}
+
+/** Completed milestone cards: done cards that other cards depend on, plus done terminal workflow-run cards. */
+export function trophiesWon(cards: MilestoneCard[]): Trophy[] {
+  const standaloneById = new Map<string, MilestoneCard>();
+  for (const card of cards) if (!card.run) standaloneById.set(card.id, card);
+
+  const milestoneIds = new Set<string>();
+  for (const card of cards) {
+    if (card.run) continue;
+    for (const parentId of card.parents || []) {
+      if (standaloneById.has(parentId) && parentId !== card.id) milestoneIds.add(parentId);
     }
+  }
+
+  const runs = new Map<string, MilestoneCard[]>();
+  const sorted = [...cards].sort(compareMilestoneCards);
+  for (const card of sorted) {
+    if (!card.run) continue;
+    const list = runs.get(card.run) ?? [];
+    list.push(card);
+    runs.set(card.run, list);
+  }
+  for (const runCards of runs.values()) milestoneIds.add(runTerminalCard(runCards).id);
+
+  const out: Trophy[] = [];
+  for (const card of sorted) {
+    if (card.status !== "done" || !milestoneIds.has(card.id)) continue;
+    out.push({ id: card.id, title: card.title || card.id, at: card.updatedAt || 0, ...(card.agentId ? { agentId: card.agentId } : {}) });
   }
   return out;
 }

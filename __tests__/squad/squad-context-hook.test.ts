@@ -231,6 +231,9 @@ describe("squad context", () => {
       }));
       const text = squadContextFor(deps(squad), "scout")!;
       expect(text.length, `count=${count}`).toBeLessThanOrEqual(SQUAD_DIRECTOR_CONTEXT_MAX_CHARS);
+      expect(text).toContain('Lanes (sessions_spawn label="eph:<id>"):');
+      expect(text).not.toContain("Director rule:");
+      expect(text).not.toContain("you do not have access to MCPs");
     }
   });
 

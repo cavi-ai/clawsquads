@@ -240,7 +240,7 @@ describe("renderPanelHtml", () => {
     for (const centers of geometry.centered) expect(centers[0]).toEqual(centers[1]);
     if (process.env.CLAWSQUADS_CAPTURE_DIR) await page.screenshot({ path: path.join(process.env.CLAWSQUADS_CAPTURE_DIR, "roster.png") });
     expect(await create.locator('[data-f="backend"]').count()).toBe(1);
-    expect(await create.locator('[data-f="backend"]').inputValue()).toBe("openshell");
+    expect(await create.locator('[data-f="backend"]').inputValue()).toBe("off");
     await create.locator('[data-f="backend"]').selectOption("docker");
     await showHealth("unreachable");
     expect(await create.locator('[data-f="backend"]').inputValue()).toBe("docker");
@@ -344,7 +344,7 @@ describe("renderPanelHtml", () => {
     expect(html).toContain('id="view-fight"'); expect(html).toContain('id="view-select"'); expect(html).toContain('id="view-cabinet"'); expect(html).toContain('id="view-results"');
   });
 
-  it("uses the 6-tab Two-Tier primary nav while keeping all 10 view sections and graph styles", () => {
+  it("uses the 6-tab Two-Tier primary nav while keeping all 9 view sections and graph styles", () => {
     const html = renderPanelHtml({ configured: true, team: { name: "T" }, squads: [] } as never);
     expect(html).toContain(
       '<nav class="views"><a href="#fight">Squad</a><a href="#cabinet">Board</a><a href="#workflows">Workflows</a><a href="#results">Results</a><a href="#select">Members</a><a href="#library">Library</a><a class="nav-create" href="#create">+ New squad</a>',
@@ -352,7 +352,7 @@ describe("renderPanelHtml", () => {
     expect(html).toContain('<section class="view" id="view-workflows" hidden></section>');
     expect(html).toContain('<section class="view" id="view-workshop" hidden></section>');
     expect(html).toContain('<section class="view" id="view-records" hidden></section>');
-    expect(html).toContain('<section class="view" id="view-journey" hidden></section>');
+    expect(html).not.toContain('id="view-journey"');
     expect(PANEL_APP_SOURCE).toContain('"#select", "#workflows", "#workshop", "#cabinet"');
     expect(PANEL_STYLE).toMatch(/#view-workflows \.node rect \{[^}]*fill: var\(--tile2\)/);
     expect(PANEL_STYLE).toMatch(/#view-workflows \.edge \{[^}]*stroke: color-mix\(in srgb, var\(--dim\) 70%, var\(--ink\)\)/);
@@ -492,8 +492,7 @@ describe("PANEL_APP_SOURCE", () => {
   });
 });
 
-// Two typography tiers — DISPLAY (Pixelify Sans, only the squad name, view titles, the JOURNEY HUD and
-// the victory banner) and CONTENT (Nunito, everything else, in sentence case).
+// Typography: CONTENT face in sentence case throughout the panel.
 describe("PANEL_STYLE typography tiers", () => {
   it("keeps every font-size in PANEL_STYLE at or above the 12px floor", () => {
     const sizes = [...PANEL_STYLE.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
@@ -517,21 +516,6 @@ describe("PANEL_STYLE typography tiers", () => {
     expect(PANEL_STYLE).toMatch(/--font-content:\s*"Nunito", -apple-system/);
   });
 
-  // The DISPLAY tier's casing is skin-driven (skin `shape.caseStyle`): Campfire reads as sentence
-  // case, arcade and crt may still shout, but only in the two display places.
-  it("keeps the DISPLAY tier to the JOURNEY percent and the victory banner, weight 500, no shadow", () => {
-    const groupMatch = PANEL_STYLE.match(/\.jpct,[\s\S]*?\{\n([\s\S]*?)\n\}/);
-    expect(groupMatch).not.toBeNull();
-    for (const selector of [".jpct", "#victory .v-title"]) expect(groupMatch![0]).toContain(selector);
-    for (const selector of ["nav.views a", ".marquee", ".vhead h1", ".home-head", ".jhud .pill", "#victory .v-sub"]) expect(groupMatch![0]).not.toContain(selector);
-    expect(groupMatch![1]).toContain("font-family: var(--font-display)");
-    expect(groupMatch![1]).toContain("font-weight: 500");
-    expect(groupMatch![1]).toContain("text-shadow: none");
-    expect(groupMatch![1]).toContain("text-transform: var(--case-transform)");
-    expect(PANEL_STYLE).toMatch(/--case-transform:\s*none;/);
-    expect(PANEL_STYLE).toMatch(/--font-display:\s*"Instrument Sans"/);
-  });
-
   it("uses no Courier New in the root defaults and sets buttons in the CONTENT face", () => {
     const root = PANEL_STYLE.match(/:root \{[\s\S]*?\n\}/)![0];
     expect(root).not.toContain("Courier New");
@@ -539,20 +523,11 @@ describe("PANEL_STYLE typography tiers", () => {
     expect(PANEL_STYLE).toMatch(/\.btn \{[^}]*font-size: 15px/);
   });
 
-  it("sets the squad name and view titles in the content font, and the display font nowhere but the JOURNEY percent and victory banner", () => {
+  it("sets the squad name and view titles in the content font and avoids uppercase display styling", () => {
     expect(PANEL_STYLE).toMatch(/\.home-head \.hh-name \{[^}]*font-family: var\(--font-content\)[^}]*font-size: 34px[^}]*font-weight: 900[^}]*letter-spacing: -0\.01em[^}]*text-shadow: none/);
     expect(PANEL_STYLE).toMatch(/\.vhead h1 \{[^}]*font-family: var\(--font-content\)[^}]*font-weight: 800[^}]*font-size: 24px/);
     const rules = [...PANEL_STYLE.matchAll(/([^{}\n][^{}]*)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), body: m[2]! }));
-    const displayRules = rules.filter((r) => /var\(--font-display\)/.test(r.body));
-    expect(displayRules.length).toBeGreaterThan(0);
-    for (const r of displayRules) expect(r.selector).toMatch(/\.jpct|#victory \.v-title/);
-    for (const r of displayRules.filter((d) => /font-size:/.test(d.body))) expect(Number(/font-size: (\d+)px/.exec(r.body)![1])).toBeGreaterThanOrEqual(20);
-  });
-
-  it("applies the display face and the case transform only in the two display places", () => {
-    const rules = [...PANEL_STYLE.matchAll(/([^{}\n][^{}]*)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), body: m[2]! }));
-    const allowed = /\.jpct|#victory \.v-title/;
-    const offenders = rules.filter((r) => (/var\(--font-display\)|var\(--case-transform\)|text-transform:\s*uppercase/.test(r.body)) && !allowed.test(r.selector));
+    const offenders = rules.filter((r) => /var\(--font-display\)|var\(--case-transform\)|text-transform:\s*uppercase/.test(r.body));
     expect(offenders.map((r) => r.selector)).toEqual([]);
   });
 

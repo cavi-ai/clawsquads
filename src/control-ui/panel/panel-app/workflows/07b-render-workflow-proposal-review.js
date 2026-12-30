@@ -1,6 +1,6 @@
 import { splitList } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, ago, coordinatorSessionKey, esc, sessionKeyLine, state } from "../core/01-squad-query.js";
-import { kebab } from "../journey/04-journey-after-render.js";
+import { kebab } from "../drawers/04-create-draft.js";
 import { pendingWorkflowById } from "../squad/05b-away-recap-markup.js";
 import { renderWorkflowStepRow } from "./07-render-scan-skills.js";
 import { workflowProjectOf } from "./08-render-workflow-card.js";

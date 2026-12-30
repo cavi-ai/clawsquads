@@ -64,7 +64,7 @@ describe("agent members: plan and apply", () => {
 
   it("gives an agent member the delegation allowlist and, sandboxed, the session sandbox mode", async () => {
     const root = await tempRoot();
-    const plan = buildSquadPlan(manifestFor(root));
+    const plan = buildSquadPlan(manifestFor(root, { sandbox: { enabled: true } }));
     const agents = plan.actions.flatMap((action) => (action.kind === "agent" ? [action] : []));
     const patch = buildMemberConfigPatch(agents, { sharedDir: path.join(root, "shared") });
     expect(patch.agents.entries["member-one"]?.subagents).toEqual({ allowAgents: ["member-two"], delegationMode: "prefer" });

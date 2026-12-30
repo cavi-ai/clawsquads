@@ -14,7 +14,7 @@ function renderSquadSettings(skin: string, draft?: Record<string, string>, skinI
     kind: "squad",
     id: "squad",
     isNew: false,
-    fields: { name: "Dev", sandboxEnabled: "true", sandboxImage: "", sandboxNetwork: "", skin, dashboards: "", victory: "", skinName: "Arcade", skinFont: "" },
+    fields: { name: "Dev", sandboxEnabled: "true", sandboxImage: "", sandboxNetwork: "", skin, dashboards: "", skinName: "Arcade", skinFont: "" },
   });
 }
 

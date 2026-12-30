@@ -35,7 +35,7 @@ function loadRuntimeSquadEdit() {
     var FIELD_LABELS = {
       name: "Name", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
       memoryAdapter: "Memory adapter", memoryVaultPath: "Obsidian vault path",
-      skin: "Look", dashboards: "Dashboards", victory: "Victory",
+      skin: "Look", dashboards: "Dashboards",
     };
     var CHOICES = {};
     var state = { draft: null, catalog: null };

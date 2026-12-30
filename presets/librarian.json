@@ -199,8 +199,7 @@
     }
   ],
   "sandbox": {
-    "enabled": true,
-    "backend": "openshell"
+    "enabled": false
   },
   "ui": {
     "skin": "openclaw",

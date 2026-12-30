@@ -12,7 +12,7 @@ import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { go } from "./13b-on-browse-click.js";
 export var SNAPSHOT = JSON.parse(document.getElementById("snapshot").textContent);
 export var PANEL_NAMING_THEMES = JSON.parse(document.getElementById("naming-themes")?.textContent || "[]");
-export var VIEWS = ["#fight", "#journey", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];
+export var VIEWS = ["#fight", "#select", "#workflows", "#workshop", "#cabinet", "#results", "#records", "#library", "#create"];
 
 /** "&squad=<id>" for every fetch and POST of a configured page; empty otherwise. */
 export function squadQuery() {
@@ -213,7 +213,6 @@ export function enterSquad() {
   state.scanAskBusy = false;
   state.scanAskGen = (state.scanAskGen || 0) + 1;
   state.scanAskResult = null;
-  state.victoryMark = null;
   clearSentTimers();
   state.sentCard = null;
   state.exportResult = null;
@@ -281,17 +280,10 @@ export var state = {
   // (null = the first workflow). projectRows/projectUid: the squad drawer's Projects editor rows (null = the manifest's own);
   // each row's inputs carry a stable uid in their data-f key, so removing one never shifts another row's draft.
   wf: null, projectRows: null, projectUid: 0,
-  // VICTORY: the mark from the last poll with an ok cards read, null until the first; poll() seeds it without firing,
-  // so a reload never fires. victoryTimer is the pending #victory removal.
-  victoryMark: null, victoryTimer: null,
-  // JOURNEY: journey is the last build (diffed against the next poll's, per journeySquad); journeyScroll is
-  // each strip's scrollLeft by world id; journeyHeroPos each hero's last drawn spot, so a move walks there;
-  // journeySeenBlocked the blocked nodes already shown (a new one shakes once); journeyReturn the node to
-  // refocus when the card drawer it opened closes.
   // needsSkip the queue items parked behind the others; away the absence the recap covers; hiddenAt when the tab
-  // last left view; trophySeen the trophies the shelf has shown; replaySince a replay the Journey starts once shown.
-  needsSkip: Object.create(null), away: null, hiddenAt: 0, trophySeen: null, replaySince: 0,
-  journey: null, journeySquad: "", journeyScroll: {}, journeyHeroPos: {}, journeySeenBlocked: {}, journeyReturn: null, journeyPending: [], stale: false, sessionExpired: false,
+  // last left view; trophySeen the trophies the shelf has shown.
+  needsSkip: Object.create(null), away: null, hiddenAt: 0, trophySeen: null,
+  stale: false, sessionExpired: false,
   // TEACH (drawer, a done card): teachFor is the card the form is open for; teachBusy guards the workshop-teach POST;
   // teachResult is the success line. teachSkill/teachNewSkillName/teachNewSkillDescription live in state because every
   // poll re-render rebuilds the <select> and would drop a DOM-only choice. teachSkill defaults to "__new__":
@@ -314,7 +306,6 @@ export var state = {
 export function primaryNavView(view) {
   if (view === "#workshop") return "#workflows";
   if (view === "#records") return "#results";
-  if (view === "#journey") return "#cabinet";
   if (view === "#create") return "#create";
   return view;
 }
@@ -381,8 +372,8 @@ export function activateSubtab(key) {
   } else if (group === "results") {
     view = tab === "records" ? "#records" : "#results";
   } else if (group === "board") {
-    view = tab === "journey" ? "#journey" : "#cabinet";
-    if (view === "#cabinet") state.boardSubtab = tab;
+    view = "#cabinet";
+    state.boardSubtab = tab;
   } else if (group === "members") {
     view = "#select";
     state.membersSubtab = tab;
@@ -408,7 +399,6 @@ export function renderTier2Bar(group) {
     board: [
       { id: "kanban", label: "Kanban", active: state.view === "#cabinet" && (state.boardSubtab || "kanban") !== "dashboards" },
       { id: "dashboards", label: "Dashboards", active: state.view === "#cabinet" && state.boardSubtab === "dashboards" },
-      { id: "journey", label: "Journey", active: state.view === "#journey" },
     ],
     members: [
       { id: "roster", label: "Roster", active: (state.membersSubtab || "roster") === "roster" },
@@ -475,7 +465,7 @@ export function sessionKeyLine(key) {
   return key ? '<p class="dim" style="margin:6px 0 0">Session: <code data-session-key="1">' + esc(key) + "</code></p>" : "";
 }
 
-/** Shared face markup for member cards, tiles, JOURNEY heroes, pickers and the drawer header: an
+/** Shared face markup for member cards, tiles, campmates, pickers and the drawer header: an
  * emoji (text) beats an avatar placeholder beats a generated creature seeded by the member's id
  * (never a letter). entity carries whichever of these it has — identity.emoji, hasAvatar + id. */
 export function faceMarkup(entity) {

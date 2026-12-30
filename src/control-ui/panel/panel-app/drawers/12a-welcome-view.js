@@ -1,7 +1,7 @@
 import { PANEL_VALUES } from "../../panel-values.js";
 import { PANEL_NAMING_THEMES, SNAPSHOT, esc, state } from "../core/01-squad-query.js";
 import { creatureFace } from "../core/01b-creature-face.js";
-import { explicitSetupModelFields, modelRoutingFields, newSandboxField, renderCreate } from "../journey/04-journey-after-render.js";
+import { explicitSetupModelFields, modelRoutingFields, newSandboxField, presetSandboxMode, renderCreate } from "./04-create-draft.js";
 import { refreshCatalog } from "../squad/04b-empty-catalog.js";
 import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
 import { post } from "../core/11-read-form.js";
@@ -80,6 +80,7 @@ export function welcomeDraft() {
   if (!presets.some(function (preset) { return preset.name === state.welcome.preset; })) {
     var selected = presets.find(function (preset) { return preset.name === DEFAULT_PRESET; }) || presets[0];
     state.welcome.preset = selected ? selected.name : "";
+    delete state.welcome.backend;
     delete state.welcome.roleModels;
     delete state.welcome.specialistModel;
     delete state.welcome.lead;
@@ -259,7 +260,7 @@ function welcomeMarkup(stock, proposalsHtml, startHtml, draft, busy, errorsHtml,
     '<section class="w-choice" aria-labelledby="w-c2"><h4 id="w-c2">' + esc(choiceTitle) + "</h4>" +
     '<p class="dim">' + esc(choiceDesc) + "</p>" + presetPicker + tilesHtml +
     '<div class="w-fields"><label>Squad name<input data-w="name" value="' + esc(draft.name) + '"></label>' +
-    '<label>Id<input data-w="id" value="' + esc(draft.id) + '"></label>' + newSandboxField('data-w="backend"', draft.backend) +
+    '<label>Id<input data-w="id" value="' + esc(draft.id) + '"></label>' + newSandboxField('data-w="backend"', draft.backend || presetSandboxMode(presetObj)) +
     modelRoutingFields("data-w", draft, true) + "</div>" + explicitSetupModelFields(draft, presetObj, "data-w") + errorsHtml +
     '<button type="button" class="btn w-big" data-w-create="1"' + (busy || !activePreset ? " disabled" : "") + ">" + esc(ctaText) + "</button></section>" +
     '<section class="w-choice" aria-labelledby="w-c3"><h4 id="w-c3">Custom</h4>' +

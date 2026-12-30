@@ -33,7 +33,7 @@ describe("listStockTemplates", () => {
       "stock:reviewer",
     ]);
     const claw = await fs.readFile(path.join(TEMPLATES_DIR, "builder", "CLAW.md"), "utf8");
-    const agent = (JSON.parse(/^---\n([\s\S]*?)\n---\n/.exec(claw)![1]!) as { agent: { description: string; tools: { allow: string[] } } }).agent;
+    const agent = (JSON.parse(/^---\n([\s\S]*?)\n---\n/.exec(claw)![1]!) as { agent: { description: string; tools?: { allow?: string[] } } }).agent;
     expect(listed.find((template) => template.id === "builder")).toEqual({
       ref: "stock:builder",
       id: "builder",
@@ -41,7 +41,7 @@ describe("listStockTemplates", () => {
       emoji: "🧱",
       role: "builder",
       description: agent.description,
-      tools: agent.tools.allow,
+      tools: agent.tools?.allow ?? [],
     });
   });
 });

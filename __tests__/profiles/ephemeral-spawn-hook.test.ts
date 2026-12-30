@@ -322,6 +322,7 @@ describe("hook registration", () => {
   it("checks ownership before a direct independent session can use private notes", () => {
     const squad = manifest([{ ...scout, owner: "member-one", memory: "private",
       tools: { allow: ["memory_search", "memory_get", "write"] } }]);
+    squad.sandbox = { enabled: true, backend: "openshell" };
     const handler = harness([squad]).get("before_tool_call")!;
     expect(handler({ toolName: "sessions_create", params: { agentId: "squad-alpha-eph-scout" } },
       { agentId: "other" })).toMatchObject({ block: true, blockReason: expect.stringContaining("member-one") });
@@ -403,5 +404,108 @@ describe("hook registration", () => {
     const beta = { ...manifest(), id: "squad-beta", coordinator: { ...manifest().coordinator, id: "b-one" }, specialists: [], ephemerals: [{ id: "scout", purpose: "beta", model: "acme/beta" }] } as SquadManifest;
     const handler = harness([alpha, beta]).get("before_tool_call")!;
     expect(handler({ toolName: SPAWN_TOOL_NAME, params: { label: "eph:scout" } }, { agentId: "b-one" })?.params).toMatchObject({ model: "acme/beta" });
+  });
+
+  it("allows an ephemeral profile without model to inherit host default, and checks reserved models only when configured", () => {
+    const openProfile = manifest([{ id: "quick", purpose: "Inherit host default model" }]);
+    const handler = harness([openProfile]).get("before_tool_call")!;
+    const allowed = handler(
+      { toolName: SPAWN_TOOL_NAME, params: { label: "eph:quick", task: "Check status" } },
+      { agentId: "member-one" },
+    );
+    expect(allowed?.block).toBeUndefined();
+    expect(allowed?.params).toMatchObject({ label: "quick" });
+    expect(allowed?.params).not.toHaveProperty("model");
+
+    // When reservedLaneModels is configured, omitted model checks inherited subagents.model, fallbacks,
+    // agent primary, non-native routes, and fails closed when no verifiable model exists.
+    const makeReservedHandler = (hostConfig: unknown, reservedLaneModels: readonly string[] = ["acme/reserved-flagship"]) => {
+      const hooks = new Map<string, Handler>();
+      const api = {
+        on(name: string, fn: Handler) {
+          hooks.set(name, fn);
+        },
+        logger: { info() {}, warn() {}, error() {}, debug() {} },
+      } as unknown as OpenClawPluginApi;
+      registerEphemeralSpawnHook(api, {
+        router: { squadFor: (id?: string) => (id === "member-one" ? openProfile : null), squadIds: () => [openProfile.id] },
+        readHostConfig: () => hostConfig,
+        reservedLaneModels,
+        listManifests: () => [openProfile],
+        squadsForProfile: () => [openProfile],
+      });
+      return hooks.get("before_tool_call")!;
+    };
+    const spawn = (hostConfig: unknown, params: Record<string, unknown> = {}, ctx?: { agentId?: string }) =>
+      makeReservedHandler(hostConfig)({ toolName: SPAWN_TOOL_NAME, params: { label: "eph:quick", task: "Run", ...params } }, ctx);
+
+    // Blocks reserved agent primary.
+    expect(spawn({ agents: { entries: { "member-one": { model: "acme/reserved-flagship" } } } }, {}, { agentId: "member-one" }))
+      .toMatchObject({ block: true, blockReason: expect.stringContaining("reserved") });
+    // Blocks reserved agent subagents.model even when agent primary is non-reserved.
+    expect(spawn({
+      agents: { entries: { "member-one": { model: "acme/fast-worker", subagents: { model: "acme/reserved-flagship" } } } },
+    }, {}, { agentId: "member-one" })).toMatchObject({ block: true, blockReason: expect.stringContaining("reserved") });
+    // Blocks reserved defaults.subagents.model even when agent primary is non-reserved.
+    expect(spawn({
+      agents: {
+        defaults: { subagents: { model: "acme/reserved-flagship" } },
+        entries: { "member-one": { model: "acme/fast-worker" } },
+      },
+    }, {}, { agentId: "member-one" })).toMatchObject({ block: true, blockReason: expect.stringContaining("reserved") });
+    // Blocks reserved subagents.model.fallbacks (both explicit primary and fallback-only per-agent override).
+    expect(spawn({
+      agents: {
+        entries: {
+          "member-one": {
+            model: "acme/fast-worker",
+            subagents: { model: { primary: "acme/fast-worker", fallbacks: ["acme/reserved-flagship"] } },
+          },
+        },
+      },
+    }, {}, { agentId: "member-one" })).toMatchObject({ block: true, blockReason: expect.stringContaining("reserved") });
+    expect(spawn({
+      agents: {
+        defaults: { subagents: { model: "acme/fast-worker" } },
+        entries: {
+          "member-one": {
+            model: "acme/fast-worker",
+            subagents: { model: { fallbacks: ["acme/reserved-flagship"] } },
+          },
+        },
+      },
+    }, {}, { agentId: "member-one" })).toMatchObject({ block: true, blockReason: expect.stringContaining("reserved") });
+    // Blocks non-native ACP or remote placement even when target has no configured model.
+    const acpProfile = manifest([{ id: "quick", purpose: "ACP lane", runtime: "acp" }]);
+    const acpHooks = new Map<string, Handler>();
+    registerEphemeralSpawnHook(
+      { on: (n: string, fn: Handler) => acpHooks.set(n, fn), logger: { info() {}, warn() {}, error() {}, debug() {} } } as unknown as OpenClawPluginApi,
+      {
+        router: { squadFor: () => acpProfile, squadIds: () => [acpProfile.id] },
+        readHostConfig: () => ({ agents: { entries: { "member-one": {} } } }),
+        reservedLaneModels: ["acme/reserved-flagship"],
+        listManifests: () => [acpProfile],
+        squadsForProfile: () => [acpProfile],
+      },
+    );
+    expect(acpHooks.get("before_tool_call")!({ toolName: SPAWN_TOOL_NAME, params: { label: "eph:quick", runtime: "acp" } }, { agentId: "member-one" }))
+      .toMatchObject({ block: true, blockReason: expect.stringContaining("outside the native Gateway route") });
+    expect(spawn({ agents: { entries: { "member-one": {} } } }, { placement: { kind: "remote" } }, { agentId: "member-one" }))
+      .toMatchObject({ block: true, blockReason: expect.stringContaining("outside the native Gateway route") });
+    // Fails closed when target is missing or has no configured model.
+    expect(spawn({ agents: { entries: {} } }, {}, {})).toMatchObject({ block: true, blockReason: expect.stringContaining("inherited default model") });
+    expect(spawn({ agents: { entries: { "member-one": {} } } }, {}, { agentId: "member-one" }))
+      .toMatchObject({ block: true, blockReason: expect.stringContaining("inherited default model") });
+    // Allows non-reserved subagents.model or agent primary.
+    expect(spawn({
+      agents: { entries: { "member-one": { model: "acme/reserved-flagship", subagents: { model: "acme/fast-worker" } } } },
+    }, {}, { agentId: "member-one" })?.params).not.toHaveProperty("model");
+    expect(spawn({ agents: { entries: { "member-one": { model: "acme/fast-worker" } } } }, {}, { agentId: "member-one" })?.params)
+      .toMatchObject({ label: "quick", model: "acme/fast-worker" });
+    // With reservedLaneModels empty, omitted model stays allowed even without configured model.
+    expect(makeReservedHandler({ agents: { entries: { "member-one": {} } } }, [])(
+      { toolName: SPAWN_TOOL_NAME, params: { label: "eph:quick", task: "Run" } },
+      { agentId: "member-one" },
+    )?.params).toMatchObject({ label: "quick" });
   });
 });

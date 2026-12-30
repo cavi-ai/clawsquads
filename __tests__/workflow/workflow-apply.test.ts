@@ -28,7 +28,12 @@ afterEach(async () => {
 const step = (id: string, runner: string, extra: Record<string, unknown> = {}) => ({ id, title: `Do ${id}`, runner, ...extra });
 const workflow = (id = "job-hunt") => ({ id, steps: [step("find", "scout"), step("apply", "mira", { needs: ["find"] })] });
 
-async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"], mode?: "propose" | "auto", readHostConfig?: () => unknown) {
+async function setup(
+  write?: Parameters<typeof createWorkflowApplier>[0]["write"],
+  mode?: "propose" | "auto",
+  readHostConfig?: () => unknown,
+  manifestExtra?: Record<string, unknown>,
+) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-apply-")));
   roots.push(root);
   const squadsDir = path.join(root, "squads");
@@ -43,6 +48,7 @@ async function setup(write?: Parameters<typeof createWorkflowApplier>[0]["write"
       privateRoot: "/srv/squads/career/private",
       coordinator: { id: "mira", role: "coordinator" },
       specialists: [{ id: "scout", domain: "search" }],
+      ...manifestExtra,
     }),
   );
   const registry = createSquadRegistry({ squadsDir });
@@ -92,9 +98,12 @@ describe("squad_workflow_propose: coordinator direct apply", () => {
   });
 
   it("checks inherited OpenShell handoffs before direct writes and pending submission", async () => {
-    const { call, store, apply, manifestWorkflows } = await setup(undefined, undefined, () => ({
-      agents: { defaults: { sandbox: { backend: "openshell" } } },
-    }));
+    const { call, store, apply, manifestWorkflows } = await setup(
+      undefined,
+      undefined,
+      () => ({ agents: { defaults: { sandbox: { backend: "openshell" } } } }),
+      { sandbox: { enabled: true } },
+    );
     const draft = { ...workflow(), steps: [step("apply", "mira", { inputs: ["missing.txt"] })] };
     await expect(call("mira", { workflow: draft })).rejects.toThrow(/one direct producer/);
     await expect(call("scout", { workflow: draft })).rejects.toThrow(/one direct producer/);

@@ -140,7 +140,7 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(bad.missing[0]!.reason).toMatch(/escapes/i);
   });
 
-  it("spawn hook fails closed on missing skill and inlines verified SKILL.md on valid runtime lane", async () => {
+  it("spawn hook soft-warns on missing skill while inlining resolved SKILL.md files on a runtime lane", async () => {
     const dir = await makeTempDir();
     const skillDir = path.join(dir, "skills", "sec-review");
     await fsp.mkdir(skillDir, { recursive: true });
@@ -156,18 +156,19 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
         skills: ["sec-review"],
       },
       {
-        id: "broken-lane",
-        purpose: "Missing skill lane",
+        id: "partial-skill-lane",
+        purpose: "Mixed resolved and missing skills",
         owner: "atlas",
         model: "openai/gpt-6.2-sol",
         tools: { allow: ["read"] },
-        skills: ["does-not-exist"],
+        skills: ["sec-review", "does-not-exist"],
       },
     ]);
 
     let handler: ((event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string; sessionKey?: string }) => unknown) | undefined;
+    const warn = vi.fn();
     const api = {
-      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      logger: { info: vi.fn(), warn, error: vi.fn() },
       on: (name: string, fn: typeof handler) => {
         if (name === "before_tool_call") handler = fn;
       },
@@ -192,13 +193,15 @@ describe("Part 2: runtime skills resolution, bounded inlining, and doctor checks
     expect(String(valid.params?.task)).toContain("## Bound Skills");
     expect(String(valid.params?.task)).toContain("Check exact SHA and permissions.");
     expect(valid.params?.agentId).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
 
-    const blocked = await handler!(
-      { toolName: "sessions_spawn", params: { label: "eph:broken-lane", task: "Review diff B" } },
+    const partial = await handler!(
+      { toolName: "sessions_spawn", params: { label: "eph:partial-skill-lane", task: "Review diff B" } },
       { agentId: "atlas", sessionKey: "agent:atlas:main" },
-    ) as { block?: boolean; blockReason?: string };
-    expect(blocked.block).toBe(true);
-    expect(blocked.blockReason).toContain("does-not-exist");
+    ) as { block?: boolean; params?: Record<string, unknown> };
+    expect(partial.block).toBeUndefined();
+    expect(String(partial.params?.task)).toContain("Check exact SHA and permissions.");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("does-not-exist"));
   });
 
   it("bounds the rendered skill block including headings and truncation markers", async () => {

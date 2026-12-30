@@ -66,7 +66,6 @@ describe("template export", () => {
       description: "planner",
       identity: { name: "Ada", emoji: "🦉" },
       model: "acme/one",
-      sandbox: { mode: "all", scope: "session", workspaceAccess: "rw" },
     });
     expect(meta.skills).toEqual([{ path: "skills/clawsquads-member" }]);
     expect(body).toContain("# member-one");
@@ -78,9 +77,15 @@ describe("template export", () => {
     await expect(fs.stat(path.join(packageDir, "profiles"))).rejects.toThrow();
   });
 
-  it("declares no sandbox for an unsandboxed squad", async () => {
+  it("declares a sandbox block only when the squad enables sandboxing", async () => {
     const root = await tempRoot();
     const outDir = path.join(root, "templates");
+    await exportSquadTemplates(manifestFor(root, { sandbox: { enabled: true } }), { manifestDir: root, outDir });
+    expect((await frontmatterOf(path.join(outDir, "member-one"))).meta.agent.sandbox).toEqual({
+      mode: "all",
+      scope: "session",
+      workspaceAccess: "rw",
+    });
     await exportSquadTemplates(manifestFor(root, { sandbox: { enabled: false } }), { manifestDir: root, outDir });
     expect((await frontmatterOf(path.join(outDir, "member-one"))).meta.agent.sandbox).toBeUndefined();
   });

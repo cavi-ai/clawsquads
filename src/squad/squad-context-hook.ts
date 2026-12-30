@@ -8,7 +8,7 @@ import { hasSharedBind, hostSandboxFacts, openshellPlugin } from "../host/host-s
 import { generateMemberOpenShellPolicy } from "../host/openshell/openshell-policy.js";
 import { isDirectorRole } from "../profiles/director-profiles.js";
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
-import { formatToolArgRule } from "../profiles/ephemeral/lane-runtime-enforce.js";
+import { formatToolArgRule, isSpawnedRun } from "../profiles/ephemeral/lane-runtime-enforce.js";
 import { MEMBER_SKILL_PATH } from "../profiles/member/member-skill.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, usesInternalHandoff } from "../workflow/artifacts.js";
 import { listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type SquadSharedRef } from "../manifest/squad-manifest.js";
@@ -107,17 +107,12 @@ function activeLaneContext(manifest: SquadManifest, profile: SquadEphemeral, bud
   return prefix + (persona.length <= remaining ? persona : `${persona.slice(0, remaining - 1).trimEnd()}…`);
 }
 
-/** Concise director routing matrix: directors plan and spawn isolated lanes, never execute MCPs directly. */
+/** Concise lane routing matrix for directors and specialists with callable lanes. */
 function directorRouting(lanes: readonly SquadEphemeral[], budget: number): string {
-  const head = 'Director rule: plan, use your lane matrix, and spawn isolated lanes via sessions_spawn(label="eph:<id>") — you do not have access to MCPs or lane execution tools.';
+  const head = 'Lanes (sessions_spawn label="eph:<id>"):';
   if (!lanes.length || head.length > budget) return "";
   const lines = [head];
   let used = head.length;
-  const codeModeTip = 'Code Mode: in one JS exec cell call await squad_roster({}) and fan out independent lanes via Promise.all([agents.run(task, { label: "eph:<id>" }), ...]) (or sessions_spawn).';
-  if (used + 1 + codeModeTip.length <= budget) {
-    lines.push(codeModeTip);
-    used += 1 + codeModeTip.length;
-  }
   for (let i = 0; i < lanes.length; i += 1) {
     const lane = lanes[i]!;
     const purpose = lane.purpose.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
@@ -158,9 +153,6 @@ function serviceCardContext(
   const text = lines.join("\n");
   return text.length <= SQUAD_CONTEXT_MAX_CHARS ? text : `${text.slice(0, SQUAD_CONTEXT_MAX_CHARS - 1).trimEnd()}…`;
 }
-
-/** A run a member started with sessions_spawn. A Workboard card's own session is keyed `subagent:workboard-<board>-<card>`. */
-export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
 /** The context block for a standing squad member, or nothing for any other agent. */
 export function squadContextFor(deps: SquadContextDeps, agentId: string, turnSandboxed?: boolean, sessionKey?: string, nativeBoard?: string | null): string | undefined {

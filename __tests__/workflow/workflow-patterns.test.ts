@@ -32,7 +32,7 @@ describe("recommendWorkflowPatterns", () => {
 
     const media = recs.find((r) => r.patternId === "multimodal-media-production")!;
     expect(media.score).toBe(100);
-    expect(media.workflow.steps.find((s) => s.id === "brief")?.outputs).toEqual(["/squad/media/brief.json"]);
+    expect(media.workflow.steps.find((s) => s.id === "brief")?.outputs).toEqual(["/srv/full/shared/media/brief.json"]);
     expect(media.workflow.steps.find((s) => s.id === "qa-and-approve")?.approval?.prompt).toBeTruthy();
     const waves = computeWaves(media.workflow.steps);
     const wave3 = waves.find((wave) => wave.includes("assemble-master"));
@@ -66,7 +66,7 @@ describe("recommendWorkflowPatterns", () => {
   });
 
   it("uses the configured shared folder for artifact paths", () => {
-    const manifest = { ...fullSquad(), sharedMount: "/team" };
+    const manifest = { ...fullSquad(), sharedMount: "/team", sandbox: { enabled: true } };
     const briefPath = (squad: SquadManifest) => recommendWorkflowPatterns(squad)
       .find((candidate) => candidate.patternId === "multimodal-media-production")?.workflow.steps[0]?.outputs?.[0];
     expect(briefPath(manifest)).toBe("/team/media/brief.json");

@@ -13,16 +13,7 @@ import {
   serializedJsonBytes,
   TOKEN_BYTES_DIVISOR,
 } from "../../src/profiles/encapsulation-metrics.js";
-import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
-import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
-import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
 import { good } from "../helpers/squad-doctor-fixtures.js";
-
-const INSTALL = {
-  squadId: "bench-squad",
-  sharedDir: "/srv/bench/shared",
-  privateRoot: "/srv/bench/private",
-};
 
 describe("director profiles", () => {
   it("exports the canonical lean orchestrator tool list and all four domain presets", () => {
@@ -115,47 +106,5 @@ describe("encapsulation metrics", () => {
 
     // Re-running yields byte-identical metrics.
     expect(runEncapsulationBenchmark()).toEqual(report);
-  });
-});
-
-describe("broad-lead-tools doctor check and narrowed presets", () => {
-  it("warns when a managed coordinator or domain director omits tools.allow alongside ephemerals", () => {
-    const unbounded = good({
-      coordinator: { id: "lead", role: "media lead" },
-      specialists: [
-        { id: "audio", role: "audio director", domain: "audio" },
-        { id: "qa", role: "reviewer", domain: "review" },
-      ],
-      ephemerals: [{ id: "music", purpose: "Generate audio track." }],
-    });
-    const findings = runSquadDoctor(unbounded).findings.filter((f) => f.code === "broad-lead-tools");
-    expect(findings.map((f) => [f.severity, f.path])).toEqual([
-      ["warn", "coordinator.tools.allow"],
-      ["warn", "specialists.0.tools.allow"],
-    ]);
-
-    const hostLed = good({
-      coordinator: { id: "lead", role: "media lead", source: "host" },
-      ephemerals: [{ id: "music", purpose: "Generate audio track." }],
-    });
-    expect(runSquadDoctor(hostLed).findings.filter((f) => f.code === "broad-lead-tools")).toEqual([]);
-  });
-
-  it("narrows media-production, media-studio, and engineering-studio directors with zero broad-lead-tools warnings", async () => {
-    for (const presetName of ["media-production", "media-studio", "engineering-studio"] as const) {
-      const parsed = parseSquadManifest(instantiatePreset(await loadPreset(presetName), INSTALL));
-      if (!parsed.ok) throw new Error(`${presetName}: ${parsed.errors.join("; ")}`);
-      const { manifest } = parsed;
-      expect(manifest.coordinator.tools?.allow, `${presetName} coordinator`).toEqual([...DIRECTOR_ORCHESTRATOR_TOOLS]);
-      if (presetName === "media-studio") {
-        const audio = manifest.specialists.find((s) => s.role === "audio director");
-        const video = manifest.specialists.find((s) => s.role === "video director");
-        expect(audio?.tools?.allow).toEqual([...DIRECTOR_ORCHESTRATOR_TOOLS]);
-        expect(video?.tools?.allow).toEqual([...DIRECTOR_ORCHESTRATOR_TOOLS, "view_image"]);
-      }
-      const doctor = runSquadDoctor(manifest);
-      expect(doctor.ok, presetName).toBe(true);
-      expect(doctor.findings.filter((f) => f.code === "broad-lead-tools"), presetName).toEqual([]);
-    }
   });
 });

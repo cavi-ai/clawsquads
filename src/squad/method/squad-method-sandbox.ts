@@ -6,7 +6,6 @@ import { availableLocalModel, strictHostRoute } from "../../host/catalog/model-c
 import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import {
-  allHost,
   memberPath,
   modelFindings,
   type MethodRule,
@@ -74,17 +73,6 @@ export const SANDBOX_RULES: readonly MethodRule[] = [
       if (m.audit?.auditorModel) required(m.audit.auditorModel, "audit.auditorModel");
       return findings;
     },
-  },
-  {
-    code: "sandbox-off",
-    severity: "warn",
-    summary: "the sandbox is on, skipped for an all-host squad",
-    check: (m) =>
-      // A host-built squad attaches agents that were never sandboxed to begin with; nagging
-      // about a boundary this squad never had would just be noise on every squad this path makes.
-      allHost(m) || m.sandbox.enabled
-        ? []
-        : [{ path: "sandbox.enabled", message: "sandbox disabled: the privacy boundary is not enforced" }],
   },
   {
     code: "openshell-shared-scope",

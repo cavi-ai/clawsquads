@@ -1,7 +1,7 @@
 import { PANEL_VALUES } from "../../panel-values.js";
 import { SNAPSHOT, ago, coordinatorSessionKey, esc, faceMarkup, fmtTokens, sessionKeyLine, state } from "../core/01-squad-query.js";
 import { cardApproveButton, cardStartButton } from "../forms/02b-preserved-work-task.js";
-import { cardRetryButton, displayNameOf } from "../journey/03-card-retry-button.js";
+import { cardRetryButton, displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, findMember } from "../squad/04b-empty-catalog.js";
 import { needsYouModel } from "../squad/05-member-status.js";
 import { ageWords, cardAgeSource, cardStatusWord } from "../squad/05b-away-recap-markup.js";

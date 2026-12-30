@@ -567,7 +567,7 @@ describe("agent card routes & rename synchronization", () => {
     const matrix = page.getByRole("region", { name: "Member matrix" });
     await matrix.getByText("./verify/SKILL.md", { exact: true }).waitFor();
     const coverage = page.locator(".rs-kpi");
-    for (const [label, value] of [["Models assigned", "0/24"], ["Tool policies", "1/22"], ["Bound skills", "0/22"], ["In workflows", "0/22"]]) {
+    for (const [label, value] of [["Models assigned", "1/24"], ["Tool policies", "1/22"], ["Bound skills", "0/22"], ["In workflows", "0/22"]]) {
       expect(await coverage.filter({ hasText: label }).locator(".rs-kpi-val").textContent()).toBe(value);
     }
     await matrix.focus();

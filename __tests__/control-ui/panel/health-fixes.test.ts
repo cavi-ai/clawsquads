@@ -193,19 +193,22 @@ describe("Staffing & Health quick fixes", () => {
 
   it("groups real doctor findings into actionable cards without raw warn-code prefixes", () => {
     const manifest = makeManifest();
-    const tab = loadHealthTab(manifest);
+    const findings = [
+      ...runSquadDoctor(manifest).findings,
+      { code: "model-unknown", path: "ephemerals.0.model", message: "Model is not in the OpenClaw catalog.", severity: "warn" },
+    ];
+    const tab = loadHealthTab(manifest, findings);
     const html = tab.renderStaffingHealthView();
     const { document } = parseHTML(html);
 
-    expect(html).not.toMatch(/warn ephemeral-missing-tools ephemerals\.0\.tools:/);
-    expect(document.querySelectorAll(".health-group[data-health-code='ephemeral-missing-tools']")).toHaveLength(1);
+    expect(html).not.toMatch(/warn ephemeral-prose-skill-unbound ephemerals\.0\.skills:/);
     expect(document.querySelectorAll(".health-group[data-health-code='ephemeral-prose-skill-unbound']")).toHaveLength(1);
+    expect(document.querySelectorAll(".health-group[data-health-code='model-unknown']")).toHaveLength(1);
 
     const fixes = [...document.querySelectorAll("[data-health-fix]")].map((b) => b.getAttribute("data-health-fix"));
     expect(fixes).toEqual(["bind-skills:*", "bind-skills:sourcer", "bind-skills:writer"]);
     expect(document.querySelector('[data-health-fix="bind-skills:*"]')?.textContent).toBe("Bind all skills (2)");
     expect(document.querySelector('[data-health-fix="bind-skills:sourcer"]')?.textContent).toBe("Bind skills");
-    expect(document.querySelector('[data-goto="/add=mcp"]')?.textContent).toBe("Profile MCP tools");
     expect(document.querySelector('[data-health-suggest-models="1"]')?.textContent).toBe("Suggest models");
 
     const teamCheckHtml = tab.renderTeamCheck();

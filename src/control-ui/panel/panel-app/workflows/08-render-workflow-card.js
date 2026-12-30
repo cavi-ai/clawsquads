@@ -1,7 +1,7 @@
 import { workflowLayoutGraph } from "../../../../tab-rules/graph-layout.js";
 import { computeWaves } from "../../../../tab-rules/workflow-waves.js";
 import { SNAPSHOT, esc, fmtTokens, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { needsGate, renderInterruptedDirectRuns, renderSavedDirectApprovals, renderWorkflowApprovalGates, renderWorkflowInspect, renderWorkflowStartResult, renderWorkflowStepsTable, workflowCardIdMap, workflowCardStatusMap, workflowEngineOccupied, workflowFindingsMarkup, workflowGraphSvg, workflowStartEntry } from "./07c-workflow-width-for-chars.js";
 import { renderWorkflowEngineCompareResult } from "./08a-workflow-engine-compare.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
@@ -661,7 +661,7 @@ export var FIELD_LABELS = {
   name: "Name", runsIn: "Where work runs", sandboxImage: "Docker image", sandboxNetwork: "Docker network",
   memoryAdapter: "Memory adapter", memoryVaultPath: "Obsidian vault path",
   boardAdapter: "Board adapter", workflowEngine: "Default workflow engine",
-  skin: "Look", namingTheme: "Naming theme", dashboards: "Dashboards", victory: "Victory",
+  skin: "Look", namingTheme: "Naming theme", dashboards: "Dashboards",
   assignMember: "Member", task: "Task", priority: "Priority", notes: "Notes",
   emoji: "Emoji", avatar: "Avatar (data URI or URL)", hostAgent: "Existing agent",
   template: "Template (role:<name>, package path, or @publisher/slug)",

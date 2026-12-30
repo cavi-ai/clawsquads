@@ -77,7 +77,7 @@ export function parseHostCatalog(models: unknown[], providerOutcomes?: unknown):
 }
 
 /** An explicit primary clears inherited fallbacks. A fallback-only override inherits the primary. */
-function modelFallbacks(own: unknown, inherited: unknown): string[] | undefined {
+export function modelFallbacks(own: unknown, inherited: unknown): string[] | undefined {
   const fallbacks = recordOrEmpty(own).fallbacks;
   const selected = fallbacks !== undefined || configuredModel(own) ? fallbacks : recordOrEmpty(inherited).fallbacks;
   if (selected === undefined) return [];

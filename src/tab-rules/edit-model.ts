@@ -244,7 +244,6 @@ export function formForSquad(snapshot: PanelModelSnapshot): NodeForm {
     skin: manifest.ui?.skin || "",
     namingTheme: manifest.ui?.namingTheme || "",
     dashboards: (manifest.ui?.dashboards || []).join(", "),
-    victory: manifest.ui?.victory || "",
     squadBudgetTokens: manifest.budget ? String(manifest.budget.tokens) : "",
     squadBudgetPeriod: manifest.budget?.period || "month",
     squadBudgetWarnAt: manifest.budget?.warnAt !== undefined ? String(manifest.budget.warnAt) : "",
@@ -388,12 +387,6 @@ function applySquadForm(manifest: SquadManifest, fields: Record<string, string>)
     manifest.ui.dashboards = dashboards;
   } else if (manifest.ui?.dashboards !== undefined) {
     delete manifest.ui.dashboards;
-  }
-  if (fields.victory) {
-    manifest.ui = manifest.ui || {};
-    manifest.ui.victory = fields.victory as NonNullable<SquadManifest["ui"]>["victory"];
-  } else if (manifest.ui?.victory !== undefined) {
-    delete manifest.ui.victory;
   }
   if (fields.namingTheme) {
     manifest.ui = manifest.ui || {};

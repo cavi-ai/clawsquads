@@ -12,30 +12,8 @@
     ],
     "identity": {
       "name": "Brick",
-      "theme": "arcade",
       "emoji": "🧱",
       "avatar": "avatars/avatar.webp"
-    },
-    "tools": {
-      "profile": "full",
-      "allow": [
-        "read",
-        "write",
-        "edit",
-        "exec",
-        "workboard_read",
-        "workboard_comment",
-        "workboard_proof",
-        "workboard_heartbeat",
-        "workboard_complete",
-        "workboard_block",
-        "knowledge_lookup",
-        "knowledge_grep",
-        "knowledge_records",
-        "knowledge_record",
-        "knowledge_recall",
-        "knowledge_remember"
-      ]
     }
   },
   "workspace": {

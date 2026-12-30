@@ -316,7 +316,15 @@ describe("Member Matrix model suggestion UI bundle", () => {
   it.each(["roster", "staffing"])("loads and dismisses suggestions from %s", async (subtab) => {
     const postDeferred = Promise.withResolvers<unknown>();
     const post = vi.fn(() => postDeferred.promise);
-    const squad = mediaSquad();
+    const squad = subtab === "staffing"
+      ? mediaSquad({
+          ephemerals: [
+            { id: "music", purpose: "Generate music and audio stems", model: "alpha/reasoning-pro" },
+            { id: "visuals", purpose: "Generate video scenes and storyboards", model: "alpha/reasoning-pro" },
+            { id: "release", purpose: "Release packet metadata and checklist", thinking: "low", model: "alpha/reasoning-pro" },
+          ],
+        })
+      : mediaSquad();
     const snap = {
       configured: true,
       nonce: "n1",

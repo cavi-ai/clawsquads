@@ -12,40 +12,8 @@
     ],
     "identity": {
       "name": "Atlas",
-      "theme": "arcade",
       "emoji": "🧭",
       "avatar": "avatars/avatar.webp"
-    },
-    "tools": {
-      "profile": "full",
-      "allow": [
-        "sessions_spawn",
-        "sessions_send",
-        "sessions_list",
-        "sessions_history",
-        "sessions_yield",
-        "subagents",
-        "agents_list",
-        "session_status",
-        "workboard_list",
-        "workboard_read",
-        "workboard_comment",
-        "workboard_proof",
-        "workboard_verify",
-        "workboard_unblock",
-        "workboard_move",
-        "workboard_stats",
-        "workboard_boards",
-        "workboard_heartbeat",
-        "workboard_complete",
-        "workboard_block",
-        "lobster",
-        "knowledge_lookup",
-        "knowledge_grep",
-        "knowledge_records",
-        "knowledge_record",
-        "knowledge_recall"
-      ]
     }
   },
   "workspace": {

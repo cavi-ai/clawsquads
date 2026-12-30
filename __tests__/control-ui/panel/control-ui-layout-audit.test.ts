@@ -35,11 +35,6 @@ describe("Control UI layout audit fixes", () => {
     }
   });
 
-  it("wraps Journey world tabs without ellipsis", () => {
-    expect(PANEL_STYLE).toMatch(/\.jtabs \{[^}]*flex-wrap: wrap;/);
-    expect(PANEL_STYLE).toMatch(/\.jwname \{[^}]*white-space: normal;/);
-  });
-
   it("styles Workshop/Records Refresh and Board copy link as proper secondary buttons and wraps diff lines", () => {
     expect(PANEL_STYLE).toMatch(/#view-workshop \.ws-top \.quiet \{[^}]*min-height: 36px;[^}]*border: 1px solid/);
     expect(PANEL_STYLE).toMatch(/#view-records \.rec-top \.quiet \{[^}]*min-height: 36px;[^}]*border: 1px solid/);

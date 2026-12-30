@@ -118,7 +118,8 @@ describe("squad_roster", () => {
   });
 
   it("tells the model where the shared directory is mounted", async () => {
-    expect(text(await tools([manifest()]).call("squad_roster", {}, "member-one"))).toContain("/squad");
+    const sandboxed = { ...manifest(), sandbox: { enabled: true } };
+    expect(text(await tools([sandboxed]).call("squad_roster", {}, "member-one"))).toContain("/squad");
   });
 
   it("keeps ephemerals off the member list so one is never messaged as a teammate", async () => {

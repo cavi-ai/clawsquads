@@ -66,15 +66,8 @@ describe("team-setup doctor guards", () => {
     const m = manifest({ ephemerals, workflows: [workflow] });
     const result = runSquadDoctor(m);
 
-    // Every new guard is a warning (does not fail hard on its own).
+    // Every guard is a warning (does not fail hard on its own).
     expect(result.ok).toBe(true);
-
-    // 0/14 tools declared.
-    const missingTools = result.findings.filter((f) => f.code === "ephemeral-missing-tools");
-    expect(missingTools).toHaveLength(14);
-    expect(missingTools.every((f) => f.severity === "warn")).toBe(true);
-    expect(missingTools[0]).toMatchObject({ path: "ephemerals.0.tools" });
-    expect(missingTools[13]).toMatchObject({ path: "ephemerals.13.tools" });
 
     // 3 prose-only skill references with 0/14 bound skills[].
     const proseSkills = result.findings.filter((f) => f.code === "ephemeral-prose-skill-unbound");
@@ -82,15 +75,6 @@ describe("team-setup doctor guards", () => {
       "ephemerals.0.skills",
       "ephemerals.2.skills",
       "ephemerals.4.skills",
-    ]);
-
-    // >8 ephemerals roster bloat.
-    expect(result.findings.filter((f) => f.code === "ephemeral-roster-bloat")).toEqual([
-      expect.objectContaining({
-        severity: "warn",
-        path: "ephemerals",
-        message: expect.stringContaining("14 ephemeral profiles"),
-      }),
     ]);
   });
 
@@ -135,32 +119,14 @@ describe("team-setup doctor guards", () => {
     expect(result).toEqual({ ok: true, findings: [] });
   });
 
-  it("respects boundary conditions for each new warning rule", () => {
-    // tools.deny alone counts as a declared tool policy.
-    const denyOnly = manifest({
+  it("does not trigger ephemeral-prose-skill-unbound on ordinary words like 'skills'", () => {
+    const prose = manifest({
       ephemerals: [{
         id: "reader",
         purpose: "skilled reviewer whose skills include triage",
-        model: "anthropic/claude-sonnet-4-6",
-        tools: { deny: ["exec"] },
       }],
     });
-    expect(byCode(denyOnly, "ephemeral-missing-tools")).toEqual([]);
-    expect(byCode(denyOnly, "ephemeral-prose-skill-unbound")).toEqual([]);
-
-    // 8 ephemerals does not trigger bloat, 9 does.
-    const mkEph = (count: number) =>
-      Array.from({ length: count }, (_, i) => ({
-        id: `e-${i + 1}`,
-        purpose: "Scoped task lane",
-        model: "anthropic/claude-sonnet-4-6",
-        tools: { allow: ["read"] },
-      }));
-    const eight = manifest({ ephemerals: mkEph(8) });
-    expect(byCode(eight, "ephemeral-roster-bloat")).toEqual([]);
-
-    const nine = manifest({ ephemerals: mkEph(9) });
-    expect(byCode(nine, "ephemeral-roster-bloat")).toHaveLength(1);
+    expect(byCode(prose, "ephemeral-prose-skill-unbound")).toEqual([]);
   });
 
   it("reports a named skill missing from an otherwise populated binding list", () => {

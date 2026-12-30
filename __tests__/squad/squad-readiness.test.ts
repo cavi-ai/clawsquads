@@ -63,7 +63,7 @@ describe("squad readiness", () => {
     expect(config).toEqual(before);
     expect(preview.rows.map(row => row.state)).toEqual(Array(7).fill("Pending"));
     expect(preview.rows[1]!.cells.map(cell => cell.planned)).toEqual([
-      "local/audio", "OpenShell · session", "Team index", expect.stringMatching(/allowed/), "studio-mixer, studio-sound-notes",
+      "local/audio", "OpenShell · session", "Team index", expect.stringMatching(/^\+\d+ grants$/), "studio-mixer, studio-sound-notes",
     ]);
     expect(preview.rows[5]!.cells[2].planned).toBe("Private notes");
     expect(preview.rows[5]!.cells[3].details).toEqual(["read", "write", "memory_search", "memory_get"]);
@@ -81,13 +81,13 @@ describe("squad readiness", () => {
     audio.model = "remote/other";
     audio.sandbox!.scope = "agent";
     audio.memory!.search!.extraPaths = [];
-    audio.tools!.sandbox!.tools!.deny = ["sessions_spawn"];
+    audio.tools!.sandbox!.tools!.deny = ["squad_assign"];
     audio.subagents!.allowAgents = ["*"];
     entries["studio-mixer"]!.subagents!.model = "remote/child";
     const rows = compare().rows;
     expect(rows[1]!.state).toBe("Review");
     expect(rows[1]!.cells.map(cell => cell.issue)).toEqual([
-      "Now remote/other", "Now OpenShell · agent", "Folder missing", "Sandbox · Denied sessions_spawn", "Now *",
+      "Now remote/other", "Now OpenShell · agent", "Folder missing", "Sandbox · Denied squad_assign", "Now *",
     ]);
     expect(rows[2]!.cells[0].issue).toBe("Spawn remote/child");
   });

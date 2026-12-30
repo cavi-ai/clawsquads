@@ -5,15 +5,8 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { listFirstClassMembers, listSharedMembers } from "../../manifest/squad-manifest.js";
 import { parseRoleRef } from "../../manifest/role-source.js";
 import { hostDefaultBackend } from "../../host/host-sandbox.js";
-import {
-  DIRECTOR_ORCHESTRATOR_TOOLS,
-  isDirectorRole,
-  isOverbroadDirectorAllowlist,
-  isUnboundedDirector,
-} from "../../profiles/director-profiles.js";
 import { assertBackingMemoryScope, backingCollision, hasEphemeralBacking, isOwnedBackingWorkspace, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { toolPatternsOverlap } from "../../profiles/ephemeral/lane-runtime-enforce.js";
-import { exactLaneModel } from "../routing/lane-model-policy.js";
 import {
   hostIds,
   memberPath,
@@ -23,7 +16,6 @@ import {
 import { resolveMemberWorkspace } from "../../host/member/member-folder.js";
 
 const PROSE_SKILL_REF_RE = /(?:SKILL\.md|\bskills\/|\bskill\s+file\b|\b[\w./-]+\.skill\b)/i;
-const EPHEMERAL_ROSTER_BLOAT_THRESHOLD = 8;
 
 export const TEAM_RULES: readonly MethodRule[] = [
   {
@@ -134,29 +126,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
     },
   },
   {
-    code: "broad-lead-tools",
-    severity: "warn",
-    summary: "managed directors with ephemerals use a lean orchestration tool allowlist",
-    check: (m) => listFirstClassMembers(m).flatMap((member, i) => {
-      if (member.source === "host") return [];
-      if (isUnboundedDirector(m, member)) {
-        return [{
-          path: `${memberPath(i)}.tools.allow`,
-          message: `${JSON.stringify(member.id)} directs ephemerals without a tool allowlist and can inherit broad host or MCP tool catalogs`,
-          fix: `set tools.allow to the orchestration tools (${DIRECTOR_ORCHESTRATOR_TOOLS.join(", ")})`,
-        }];
-      }
-      if (isOverbroadDirectorAllowlist(m, member)) {
-        return [{
-          path: `${memberPath(i)}.tools.allow`,
-          message: `${JSON.stringify(member.id)} carries MCP wildcards or execution tools directly instead of delegating them to scoped ephemeral lanes`,
-          fix: `keep tools.allow on orchestration tools (${DIRECTOR_ORCHESTRATOR_TOOLS.join(", ")}) and move execution/MCP tools onto ephemeral profiles`,
-        }];
-      }
-      return [];
-    }),
-  },
-  {
     code: "tool-deny-overlaps-wildcard",
     severity: "warn",
     summary: "denied tools can remain visible in the prompt if an allow wildcard covers them",
@@ -180,44 +149,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
     },
   },
   {
-    code: "director-missing-lanes",
-    severity: "warn",
-    summary: "a specialist domain director owns at least one domain or owned ephemeral lane",
-    check: (m) => m.specialists.flatMap((member, i) => {
-      if (!member.domain || !isDirectorRole(member.role)) return [];
-      const hasLane = m.ephemerals.some((e) => e.owner === member.id || e.domain === member.domain);
-      return hasLane ? [] : [{
-        path: `specialists.${i}`,
-        message: `director ${JSON.stringify(member.id)} (domain ${JSON.stringify(member.domain)}) has no owned or domain-matched ephemeral lanes`,
-        fix: `add ephemeral profiles with domain "${member.domain}" and owner "${member.id}"`,
-      }];
-    }),
-  },
-  {
-    code: "ephemeral-missing-model",
-    severity: "warn",
-    summary: "every ephemeral declares an explicit provider/model key so spawns are not blocked",
-    check: (m) => m.ephemerals.flatMap((e, i) =>
-      exactLaneModel(e.model) ? [] : [{
-        path: `ephemerals.${i}.model`,
-        message: `${e.id} has no explicit provider/model key; sessions_spawn(label="eph:${e.id}") will be blocked at runtime`,
-        fix: "set an explicit provider/model key on this ephemeral profile",
-      }],
-    ),
-  },
-  {
-    code: "ephemeral-missing-tools",
-    severity: "warn",
-    summary: "every ephemeral declares an explicit tools.allow or tools.deny policy",
-    check: (m) => m.ephemerals.flatMap((e, i) =>
-      (e.tools?.allow?.length || e.tools?.deny?.length) ? [] : [{
-        path: `ephemerals.${i}.tools`,
-        message: `${JSON.stringify(e.id)} declares neither tools.allow nor tools.deny; unscoped ephemerals risk inheriting overbroad host or plugin catalogs`,
-        fix: "Set a least-privilege role-specific tools.allow list (or split large plugin/MCP catalogs with clawsquads profile-mcp).",
-      }],
-    ),
-  },
-  {
     code: "ephemeral-prose-skill-unbound",
     severity: "warn",
     summary: "ephemerals that mention skills in prose bind them explicitly in skills[]",
@@ -237,16 +168,6 @@ export const TEAM_RULES: readonly MethodRule[] = [
         fix: "Bind the referenced skill path or ref explicitly in skills[] so it is loaded and verifiable at runtime.",
       }];
     }),
-  },
-  {
-    code: "ephemeral-roster-bloat",
-    severity: "warn",
-    summary: "large ephemeral rosters (>8) are reviewed for overlapping roles",
-    check: (m) => m.ephemerals.length > EPHEMERAL_ROSTER_BLOAT_THRESHOLD ? [{
-      path: "ephemerals",
-      message: `${m.ephemerals.length} ephemeral profiles declared; rosters above ${EPHEMERAL_ROSTER_BLOAT_THRESHOLD} should be audited for overlapping roles and consolidated`,
-      fix: "Evaluate overlapping responsibilities and merge redundant profiles to optimize for effective coverage rather than headcount.",
-    }] : [],
   },
   {
     code: "ephemeral-unenforced",

@@ -114,6 +114,6 @@
       ]
     }
   ],
-  "sandbox": { "enabled": true },
+  "sandbox": { "enabled": false },
   "ui": { "skin": "openclaw", "dashboards": ["overview"] }
 }

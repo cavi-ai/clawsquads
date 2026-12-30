@@ -4,7 +4,6 @@
 import { COMPARE_STAMPS_RULES } from "./compare-stamps.js";
 import { EDIT_MODEL_RULES } from "./edit-model.js";
 import { GRAPH_LAYOUT_RULES } from "./graph-layout.js";
-import { JOURNEY_RULES } from "./journey.js";
 import { MEMBER_RUNTIME_RULES } from "./member-runtime.js";
 import { WORKFLOW_WAVES_RULES } from "./workflow-waves.js";
 
@@ -30,7 +29,6 @@ export const TAB_RULE_SETS: readonly TabRuleSet[] = [
   GRAPH_LAYOUT_RULES,
   WORKFLOW_WAVES_RULES,
   COMPARE_STAMPS_RULES,
-  JOURNEY_RULES,
   MEMBER_RUNTIME_RULES,
   EDIT_MODEL_RULES,
 ];

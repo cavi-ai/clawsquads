@@ -1,5 +1,5 @@
 import { SNAPSHOT, state } from "../../panel/panel-app/core/01-squad-query.js";
-import { journeyMotionOn } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { prefersReducedMotion } from "../../panel/panel-app/core/03-card-actions.js";
 import { findMember } from "../../panel/panel-app/squad/04b-empty-catalog.js";
 import { avatarLoaded } from "../../panel/panel-app/core/11b-resume-job.js";
 import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
@@ -91,7 +91,7 @@ export function libraryPalette() {
 
 /** True when the scene stays still: the visitor prefers reduced motion or the skin turns its motion off. */
 export function libraryReducedMotion() {
-  return !journeyMotionOn();
+  return prefersReducedMotion();
 }
 /** True when the visitor's system asks for reduced motion: Matrix mode then shows one still field and no decrypt. */
 function libraryMatrixStill() {

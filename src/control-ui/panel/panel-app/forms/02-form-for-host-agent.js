@@ -1,7 +1,7 @@
 import { manifestSpecialist } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, faceMarkup, state } from "../core/01-squad-query.js";
 import { humanizeId } from "../core/01b-creature-face.js";
-import { workspaceBasename } from "../journey/04-journey-after-render.js";
+import { workspaceBasename } from "../drawers/04-create-draft.js";
 import { findEphemeral } from "../squad/04b-empty-catalog.js";
 /** The agent and optional role named by an /add=host:<id>?role=<role> link. */
 export function hostAddPick(field) {

@@ -1,161 +1,27 @@
 import { PANEL_VALUES } from "../../panel-values.js";
 import { PANEL_NAMING_THEMES, SNAPSHOT, enterSquad, esc, replaceSnapshot, state } from "../core/01-squad-query.js";
 import { humanizeId } from "../core/01b-creature-face.js";
-import { JOURNEY_BANNER_RANK, displayNameOf, journeyMotionOn } from "./03-card-retry-button.js";
-import { journeyDrawerOpen, journeyMoments, journeyParallax, journeyPlace, journeyPlayMoments, journeyReplayStart, journeyShowWorld } from "./03a-journey-who-card.js";
-import { journeyBattleAfterRender } from "./03b-journey-battle.js";
-import { journeyCameraStep, journeyTheaterOn, journeyTheaterSet } from "./03c-journey-theater.js";
-import { JOURNEY_FOCUS_QUIET, journeyEdgeGo, journeyEdgesSync } from "./03d-journey-edges.js";
 import { catalogOrLoading, isStrandedSquad } from "../squad/04b-empty-catalog.js";
 import { errorsMarkup, setErrors } from "../forms/09-field-markup.js";
 import { post, progressMarkup } from "../core/11-read-form.js";
-import { render } from "../drawers/12-first-drawer-control.js";
-import { askAgentMarkup } from "../drawers/12a-welcome-view.js";
-import { openStartStep, proposalsMarkup, startStepMarkup } from "../drawers/12b-create-starter.js";
+import { render } from "./12-first-drawer-control.js";
+import { askAgentMarkup } from "./12a-welcome-view.js";
+import { openStartStep, proposalsMarkup, startStepMarkup } from "./12b-create-starter.js";
 import { DIR_HINTS, dirBarMarkup } from "../core/13-loadout-set.js";
-/** After the rebuild: positions, scroll, the one-off moments, the fight's beat, the blocked-shake ledger, focus. */
-export function journeyAfterRender(ctx) {
-  var view = document.getElementById("view-journey");
-  if (!view) return;
-  if (state.view !== "#journey") return;
-  journeyPlace(view, true);
-  var strips = view.querySelectorAll(".jstrip");
-  for (var i = 0; i < strips.length; i++) {
-    var id = strips[i].getAttribute("data-strip");
-    var saved = state.journeyScroll[id];
-    if (saved === undefined) saved = journeyLeadLeft(strips[i]);
-    strips[i].scrollLeft = saved;
-    state.journeyScroll[id] = strips[i].scrollLeft;
-    journeyParallax(strips[i]);
-  }
-  var pending = state.journeyPending || [];
-  state.journeyPending = [];
-  journeyPlayMoments(view, journeyMoments(pending, journeyMotionOn()));
-  journeyBattleAfterRender(view, pending);
-  journeyEdgesSync(view);
-  var blocked = view.querySelectorAll(".jnode.blocked");
-  for (var b = 0; b < blocked.length; b++) state.journeySeenBlocked[blocked[b].getAttribute("data-card")] = true;
-  var want = ctx.focus || (!journeyDrawerOpen() ? state.journeyReturn : null);
-  if (!journeyDrawerOpen()) state.journeyReturn = null;
-  if (want) {
-    var nodes = view.querySelectorAll(".jnode");
-    for (var f = 0; f < nodes.length; f++) {
-      if (nodes[f].getAttribute("data-card") === want) { nodes[f].focus({ preventScroll: true }); break; }
-    }
-  } else if (ctx.theaterButton && !journeyDrawerOpen()) {
-    var theaterButton = view.querySelector("[data-jtheater]");
-    if (theaterButton) theaterButton.focus({ preventScroll: true });
-  }
-}
-/** Where the road starts scrolled: its card in play a third of the way in, else a stopped one, the next one up, the first. */
-export function journeyLeadLeft(strip) {
-  var lead = strip.querySelector(".jnode.active") || strip.querySelector(".jnode.blocked") || strip.querySelector(".jnode.ahead") || strip.querySelector(".jnode");
-  return lead ? Math.max(0, lead.offsetLeft - strip.clientWidth / 3) : 0;
-}
-/** The one banner a poll's events earn: the highest-ranked event; an appearing enemy is quiet (no fanfare). */
-export function journeyBanner(events) {
-  for (var r = 0; r < JOURNEY_BANNER_RANK.length; r++) {
-    for (var i = 0; i < events.length; i++) {
-      if (events[i].type !== JOURNEY_BANNER_RANK[r]) continue;
-      var e = events[i];
-      var title = String(e.title || e.cardId).slice(0, 60);
-      var who = e.memberId ? " · " + displayNameOf(e.memberId) : "";
-      if (e.type === "boss-defeated") return { title: "BOSS DEFEATED", sub: title + who, quiet: false };
-      if (e.type === "level-clear") return { title: "LEVEL CLEAR", sub: title + who, quiet: false };
-      if (e.type === "enemy-defeated") return { title: "BUG SQUASHED", sub: title + who, quiet: false };
-      return { title: "ENEMY AHEAD", sub: title + who, quiet: true };
-    }
-  }
-  return null;
-}
-/** Left/Right step to the previous/next node, Home/End to the first/last; focus scrolls it into view. Escape leaves the theater. */
-function onJourneyKeydown(ev) {
-  if (ev.key === "Escape" && journeyTheaterOn() && !journeyDrawerOpen()) {
-    ev.preventDefault();
-    journeyTheaterSet(false);
-    return;
-  }
-  var node = ev.target && ev.target.closest ? ev.target.closest(".jnode") : null;
-  if (!node || ev.altKey || ev.ctrlKey || ev.metaKey) return;
-  var nodes = document.querySelectorAll("#view-journey .jnode");
-  var at = -1;
-  for (var i = 0; i < nodes.length; i++) if (nodes[i] === node) at = i;
-  var to = ev.key === "ArrowLeft" ? at - 1 : ev.key === "ArrowRight" ? at + 1 : ev.key === "Home" ? 0 : ev.key === "End" ? nodes.length - 1 : -1;
-  if (to < 0 || to >= nodes.length) {
-    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") ev.preventDefault();
-    return;
-  }
-  ev.preventDefault();
-  nodes[to].focus();
-}
-function onJourneyFocusin(ev) {
-  if (JOURNEY_FOCUS_QUIET) return;
-  var node = ev.target && ev.target.closest ? ev.target.closest(".jnode") : null;
-  if (node && node.scrollIntoView) node.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
-/** Scrolls the card's node to the middle of its strip and focuses it; false when it is not drawn. */
-function journeyFocusNode(cardId) {
-  var nodes = document.querySelectorAll("#view-journey .jnode");
-  for (var i = 0; i < nodes.length; i++) {
-    if (nodes[i].getAttribute("data-card") !== cardId) continue;
-    var strip = nodes[i].closest ? nodes[i].closest(".jstrip") : null;
-    if (strip) strip.scrollLeft = Math.max(0, nodes[i].offsetLeft + nodes[i].offsetWidth / 2 - strip.clientWidth / 2);
-    if (nodes[i].scrollIntoView) nodes[i].scrollIntoView({ block: "nearest", inline: "nearest" });
-    nodes[i].focus({ preventScroll: true });
-    return true;
-  }
-  return false;
-}
-function onJourneyClick(ev) {
-  var target = ev.target && ev.target.closest ? ev.target : null;
-  if (!target) return;
-  var row = target.closest("[data-jfocus]");
-  if (row) {
-    journeyFocusNode(row.getAttribute("data-jfocus"));
-    return;
-  }
-  var edge = target.closest("[data-jmark]");
-  if (edge) {
-    var view = document.getElementById("view-journey");
-    if (view) journeyEdgeGo(view, edge.getAttribute("data-jmark"));
-    return;
-  }
-  var tab = target.closest("[data-jworld]");
-  if (tab) {
-    journeyShowWorld(tab.getAttribute("data-jworld"));
-    return;
-  }
-  if (target.closest("[data-jtheater]")) {
-    journeyTheaterSet(!journeyTheaterOn());
-    return;
-  }
-  if (target.closest("[data-jreplay]")) journeyReplayStart();
-}
-function onJourneyResize() {
-  var view = document.getElementById("view-journey");
-  if (!view || state.view !== "#journey") return;
-  journeyPlace(view, false);
-  if (!state.journeyReplay) journeyCameraStep(view, Date.now(), true);
-  journeyEdgesSync(view);
-}
-document.addEventListener("keydown", onJourneyKeydown);
-document.addEventListener("focusin", onJourneyFocusin);
-document.addEventListener("click", onJourneyClick);
-if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", onJourneyResize);
-// ---------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------
 // CREATE view: the New squad form (preset, derived-or-typed id, advanced directories). Reuses post()/replaceSnapshot();
 // the server side is create-squad.ts behind the nonce-gated action route.
 export function kebab(text) {
   return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 }
+
 /** "<squadsDir>/<id or the placeholder>" — the CREATE view's Files-preview home directory. Only the
  * preview line (a fallback placeholder id, "<id>", reads naturally there) uses that fallback;
  * deriveCreateDirs below never writes it into an editable field's actual value. */
 function squadHome(id) {
   return (SNAPSHOT.squadsDir || "") + "/" + (id || "<id>");
 }
+
 export function createDraft() {
   // No preset preselected: the members checklist is the primary path; members/coordinator start empty
   // and fill in check order via toggleMember/setCoordinator.
@@ -170,6 +36,7 @@ export function createDraft() {
   }
   return state.create;
 }
+
 /** The CREATE draft's derived id/home/sharedDir/privateRoot: id falls back to kebab(name) unless idEdited;
  * sharedDir/privateRoot fall back to <home>/shared and <home>/private unless edited. Pure; shared by renderCreate and the input-preview listener. */
 export function deriveCreateDirs(draft) {
@@ -182,6 +49,7 @@ export function deriveCreateDirs(draft) {
     privateRoot: draft.privateRootEdited ? draft.privateRoot : (dirsBase ? dirsBase + "/private" : ""),
   };
 }
+
 /** The last path segment of a workspace dir, for the Members checklist's meta line — display only,
  * unrelated to deriveDomain()'s server-side domain derivation (host-member-derive.ts). */
 export function workspaceBasename(workspace) {
@@ -189,6 +57,7 @@ export function workspaceBasename(workspace) {
   var parts = String(workspace).split("/");
   return parts[parts.length - 1] || String(workspace);
 }
+
 /** New draft with id added to or removed from members per checked (check order). The coordinator becomes the first
  * remaining member when it is unchecked or unset. */
 export function toggleMember(draft, id, checked) {
@@ -201,6 +70,7 @@ export function toggleMember(draft, id, checked) {
   if (leaderGone) coordinator = draft.preset ? "" : members[0] || "";
   return Object.assign({}, draft, { members: members, coordinator: coordinator });
 }
+
 /** New draft with id as coordinator; id is added to members first when it was not already checked — the
  * coordinator radio doubles as a checkbox so picking a coordinator is never blocked on checking them first. */
 export function setCoordinator(draft, id) {
@@ -208,6 +78,7 @@ export function setCoordinator(draft, id) {
   if (members.indexOf(id) === -1) members.push(id);
   return Object.assign({}, draft, { members: members, coordinator: id });
 }
+
 /** Returns the first verified local model key from the catalog, or "" if none is available. */
 function recommendedLocalModel(catalog) {
   var modelsSrc = catalog && catalog.models;
@@ -218,6 +89,7 @@ function recommendedLocalModel(catalog) {
   }
   return "";
 }
+
 /** One row per catalog agent for the Members checklist: id/label/meta for display, disabled+reason
  * when the agent already belongs to a squad, missingWorkspace warning when unset, checked/coordinator
  * from the current draft. */
@@ -243,6 +115,7 @@ function memberRows(catalog, draft) {
   }
   return rows;
 }
+
 /** The create-squad action args from a CREATE draft: supports pure host checklist, pure preset,
  * AND hybrid preset + hostOverrides/members without dropping roleModels/memberNames/skin/namingTheme.
  * Auto-selects the first verified local model from the catalog for prefer-local / local-only when available. */
@@ -322,6 +195,7 @@ export function createArgs(draft, suggestedLocal) {
   if (draft.privateRoot) out.privateRoot = draft.privateRoot;
   return out;
 }
+
 export function modelRoutingFields(attr, draft, managed) {
   var mode = draft.modelRouting || "current";
   var html = '<label>Use local models?<select ' + attr + '="modelRouting">' +
@@ -363,6 +237,7 @@ export function modelRoutingFields(attr, draft, managed) {
   html += "</details>";
   return html;
 }
+
 export function explicitSetupModelFields(draft, preset, attr) {
   if (!preset || !preset.coordinator) return "";
   var mode = draft.modelRouting || "current";
@@ -411,6 +286,7 @@ export function explicitSetupModelFields(draft, preset, attr) {
   return '<details class="role-models" data-keep="role-models-' + esc(preset.name) + '"><summary>Models by role · ' + roles.length +
     "</summary>" + defaults + rows.join("") + "</details>";
 }
+
 function presetPersonalizationFields(draft, preset) {
   if (!preset || !preset.coordinator) return "";
   var skins = SNAPSHOT.createSkins || [];
@@ -449,13 +325,24 @@ function presetPersonalizationFields(draft, preset) {
     "</div></details>"
   );
 }
-export function newSandboxField(attribute, selected, attached) {
-  var options = [["openshell", "OpenShell"], ["docker", "Docker"], ["off", "Off"]];
+
+export function presetSandboxMode(preset) {
+  var sb = preset && preset.sandbox;
+  if (sb && sb.enabled !== false && (sb.enabled === true || Boolean(sb.backend))) {
+    return sb.backend || "openshell";
+  }
+  return "off";
+}
+
+export function newSandboxField(attribute, selected, attached, gatewayDefault) {
+  var options = [["off", "Host runtime (default)"], ["openshell", "OpenShell"], ["docker", "Docker"]];
+  if (gatewayDefault) options.push(["gateway", "Gateway default"]);
   var label = attached ? "Sandbox for new agents" : "Sandbox";
   return '<label>' + label + '<select ' + attribute + '>' + options.map(function (option) {
-    return '<option value="' + option[0] + '"' + ((selected || "openshell") === option[0] ? " selected" : "") + ">" + option[1] + "</option>";
+    return '<option value="' + option[0] + '"' + ((selected || "off") === option[0] ? " selected" : "") + ">" + option[1] + "</option>";
   }).join("") + "</select></label>";
 }
+
 export function renderCreate() {
   var d = createDraft();
   var presets = SNAPSHOT.presets || [];
@@ -519,7 +406,8 @@ export function renderCreate() {
     }
   }
   var presetObj = presetSelected ? presets.find(function (p) { return p.name === d.preset; }) : null;
-  var routing = newSandboxField('data-f="backend"', d.backend, !presetSelected) + modelRoutingFields("data-f", d, presetSelected);
+  var backendVal = d.backend || (presetObj ? presetSandboxMode(presetObj) : "off");
+  var routing = newSandboxField('data-f="backend"', backendVal, !presetSelected) + modelRoutingFields("data-f", d, presetSelected);
   var stepperHtml = !presets.length ? "" :
     '<ol class="create-steps" aria-label="Squad creation steps">' +
     '<li class="is-active"><span>1</span> Goal &amp; preset</li>' +
@@ -558,6 +446,7 @@ export function renderCreate() {
     (squads.length ? '<section class="panel"><h2>Existing squads</h2><div class="grid">' + squadsHtml + "</div></section>" : "")
   );
 }
+
 /** A squad created from the empty-install shell (CREATE only) needs the full shell: reopen the frame on it, carrying the given hash. */
 export function reopenOnSquad(id, hash) {
   var u = new URL(location.href);
@@ -565,6 +454,7 @@ export function reopenOnSquad(id, hash) {
   u.hash = hash;
   location.replace(u.toString());
 }
+
 export async function submitCreate() {
   var d = createDraft();
   d.coordinatorModel = "";

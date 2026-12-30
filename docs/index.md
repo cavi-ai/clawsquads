@@ -18,7 +18,7 @@ OpenClaw runs the agents and dispatches their work through Workboard. ClawSquads
 
 1. **Ask.** Tell your main agent "Set up a ClawSquad to `<your goal>`". It inspects the available models and agents and files a proposal that explains each member's role, tools and model choice.
 2. **Approve.** Review or edit the plan in the **ClawSquads** tab. Nothing is created until you approve it.
-3. **Run and observe.** Start in **Workflows → Workflow DAG**. Follow cards in **Board → Kanban** or **Board → Journey** and review completed runs in **Results → Run Records**.
+3. **Run and observe.** Start in **Workflows → Workflow DAG**. Follow cards in **Board → Kanban** and review completed runs in **Results → Run Records**.
 
 ![Workflow DAG, Members matrix, holographic collector card, and live MCP tool profiler.](../.github/assets/clawsquads-screens.jpg)
 

@@ -122,10 +122,11 @@ export function renderMemberSkill(manifest: SquadManifest, member: SquadFirstCla
           "",
           "## As domain director",
           "",
-          "- **Plan, route, and delegate — do NOT execute lane work directly.**",
-          "- You do **not** have direct access to MCPs, MCP tool search, or lane execution tools; your lanes hold that access.",
+          member.tools?.allow?.length
+            ? "- Your manifest declares an explicit `tools.allow` policy; delegate lane-only tools via `sessions_spawn(label=\"eph:<id>\")`."
+            : "- You keep your normal host and MCP tools and can delegate focused work to declared `eph:<id>` lanes whenever useful.",
           "- Call `squad_roster` at task start to confirm your live lane matrix and models.",
-          "- Decompose domain tasks and spawn isolated profile lanes via `sessions_spawn(label=\"eph:<id>\")` with explicit absolute file paths and acceptance checks.",
+          "- When spawning profile lanes via `sessions_spawn(label=\"eph:<id>\")`, pass explicit absolute file paths and acceptance checks.",
           "- Verify lane outputs against domain quality gates before completing your Workboard card.",
         ]
       : []),

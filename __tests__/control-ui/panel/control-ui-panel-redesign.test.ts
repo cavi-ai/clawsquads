@@ -430,12 +430,12 @@ describe("SQUAD view parts", () => {
     expect(html).toContain('<button type="button" class="chip run" data-workflow-start="plan-build">Run: Plan, build, review</button>');
   });
 
-  it("lists open cards as rows with the assignee's name and a link to the journey; done cards stay out", () => {
+  it("lists open cards as rows with the assignee's name and a link to the board; done cards stay out", () => {
     const html = load(cardsOf([
       { id: "c1", title: "Plan it", status: "running", agentId: "vale", createdAt: Date.now() - 6 * 60000 },
       { id: "c2", title: "Old", status: "done", agentId: "atlas" },
     ])).renderInFlight();
-    expect(html).toContain('<a class="link" href="#journey">See the journey</a>');
+    expect(html).toContain('<a class="link" href="#cabinet">See the board</a>');
     expect(html).toContain('data-card="c1"');
     expect(html).toContain("Plan it");
     expect(html).toContain("· Vale");

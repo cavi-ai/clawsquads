@@ -2,8 +2,7 @@ import { capitalize, manifestSpecialist, nextStepsModel } from "../../../../tab-
 import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, squadTitle, state, switcherOptions } from "../core/01-squad-query.js";
 import { memberCard, selectedMemberModel, stripFor } from "../forms/02-form-for-host-agent.js";
 import { bindRefusedText, bindSettingName, boardList, cardBeat, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
-import { displayNameOf, journeyMotionOn } from "../journey/03-card-retry-button.js";
-import { journeyHeroClass, journeyHeroLead, journeyHeroTone } from "../journey/03b-journey-battle.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, findMember, hostWorkspaceFor, isHostMember, memberLive } from "./04b-empty-catalog.js";
 import { awayNote, awayRecap, campSceneMarkup, cardRoleLine, memberActivity, memberStatus, needsYouMarkup, needsYouModel, squadSentence } from "./05-member-status.js";
 import { reviewQueueMarkup } from "./05c-review-queue.js";
@@ -16,7 +15,7 @@ import { post, progressMarkup } from "../core/11-read-form.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { squadTopMarkup } from "../drawers/12b-create-starter.js";
 import { go } from "../core/13b-on-browse-click.js";
-/** The recap above the camp after an absence: what moved, with a replay of the cards cleared since. */
+/** The recap above the camp after an absence: what moved while away. */
 function awayRecapMarkup() {
   var away = awayNote();
   if (!away || away.closed) return "";
@@ -34,11 +33,10 @@ function awayRecapMarkup() {
     '<div class="away-head"><b>While you were away</b><span class="dim">' + esc(ageWords(away.since, away.back)) + "</span></div>" +
     '<ul class="away-facts">' + facts + "</ul>" +
     '<div class="away-act">' +
-    (recap.cleared && journeyMotionOn() ? '<button type="button" class="btn sm" data-away-replay="1">Replay since you left</button>' : "") +
     '<button type="button" class="btn ghost sm" data-away-close="1">Got it</button></div></section>'
   );
 }
-/** The shelf in front of the fire: a cup per boss the squad beat, the newest six, each naming its boss. seen holds the
+/** The shelf in front of the fire: a cup per completed milestone, the newest six. seen holds the
  * ones the shelf has shown, so a new one lands once; null while nothing was shown yet. */
 function campTrophiesMarkup(trophies, seen) {
   var list = trophies || [];
@@ -54,8 +52,8 @@ function campTrophiesMarkup(trophies, seen) {
       '<path class="t-cup" d="M4 1h10v5a5 5 0 0 1-10 0Z"/><rect class="t-cup" x="8" y="11" width="2" height="4"/><rect class="t-cup" x="5" y="15" width="8" height="3" rx="1"/></svg></span>';
   }
   return (
-    '<span class="camp-trophies" role="img" aria-label="' + list.length + (list.length === 1 ? " boss beaten" : " bosses beaten") + '">' +
-    (from > 0 ? '<span class="trophy-more">+' + from + "</span>" : "") + cups + '<span class="trophy-label">' + list.length + (list.length === 1 ? " boss beaten" : " bosses beaten") + "</span></span>"
+    '<span class="camp-trophies" role="img" aria-label="' + list.length + (list.length === 1 ? " milestone" : " milestones") + '">' +
+    (from > 0 ? '<span class="trophy-more">+' + from + "</span>" : "") + cups + '<span class="trophy-label">' + list.length + (list.length === 1 ? " milestone" : " milestones") + "</span></span>"
   );
 }
 /** The trophies this squad's shelf has shown; null before its first live read. */
@@ -132,8 +130,8 @@ export function pulseSync() {
   if (state.view !== "#library" && pollDelay(state.live, false, state.staleReads) === POLL_FAST_MS) el.setAttribute("data-live", "1");
   else el.removeAttribute("data-live");
 }
-/** One entry per first-class member for the scene and the header sentence: name, role line, face, its fighter's
- * weapon, cape and colour, whether it is on the gateway yet, and what it is doing. */
+/** One entry per first-class member for the scene and the header sentence: name, role line, face,
+ * whether it leads the squad, whether it is on the gateway yet, and what it is doing. */
 function campEntries() {
   var catalog = state.catalog && state.catalog.agents && state.catalog.agents.ok ? state.catalog.agents.data : [];
   var ids = firstClassIds();
@@ -142,7 +140,8 @@ function campEntries() {
     var card = memberCard(SNAPSHOT, state.live, catalog, ids[i]);
     if (!card) continue;
     var member = findMember(ids[i]) || { id: ids[i] };
-    out.push({ id: ids[i], name: card.name, role: cardRoleLine(card), face: card.face, weapon: journeyHeroClass(member), lead: journeyHeroLead(member), tone: journeyHeroTone(ids[i]), notStarted: memberStatus(card).label === "Not started", activity: memberActivity(state.live, ids[i]) });
+    var lead = !!(member && (member.tier === "coordinator" || member.role === "coordinator"));
+    out.push({ id: ids[i], name: card.name, role: cardRoleLine(card), face: card.face, lead: lead, notStarted: memberStatus(card).label === "Not started", activity: memberActivity(state.live, ids[i]) });
   }
   return out;
 }
@@ -414,7 +413,7 @@ function renderInFlight() {
     ? '<button type="button" class="quiet flight-toggle" data-toggle-flight="1">' + (state.showAllFlight ? "Show fewer" : "Show all " + rows.length) + "</button>"
     : "";
   return (
-    '<section class="rn" aria-label="Right now"><div class="sec-head"><h2>Right now</h2><a class="link" href="#journey">See the journey</a></div>' +
+    '<section class="rn" aria-label="Right now"><div class="sec-head"><h2>Right now</h2><a class="link" href="#cabinet">See the board</a></div>' +
     body + toggle + "</section>"
   );
 }

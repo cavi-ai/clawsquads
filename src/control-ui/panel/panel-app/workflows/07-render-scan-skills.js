@@ -1,6 +1,6 @@
 import { appendEphemerals } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, esc, squadQuery, state } from "../core/01-squad-query.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { applyScanModels, buildScanEphemerals, pairScanProposal, renderScanChecklist, renderScanConfirm, renderScanProposal, scanCandidates, scanDraft, scanLead } from "../squad/06-render-ephemeral-facts.js";
 import { workflowStepDetailsMarkup } from "./07c-workflow-width-for-chars.js";
 import { errorsMarkup, setErrors } from "../forms/09-field-markup.js";

@@ -172,10 +172,6 @@ describe("runSquadDoctor", () => {
     expect(codes(m)).not.toContain("model-unknown");
   });
 
-  it("sandbox-off: warn", () => {
-    expect(codes(good({ sandbox: { enabled: false } }))).toContain("sandbox-off");
-  });
-
   it("dirs-nested: error when one root contains the other or they are equal", () => {
     expect(codes(good({ privateRoot: "/srv/squads/squad-alpha/shared/private" }))).toContain("dirs-nested");
     expect(codes(good({ sharedDir: "/srv/squads/squad-alpha/private/shared" }))).toContain("dirs-nested");
@@ -212,7 +208,7 @@ describe("runSquadDoctor", () => {
     expect(runSquadDoctor(m).ok).toBe(true);
   });
 
-  it("D5: an all-host squad skips no-profile and sandbox-off", () => {
+  it("D5: an all-host squad skips no-profile", () => {
     const m = parseSquadManifest({
       schemaVersion: 1,
       id: "host-squad",
@@ -226,10 +222,9 @@ describe("runSquadDoctor", () => {
     if (!m.ok) throw new Error(m.errors.join("; "));
     const c = codes(m.manifest);
     expect(c).not.toContain("no-profile");
-    expect(c).not.toContain("sandbox-off");
   });
 
-  it("D5: a mixed template/host squad still gets no-profile and sandbox-off", () => {
+  it("D5: a mixed template/host squad still gets no-profile", () => {
     const m = parseSquadManifest({
       schemaVersion: 1,
       id: "mixed-squad",
@@ -243,7 +238,6 @@ describe("runSquadDoctor", () => {
     if (!m.ok) throw new Error(m.errors.join("; "));
     const c = codes(m.manifest);
     expect(c).toContain("no-profile");
-    expect(c).toContain("sandbox-off");
   });
 
   it("D5: identity-missing skips a host member when the roster is not in context (every panel snapshot)", () => {
@@ -481,11 +475,11 @@ describe("runSquadDoctor", () => {
   });
 
   it("sorts errors before warnings and formats one line per finding", () => {
-    const r = runSquadDoctor(good({ coordinator: { id: "atlas" }, sandbox: { enabled: false } }));
+    const r = runSquadDoctor(good({ coordinator: { id: "atlas" }, ephemerals: [] }));
     expect(r.findings[0]!.severity).toBe("error");
     const lines = formatDoctorFindings(r.findings);
     expect(lines[0]).toMatch(/^error coordinator-role coordinator\.role: /);
-    expect(lines.some((l) => l.startsWith("warn sandbox-off sandbox.enabled: "))).toBe(true);
+    expect(lines.some((l) => l.startsWith("warn no-profile ephemerals: "))).toBe(true);
   });
 });
 

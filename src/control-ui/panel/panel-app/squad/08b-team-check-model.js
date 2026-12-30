@@ -1,7 +1,7 @@
 import { SKIN_SHAPE_DEFAULTS, SKIN_SHAPE_FIELDS, SKIN_TOKEN_KEYS, capitalize } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
 import { CUSTOM_SENTINEL, avatarSizeWarning } from "../core/01b-creature-face.js";
-import { kebab } from "../journey/04-journey-after-render.js";
+import { kebab } from "../drawers/04-create-draft.js";
 import { teamCheckLine } from "../forms/09-field-markup.js";
 import { progressMarkup } from "../core/11-read-form.js";
 export var RUNS_IN_HELP = {
@@ -75,31 +75,13 @@ export function renderSyncBlock() {
     "</div>"
   );
 }
-/** Squad staffing & health checks relocated from Workshop into Team Check (broad-lead-tools,
- * model-assignment, idle-member). Pure over the snapshot so it runs cleanly in tests too. */
+/** Squad staffing & health checks relocated from Workshop into Team Check (model-assignment,
+ * idle-member). Pure over the snapshot so it runs cleanly in tests too. */
 export function staffingChecksModel(snapshot, idleMembers) {
   var manifest = snapshot && snapshot.manifest;
   if (!manifest) return [];
   var out = [];
   var ephs = manifest.ephemerals || [];
-  var members = [manifest.coordinator].concat(manifest.specialists || []).filter(Boolean);
-  var directorRe = /\b(director|lead|orchestrator|manager|producer|coordinator|head|chief)\b/i;
-  if (ephs.length) {
-    for (var i = 0; i < members.length; i++) {
-      var m = members[i];
-      var isCoord = i === 0;
-      var isDir = directorRe.test(m.role || "");
-      var delegates = Array.isArray(m.delegates) && m.delegates.length > 0;
-      if (!isCoord && !isDir && !delegates) continue;
-      if (m.tools && m.tools.allow && m.tools.allow.length) continue;
-      out.push({
-        kind: "broad-lead-tools",
-        memberId: m.id,
-        title: "Narrow " + m.id + "'s tool allowlist",
-        detail: "Omits tools.allow while " + ephs.length + (ephs.length === 1 ? " ephemeral profile exists." : " ephemeral profiles exist."),
-      });
-    }
-  }
   if (ephs.length >= 2) {
     var unset = [];
     var models = {};
@@ -111,13 +93,7 @@ export function staffingChecksModel(snapshot, idleMembers) {
         if (!models[em]) { models[em] = true; modelCount++; }
       }
     }
-    if (unset.length >= 2) {
-      out.push({
-        kind: "model-assignment",
-        title: "Assign explicit models to " + unset.length + " ephemerals",
-        detail: "Unset: " + unset.join(", "),
-      });
-    } else if (unset.length === 0 && modelCount === 1) {
+    if (unset.length === 0 && modelCount === 1) {
       var sharedKey = Object.keys(models)[0];
       out.push({
         kind: "model-assignment",
@@ -135,10 +111,7 @@ export function renderStaffingCheckItems(checks) {
   for (var i = 0; i < checks.length; i++) {
     var c = checks[i];
     var acts = [];
-    if (c.kind === "broad-lead-tools") {
-      if (c.memberId) acts.push('<button type="button" class="btn ghost sm" data-goto="/node=' + esc(encodeURIComponent(c.memberId)) + '">Edit ' + esc(c.memberId) + "</button>");
-      acts.push('<button type="button" class="btn ghost sm" data-goto="/add=mcp">Profile MCP</button>');
-    } else if (c.kind === "model-assignment") {
+    if (c.kind === "model-assignment") {
       acts.push('<button type="button" class="btn sm" data-health-suggest-models="1">Suggest models</button>');
       acts.push('<button type="button" class="btn ghost sm" data-subtab="members:roster">Open Roster</button>');
     } else if (c.memberId) {

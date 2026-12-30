@@ -2,7 +2,7 @@ import { MEMORY_ADAPTER_HELP, MEMORY_ADAPTER_OPTIONS, PRIVATE_MEMORY_TOOLS, THIN
 import { PANEL_NAMING_THEMES, SNAPSHOT, esc, state } from "../core/01-squad-query.js";
 import { SKIN_CUSTOMIZE_SENTINEL, humanizeId, projectsEditorMarkup } from "../core/01b-creature-face.js";
 import { readyCardCount, selectedMemberModel } from "./02-form-for-host-agent.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { catalogOrLoading, findEphemeral, isHostMember } from "../squad/04b-empty-catalog.js";
 import { hostScanMarkup } from "../squad/06-render-ephemeral-facts.js";
 import { CHOICES, DECLARED_NOT_ENFORCED, FIELD_LABELS, HIDDEN_FIELDS } from "../workflows/08-render-workflow-card.js";
@@ -242,22 +242,6 @@ function fieldMarkup(key, value, form) {
     var skinFields = state.draft || form.fields;
     return skinEditorMarkup(skinFields, skinFields.skin === SKIN_CUSTOMIZE_SENTINEL, state.skinImport);
   }
-  if (key === "victory") {
-    var vOpts = [["", "Silent (default)"], ["banner", "Banner"], ["chiptune", "Banner + chiptune and fight sounds"]];
-    var vSelected = value === "silent" ? "" : value;
-    var vOptHtml = "";
-    for (var vo = 0; vo < vOpts.length; vo++) {
-      vOptHtml += '<option value="' + esc(vOpts[vo][0]) + '"' + (vSelected === vOpts[vo][0] ? " selected" : "") + ">" + esc(vOpts[vo][1]) + "</option>";
-    }
-    return (
-      '<div class="field"><span class="lbl">' + esc(label) + "</span>" +
-      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
-      '<select data-f="victory">' + vOptHtml + "</select>" +
-      '<button type="button" class="btn ghost" data-victory-test="1">Test victory</button>' +
-      "</div></div>" +
-      findingsHtml
-    );
-  }
   if (key === "assignMember") {
     var members = SNAPSHOT.members;
     var memberOptHtml = "";
@@ -439,13 +423,13 @@ function drawerSections(form) {
     return { simple: esimple, advanced: ["domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"] };
   }
   if (form.kind === "squad") {
-    // Name, Look, Where work runs, and Memory adapter stay inline; Docker image/network, dashboards and victory move to Advanced.
+    // Name, Look, Where work runs, and Memory adapter stay inline; Docker image/network and dashboards move to Advanced.
     var squadAdvanced = ["sandboxImage", "sandboxNetwork"];
     if (Object.prototype.hasOwnProperty.call(fields, "boardAdapter")) squadAdvanced.push("boardAdapter");
     if (Object.prototype.hasOwnProperty.call(fields, "workflowEngine")) squadAdvanced.push("workflowEngine");
     if (Object.prototype.hasOwnProperty.call(fields, "squadBudgetTokens")) squadAdvanced.push("squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt");
     if (Object.prototype.hasOwnProperty.call(fields, "namingTheme")) squadAdvanced.push("namingTheme");
-    return { simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"], advanced: squadAdvanced.concat(["dashboards", "victory"]) };
+    return { simple: ["name", "skin", "runsIn", "memoryAdapter", "memoryVaultPath"], advanced: squadAdvanced.concat(["dashboards"]) };
   }
   if (form.kind === "assign") {
     // task + who stay simple (who defaults to the coordinator, see formForAssign); priority/notes move to Advanced.

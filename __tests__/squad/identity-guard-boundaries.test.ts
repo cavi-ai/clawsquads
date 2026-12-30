@@ -86,7 +86,7 @@ describe("identity guard at public boundaries", () => {
     const posted = await evaluateProposal(draft.squad, { registry, draft: true });
     expect(posted.errors).not.toContainEqual(expect.objectContaining({ code: "proposal-policy" }));
     expect(posted.warnings.filter((issue) => issue.code === "proposal-policy").map((issue) => issue.message).join("\n"))
-      .toMatch(/\.model:.*\n.*\.modelWhy:.*\n.*\.backingWhy:/);
+      .toMatch(/\.backingWhy:/);
     const stored = await store.put(draft, "lead");
     const plan = vi.fn();
     const createSquad = vi.fn();

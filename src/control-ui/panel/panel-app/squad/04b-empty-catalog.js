@@ -2,7 +2,7 @@ import { capitalize, manifestSpecialist } from "../../../../tab-rules/edit-model
 import { fitRow } from "../../../../tab-rules/graph-layout.js";
 import { SNAPSHOT, VIEWS, esc, squadQuery, state } from "../core/01-squad-query.js";
 import { humanizeId } from "../core/01b-creature-face.js";
-import { displayNameOf } from "../journey/03-card-retry-button.js";
+import { displayNameOf } from "../core/03-card-actions.js";
 import { renderMemberMatrix } from "./04c-member-matrix.js";
 import { loadoutChipText } from "./05-member-status.js";
 import { squadHeadMarkup } from "./05b-away-recap-markup.js";

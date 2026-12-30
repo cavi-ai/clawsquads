@@ -31,14 +31,14 @@ function recordingHistory(tab: TabScope) {
 }
 
 describe("enterSquad", () => {
-  it("drops every squad-scoped draft, scan, victory mark and pending sent-card poll from the squad left behind", () => {
+  it("drops every squad-scoped draft, scan, and pending sent-card poll from the squad left behind", () => {
     const tab = squadTab();
     const cleared: unknown[] = [];
     tab.clearTimeout = (id: unknown) => { cleared.push(id); };
     Object.assign(tab.state, {
       discover: [{ name: "scout" }], discoverBusy: true, discoverDismissed: ["scout"], discoverUnscanned: [{ memberId: "lead", reason: "x" }],
       scan: { checked: { a: true } }, scanAskBusy: true, scanAskResult: { candidates: [], proposal: [] },
-      victoryMark: { done: 3 }, sentCard: { id: "c1", member: "lead" }, sentTimers: [41, 42],
+      sentCard: { id: "c1", member: "lead" }, sentTimers: [41, 42],
       exportResult: { ok: true }, skillOpen: "lead/notes", skillDetail: { key: "lead/notes" },
       libClipOpen: true, libraryConnectionsOpen: true,
     });
@@ -48,7 +48,7 @@ describe("enterSquad", () => {
 
     expect(tab.state).toMatchObject({
       discover: null, discoverBusy: false, discoverDismissed: [], discoverUnscanned: [],
-      scan: null, scanAskBusy: false, scanAskResult: null, victoryMark: null,
+      scan: null, scanAskBusy: false, scanAskResult: null,
       sentCard: null, sentTimers: [], exportResult: null, skillOpen: null, skillDetail: null,
       libClipOpen: false, libraryConnectionsOpen: false,
     });
@@ -285,28 +285,13 @@ describe("hashchange", () => {
   });
 });
 
-describe("victory defaults", () => {
-  it("stays silent unless the squad opts in, announcing a new squad with a toast instead of the banner", () => {
+describe("squad ready announcement", () => {
+  it("announces a ready squad via toast without creating any modal banner", () => {
     const tab = squadTab();
     const toasts: unknown[] = [];
     tab.toast = (...args: unknown[]) => { toasts.push(args); };
-    expect(tab.victoryMode()).toBe("silent");
     tab.announceSquadReady();
     expect(toasts).toEqual([["Squad ready: alpha", "ok"]]);
     expect(tab.document.getElementById("victory")).toBeNull();
-
-    tab.SNAPSHOT.manifest.ui = { victory: "banner" };
-    tab.announceSquadReady();
-    expect(tab.document.querySelector("#victory .v-title")?.textContent).toBe("SQUAD READY");
-    expect(toasts).toHaveLength(1);
-  });
-
-  it("renders Silent (default) and explicit Banner options in the victory field selector", () => {
-    const tab = squadTab();
-    const silentHtml = tab.fieldMarkup("victory", "silent", { kind: "squad", id: "alpha", fields: {} });
-    expect(silentHtml).toContain('<option value="" selected>Silent (default)</option>');
-    expect(silentHtml).toContain('<option value="banner">Banner</option>');
-    const bannerHtml = tab.fieldMarkup("victory", "banner", { kind: "squad", id: "alpha", fields: {} });
-    expect(bannerHtml).toContain('<option value="banner" selected>Banner</option>');
   });
 });

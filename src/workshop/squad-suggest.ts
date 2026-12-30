@@ -1,4 +1,4 @@
-// Squad health checks (idle members, unbounded director toolsets, homogeneous ephemeral models)
+// Squad health checks (idle members, homogeneous explicit ephemeral models)
 // and pending workflow audit suggestions (model swaps, skill patches) for Workshop.
 import type { LedgerWorkflowGrade } from "../ledger/ports/workflow-grades.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
@@ -8,13 +8,11 @@ export const SQUAD_ITEM_PREFIX = "squad:";
 export const IDLE_DAYS = 14;
 const DAY_MS = 86_400_000;
 const STEPS_SHOWN = 6;
-const DIRECTOR_ROLE_RE = /\b(director|lead|orchestrator|manager|producer|coordinator|head|chief)\b/i;
 
 export type HostAgentSkills = { id: string; name?: string; skills: readonly string[] };
 
 export type SquadSuggestionKind =
   | "idle-member"
-  | "broad-lead-tools"
   | "model-assignment"
   | "audit-model-change"
   | "audit-skill-patch";
@@ -39,9 +37,9 @@ export type SquadSuggestion = {
   evidence: string[];
   /** host-agent-fit: the host agent to add and the role it would fill. */
   agent?: { id: string; slot: SpecialistSlot; skill: string };
-  /** idle-member / broad-lead-tools / member-targeted audit items: the member id. */
+  /** idle-member / member-targeted audit items: the member id. */
   member?: { id: string; lastRunAt?: number };
-  /** broad-lead-tools / model-assignment: affected member or ephemeral ids. */
+  /** model-assignment: affected ephemeral ids. */
   targets?: string[];
   /** model-assignment / audit-model-change: recommended model id when known. */
   recommendedModel?: string;
@@ -114,63 +112,14 @@ export function suggestIdleMembers(input: SquadSuggestInput): SquadSuggestion[] 
 }
 
 /**
- * Self-contained check: coordinator or director/lead specialist omitting `tools.allow` while the
- * squad declares ephemerals carries unnecessary tool-schema overhead.
- */
-function broadLeadTools(input: SquadSuggestInput): SquadSuggestion[] {
-  const { manifest } = input;
-  if (!manifest.ephemerals.length) return [];
-  const members = listFirstClassMembers(manifest);
-  return members.flatMap((member, index): SquadSuggestion[] => {
-    const isCoordinator = index === 0;
-    const isDirectorRole = DIRECTOR_ROLE_RE.test(member.role ?? "");
-    const delegates = "delegates" in member && Array.isArray(member.delegates) && member.delegates.length > 0;
-    if (!isCoordinator && !isDirectorRole && !delegates) return [];
-    if (member.tools?.allow?.length) return [];
-    const roleLabel = isCoordinator ? "coordinator" : member.role ?? "director";
-    return [
-      {
-        id: `${SQUAD_ITEM_PREFIX}broad-lead-tools:${member.id}`,
-        kind: "broad-lead-tools",
-        title: `Narrow ${member.id}'s tool allowlist`,
-        why: [
-          `${member.id} (${roleLabel}) omits tools.allow while this squad declares ${manifest.ephemerals.length} ephemeral ${manifest.ephemerals.length === 1 ? "profile" : "profiles"}.`,
-          "Without an explicit allowlist, the lead carries the full host tool surface on every turn instead of delegating scoped tool work to ephemerals.",
-          "Set a lean tools.allow list (read, write, edit, memory_search, memory_get, sessions_spawn, sessions_list, sessions_history).",
-        ],
-        evidence: [`${member.id} omits tools.allow`, `${manifest.ephemerals.length} ephemeral profile(s)`],
-        member: { id: member.id },
-        targets: [member.id],
-      },
-    ];
-  });
-}
-
-/**
- * Flags homogeneous ephemeral models when >= 2 ephemerals omit an explicit `model` or share one
- * explicit model while alternatives exist in the available model catalog.
+ * Flags homogeneous explicit ephemeral models when >= 2 ephemerals share one explicit model
+ * while alternatives exist in the available model catalog.
  */
 function homogeneousModels(input: SquadSuggestInput): SquadSuggestion[] {
   const { manifest } = input;
   if (manifest.ephemerals.length < 2) return [];
   const unset = manifest.ephemerals.filter((entry) => !entry.model?.trim());
   const explicit = manifest.ephemerals.filter((entry) => entry.model?.trim());
-  if (unset.length >= 2) {
-    const ids = unset.map((entry) => entry.id);
-    return [
-      {
-        id: `${SQUAD_ITEM_PREFIX}model-assignment:${manifest.id}`,
-        kind: "model-assignment",
-        title: `Assign explicit models to ${ids.length} ephemerals`,
-        why: [
-          `${ids.length} ephemeral profiles omit an explicit model and fall back to the same default model: ${ids.join(", ")}.`,
-          "Match each ephemeral's model tier to its task (fast/low-cost for utility work, stronger reasoning for analysis/code, multimodal for media).",
-        ],
-        evidence: ids.map((id) => `${id}: model unset`),
-        targets: ids,
-      },
-    ];
-  }
   const explicitModels = new Set(explicit.map((entry) => entry.model!.trim()));
   if (unset.length === 0 && explicit.length >= 2 && explicitModels.size === 1) {
     const sharedModel = [...explicitModels][0]!;
@@ -249,12 +198,11 @@ function auditSuggestions(input: SquadSuggestInput): SquadSuggestion[] {
 
 /**
  * Squad staffing and health checks (surfaced in Members / Team Check rather than Workshop):
- * idle members, unbounded director toolsets, and homogeneous ephemeral models.
+ * idle members and homogeneous explicit ephemeral models.
  */
 export function suggestSquadHealthChecks(input: SquadSuggestInput): SquadSuggestion[] {
   return [
     ...suggestIdleMembers(input),
-    ...broadLeadTools(input),
     ...homogeneousModels(input),
   ];
 }

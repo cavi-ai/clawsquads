@@ -1,5 +1,5 @@
 import { state } from "../../panel/panel-app/core/01-squad-query.js";
-import { displayNameOf } from "../../panel/panel-app/journey/03-card-retry-button.js";
+import { displayNameOf } from "../../panel/panel-app/core/03-card-actions.js";
 /** Lazily creates (and returns) the orbit camera state: yaw/pitch/zoom plus the canvas's last
  * known backing-store size in device pixels, used by projectPoint(). */
 export function libraryCamera() {

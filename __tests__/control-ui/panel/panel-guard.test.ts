@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { buildJourney, diffJourney } from "../../../src/tab-rules/journey.js";
 import { buildProposedManifest, formForSquad } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { tabFn } from "../../helpers/tab-script.js";
@@ -209,59 +208,6 @@ describe("card drawer", () => {
   it("has no section when nothing was blocked for the card", () => {
     expect(show(running, [])).not.toContain("Blocked by OpenShell");
     expect(show(running, [event("scout", 4 * MIN)])).not.toContain("Blocked by OpenShell");
-  });
-});
-
-function journeyPage(list: unknown[], events: unknown[] | null) {
-  const state = {
-    live: { cards: { ok: true, data: { list } }, gateway: { ok: false, reason: "x" }, ...(events ? { guard: guardOf(events) } : {}) },
-    journeyHeroPos: {}, journeySeenBlocked: {}, journeyScroll: {}, view: "#journey",
-  };
-  const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-  const document = { addEventListener: () => {}, querySelectorAll: () => [] };
-  const factory = tabFn("state", "SNAPSHOT", "document", "buildJourney", "diffJourney", "esc", "faceMarkup", "findMember", "progressMarkup", "window", "return renderJourney;");
-  const snapshot = { members: [{ id: "brick" }, { id: "scout" }] };
-  return (factory(state, snapshot, document, buildJourney, diffJourney, esc, (m: { id: string }) => m.id.slice(0, 1), (id: string) => snapshot.members.find((m) => m.id === id) ?? null, () => "", undefined) as () => string)();
-}
-
-describe("JOURNEY", () => {
-  const cards = [
-    { id: "c-ref", title: "Find three reference sites", status: "done", priority: "normal", agentId: "scout", createdAt: NOW - 25 * HOUR, startedAt: NOW - 24 * HOUR, updatedAt: NOW - 19 * HOUR },
-    { id: "c-hero", title: "Build the hero section", status: "running", priority: "high", agentId: "brick", createdAt: NOW - 24 * HOUR, startedAt: NOW - 6 * MIN, updatedAt: NOW - 6 * MIN },
-  ];
-  const nodeOf = (html: string, id: string) => new RegExp('<button type="button" class="jnode [^"]*" data-card="' + id + '".*?</button>').exec(html)![0];
-
-  it("adds a Blocked chip after Enemies and a badge on the node whose card was hit", () => {
-    const html = journeyPage(cards, [event("brick", 4 * MIN), event("scout", 21 * HOUR)]);
-    expect(html.indexOf("Enemies")).toBeLessThan(html.indexOf("Blocked 2"));
-    expect(html).toMatch(/<span class="pill [a-z]+"><svg[^>]*>.*?<\/svg>Blocked 2<\/span>/);
-    const hero = nodeOf(html, "c-hero");
-    expect(hero).toContain('class="guard-badge"');
-    expect(hero).toContain('title="OpenShell blocked 1 action"');
-    expect(nodeOf(html, "c-ref")).toContain('title="OpenShell blocked 1 action"');
-  });
-
-  it("gives a todo card of the same member no badge while the running card keeps it", () => {
-    const todo = { id: "c-todo", title: "Later", status: "todo", priority: "normal", agentId: "brick", createdAt: NOW - 3 * MIN, updatedAt: NOW - 3 * MIN };
-    const html = journeyPage([cards[1], todo], [event("brick", 4 * MIN)]);
-    expect(nodeOf(html, "c-hero")).toContain("guard-badge");
-    expect(nodeOf(html, "c-todo")).not.toContain("guard-badge");
-  });
-
-  it("shows neither chip nor badge when nothing was blocked, or only another member's actions fall outside a card", () => {
-    expect(journeyPage(cards, [])).not.toContain("Blocked ");
-    expect(journeyPage(cards, null)).not.toContain("guard-badge");
-    const html = journeyPage(cards, [event("brick", 20 * MIN)]);
-    expect(html).toContain("Blocked 1");
-    expect(html).not.toContain("guard-badge");
-  });
-
-  it("puts the card's title in each Who's doing what row, and keeps Nothing yet alone for a member with no card", () => {
-    const html = journeyPage([cards[1]], null);
-    expect(html).toContain('<span class="jrow-card">Build the hero section</span>');
-    const scout = html.slice(html.indexOf('<span class="jrow-name">Scout</span>'));
-    expect(scout.slice(0, scout.indexOf("</li>"))).toContain("Nothing yet.");
-    expect(scout.slice(0, scout.indexOf("</li>"))).not.toContain("jrow-card");
   });
 });
 
