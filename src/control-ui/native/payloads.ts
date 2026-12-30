@@ -25,6 +25,12 @@ export type SquadLiveCardPayload = {
   title: string;
   status: string;
   agentId?: string;
+  sessionKey?: string;
+  startedAt?: number;
+  priority?: string;
+  attempts?: number;
+  workflowId?: string;
+  stepId?: string;
   awaitingApproval?: boolean;
   runName?: string;
   updatedAt: number;

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { ensureVisibleRunSession } from "../runners/run-session.js";
 
 import { resolveStateDir } from "../../api.js";
 import type {
@@ -201,11 +202,12 @@ async function runInternalCard(
   withBoard: BoardTx,
   now: () => number,
   dispatchBoard: (boardId: string) => Promise<unknown>,
-  job: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string },
+  job: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string; title?: string },
 ): Promise<void> {
-  const { boardId, cardId, agentId, bareKey, prompt, runId } = job;
+  const { boardId, cardId, agentId, bareKey, prompt, runId, title } = job;
   let outcome: { ok: true; text: string } | { ok: false; error: string };
   try {
+    await ensureVisibleRunSession(ctx.callGateway, { sessionKey: `agent:${agentId}:${bareKey}`, agentId, title });
     const res = await ctx.run([
       "agent", "--agent", agentId, "--session-key", bareKey,
       "--message", prompt, "--json", "--timeout", String(DEFAULT_CARD_TIMEOUT_SECONDS),
@@ -286,7 +288,7 @@ async function startInternalCard(
       return refused(formatErrorMessage(error));
     }
   }
-  let launch: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string } | undefined;
+  let launch: { boardId: string; cardId: string; agentId: string; bareKey: string; prompt: string; runId: string; title?: string } | undefined;
   const started = await withBoard(found.boardId, async (cards) => {
     const idx = cards.findIndex((card) => card.id === cardId);
     if (idx === -1) return { result: refused(`Card ${cardId} was not found on the internal board.`) };
@@ -321,7 +323,7 @@ async function startInternalCard(
     };
     const next = [...cards];
     next[idx] = updated;
-    launch = { boardId: found.boardId, cardId, agentId, bareKey, prompt: formatCardPrompt(updated, cards), runId };
+    launch = { boardId: found.boardId, cardId, agentId, bareKey, prompt: formatCardPrompt(updated, cards), runId, ...(typeof updated.title === "string" ? { title: updated.title } : {}) };
     return { result: { ok: true, value: undefined }, save: next };
   });
   if (!started.ok || !launch) return started;

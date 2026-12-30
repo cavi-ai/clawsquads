@@ -41,6 +41,34 @@ export function createWorkFeedback(): HTMLElement {
   return feedback;
 }
 
+function formatStamp(at: number | undefined): string | null {
+  return at ? new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
+}
+
+function cardDetailsMarkup(item: SquadLiveCardPayload, label: string, assignee: string | null): HTMLElement {
+  const details = el("details", "cs-native-board-card");
+  const summary = el("summary", "cs-native-board-summary");
+  const top = el("div", "cs-native-member-info");
+  top.append(el("span", `cs-native-status-pill cs-native-status-pill--${cardStatusDisplay(item).modifier}`, label), el("strong", "cs-native-member-name", item.title));
+  summary.append(top);
+  const stamp = formatStamp(item.eventAt ?? item.updatedAt);
+  if (assignee || stamp) summary.append(el("span", "cs-native-muted", [assignee, stamp].filter(Boolean).join(" · ")));
+  const body = el("div", "cs-native-board-detail");
+  const metaParts: string[] = [];
+  if (item.startedAt) metaParts.push(`Started ${formatStamp(item.startedAt)}`);
+  if (item.priority) metaParts.push(`${item.priority} priority`);
+  if (item.attempts && item.attempts > 1) metaParts.push(`Try ${item.attempts}`);
+  if (item.workflowId && item.stepId) metaParts.push(`${item.workflowId} · ${item.stepId}`);
+  if (metaParts.length) body.append(el("span", "cs-native-muted", metaParts.join(" · ")));
+  if (item.sessionKey) {
+    body.append(el("code", "cs-native-session-code", item.sessionKey));
+  } else if (item.status === "running") {
+    body.append(el("span", "cs-native-muted", "Waiting for session…"));
+  }
+  details.append(summary, body);
+  return details;
+}
+
 /** The same results and decisions the operator gets in the conversation. */
 export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?: () => void, feedback?: HTMLElement): HTMLElement | undefined {
   const gates = new Set(squad.pendingApprovals?.map((gate) => "cardId" in gate ? gate.cardId : undefined));
@@ -59,25 +87,40 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
   for (const item of [...activeCards, ...recent]) {
     const li = el("li", "cs-native-list-item");
     const info = el("div", "cs-native-wf-info");
-    const { label, modifier } = cardStatusDisplay(item);
-    const pill = el("span", `cs-native-status-pill cs-native-status-pill--${modifier}`, label);
+    const { label } = cardStatusDisplay(item);
     const assignee = item.agentId ? (memberNames.get(item.agentId) ?? item.agentId) : null;
-    const titleRow = el("div", "cs-native-member-info");
-    titleRow.append(pill, el("strong", "cs-native-member-name", item.title));
-    info.append(titleRow);
-    const at = item.eventAt ?? item.updatedAt;
-    const stamp = at ? new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
-    if (assignee || stamp) info.append(el("span", "cs-native-muted", [assignee, stamp].filter(Boolean).join(" · ")));
+    info.append(cardDetailsMarkup(item, label, assignee));
     if (item.result) info.append(el("span", "cs-native-result", item.result));
     if (item.update) info.append(el("span", "cs-native-result", `Latest update — ${item.update}`));
+    const actions = el("div", "cs-native-card-actions");
+    if (item.sessionKey) {
+      const openSession = el("button", `cs-native-btn cs-native-btn--sm${item.status === "running" ? " cs-native-btn--primary" : ""}`, "Open session");
+      openSession.type = "button";
+      openSession.addEventListener("click", () => {
+        host.sessions.open({ sessionKey: item.sessionKey!, ...(item.agentId ? { agentId: item.agentId } : {}) });
+      });
+      actions.append(openSession);
+    } else if (item.agentId && item.status === "running") {
+      const openChat = el("button", "cs-native-btn cs-native-btn--sm", "Open chat");
+      openChat.type = "button";
+      openChat.addEventListener("click", () => {
+        host.sessions.open({ sessionKey: `agent:${item.agentId}:main`, agentId: item.agentId! });
+      });
+      actions.append(openChat);
+    }
+    const openCardLink = el("a", "cs-native-btn cs-native-btn--sm", "Open card");
+    openCardLink.href = `${squad.panelUrl}#cabinet/card=${encodeURIComponent(item.id)}`;
+    openCardLink.target = "_blank";
+    openCardLink.rel = "noopener";
+    actions.append(openCardLink);
     const isReview = item.status === "review" && !item.awaitingApproval;
     const isBlocked = item.status === "blocked" && !item.awaitingApproval;
+    const status = el("span", "cs-native-muted");
+    status.setAttribute("role", "status");
     if ((isReview || isBlocked) && host.connection.canWrite) {
       const method = isReview ? "clawsquads.card.approve" : "clawsquads.card.retry";
       const button = el("button", "cs-native-btn cs-native-btn--sm", isReview ? "Accept result" : "Retry once");
       button.type = "button";
-      const status = el("span", "cs-native-muted");
-      status.setAttribute("role", "status");
       button.addEventListener("click", async () => {
         if (button.disabled || !host.connection.canWrite) return;
         button.disabled = true;
@@ -103,8 +146,9 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
           button.disabled = false;
         }
       });
-      info.append(button, status);
+      actions.append(button);
     }
+    info.append(actions, status);
     li.append(info);
     list.append(li);
   }

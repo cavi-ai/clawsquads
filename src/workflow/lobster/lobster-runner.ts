@@ -308,6 +308,7 @@ function directStepRegistry(
   registry: RunSquadLobsterOptions["registry"],
   hostConfig: unknown,
   handoff?: { board: WorkboardPort; hostConfig: unknown },
+  callGateway?: GatewayRpcCaller,
 ) {
   const board = handoff && boardSupportsAttachments(handoff.board) && usesOpenShellHandoff(manifest, handoff.hostConfig, workflow) &&
     workflow.steps.some((step) => step.inputs?.length || step.outputs?.length) ? handoff.board : undefined;
@@ -341,7 +342,7 @@ function directStepRegistry(
       const sharedHome = authorizedSharedHome(registry, manifest, step.runner);
       const cardId = board ? await prepareLobsterHandoff(board, manifest, workflow, step, runKey, startedAt, sharedHome) : undefined;
       const handoffInstruction = board && (step.inputs?.length || step.outputs?.length) ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
-      const raw = await runDirectWorkflowStep({ run, registry, hostConfig }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
+      const raw = await runDirectWorkflowStep({ run, callGateway, registry, hostConfig }, { manifest, workflow, step, runNumber: runKey, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) });
       let result = raw;
       if (raw.ok && board && cardId && (step.inputs?.length || step.outputs?.length)) {
         const shown = await board.showCard(cardId).catch(() => undefined);
@@ -513,7 +514,7 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
     await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
     await atomicWrite(pipelinePath, validated.yaml);
     const registry = directRun && directRunKey
-      ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined)
+      ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined, options.approvals?.callGateway)
       : undefined;
     const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     const envelope = await runtime.runToolRequest({
@@ -610,7 +611,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (nextStepIndex < 0) return fail("This Lobster approval has changed. Cancel the checkpoint and run the updated workflow.");
       const budget = directBudgetRefusal(options.manifest, workflow, validated.runnableSteps.slice(nextStepIndex), options.registry, options.approvals?.ledger);
       if (budget) return fail(budget);
-      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined);
+      registry = directStepRegistry(options.manifest, workflow, run, checkpoint.directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined, options.approvals?.callGateway);
     }
     if (!checkpoint.direct && !options.cancel && options.approve !== false && checkpoint.runNumber !== undefined) {
       const approvals = options.approvals;

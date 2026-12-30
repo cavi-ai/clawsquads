@@ -217,7 +217,7 @@ export function cardDrawerButtons(c) {
   }
   if (st === "blocked") return c.awaitingApproval ? session : cardRetryButton(c.id, false) + session;
   if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st);
-  if (st === "done") return "";
+  if (st === "done") return session;
   return session;
 }
 /** The Send back form under a review card: what should change, then the send. */

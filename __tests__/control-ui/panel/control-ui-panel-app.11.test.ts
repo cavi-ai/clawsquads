@@ -214,6 +214,8 @@ describe("card drawer: the story, the answer and the buttons", () => {
     expect(running).toContain("Open run session");
     expect(running).not.toMatch(/data-card-(start|approve|retry)/);
     expect(drawer("done")).toContain("Teach Vale");
+    expect(drawer("done", { sessionKey: "agent:vale:x" })).toContain('data-card-session="1"');
+    expect(drawer("done", { sessionKey: "agent:vale:x" })).toContain("Open run session");
     expect(drawer("review")).not.toContain("data-card-session");
     expect(drawer("review")).not.toContain(">Close<");
   });

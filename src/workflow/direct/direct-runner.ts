@@ -5,6 +5,7 @@ import { withWriteLock } from "../../memory/fact-file.js";
 import { listFirstClassMembers, listProjects, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { extractAgentReply } from "../../runners/ask-coordinator.js";
+import { ensureVisibleRunSession } from "../../runners/run-session.js";
 import { executionOwner, executionOwnerExited } from "../../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import type { AgentRunPort, LedgerStatus } from "../../ledger/ledger-types.js";
@@ -247,22 +248,15 @@ export function formatDirectStepPrompt(params: {
   const deps = Object.entries(priorOutputs).filter(([, text]) => text.trim().length > 0);
   if (deps.length) {
     lines.push("Prior step results:");
-    for (const [depId, text] of deps) {
-      const clipped = text.length > PRIOR_OUTPUT_CLIP_CHARS ? `${text.slice(0, PRIOR_OUTPUT_CLIP_CHARS)}…` : text;
-      lines.push(`- ${depId}: ${clipped}`);
-    }
+    for (const [depId, text] of deps) lines.push(`- ${depId}: ${text.length > PRIOR_OUTPUT_CLIP_CHARS ? `${text.slice(0, PRIOR_OUTPUT_CLIP_CHARS)}…` : text}`);
   }
-  lines.push(
-    handoffInstruction
-      ? "Reply concisely with what you produced, including any file paths or verification results."
-      : "Reply concisely with what you produced, including any file paths or verification results. No Workboard calls are needed.",
-  );
+  lines.push(handoffInstruction ? "Reply concisely with what you produced, including any file paths or verification results." : "Reply concisely with what you produced, including any file paths or verification results. No Workboard calls are needed.");
   return lines.join("\n");
 }
 
 /** Runs one standing member's workflow step directly via `openclaw agent --json`. */
 export async function runDirectWorkflowStep(
-  deps: Pick<DirectWorkflowOptions, "run" | "timeoutSeconds" | "now" | "registry" | "hostConfig">,
+  deps: Pick<DirectWorkflowOptions, "run" | "callGateway" | "timeoutSeconds" | "now" | "registry" | "hostConfig">,
   params: {
     manifest: SquadManifest;
     workflow: SquadWorkflow;
@@ -302,14 +296,8 @@ export async function runDirectWorkflowStep(
   });
   const timeoutSeconds = deps.timeoutSeconds ?? DEFAULT_STEP_TIMEOUT_SECONDS;
   try {
-    const result = await deps.run([
-      "agent",
-      "--agent", step.runner,
-      "--session-key", bareKey,
-      "--message", message,
-      "--json",
-      "--timeout", String(timeoutSeconds),
-    ]);
+    await ensureVisibleRunSession(deps.callGateway, { sessionKey, agentId: step.runner, prefix: workflow.name ?? workflow.id, title: step.title || step.id });
+    const result = await deps.run(["agent", "--agent", step.runner, "--session-key", bareKey, "--message", message, "--json", "--timeout", String(timeoutSeconds)]);
     const durationMs = Math.max(0, (deps.now ?? Date.now)() - startedAt);
     const reply = extractAgentReply(result, `step "${step.id}" (${step.runner})`);
     if ("error" in reply) {
@@ -507,7 +495,7 @@ async function executeWaves(
         const cardId = boardCardIds.get(step.id);
         const handoffInstruction = handoff ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : undefined;
         return runDirectWorkflowStep(
-          { run: options.run, timeoutSeconds: options.timeoutSeconds, now, registry: options.registry, hostConfig: options.hostConfig },
+          { run: options.run, callGateway: options.callGateway, timeoutSeconds: options.timeoutSeconds, now, registry: options.registry, hostConfig: options.hostConfig },
           { manifest, workflow, step, runNumber: state.run, priorOutputs, ...(cardId ? { cardId } : {}), ...(handoffInstruction ? { handoffInstruction } : {}) },
         );
       }),
