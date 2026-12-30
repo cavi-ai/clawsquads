@@ -33,6 +33,7 @@ describe("member-note-hook real workspace doc sync", () => {
 
     let current = testManifest("Squad v1", root);
     let lookups = 0;
+    const firstLookup = Promise.withResolvers<string | undefined>();
     const handlers = new Map<string, (_event: unknown, ctx?: { agentId?: string }) => unknown>();
     const warn = vi.fn();
     const api = {
@@ -46,6 +47,7 @@ describe("member-note-hook real workspace doc sync", () => {
       squadForMember: (id) => {
         if (id !== "atlas") return undefined;
         lookups += 1;
+        firstLookup.resolve(current.name);
         return current;
       },
       readHostConfig: () => ({ agents: { list: [{ id: "atlas", workspace }] } }),
@@ -58,10 +60,13 @@ describe("member-note-hook real workspace doc sync", () => {
 
     // Fire overlapping triggers while rotating the manifest from v1 -> v2.
     before!({}, { agentId: "atlas" });
-    after!({}, { agentId: "atlas" });
+    expect(await firstLookup.promise).toBe("Squad v1");
     current = testManifest("Squad v2", root);
+    after!({}, { agentId: "atlas" });
     before!({}, { agentId: "atlas" });
     after!({}, { agentId: "atlas" });
+    await Promise.resolve();
+    expect(lookups).toBe(1);
 
     const skillFile = path.join(workspace, MEMBER_SKILL_PATH);
     const agentsFile = path.join(workspace, "AGENTS.md");
@@ -110,17 +115,28 @@ describe("member-note-hook real workspace doc sync", () => {
     await fs.writeFile(path.join(workspace, "IDENTITY.md"), "# Identity\n", "utf8");
 
     let current = testManifest("Squad v1", root);
+    let lookups = 0;
+    const firstLookup = Promise.withResolvers<string | undefined>();
     const keep = createMemberNoteKeeper({
-      squadForMember: (id) => (id === "atlas" ? current : undefined),
+      squadForMember: (id) => {
+        if (id !== "atlas") return undefined;
+        lookups += 1;
+        firstLookup.resolve(current.name);
+        return current;
+      },
       readHostConfig: () => ({ agents: { list: [{ id: "atlas", workspace }] } }),
     });
 
     const p1 = keep("atlas");
+    expect(await firstLookup.promise).toBe("Squad v1");
     current = testManifest("Squad v2", root);
     const p2 = keep("atlas");
     current = testManifest("Squad v3", root);
     const p3 = keep("atlas");
+    await Promise.resolve();
+    expect(lookups).toBe(1);
     await Promise.all([p1, p2, p3]);
+    expect(lookups).toBe(3);
 
     const [skill, agents, identity] = await Promise.all([
       fs.readFile(path.join(workspace, MEMBER_SKILL_PATH), "utf8"),

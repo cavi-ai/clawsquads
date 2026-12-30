@@ -366,7 +366,7 @@ describe("native Control UI plugin", () => {
     widget.dispose();
   });
 
-  it("rebuilds Workflows section when refreshLive transitions 0 -> N, adds, renames, and clears to 0", async () => {
+  it("refreshes workflows without dropping a pending run or rating draft", async () => {
     const { container } = createDom();
     const events = new EventEmitter();
     const baseSquad = {
@@ -375,7 +375,9 @@ describe("native Control UI plugin", () => {
       ephemerals: [], live: { cardsRunning: 0, cardsQueued: 0, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0 },
     };
     let currentWorkflows: Array<Record<string, unknown>> = [];
-    const request = vi.fn(async () => ({ squad: { ...baseSquad, workflows: currentWorkflows }, squads: [] }));
+    const start = Promise.withResolvers<{ started: string[] }>();
+    const request = vi.fn(async (method: string) => method === "clawsquads.workflow.start"
+      ? start.promise : { squad: { ...baseSquad, workflows: currentWorkflows }, squads: [] });
     const host = makeHost({
       request,
       onEvent(event: string, listener: (payload: unknown) => void) {
@@ -384,14 +386,13 @@ describe("native Control UI plugin", () => {
       },
     });
     const panel = mountSquadPanel(container, {
-      host, signal: new AbortController().signal, props: { agentId: "lead", sessionKey: "agent:lead:main" },
+      host, signal: new AbortController().signal, props: { agentId: "lead" },
     } as unknown as Parameters<typeof mountSquadPanel>[1]);
     const emitChange = (rev: number) => events.emit("plugin.workboard.changed", { epoch: "e1", cardsRevision: rev });
 
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(findByText(container, "Workflows")).toHaveLength(0);
 
-    // 0 -> 1 workflow
     currentWorkflows = [{
       id: "wf-a", name: "Alpha", stepCount: 1, waves: [["s1"]], hasApproval: false,
       latestGrade: { id: "g1", runNumber: 1, overallScore: 80, auditorModel: "m", impartiality: "x", scoredAt: 1 },
@@ -401,7 +402,6 @@ describe("native Control UI plugin", () => {
     const scoreInput = container.querySelector<HTMLInputElement>("input.cs-native-rate-score")!;
     expect(scoreInput).not.toBeNull();
 
-    // Grade update on unchanged shape preserves the existing input node
     currentWorkflows = [{
       ...currentWorkflows[0],
       latestGrade: { id: "g1", runNumber: 1, overallScore: 92, auditorModel: "m", impartiality: "x", scoredAt: 2 },
@@ -410,9 +410,11 @@ describe("native Control UI plugin", () => {
     await vi.waitFor(() => expect(findByText(container, "Audit 92/100")).toHaveLength(1));
     expect(container.querySelector("input.cs-native-rate-score")).toBe(scoreInput);
 
-    // Add second workflow and rename first
+    scoreInput.value = "86";
+    (findByText(container, "Run")[0] as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("clawsquads.workflow.start", { squadId: "studio", workflowId: "wf-a" }));
     currentWorkflows = [
-      { id: "wf-a", name: "Alpha v2", stepCount: 1, waves: [["s1"]], hasApproval: false },
+      { ...currentWorkflows[0], name: "Alpha v2" },
       { id: "wf-b", name: "Beta", stepCount: 2, waves: [["s1"], ["s2"]], hasApproval: true },
     ];
     emitChange(3);
@@ -420,8 +422,15 @@ describe("native Control UI plugin", () => {
     expect(findByText(container, "Alpha")).toHaveLength(0);
     expect(findByText(container, "Beta")).toHaveLength(1);
     expect(findByText(container, "Run")).toHaveLength(2);
+    const run = findByText(container, "Run")[0] as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    expect(container.textContent).toContain("Starting Alpha");
+    run.click();
+    expect(container.querySelector<HTMLInputElement>("input.cs-native-rate-score")?.value).toBe("86");
+    start.resolve({ started: ["s1"] });
+    await vi.waitFor(() => expect(run.disabled).toBe(false));
+    expect(request.mock.calls.filter(([method]) => method === "clawsquads.workflow.start")).toHaveLength(1);
 
-    // N -> 0 hides section and clears stale controls
     currentWorkflows = [];
     emitChange(4);
     await vi.waitFor(() => expect(findByText(container, "Beta")).toHaveLength(0));

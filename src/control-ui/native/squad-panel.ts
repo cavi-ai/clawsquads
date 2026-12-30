@@ -4,13 +4,14 @@ import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusRespon
 import { acceptRequest, assignmentSession, createWorkFeedback, workSection } from "./session-work.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
+import { workflowsSection } from "./workflows-section.js";
 
 type WorkboardChange = { epoch: string; cardsRevision: number };
 
 type SquadViewContext = ControlUiViewContext<{ agentId?: string; sessionKey?: string }>;
 
 /** What a section of the panel reads from the mounted view. */
-type SquadPanelView = {
+export type SquadPanelView = {
   /** The view context as it is now; the host replaces it on update. */
   readonly ctx: SquadViewContext;
   /** The number of the load in progress. */
@@ -263,154 +264,6 @@ function ephemeralsSection(squad: SquadPayload): HTMLElement {
   return details;
 }
 
-function gradeChipText(wf: SquadPayload["workflows"][number]): string {
-  if (!wf.latestGrade) return "";
-  return `Audit ${wf.latestGrade.overallScore}/100${wf.latestGrade.userScore !== undefined ? ` · You ${wf.latestGrade.userScore}/100` : ""}`;
-}
-
-function workflowShape(workflows: SquadPayload["workflows"]): string {
-  return JSON.stringify(workflows.map((wf) => [wf.id, wf.name, wf.stepCount ?? wf.waves.reduce((s, w) => s + w.length, 0), Boolean(wf.hasApproval)]));
-}
-
-/** The squad's workflows, each with Grade and Run, and a rating form once it has a grade. */
-function workflowsSection(view: SquadPanelView, squad: SquadPayload, refresh: () => void, wfCard = el("section", "cs-native-card")) {
-  wfCard.hidden = !squad.workflows.length;
-  const shape = workflowShape(squad.workflows);
-  if (!squad.workflows.length) {
-    wfCard.replaceChildren();
-    return { element: wfCard, updateAccess() {}, update: (workflows: SquadPayload["workflows"]) => workflowShape(workflows) === shape };
-  }
-  wfCard.replaceChildren(el("h3", "cs-native-section-title", "Workflows"));
-  const wfList = el("ul", "cs-native-list");
-  const wfStatus = el("p", "cs-native-status"); wfStatus.setAttribute("role", "status");
-  const controls: Array<{ wfId: string; gradeBtn: HTMLButtonElement; runBtn: HTMLButtonElement; chip: HTMLElement; rateSlot: HTMLElement; gradeId?: string; score?: HTMLInputElement; comment?: HTMLInputElement; save?: HTMLButtonElement }> = [];
-  const mountRate = (slot: HTMLElement, wf: SquadPayload["workflows"][number], ctrl: (typeof controls)[number]) => {
-    const g = wf.latestGrade;
-    if (!g) { slot.replaceChildren(); ctrl.gradeId = ctrl.score = ctrl.comment = ctrl.save = undefined; return; }
-    if (ctrl.gradeId === g.id && ctrl.score && ctrl.comment && ctrl.save) {
-      if (document.activeElement !== ctrl.score) ctrl.score.value = g.userScore !== undefined ? String(g.userScore) : "";
-      if (document.activeElement !== ctrl.comment) ctrl.comment.value = g.userComment ?? "";
-      ctrl.score.disabled = ctrl.comment.disabled = !view.ctx.host.connection.canWrite; ctrl.save.hidden = !view.ctx.host.connection.canWrite;
-      return;
-    }
-    const rateForm = el("form", "cs-native-rate-form");
-    const scoreInput = el("input", "cs-native-input cs-native-rate-score");
-    scoreInput.type = "number"; scoreInput.min = "0"; scoreInput.max = "100"; scoreInput.step = "0.1"; scoreInput.placeholder = "Your score (0-100)";
-    scoreInput.setAttribute("aria-label", `Your optional score for ${wf.name}`);
-    if (g.userScore !== undefined) scoreInput.value = String(g.userScore);
-    const commentInput = el("input", "cs-native-input");
-    commentInput.type = "text"; commentInput.placeholder = "Optional note for future audits…";
-    commentInput.setAttribute("aria-label", `Optional comment for ${wf.name}`);
-    if (g.userComment) commentInput.value = g.userComment;
-    const saveRate = el("button", "cs-native-btn cs-native-btn--sm", "Save"); saveRate.type = "submit";
-    scoreInput.disabled = commentInput.disabled = !view.ctx.host.connection.canWrite; saveRate.hidden = !view.ctx.host.connection.canWrite;
-    rateForm.append(scoreInput, commentInput, saveRate);
-    rateForm.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      if (saveRate.disabled || !view.ctx.host.connection.canWrite) return;
-      const seq = view.runSeq; saveRate.disabled = true; wfStatus.classList.remove("cs-native-status--error");
-      try {
-        const rawScore = scoreInput.value.trim();
-        await view.ctx.host.request("clawsquads.workflow.rate", { squadId: squad.id, gradeId: g.id, score: rawScore ? Number(rawScore) : null, comment: commentInput.value.trim() || null });
-        if (!view.isCurrent(seq)) return;
-        wfStatus.textContent = `Saved rating for ${wf.name}.`; refresh();
-      } catch (error) {
-        if (!view.isCurrent(seq)) return;
-        wfStatus.classList.add("cs-native-status--error"); wfStatus.textContent = errorText(error, "Could not save rating.");
-      } finally { saveRate.disabled = false; }
-    });
-    slot.replaceChildren(rateForm);
-    ctrl.gradeId = g.id; ctrl.score = scoreInput; ctrl.comment = commentInput; ctrl.save = saveRate;
-  };
-  for (const wf of squad.workflows) {
-    const li = el("li", "cs-native-list-item");
-    const meta = el("div", "cs-native-wf-info");
-    const count = wf.stepCount ?? wf.waves.reduce((sum, wave) => sum + wave.length, 0);
-    const chip = el("span", "cs-native-chip cs-native-chip--accent", gradeChipText(wf));
-    chip.hidden = !wf.latestGrade;
-    meta.append(el("strong", "cs-native-member-name", wf.name), el("span", "cs-native-muted", `${count} step${count === 1 ? "" : "s"}${wf.hasApproval ? " · approval gate" : ""}`), chip);
-    const wfActions = el("div", "cs-native-member-actions");
-    const gradeBtn = el("button", "cs-native-btn cs-native-btn--sm", "Grade");
-    gradeBtn.type = "button";
-    gradeBtn.hidden = !view.ctx.host.connection.canWrite;
-    gradeBtn.addEventListener("click", async () => {
-      if (gradeBtn.disabled || !view.ctx.host.connection.canWrite) return;
-      const seq = view.runSeq;
-      gradeBtn.disabled = true;
-      wfStatus.classList.remove("cs-native-status--error");
-      wfStatus.textContent = `Auditing ${wf.name} with elite impartial model…`;
-      try {
-        await view.ctx.host.request("clawsquads.workflow.grade", { squadId: squad.id, workflowId: wf.id });
-        if (!view.isCurrent(seq)) return;
-        wfStatus.textContent = `Graded ${wf.name}.`;
-        refresh();
-      } catch (error) {
-        if (!view.isCurrent(seq)) return;
-        wfStatus.classList.add("cs-native-status--error");
-        wfStatus.textContent = errorText(error, "Could not grade workflow.");
-      } finally {
-        gradeBtn.disabled = false;
-      }
-    });
-    const runBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", "Run");
-    runBtn.type = "button";
-    runBtn.hidden = !view.ctx.host.connection.canWrite;
-    runBtn.addEventListener("click", async () => {
-      if (runBtn.disabled || !view.ctx.host.connection.canWrite) return;
-      const seq = view.runSeq;
-      runBtn.disabled = true;
-      wfStatus.classList.remove("cs-native-status--error");
-      wfStatus.textContent = `Starting ${wf.name}…`;
-      try {
-        const origin = await assignmentSession(view.ctx.host, view.ctx.props);
-        if (!view.isCurrent(seq)) return;
-        if (!view.ctx.host.connection.canWrite) throw new Error("You no longer have access to start workflows.");
-        const result = await view.ctx.host.request<WorkflowStartResponse>("clawsquads.workflow.start", { squadId: squad.id, workflowId: wf.id, ...origin });
-        if (!view.isCurrent(seq)) return;
-        showWorkflowStart(wfStatus, result);
-        refresh();
-      } catch (error) {
-        if (!view.isCurrent(seq)) return;
-        wfStatus.classList.add("cs-native-status--error");
-        wfStatus.textContent = errorText(error, "Could not start workflow.");
-      } finally {
-        runBtn.disabled = false;
-      }
-    });
-    wfActions.append(gradeBtn, runBtn);
-    li.append(meta, wfActions);
-    const rateSlot = el("div");
-    const ctrl: (typeof controls)[number] = { wfId: wf.id, gradeBtn, runBtn, chip, rateSlot };
-    mountRate(rateSlot, wf, ctrl);
-    controls.push(ctrl);
-    wfList.append(li, rateSlot);
-  }
-  wfCard.append(wfList, wfStatus);
-  const updateAccess = () => {
-    const canWrite = view.ctx.host.connection.canWrite;
-    for (const c of controls) {
-      c.gradeBtn.hidden = c.runBtn.hidden = !canWrite;
-      if (c.score && c.comment && c.save) { c.score.disabled = c.comment.disabled = !canWrite; c.save.hidden = !canWrite; }
-    }
-  };
-  return {
-    element: wfCard,
-    updateAccess,
-    update(workflows: SquadPayload["workflows"]) {
-      if (workflowShape(workflows) !== shape) return false;
-      for (const c of controls) {
-        const wf = workflows.find((item) => item.id === c.wfId);
-        if (!wf) continue;
-        c.chip.textContent = gradeChipText(wf);
-        c.chip.hidden = !wf.latestGrade;
-        mountRate(c.rateSlot, wf, c);
-      }
-      updateAccess();
-      return true;
-    },
-  };
-}
-
 /** The quick-assign form: one task for one member. */
 function assignSection(view: SquadPanelView, squad: SquadPayload, refresh: () => void) {
   const assignForm = el("form", "cs-native-card cs-native-assign");
@@ -605,7 +458,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
           roster = membersSection(view, result.squad, roster.element);
           assignment?.updateMembers(result.squad.members);
         } else assignment?.updateAccess();
-        if (workflows && !workflows.update(result.squad.workflows)) workflows = workflowsSection(view, result.squad, requestRefresh, workflows.element);
+        workflows?.update(result.squad.workflows);
         if (designerEl) designerEl.hidden = !ctx.host.connection.canWrite;
         renderLive(result.squad);
       }
