@@ -184,9 +184,6 @@ function registerPanelDescriptors(api: OpenClawPluginApi): void {
     label: "ClawSquads",
     group: "control",
     path: PANEL_PATH,
-    // "workflow" is a built-in host sidebar icon (ui/src/components/icons.ts) that does not
-    // collide with the People route's "users" icon.
-    icon: "workflow",
   });
   api.session.controls.registerControlUiDescriptor({
     id: "squad-overview",

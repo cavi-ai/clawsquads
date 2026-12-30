@@ -253,7 +253,7 @@ describe("plugin entry", () => {
     const registered = register();
     expect(registered.httpRoutes).toContain("/plugins/clawsquads/panel");
     expect(registered.controlUi).toEqual([
-      { id: "clawsquads", surface: "tab", label: "ClawSquads", group: "control", path: "/plugins/clawsquads/panel", icon: "workflow" },
+      { id: "clawsquads", surface: "tab", label: "ClawSquads", group: "control", path: "/plugins/clawsquads/panel" },
       { id: "squad-overview", surface: "widget", label: "Squad overview", requiredScopes: ["operator.read"] },
       { id: "workflow-dag", surface: "widget", label: "Workflow DAG", requiredScopes: ["operator.read"] },
     ]);

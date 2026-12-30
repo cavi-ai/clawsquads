@@ -8,6 +8,8 @@ import { mountSquadPanel } from "../../src/control-ui/native/squad-panel.js";
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const noop = () => () => {};
+const ignoredUiRegistrations = { registerNoticeView: noop, registerNavigation: noop };
 
 type FakeNode = {
   tagName: string;
@@ -149,14 +151,13 @@ describe("native Control UI plugin", () => {
       const payload = (id: string) => ({
         squad: { id, name: id, members: [], workflows: [] },
       });
-      const noop = () => () => {};
       const host = {
         connection: { canWrite: true, canGrant: true },
         onEvent: noop,
         request: (_method: string, params: { squadId: string }) =>
           params.squadId === "First squad" ? oldReply : Promise.resolve(payload(params.squadId)),
         ui: {
-          registerNoticeView: noop,
+          ...ignoredUiRegistrations,
           registerPanel: noop,
           registerAccessory: noop,
           registerWidget: (widget: { id: string; mount: Function }) => {
@@ -198,12 +199,11 @@ describe("native Control UI plugin", () => {
         native: { id: "openclaw", label: "OpenClaw Native", tokens: { bg: "#0b0d12", gold: "#5b8cff" }, shape: { radius: "md" } },
         camp: { id: "campfire", label: "Campfire", tokens: { bg: "#120e24", gold: "#ffc857" }, shape: { radius: "lg" } },
       };
-      const noop = () => () => {};
       const host = {
         connection: { canWrite: true, canGrant: true },
         onEvent: noop,
         request: (_method: string, params: { squadId: string }) => Promise.resolve({ squad: { id: params.squadId, name: params.squadId, members: [], workflows: [], skin: skins[params.squadId] } }),
-        ui: { registerPanel: noop, registerAccessory: noop, registerNoticeView: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
+        ui: { ...ignoredUiRegistrations, registerPanel: noop, registerAccessory: noop, registerWidget: (widget: { id: string; mount: Function }) => { widgets.set(widget.id, widget.mount); return () => widgets.delete(widget.id); } },
       } as unknown as ControlUiHost;
       const dispose = activate(host);
       const container = makeNode("div");
@@ -225,7 +225,7 @@ describe("native Control UI plugin", () => {
     }
   });
 
-  it("registers Squad panel, header chip, and dashboard widgets, and dispatches dashboard.design", async () => {
+  it("registers ClawSquads navigation, Squad panel, header chip and dashboard widgets, and dispatches dashboard.design", async () => {
     const prevDoc = globalThis.document;
     globalThis.document = {
       createElement: (tag: string) => makeNode(tag),
@@ -236,6 +236,8 @@ describe("native Control UI plugin", () => {
       const accessories = new Map<string, { id: string; placement: string; mount: Function }>();
       const widgets = new Map<string, { id: string; label: string; mount: Function }>();
       const requests: Array<{ method: string; params?: Record<string, unknown> }> = [];
+      const unregisterNavigation = vi.fn();
+      const registerNavigation = vi.fn(() => unregisterNavigation);
       let approvedOnce = false;
       const events = new EventEmitter();
 
@@ -318,7 +320,7 @@ describe("native Control UI plugin", () => {
           open: vi.fn(),
         },
         ui: {
-          registerNoticeView: () => () => {},
+          registerNavigation,
           registerPanel: (p: { id: string; label: string; icon?: string; mount: Function }) => {
             panels.set(p.id, p);
             return () => panels.delete(p.id);
@@ -337,9 +339,12 @@ describe("native Control UI plugin", () => {
       } as unknown as ControlUiHost;
 
       const dispose = activate(host);
+      expect(registerNavigation).toHaveBeenCalledExactlyOnceWith({
+        id: "clawsquads", label: "ClawSquads", page: { id: "clawsquads" },
+      });
       expect(panels.has("squad")).toBe(true);
       expect(panels.get("squad")?.label).toBe("Squad");
-      expect(panels.get("squad")?.icon).toBe("workflow");
+      expect(panels.get("squad")?.icon).toBeUndefined();
       expect(accessories.get("squad-chip")?.placement).toBe("session-header");
       expect([...widgets.keys()].sort()).toEqual(["squad-overview", "workflow-dag"]);
 
@@ -440,6 +445,7 @@ describe("native Control UI plugin", () => {
       handle.dispose();
       expect(events.listenerCount(event)).toBe(0);
       dispose();
+      expect(unregisterNavigation).toHaveBeenCalledOnce();
     } finally {
       globalThis.document = prevDoc;
     }
@@ -450,7 +456,6 @@ describe("native Control UI plugin", () => {
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
     try {
       const panels = new Map<string, { mount: Function }>();
-      const noop = () => () => {};
       const request = vi.fn(async () => ({
         matched: true, agentId: "writer", squads: [],
         squad: {
@@ -463,7 +468,7 @@ describe("native Control UI plugin", () => {
         },
       }));
       const host = { request, connection: { canGrant: true, canWrite: true }, onEvent: noop, ui: {
-        registerNoticeView: noop,
+        ...ignoredUiRegistrations,
         registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
         registerAccessory: noop, registerWidget: noop,
       } } as unknown as ControlUiHost;
@@ -491,7 +496,6 @@ describe("native Control UI plugin", () => {
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
     try {
       const panels = new Map<string, { mount: Function }>();
-      const noop = () => () => {};
       const events = new EventEmitter();
       let pending = true;
       const request = vi.fn(async () => ({
@@ -507,7 +511,7 @@ describe("native Control UI plugin", () => {
         events.on(event, listener);
         return () => events.off(event, listener);
       }, ui: {
-        registerNoticeView: noop,
+        ...ignoredUiRegistrations,
         registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
         registerAccessory: noop, registerWidget: noop,
       } } as unknown as ControlUiHost;
@@ -539,7 +543,6 @@ describe("native Control UI plugin", () => {
     globalThis.document = { createElement: (tag: string) => makeNode(tag) } as unknown as Document;
     try {
       const panels = new Map<string, { mount: Function }>();
-      const noop = () => () => {};
       const host = {
         onEvent: noop,
         connection: { canWrite: true, canGrant: true },
@@ -560,7 +563,7 @@ describe("native Control UI plugin", () => {
         })),
         sessions: { create: vi.fn(), open: vi.fn() },
         ui: {
-          registerNoticeView: noop,
+          ...ignoredUiRegistrations,
           registerPanel: (p: { id: string; mount: Function }) => { panels.set(p.id, p); return noop(); },
           registerAccessory: noop,
           registerWidget: noop,
@@ -621,7 +624,7 @@ describe("native Control UI plugin", () => {
         }),
         sessions: { open: vi.fn(), create: vi.fn() },
         ui: {
-          registerNoticeView: () => () => {},
+          ...ignoredUiRegistrations,
           registerPanel: () => () => {},
           registerAccessory: () => () => {},
           registerWidget: (w: { id: string; label: string; mount: Function }) => {

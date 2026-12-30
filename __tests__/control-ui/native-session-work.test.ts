@@ -42,7 +42,7 @@ it.runIf(process.env.CI || process.env.CLAWSQUADS_BROWSER === "1")("fills OpenCl
             if (method === "clawsquads.card.approve") document.body.dataset.decision = JSON.stringify({ method, params });
             return {matched: true, squad, squads: [{id: squad.id, name: squad.name}]};
           },
-          ui: {registerAccessory: noop, registerWidget: noop, registerNoticeView: noop,
+          ui: {registerNavigation: noop, registerAccessory: noop, registerWidget: noop, registerNoticeView: noop,
             registerPanel(panel) {
               const handle = panel.mount(document.querySelector("[data-plugin-view-root]"), {
                 host, signal: new AbortController().signal, props: {sessionKey: "agent:editor:main", agentId: "editor"}

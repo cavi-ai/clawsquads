@@ -47,6 +47,7 @@ describe("native Control UI notice view", () => {
     const registerNoticeView = vi.fn(() => () => {});
     const host = {
       ui: {
+        registerNavigation: vi.fn(() => () => {}),
         registerPanel: vi.fn(() => () => {}),
         registerAccessory: vi.fn(() => () => {}),
         registerWidget: vi.fn(() => () => {}),
