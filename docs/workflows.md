@@ -134,14 +134,14 @@ openclaw clawsquads workflow schedule --squad <squad-id> --workflow <workflow-id
 openclaw clawsquads workflow unschedule --squad <squad-id> --workflow <workflow-id>
 ```
 
-Use one of `--cron`, `--every` or `--at`. `--tz` applies to `--cron` and `--at`. `--disabled` saves the automation switched off. The host automation starts the workflow with the configured engine, or Workboard when no engine is configured. Removing the workflow or changing its configured engine removes its stale automation.
+Use one of `--cron`, `--every` or `--at`. `--tz` applies to `--cron` and `--at`. `--disabled` saves the automation switched off. The host automation starts the workflow with the engine selected when you schedule it, defaulting to Workboard. ClawSquads removes the schedule when an edit or manifest history operation removes the workflow or changes its effective engine. If you edit `squad.json` directly, run `workflow unschedule` for a removed workflow or run `workflow schedule` again after changing its engine.
 
 ## Grade and improve
 
 Every finished card is recorded in the local ledger. To improve a workflow:
 
 1. **Grade** a completed run with an isolated auditor model: `workflow grade --squad <id> --workflow <id> [--run <n>] [--auditor-model <model>]`. By default the plugin picks a capable model from a different provider than the squad's, honoring local-only routing.
-2. **Review** with `workflow grades --squad <id> [--workflow <id>] [--limit <n>]`, and add your own score or comment with `workflow rate --grade <id>`.
+2. **Review** with `workflow grades --squad <id> [--workflow <id>] [--limit <n>]`, and add your own rating with `workflow rate --grade <id> [--score <0-100>] [--comment "<text>"]`. Provide a score, a comment, or both.
 3. **Draft and apply** a suggested change. Review the pending diff in **Workflows → Workshop**, then select **Apply** or **Discard** (`workshop list|show|apply|discard --squad <id> [--id <item>]`). Only the matching saved revision counts as applied.
 4. **Re-run** the same brief and compare returns, time, tokens and cost by step in **Results → Run Records**, or use `ledger record --squad <id> --workflow <id> --md`. Use `--html <file>` to save a report.
 

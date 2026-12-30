@@ -87,4 +87,4 @@ Standing members can store a provider-agnostic `voice` (`voiceId`, and optionall
 
 ## Skill workshop
 
-On a finished card, select **Save as skill for <member>** to use Skill Workshop, or **Save as project skill** when the card is linked to a project. Grade a completed run in **Workflows → Workflow DAG**. In **Workflows → Workshop**, review pending proposals and skill changes. **Squad settings** shows the squad version and the history of manifest changes, with **Restore** and **Undo the last change**.
+On a finished card, select **Save as skill for &lt;member&gt;** to use Skill Workshop, or **Save as project skill** when the card is linked to a project. Grade a completed run in **Workflows → Workflow DAG**. In **Workflows → Workshop**, review pending proposals and skill changes. **Squad settings** shows the squad version and the history of manifest changes, with **Restore** and **Undo the last change**.

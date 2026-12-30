@@ -34,7 +34,7 @@ Squad-member tools resolve the caller from the host's agent identity and scope a
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
 | `squad_workflow_propose` | `workflow` (`id`, optional `name`, `goal`, `project`, and `steps`), optional `squad`, `agentId` | Submit a workflow for your squad. A coordinator's submission is saved at once; other members' submissions wait for the operator (the squad's workflow mode can also save standing members' submissions at once). A change that removes an approval from a saved workflow waits for the operator in the Workshop. Resubmitting an existing id replaces that workflow. No agent tool deletes a workflow. |
-| `squad_workflow_run` | `workflowId?`, `agentId?`, `approve?`, Direct `runId?` and `stepId?`, or Lobster `token?` or `approvalId?` | List saved workflows by omitting `workflowId`. Only the coordinator can start or advance a run in a direct operator conversation. To resume or cancel a paused Direct or Lobster checkpoint, pass its identifiers and `approve: true` or `approve: false`. |
+| `squad_workflow_run` | `workflowId?`, `agentId?`, `approve?`, Direct `runId?` and `stepId?`, or Lobster `token?` or `approvalId?` | List saved workflows by omitting `workflowId`. Only the coordinator can start or advance a run in a direct operator conversation. If OpenClaw has an active approval prompt for the checkpoint, answer it directly. Otherwise, to resume or cancel a paused Direct or Lobster checkpoint, pass its identifiers and `approve: true` or `approve: false`. |
 
 Each step has an `id`, a `title` (≤ 120 chars), and a `runner` (an owned or authorized shared standing member, or an ephemeral profile for a manual step). Optional fields include `needs`, `notes`, `priority`, `approval`, `ephemeral`, `ephemeralMode`, `inputs`, `outputs`, and `check`. See [Workflows](./workflows.md#steps) for their meanings and constraints.
 
@@ -53,10 +53,10 @@ Each step has an `id`, a `title` (≤ 120 chars), and a `runner` (an owned or au
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
 | `squad_memory_store` | `text`, optional `shared`, `domainShared`, `tags` (string[]), `source`, `agentId` | Save a durable fact. Default scope is your own memory; `shared` writes squad-wide, `domainShared` writes to your domain. Storing the same text twice updates one fact. |
-| `squad_memory_recall` | `query`, optional `shared`, `domainShared`, `limit` (1–100), `agentId` | Keyword search. You always see squad-wide facts, your domain's facts and your own, never another member's. `shared` restricts to squad-wide facts. |
+| `squad_memory_recall` | `query`, optional `shared`, `domainShared`, `limit` (1–100), `agentId` | Keyword search. By default, local results can include squad-wide facts, your domain's facts and your own. `shared` limits local results to squad-wide facts. |
 | `squad_memory_forget` | `id`, optional `agentId` | Remove a fact by the id shown in brackets at the start of a `squad_memory_recall` line. You can forget your own facts and facts shared with your domain or the squad. |
 
-Without a host-identified caller, recall requires `shared: true` and searches squad-wide facts only. Store and forget require a host-identified caller.
+Without a host-identified caller, recall requires `shared: true` and limits the local search to squad-wide facts. With the `obsidian-vault` adapter, non-guest recalls can return read-only vault results even with `shared: true`. Store and forget require a host-identified caller.
 
 ### Swarm
 
@@ -88,7 +88,7 @@ ClawSquads registers Gateway methods for operator interfaces. The dashboard bind
 | `clawsquads.dashboard.seed` | write | `squadId`, `sessionKey?`, `force?` | Create the squad's starter dashboard tab and widgets (same as `dashboard seed`). `UNAVAILABLE` when the host cannot place them. |
 | `clawsquads.openshell.verify` | admin | `squadId`, `memberId` | Run the isolated OpenShell check for a provisioned, managed member and return `{ squadId, memberId, sandbox, policyHash }`. Returns `INVALID_REQUEST` unless the member is provisioned with per-session isolation on OpenShell, or `UNAVAILABLE` when OpenShell cannot confirm the policy. |
 
-For a Workboard approval, pass `stepId`, `cardId`, `run` (≥ 1), `revision`, and `updatedAt` from the current gate. For a Direct checkpoint, pass `runId` and the step when needed. For Lobster, pass `token` or `approvalId`. For LangGraph, pass `threadId`, `stepId`, and any returned interrupt ID as `approvalId`. Use `engine` to select the adapter explicitly. The default decision is approval. Pass `approved: false` to decline or `cancel: true` to cancel where the adapter supports cancellation.
+If OpenClaw has an active approval prompt for the checkpoint, answer it directly. When there is no active prompt, use `clawsquads.workflow.approve`. For a Workboard approval, pass `stepId`, `cardId`, `run` (≥ 1), `revision`, and `updatedAt` from the current gate. For a Direct checkpoint, pass `runId` and the step when needed. For Lobster, pass `token` or `approvalId`. For LangGraph, pass `threadId`, `stepId`, and any returned interrupt ID as `approvalId`. Use `engine` to select the adapter explicitly. The default decision is approval. Pass `approved: false` to decline or `cancel: true` to cancel where the adapter supports cancellation.
 
 ## HTTP routes
 
