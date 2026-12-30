@@ -488,26 +488,30 @@ export function renderModelSuggestPanel() {
     '<button type="button" class="btn ghost sm" data-ms-dismiss="1"' + (ms.busy ? " disabled" : "") + ">Dismiss</button>" +
     "</div></div>";
 }
+/** Starts the shared model-suggestion request for the current squad. */
+export function startModelSuggest() {
+  var msSquad = SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.id;
+  if (!msSquad || (state.modelSuggest && state.modelSuggest.squad === msSquad && (state.modelSuggest.loading || state.modelSuggest.busy))) return;
+  var request = { squad: msSquad, loading: true, busy: false, error: "", data: null, selected: {}, appliedMsg: "" };
+  state.modelSuggest = request;
+  render();
+  void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "model-suggest", args: {} }, "select").then(function (res) {
+    if (modelSuggestFor() !== request) return;
+    if (!res || !res.ok) {
+      state.modelSuggest = { squad: msSquad, loading: false, busy: false, error: (res && res.errors && res.errors.join(" ")) || "Could not load model suggestions.", data: null, selected: {}, appliedMsg: "" };
+      render();
+      return;
+    }
+    var sel = Object.create(null);
+    var list = Array.isArray(res.suggestions) ? res.suggestions : [];
+    for (var mi = 0; mi < list.length; mi++) sel[list[mi].id] = true;
+    state.modelSuggest = { squad: msSquad, loading: false, busy: false, error: "", data: res, selected: sel, appliedMsg: "" };
+    render();
+  });
+}
 export function modelSuggestClick(ev) {
   if (ev.target.closest("[data-model-suggest]")) {
-    var msSquad = SNAPSHOT && SNAPSHOT.squad && SNAPSHOT.squad.id;
-    if (!msSquad || (state.modelSuggest && state.modelSuggest.squad === msSquad && (state.modelSuggest.loading || state.modelSuggest.busy))) return true;
-    var request = { squad: msSquad, loading: true, busy: false, error: "", data: null, selected: {}, appliedMsg: "" };
-    state.modelSuggest = request;
-    render();
-    void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "model-suggest", args: {} }, "select").then(function (res) {
-      if (modelSuggestFor() !== request) return;
-      if (!res || !res.ok) {
-        state.modelSuggest = { squad: msSquad, loading: false, busy: false, error: (res && res.errors && res.errors.join(" ")) || "Could not load model suggestions.", data: null, selected: {}, appliedMsg: "" };
-        render();
-        return;
-      }
-      var sel = Object.create(null);
-      var list = Array.isArray(res.suggestions) ? res.suggestions : [];
-      for (var mi = 0; mi < list.length; mi++) sel[list[mi].id] = true;
-      state.modelSuggest = { squad: msSquad, loading: false, busy: false, error: "", data: res, selected: sel, appliedMsg: "" };
-      render();
-    });
+    startModelSuggest();
     return true;
   }
   var msToggle = ev.target.closest("[data-ms-toggle]");

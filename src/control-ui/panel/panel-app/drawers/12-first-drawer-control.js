@@ -17,7 +17,7 @@ import { fetchDiscoverEphemerals } from "../workflows/07-render-scan-skills.js";
 import { reconcileWorkflowResults, workflowCardIdMap, workflowCardStatusMap, workflowGraphSvg } from "../workflows/07c-workflow-width-for-chars.js";
 import { fetchMcpServers } from "../workflows/07d-mcp-profiler.js";
 import { workflowPickedIndex } from "../workflows/08-render-workflow-card.js";
-import { renderStaffingHealthView } from "../squad/08b-team-check-model.js";
+import { renderStaffingHealthView } from "../squad/08c-health-fixes.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
 import { renderDrawer, renderSelect } from "../forms/09b-restyle-card-markup.js";
 import { renderCabinet, renderResults, renderWorkflowsView } from "../results/10a-render-roi-strip.js";
@@ -215,7 +215,7 @@ function drawerKeyOf(s) {
   if (!(s.node || s.add || s.move || s.cardView)) return "";
   return (s.node || "") + "|" + (s.add || "") + "|" + (s.move || "") + "|" + (s.cardView || "");
 }
-var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
+var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-health-fix", "data-health-remove-eph", "data-health-suggest-models", "data-open-staffing", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
 function escCss(val) {
   return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(val) : String(val).replace(/["\\]/g, "\\$&");
 }

@@ -41,7 +41,7 @@ function syncFindings(findings, code) {
  * (register.ts's syncDoctorFields forwards only an existing memory tree), so it reads "nothing to sync yet". The Reconcile button posts the
  * "reconcile" action (busy/result shape as runSyncBoardAction); reconcile only creates, so orphans stay findings for the operator.
  */
-function renderSyncBlock() {
+export function renderSyncBlock() {
   if (SNAPSHOT.syncPending) {
     return (
       '<div class="syncblock"><span class="lbl">Sync</span>' +
@@ -129,6 +129,37 @@ export function staffingChecksModel(snapshot, idleMembers) {
   for (var check of idleMembers || []) out.push({ kind: "idle-member", ...check });
   return out;
 }
+export function renderStaffingCheckItems(checks) {
+  if (!checks || !checks.length) return "";
+  var rows = "";
+  for (var i = 0; i < checks.length; i++) {
+    var c = checks[i];
+    var acts = [];
+    if (c.kind === "broad-lead-tools") {
+      if (c.memberId) acts.push('<button type="button" class="btn ghost sm" data-goto="/node=' + esc(encodeURIComponent(c.memberId)) + '">Edit ' + esc(c.memberId) + "</button>");
+      acts.push('<button type="button" class="btn ghost sm" data-goto="/add=mcp">Profile MCP</button>');
+    } else if (c.kind === "model-assignment") {
+      acts.push('<button type="button" class="btn sm" data-health-suggest-models="1">Suggest models</button>');
+      acts.push('<button type="button" class="btn ghost sm" data-subtab="members:roster">Open Roster</button>');
+    } else if (c.memberId) {
+      acts.push('<button type="button" class="btn ghost sm" data-goto="/node=' + esc(encodeURIComponent(c.memberId)) + '">Open ' + esc(c.memberId) + "</button>");
+      acts.push('<button type="button" class="btn ghost sm" data-chat-member="' + esc(c.memberId) + '">Open chat</button>');
+    }
+    rows +=
+      '<div class="health-item">' +
+      '<div class="health-item-body"><strong>' + esc(c.title) + '</strong><span class="health-msg">' + esc(c.detail) + "</span></div>" +
+      (acts.length ? '<div class="health-item-acts">' + acts.join("") + "</div>" : "") +
+      "</div>";
+  }
+  return (
+    '<article class="health-group warn" data-health-code="staffing-checks">' +
+    '<div class="health-group-head"><div class="health-group-meta">' +
+    '<div class="health-group-title">Staffing checks<span class="health-group-count">' + checks.length + "</span></div>" +
+    '<p class="health-group-hint">Role, model, and idle-member checks derived from the current roster.</p>' +
+    "</div></div>" +
+    '<div class="health-items">' + rows + "</div></article>"
+  );
+}
 function renderStaffingChecks() {
   var checks = staffingChecksModel(SNAPSHOT, state.live?.idleMembers);
   if (!checks.length) return "";
@@ -141,32 +172,6 @@ function renderStaffingChecks() {
     rows += '<div class="warn staffing-check"><strong>' + esc(c.title) + "</strong> — " + esc(c.detail) + act + "</div>";
   }
   return '<div class="staffing-checks"><span class="lbl">Staffing &amp; health</span>' + rows + "</div>";
-}
-/** Dedicated Members → Staffing & Health view: expanded Team Check, staffing checks, and sync controls. */
-export function renderStaffingHealthView() {
-  var model = teamCheckModel(SNAPSHOT.doctor);
-  var otherWarns = [];
-  for (var k = 0; k < model.warns.length; k++) {
-    var code = model.warns[k].code;
-    if (code !== "board-sync" && code !== "memory-sync") otherWarns.push(model.warns[k]);
-  }
-  var staffing = staffingChecksModel(SNAPSHOT, state.live && state.live.idleMembers);
-  var summary =
-    '<div class="staffing-view-summary" aria-label="Health summary">' +
-    '<div class="staffing-stat ' + (model.errors.length ? "err" : "ok") + '"><b>' + model.errors.length + "</b><small>" + (model.errors.length === 1 ? "Problem" : "Problems") + "</small></div>" +
-    '<div class="staffing-stat ' + (otherWarns.length ? "warn" : "ok") + '"><b>' + otherWarns.length + "</b><small>" + (otherWarns.length === 1 ? "Doctor note" : "Doctor notes") + "</small></div>" +
-    '<div class="staffing-stat ' + (staffing.length ? "warn" : "ok") + '"><b>' + staffing.length + "</b><small>" + (staffing.length === 1 ? "Staffing check" : "Staffing checks") + "</small></div>" +
-    "</div>";
-  var lines = "";
-  for (var i = 0; i < model.errors.length; i++) lines += teamCheckLine("err", model.errors[i]);
-  for (var j = 0; j < otherWarns.length; j++) lines += teamCheckLine("warn", otherWarns[j]);
-  var healthy = !model.errors.length && !otherWarns.length && !staffing.length
-    ? '<p class="dim">No problems or staffing warnings right now.</p>'
-    : "";
-  return (
-    '<section class="panel staffing-view-panel"><h2>Staffing &amp; Health</h2>' +
-    summary + healthy + lines + renderStaffingChecks() + renderSyncBlock() + "</section>"
-  );
 }
 /** TEAM CHECK: errors render open; warnings collapse into "N notes", excluding board-sync/memory-sync (SYNC shows those).
  * The strip always renders for a configured squad: SYNC's lines and the Reconcile button are a standing status. */
@@ -194,6 +199,9 @@ export function renderTeamCheck() {
     html += teamCheckLine("warn", w);
   }
   html += typeof renderStaffingChecks === "function" ? renderStaffingChecks() : "";
+  if (model.errors.length + otherWarns.length + staffing.length > 0) {
+    html += '<div class="teamcheck-fix-link"><button type="button" class="btn ghost sm" data-open-staffing="1">Open Staffing &amp; Health</button></div>';
+  }
   html += renderSyncBlock();
   return html + "</details>";
 }
