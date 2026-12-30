@@ -6,14 +6,14 @@ order: 60
 
 # Workflows
 
-A workflow is a named graph of steps. Each step names one standing runner. The Workboard engine creates a linked card per runnable step, and the Direct engine starts agent sessions. `needs` edges define the order; steps with no unmet dependencies can run in parallel. Workflows live in the manifest's `workflows` array ([Manifest](manifest.md#workflows)).
+A workflow is a named graph of steps. The Workboard engine creates a linked card per runnable step, and the Direct engine starts agent sessions. `needs` edges define the order. Steps with no unmet dependencies can run in parallel. Workflows live in the manifest's `workflows` array ([Manifest](manifest.md#workflows)).
 
 ## Steps
 
 | Field | Purpose |
 | --- | --- |
 | `id`, `title` | Step id (lower-kebab) and card title |
-| `runner` | A standing member of the squad or an [authorized shared member](manifest.md#shared-members) |
+| `runner` | A standing member or an [authorized shared member](manifest.md#shared-members). Naming an ephemeral profile directly marks a manual step. Use `ephemeral` with a standing runner for delegated execution |
 | `needs` | Ids of steps in the same workflow that must finish first |
 | `priority` | `low`, `normal`, `high`, `urgent` |
 | `approval.prompt` | Pause for a person before the step starts |
@@ -75,13 +75,15 @@ openclaw clawsquads workflow run --squad <squad-id> --workflow <workflow-id> --e
 
 | Engine | Behavior |
 | --- | --- |
-| `lobster` (default) | Compiles the workflow to a pipeline with parallel waves and native approval checkpoints. Uses Workboard or Direct steps according to host compatibility |
+| `lobster` | Compiles the workflow to a pipeline with parallel waves and native approval checkpoints. Uses Workboard or Direct steps according to host compatibility |
 | `direct` | Runs steps in OpenClaw agent sessions. Can mirror progress to a compatible board |
-| `workboard` | Asks the Gateway to start the workflow as linked Workboard cards |
+| `workboard` | Asks the Gateway to start the workflow as linked cards on native Workboard or the internal board |
 | `langgraph` | Exports a graph or runs it through a configured LangGraph server |
 | `swarm` | Exports a Swarm bundle for a Swarm-capable lead |
 
-`--dry-run` validates without executing. Direct and Lobster write a pipeline file; other adapters report validation and available export metadata. `--gateway-url` and `--gateway-token` target a loopback Gateway for Lobster's `/tools/invoke` calls. Workboard holds each dependent card until its parents are done.
+An explicit engine takes precedence over the workflow's `engine`, then the squad's `workflowEngine`. With neither set, `workflow run` defaults to Lobster. The Control UI, Gateway workflow start, and scheduled runs default to Workboard. Host compatibility also affects which engine can run.
+
+`--dry-run` validates without executing. Direct and Lobster write a pipeline file. Other adapters report validation and available export metadata. `--gateway-url` and `--gateway-token` target a loopback Gateway for Lobster's `/tools/invoke` calls. Workboard holds each dependent card until its parents are done.
 
 Open **Workflows → Workflow DAG** to inspect step state and open a step's card or editor. Use **Board → Kanban** for the cards and **Results → Run Records** for completed run reports.
 
@@ -102,7 +104,7 @@ openclaw clawsquads workflow resume --squad <squad-id> --approval-id <id> --reje
 
 `--cancel` cancels the checkpoint; `--token <token>` resumes by Lobster token instead of approval id.
 
-An approval is bound to the workflow's revision and run number, so editing the workflow invalidates a pending request. See [Security](security.md#approval-gates).
+An approval is bound to the workflow revision and run number. The editor blocks changes that conflict with unfinished runs. Finish the run, resolve a paused or interrupted checkpoint, or archive the remaining Workboard cards before editing. See [Security](security.md#approval-gates).
 
 ## Artifact handoffs
 
@@ -132,24 +134,26 @@ openclaw clawsquads workflow schedule --squad <squad-id> --workflow <workflow-id
 openclaw clawsquads workflow unschedule --squad <squad-id> --workflow <workflow-id>
 ```
 
-Use one of `--cron`, `--every` or `--at`. `--tz` applies to `--cron` and `--at`; `--disabled` saves the automation switched off. This saves a host automation that puts the workflow's steps on the board at that time.
+Use one of `--cron`, `--every` or `--at`. `--tz` applies to `--cron` and `--at`. `--disabled` saves the automation switched off. The host automation starts the workflow with the engine selected when you schedule it, defaulting to Workboard. ClawSquads removes the schedule when an edit or manifest history operation removes the workflow or changes its effective engine. If you edit `squad.json` directly, run `workflow unschedule` for a removed workflow or run `workflow schedule` again after changing its engine.
 
 ## Grade and improve
 
 Every finished card is recorded in the local ledger. To improve a workflow:
 
 1. **Grade** a completed run with an isolated auditor model: `workflow grade --squad <id> --workflow <id> [--run <n>] [--auditor-model <model>]`. By default the plugin picks a capable model from a different provider than the squad's, honoring local-only routing.
-2. **Review** with `workflow grades [--workflow <id>] [--limit <n>]`, and add your own `workflow rate --grade <id> [--score 0-100] [--comment <text>]`.
+2. **Review** with `workflow grades --squad <id> [--workflow <id>] [--limit <n>]`, and add your own rating with `workflow rate --grade <id> [--score <0-100>] [--comment "<text>"]`. Provide a score, a comment, or both.
 3. **Draft and apply** a suggested change. Review the pending diff in **Workflows → Workshop**, then select **Apply** or **Discard** (`workshop list|show|apply|discard --squad <id> [--id <item>]`). Only the matching saved revision counts as applied.
 4. **Re-run** the same brief and compare returns, time, tokens and cost by step in **Results → Run Records**, or use `ledger record --squad <id> --workflow <id> --md`. Use `--html <file>` to save a report.
 
 Change one thing per iteration and keep the brief, inputs, tools and rubric fixed. Roll back with manifest history (`history restore` or `history undo`).
 
+Ask an agent to journal a completed or stopped run with the [`journal-run` skill](../skills/journal-run/SKILL.md). It reconciles run-specific usage and outputs before writing the journal, benchmark row, and owner reports.
+
 | Evidence | Change to review |
 | --- | --- |
 | A step was sent back twice | An independent reviewer or an approval gate |
 | Three runs repeat the same handoffs | A named sequence with required artifacts and final sign-off |
-| A reviewer repeats a correction | Teach the affected member the correction and a verification step in Skill Workshop |
+| A reviewer repeats a correction | Use the card's **Save as skill** action to capture the correction and a verification step |
 | One routine step dominates time or tokens | Compare one allowed model, quality first |
 | A handoff stalls or Guard denies access | Check the producer's output and the consumer's input, then review the required destination in Guard |
 | One role idles while another queues | A scoped ephemeral, or split the busy role |

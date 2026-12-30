@@ -34,7 +34,6 @@ openclaw clawsquads version
 | `openshell-image-unset` | warn | The Gateway has no OpenShell image configured | Set `plugins.entries.openshell.config.from`, or let provisioning fill in the default image |
 | `openshell-policy-not-baseline` | warn | New sandboxes do not start on the no-network baseline policy | Make the creation policy explicitly deny network access |
 | `openshell-policy-unapplied` | warn | A member's policy is not applied to its sandbox | `openclaw clawsquads openshell-policy --squad <id> --apply` |
-| `sandbox-off` | warn | The sandbox is enabled but skipped because every member runs on the host | Attach members with a sandbox backend, or set `sandbox.enabled` to `false` |
 | `hooks-consent-missing` | warn | `plugins.entries.clawsquads.hooks.allowConversationAccess` is unset | `openclaw clawsquads doctor --all --fix`, or set it yourself |
 
 Other codes cover OpenShell binds, handoff channels, shared scope, worker tools and ACP backends. Each finding's message names the field to change.

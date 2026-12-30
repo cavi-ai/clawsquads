@@ -82,7 +82,7 @@ openclaw clawsquads profile export --squad <squad-id> --out profiles.json
 openclaw clawsquads profile import --file profiles.json --squad <squad-id> --write
 ```
 
-`export --format` accepts `clawsquads` (default), `capability-v1` or `agent-sessions`; `--out` takes a `.json` file or a directory for one file per profile. `import` takes `--profile-id` to pick one profile from a bundle, `--format auto|clawsquads|capability-v1|agent-sessions`, and `--tier ephemeral|specialist` (default `ephemeral`). Import validates only unless `--write` is passed. See [CLI](cli.md).
+`export --format` accepts `clawsquads` (default), `capability-v1`, `agent-sessions`, or `cavi-producer`. `--out` takes a `.json` file or a directory for one file per profile. Import accepts those formats or `auto`, and can read one file with `--file` or process a directory of JSON files with `--dir`. Use `--profile-id` to select from a bundle and `--tier ephemeral|specialist` to choose the destination tier. See [CLI](cli.md#profile) for the reset flags and how to save with `--write`.
 
 ## Benchmarks
 

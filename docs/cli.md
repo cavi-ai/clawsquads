@@ -35,7 +35,7 @@ Writes a squad manifest. Use `adopt` to attach an existing host team.
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--id <squad-id>` | required | Squad id. |
-| `--preset <name>` | `media-production` (unless `--coordinator` is given alone) | Preset to build the squad from. |
+| `--preset <name>` | `starter-squad` unless `--coordinator` is supplied | Preset to build the squad from. |
 | `--coordinator <agent-id>` | — | Coordinator agent id. With `--preset`, an agent the host already has leads the preset's squad. |
 | `--specialist <agent-id>` | — | Domain specialist agent id (repeatable). |
 | `--name <name>` | — | Display name. |
@@ -43,7 +43,7 @@ Writes a squad manifest. Use `adopt` to attach an existing host team.
 | `--skin <skin>` | preset's skin | Override the tab skin. |
 | `--model-routing <mode>` | — | `current`, `prefer-local` or `local-only`. |
 | `--local-model <key>` | — | Host-listed local model for new members and profiles. |
-| `--backend <backend>` | `openshell` | Sandbox backend: `openshell`, `docker` or `off`. |
+| `--backend <backend>` | selected preset's setting, otherwise `off` | Select `openshell`, `docker` or `off` for the host runtime. |
 | `--openshell-presets <presets>` | — | Comma-separated OpenShell network presets (`github,npm,pypi`). |
 | `--shared <path>` | `<squadsDir>/<id>/shared` | Shared directory. |
 | `--private <path>` | `<squadsDir>/<id>/private` | Private workspaces root. |
@@ -51,6 +51,7 @@ Writes a squad manifest. Use `adopt` to attach an existing host team.
 | `--force` | off | Write even when the doctor reports errors. |
 | `--up` | off | After writing, install every member (`init` + `up`). |
 | `--acknowledge-template-risk` | off | Accept the host's trust warnings for template members (local Template projects are not scanned by ClawHub). |
+| `--approve-backing <ids...>` | — | With `--up`, approve the exact persistent backing agent IDs reported by provisioning. |
 | `--json` | off | Print JSON. |
 
 ```sh
@@ -98,6 +99,7 @@ Creates squad directories and seed files, then prints the agent config patch, or
 | --- | --- | --- |
 | `--manifest <path>` / `--squad <id>` | — | Select the squad. |
 | `--write` | off | Apply the per-member config patch (tool grant, shared mount) to the host config instead of printing it. |
+| `--approve-backing <ids...>` | — | Approve the reported persistent backing agent IDs before preparing the squad. |
 | `--json` | off | Print JSON. |
 
 ```sh
@@ -108,7 +110,7 @@ openclaw clawsquads apply --squad research-desk --write
 
 Creates every member (`agents add`, or `templates add` for a template member), writes the per-member config back, then verifies.
 
-Flags: `--manifest <path>`, `--squad <id>`, `--acknowledge-template-risk`, `--json`.
+Flags: `--manifest <path>`, `--squad <id>`, `--acknowledge-template-risk`, `--approve-backing <ids...>`, `--json`. Approve only the exact persistent backing agent IDs reported by provisioning.
 
 ```sh
 openclaw clawsquads up --squad research-desk
@@ -325,7 +327,7 @@ any workflow other than the first one listed in the squad manifest.
 
 ### `workflow schedule` / `unschedule`
 
-`schedule` starts a workflow on a schedule through the host's Automations; `unschedule` removes it.
+`schedule` starts a workflow on a schedule through the host's Automations. It uses the workflow's engine, then the squad's engine, then Workboard. `unschedule` removes the automation.
 
 | Flag | Applies to | Description |
 | --- | --- | --- |
@@ -481,9 +483,11 @@ Exports and imports vendor-neutral portable profiles (v1).
 
 | Subcommand | Flags |
 | --- | --- |
-| `profile adapters` | `--json`. Lists adapters: `clawsquads`, `capability-v1`, `agent-sessions`. |
+| `profile adapters` | `--json`. Lists `clawsquads`, `capability-v1`, `agent-sessions`, and `cavi-producer`. |
 | `profile export` | `--manifest <path>`, `--squad <id>`, `--format <adapter>` (default `clawsquads`), `--out <path>` (bundle `.json` file or directory of per-profile files), `--json` |
-| `profile import` | `--file <path>` (required), `--profile-id <id>` (profile to take from a bundle), `--format <adapter>` (`auto`, `clawsquads`, `capability-v1` or `agent-sessions`; default `auto`), `--manifest <path>`, `--squad <id>`, `--tier <tier>` (`ephemeral` or `specialist`; default `ephemeral`), `--write` (write the updated manifest to disk), `--json` |
+| `profile import` | `--file <path>` or `--dir <path>`, `--profile-id <id>`, `--format <adapter>` (one of the listed adapters or `auto`, the default), `--manifest <path>`, `--squad <id>`, `--tier <tier>` (`ephemeral` or `specialist`, default `ephemeral`), `--owner <id>`, `--domain <id>`, `--model <key>`, `--reset-model`, `--reset-skills`, `--write`, `--json` |
+
+`--profile-id` selects a profile from a single file. Directory imports process JSON files in filename order. `--reset-model` clears an existing profile's model override. Omit `model` from the input and leave out `--model`. `--reset-skills` clears the existing skill list. Omit `skills` or pass an empty list. Use `--write` to save the change.
 
 ```sh
 openclaw clawsquads profile export --squad research-desk --out ./profiles.json

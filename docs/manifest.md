@@ -102,7 +102,7 @@ Related: [Concepts](concepts.md), [Security](security.md), [Workflows](workflows
 | `name` | string, 1–120 | none | Display name |
 | `modelRouting` | `current` \| `prefer-local` \| `local-only` | none (current routing) | See [Security](security.md#local-only-routing) |
 | `budget` | object | none | `tokens` (positive int), `period` (`day` \| `week` \| `month`), optional `warnAt` (int 1–99, percent at which the tab warns). New cards pause when members collectively reach the limit |
-| `sharedDir` | absolute path | required | Host directory every member can read and write. The squad's only shared filesystem surface |
+| `sharedDir` | absolute path | required | Squad's shared host directory. Docker can mount it at `sharedMount` when permitted. OpenShell workflow handoffs use attachments and artifact references |
 | `privateRoot` | absolute path | required | Parent of `<privateRoot>/<memberId>`. Kept apart from `sharedDir`. Memory defaults to `<privateRoot>/.memory` |
 | `sharedMount` | absolute path | `"/squad"` | Container path where `sharedDir` is mounted |
 | `coordinator` | [member](#members) | required | Exactly one |
@@ -111,10 +111,10 @@ Related: [Concepts](concepts.md), [Security](security.md), [Workflows](workflows
 | `ephemerals` | array of [ephemeral](#ephemerals) | `[]` | Max 64 |
 | `workflows` | array of [workflow](#workflows) | absent | Max 16 |
 | `projects` | array of [project](#projects) | absent | Max 32 |
-| `sandbox` | [object](#sandbox) | `{ "enabled": true }` | |
+| `sandbox` | [object](#sandbox) | `{ "enabled": false }` | A preset can enable a sandbox |
 | `ui` | [object](#ui) | absent | |
 | `audit` | [object](#audit) | absent | |
-| `workflowEngine` | id | `lobster` | Default workflow engine adapter |
+| `workflowEngine` | id | depends on how the workflow is started | Squad default when the workflow does not name an engine. See [workflow execution defaults](workflows.md#run) |
 | `board` | object | auto | Set `adapter` to `internal` or `openclaw`. Defaults to `internal` for OpenShell squads or when the Workboard plugin is disabled |
 | `memory` | object | absent | `adapter` (id, default `knowledge`) and `vaultPath` (string, 1–1024) |
 
@@ -164,11 +164,11 @@ Use **Members → Shared Services** to inspect incoming and outgoing shares. Ste
 
 On-demand spawn profiles, not standing members.
 
-The spawn hook requires an explicit `provider/model` key. For native subagents, set
-a tool policy and a positive `runTimeoutSeconds`. Omit `tools` and `runTimeoutSeconds`
-for `runtime: "acp"` profiles, since either field makes the ACP spawn fail. Doctor
-can warn about both omissions on ACP profiles. Bind skills named in the profile's
-purpose or persona in `skills[]`.
+Use an exact `provider/model` key for an explicit model choice. With no model or
+allowlist, the profile can inherit the host route. For native subagents, set a
+tool policy and a positive `runTimeoutSeconds`. Omit `tools` and `runTimeoutSeconds`
+for `runtime: "acp"` profiles, since either field makes the ACP spawn fail.
+Bind skills named in the profile's purpose or persona in `skills[]`.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -178,7 +178,8 @@ purpose or persona in `skills[]`.
 | `owner` | member id | none | The only standing member that may spawn it. The owner must be allowed `sessions_spawn` |
 | `domain` | id | none | Only a coordinator or a specialist in that domain may spawn it |
 | `memory` | `"private"` | none | Private notes searchable across runs by the owner. Requires `owner` and explicit `tools.allow` of `memory_search`, `memory_get` and `write` (not denied) |
-| `model` | string | none | Set an exact `provider/model` key for the spawned run |
+| `model` | string | none | Exact `provider/model` key. Pins the spawn's model unless `allowedModels` permits a caller choice |
+| `allowedModels` | array of strings, 1–16 | none | Exact model keys the caller can choose in `sessions_spawn`, in addition to `model` if set. When the caller omits its choice, use `model` or the first entry |
 | `thinking` | `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` | none | |
 | `effort` | as member `effort` | none | Maps to `thinking` when `thinking` is omitted (`none` becomes `off`) |
 | `persona` | string, 1–16384 | none | Materialized on backed ephemerals |
@@ -201,7 +202,7 @@ the runtime cannot mount them.
 | `name` | string, 1–120 | none | |
 | `goal` | string, 1–2000 | none | |
 | `project` | project id | none | Must exist in `projects`. Absent means squad-wide |
-| `engine` | id | squad `workflowEngine`, else `lobster` | |
+| `engine` | id | squad `workflowEngine`, otherwise the start method's default | See [workflow execution defaults](workflows.md#run) |
 | `steps` | array, max 32 | required | |
 
 Step fields:
@@ -210,7 +211,7 @@ Step fields:
 | --- | --- | --- |
 | `id` | id | Unique within the workflow |
 | `title` | string, 1–120 | |
-| `runner` | id | A standing member id from the squad or an authorized shared member |
+| `runner` | id | A standing member or an authorized shared member. An ephemeral profile id marks a manual step |
 | `needs` | array of step ids | Dependencies; no cycles |
 | `priority` | `low` \| `normal` \| `high` \| `urgent` | |
 | `notes` | string, 1–2000 | |
@@ -235,8 +236,8 @@ A step that spawns a profile is checked against the profile's `owner` and `domai
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `enabled` | boolean | `true` | `false` runs members on the host with the operator's permissions |
-| `backend` | `docker` \| `openshell` | follows the gateway; new squads choose `openshell` | |
+| `enabled` | boolean | `false` unless `backend` is specified | `false` runs managed members on the host with the operator's permissions |
+| `backend` | `docker` \| `openshell` | Gateway default when isolation is enabled without a backend | Choose a backend to opt into isolation when `enabled` is unset |
 | `image` | string | none | Sandbox image (Docker) |
 | `network` | string | none | Docker network (Docker) |
 | `openshellPolicy` | [policy](#openshell-policy) | none | Squad-wide default |
