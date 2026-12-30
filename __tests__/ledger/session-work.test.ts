@@ -28,7 +28,8 @@ function harness(decision = "allow-once", current = manifest, run?: ClawCommandR
   const db = openNotificationState(sqlite);
   db.remember("card:task", manifest.id, target, 1);
   const captureSessionGeneration = vi.fn(async () => ({ ...target, storePath: "/store" }));
-  const postSessionNotice = vi.fn(async () => ({ status: "posted", delivered: true }));
+  const postSessionNotice = vi.fn(async (_params: Parameters<OpenClawPluginApi["runtime"]["system"]["postSessionNotice"]>[0]) =>
+    ({ status: "posted", delivered: true }));
   const enqueueSystemEvent = vi.fn(() => true);
   const registerService = vi.fn<OpenClawPluginApi["registerService"]>();
   const api = { on: vi.fn(), registerService, logger: { warn: vi.fn() }, runtime: { system: { captureSessionGeneration, postSessionNotice, enqueueSystemEvent } } };
@@ -301,6 +302,11 @@ describe("assignment session", () => {
     const workflow = { id: "ship", steps: [{ id: "build", title: "Build", runner: "lead" }] };
     await expect(h.service.workflow(target, { workflow, submittedBy: "lead", submittedAt: new Date().toISOString() }, manifest))
       .resolves.toBe("workshop");
+    await vi.waitFor(() => expect(h.postSessionNotice).toHaveBeenCalledWith(expect.objectContaining({
+      generation: expect.objectContaining(target),
+      notice: expect.objectContaining({ text: expect.stringContaining("Review this change in the Workshop.") }),
+    })));
+    expect(h.postSessionNotice.mock.calls[0]?.[0]).not.toHaveProperty("deliver");
     expect(h.approveWorkflowProposal).not.toHaveBeenCalled();
   });
   it("posts Ready for review once per attempt even when the card retains its first start", async () => {
@@ -606,6 +612,21 @@ describe("assignment session", () => {
     h.captureSessionGeneration.mockResolvedValue({ ...other, storePath: "/store" });
     await h.service.onAssignment(other, manifest.id, "card-2", 900);
     expect(h.db.target(`squad:${manifest.id}`, manifest.id)).toEqual({ target: { ...other, localOnly: false }, created: 250 });
+  });
+
+  it("requests an unbound approval when the last assignment chat has rotated", async () => {
+    const h = harness();
+    await h.service.onAssignment(target, manifest.id, "previous", 250);
+    h.captureSessionGeneration.mockResolvedValue({ ...target, sessionId: "second", lifecycleRevision: "v2", storePath: "/store" });
+    const gate = { stepId: "ship", title: "Publish", prompt: "Ship?", workflowId: "write",
+      run: 1, revision: "rev", cardId: "unbound", agentId: "editor", updatedAt: 50 };
+    h.service.onBoardRead(manifest, [], [gate]);
+    await vi.waitFor(() => expect(h.approveGate).toHaveBeenCalledWith(manifest, gate));
+    const request = (h.callGateway.mock.calls.find(([method]) => method === "plugin.approval.request") as unknown as [string, object])?.[1];
+    expect(request).toBeDefined();
+    expect(request).not.toHaveProperty("sessionKey");
+    expect(request).not.toHaveProperty("agentId");
+    expect(h.postSessionNotice).not.toHaveBeenCalled();
   });
 
   it("dedupes in-flight workflow proposal prompts by squad and digest until settled", async () => {

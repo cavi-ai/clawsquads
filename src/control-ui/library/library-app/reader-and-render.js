@@ -229,7 +229,7 @@ export function renderLibraryInto(section) {
       var nextLabel = newCanvas && newCanvas.getAttribute("aria-label");
       var nextOverlays = newWrap.innerHTML;
       if (nextLabel !== null && nextLabel !== undefined) prevCanvas.setAttribute("aria-label", nextLabel);
-      if (nextOverlays !== prevOverlays && !canvasFocused) {
+      if (nextOverlays !== prevOverlays) {
         var nodes = Array.prototype.slice.call(prevWrap.childNodes);
         for (var ni = 0; ni < nodes.length; ni++) {
           if (nodes[ni] !== prevCanvas && nodes[ni].id !== "lib-rain") prevWrap.removeChild(nodes[ni]);

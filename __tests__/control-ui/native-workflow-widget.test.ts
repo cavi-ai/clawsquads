@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 import { expect, it, vi } from "vitest";
@@ -68,3 +69,24 @@ it("blocks stale workflow buttons, binds session on start, and gates on canWrite
     vi.unstubAllGlobals();
   }
 });
+
+it.runIf(process.env.CLAWSQUADS_BROWSER === "1")("hides native write controls from layout and keyboard navigation", async () => {
+  const { chromium } = await import("playwright-core");
+  await using browser = await chromium.launch({ headless: true, channel: "chrome" });
+  const page = await browser.newPage();
+  const css = readFileSync(new URL("../../src/control-ui/native/index.css", import.meta.url), "utf8");
+  await page.setContent(`<style>${css}</style><section class="cs-native-root">
+    <button id="first">First</button>
+    <form class="cs-native-assign" hidden><input></form>
+    <form class="cs-native-designer" hidden><input></form>
+    <button class="cs-native-btn" hidden>Start</button>
+    <button id="last">Last</button>
+  </section>`);
+  for (const control of await page.locator(".cs-native-root [hidden]").all()) {
+    expect(await control.isVisible()).toBe(false);
+  }
+  await page.locator("#first").focus();
+  await page.keyboard.press("Tab");
+  expect(await page.locator(":focus").getAttribute("id")).toBe("last");
+  await page.close();
+}, 30_000);

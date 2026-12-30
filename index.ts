@@ -51,7 +51,6 @@ import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshe
 import { boardPortFor } from "./src/workboard/adapters/index.js";
 import { registerSquadWorkboardTools } from "./src/workboard/tools.js";
 import { registerWorkflowAssignGate } from "./src/workflow/assign-gate.js";
-import { readBoardCards } from "./src/workflow/workflow-run.js";
 import { openLedger, resolveLedgerPath } from "./src/ledger/store.js";
 import { registerLedgerHooks } from "./src/ledger/hooks.js";
 import { registerBoardAdvanceHook } from "./src/workboard/advance-hook.js";
@@ -240,16 +239,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       router,
       workboardSessionBoard,
       captureSession: notifications.captureSession,
-      onAssignment: notifications.onAssignment,
-      listCards: async (manifest) => {
-        const read = await readBoardCards(run, manifest.id, callGateway, {
-          board: boardPortFor(manifest, {
-            run, callGateway, hostConfig: readHostConfig(), ledger,
-            squadForMember: (id) => registry.byMember(id)?.manifest,
-          }),
-        });
-        return read.ok ? read.cards : undefined;
-      },
       startWorkflow: (manifest, workflowId, authorizeAssignment) => panel.startWorkflow(manifest, workflowId, authorizeAssignment),
       approveWorkflow: (manifest, input) => panel.approveWorkflow(manifest, input),
     });

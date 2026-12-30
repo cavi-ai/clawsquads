@@ -35,6 +35,10 @@
   box-sizing: border-box;
 }
 
+.cs-native-root [hidden] {
+  display: none;
+}
+
 .cs-native-panel {
   /* OpenClaw's panel slot is a flex row. Size containment removes our intrinsic width. */
   flex: 1 1 0;

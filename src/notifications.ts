@@ -153,9 +153,16 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (existing.attempts !== 1) return;
     if (existing.expires > now) return rt.retry(key, existing.expires - now, () => rt.checkBoard(squad));
   }
-  const origin = (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
-    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined) ??
-    db.target(`squad:${squad}`, squad)?.target;
+  const promptRoute = `gate:${key}`;
+  const bound = db.target(promptRoute, squad)?.target ??
+    (gate.cardId ? db.target(`card:${gate.cardId}`, squad)?.target : undefined) ??
+    ("runId" in gate ? db.directRunTarget(squad, gate.runId) : undefined);
+  const fallback = bound || existing ? undefined : db.target(`squad:${squad}`, squad)?.target;
+  const liveFallback = fallback && await rt.capture(fallback);
+  if (rt.isStopped() || rt.active.has(key)) return;
+  const origin = bound ?? (fallback && sameSession(fallback, liveFallback) ? {
+    ...fallback, localOnly: fallback.localOnly || liveFallback?.localOnly,
+  } : undefined);
   const local = manifest.modelRouting === "local-only" || !!origin?.localOnly;
   const title = gate.title || gate.stepId;
   const postGateNotice = (prefix: string, isLocal: boolean, tone: NoticeTone, status: string, event: string, body?: string) => {
@@ -176,11 +183,12 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
   rt.active.add(key);
   try {
     const options = { scopes: ["operator.approvals" as const], fallbackToCli: false };
-    const session = origin && await rt.capture(origin);
+    const session = bound ? await rt.capture(bound) : origin && liveFallback;
     const current = rt.deps.registry.get(squad)?.manifest;
     if (rt.isStopped()) return;
     if (!current || current.modelRouting === "local-only" || rt.decided(squad, gate) ||
-        (origin && session?.lifecycleRevision !== origin.lifecycleRevision)) return settle(current);
+        (origin && !sameSession(origin, session))) return settle(current);
+    if (origin && !bound) db.remember(promptRoute, squad, origin, now);
     let reply: ApprovalReply;
     if (existing?.id) {
       reply = { status: "accepted", id: existing.id };
@@ -210,7 +218,7 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
       if (reply?.id !== id) throw new Error("Mismatched approval ID");
     }
     if (rt.isStopped()) return;
-    const rotated = origin && (await rt.capture(origin))?.lifecycleRevision !== origin.lifecycleRevision;
+    const rotated = origin && !sameSession(origin, await rt.capture(origin));
     if (rt.isStopped()) return;
     const latest = rt.deps.registry.get(squad)?.manifest;
     if (rotated || !latest || latest.modelRouting === "local-only" || rt.decided(squad, gate)) return settle(latest);
@@ -442,22 +450,23 @@ async function promptForWorkflowProposal(
   const proposalKey = `${manifest.id}:${digest}`;
   if (rt.activeProposals.has(proposalKey)) return "requested";
   rt.activeProposals.add(proposalKey);
+  const wf = entry.workflow;
+  const title = wf.name ?? wf.id;
+  let noticeTarget: PendingNotice["target"] | undefined;
+  const postFallback = () => {
+    if (noticeTarget && !rt.isStopped()) rt.postFormatted(db, `workflow:${manifest.id}:${digest}`, noticeTarget, true, {
+      kind: "workflow", tone: "warning", status: "Workflow change", title,
+      squadId: manifest.id, squadName: manifest.name ?? manifest.id, body: "Review this change in the Workshop.",
+    }, { squad: manifest.id });
+    return "workshop" as const;
+  };
   let waitTracked = false;
   try {
-    const wf = entry.workflow;
-    const title = wf.name ?? wf.id;
     const detail = formatWorkflowProposalDetail(manifest, wf, previous, entry.submittedBy);
     const expectedRevision = previous ? workflowRevision(previous) : null;
     const fromChat = isChatOrigin(origin);
-    const noticeTarget = fromChat && origin.sessionId ? await rt.capture(origin) : undefined;
+    noticeTarget = fromChat && origin.sessionId ? await rt.capture(origin) : undefined;
     const latest = () => rt.deps.registry.get(manifest.id)?.manifest;
-    const postFallback = () => {
-      if (noticeTarget && !rt.isStopped()) rt.postFormatted(db, `workflow:${manifest.id}:${digest}`, noticeTarget, true, {
-        kind: "workflow", tone: "warning", status: "Workflow change", title,
-        squadId: manifest.id, squadName: manifest.name ?? manifest.id, body: "Review this change in the Workshop.",
-      }, { squad: manifest.id });
-      return "workshop" as const;
-    };
     const current = latest();
     const apply = rt.deps.approveWorkflowProposal;
     if (rt.isStopped() || !current || (fromChat && !noticeTarget) || manifest.modelRouting === "local-only" || current.modelRouting === "local-only" ||
@@ -501,15 +510,15 @@ async function promptForWorkflowProposal(
     const expires = typeof reply.expiresAtMs === "number" && Number.isSafeInteger(reply.expiresAtMs) ? reply.expiresAtMs : deadline;
     if (reply.status !== "accepted") return await settle(reply, expires);
     if (expires <= Date.now()) return postFallback();
-    waitTracked = true;
     rt.trackDecision(rt.deps.callGateway<ApprovalReply>("plugin.approval.waitDecision", { id: reply.id },
       { ...options, timeoutMs: expires - Date.now() + 5000 })
       .then((decision) => rt.isStopped() ? "workshop" as const : decision?.id === reply.id ? settle(decision, expires) : postFallback())
       .catch(() => postFallback())
       .finally(() => rt.activeProposals.delete(proposalKey)));
+    waitTracked = true;
     return "requested";
   } catch {
-    return "workshop";
+    return postFallback();
   } finally {
     if (!waitTracked) rt.activeProposals.delete(proposalKey);
   }
