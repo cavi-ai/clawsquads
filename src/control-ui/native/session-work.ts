@@ -48,6 +48,7 @@ function formatStamp(at: number | undefined): string | null {
 function cardDetailsMarkup(item: SquadLiveCardPayload, label: string, assignee: string | null): HTMLElement {
   const details = el("details", "cs-native-board-card");
   const summary = el("summary", "cs-native-board-summary");
+  summary.dataset.cardAction = "summary";
   const top = el("div", "cs-native-member-info");
   top.append(el("span", `cs-native-status-pill cs-native-status-pill--${cardStatusDisplay(item).modifier}`, label), el("strong", "cs-native-member-name", item.title));
   summary.append(top);
@@ -69,6 +70,25 @@ function cardDetailsMarkup(item: SquadLiveCardPayload, label: string, assignee: 
   return details;
 }
 
+export function preserveWorkState(previous: HTMLElement, next: HTMLElement): HTMLElement | undefined {
+  const cards = new Map([...previous.querySelectorAll<HTMLElement>("[data-board-card]")].map((card) => [card.dataset.boardCard, card]));
+  const active = (previous.getRootNode() as Document | ShadowRoot).activeElement;
+  const focusedCard = active?.closest("[data-board-card]");
+  const focusedAction = active?.getAttribute("data-card-action");
+  let focus: HTMLElement | undefined;
+  for (const card of next.querySelectorAll<HTMLElement>("[data-board-card]")) {
+    const prior = cards.get(card.dataset.boardCard);
+    if (!prior) continue;
+    const details = card.querySelector("details")!;
+    details.toggleAttribute("open", prior.querySelector("details")!.hasAttribute("open"));
+    if (prior === focusedCard && focusedAction) {
+      focus = [...card.querySelectorAll<HTMLElement>("[data-card-action]:not(:disabled)")]
+        .find((action) => action.dataset.cardAction === focusedAction) ?? details.querySelector("summary") ?? undefined;
+    }
+  }
+  return focus;
+}
+
 /** The same results and decisions the operator gets in the conversation. */
 export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?: () => void, feedback?: HTMLElement): HTMLElement | undefined {
   const gates = new Set(squad.pendingApprovals?.map((gate) => "cardId" in gate ? gate.cardId : undefined));
@@ -76,6 +96,7 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
   const recent = squad.live?.recent ?? [];
   if (!activeCards.length && !recent.length) return undefined;
   const card = el("section", "cs-native-card");
+  card.dataset.workBoard = squad.id;
   const head = el("div", "cs-native-section-head");
   const boardLink = el("a", "cs-native-link", "View board");
   boardLink.href = `${squad.panelUrl}#cabinet`;
@@ -86,6 +107,7 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
   const list = el("ul", "cs-native-list");
   for (const item of [...activeCards, ...recent]) {
     const li = el("li", "cs-native-list-item");
+    li.dataset.boardCard = item.id;
     const info = el("div", "cs-native-wf-info");
     const { label } = cardStatusDisplay(item);
     const assignee = item.agentId ? (memberNames.get(item.agentId) ?? item.agentId) : null;
@@ -96,6 +118,7 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
     if (item.sessionKey) {
       const openSession = el("button", `cs-native-btn cs-native-btn--sm${item.status === "running" ? " cs-native-btn--primary" : ""}`, "Open session");
       openSession.type = "button";
+      openSession.dataset.cardAction = "session";
       openSession.addEventListener("click", () => {
         host.sessions.open({ sessionKey: item.sessionKey!, ...(item.agentId ? { agentId: item.agentId } : {}) });
       });
@@ -103,12 +126,14 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
     } else if (item.agentId && item.status === "running") {
       const openChat = el("button", "cs-native-btn cs-native-btn--sm", "Open chat");
       openChat.type = "button";
+      openChat.dataset.cardAction = "chat";
       openChat.addEventListener("click", () => {
         host.sessions.open({ sessionKey: `agent:${item.agentId}:main`, agentId: item.agentId! });
       });
       actions.append(openChat);
     }
     const openCardLink = el("a", "cs-native-btn cs-native-btn--sm", "Open card");
+    openCardLink.dataset.cardAction = "card";
     openCardLink.href = `${squad.panelUrl}#cabinet/card=${encodeURIComponent(item.id)}`;
     openCardLink.target = "_blank";
     openCardLink.rel = "noopener";
@@ -121,6 +146,7 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
       const method = isReview ? "clawsquads.card.approve" : "clawsquads.card.retry";
       const button = el("button", "cs-native-btn cs-native-btn--sm", isReview ? "Accept result" : "Retry once");
       button.type = "button";
+      button.dataset.cardAction = isReview ? "approve" : "retry";
       button.addEventListener("click", async () => {
         if (button.disabled || !host.connection.canWrite) return;
         button.disabled = true;

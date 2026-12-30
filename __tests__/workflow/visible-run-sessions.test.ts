@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,13 +9,16 @@ import type { ControlUiHost } from "openclaw/plugin-sdk/control-ui";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { registerSquadGatewayMethods } from "../../src/control-ui/gateway-methods.js";
 import { workSection } from "../../src/control-ui/native/session-work.js";
+import { mountSquadPanel } from "../../src/control-ui/native/squad-panel.js";
 import type { SquadPayload } from "../../src/control-ui/native/payloads.js";
+import { runCardRetry } from "../../src/control-ui/panel/panel-actions/board-actions.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { ensureVisibleRunSession, formatRunSessionTitle } from "../../src/runners/run-session.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { testLedger } from "../helpers/live-data-fixtures.js";
+import { harness } from "../helpers/panel-actions-harness.js";
 import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
-import { createInternalBoardPort } from "../../src/workboard/internal-board-store.js";
+import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/internal-board-store.js";
 import { runDirectWorkflowStep } from "../../src/workflow/direct/direct-runner.js";
 
 function sampleManifest() {
@@ -101,6 +105,45 @@ describe("visible workflow and board run sessions", () => {
       await vi.waitFor(() => expect(order).toContain("cli:agent"));
       expect(order[0]).toBe("rpc:sessions.create:Record shift");
       expect(order[1]).toBe("cli:agent");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([undefined, "Operator title"])("retries the same internal card session with label %s", async (label) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-vis-retry-"));
+    const manifest = sampleManifest();
+    try {
+      const order: string[] = [];
+      const entry = { sessionId: "session-1", lifecycleRevision: "revision-1", label };
+      const callGateway = vi.fn(async (method: string) => {
+        order.push(method);
+        return { ok: true, entry };
+      });
+      const run = vi.fn(async (args: string[]) => {
+        order.push(args[0]!);
+        return { code: 0, stdout: JSON.stringify({ payloads: [{ text: "finished" }] }), stderr: "" };
+      });
+      const workboard = createInternalBoardPort({ manifest, run, callGateway }, { stateDir: dir });
+      await workboard.upsertBoard({ id: manifest.id, name: manifest.name });
+      const created = await workboard.createCard({ boardId: manifest.id, title: "Record shift", agentId: "margaret", status: "todo" });
+      if (!created.ok) throw new Error(created.errors.join("; "));
+      const { cardId } = created.value;
+      const bareKey = `clawsquads:${manifest.id}:card:${cardId}`;
+      const sessionKey = `agent:margaret:${bareKey}`;
+      expect(await workboard.moveCard({ id: cardId, status: "blocked" })).toMatchObject({ ok: true });
+      const { deps } = harness({ run, callGateway, workboard }, manifest);
+      expect(await runCardRetry(deps, manifest, { cardId })).toMatchObject({ ok: true, started: true });
+      await drainInternalBoardRuns(manifest.id);
+      expect(order).toEqual(label ? ["sessions.create", "agent"] : ["sessions.create", "sessions.patch", "agent"]);
+      if (!label) {
+        expect(callGateway).toHaveBeenNthCalledWith(2, "sessions.patch", {
+          key: sessionKey, agentId: "margaret", expectedSessionId: entry.sessionId,
+          expectedLifecycleRevision: entry.lifecycleRevision, autoLabel: "Record shift",
+        }, { fallbackToCli: false, timeoutMs: 4000 });
+      }
+      expect(run).toHaveBeenCalledWith(expect.arrayContaining(["--session-key", bareKey]));
+      expect(await workboard.showCard(cardId)).toMatchObject({ ok: true, value: { sessionKey } });
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -219,6 +262,47 @@ describe("visible workflow and board run sessions", () => {
       openSessionBtn.click();
       expect(open).toHaveBeenCalledWith({ sessionKey: "agent:margaret:clawsquads:career-ops:card:c-run", agentId: "margaret" });
     } finally {
+      globalThis.document = prevDoc;
+    }
+  });
+
+  it("keeps open card details and keyboard focus during a live progress update", async () => {
+    const { document, Element } = parseHTML("<!doctype html><html><body></body></html>");
+    const prevDoc = globalThis.document;
+    globalThis.document = document as unknown as Document;
+    const events = new EventEmitter();
+    const focus = vi.spyOn(Element.prototype, "focus");
+    let update = "Checking receipts";
+    const host = {
+      connection: { canWrite: false, canGrant: false },
+      onEvent(event: string, listener: (payload: unknown) => void) {
+        events.on(event, listener);
+        return () => { events.off(event, listener); };
+      },
+      request: async () => ({ squad: {
+        id: "career-ops", name: "Career Ops", panelUrl: "/panel", members: [], ephemerals: [], workflows: [],
+        live: { cardsRunning: 1, cardsQueued: 0, cardsReview: 0, cardsBlocked: 0, cardsDone: 0, guardBlocked: 0,
+          activeCards: [{ id: "c1", title: "Record shift", status: "running", update }],
+        },
+      } }),
+    } as unknown as ControlUiHost;
+    const panel = mountSquadPanel(document.body as unknown as HTMLElement, {
+      host, signal: new AbortController().signal, props: {},
+    } as Parameters<typeof mountSquadPanel>[1]);
+    const details = () => document.querySelector("details.cs-native-board-card")!;
+    try {
+      await vi.waitFor(() => expect(document.body.textContent).toContain(update));
+      details().setAttribute("open", "");
+      Object.defineProperty(document, "activeElement", { value: details().querySelector("summary") });
+
+      update = "Ready to file";
+      events.emit("plugin.workboard.changed", { epoch: "e1", cardsRevision: 1 });
+      await vi.waitFor(() => expect(document.body.textContent).toContain(update));
+      expect(details().hasAttribute("open")).toBe(true);
+      expect(focus.mock.contexts).toContain(details().querySelector("summary"));
+    } finally {
+      panel.dispose();
+      focus.mockRestore();
       globalThis.document = prevDoc;
     }
   });

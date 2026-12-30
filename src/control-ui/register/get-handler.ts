@@ -1,3 +1,4 @@
+import { buildControlUiSessionPath } from "openclaw/plugin-sdk/session-discussion";
 import { trophiesWon, type Trophy } from "../data/stores/camp-store.js";
 import { createDefaultReadSkillFile } from "../data/catalog.js";
 import { scanAgentEphemerals, scanAllWorkspaceEphemerals } from "../data/ephemeral-scan.js";
@@ -22,7 +23,7 @@ import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
 import { authorizedSharedIds } from "../../squad/squad-registry.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { readBranchDiff } from "../../workboard/branch-diff.js";
-import { fail } from "../../values.js";
+import { asRecord, asString, fail } from "../../values.js";
 import type { PanelRouteContext, RouteHandler } from "./types.js";
 import { LIVE_TTL_MS } from "./constants.js";
 
@@ -66,6 +67,15 @@ async function handleCardGet(ctx: PanelRouteContext, answers: Map<string, Answer
     return read.json(404, fail(`card ${cardId} is not on board ${manifest.id}`));
   }
   const detail = cardDetail(card);
+  if (typeof detail.sessionKey === "string") {
+    const config = asRecord(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig);
+    const controlUi = asRecord(asRecord(config?.gateway)?.controlUi);
+    const sessionPath = buildControlUiSessionPath({
+      namespace: "chat", sessionKey: detail.sessionKey, fallbackAgentId: asString(detail.agentId), exactKey: true,
+      basePath: asString(controlUi?.basePath), mainKey: asString(asRecord(config?.session)?.mainKey),
+    });
+    if (sessionPath) detail.sessionPath = sessionPath;
+  }
   if (typeof detail.sessionKey === "string" && (detail.status === "review" || detail.status === "done" || detail.status === "blocked")) {
     const startedAt = typeof detail.startedAt === "number" ? detail.startedAt : undefined;
     const stamp = `${detail.sessionKey}\0${String(detail.status)}\0${String(detail.updatedAt ?? "")}\0${startedAt ?? ""}`;

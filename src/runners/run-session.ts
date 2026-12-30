@@ -1,3 +1,4 @@
+import type { SessionEntry } from "openclaw/plugin-sdk/session-store-runtime";
 import type { GatewayRpcCaller } from "./gateway-rpc.js";
 
 const MAX_SESSION_TITLE_CHARS = 160;
@@ -17,8 +18,7 @@ export function formatRunSessionTitle(prefix: string | undefined, title: string 
 }
 
 /**
- * Ensures the target session exists with a `displayName` before launching `openclaw agent`.
- * OpenClaw's sidebar hides `createdVia: "run"` sessions without a label, displayName, or subject.
+ * Gives the run session a sidebar title before launching `openclaw agent`.
  */
 export async function ensureVisibleRunSession(
   callGateway: GatewayRpcCaller | undefined,
@@ -26,12 +26,17 @@ export async function ensureVisibleRunSession(
 ): Promise<void> {
   if (!callGateway) return;
   const displayName = formatRunSessionTitle(params.prefix, params.title);
+  const target = { key: params.sessionKey, agentId: params.agentId };
+  const options = { fallbackToCli: false, timeoutMs: 4000 };
   try {
-    await callGateway(
-      "sessions.create",
-      { key: params.sessionKey, agentId: params.agentId, displayName },
-      { fallbackToCli: false, timeoutMs: 4000 },
-    );
+    const created = await callGateway<{ entry?: SessionEntry }>("sessions.create", { ...target, displayName }, options);
+    const entry = created?.entry;
+    if (!entry?.sessionId || entry.label?.trim() || entry.displayName?.trim() || entry.subject?.trim() || entry.autoLabel?.trim()) return;
+    // Creation adopts an existing session as-is. The host projects autoLabel below operator titles.
+    await callGateway("sessions.patch", {
+      ...target, expectedSessionId: entry.sessionId, expectedLifecycleRevision: entry.lifecycleRevision ?? null,
+      autoLabel: displayName,
+    }, options);
   } catch {
     // Best-effort: never block launching the agent turn if session pre-registration is unavailable.
   }
