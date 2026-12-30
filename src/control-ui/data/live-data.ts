@@ -352,9 +352,12 @@ async function readCardsData(
   }
   const finished = finishedCandidates.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_FINISHED_CARDS).map((f) => f.card);
   list.sort((a, b) => b.updatedAt - a.updatedAt);
-  const latestDirectRuns = new Map<string, number>(
+  const latestDirectRuns = new Map(
     await Promise.all(
-      listWorkflows(manifest).map(async (wf) => [wf.id, await latestDirectRunNumber(manifest.id, wf.id)] as const),
+      listWorkflows(manifest).map(async (wf) => [
+        wf.id,
+        await latestDirectRunNumber(manifest.id, wf.id).catch(() => null),
+      ] as const),
     ),
   );
   const directApprovals = direct.ok ? direct.data.approvals : [];

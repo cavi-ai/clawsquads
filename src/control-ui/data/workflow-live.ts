@@ -1,6 +1,7 @@
 // Canonical projection of workflow run state, statuses, approvals, and gate states for Control UI.
 import type { LedgerWorkflowApproval } from "../../ledger/store.js";
 import { listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { workboardDependencyErrors } from "../../tab-rules/workflow-waves.js";
 import type { SavedDirectApproval } from "../../workflow/direct/direct-state.js";
 import { workflowReviewQueue } from "../../workflow/workflow-gates.js";
 import {
@@ -49,7 +50,7 @@ export function projectWorkflowLiveData(input: {
   boardCards: readonly WorkflowBoardCard[];
   directApprovals: readonly SavedDirectApproval[];
   approvalRows: readonly LedgerWorkflowApproval[];
-  latestDirectRuns: ReadonlyMap<string, number>;
+  latestDirectRuns: ReadonlyMap<string, number | null>;
 }): WorkflowLiveProjection {
   const { manifest, boardCards, directApprovals, approvalRows, latestDirectRuns } = input;
   const latestWorkflows = latestWorkflowCards(manifest.id, boardCards);
@@ -75,36 +76,21 @@ export function projectWorkflowLiveData(input: {
   const ephemerals = new Set(manifest.ephemerals.map((entry) => entry.id));
 
   for (const wf of workflows) {
-    const reservedRun = latestDirectRuns.get(wf.id) ?? 0;
-    const runState = workflowRunState(manifest, wf, boardCards, reservedRun);
+    const latestDirectRun = latestDirectRuns.get(wf.id);
+    const historyUnavailable = latestDirectRun === null;
+    const runState = workflowRunState(manifest, wf, boardCards, latestDirectRun ?? 0);
     const revision = workflowRevision(wf);
-
-    if (runState.cards.size > 0) {
-      displayedCardsByWorkflow.set(wf.id, { run: runState.run, cards: runState.cards });
-      if (runState.stale) workflowRunErrors[wf.id] = runState.stale;
-    } else {
-      const newest = latestWorkflows.get(wf.id);
-      const workboard = latestWorkboard.get(wf.id);
-      if (newest && [...newest.cards.values()].some((card) => card.direct)) {
-        displayedCardsByWorkflow.set(wf.id, newest);
-      } else if (workboard) {
-        const cards = [...workboard.cards.values()];
-        const allDoneActive = cards.every((card) => typeof card.status === "string" && WORKFLOW_DONE_STATUSES.includes(card.status) && !card.archived);
-        const complete = wf.steps.every((step) => ephemerals.has(step.runner) || workboard.cards.has(step.id));
-        if (allDoneActive && complete && recordedWorkflowRevision(cards) === revision) {
-          displayedCardsByWorkflow.set(wf.id, workboard);
-        }
-      }
-    }
-
+    const unavailable = { state: "unavailable", error: "Direct run history is unavailable." } as const;
     const wfRows = approvalRows.filter((row) => row.workflow === wf.id && row.run === runState.run);
     const approved = approvedSteps(wfRows, wf, runState);
+    let hasWorkboardApproval = false;
     for (const step of wf.steps) {
       if (!step.approval) continue;
       const stepKey = workflowStepKey(manifest.id, wf.id, step.id);
       const held = pendingByStepKey.get(stepKey);
       if (held) {
-        workflowGates[stepKey] = {
+        hasWorkboardApproval = true;
+        workflowGates[stepKey] = historyUnavailable ? unavailable : {
           state: "needs-approval",
           run: held.run,
           revision: held.revision,
@@ -117,7 +103,8 @@ export function projectWorkflowLiveData(input: {
       const gate = workflowStepGate({ manifest, workflow: wf, step, state: runState, approved });
       if (gate.state === "needs-approval") {
         const binding = approvalBinding(wf, runState, step.id);
-        workflowGates[stepKey] = {
+        if (binding.cardId === null && !ephemerals.has(step.runner) && !historyUnavailable) hasWorkboardApproval = true;
+        workflowGates[stepKey] = historyUnavailable ? unavailable : {
           state: "needs-approval",
           run: binding.run,
           revision: binding.revision,
@@ -126,6 +113,30 @@ export function projectWorkflowLiveData(input: {
         };
       } else {
         workflowGates[stepKey] = gate;
+      }
+    }
+
+    const newest = latestWorkflows.get(wf.id);
+    const newestIsDirect = newest && [...newest.cards.values()].some((card) => card.direct);
+    if (runState.cards.size > 0) {
+      if (newestIsDirect && newest.run > runState.run &&
+          (!hasWorkboardApproval || workboardDependencyErrors(wf.steps, ephemerals).length)) {
+        displayedCardsByWorkflow.set(wf.id, newest);
+      } else {
+        displayedCardsByWorkflow.set(wf.id, runState);
+        if (runState.stale) workflowRunErrors[wf.id] = runState.stale;
+      }
+    } else if (newestIsDirect) {
+      displayedCardsByWorkflow.set(wf.id, newest);
+    } else {
+      const workboard = latestWorkboard.get(wf.id);
+      if (workboard) {
+        const cards = [...workboard.cards.values()];
+        const allDoneActive = cards.every((card) => typeof card.status === "string" && WORKFLOW_DONE_STATUSES.includes(card.status) && !card.archived);
+        const complete = wf.steps.every((step) => ephemerals.has(step.runner) || workboard.cards.has(step.id));
+        if (allDoneActive && complete && recordedWorkflowRevision(cards) === revision) {
+          displayedCardsByWorkflow.set(wf.id, workboard);
+        }
       }
     }
   }

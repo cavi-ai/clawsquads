@@ -1,3 +1,5 @@
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
@@ -14,6 +16,7 @@ import {
   workflowStepLabel,
 } from "../../src/workflow/workflow-run.js";
 import { DIRECT_WORKFLOW_CARD_LABEL } from "../../src/workflow/workflow-card-link.js";
+import { directRunsDir } from "../../src/workflow/direct/direct-state.js";
 import { boardList, harness, ok } from "../helpers/panel-actions-harness.js";
 import { loadTab } from "../helpers/tab-script.js";
 
@@ -57,6 +60,29 @@ function workboardCli(cards: Record<string, unknown>[]) {
   };
 }
 
+function firstStepApproval(workflow: SquadWorkflow) {
+  workflow.steps[0]!.approval = { prompt: "Proceed with sourcing?" };
+}
+
+function stepCard(manifest: SquadManifest, workflow: SquadWorkflow, run: number, stepId: string, status: string, options: {
+  held?: boolean; archived?: boolean; direct?: boolean;
+} = {}) {
+  const labels = workflowCardLabels(workflow, stepId, options.held ?? false);
+  if (options.direct) labels.push(DIRECT_WORKFLOW_CARD_LABEL);
+  return {
+    id: `c-${run}-${stepId}`,
+    title: stepId,
+    agentId: "margaret",
+    status,
+    updatedAt: 100,
+    labels,
+    metadata: {
+      automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, run, stepId, options.direct ? "direct" : undefined) },
+      ...(options.archived ? { archivedAt: 200 } : {}),
+    },
+  };
+}
+
 function loadWorkflowTab(manifest: SquadManifest, workflow: SquadWorkflow, live: unknown) {
   const revision = workflowRevision(workflow);
   const tab = loadTab({
@@ -83,6 +109,98 @@ function loadWorkflowTab(manifest: SquadManifest, workflow: SquadWorkflow, live:
 }
 
 describe("workflow live projection and gate state sync", () => {
+  it("disables a cardless approval when the live revision differs from the prompt on screen", async () => {
+    const { manifest, workflow } = makeManifest();
+    firstStepApproval(workflow);
+    const saved = structuredClone(manifest);
+    const savedWorkflow = saved.workflows![0]!;
+    savedWorkflow.steps[0]!.approval = { prompt: "Proceed and publish the results?" };
+    const live = await buildLiveData(saved, {}, { run: workboardCli([]) });
+    const tab = loadWorkflowTab(manifest, workflow, live);
+    const { document } = parseHTML(tab.renderWorkflowsBlock());
+    const gate = document.querySelector('[data-wf-gate="source"]');
+    const button = gate?.querySelector<HTMLButtonElement>("[data-workflow-approve]");
+
+    expect(gate?.textContent).toContain("Proceed with sourcing?");
+    expect(button?.disabled).toBe(true);
+    expect(button?.getAttribute("data-wf-revision")).toBe(workflowRevision(workflow));
+  });
+
+  it("uses the next cardless gate after the tab's held run is archived", async () => {
+    const { manifest, workflow } = makeManifest();
+    firstStepApproval(workflow);
+    const cards = [
+      stepCard(manifest, workflow, 1, "source", "blocked", { held: true, archived: true }),
+      stepCard(manifest, workflow, 1, "answers", "todo", { archived: true }),
+    ];
+    const live = await buildLiveData(manifest, {}, { run: workboardCli(cards) });
+    const tab = loadWorkflowTab(manifest, workflow, live);
+    const result = tab.workflowStartResult(workflow.id, {
+      run: 1,
+      pendingApprovals: [{ stepId: "source", prompt: workflow.steps[0]!.approval!.prompt }],
+    });
+    const entry = { busy: false, result };
+    tab.state.workflowStart[workflow.id] = entry;
+
+    const { document } = parseHTML(tab.renderWorkflowsBlock());
+    const gate = document.querySelector('[data-wf-gate="source"]');
+    const button = gate?.querySelector<HTMLButtonElement>("[data-workflow-approve]");
+    expect(gate?.textContent).toContain("Run 2");
+    expect(button?.disabled).toBe(false);
+    expect(button?.getAttribute("data-wf-run")).toBe("2");
+    expect(button?.hasAttribute("data-wf-card")).toBe(false);
+
+    tab.reconcileWorkflowResults(live);
+    expect(entry.result.pendingApprovals).toEqual([]);
+  });
+
+  it("serves board cards and its review queue when Direct history cannot be read", async ({ onTestFinished }) => {
+    const { manifest, workflow } = makeManifest();
+    firstStepApproval(workflow);
+    const dir = directRunsDir(manifest.id);
+    await mkdir(dir, { recursive: true });
+    const history = path.join(dir, "history");
+    await writeFile(history, "", { flag: "wx" });
+    onTestFinished(() => rm(history));
+
+    const card = stepCard(manifest, workflow, 1, "source", "blocked", { held: true });
+    const live = await buildLiveData(manifest, {}, { run: workboardCli([card]) });
+    if (!live.cards.ok) throw new Error(live.cards.reason);
+    expect(live.cards.data.list).toMatchObject([{ id: card.id, awaitingApproval: true }]);
+    expect(live.cards.data.byMember.margaret?.counts).toEqual({ blocked: 1 });
+    expect(live.cards.data.pendingApprovals).toMatchObject([{ cardId: card.id }]);
+
+    const tab = loadWorkflowTab(manifest, workflow, live);
+    const { document } = parseHTML(tab.renderWorkflowsBlock());
+    expect(document.querySelector<HTMLButtonElement>("[data-workflow-approve]")?.disabled).toBe(true);
+  });
+
+  it("shows newer Direct cards until the open Workboard run needs approval", async () => {
+    const { manifest, workflow } = makeManifest();
+    const cards = [
+      stepCard(manifest, workflow, 1, "source", "done"),
+      stepCard(manifest, workflow, 1, "answers", "running"),
+      stepCard(manifest, workflow, 2, "source", "running", { direct: true }),
+    ];
+    const live = await buildLiveData(manifest, {}, { run: workboardCli(cards) });
+    if (!live.cards.ok) throw new Error(live.cards.reason);
+    const goKey = workflowStepKey(manifest.id, workflow.id, "go");
+    expect(live.cards.data.workflowRuns).toEqual({ [workflow.id]: 2 });
+    expect(live.cards.data.workflowGates?.[goKey]).toEqual({ state: "waiting", waitingOn: ["answers"] });
+    const tab = loadWorkflowTab(manifest, workflow, live);
+    expect(tab.workflowCardStatusMap(workflow)).toEqual({ source: "running" });
+    expect(tab.renderWorkflowsBlock()).toContain('data-card="c-2-source"');
+
+    cards[1]!.status = "done";
+    cards.push(stepCard(manifest, workflow, 1, "go", "blocked", { held: true }));
+    const ready = await buildLiveData(manifest, {}, { run: workboardCli(cards) });
+    if (!ready.cards.ok) throw new Error(ready.cards.reason);
+    expect(ready.cards.data.workflowRuns).toEqual({ [workflow.id]: 1 });
+    expect(ready.cards.data.workflowGates?.[goKey]).toMatchObject({
+      state: "needs-approval", run: 1, cardId: "c-1-go",
+    });
+  });
+
   it("hides retired partial Run 1 cards without revision labels and keeps Approve & continue disabled", async () => {
     const { manifest, workflow } = makeManifest();
     const goKey = workflowStepKey(manifest.id, workflow.id, "go");

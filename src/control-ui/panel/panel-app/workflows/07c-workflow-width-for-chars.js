@@ -240,9 +240,13 @@ export function reconcileWorkflowResults(live) {
       if (Array.isArray(live.directApprovals) && !live.directApprovals.some(function (gate) {
         return gate.workflowId === id && gate.runId === result.runId && gate.stepId === result.pendingApprovals[0].stepId;
       })) entry.result = null;
-    } else if (!result.engine && board?.workflowRuns?.[id] === result.run) {
+    } else if (!result.engine && board) {
       result.pendingApprovals = result.pendingApprovals.filter(function (gate) {
-        var status = board.workflowStatuses?.["clawsquads:" + SNAPSHOT.squad.id + ":" + id + ":" + gate.stepId];
+        var key = "clawsquads:" + SNAPSHOT.squad.id + ":" + id + ":" + gate.stepId;
+        var currentGate = board.workflowGates?.[key];
+        if (currentGate?.state === "needs-approval" && currentGate.run > result.run) return false;
+        if (board.workflowRuns?.[id] !== result.run) return true;
+        var status = board.workflowStatuses?.[key];
         return !status || status === "awaiting-approval";
       });
     }
@@ -314,13 +318,15 @@ export function approvalTime(gate) {
 }
 export function workflowApprovalButton(gate, disabled, compact) {
   var label = compact ? "Approve and continue" : "Approve &amp; continue";
+  var key = "clawsquads:" + SNAPSHOT.squad?.id + ":" + gate.workflowId + ":" + gate.stepId;
+  var unavailable = !gate.runId && state.live?.cards?.data?.workflowGates?.[key]?.state === "unavailable";
   var target = gate.runId
     ? 'data-wf-direct-resume="approve" data-wf-id="' + esc(gate.workflowId) + '" data-wf-run-id="' + esc(gate.runId) + '" data-wf-step="' + esc(gate.stepId) + '"'
     : 'data-workflow-approve="1" data-wf-id="' + esc(gate.workflowId) + '" data-wf-step="' + esc(gate.stepId) + '"' +
       ' data-wf-run="' + esc(gate.run) + '" data-wf-revision="' + esc(gate.revision || "") + '"' +
       (gate.cardId ? ' data-wf-card="' + esc(gate.cardId) + '" data-wf-updated="' + esc(gate.updatedAt) + '"' : "");
   return '<button type="button" class="btn ' + (compact ? 'sm" data-needs-act="1"' : gate.runId ? 'primary"' : 'wf-gate-btn"') +
-    " " + target + (disabled || gate.stale ? " disabled" : "") + ">" + label + "</button>";
+    " " + target + (disabled || gate.stale || unavailable ? " disabled" : "") + ">" + label + "</button>";
 }
 export function renderDirectApproval(workflowId, runId, gate, busy, showRun) {
   var runChip = showRun ? ' <span class="chip">' + esc(runId) + '</span>' : "";
@@ -428,23 +434,31 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
   var approvals = (squadId && liveData && liveData.workflowApprovals) || {};
   var runs = (liveData && liveData.workflowRuns) || {};
   var liveRun = Object.prototype.hasOwnProperty.call(runs, workflow.id) ? runs[workflow.id] : 0;
+  var gatePrefix = "clawsquads:" + squadId + ":" + workflow.id + ":";
+  var serverGates = liveData && liveData.workflowGates;
+  var liveGateRun = 0;
+  for (var step of workflow.steps || []) {
+    var currentGate = serverGates?.[gatePrefix + step.id];
+    if (currentGate?.state === "needs-approval") liveGateRun = Math.max(liveGateRun, currentGate.run);
+  }
   var pending = ((liveData && liveData.pendingApprovals) || []).filter(function (gate) {
     return gate.workflowId === workflow.id && gate.run === liveRun;
   });
+  var boardApprovalReady = pending.length || (liveGateRun > 0 && liveGateRun === liveRun);
   var selected = SNAPSHOT.workflowExecution?.[workflow.id]?.effectiveEngine;
   var boardResult = entry.result && !entry.result.engine;
-  if (selected && selected !== "workboard" && !boardResult && !pending.length) return "";
+  if (selected && selected !== "workboard" && !boardResult && !boardApprovalReady) return "";
   var statuses = stepStatuses || {};
-  var shownRun = liveRun;
-  // A start that opened a newer run has no card on the board yet, so the live cards are an older run's.
-  var freshStart = !!(entry.result && entry.result.run > liveRun && (entry.result.engine !== "direct" || !pending.length));
+  var shownRun = liveRun || liveGateRun;
+  // A new start can precede its cards, but cannot supersede a newer live gate.
+  var freshStart = entry.result && entry.result.run > liveRun && entry.result.run >= liveGateRun &&
+    (entry.result.engine !== "direct" || !boardApprovalReady);
   if (freshStart) {
     statuses = {};
     approvals = {};
     shownRun = entry.result.run;
   }
-  var serverGates = !freshStart && liveData && liveData.workflowGates ? liveData.workflowGates : null;
-  var runError = !freshStart && liveData && liveData.workflowRunErrors ? liveData.workflowRunErrors[workflow.id] : "";
+  var runError = !freshStart && liveData && liveData.workflowRunErrors?.[workflow.id];
   var stepMap = Object.create(null);
   for (var s = 0; s < (workflow.steps || []).length; s++) stepMap[workflow.steps[s].id] = workflow.steps[s];
   var ephemeralIds = new Set((SNAPSHOT.ephemerals || []).map(function (e) { return e.id; }));
@@ -468,13 +482,13 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
     }
   }
   if (!gates.length) return "";
-  var runChip = shownRun ? ' <span class="chip">' + esc("Run " + shownRun) + "</span>" : "";
   var savedDirect = (state.live && state.live.directApprovals) || [];
   var cardsHtml = "";
   for (var g = 0; g < gates.length; g++) {
     var gate = gates[g];
+    var gateRun = shownRun;
     if (savedDirect.some(function (saved) { return saved.workflowId === workflow.id && saved.stepId === gate.id && (!shownRun || saved.run === shownRun); }) ||
-        (entry.result && entry.result.engine === "direct" && entry.result.run >= shownRun && entry.result.status === "needs_approval" && !pending.length)) continue;
+        (entry.result && entry.result.engine === "direct" && entry.result.run >= shownRun && entry.result.status === "needs_approval" && !boardApprovalReady)) continue;
     var gNeeds = gate.needs || [];
     var ready = true;
     var anyStarted = gNeeds.length === 0;
@@ -497,7 +511,7 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
     var manualGate = ephemeralIds.has(gate.runner);
     var hint = invalidDependency || (manualGate ? "Workboard cannot run this ephemeral step." :
       ready ? "" : (!anyStarted ? "Start workflow first." : "Waiting for prerequisites to finish."));
-    var key = "clawsquads:" + squadId + ":" + workflow.id + ":" + gate.id;
+    var key = gatePrefix + gate.id;
     var record = Object.prototype.hasOwnProperty.call(approvals, key) ? approvals[key] : null;
     var when = record ? ' <span class="dim">' + esc(ago(record.at) + (record.requestedBy ? " · asked by " + displayNameOf(record.requestedBy) : "")) + "</span>" : "";
     var approvedChip = record && record.decision === "approved"
@@ -517,27 +531,20 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
         return row.cardId === cardId && row.revision === revision && row.run === shownRun;
       });
       var needsCard = !!cardId || statuses[gate.id] === "awaiting-approval";
-      var serverGate = serverGates && Object.prototype.hasOwnProperty.call(serverGates, key) ? serverGates[key] : null;
-      var gateTarget;
-      var gateDisabled;
-      if (serverGate) {
-        if (serverGate.state === "stale" || serverGate.state === "unavailable") {
-          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
-          gateDisabled = true;
-          hint = serverGate.error;
-        } else if (serverGate.state === "waiting") {
-          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
-          gateDisabled = true;
-        } else if (serverGate.state === "needs-approval") {
-          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: serverGate.run, revision: serverGate.revision, cardId: serverGate.cardId, updatedAt: serverGate.updatedAt, readyAt: serverGate.readyAt };
-          gateDisabled = !!(entry.busy || invalidDependency || manualGate || !liveData || live?.staleSince || !gateTarget.revision || (needsCard && !heldGate));
-        } else {
-          gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
-          gateDisabled = true;
-        }
+      var serverGate = serverGates?.[key];
+      var gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
+      var gateDisabled = !!(entry.busy || invalidDependency || manualGate || !liveData || live?.staleSince || !revision);
+      if (serverGate?.state === "needs-approval") {
+        gateRun = serverGate.run;
+        gateTarget = { workflowId: workflow.id, stepId: gate.id, run: gateRun, revision: revision, cardId: serverGate.cardId, updatedAt: serverGate.updatedAt };
+        var revisionChanged = revision !== serverGate.revision;
+        gateDisabled = gateDisabled || revisionChanged || (serverGate.cardId ? heldGate?.cardId !== serverGate.cardId : needsCard);
+        if (revisionChanged) hint = "The workflow changed. Reload to review it.";
+      } else if (serverGates) {
+        gateDisabled = true;
+        if (serverGate?.error) hint = serverGate.error;
       } else {
-        gateTarget = heldGate || { workflowId: workflow.id, stepId: gate.id, run: shownRun || 1, revision: revision };
-        gateDisabled = !!(entry.busy || invalidDependency || manualGate || !ready || !liveData || live?.staleSince || !revision || (needsCard && !heldGate) || runError);
+        gateDisabled = gateDisabled || !ready || (needsCard && !heldGate) || !!runError;
         if (runError) hint = runError;
       }
       if (live?.staleSince) hint = "Waiting for the board to reconnect.";
@@ -546,6 +553,7 @@ export function renderWorkflowApprovalGates(workflow, entry, stepStatuses) {
         deniedChip +
         (hint ? ' <span class="wf-gate-hint">' + esc(hint) + "</span>" : "");
     }
+    var runChip = gateRun ? ' <span class="chip">' + esc("Run " + gateRun) + "</span>" : "";
     var lockIcon = '<span class="wf-gate-lock" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"></rect><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path></svg></span>';
     cardsHtml +=
       '<div class="wf-gate-card" data-wf-gate="' + esc(gate.id) + '">' +
