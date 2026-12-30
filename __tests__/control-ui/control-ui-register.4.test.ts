@@ -229,7 +229,7 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
     },
   };
 
-  it("syncs only an explicit managed member model edit and preserves the OpenClaw fallback chain", async () => {
+  it("syncs explicit model edits from a shared member's home squad and preserves fallbacks", async () => {
     const m = await tempManifest();
     const squadsDir = path.join(path.dirname(m.privateRoot), "squads");
     const manifestPath = path.join(squadsDir, m.id, "squad.json");
@@ -237,7 +237,15 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
     await fs.mkdir(path.dirname(manifestPath), { recursive: true });
     await fs.mkdir(workspace, { recursive: true });
     m.coordinator.model = "acme/one";
+    m.coordinator.sharedWith = ["consumer"];
     await fs.writeFile(manifestPath, JSON.stringify(m));
+    const consumer = {
+      ...m, id: "consumer", coordinator: { id: "consumer-lead" }, specialists: [], ephemerals: [],
+      sharedMembers: [{ id: m.coordinator.id, homeSquad: m.id }],
+    };
+    const consumerPath = path.join(squadsDir, consumer.id, "squad.json");
+    await fs.mkdir(path.dirname(consumerPath), { recursive: true });
+    await fs.writeFile(consumerPath, JSON.stringify(consumer));
     const agent = { workspace, model: { primary: "acme/two", fallbacks: ["acme/backup"] } };
     const host = { agents: { entries: { "member-one": agent } } };
     const { routes } = harness(createSquadRegistry({ squadsDir }), {
@@ -247,13 +255,27 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
         ? { code: 0, stdout: JSON.stringify({ models: ["acme/one", "acme/two", "acme/three"].map(key => ({ key, available: true })) }), stderr: "" }
         : doctorHostStub(args),
     });
-    const initial = fakeRes();
-    await routes.find(route => route.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), initial.io);
-    let snapshot = JSON.parse(initial.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const get = routes.find(route => route.path === PANEL_PATH)!;
+    const post = routes.find(route => route.path === PANEL_MANIFEST_PATH)!;
+    const openSquad = async (id: string) => {
+      const response = fakeRes();
+      await get.handler(req("GET", `${PANEL_PATH}?squad=${id}`), response.io);
+      return JSON.parse(response.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    };
+    const consumerSnapshot = await openSquad(consumer.id);
+    expect(consumerSnapshot.authorizedSharedMembers).toEqual([m.coordinator.id]);
+    const rejected = fakeRes();
+    await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+      nonce: consumerSnapshot.nonce, baseDigest: consumerSnapshot.manifestDigest, squad: consumer.id,
+      manifest: consumer, editMember: m.coordinator.id, editModel: "acme/three",
+    })), rejected.io);
+    expect(rejected.res.statusCode).toBe(422);
+    expect(agent.model.primary).toBe("acme/two");
+    let snapshot = await openSquad(m.id);
     const save = async (model: string, editModel?: string) => {
       const response = fakeRes();
       const manifest = { ...m, coordinator: { ...m.coordinator, role: "updated", model } };
-      await routes.find(route => route.path === PANEL_MANIFEST_PATH)!.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+      await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
         nonce: snapshot.nonce, baseDigest: snapshot.manifestDigest, squad: m.id, manifest, editMember: m.coordinator.id, editModel,
       })), response.io);
       const result = JSON.parse(response.res.body);
@@ -267,6 +289,7 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
     await save("acme/three", "acme/three");
     expect(agent.model).toEqual({ primary: "acme/three", fallbacks: ["acme/backup"] });
     expect(JSON.parse(await fs.readFile(manifestPath, "utf8")).coordinator.model).toBe("acme/three");
+    expect(JSON.parse(await fs.readFile(consumerPath, "utf8"))).toEqual(consumer);
   });
 
   it("reports a partial identity save and retries the same value against the registered agent", async () => {

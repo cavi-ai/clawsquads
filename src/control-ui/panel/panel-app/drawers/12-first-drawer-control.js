@@ -310,14 +310,14 @@ function setViewHtmlIfChanged(el, html) {
   el.innerHTML = html;
   restoreViewFocus(el, saved);
 }
-export function render(discardDrawerDraft, fromPoll) {
+export function render(discardDrawerDraft, keepOpenDrawer) {
   // Only carry drawer field values across a re-render of the *same* target (an error retry, a
   // live poll tick while a form is open) — never across a navigation to a different node, where
   // field names can collide (two specialists both have "role") and stale text would leak in.
   var drawerKey = drawerKeyOf(state);
   var drawer = document.getElementById("drawer");
   var drawerScrollTop = drawerKey === state._drawerKey && drawer ? drawer.scrollTop : 0;
-  var preserveOpenDrawer = !!(fromPoll && drawerKey && drawerKey === state._drawerKey && !state.cardView && drawer && drawer.firstElementChild && discardDrawerDraft !== true);
+  var preserveOpenDrawer = !!(keepOpenDrawer && drawerKey && drawerKey === state._drawerKey && !state.cardView && drawer && drawer.firstElementChild && discardDrawerDraft !== true);
   var draft = !preserveOpenDrawer && drawerKey === state._drawerKey && discardDrawerDraft !== true ? readForm() : null;
   // A same-drawer rebuild must not fold Advanced (or any other <details>) the operator opened: a click
   // on "Change folder…" inside it re-renders, and the editor it just revealed would vanish.
@@ -487,6 +487,7 @@ export async function poll() {
   var request = ++state.liveRequest;
   var live;
   var error = null;
+  var drawerAuthorizationChanged = false;
   try {
     // First paint can use stale data. Later reads share the gateway's refresh when the cache expires.
     var refresh = state.live ? "&refresh=1" : "";
@@ -515,6 +516,9 @@ export async function poll() {
       SNAPSHOT.workflowProposals = state.live.workflowProposals;
     }
     if (Array.isArray(live?.authorizedSharedMembers) && SNAPSHOT.configured !== false) {
+      var node = state.node;
+      drawerAuthorizationChanged = !!node &&
+        (SNAPSHOT.authorizedSharedMembers || []).includes(node) !== live.authorizedSharedMembers.includes(node);
       SNAPSHOT.authorizedSharedMembers = live.authorizedSharedMembers;
     }
   }
@@ -524,6 +528,6 @@ export async function poll() {
   // for the same input), and an explicit hash still wins over the stranded redirect either way, so
   // this is a no-op on every poll after the first live fetch, except the one transition that matters.
   parseHash();
-  render(false, true);
+  render(false, !drawerAuthorizationChanged);
 }
 
