@@ -3,7 +3,8 @@ import { findMember, viewHead } from "../../panel/panel-app/squad/04b-empty-cata
 import { errorsMarkup } from "../../panel/panel-app/forms/09-field-markup.js";
 import { render } from "../../panel/panel-app/drawers/12-first-drawer-control.js";
 import { libraryItems, libraryListGroups } from "./camera-and-data.js";
-import { libraryClipSendState, libraryConnectionsPanelMarkup, libraryHeaderMarkup, libraryReaderMarkup, libraryRowMarkup, librarySelectedItem, libraryStatusBarInnerMarkup, libraryStoreLine } from "./markup-and-setup.js";
+import { libClipDrawerMarkup, libraryClipSendState, libraryHeaderMarkup, libraryReaderMarkup, libraryRowMarkup, librarySelectedItem, libraryStoreLine } from "./markup-and-setup.js";
+import { libraryConnectionsPanelMarkup, libraryStatusBarInnerMarkup } from "./connections.js";
 import { libraryScene } from "./scene-layout.js";
 import { libraryApplyMatrixStyle, libraryCounters, libraryMaybeDecrypt } from "./projection-and-matrix.js";
 import { drawSpace } from "./canvas-draw.js";
@@ -122,7 +123,8 @@ function renderLibrary() {
     '<div class="lib-status-bar">' +
     libraryStatusBarInnerMarkup(snapshot, counts, tagsList.length) +
     "</div>" +
-    libraryConnectionsPanelMarkup(snapshot);
+    libraryConnectionsPanelMarkup(snapshot) +
+    libClipDrawerMarkup();
   var scopeFilter = state.libraryScope || "all";
   var activeTag = state.libraryTag || "";
   function scopeChip(id, label) {
