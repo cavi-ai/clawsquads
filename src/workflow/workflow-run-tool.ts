@@ -5,7 +5,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { PanelActionDeps, PanelActionResult } from "../actions/types.js";
 import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
-import { workflowDirForContext } from "./workflow-dirs.js";
+import { workflowDirForAgent } from "./workflow-dirs.js";
 import { lookupNativeWorkboardBoard, memberSessionSquad, notAMemberMessage, resolveNamedCaller, type SquadRouter } from "../squad/squad-registry.js";
 import type { SquadNotifications } from "../notifications.js";
 import { requireOperatorChat, SquadToolError } from "../workboard/squad-tool-context.js";
@@ -85,11 +85,7 @@ export function summarizeRunResult(workflowId: string, result: Extract<PanelActi
   return lines;
 }
 
-function summarizeWorkflow(wf: SquadWorkflow, manifest: SquadManifest): string {
-  const folder = workflowDirForContext(manifest, wf, {
-    sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker",
-    hasSharedBind: true,
-  });
+function summarizeWorkflow(wf: SquadWorkflow, folder: string): string {
   const head = `- \`${wf.id}\`${wf.name ? ` — ${wf.name}` : ""}${wf.goal ? `: ${wf.goal}` : ""} [folder: ${folder}]`;
   const steps = wf.steps.map((step, i) => {
     const tags = [
@@ -144,22 +140,23 @@ export function registerSquadWorkflowRunTool(api: OpenClawPluginApi, deps: Squad
         const isResume = typeof input.approve === "boolean" || Boolean(runId || stepId || token || approvalId);
         if (!workflowId) {
           if (isResume) throw new SquadToolError("Resuming a paused workflow requires `workflowId`.");
-          const text = workflows.length
-            ? `Saved workflows for squad ${manifest.id}:\n${workflows.map((wf) => summarizeWorkflow(wf, manifest)).join("\n")}`
+          const hostConfig = ctx.getRuntimeConfig?.() ?? ctx.runtimeConfig ?? ctx.config;
+          const saved = workflows.map((wf) => ({
+            wf, dir: workflowDirForAgent(manifest, wf, hostConfig, caller.agentId, ctx.sandboxed),
+          }));
+          const text = saved.length
+            ? `Saved workflows for squad ${manifest.id}:\n${saved.map(({ wf, dir }) => summarizeWorkflow(wf, dir)).join("\n")}`
             : `Squad ${manifest.id} has no saved workflows yet.`;
           return {
             content: [{ type: "text", text }],
             details: {
               ok: true,
               squad: manifest.id,
-              workflows: workflows.map((wf) => ({
+              workflows: saved.map(({ wf, dir }) => ({
                 id: wf.id,
                 ...(wf.name ? { name: wf.name } : {}),
                 ...(wf.goal ? { goal: wf.goal } : {}),
-                dir: workflowDirForContext(manifest, wf, {
-                  sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker",
-                  hasSharedBind: true,
-                }),
+                dir,
                 steps: wf.steps.map((s) => ({ id: s.id, title: s.title, runner: s.runner, ...(s.needs?.length ? { needs: s.needs } : {}) })),
               })),
             },

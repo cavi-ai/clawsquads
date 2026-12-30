@@ -40,8 +40,7 @@ function squadManifest(): SquadManifest {
   };
 }
 
-function setup() {
-  const manifest = squadManifest();
+function setup(manifest = squadManifest()) {
   const workflow = manifest.workflows![0]!;
   manifest.ephemerals = [{ id: "manual", purpose: "Check the recorded results" }];
   workflow.steps.push({ id: "check", title: "Check results", runner: "manual" });
@@ -86,9 +85,9 @@ function setup() {
     router, startWorkflow, captureSession: async () => target,
     approveWorkflow: (_squad, input) => runPanelAction(deps, "workflow-approve", input),
   });
-  const call = (agentId: string | undefined, params: unknown, sessionKey = target.sessionKey) =>
+  const call = (agentId: string | undefined, params: unknown, sessionKey = target.sessionKey, context?: Pick<OpenClawPluginToolContext, "config" | "sandboxed">) =>
     factory!({ agentId, sessionKey, sessionId: target.sessionId, senderIsOwner: true,
-      inputProvenance: { kind: "external_user" } }).execute("t1", params);
+      inputProvenance: { kind: "external_user" }, ...context }).execute("t1", params);
   return { call, startWorkflow, startCard };
 }
 
@@ -101,6 +100,24 @@ describe("squad_workflow_run", () => {
     expect(res.content[0]!.text).toContain("Shift pipeline");
     expect(res.content[0]!.text).toContain("verify: submitted.md updated");
     expect(res.details).toMatchObject({ ok: true, squad: "publishing", workflows: [{ id: "shift-pipeline" }] });
+  });
+
+  it("lists the workflow folder in the caller's filesystem", async () => {
+    const manifest = squadManifest();
+    manifest.sandbox = { enabled: true, backend: "docker" };
+    manifest.sharedMount = "/squad";
+    const h = setup(manifest);
+    const config: OpenClawPluginToolContext["config"] = { agents: { list: [
+      { id: "editor", sandbox: { mode: "non-main", docker: { binds: [`${manifest.sharedDir}:/squad:rw`] } } },
+    ] } };
+    for (const [sandboxed, dir] of [
+      [false, `${manifest.sharedDir}/workflows/shift-pipeline`],
+      [true, "/squad/workflows/shift-pipeline"],
+    ] as const) {
+      const result = await h.call("editor", {}, undefined, { config, sandboxed });
+      expect(result.content[0]!.text).toContain(`[folder: ${dir}]`);
+      expect(result.details).toMatchObject({ workflows: [{ dir }] });
+    }
   });
 
   it("starts a saved workflow immediately and binds created/reused cards to the calling session", async () => {

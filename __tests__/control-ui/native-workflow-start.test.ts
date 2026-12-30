@@ -1,11 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseHTML } from "linkedom";
-import { panelDepsFor } from "../../src/control-ui/gateway-board-actions.js";
-import type { SquadGatewayMethodDeps } from "../../src/control-ui/gateway-methods.js";
 import { showWorkflowStart } from "../../src/control-ui/native/dom.js";
-import { mustParse } from "../helpers/multi-team-squads.js";
 
-describe("native workflow start feedback and gateway prompt forwarding", () => {
+describe("native workflow start feedback", () => {
   it("formats Workboard and non-Workboard engine responses without false 'No steps started.'", () => {
     const { document } = parseHTML('<div id="status"></div>');
     const status = document.getElementById("status") as unknown as HTMLElement;
@@ -27,24 +24,5 @@ describe("native workflow start feedback and gateway prompt forwarding", () => {
 
     showWorkflowStart(status, {});
     expect(status.textContent).toBe("No steps started.");
-  });
-
-  it("forwards resolveWorkflowPrompt from gateway deps into panelDepsFor", () => {
-    const resolveWorkflowPrompt = vi.fn(async () => ({ ok: true as const }));
-    const manifest = mustParse({
-      schemaVersion: 1,
-      id: "ops",
-      sharedDir: "/srv/ops/shared",
-      privateRoot: "/srv/ops/private",
-      coordinator: { id: "lead", role: "lead" },
-    });
-    const panelDeps = panelDepsFor(
-      {
-        registry: { get: () => undefined },
-        resolveWorkflowPrompt,
-      } as unknown as SquadGatewayMethodDeps,
-      manifest,
-    );
-    expect(panelDeps.resolveWorkflowPrompt).toBe(resolveWorkflowPrompt);
   });
 });

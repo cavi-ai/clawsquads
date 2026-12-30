@@ -19,7 +19,7 @@ import { buildBoardUpsert } from "../../workboard/board-spec.js";
 import { missingRequiredOutputs } from "../../workboard/internal-board-attachments.js";
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { artifactName, boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
-import { workflowDirForContext } from "../workflow-dirs.js";
+import { workflowDirForAgent } from "../workflow-dirs.js";
 import { directProjectIsolationError, isDirectApprovalStep, validateDirectWorkflow } from "./direct-validation.js";
 import { submitPendingDecision, type PromptDeps } from "../approval-prompt.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
@@ -115,6 +115,7 @@ async function syncDirectStepCard(
     if (handoff && step.inputs?.length && parentIds.length !== needs.length) return false;
     const built = buildWorkflowStepCardSpec({
       manifest: options.manifest,
+      hostConfig: options.hostConfig,
       sharedHome: authorizedSharedHome(options.registry, options.manifest, step.runner),
       workflow: options.workflow,
       step,
@@ -223,6 +224,7 @@ export async function reconcileDirectMirrors(
 
 export function formatDirectStepPrompt(params: {
   manifest: SquadManifest;
+  hostConfig?: unknown;
   workflow: SquadWorkflow;
   step: SquadWorkflowStep;
   priorOutputs: Record<string, string>;
@@ -241,7 +243,8 @@ export function formatDirectStepPrompt(params: {
   if (cardId) lines.push(`Card ID: ${cardId}`);
   if (project) lines.push(`Project folder: ${project.path}`);
   if (!handoffInstruction) {
-    lines.push(`Workflow folder: ${workflowDirForContext(manifest, workflow, { sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker", hasSharedBind: true })} (briefs/, inputs/, runs/)`);
+    const folder = workflowDirForAgent(manifest, workflow, params.hostConfig, step.runner);
+    lines.push(`Workflow folder: ${folder} (briefs/, inputs/, runs/)`);
   }
   if (step.ephemeral) {
     lines.push(
@@ -299,6 +302,7 @@ export async function runDirectWorkflowStep(
   }
   const message = formatDirectStepPrompt({
     manifest,
+    hostConfig: deps.hostConfig,
     workflow,
     step,
     priorOutputs: params.priorOutputs ?? {},

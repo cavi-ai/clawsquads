@@ -323,7 +323,6 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
 
   const gatewayDeps: SquadGatewayMethodDeps = {
     readHostConfig, registry: deps.registry, ledger, workflowProposals, run,
-    ...(deps.resolveWorkflowPrompt ? { resolveWorkflowPrompt: deps.resolveWorkflowPrompt } : {}),
     getLive: (manifest) => getLive(manifest, true),
     callGateway: directGateway, squadWriteMutex, checkBoard: deps.checkBoard,
     workboardSessionBoard: deps.workboardSessionBoard,

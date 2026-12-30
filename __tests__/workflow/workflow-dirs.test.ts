@@ -199,11 +199,24 @@ describe("organized workflow directories and custom folder linking", () => {
     const prompt = formatDirectStepPrompt({ manifest, workflow: wf, step: wf.steps[0]!, priorOutputs: {} });
     expect(prompt).toContain(`Workflow folder: ${expectedDir} (briefs/, inputs/, runs/)`);
 
-    const dockerManifest = makeManifest("/srv/ops", { sandbox: { enabled: true, backend: "docker" } });
-    const dockerCard = buildWorkflowStepCardSpec({ manifest: dockerManifest, workflow: wf, step: wf.steps[0]!, run: 1, parents: [] });
+    const dockerManifest = makeManifest("/srv/ops", {
+      sandbox: { enabled: true, backend: "docker" },
+      specialists: [{ id: "local", source: "host" }],
+    });
+    const hostConfig = { agents: { list: [
+      { id: "lead", sandbox: { mode: "non-main", backend: "docker", docker: { binds: ["/srv/ops/shared:/squad:rw"] } } },
+      { id: "local", sandbox: { mode: "off" } },
+    ] } };
+    const dockerCard = buildWorkflowStepCardSpec({ manifest: dockerManifest, hostConfig, workflow: wf, step: wf.steps[0]!, run: 1, parents: [] });
     expect(dockerCard.ok && dockerCard.spec.notes).toContain("Workflow folder: /squad/workflows/nightly (briefs/, inputs/, runs/)");
-    expect(formatDirectStepPrompt({ manifest: dockerManifest, workflow: wf, step: wf.steps[0]!, priorOutputs: {} })).toContain(
+    expect(formatDirectStepPrompt({ manifest: dockerManifest, hostConfig, workflow: wf, step: wf.steps[0]!, priorOutputs: {} })).toContain(
       "Workflow folder: /squad/workflows/nightly (briefs/, inputs/, runs/)",
+    );
+    const attachedStep = { ...wf.steps[0]!, runner: "local" };
+    const attachedCard = buildWorkflowStepCardSpec({ manifest: dockerManifest, hostConfig, workflow: wf, step: attachedStep, run: 1, parents: [] });
+    expect(attachedCard.ok && attachedCard.spec.notes).toContain(`Workflow folder: ${expectedDir} (briefs/, inputs/, runs/)`);
+    expect(formatDirectStepPrompt({ manifest: dockerManifest, hostConfig, workflow: wf, step: attachedStep, priorOutputs: {} })).toContain(
+      `Workflow folder: ${expectedDir} (briefs/, inputs/, runs/)`,
     );
     expect(formatDirectStepPrompt({
       manifest: makeManifest("/srv/ops", { sandbox: { enabled: true, backend: "openshell" } }),
@@ -257,6 +270,31 @@ describe("organized workflow directories and custom folder linking", () => {
           }
         }
       }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a symlinked workflow folder during squad creation without writing to its destination", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-linked-wfdir-"));
+    try {
+      const squadsDir = path.join(root, "squads");
+      const registry = createSquadRegistry({ squadsDir });
+      const manifest = makeManifest(root);
+      const destination = path.join(root, "destination");
+      const linked = path.join(root, "linked");
+      await fs.mkdir(destination);
+      await fs.symlink(destination, linked, "dir");
+      manifest.workflows![0]!.dir = linked;
+
+      const result = await createSquadFromManifest({
+        registry,
+        run: async () => ({ code: 0, stdout: "[]", stderr: "" }),
+      }, manifest);
+
+      expect(result).toMatchObject({ ok: false, errors: [`Workflow path is not a directory: ${linked}`] });
+      expect(await fs.readdir(destination)).toEqual([]);
+      await expect(fs.stat(path.join(squadsDir, manifest.id, "squad.json"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

@@ -15,7 +15,7 @@ import type { WorkflowApplier } from "./workflow-apply.js";
 import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
 import { validateWorkflowProposal, workflowProposalId, type WorkflowProposalStore } from "./workflow-proposals.js";
-import { workflowDirForContext } from "./workflow-dirs.js";
+import { workflowDirForAgent } from "./workflow-dirs.js";
 import { SquadToolError } from "../workboard/squad-tool-context.js";
 import { failureText } from "../values.js";
 
@@ -96,7 +96,8 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
         if (input.squad && input.squad !== manifest.id) {
           throw new SquadToolError(`You are a member of squad ${manifest.id}, not ${JSON.stringify(input.squad)}; a workflow is proposed for your own squad.`);
         }
-        const checked = validateWorkflowProposal(manifest, input.workflow, deps.readHostConfig?.(), deps.registry);
+        const hostConfig = deps.readHostConfig?.();
+        const checked = validateWorkflowProposal(manifest, input.workflow, hostConfig, deps.registry);
         if (!checked.ok) {
           throw new SquadToolError(`Workflow not submitted:\n- ${checked.errors.join("\n- ")}`);
         }
@@ -123,6 +124,8 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
             throw error;
           }
           if (applied.ok) {
+            const toolConfig = ctx.getRuntimeConfig?.() ?? ctx.runtimeConfig ?? ctx.config ?? hostConfig;
+            const folder = workflowDirForAgent(manifest, checked.workflow, toolConfig, caller.agentId, ctx.sandboxed);
             const cleared = !expectedProposalId || await store.remove(manifest.id, checked.workflow.id, {
               proposalId: expectedProposalId,
               superseded: true,
@@ -131,7 +134,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
               content: [
                 {
                   type: "text",
-                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Workflow folder: ${workflowDirForContext(manifest, checked.workflow, { sandboxed: manifest.sandbox.enabled && manifest.sandbox.backend === "docker", hasSharedBind: true })} (briefs/, inputs/, runs/). Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
+                  text: `Workflow ${checked.workflow.id} is saved to squad ${manifest.id} and live on the ClawSquads tab. Workflow folder: ${folder} (briefs/, inputs/, runs/). Saving or updating a workflow never starts a run automatically; start it explicitly with squad_workflow_run when ready.` +
                     (cleared ? "" : " Check the pending proposal in the Workshop. Its removal could not be verified."),
                 },
               ],
