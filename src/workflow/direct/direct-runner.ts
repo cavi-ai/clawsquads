@@ -4,7 +4,7 @@ import type { WorkboardCardRecord, WorkboardPort } from "../../host/host-port.js
 import { withWriteLock } from "../../memory/fact-file.js";
 import { listFirstClassMembers, listProjects, type SquadManifest, type SquadWorkflow, type SquadWorkflowStep } from "../../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
-import { extractAgentReply } from "../../runners/ask-coordinator.js";
+import { extractWorkerReply, WORKER_RESULT_INSTRUCTION } from "../../workboard/worker-result.js";
 import { ensureVisibleRunSession } from "../../runners/run-session.js";
 import { executionOwner, executionOwnerExited } from "../../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
@@ -26,8 +26,8 @@ import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, 
 import { workflowStartConflict } from "../workflow-revision.js";
 import {
   DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
-  directRunBinding, directRunStale, latestDirectRunNumber, loadDirectWorkflowRun,
-  readDirectRunCheckpointsForWorkflow, recoverDirectRun, runStatePath, saveRunState,
+  directRunBinding, directRunStale, loadDirectWorkflowRun,
+  readDirectRunCheckpointsForWorkflow, recoverDirectRun, runStatePath, saveRunState, saveRunStateIfActive,
   type DirectPendingApproval, type DirectStepState, type DirectWorkflowRunState,
 } from "./direct-state.js";
 import {
@@ -259,6 +259,7 @@ export function formatDirectStepPrompt(params: {
     for (const [depId, text] of deps) lines.push(`- ${depId}: ${text.length > PRIOR_OUTPUT_CLIP_CHARS ? `${text.slice(0, PRIOR_OUTPUT_CLIP_CHARS)}…` : text}`);
   }
   lines.push(handoffInstruction ? "Reply concisely with what you produced, including any file paths or verification results." : "Reply concisely with what you produced, including any file paths or verification results. No Workboard calls are needed.");
+  lines.push(WORKER_RESULT_INSTRUCTION);
   return lines.join("\n");
 }
 
@@ -307,7 +308,7 @@ export async function runDirectWorkflowStep(
     await ensureVisibleRunSession(deps.callGateway, { sessionKey, agentId: step.runner, prefix: workflow.name ?? workflow.id, title: step.title || step.id });
     const result = await deps.run(["agent", "--agent", step.runner, "--session-key", bareKey, "--message", message, "--json", "--timeout", String(timeoutSeconds)]);
     const durationMs = Math.max(0, (deps.now ?? Date.now)() - startedAt);
-    const reply = extractAgentReply(result, `step "${step.id}" (${step.runner})`);
+    const reply = extractWorkerReply(result, `step "${step.id}" (${step.runner})`);
     if ("error" in reply) {
       return { ok: false, stepId: step.id, runner: step.runner, sessionKey, error: reply.error, durationMs };
     }
@@ -324,6 +325,11 @@ export async function runDirectWorkflowStep(
   }
 }
 
+function budgetRefusal(options: DirectWorkflowOptions, steps: SquadWorkflowStep[]): string | undefined {
+  const runners = new Set(steps.map((step) => step.runner));
+  return squadBudgetRefusal(options.manifest, options.ledger, (options.now ?? Date.now)(), runners, (id) => options.registry?.byMember(id)?.manifest);
+}
+
 /** `done` holds steps a resumed run already finished; their runners are not charged again. */
 async function preflight(options: DirectWorkflowOptions, done: Record<string, unknown> = {}): Promise<{ waves: string[][] } | { errors: string[] }> {
   const { manifest, workflow } = options;
@@ -334,8 +340,7 @@ async function preflight(options: DirectWorkflowOptions, done: Record<string, un
   const pending = workflow.steps.filter((step) => runnable.has(step.id) && !Object.hasOwn(done, step.id));
   const missingRunner = deletedWorkflowRunnerReason(options.hostConfig, pending);
   if (missingRunner) return { errors: [missingRunner] };
-  const runners = new Set(pending.map((step) => step.runner));
-  const budget = squadBudgetRefusal(manifest, options.ledger, (options.now ?? Date.now)(), runners, (id) => options.registry?.byMember(id)?.manifest);
+  const budget = budgetRefusal(options, pending);
   if (budget) return { errors: [budget] };
   const transfer = directArtifactTransferIssue(manifest, workflow, options.hostConfig, { board: options.board, registry: options.registry });
   if (transfer) return { errors: [transfer.message] };
@@ -367,20 +372,6 @@ function runResult(
   };
 }
 
-async function saveRunStateIfActive(state: DirectWorkflowRunState, stateDir?: string): Promise<boolean> {
-  const file = runStatePath(state.squadId, state.runId, stateDir);
-  return withWriteLock(file, async () => {
-    const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, stateDir).catch(() => undefined);
-    if (onDisk?.status === "cancelled") {
-      state.status = "cancelled";
-      delete state.pendingApproval;
-      return false;
-    }
-    await saveRunState(state, stateDir);
-    return true;
-  });
-}
-
 async function holdForApproval(
   options: DirectWorkflowOptions,
   state: DirectWorkflowRunState,
@@ -400,21 +391,12 @@ async function holdForApproval(
   state.status = "needs_approval";
   state.pendingApproval = pendingApproval;
   state.updatedAt = now();
-  const file = runStatePath(state.squadId, state.runId, options.stateDir);
-  const saved = await withWriteLock(file, async () => {
-    const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, options.stateDir).catch(() => undefined);
-    if (onDisk?.status === "cancelled") {
-      state.status = "cancelled";
-      delete state.pendingApproval;
-      return false;
-    }
-    await saveRunState(state, options.stateDir);
+  const saved = await saveRunStateIfActive(state, options.stateDir, async () => {
     const previous = state.approvedSteps.at(-1);
     if (previous && remaining.includes(previous)) {
       await syncDirectStepCard(options, state, stepById.get(previous)!, { status: "blocked" }, boardCardIds);
     }
     await syncDirectStepCard(options, state, step, { status: "blocked", held: true }, boardCardIds);
-    return true;
   });
   return runResult(state, saved ? "needs_approval" : "cancelled", guidance);
 }
@@ -432,6 +414,13 @@ async function executeWaves(
   const ephemeralIds = new Set(manifest.ephemerals.map((profile) => profile.id));
   const approved = new Set(state.approvedSteps);
   const guidance: Array<{ stepId: string; runner: string; reason: string }> = [];
+  const failWave = async (errors: string[]): Promise<DirectWorkflowResult> => {
+    state.status = "failed";
+    state.updatedAt = now();
+    delete state.pendingApproval;
+    if (!(await saveRunStateIfActive(state, options.stateDir))) return runResult(state, "cancelled", guidance);
+    return { ok: false, engine: "direct", errors, runId: state.runId, steps: { ...state.steps } };
+  };
   await ensureBoardReady(options);
 
   for (const wave of waves) {
@@ -458,6 +447,9 @@ async function executeWaves(
       }
     }
 
+    // The preceding wave can exhaust the budget after preflight but before this dispatch.
+    const budget = budgetRefusal(options, runnable);
+    if (budget) return failWave([budget]);
     const useHandoff = usesOpenShellHandoff(manifest, options.hostConfig, workflow);
     const waveStartedAt = now();
     const ready = await Promise.all(
@@ -558,13 +550,8 @@ async function executeWaves(
         );
       }
     }
+    if (errors.length) return failWave(errors);
     state.updatedAt = now();
-    if (errors.length) {
-      state.status = "failed";
-      delete state.pendingApproval;
-      if (!(await saveRunStateIfActive(state, options.stateDir))) return runResult(state, "cancelled", guidance);
-      return { ok: false, engine: "direct", errors, runId: state.runId, steps: { ...state.steps } };
-    }
     if (!(await saveRunStateIfActive(state, options.stateDir))) return runResult(state, "cancelled", guidance);
   }
 
@@ -601,7 +588,7 @@ export async function runDirectWorkflow(options: DirectWorkflowOptions): Promise
     const conflict = activeWorkflowRunConflict(manifest, workflow, listed?.ok ? listed.value : [], checkpoints);
     if (conflict) return { ok: false as const, error: conflict };
     const boardRun = listed?.ok ? latestWorkflowCards(manifest.id, listed.value).get(workflow.id)?.run ?? 0 : 0;
-    const run = Math.max(boardRun, await latestDirectRunNumber(manifest.id, workflow.id, stateDir)) + 1;
+    const run = Math.max(boardRun, (await checkpoints.latestRunNumbers()).get(workflow.id) ?? 0) + 1;
     const started: DirectWorkflowRunState = {
       runId: `${options.workflow.id}-r${run}`,
       squadId: options.manifest.id,

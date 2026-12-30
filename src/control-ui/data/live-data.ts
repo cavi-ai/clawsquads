@@ -18,7 +18,7 @@ import { nativeAgentClaims } from "../../squad/squad-registry.js";
 import { libraryStatus, libraryStoreKey, type HostLibraryConfig } from "../../library/knowledge-setup.js";
 import { readHostLibraryConfig } from "../../library/library-run.js";
 import { reconcileDirectMirrors } from "../../workflow/direct/direct-runner.js";
-import { latestDirectRunNumber, readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
+import { readDirectRunCheckpoints, type DirectRunIdentity, type SavedDirectApproval } from "../../workflow/direct/direct-state.js";
 import { projectWorkflowLiveData, type WorkflowGateLiveState } from "./workflow-live.js";
 import { readLangGraphApprovals } from "../../workflow/adapters/langgraph-checkpoints.js";
 import { errorSummary, type SummarySubject } from "./error-summary.js";
@@ -360,14 +360,11 @@ async function readCardsData(
   }
   const finished = finishedCandidates.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_FINISHED_CARDS).map((f) => f.card);
   list.sort((a, b) => b.updatedAt - a.updatedAt);
-  const latestDirectRuns = new Map(
-    await Promise.all(
-      listWorkflows(manifest).map(async (wf) => [
-        wf.id,
-        await latestDirectRunNumber(manifest.id, wf.id).catch(() => null),
-      ] as const),
-    ),
-  );
+  const workflows = listWorkflows(manifest);
+  const latest = direct.ok && workflows.length ? await direct.data.latestRunNumbers().catch(() => null) : null;
+  const latestDirectRuns = new Map(workflows.map(({ id }) => [
+    id, latest && direct.ok && !direct.data.unverified.has(id) ? latest.get(id) ?? 0 : null,
+  ]));
   const directApprovals = direct.ok ? direct.data.approvals : [];
   const approvalRows = deps.readWorkflowApprovals?.(manifest.id) ?? [];
   const projected = projectWorkflowLiveData({

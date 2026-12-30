@@ -21,34 +21,42 @@ import { artifactName, HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION, 
 export { computeWaves, findDanglingNeeds, findWorkflowCycle, type WorkflowStep } from "../tab-rules/workflow-waves.js";
 
 /** The first line of a lane step's card: who does the step and the call that starts it. */
-export const laneLine = (id: string) =>
-  `Lane: the lane ${id} does this step, not you. Call sessions_spawn once with label exactly "eph:${id}". The lane sees only the task you write, not this card: say what to make, give it every input (a full path it can read, or the text) and the full path for each output, and ask it to reply with the paths it wrote. Leave this line, your card id and your claim token out of the task. Wait for the lane to report back (sessions_yield for announcing spawns, or agents_wait / awaited agents.run when using collect: true; never poll or sessions_send to a collector), check what it made against the rest of this card, then call workboard_complete. If the spawn is refused or the lane cannot do the step, call workboard_block with the reason; do not do the step yourself.`;
+export const laneLine = (id: string, native = true) =>
+  `Lane: the lane ${id} does this step, not you. Call sessions_spawn once with label exactly "eph:${id}". The lane sees only the task you write, not this card: say what to make, give it every input (a full path it can read, or the text) and the full path for each output, and ask it to reply with the paths it wrote. ` +
+  (native ? "Leave this line, your card id and your claim token out of the task. " : "Leave this line and your card id out of the task. ") +
+  "Wait for the lane to report back (sessions_yield for announcing spawns, or agents_wait / awaited agents.run when using collect: true; never poll or sessions_send to a collector), check what it made against the rest of this card" +
+  (native
+    ? ", then call workboard_complete. If the spawn is refused or the lane cannot do the step, call workboard_block with the reason; do not do the step yourself."
+    : " and deliver its result. If the spawn is refused or the lane cannot do the step, report the block instead of doing the step yourself.");
 const LANE_HANDOFF_LINE = "Lane handoff: you read the inputs and attach the outputs, because the lane cannot. Put the input text in the lane's task and attach what it returns.";
-const contextLine = (id: string) =>
-  `Consult ${id} for private context only. You own this step. Read the inputs yourself. Call sessions_spawn with label exactly "eph:${id}". Send only a focused question and any decisions explicitly approved for storage. Ask for relevant approved conclusions or an empty result, without further delegation. Never send any child this card, its id, your claim token or private notes. Wait for the reply without polling. Call any named specialist directly. Do the work, verify and deliver the outputs yourself, then call workboard_complete. If a required check is blocked, call workboard_block with the reason.`;
+const contextLine = (id: string, native: boolean) =>
+  `Consult ${id} for private context only. You own this step. Read the inputs yourself. Call sessions_spawn with label exactly "eph:${id}". Send only a focused question and any decisions explicitly approved for storage. Ask for relevant approved conclusions or an empty result, without further delegation. Never send any child this card, its id${native ? ", your claim token" : ""} or private notes. Wait for the reply without polling. Call any named specialist directly. Do the work, verify and deliver the outputs yourself` +
+  (native ? ", then call workboard_complete. If a required check is blocked, call workboard_block with the reason." : ". Report any blocked check and its reason.");
 const LANE_LINE = /^Lane: the lane ([a-z0-9][a-z0-9-]*) does this step, not you\. Call sessions_spawn once with label exactly "eph:\1"\. /;
 const CONTEXT_LINE = /^Consult (\S+) for private context only\. /;
 const SAVED_PROFILE_LINE = /^Profile: spawn eph:(\S+)\s*$/;
 
-export type HandoffInstructionMode = boolean | "workboard" | "internal";
+/** Native cards use the transfer flag. Internal cards have no claim even on a shared filesystem. */
+export type HandoffInstructionMode = boolean | "internal" | "internal-shared";
 
 /** Workboard notes shared by the panel and Lobster exports. */
 export function formatStepCardNotes(step: SquadWorkflowStep, manifest?: SquadManifest, handoff: HandoffInstructionMode = Boolean(manifest?.sandbox.enabled && manifest.sandbox.backend === "openshell"), workflowDir?: string): string | undefined {
   const lines: string[] = [];
-  const portable = manifest && Boolean(handoff);
+  const native = typeof handoff === "boolean";
+  const portable = manifest && (handoff === true || handoff === "internal");
   const describe = (values: string[]) => portable
     ? values.map((value) => artifactName(manifest, value.replace(/\/$/, "")) ?? value).join(", ")
     : values.join(", ");
   // First on the card: the runner reads who does the step, and how to start it, before the work.
   const context = step.ephemeralMode === "context";
-  if (step.ephemeral) lines.push(context ? contextLine(step.ephemeral) : laneLine(step.ephemeral));
+  if (step.ephemeral) lines.push(context ? contextLine(step.ephemeral, native) : laneLine(step.ephemeral, native));
   if (!portable && workflowDir) lines.push(`Workflow folder: ${workflowDir} (briefs/, inputs/, runs/)`);
   if (step.notes) lines.push(step.notes);
   if (step.inputs?.length) lines.push(`Inputs: ${describe(step.inputs)}`);
   if (step.outputs?.length) lines.push(`Outputs: ${describe(step.outputs)}`);
   if (portable && (step.inputs?.length || step.outputs?.length)) {
     lines.push(handoff === "internal" ? INTERNAL_BOARD_HANDOFF_INSTRUCTION : HANDOFF_INSTRUCTION);
-    if (step.ephemeral && !context) lines.push(LANE_HANDOFF_LINE);
+    if (step.ephemeral && !context) lines.push(native ? LANE_HANDOFF_LINE : "Lane handoff: read the inputs yourself, send their contents to the lane and publish its outputs with squad_handoff.");
     const required = textArtifacts(manifest, step.outputs);
     if (required.length) lines.push("Required attachments: " + required.join(", "));
   }
@@ -65,7 +73,7 @@ export function parseStepCardNotes(notes: string): StepCardBrief {
   const files = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
   for (const line of notes.split("\n")) {
     const context = CONTEXT_LINE.exec(line)?.[1];
-    if (context && line === contextLine(context)) {
+    if (context && (line === contextLine(context, true) || line === contextLine(context, false))) {
       brief.profile = context;
       brief.ephemeralMode = "context";
       continue;

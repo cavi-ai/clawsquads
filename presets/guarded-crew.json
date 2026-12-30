@@ -17,7 +17,7 @@
         {
           "id": "research",
           "title": "Stage the upstream source and note the exact change",
-          "notes": "The change and its upstream repository are named in the card title or in the lines above this note. If they are not, call workboard_block and ask the operator which change in which repository.",
+          "notes": "Use the change and upstream repository supplied in the title or notes. If either is missing, report the blocker and ask the operator for the missing detail before fetching source.",
           "runner": "researcher",
           "outputs": ["/squad/change/source.md", "/squad/change/notes.md"],
           "check": "Attach a small reproducible source sample with its revision and name the files and calls to change."
@@ -29,7 +29,7 @@
           "needs": ["research"],
           "inputs": ["/squad/change/source.md", "/squad/change/notes.md"],
           "outputs": ["/squad/change/change.patch", "/squad/change/verification.md"],
-          "check": "Attach the patch and the build and test results for the supplied sample."
+          "check": "Attach the patch and a verification report naming the source revision, commands, exit statuses and relevant build and test output for the supplied sample."
         },
         {
           "id": "review",
@@ -38,7 +38,7 @@
           "needs": ["build"],
           "inputs": ["/squad/change/change.patch", "/squad/change/verification.md"],
           "outputs": ["/squad/change/review.md"],
-          "check": "Attach the review findings and release recommendation."
+          "check": "Identify the revision reviewed, cite the patch and verification evidence for each finding, and record any unverified checks before recommending release."
         },
         {
           "id": "release",

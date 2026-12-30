@@ -5,6 +5,7 @@ import { acceptRequest, assignmentSession, createWorkFeedback, preserveWorkState
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 import { workflowsSection } from "./workflows-section.js";
+import { observeNoticeTargets, takeNoticeTarget } from "./squad-navigation.js";
 
 type WorkboardChange = { epoch: string; cardsRevision: number };
 
@@ -46,18 +47,21 @@ function headerSection(view: SquadPanelView, squad: SquadPayload): HTMLElement {
   return header;
 }
 
-function squadSwitcher(view: SquadPanelView, squad: SquadPayload, squads: SquadListItem[]): HTMLElement {
+function squadSwitcher(view: SquadPanelView, squad: SquadPayload, squads: SquadListItem[]) {
   const switchRow = el("div", "cs-native-row");
-  const pick = el("select", "cs-native-select");
-  pick.setAttribute("aria-label", "Switch squad");
-  for (const item of squads) {
-    const opt = el("option", undefined, item.name);
-    opt.value = item.id; opt.selected = item.id === squad.id;
-    pick.append(opt);
-  }
-  pick.addEventListener("change", () => { void view.load(pick.value); });
+  const pick = el("div", "cs-native-squad-picker");
+  const seq = view.runSeq;
+  const picker = view.ctx.host.components.mountSelectPicker(pick, {
+    accessibleLabel: "Switch squad",
+    options: squads.map(item => ({ value: item.id, label: item.name })),
+    value: squad.id,
+    searchable: true,
+    onSelect(id) {
+      if (view.isCurrent(seq) && id !== squad.id) void view.load(id);
+    },
+  });
   switchRow.append(el("span", "cs-native-label", "Squad"), pick);
-  return switchRow;
+  return { element: switchRow, dispose: () => picker.dispose() };
 }
 
 function liveKpis(squad: SquadPayload): HTMLElement | undefined {
@@ -360,7 +364,35 @@ function replaceLiveRegion(region: HTMLElement, pieces: HTMLElement[], work: HTM
   focus?.focus({ preventScroll: true });
 }
 
-export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewContext) {
+/** Keep drafts and their selected owners intact while the board refreshes. */
+function squadForms(view: SquadPanelView, squad: SquadPayload, refresh: () => void) {
+  let roster = membersSection(view, squad);
+  const workflows = workflowsSection(view, squad, refresh);
+  const assignment = assignSection(view, squad, refresh);
+  const designer = mountDashboardDesigner(() => view.ctx.host, () => view.activeSquadId,
+    () => view.ctx.props.sessionKey, () => view.ctx.props.agentId);
+  const elements = [roster.element];
+  if (squad.ephemerals.length) elements.push(ephemeralsSection(squad));
+  elements.push(workflows.element, assignment.element, designer);
+  return {
+    elements,
+    update(next: SquadPayload) {
+      if (!roster.updateMembers(next.members)) {
+        roster = membersSection(view, next, roster.element);
+        assignment.updateMembers(next.members);
+      } else assignment.updateAccess();
+      workflows.update(next.workflows);
+      designer.hidden = !view.ctx.host.connection.canWrite;
+    },
+    updateAccess() {
+      assignment.updateAccess();
+      workflows.updateAccess();
+      designer.hidden = !view.ctx.host.connection.canWrite;
+    },
+  };
+}
+
+export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewContext, activation = initialCtx.host) {
   let ctx = initialCtx;
   let activeSquadId: string | null = null;
   let runSeq = 0;
@@ -372,10 +404,8 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshing = false;
   let lastSquad: SquadPayload | undefined;
-  let roster: ReturnType<typeof membersSection> | undefined;
-  let workflows: ReturnType<typeof workflowsSection> | undefined;
-  let assignment: ReturnType<typeof assignSection> | undefined;
-  let designerEl: HTMLElement | undefined;
+  let forms: ReturnType<typeof squadForms> | undefined;
+  let switcher: ReturnType<typeof squadSwitcher> | undefined;
 
   const root = el("section", "cs-native-root cs-native-panel");
   const body = el("div", "cs-native-stack");
@@ -401,12 +431,15 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     const pieces: HTMLElement[] = [header];
     if (workflowStatus) pieces.push(workflowStatus);
 
-    if (squads.length > 1) pieces.push(squadSwitcher(view, squad, squads));
+    if (squads.length > 1) {
+      switcher = squadSwitcher(view, squad, squads);
+      pieces.push(switcher.element);
+    }
 
     renderLive(squad);
     pieces.push(workFeedback, approvalFeedback, liveRegion);
-    renderForms(squad, pieces);
-    body.replaceChildren(...pieces);
+    forms = squadForms(view, squad, requestRefresh);
+    body.replaceChildren(...pieces, ...forms.elements);
   };
 
   // Workboard events must leave in-progress assignment, rating and dashboard forms intact.
@@ -426,18 +459,6 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     if (work) pieces.push(work);
     replaceLiveRegion(liveRegion, pieces, work);
     liveKey = key;
-  };
-
-  const renderForms = (squad: SquadPayload, pieces: HTMLElement[]) => {
-    roster = membersSection(view, squad);
-    pieces.push(roster.element);
-    if (squad.ephemerals.length > 0) pieces.push(ephemeralsSection(squad));
-    workflows = workflowsSection(view, squad, requestRefresh);
-    pieces.push(workflows.element);
-    assignment = assignSection(view, squad, requestRefresh);
-    pieces.push(assignment.element);
-    designerEl = mountDashboardDesigner(() => view.ctx.host, () => activeSquadId, () => ctx.props.sessionKey, () => ctx.props.agentId);
-    pieces.push(designerEl);
   };
 
   const scheduleRefresh = () => {
@@ -463,12 +484,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
       });
       if (isCurrent(seq) && result?.squad?.id === squadId) {
         lastSquad = result.squad;
-        if (roster && !roster.updateMembers(result.squad.members)) {
-          roster = membersSection(view, result.squad, roster.element);
-          assignment?.updateMembers(result.squad.members);
-        } else assignment?.updateAccess();
-        workflows?.update(result.squad.workflows);
-        if (designerEl) designerEl.hidden = !ctx.host.connection.canWrite;
+        forms?.update(result.squad);
         renderLive(result.squad);
       }
     } catch {
@@ -493,6 +509,9 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
 
   const load = async (explicitSquadId?: string, workflowStatus?: HTMLElement) => {
     const seq = ++runSeq;
+    switcher?.dispose();
+    switcher = undefined;
+    forms = undefined;
     activeSquadId = null;
     lastSquad = undefined;
     workFeedback = createWorkFeedback();
@@ -509,6 +528,10 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
         ...(!explicitSquadId ? { preferCachedLive: true } : {}),
       });
       if (!isCurrent(seq)) return;
+      if (explicitSquadId && result?.squad?.id !== explicitSquadId) {
+        renderMessage("This squad is unavailable.", true);
+        return;
+      }
       if (!result?.squad) {
         activeSquadId = null;
         renderMessage("No ClawSquad configured yet.");
@@ -529,26 +552,30 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     scheduleRefresh();
   };
   const unsubscribeSquad = subscribeToSquadChanges(view, () => displayedRequests, requestRefresh);
+  const unsubscribeTargets = observeNoticeTargets(activation, () => {
+    const target = takeNoticeTarget(activation, ctx.props);
+    if (target && target !== activeSquadId) void load(target);
+  });
   const onAbort = () => {
     if (disposed) return;
     disposed = true;
     clearTimeout(refreshTimer);
     unsubscribe();
     unsubscribeSquad();
+    unsubscribeTargets();
+    switcher?.dispose();
     root.remove();
   };
   ctx.signal.addEventListener("abort", onAbort, { once: true });
-  void load();
+  void load(takeNoticeTarget(activation, ctx.props));
 
   return {
     update(nextCtx: SquadViewContext) {
       const changed =
         nextCtx.props.sessionKey !== ctx.props.sessionKey || nextCtx.props.agentId !== ctx.props.agentId;
       ctx = nextCtx;
-      assignment?.updateAccess();
-      workflows?.updateAccess();
-      if (designerEl) designerEl.hidden = !ctx.host.connection.canWrite;
-      if (changed) void load();
+      forms?.updateAccess();
+      if (changed) void load(takeNoticeTarget(activation, ctx.props));
       else if (lastSquad) renderLive(lastSquad);
     },
     dispose() {

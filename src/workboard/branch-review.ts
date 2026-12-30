@@ -228,13 +228,14 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   if (assigneeGone) {
     return returnFailed(`the card was not sent back: ${assigneeGone}`);
   }
-  const sentBack = `sent back, round ${nextRound} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then call workboard_complete again.`;
-  const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];
-  const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
   const { adapterId, port } = resolveBoardPort(manifest, {
     run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), readHostConfig: deps.readHostConfig,
     ledger: deps.ledger, squadForMember: deps.squadForMember, now: deps.now,
   });
+  const finish = adapterId === "openclaw" ? "call workboard_complete again" : "report the changes and verification results";
+  const sentBack = `sent back, round ${nextRound} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then ${finish}.`;
+  const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];
+  const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
   const restartAssignee = card.agentId === row.member && card.metadata?.automation?.workspaceAccess?.unrestricted !== false
     ? row.member
     : undefined;

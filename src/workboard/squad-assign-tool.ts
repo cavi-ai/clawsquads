@@ -4,22 +4,24 @@ import fs from "node:fs/promises";
 import { Type } from "typebox";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
 import type { WorkboardPort } from "../host/host-port.js";
-import { deletedHostAgentReason, usesOpenShellHandoff } from "../host/host-sandbox.js";
+import { deletedHostAgentReason } from "../host/host-sandbox.js";
 import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { isAuthorizedSharedRef, isWorkboardSessionKey } from "../squad/squad-registry.js";
 import { cliGitPort } from "../host/git-port.js";
 import { squadWorkflowSessionKey } from "../host/session-key.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
-import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
+import { formatStepCardNotes } from "../squad/squad-workflow.js";
 import { verifyLocalCardRoute } from "../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
-import { directArtifactTransferIssue, referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
+import { directArtifactTransferIssue } from "../workflow/artifacts.js";
 import { readDirectRunCheckpointsForWorkflow } from "../workflow/direct/direct-state.js";
 import { loadWorkflowRun } from "../workflow/workflow-gates.js";
 import {
   activeWorkflowRunConflict,
+  workflowCardDelivery,
+  workflowCardHandoff,
   workflowCardLabels,
   holdWorkflowStepCard,
   isQueuedStatus,
@@ -149,23 +151,14 @@ async function workflowStepCard(
     if (!parent) throw new SquadToolError("Create workflow dependency " + need + " first.");
     return parent.id;
   });
-  const handoffMode: HandoffInstructionMode = !usesOpenShellHandoff(manifest, hostConfig, workflow)
-    ? false
-    : adapterId === "openclaw"
-      ? "workboard"
-      : "internal";
+  const handoffMode = workflowCardHandoff(manifest, workflow, hostConfig, adapterId);
   return {
     existing,
     parents,
     idempotencyKey: workflowCardKey(manifest.id, workflow.id, state.run, step.id),
-    handoffMode,
-    handoffInputs: handoffMode === "internal" ? transferNames(manifest, step.inputs) : undefined,
-    handoffOutputs: handoffMode === "internal"
-      ? { text: textArtifacts(manifest, step.outputs), references: referenceArtifacts(manifest, step.outputs) }
-      : undefined,
-    notes: formatStepCardNotes(step, manifest, handoffMode),
+    ...workflowCardDelivery(manifest, step, handoffMode),
     // A pipeline passes the step's notes as it rendered them; the card carries this run's rendering only.
-    renderings: [formatStepCardNotes(step, manifest, "workboard"), formatStepCardNotes(step, manifest, "internal"), formatStepCardNotes(step, manifest, false)],
+    renderings: [formatStepCardNotes(step, manifest, true), formatStepCardNotes(step, manifest, false)],
     labels: workflowCardLabels(workflow, step.id, !open),
     holdStatus: open ? undefined : workflowHoldStatus(parents, state.doneCardIds),
   };
@@ -305,10 +298,8 @@ async function assignCard(
     throw new SquadToolError(`workspace path ${built.spec.workspace.path} resolves outside squad ${manifest.id}'s projects.`);
   }
   if (workflowStep?.holdStatus) built.spec.status = workflowStep.holdStatus;
-  if (workflowStep?.handoffInputs?.length) built.spec.handoffInputs = workflowStep.handoffInputs;
-  if (workflowStep?.handoffOutputs && (workflowStep.handoffOutputs.text.length || workflowStep.handoffOutputs.references.length)) {
-    built.spec.handoffOutputs = workflowStep.handoffOutputs;
-  }
+  if (workflowStep?.handoffInputs) built.spec.handoffInputs = workflowStep.handoffInputs;
+  if (workflowStep?.handoffOutputs) built.spec.handoffOutputs = workflowStep.handoffOutputs;
   const existing = workflowStep?.existing;
   // A fast worker can finish before create returns. Replays retain the original route.
   const assignedAt = existing ? undefined : Date.now();

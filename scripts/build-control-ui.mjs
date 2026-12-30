@@ -22,6 +22,9 @@ const fail = (message) => {
 // entry.ts becomes index.js, the file the manifest names; every other module keeps its name.
 const outName = (name) => (name === "entry.ts" ? "index.js" : name.replace(/\.ts$/, ".js"));
 const sources = fs.readdirSync(nativeDir).filter((name) => name.endsWith(".ts")).sort();
+// The notice contract also ships with the gateway. The browser may only load sibling assets.
+const contract = "../../notice-contract.ts";
+sources.push(contract);
 if (sources.includes("index.ts")) fail("src/control-ui/native/index.ts would overwrite the entry");
 
 const bareImportRe = /^\s*(?:import|export)\s+[^'"]*from\s+["'][^./]/m;
@@ -44,7 +47,11 @@ for (const name of sources) {
   if (bareImportRe.test(result.outputText)) fail(`${outName(name)} contains a bare module import`);
   // A module of types only leaves nothing for the browser to load.
   if (!/\S/.test(result.outputText.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").replace("export {};", ""))) continue;
-  emitted.set(outName(name), result.outputText);
+  const asset = path.basename(outName(name));
+  if (emitted.has(asset)) fail(`duplicate browser asset: ${asset}`);
+  const output = result.outputText.replace(relativeImportRe, (statement, specifier) =>
+    specifier === outName(contract) ? statement.replace(specifier, "./notice-contract.js") : statement);
+  emitted.set(asset, output);
 }
 for (const [name, text] of emitted) {
   for (const [, specifier] of text.matchAll(relativeImportRe)) {

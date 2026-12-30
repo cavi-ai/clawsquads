@@ -1,7 +1,7 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import fs, { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseHTML } from "linkedom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { runPanelAction } from "../../src/control-ui/panel/panel-actions.js";
@@ -16,7 +16,7 @@ import {
   workflowStepLabel,
 } from "../../src/workflow/workflow-run.js";
 import { DIRECT_WORKFLOW_CARD_LABEL } from "../../src/workflow/workflow-card-link.js";
-import { directRunsDir } from "../../src/workflow/direct/direct-state.js";
+import { directRunsDir, saveRunState } from "../../src/workflow/direct/direct-state.js";
 import { boardList, harness, ok } from "../helpers/panel-actions-harness.js";
 import { loadTab } from "../helpers/tab-script.js";
 
@@ -152,6 +152,35 @@ describe("workflow live projection and gate state sync", () => {
 
     tab.reconcileWorkflowResults(live);
     expect(entry.result.pendingApprovals).toEqual([]);
+  });
+
+  it("reads each Direct directory once for all workflows and preserves IDs containing -r", async ({ onTestFinished }) => {
+    const { manifest, workflow } = makeManifest();
+    firstStepApproval(workflow);
+    const other = { ...workflow, id: workflow.id + "-r2" };
+    manifest.workflows = [workflow, other];
+    manifest.id = "history-squad";
+    const dir = directRunsDir(manifest.id);
+    const history = path.join(dir, "history");
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    for (const [wf, run] of [[workflow, 10], [workflow, 2], [other, 3]] as const) {
+      await saveRunState({
+        squadId: manifest.id, workflowId: wf.id, run, runId: wf.id + "-r" + run, revision: workflowRevision(wf),
+        status: "ok", ownerPid: process.pid, ownerStartedAt: 1, approvedSteps: [], steps: {}, createdAt: 1, updatedAt: 1,
+      });
+    }
+    const moving = workflow.id + "-r10.json";
+    await fs.rename(path.join(history, moving), path.join(dir, moving));
+    const reads = vi.spyOn(fs, "readdir");
+    try {
+      const live = await buildLiveData(manifest, {}, { run: workboardCli([]) });
+      if (!live.cards.ok) throw new Error(live.cards.reason);
+      expect(live.cards.data.workflowGates?.[workflowStepKey(manifest.id, workflow.id, "source")]).toMatchObject({ run: 11 });
+      expect(live.cards.data.workflowGates?.[workflowStepKey(manifest.id, other.id, "source")]).toMatchObject({ run: 4 });
+      expect(reads.mock.calls.map(([target]) => target).filter(target => target === dir || target === history)).toEqual([dir, history]);
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   it("serves board cards and its review queue when Direct history cannot be read", async ({ onTestFinished }) => {

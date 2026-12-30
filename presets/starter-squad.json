@@ -57,8 +57,9 @@
           "id": "plan",
           "title": "Plan the work",
           "runner": "atlas",
-          "notes": "The request is in the card title or in the lines above this note. A card with no request has nothing to plan: call workboard_block and ask the operator what to plan; never invent a request. Break the request into steps and state how to verify the result.",
-          "outputs": ["/squad/starter/plan.md"]
+          "notes": "Use the request in the title or supplied notes. If it is missing, report the blocker and ask the operator what to plan. Write plan.md with the goal, scope, steps and acceptance checks. Do not create additional cards for the scheduled steps.",
+          "outputs": ["/squad/starter/plan.md"],
+          "check": "The plan names the requested result, open questions and a repeatable check for each acceptance criterion."
         },
         {
           "id": "research",
@@ -66,7 +67,8 @@
           "runner": "scout",
           "needs": ["plan"],
           "inputs": ["/squad/starter/plan.md"],
-          "outputs": ["/squad/starter/research.md"]
+          "outputs": ["/squad/starter/research.md"],
+          "check": "Tie each recommendation to a source or a recorded observation and flag unresolved assumptions."
         },
         {
           "id": "build",
@@ -83,7 +85,8 @@
           "runner": "hawk",
           "needs": ["plan", "build"],
           "inputs": ["/squad/starter/plan.md", "/squad/starter/result.md"],
-          "outputs": ["/squad/starter/review.md"]
+          "outputs": ["/squad/starter/review.md"],
+          "check": "Record the verdict for each acceptance criterion, the evidence examined and any blocking discrepancy."
         },
         {
           "id": "sign-off",

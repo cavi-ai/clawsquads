@@ -308,6 +308,43 @@ describe("lane-runtime-enforce", () => {
     expect(beforeTool(tool, parent)).toMatchObject({ block: true });
   });
 
+  it("enforces native tool groups for active lanes and nested calls without granting the group to the parent", () => {
+    const manifest = mediaManifest({
+      coordinator: { id: "lead", source: "agent", tools: { allow: ["read", "sessions_spawn"] } },
+      ephemerals: [
+        { id: "files", purpose: "Inspect files", owner: "lead", tools: { allow: ["group:fs"], deny: ["edit"] } },
+        { id: "restricted", purpose: "Reason from context", owner: "lead", tools: { deny: ["group:fs"] } },
+      ],
+    });
+    const hostConfig = resolveSquadPolicy(manifest, {}).patch;
+    const parentTools = hostConfig.agents.entries.lead!.tools.allow!;
+    expect(parentTools).toContain("read");
+    expect(parentTools).not.toContain("group:fs");
+    expect(parentTools).not.toContain("write");
+    const registry = createLaneSessionRegistry();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const api = { on: (name: string, fn: (...args: unknown[]) => unknown) => handlers.set(name, fn) } as unknown as OpenClawPluginApi;
+    registerLaneRuntimeEnforcement(api, {
+      registry, readHostConfig: () => hostConfig, squadForId: () => manifest, listManifests: () => [manifest],
+    });
+    const requesterSessionKey = "agent:lead:main";
+    const before = handlers.get("before_tool_call")!;
+    for (const profileId of ["files", "restricted"]) {
+      const childSessionKey = `agent:lead:subagent:${profileId}`;
+      const context = { agentId: "lead", sessionKey: childSessionKey };
+      registry.recordPendingSpawn({ requesterSessionKey, targetAgentId: "lead", squadId: manifest.id, profileId, label: profileId });
+      handlers.get("subagent_spawned")!({ childSessionKey, agentId: "lead", label: profileId }, { requesterSessionKey });
+      expect(before({ toolName: "exec", toolKind: "code_mode_exec" }, context)).toBeUndefined();
+      for (const call of [{ toolName: "read" }, { toolName: "dispatch_action", params: { id: "read" } }]) {
+        expect(before(call, context)).toEqual(profileId === "files" ? undefined : expect.objectContaining({ block: true }));
+      }
+      expect(before({ toolName: "edit" }, context)).toMatchObject({ block: true });
+    }
+    const prompt = resolveLaneToolsAllow(manifest.ephemerals[0]!);
+    expect(prompt).toContain("read");
+    expect(prompt).not.toContain("edit");
+  });
+
   it("injects persona, skills, and enforced tool bounds into decideSpawn even without backing agents", () => {
     const manifest = mediaManifest();
     const res = decideSpawn(manifest, { label: "eph:music-compose", task: "Review the proposed arrangement" }, "arranger");

@@ -11,6 +11,7 @@ import { cardOutcome } from "../../src/workboard/card-outcome.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/internal-board-store.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { proposalDigest } from "../../src/workflow/workflow-proposals.js";
+import { submitPendingDecision } from "../../src/workflow/approval-prompt.js";
 import { WORKFLOW_APPROVAL_LABEL, workflowRevision } from "../../src/workflow/workflow-run.js";
 
 const target = { agentId: "lead", sessionKey: "agent:lead:main", sessionId: "first", lifecycleRevision: "v1" };
@@ -110,6 +111,22 @@ describe("assignment session", () => {
       notice: expect.objectContaining({ text: expect.stringContaining(status === "done" ? "Export saved" : "Export stopped") }),
     }));
     expect(h.callGateway).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native request authoritative until its deadline without deciding the gate on expiry", async () => {
+    const ledger = memoryLedger();
+    const db = ledger.notificationState()!;
+    const gate = { workflowId: "publish", runId: "publish-r1", run: 1, stepId: "send", title: "Send",
+      prompt: "Send?", runner: "editor", stale: false, requestedAt: 30 };
+    const key = bindingFor(manifest.id, gate);
+    expect(db.reserve(key, 100, 30)).toBe(true);
+    db.accepted(key, "plugin:send", 30, 80);
+    const decide = (now: number) => submitPendingDecision({ ledger, now: () => now }, manifest.id, gate, true);
+    expect(db.activePrompts(manifest.id, 79).byBinding.get(key)?.approvalId).toBe("plugin:send");
+    expect(await decide(79)).toEqual({ ok: false, errors: ["Resolve the active request in OpenClaw."] });
+    expect(db.activePrompts(manifest.id, 80).byBinding.has(key)).toBe(false);
+    expect(await decide(80)).toBeUndefined();
+    expect(db.prompt(key)?.expires).toBe(80);
   });
 
   it("removes an expired request and refreshes the panel even when the board did not change", async () => {

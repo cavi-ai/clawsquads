@@ -62,23 +62,42 @@ async function runFiles(dir: string): Promise<string[]> {
   }
 }
 
-export async function latestDirectRunNumber(squadId: string, workflowId: string, stateDir?: string): Promise<number> {
-  const prefix = `${workflowId}-r`;
-  const dir = directRunsDir(squadId, stateDir);
-  // Read in this order so moving a completed run into history cannot hide its number.
-  const active = await runFiles(dir);
-  let latest = 0;
-  for (const id of [...active, ...await runFiles(historyDir(dir))]) {
-    if (!id.startsWith(prefix)) continue;
-    const run = Number(id.slice(prefix.length));
-    if (Number.isSafeInteger(run) && run > latest) latest = run;
+function runIdentity(runId: string): DirectRunIdentity | undefined {
+  const split = runId.lastIndexOf("-r");
+  if (split <= 0) return undefined;
+  const suffix = runId.slice(split + 2);
+  const run = Number(suffix);
+  if (!Number.isSafeInteger(run) || run < 1 || String(run) !== suffix) return undefined;
+  return { runId, workflowId: runId.slice(0, split), run };
+}
+
+/** Always list active runs before history so a concurrent archive move cannot hide a run. */
+async function latestRunNumbers(dir: string, active: readonly string[]): Promise<Map<string, number>> {
+  const latest = new Map<string, number>();
+  for (const files of [active, await runFiles(historyDir(dir))]) {
+    for (const id of files) {
+      const identity = runIdentity(id);
+      if (identity && identity.run > (latest.get(identity.workflowId) ?? 0)) latest.set(identity.workflowId, identity.run);
+    }
   }
   return latest;
 }
 
-async function readRunFile(file: string): Promise<DirectWorkflowRunState | undefined> {
+export async function latestDirectRunNumber(squadId: string, workflowId: string, stateDir?: string): Promise<number> {
+  const dir = directRunsDir(squadId, stateDir);
+  return (await latestRunNumbers(dir, await runFiles(dir))).get(workflowId) ?? 0;
+}
+
+async function readRunFile(file: string, squadId: string, runId: string): Promise<DirectWorkflowRunState | undefined> {
   try {
-    return JSON.parse(await fs.readFile(file, "utf8")) as DirectWorkflowRunState;
+    const state = JSON.parse(await fs.readFile(file, "utf8")) as DirectWorkflowRunState;
+    const identity = runIdentity(runId);
+    if (!identity || state?.squadId !== squadId || state.runId !== runId || state.workflowId !== identity.workflowId ||
+        state.run !== identity.run || !(terminal(state) || state.status === "running" || state.status === "interrupted" ||
+          (state.status === "needs_approval" && state.pendingApproval?.stepId))) {
+      throw new Error(`Invalid Direct checkpoint ${runId}.`);
+    }
+    return state;
   } catch (error) {
     if (missing(error)) return undefined;
     throw error;
@@ -88,7 +107,7 @@ async function readRunFile(file: string): Promise<DirectWorkflowRunState | undef
 export async function loadDirectWorkflowRun(squadId: string, runId: string, stateDir?: string): Promise<DirectWorkflowRunState | undefined> {
   if (!SAFE_RUN_ID_RE.test(runId)) return undefined;
   const active = runStatePath(squadId, runId, stateDir);
-  return (await readRunFile(active)) ?? readRunFile(path.join(historyDir(path.dirname(active)), path.basename(active)));
+  return (await readRunFile(active, squadId, runId)) ?? readRunFile(path.join(historyDir(path.dirname(active)), path.basename(active)), squadId, runId);
 }
 
 function terminal(state: DirectWorkflowRunState): boolean {
@@ -110,6 +129,23 @@ export async function saveRunState(state: DirectWorkflowRunState, stateDir?: str
   const file = runStatePath(state.squadId, state.runId, stateDir);
   await atomicWrite(file, `${JSON.stringify(state, null, 2)}\n`, OWNER_ONLY);
   if (terminal(state)) await archiveRunFile(file);
+}
+
+/** Do not replace a concurrent cancellation or overwrite a checkpoint that cannot be verified. */
+export async function saveRunStateIfActive(state: DirectWorkflowRunState, stateDir?: string, afterSave?: () => Promise<void>): Promise<boolean> {
+  const file = runStatePath(state.squadId, state.runId, stateDir);
+  return withWriteLock(file, async () => {
+    const onDisk = await loadDirectWorkflowRun(state.squadId, state.runId, stateDir);
+    if (!onDisk) throw new Error(`Missing Direct checkpoint ${state.runId}.`);
+    if (onDisk.status === "cancelled") {
+      state.status = "cancelled";
+      delete state.pendingApproval;
+      return false;
+    }
+    await saveRunState(state, stateDir);
+    await afterSave?.();
+    return true;
+  });
 }
 
 function wasInterrupted(state: DirectWorkflowRunState): boolean {
@@ -135,41 +171,47 @@ export function directRunStale(state: DirectWorkflowRunState, binding: ReturnTyp
 
 export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir?: string, now = Date.now()): Promise<{
   empty: boolean;
-  running: DirectRunIdentity[];
   approvals: SavedDirectApproval[];
   pendingMirrors: Map<string, SavedDirectApproval>;
   interrupted: DirectRunIdentity[];
   active: DirectActiveRun[];
+  unverified: Map<string, string>;
+  latestRunNumbers: () => Promise<Map<string, number>>;
 }> {
   const workflows = new Map((manifest.workflows ?? []).map((workflow) => [workflow.id, directRunBinding(manifest, workflow)]));
-  const running: DirectRunIdentity[] = [];
   const approvals: SavedDirectApproval[] = [];
   const pendingMirrors = new Map<string, SavedDirectApproval>();
   const interrupted: DirectRunIdentity[] = [];
   const active: DirectActiveRun[] = [];
-  const files = workflows.size ? await runFiles(directRunsDir(manifest.id, stateDir)) : [];
+  const unverified = new Map<string, string>();
+  const dir = directRunsDir(manifest.id, stateDir);
+  const files = workflows.size ? await runFiles(dir) : [];
   for (const id of files) {
-    if (!SAFE_RUN_ID_RE.test(id)) continue;
+    const identity = runIdentity(id);
+    if (!identity || !SAFE_RUN_ID_RE.test(id)) continue;
+    const binding = workflows.get(identity.workflowId);
+    if (!binding) continue;
     const file = runStatePath(manifest.id, id, stateDir);
-    let state = await readRunFile(file).catch(() => undefined);
-    if (!state || state.squadId !== manifest.id || state.runId !== id) continue;
+    let state: DirectWorkflowRunState | undefined;
+    try {
+      state = await readRunFile(file, manifest.id, id);
+      if (state && wasInterrupted(state)) {
+        state = await withWriteLock(file, async () => {
+          const current = await readRunFile(file, manifest.id, id);
+          if (current) await recoverDirectRun(current, now, stateDir);
+          return current;
+        });
+      }
+    } catch {
+      unverified.set(identity.workflowId, `Cannot verify Direct checkpoint ${id}. Check its contents and permissions before retrying.`);
+      continue;
+    }
+    if (!state) continue;
     if (terminal(state)) {
       await archiveRunFile(file);
       continue;
     }
-    const binding = workflows.get(state.workflowId);
-    if (!binding) continue;
-    if (wasInterrupted(state)) {
-      state = await withWriteLock(file, async () => {
-        const current = await readRunFile(file);
-        if (current) await recoverDirectRun(current, now, stateDir);
-        return current;
-      }).catch(() => undefined);
-      if (!state) continue;
-    }
-    const identity = { workflowId: state.workflowId, runId: id, run: state.run };
     if (state.status === "running") {
-      running.push(identity);
       active.push({ ...identity, status: "running", revision: state.revision });
     }
     if (state.status === "interrupted") {
@@ -190,7 +232,8 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
   }
   return {
     empty: !files.length,
-    running: running.sort((a, b) => b.run - a.run),
+    unverified,
+    latestRunNumbers: () => latestRunNumbers(dir, files),
     approvals: approvals.sort((a, b) => b.run - a.run),
     pendingMirrors,
     interrupted: interrupted.sort((a, b) => b.run - a.run),
@@ -198,16 +241,12 @@ export async function readDirectRunCheckpoints(manifest: SquadManifest, stateDir
   };
 }
 
-/** Reads Direct checkpoints ensuring `workflow` is included even when a caller passes it outside `manifest.workflows`. */
+/** Admission only needs the named workflow, which may be supplied outside the manifest. */
 export function readDirectRunCheckpointsForWorkflow(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
   stateDir?: string,
   now = Date.now(),
 ) {
-  const listed = manifest.workflows ?? [];
-  const withWorkflow = listed.some((entry) => entry.id === workflow.id)
-    ? manifest
-    : { ...manifest, workflows: [...listed, workflow] };
-  return readDirectRunCheckpoints(withWorkflow, stateDir, now);
+  return readDirectRunCheckpoints({ ...manifest, workflows: [workflow] }, stateDir, now);
 }

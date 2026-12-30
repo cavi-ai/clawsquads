@@ -7,10 +7,11 @@ import { runWorkflowEngineResume, runWorkflowEngineRun, runWorkflowLobsterResume
 import type { PanelActionDeps } from "../../src/actions/types.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
-import { reconcileDirectMirrors } from "../../src/workflow/direct/direct-runner.js";
+import { reconcileDirectMirrors, runDirectWorkflow } from "../../src/workflow/direct/direct-runner.js";
 import { reconcileLobsterHandoffs, resumeSquadLobsterWorkflow, runSquadLobsterWorkflow, type LobsterEnvelope } from "../../src/workflow/lobster/lobster-runner.js";
 import { lobsterWorkflowCardKey } from "../../src/workflow/workflow-card-link.js";
-import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
+import { activeLobsterMarkerPath, squadLobsterStateDir, workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
+import { guardWorkflowEdit } from "../../src/workflow/workflow-edit.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -40,6 +41,49 @@ function pause(resumeToken: string, approvalId = "approval"): LobsterEnvelope {
 }
 
 describe("Lobster checkpoints", () => {
+  it.each(["marker", "checkpoint"])("preserves an unreadable Lobster %s and refuses a conflicting start or edit", async (kind) => {
+    const { manifest, workflow } = await setup();
+    const stateDir = squadLobsterStateDir(manifest.id);
+    const file = kind === "marker" ? activeLobsterMarkerPath(stateDir, workflow.id) : path.join(stateDir, "checkpoints", "damaged.json");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "{");
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" });
+    const error = /cannot verify.*Lobster/i;
+    await expect(guardWorkflowEdit(manifest, { ...manifest, workflows: [] }, { listCards: async () => ({ ok: true, value: [] }) }))
+      .rejects.toThrow(error);
+    expect(await runDirectWorkflow({ manifest, workflow, run })).toMatchObject({ ok: false, errors: [expect.stringMatching(error)] });
+    expect(await runSquadLobsterWorkflow({ manifest, workflow, direct: true, approvals: { run } }))
+      .toMatchObject({ ok: false, errors: [expect.stringMatching(error)] });
+    expect(await fs.readFile(file, "utf8")).toBe("{");
+  });
+
+  it("releases the active marker only after its owner has exited", async () => {
+    const { manifest, workflow } = await setup();
+    const file = activeLobsterMarkerPath(squadLobsterStateDir(manifest.id), workflow.id);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ squadId: manifest.id, workflowId: workflow.id, ownerPid: process.pid, ownerStartedAt: 0 }));
+    await guardWorkflowEdit(manifest, { ...manifest, workflows: [] }, { listCards: async () => ({ ok: true, value: [] }) });
+    await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each(["direct", "lobster"])("holds dependents after a %s worker reports a blocker in a successful turn", async (engine) => {
+    const { manifest, workflow, stateDir } = await setup();
+    const first = workflow.steps[0]!;
+    delete first.approval;
+    workflow.steps.push({ id: "write", title: "Write", runner: "writer", needs: [first.id] });
+    const dispatched: string[] = [];
+    const run = async (args: string[]) => {
+      if (args[0] === "workboard") return { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" };
+      dispatched.push(args[args.indexOf("--message") + 1]!);
+      return { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "Blocked: missing repository access." }] } }), stderr: "" };
+    };
+    const result = engine === "direct"
+      ? await runDirectWorkflow({ manifest, workflow, run, stateDir })
+      : await runSquadLobsterWorkflow({ manifest, workflow, direct: true, approvals: { run }, stateDir });
+    expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("missing repository access.")] });
+    expect(dispatched).toEqual([expect.stringContaining("Blocked:")]);
+  });
+
   it.each(["runner", "task", "project"])("refuses a changed direct %s under an earlier approval and still permits cancellation", async change => {
     const fixture = await setup();
     const run = vi.fn(async (argv: string[]) => argv[0] === "workboard"
@@ -194,6 +238,37 @@ describe("Lobster checkpoints", () => {
     expect(await resumeSquadLobsterWorkflow({ ...options, token: "first" })).toMatchObject({ ok: false, errors: [expect.stringMatching(/over its budget/)] });
     expect(await resumeSquadLobsterWorkflow({ ...options, token: "first", cancel: true })).toMatchObject({ ok: true, status: "cancelled" });
     ledger.close();
+  });
+
+  it.each([false, true])("stops a direct pipeline when its first command exhausts the budget (resumed: %s)", async (resumed) => {
+    const fixture = await setup();
+    fixture.manifest.budget = { tokens: 10, period: "day" };
+    const first = fixture.workflow.steps[0]!;
+    if (!resumed) delete first.approval;
+    fixture.workflow.steps.push({ id: "write", title: "Write", runner: "writer", needs: [first.id] });
+    const ledger = openLedger(":memory:");
+    try {
+      const commands: string[] = [];
+      const run = async (args: string[]) => {
+        if (args[0] === "workboard") return { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" };
+        if (args[0] !== "agent") throw new Error("Unexpected invocation");
+        commands.push(args[args.indexOf("--agent") + 1]!);
+        ledger.recordAgentRun({
+          runId: "spent", member: "lead", squadId: fixture.manifest.id, startedAt: Date.now() - 1000,
+          endedAt: Date.now(), success: true, inputTokens: 10, outputTokens: 0, tokens: 10, calls: 1,
+        });
+        return { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "done" }] } }), stderr: "" };
+      };
+      const options = { ...fixture, direct: true, approvals: { run, ledger } };
+      const started = await runSquadLobsterWorkflow(options);
+      const result = resumed && started.ok && started.requiresApproval
+        ? await resumeSquadLobsterWorkflow({ ...options, token: started.requiresApproval.resumeToken })
+        : started;
+      expect(result).toMatchObject({ ok: false, errors: [expect.stringMatching(/over its budget/)] });
+      expect(commands).toEqual(["lead"]);
+    } finally {
+      ledger.close();
+    }
   });
 
   it("checks the budget of a later wave outside the gate's dependency chain", async () => {

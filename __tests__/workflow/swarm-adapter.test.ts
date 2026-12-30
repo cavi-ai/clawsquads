@@ -3,11 +3,76 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareWorkflowEngines, defaultWorkflowEngineRegistry, swarmEngineAdapter } from "../../src/workflow/adapters/index.js";
 import { compileSwarmBundle } from "../../src/swarm/swarm-plan.js";
+import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
+import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
 import { swarmManifest, tempShared } from "../swarm/swarm-fixture.js";
 
 const adapter = swarmEngineAdapter;
 
+async function stockManifest(name: string) {
+  const root = tempShared();
+  const parsed = parseSquadManifest(instantiatePreset(await loadPreset(name), {
+    squadId: "studio", sharedDir: path.join(root, "shared"), privateRoot: path.join(root, "private"),
+  }));
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.manifest;
+}
+
 describe("swarm engine adapter", () => {
+  it("reports the same local routing refusal in comparison, workflow export and roster-only export", async () => {
+    const manifest = swarmManifest(tempShared(), { modelRouting: "local-only" });
+    const workflow = manifest.workflows![0]!;
+    const refusal = adapter.exportSpec!(manifest, workflow);
+    if (refusal.ok) throw new Error("unexpected local-only export");
+    expect(refusal.errors.join(" ")).toContain("local-only");
+    expect(compareWorkflowEngines(manifest, workflow).engines.find((row) => row.id === "swarm"))
+      .toMatchObject({ valid: false, compatible: false, errors: refusal.errors });
+    expect(compileSwarmBundle(manifest, undefined, { runId: "roster" })).toEqual(refusal);
+    expect(await adapter.run({ manifest, workflow })).toMatchObject(refusal);
+    expect(fs.existsSync(path.join(manifest.sharedDir, "swarms"))).toBe(false);
+  });
+
+  it("keeps both Media Studio workflows with their native private context owners", async () => {
+    const manifest = await stockManifest("media-studio");
+    expect(manifest.workflows).toHaveLength(2);
+    for (const workflow of manifest.workflows!) {
+      const contexts = workflow.steps.filter((step) => step.ephemeralMode === "context");
+      expect(contexts).toHaveLength(2);
+      const validation = adapter.validate(manifest, workflow);
+      if (validation.ok) throw new Error("unexpected private context export");
+      for (const step of contexts) {
+        expect(validation.errors.some((error) => error.includes(step.id) && error.includes("private"))).toBe(true);
+      }
+      expect(compareWorkflowEngines(manifest, workflow).engines.find((row) => row.id === "swarm"))
+        .toMatchObject({ valid: false, compatible: false, errors: validation.errors });
+      expect(adapter.exportSpec!(manifest, workflow)).toEqual(validation);
+      expect(await adapter.run({ manifest, workflow })).toMatchObject(validation);
+    }
+    expect(fs.existsSync(path.join(manifest.sharedDir, "swarms"))).toBe(false);
+  });
+
+  it("preserves complete production directions, checks and gate prompts through JSON and Markdown", async () => {
+    const manifest = await stockManifest("media-production");
+    const workflow = manifest.workflows!.find((entry) => entry.id === "music-video-production")!;
+    const brief = workflow.steps.find((step) => step.id === "concept-brief")!;
+    expect(brief.notes!.length).toBeGreaterThan(400);
+    const gate = workflow.steps.find((step) => step.approval)!;
+    const check = "Check the final output. ".repeat(15) + "Keep the original.";
+    const prompt = "Review the evidence. ".repeat(11) + "Approve this master?";
+    const selected = { ...workflow, steps: workflow.steps.map((step) => step === gate ? { ...gate, check, approval: { prompt } } : step) };
+    const json = adapter.exportSpec!(manifest, selected);
+    const md = adapter.exportSpec!(manifest, selected, { format: "markdown" });
+    if (!json.ok || !md.ok) throw new Error("unexpected production export failure");
+    const { plan, workers } = JSON.parse(json.spec.content);
+    expect(plan.tasks[brief.runner]).toContain(brief.notes);
+    expect(md.spec.content).toContain(brief.notes);
+    for (const task of [plan.tasks[gate.runner], plan.tasks.verifier, md.spec.content]) {
+      expect(task).toContain(check);
+      expect(task).toContain(prompt);
+    }
+    expect(workers.find((worker: { name: string }) => worker.name === gate.runner).check).toContain(check);
+  });
+
   it("registers beside lobster, langgraph and workboard without displacing the lobster default", () => {
     const ids = defaultWorkflowEngineRegistry.list().map((entry) => entry.id);
     expect(ids).toEqual(expect.arrayContaining(["lobster", "langgraph", "workboard", "swarm"]));

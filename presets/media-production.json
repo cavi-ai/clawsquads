@@ -63,7 +63,7 @@
           "id": "brief",
           "title": "Lock the creative brief and beat sheet",
           "runner": "lead",
-          "notes": "Confirm the piece, visual style, and the deployed music, image, and video tools available to the lanes. Confirm how those lanes will hand off generated media across sessions. If a required tool or handoff is unavailable, call workboard_block and name what is missing. Write brief.md with the audience, hook, target length, aspect ratio, look, rights status, and timed beat sheet. Attach brief.md when the card specifies a Workboard handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
+          "notes": "Confirm the piece, visual style and the music, image and video tools available to the lanes. Confirm how they will hand off media across sessions. If a required tool or handoff is unavailable, report the blocker and stop. Write brief.md with the audience, hook, target length, aspect ratio, look, rights status and timed beat sheet. Deliver brief.md through the declared handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
           "outputs": [
             "brief.md"
           ],
@@ -175,11 +175,11 @@
           "id": "concept-brief",
           "title": "Lock music video concept, BPM, lyrics, and shot list",
           "runner": "lead",
-          "notes": "Confirm the piece and the music, speech, visual, and editing tools the lanes can use. Confirm cross-session access for stems, scenes, and the master. On OpenShell, required media and directory outputs need fetchable HTTPS artifact references. If a required tool or handoff is unavailable, call workboard_block and name what is missing. Write brief.md with the concept, BPM, key, section timestamps, supplied lyrics, aspect ratio, vocal characters, and rights status. Attach brief.md when the card specifies a Workboard handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
+          "notes": "Confirm the piece and the music, speech, visual and editing tools the lanes can use. Confirm cross-session access for stems, scenes and the master. On OpenShell, required media and directory outputs need fetchable HTTPS artifact references. If a required tool or handoff is unavailable, report the blocker and stop. Write brief.md with the concept, BPM, key, supplied lyrics, vocal characters, rights status and a timed shot list. Give each section a time range, shot, visual style and aspect ratio. Deliver brief.md through the declared handoff. When all participants have verified shared workspace access, put the piece's files under productions/<slug>/ and include its full path after `Folder: ` in the completion summary.",
           "outputs": [
             "brief.md"
           ],
-          "check": "Brief defines concept, BPM, key, section timestamps, visual style, vocal characters, and rights status."
+          "check": "Brief defines concept, BPM, key, visual style, vocal characters and rights status. The shot list covers each timestamped section at the required aspect ratio."
         },
         {
           "id": "song-production",

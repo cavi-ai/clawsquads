@@ -19,6 +19,7 @@ import { directEngineAdapter } from "../../src/workflow/adapters/direct-adapter.
 import { bindingFor } from "../../src/workflow/approval-prompt.js";
 import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 import { readDirectRunCheckpoints } from "../../src/workflow/direct/direct-state.js";
+import { guardWorkflowEdit } from "../../src/workflow/workflow-edit.js";
 import { renderSquadPipeline, validateSquadPipeline } from "../../src/workflow/lobster/lobster-pipeline.js";
 import { resumeSquadLobsterWorkflow, runSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
@@ -146,6 +147,23 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
       expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("Squad os-squad is over its budget")] });
       expect(calls).toEqual([]);
       expect(await latestDirectRunNumber(context.manifest.id, context.workflow.id, context.stateDir)).toBe(0);
+    });
+
+    it("stops before the next wave when the first wave exhausts the budget", async () => {
+      const { context, calls, spend } = await budgeted([
+        { id: "build", title: "Build", runner: "builder" },
+        { id: "ship", title: "Ship", runner: "lead", needs: ["build"] },
+      ]);
+      const result = await directEngineAdapter.run({ ...context, run: async (argv) => {
+        const reply = await context.run(argv);
+        if (argv[0] === "agent") spend(100);
+        return reply;
+      } });
+      expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("Squad os-squad is over its budget")] });
+      expect(calls.filter(args => args[0] === "agent")).toHaveLength(1);
+      const saved = await loadDirectWorkflowRun(context.manifest.id, "ship-r1", context.stateDir);
+      expect(saved).toMatchObject({ status: "failed", steps: { build: { status: "done" } } });
+      expect(saved?.steps).not.toHaveProperty("ship");
     });
 
     it("keeps an approved step held once the squad budget is spent", async () => {
@@ -516,6 +534,28 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
     expect(await resumeDirectWorkflow({ ...options, runId: "offline-r1", approved: true })).toMatchObject({ ok: true, status: "ok" });
     expect(await board.listCards(manifest.id)).toMatchObject({ ok: true, value: [] });
   });
+
+  it.each(["{", "null", JSON.stringify({ squadId: "os-squad", runId: "ship-r1", workflowId: "other", run: 1, status: "ok" })])(
+    "blocks starts and edits only for the workflow with unverifiable checkpoint %s", async (contents) => {
+      const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-damaged-"));
+      dirs.push(stateDir);
+      const workflow: SquadWorkflow = { id: "ship", steps: [{ id: "plan", title: "Plan", runner: "lead" }] };
+      const other = { ...workflow, id: "ship-r2" };
+      const manifest = squad({ workflows: [workflow, other] });
+      const dir = directRunsDir(manifest.id, stateDir);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "ship-r1.json"), contents);
+      const run = vi.fn(async () => agentOk("done"));
+      const board = createInternalBoardPort({ stateDir: path.join(stateDir, "boards"), run });
+      const options = { manifest, workflow, stateDir, run, board };
+      expect(await runDirectWorkflow(options)).toMatchObject({ ok: false, errors: [expect.stringMatching(/verify.*ship-r1/i)] });
+      await expect(guardWorkflowEdit(manifest, { ...manifest, workflows: [other] }, board, { directStateDir: stateDir }))
+        .rejects.toThrow(/verify.*ship-r1/i);
+      expect(await fs.readdir(dir)).toEqual(["ship-r1.json"]);
+      expect(await fs.readFile(path.join(dir, "ship-r1.json"), "utf8")).toBe(contents);
+      expect(run).not.toHaveBeenCalled();
+      expect(await runDirectWorkflow({ ...options, workflow: other })).toMatchObject({ ok: true, runId: "ship-r2-r1" });
+    });
 
   it("moves terminal checkpoints out of live reads and keeps approvals visible beside damaged files", async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-direct-history-"));
