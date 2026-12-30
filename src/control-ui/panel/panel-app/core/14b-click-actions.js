@@ -15,7 +15,7 @@ import { addWorkflowPattern, approveWorkflowGate, resumeDirectWorkflowAction, ru
 import { handleMcpProfilerClick } from "../workflows/07d-mcp-profiler.js";
 import { decideGradeSuggestion, resumeWorkflowLangGraph, resumeWorkflowLobster, runWorkflowGrade, runWorkflowLangGraph, runWorkflowLobster, saveWorkflowGradeRating } from "../workflows/08-render-workflow-card.js";
 import { runWorkflowEngineCompareAction } from "../workflows/08a-workflow-engine-compare.js";
-import { askRemoveUnusedEphemeral, runHealthFix, runHealthSuggestModels } from "../squad/08c-health-fixes.js";
+import { askRemoveEphemeral, runHealthFix, runHealthSuggestModels } from "../squad/08c-health-fixes.js";
 import { clearErrors } from "../forms/09-field-markup.js";
 import { askVoiceClear, initVoiceDraft, nativeVoiceAction, runExportTemplatesAction, saveVoice } from "../forms/09b-restyle-card-markup.js";
 import { beginTeach, cancelTeach, submitTeach } from "../results/10a-render-roi-strip.js";
@@ -187,7 +187,7 @@ export function onPanelClick(ev) {
   }
   var hrem = ev.target.closest("[data-health-remove-eph]");
   if (hrem) {
-    void askRemoveUnusedEphemeral(hrem.getAttribute("data-health-remove-eph"));
+    void askRemoveEphemeral(hrem.getAttribute("data-health-remove-eph"));
     return;
   }
   if (ev.target.closest("[data-health-suggest-models]")) {

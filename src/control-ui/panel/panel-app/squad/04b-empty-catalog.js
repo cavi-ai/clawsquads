@@ -628,7 +628,7 @@ export function renderSharedServicesView() {
 
 export function renderWiring() {
   return (
-    renderMemberMatrix() + '<section class="panel wiring"><h2>How the squad is wired</h2><div class="wirewrap">' +
+    renderModelSuggestPanel() + renderMemberMatrix() + '<section class="panel wiring"><h2>How the squad is wired</h2><div class="wirewrap">' +
     graphMarkup(SNAPSHOT.graph) + (SNAPSHOT.graphTablet ? graphMarkup(SNAPSHOT.graphTablet) : "") +
     (SNAPSHOT.graphCompact ? graphMarkup(SNAPSHOT.graphCompact) : "") + "</div></section>"
   );

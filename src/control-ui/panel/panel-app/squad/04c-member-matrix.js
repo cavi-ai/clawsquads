@@ -1,5 +1,5 @@
 import { SNAPSHOT, esc, state } from "../core/01-squad-query.js";
-import { modelSuggestFor, readinessMarkup, renderModelSuggestPanel } from "./04b-empty-catalog.js";
+import { modelSuggestFor, readinessMarkup } from "./04b-empty-catalog.js";
 function mmIsEmpty(value) {
   var s = String(value == null ? "" : value).trim();
   return !s || s === "—" || s === "-" || s === "None";
@@ -75,7 +75,6 @@ export function renderMemberMatrix() {
   return '<section class="panel mm-panel"><div class="mm-head"><div class="mm-head-title"><h2 id="member-matrix-title">Member matrix</h2><span class="mm-head-sub">' + esc(sub) + '</span></div>' +
     '<button type="button" class="btn ghost sm" data-model-suggest="1"' + (busy ? " disabled" : "") + ">" +
     (loading ? "Checking models…" : "Ask for model suggestions") + "</button></div>" +
-    renderModelSuggestPanel() +
     (matrix.readiness ? readinessMarkup(matrix.readiness) : "") +
     '<div class="member-matrix" tabindex="0" role="region" aria-labelledby="member-matrix-title">' +
     '<table aria-label="Member matrix"><thead><tr>' + matrix.columns.map(function (label) {

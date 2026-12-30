@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
@@ -114,6 +115,9 @@ describe("Staffing & Health quick fixes", () => {
     expect(single.manifest!.ephemerals[0]!.runTimeoutSeconds).toBe(300);
     expect(single.manifest!.ephemerals[1]!.runTimeoutSeconds).toBe(600);
     expect(runSquadDoctor(single.manifest!).findings.filter((f) => f.code === "ephemeral-missing-timeout")).toEqual([]);
+    expect(tab.buildHealthFixManifest(manifest, "set-timeout", "martin")).toEqual({
+      error: "No matching ephemerals needed a timeout.",
+    });
 
     const multi = makeManifest({
       ephemerals: [
@@ -127,6 +131,41 @@ describe("Staffing & Health quick fixes", () => {
     expect(batch.changed).toBe(2);
     expect(batch.manifest!.ephemerals[2]!.runTimeoutSeconds).toBe(45);
     expect(runSquadDoctor(batch.manifest!).findings.filter((f) => f.code === "ephemeral-missing-timeout")).toEqual([]);
+  });
+
+  it("keeps findings attached to the manifest that produced their positional paths", async () => {
+    const before = makeManifest();
+    const after = makeManifest({ ephemerals: before.ephemerals.slice(1), workflows: [] });
+    const oldFindings = runSquadDoctor(before).findings;
+    const currentFindings = runSquadDoctor(after).findings;
+    const oldResponse = Promise.withResolvers<Response>();
+    const currentResponse = Promise.withResolvers<Response>();
+    const unalignedResponse = Promise.withResolvers<Response>();
+    const replies = [oldResponse, currentResponse, unalignedResponse];
+    const tab = loadHealthTab(before, oldFindings);
+    tab.render = () => {};
+    tab.fetch = () => replies.shift()!.promise;
+    Object.assign(tab.SNAPSHOT, { manifestDigest: "before", syncPending: true });
+    tab.ensureFullDoctor();
+
+    Object.assign(tab.SNAPSHOT, { manifest: after, manifestDigest: "after", doctor: currentFindings, syncPending: true });
+    tab.ensureFullDoctor();
+    oldResponse.resolve(Response.json({ manifestDigest: "before", doctor: oldFindings }));
+    await setImmediate();
+    expect(tab.SNAPSHOT.doctor).toBe(currentFindings);
+    expect(tab.SNAPSHOT.syncPending).toBe(true);
+
+    const syncedFindings = [...currentFindings, { code: "board-sync", message: "Board needs sync." }];
+    currentResponse.resolve(Response.json({ manifestDigest: "after", doctor: syncedFindings }));
+    await setImmediate();
+    expect(tab.SNAPSHOT.doctor).toEqual(syncedFindings);
+    expect(tab.SNAPSHOT.syncPending).toBe(false);
+
+    tab.SNAPSHOT.syncPending = true;
+    tab.ensureFullDoctor();
+    unalignedResponse.resolve(Response.json({ manifestDigest: "before", doctor: oldFindings }));
+    await setImmediate();
+    expect(tab.SNAPSHOT.doctor).toEqual(syncedFindings);
   });
 
   it("clears ephemeral-prose-skill-unbound findings via single and batch bind-skills fixes", () => {
@@ -175,12 +214,27 @@ describe("Staffing & Health quick fixes", () => {
     expect(document.querySelector('[data-health-fix="bind-skills:*"]')?.textContent).toBe("Bind all skills (2)");
     expect(document.querySelector('[data-health-fix="bind-skills:headhunter"]')?.textContent).toBe("Bind skills");
     expect(document.querySelector('[data-health-remove-eph="marco"]')?.textContent).toBe("Remove");
-    expect(document.querySelector('[data-view="workflows"]')?.textContent).toBe("Open Workflows");
+    expect(document.querySelector('[data-subtab="workflows:dag"]')?.textContent).toBe("Open Workflows");
     expect(document.querySelector('[data-goto="/add=mcp"]')?.textContent).toBe("Profile MCP tools");
     expect(document.querySelector('[data-health-suggest-models="1"]')?.textContent).toBe("Suggest models");
 
     const teamCheckHtml = tab.renderTeamCheck();
     expect(teamCheckHtml).toContain('data-open-staffing="1"');
     expect(teamCheckHtml).toContain("Open Staffing &amp; Health");
+  });
+
+  it("opens the affected workflow and shows the worker-tool remedy for each finding", () => {
+    const manifest = makeManifest();
+    const tab = loadHealthTab(manifest, [
+      { code: "workflow-runner", path: "workflows.0.steps.0.runner", message: "Runner is missing.", severity: "error" },
+      { code: "sandbox-worker-tools", path: "members.margaret", message: "Worker tools are missing.", fix: "Review the host deny rules.", severity: "warn" },
+      { code: "sandbox-worker-tools", path: "members.martin", message: "Worker tools are missing.", fix: "clawsquads up", severity: "warn" },
+    ]);
+    const { document } = parseHTML(tab.renderStaffingHealthView());
+    expect(document.querySelector('[data-wf-edit="pipeline"]')?.textContent).toBe("Edit workflow");
+    const sandbox = document.querySelector('[data-health-code="sandbox-worker-tools"]')!;
+    expect(sandbox.querySelector('[data-move="guard"]')).toBeNull();
+    expect(sandbox.querySelectorAll(".health-item")[0]?.textContent).toContain("Review the host deny rules.");
+    expect(sandbox.querySelectorAll(".health-item")[1]?.textContent).toContain("clawsquads up");
   });
 });

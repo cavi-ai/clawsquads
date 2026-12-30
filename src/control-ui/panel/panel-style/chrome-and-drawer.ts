@@ -79,6 +79,7 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
   .sub-pill { flex: 1 1 auto; justify-content: center; padding: 4px 10px; font-size: 12px; }
   .staffing-view-summary { grid-template-columns: 1fr; }
   .health-group-head, .health-item { flex-direction: column; align-items: stretch; }
+  .health-group-meta, .health-item-body { flex-basis: auto; }
   .health-group-acts, .health-item-acts { justify-content: flex-start; }
 }
 .view[hidden] { display: none !important; }

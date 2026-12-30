@@ -96,7 +96,7 @@ export function buildHealthFixManifest(manifest, fixKind, targetId) {
       var e = ephs[i];
       if (!e) continue;
       if (targetId !== "*" && e.id !== targetId) continue;
-      if (targetId === "*" && typeof e.runTimeoutSeconds === "number" && e.runTimeoutSeconds > 0) continue;
+      if (typeof e.runTimeoutSeconds === "number" && e.runTimeoutSeconds > 0) continue;
       e.runTimeoutSeconds = DEFAULT_EPHEMERAL_TIMEOUT_SECONDS;
       timed += 1;
     }
@@ -179,7 +179,7 @@ function groupMeta(code) {
     return { title: "Unbound skills referenced in prose", hint: "Bind referenced skill paths into skills[] so they load reliably at runtime." };
   }
   if (code === "ephemeral-unreferenced-workflow") {
-    return { title: "Ephemerals not used in any workflow", hint: "Wire unused specialist profiles into a workflow step or remove them." };
+    return { title: "Ephemerals outside workflows", hint: "Keep profiles available for on-demand runs or add them to a workflow step." };
   }
   if (code === "ephemeral-missing-model") {
     return { title: "Ephemerals missing a model", hint: "Assign an explicit provider/model key so spawns are not blocked." };
@@ -196,10 +196,13 @@ function groupMeta(code) {
   if (code === "broad-lead-tools") {
     return { title: "Lead tool allowlist is broad", hint: "Narrow tools.allow on coordinators and directors that delegate to ephemeral profiles." };
   }
-  if (/^openshell-/.test(code) || code === "sandbox-worker-tools") {
+  if (code === "sandbox-worker-tools") {
+    return { title: "Sandbox worker tools missing", hint: "" };
+  }
+  if (/^openshell-/.test(code)) {
     return { title: humanizeCode(code), hint: "Review OpenShell policies and squad sandbox settings." };
   }
-  return { title: humanizeCode(code), hint: "" };
+  return { title: humanizeCode(code) };
 }
 
 /** Groups doctor findings by code (excluding board-sync/memory-sync), errors first, with target metadata. */
@@ -228,7 +231,7 @@ export function groupDoctorFindings(findings, manifest) {
         code: code,
         severity: item.severity === "error" ? "error" : "warn",
         title: meta.title,
-        hint: meta.hint || String(item.fix || "").trim(),
+        hint: meta.hint ?? String(item.fix || "").trim(),
         items: [],
       };
       byCode[code] = group;
@@ -260,13 +263,15 @@ function groupHeaderActions(group, manifest, busy) {
     var bindable = group.items.filter(function (entry) { return entry.unboundSkills.length > 0; }).length;
     if (bindable > 0) acts.push(actionBtn("Bind all skills (" + bindable + ")", 'data-health-fix="bind-skills:*"', "btn sm", busy));
   } else if (code === "ephemeral-unreferenced-workflow") {
-    acts.push(actionBtn("Open Workflows", 'data-view="workflows"', "btn ghost sm"));
+    acts.push(actionBtn("Open Workflows", 'data-subtab="workflows:dag"', "btn ghost sm"));
   } else if (code === "ephemeral-missing-model" || code === "model-unknown" || code === "model-tier-waste" || code === "provider-monoculture") {
     acts.push(actionBtn("Suggest models", 'data-health-suggest-models="1"', "btn sm"));
   } else if (code === "host-unsandboxed") {
     acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
-  } else if (/^openshell-/.test(code) || code === "sandbox-worker-tools") {
+  } else if (/^openshell-/.test(code)) {
     acts.push(actionBtn("OpenShell policies", 'data-move="guard"', "btn sm"));
+    acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
+  } else if (code === "sandbox-worker-tools") {
     acts.push(actionBtn("Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
   } else if (code === "squad-no-projects") {
     acts.push(actionBtn("Add project", gotoAttr("/node=squad"), "btn sm"));
@@ -303,7 +308,7 @@ function itemActions(code, entry, busy) {
     }
   } else if (code === "ephemeral-missing-model") {
     if (target && target.kind === "ephemeral") acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
-    acts.push(actionBtn("Suggest models", 'data-health-suggest-models="1"', "btn ghost sm"));
+    acts.push(actionBtn("Suggest models", 'data-health-suggest-models="' + esc(target ? "profile:" + target.id : "row") + '"', "btn ghost sm"));
   } else if (code === "host-unsandboxed") {
     if (target && (target.kind === "member" || target.kind === "ephemeral")) {
       acts.push(actionBtn("Open " + target.label, gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
@@ -315,7 +320,7 @@ function itemActions(code, entry, busy) {
     if (target.kind === "member" || target.kind === "ephemeral") {
       acts.push(actionBtn("Edit " + target.label, gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
     } else if (target.kind === "workflow") {
-      acts.push(actionBtn("Open Workflows", 'data-view="workflows"', "btn ghost sm"));
+      acts.push(actionBtn("Edit workflow", 'data-wf-edit="' + esc(target.id) + '"', "btn ghost sm"));
     } else {
       acts.push(actionBtn(target.kind === "projects" ? "Add project" : "Squad settings", gotoAttr("/node=squad"), "btn ghost sm"));
     }
@@ -334,6 +339,7 @@ function renderHealthGroup(group, manifest, busy) {
     if (group.code === "ephemeral-prose-skill-unbound" && entry.unboundSkills.length > 0) {
       msgText = "References unbound skill" + (entry.unboundSkills.length === 1 ? "" : "s") + ": " + entry.unboundSkills.join(", ") + ".";
     }
+    if (group.code === "sandbox-worker-tools" && entry.finding.fix) msgText += " " + entry.finding.fix;
     var actsHtml = itemActions(group.code, entry, busy);
     rows +=
       '<div class="health-item">' +
@@ -411,13 +417,12 @@ export async function runHealthFix(spec) {
   void poll();
 }
 
-/** Confirms removal of an unused ephemeral profile before saving the manifest. */
-export async function askRemoveUnusedEphemeral(ephId) {
+export async function askRemoveEphemeral(ephId) {
   if (!ephId || state.healthFixBusy) return;
   var label = safeDisplayName(ephId);
   var ok = await confirmDanger({
     title: "Remove " + label + "?",
-    message: "This deletes the unused ephemeral profile " + label + " from the squad manifest.",
+    message: "No workflow step references this profile. Removing it also makes it unavailable for on-demand runs.",
     confirmLabel: "Remove " + label,
   });
   if (ok) await runHealthFix("remove-ephemeral:" + ephId);

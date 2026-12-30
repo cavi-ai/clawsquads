@@ -19,6 +19,7 @@ import { guardRead } from "./panel-request.js";
 import { cliGitPort } from "../../host/git-port.js";
 import { computeMemberCardStats, readMemberCardStats } from "../../ledger/member-card-stats.js";
 import { listFirstClassMembers } from "../../manifest/squad-manifest.js";
+import { manifestReadDigest } from "../../manifest/squad-manifest-file.js";
 import { authorizedSharedIds } from "../../squad/squad-registry.js";
 import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { readBranchDiff } from "../../workboard/branch-diff.js";
@@ -297,7 +298,12 @@ async function dispatchPanelQuery(
     return true;
   }
   if (url.searchParams.get("doctor") === "1") {
-    const read = guard(); return !read || read.json(200, { doctor: manifest ? await ctx.doctorFor(manifest, { withSync: true }) : [] });
+    const read = guard();
+    if (!read) return true;
+    return read.json(200, {
+      manifestDigest: manifest ? manifestReadDigest(manifest) : undefined,
+      doctor: manifest ? await ctx.doctorFor(manifest, { withSync: true }) : [],
+    });
   }
   if (url.searchParams.get("skillChanges") === "1") {
     const read = guard(); if (!read) return true;
