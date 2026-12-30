@@ -1,7 +1,7 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
 import type { SquadPayload, SquadListItem, ForSessionResponse, SquadStatusResponse, WorkflowStartResponse } from "./payloads.js";
-import { acceptRequest, assignmentSession, createWorkFeedback, workSection } from "./session-work.js";
+import { acceptRequest, assignmentSession, createWorkFeedback, preserveWorkState, workSection } from "./session-work.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens, sandboxBadgeText } from "./dom.js";
 import { mountDashboardDesigner } from "./dashboard-designer.js";
 import { workflowsSection } from "./workflows-section.js";
@@ -350,6 +350,15 @@ function subscribeToSquadChanges(view: SquadPanelView, displayedRequests: () => 
   return () => { requested(); resolved(); settled(); board(); };
 }
 
+function replaceLiveRegion(region: HTMLElement, pieces: HTMLElement[], work: HTMLElement | undefined) {
+  const previous = region.querySelector<HTMLElement>("[data-work-board]");
+  const focus = previous && work && previous.dataset.workBoard === work.dataset.workBoard
+    ? preserveWorkState(previous, work) : undefined;
+  region.replaceChildren(...pieces);
+  region.hidden = !pieces.length;
+  focus?.focus({ preventScroll: true });
+}
+
 export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewContext) {
   let ctx = initialCtx;
   let activeSquadId: string | null = null;
@@ -414,8 +423,7 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     if (pendingApprovals.length || squad.approvalError) pieces.push(approvalsSection(view, squad, pendingApprovals, requestRefresh, approvalFeedback));
     const work = workSection(view.ctx.host, squad, requestRefresh, workFeedback);
     if (work) pieces.push(work);
-    liveRegion.replaceChildren(...pieces);
-    liveRegion.hidden = !pieces.length;
+    replaceLiveRegion(liveRegion, pieces, work);
     liveKey = key;
   };
 

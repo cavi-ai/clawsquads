@@ -23,8 +23,10 @@ export function verifyBuild(pkg, stamp, head, dirty, dist) {
 }
 
 export function verifyEntries(pkg, manifest, included) {
+  const { entry, styles, panelIcon, navigationIcon } = manifest.controlUi;
   const required = ["openclaw.plugin.json", "dist/build-info.json", pkg.main, pkg.types,
-    ...pkg.openclaw.extensions, manifest.controlUi.entry, ...manifest.controlUi.styles];
+    ...pkg.openclaw.extensions, entry, ...styles, ...(panelIcon ? [panelIcon] : []),
+    ...(navigationIcon ? [navigationIcon] : [])];
   for (const name of new Set(required)) {
     if (!included(name.replace(/^\.\//, ""))) throw new Error(`Missing plugin file: ${name}. Run pnpm build before packing.`);
   }

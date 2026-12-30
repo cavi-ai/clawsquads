@@ -91,6 +91,7 @@ function renderWorkflowCard(workflow, index) {
     : "";
   var stepCount = (workflow.steps || []).length;
   var stepCountLabel = stepCount === 1 ? "1 step" : stepCount + " steps";
+  var runError = state.live?.cards?.ok && state.live.cards.data?.workflowRunErrors?.[workflow.id];
   return (
     '<div class="wf-head"><div class="wf-title"><h3>' + esc(workflow.name || workflow.id) + directChip + "</h3>" +
     (project ? '<p class="dim" data-workflow-project="' + esc(project.id) + '">' + esc(project.name || project.id) + " — " + esc(project.path) + "</p>" : "") +
@@ -111,6 +112,7 @@ function renderWorkflowCard(workflow, index) {
     dagLegend +
     renderWorkflowLobsterResult(workflow.id) +
     (typeof renderWorkflowLangGraphResult === "function" ? renderWorkflowLangGraphResult(workflow.id) : "") +
+    (runError ? '<div class="finding warn" role="alert" style="margin-top:8px">' + esc(runError) + "</div>" : "") +
     renderWorkflowApprovalGates(workflow, entry, stepStatuses) +
     renderWorkflowStartResult(entry, true) +
     renderSavedDirectApprovals(workflow.id, entry) +

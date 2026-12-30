@@ -9,11 +9,15 @@ afterEach(() => {
 });
 
 describe("native Control UI notice view", () => {
-  it("registers squad-notice@1 during activate()", () => {
+  it("registers ClawSquads navigation, the Squad panel and squad-notice@1 during activate()", () => {
+    const unregisterNavigation = vi.fn();
+    const registerNavigation = vi.fn(() => unregisterNavigation);
+    const registerPanel = vi.fn(() => () => {});
     const registerNoticeView = vi.fn(() => () => {});
     const host = {
       ui: {
-        registerPanel: vi.fn(() => () => {}),
+        registerNavigation,
+        registerPanel,
         registerAccessory: vi.fn(() => () => {}),
         registerWidget: vi.fn(() => () => {}),
         registerNoticeView,
@@ -21,12 +25,19 @@ describe("native Control UI notice view", () => {
     } as unknown as ControlUiHost;
 
     const dispose = activate(host);
+    expect(registerNavigation).toHaveBeenCalledExactlyOnceWith({
+      id: "clawsquads", label: "ClawSquads", page: { id: "clawsquads" },
+    });
+    expect(registerPanel).toHaveBeenCalledExactlyOnceWith({
+      id: "squad", label: "Squad", mount: expect.any(Function),
+    });
     expect(registerNoticeView).toHaveBeenCalledWith(expect.objectContaining({
       id: SQUAD_NOTICE_VIEW_ID,
       version: SQUAD_NOTICE_VIEW_VERSION,
       mount: expect.any(Function),
     }));
     dispose();
+    expect(unregisterNavigation).toHaveBeenCalledOnce();
   });
 
   it("mounts host avatar, renders structured table/list/inline formatting safely, opens squad panel, and disposes cleanly", () => {

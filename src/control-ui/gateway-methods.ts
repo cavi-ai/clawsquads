@@ -10,7 +10,8 @@ import { listFirstClassMembers, listSharedMembers, listWorkflows, type SquadMani
 import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
-import { workboardSessionBoardLookup, type WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { runStartedAt, workboardExecution, workboardSessionBoardLookup, type WorkboardSessionBoardLookup } from "../host/host-port.js";
+import { workflowLinkOfCard } from "../workflow/workflow-card-link.js";
 import { agentEntry } from "../host/host-sandbox.js";
 import { configuredAgentModel } from "../host/catalog/model-catalog.js";
 import { explainMemberModel } from "../squad/routing/member-model.js";
@@ -96,10 +97,31 @@ function summarizeLive(live: LiveData | undefined) {
   if (!live) return null;
   const summary = live.cards.ok ? live.cards.data.summary : summarizeBoardCards([]);
   const describe = (item: SquadLiveCardPayload, raw = liveCardRecord(live, item.id)): SquadLiveCardPayload => {
-    if (item.awaitingApproval || !["done", "review", "blocked"].includes(item.status)) return item;
     if (!raw) return item;
-    const { title, result, update, event } = cardOutcome(raw);
-    return { ...item, title: item.title || title, result, update, eventAt: event?.createdAt };
+    const { sessionKey } = workboardExecution(raw);
+    const startedAt = runStartedAt(raw);
+    const priority = typeof raw.priority === "string" && raw.priority !== "normal" ? raw.priority : undefined;
+    const meta = raw.metadata as { attempts?: unknown[] } | undefined;
+    const attempts = Array.isArray(meta?.attempts) && meta.attempts.length > 0 ? meta.attempts.length : undefined;
+    const link = workflowLinkOfCard(raw);
+    const base: SquadLiveCardPayload = {
+      ...item,
+      ...(typeof sessionKey === "string" && sessionKey ? { sessionKey } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(priority ? { priority } : {}),
+      ...(attempts !== undefined ? { attempts } : {}),
+      ...(link ? { workflowId: link.workflowId, stepId: link.stepId } : {}),
+    };
+    if (item.awaitingApproval || !["running", "done", "review", "blocked"].includes(item.status)) return base;
+    const { title, result, update, event, updateAt } = cardOutcome(raw);
+    const eventAt = event?.createdAt ?? updateAt;
+    return {
+      ...base,
+      title: base.title || title,
+      ...(item.status !== "running" && result !== undefined ? { result } : {}),
+      ...(update !== undefined ? { update } : {}),
+      ...(eventAt !== undefined ? { eventAt } : {}),
+    };
   };
   const memberStates: Record<string, boolean> = {};
   if (live.gateway.ok) {

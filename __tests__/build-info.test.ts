@@ -62,7 +62,9 @@ describe("version sources", () => {
     const root = path.resolve(import.meta.dirname, "..");
     const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
     const manifest = JSON.parse(readFileSync(path.join(root, "openclaw.plugin.json"), "utf8"));
-    for (const missing of ["dist/index.js", "dist/index.d.ts", "dist/control-ui/index.js", "dist/control-ui/index.css"]) {
+    expect(manifest.controlUi.panelIcon).toBe("assets/clawsquads-pincer.svg");
+    expect(manifest.controlUi.navigationIcon).toBe(manifest.controlUi.panelIcon);
+    for (const missing of ["dist/index.js", "dist/index.d.ts", "dist/control-ui/index.js", "dist/control-ui/index.css", manifest.controlUi.panelIcon]) {
       expect(() => verifyEntries(pkg, manifest, (name: string) => name !== missing)).toThrow(missing);
     }
   });

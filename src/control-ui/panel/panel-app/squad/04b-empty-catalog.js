@@ -142,6 +142,7 @@ export function parseHash() {
   state.add = rest && rest.indexOf("add=") === 0 ? decodeURIComponent(rest.slice(4)) : null;
   if (state.add !== "workflow" && state.workflowEditing) resetWorkflowDraft();
   state.move = rest && rest.indexOf("move=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
+  state.openCardOnLoad = rest && rest.indexOf("card=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
 }
 
 export function memberLive(id) {

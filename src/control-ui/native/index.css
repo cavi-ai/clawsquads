@@ -203,6 +203,14 @@
   margin-top: 3px;
 }
 
+.cs-native-board-card { width: 100%; min-width: 0; }
+.cs-native-board-summary { cursor: pointer; list-style: none; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cs-native-board-summary::-webkit-details-marker { display: none; }
+.cs-native-board-detail { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 6px 8px; background: var(--cs-bg2); border-radius: calc(var(--cs-radius) * 0.6); font-size: 12px; }
+.cs-native-session-code { display: block; max-width: 100%; overflow-wrap: anywhere; word-break: break-all; font-size: 11px; color: var(--cs-cyan); }
+.cs-native-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.cs-native-card-actions a.cs-native-btn { text-decoration: none; display: inline-flex; align-items: center; }
+
 .cs-native-status-pill--done {
   color: var(--cs-lime);
   background: color-mix(in srgb, var(--cs-lime) 12%, transparent);

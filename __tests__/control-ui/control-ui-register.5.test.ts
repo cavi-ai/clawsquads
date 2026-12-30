@@ -462,7 +462,7 @@ describe("?card=<id>", () => {
       }
       return { code: 1, stdout: "", stderr: "unexpected" };
     };
-    return harness(one(), { run, getLive: (m) => buildLiveData(m, {}, { run }) });
+    return harness(one(), { run, hostConfig: { gateway: { controlUi: { basePath: "/console" } } }, getLive: (m) => buildLiveData(m, {}, { run }) });
   };
   const open = async (routes: RouteParams[], id: string, headers: Record<string, string> = {}) => {
     const { res, io } = fakeRes();
@@ -516,6 +516,7 @@ describe("?card=<id>", () => {
           labels: ["workflow:launch"],
           workspacePath,
           sessionKey: "agent:member-two:workboard:c1", createdAt: 10, updatedAt: 30, startedAt: 12, completedAt: 29, attempts: 2,
+          sessionPath: "/console/chat/member-two/workboard/c1",
           events: [{ kind: "status", at: 29, fromStatus: "running", toStatus: "review" }, { kind: "status", at: 12, fromStatus: "ready", toStatus: "running" }],
           answer: "Brief written.",
         },

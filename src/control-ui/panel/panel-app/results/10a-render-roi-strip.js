@@ -211,13 +211,18 @@ export function cardEventWords(e) {
 /** The drawer's one row of buttons for the card's status. */
 export function cardDrawerButtons(c) {
   var st = c.status;
-  var session = c.sessionKey ? '<button type="button" class="btn ghost" data-card-session="1">Open run session</button>' : "";
+  var session = "";
+  if (c.sessionKey && window.parent !== window) {
+    session = '<button type="button" class="btn ghost" data-card-session="1">Open run session</button>';
+  } else if (c.sessionPath) {
+    session = '<a class="btn ghost" href="' + esc(c.sessionPath) + '">Open run session</a>';
+  }
   if (st === "review") {
     return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>') + session;
   }
   if (st === "blocked") return c.awaitingApproval ? session : cardRetryButton(c.id, false) + session;
   if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st);
-  if (st === "done") return "";
+  if (st === "done") return session;
   return session;
 }
 /** The Send back form under a review card: what should change, then the send. */
