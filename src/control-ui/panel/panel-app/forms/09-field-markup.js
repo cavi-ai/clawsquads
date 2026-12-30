@@ -329,6 +329,18 @@ function fieldMarkup(key, value, form) {
   if ((key === "toolsAllow" || key === "toolsDeny") && form.kind === "member") {
     return loadoutFieldMarkup(key, value, (state.draft && state.draft.role) || (form.fields && form.fields.role) || "") + findingsHtml;
   }
+  if (key === "allowedModels") {
+    var allowedList = splitList(value);
+    var allowedChips = "";
+    for (var amc = 0; amc < allowedList.length; amc++) allowedChips += '<span class="tag">' + esc(allowedList[amc]) + "</span>";
+    return (
+      '<div class="field"><span class="lbl">' + esc(label) + "</span>" +
+      '<input data-f="allowedModels" value="' + esc(value) + '" placeholder="provider/model, provider/other">' +
+      '<p class="dim">Comma-separated provider/model keys callers may choose per spawn via params.model.</p>' +
+      (allowedChips ? "<div>" + allowedChips + "</div>" : "") +
+      "</div>" + findingsHtml
+    );
+  }
   if (key === "toolsAllow" || key === "toolsDeny") {
     // No catalog of tool names exists, so free text stays; the meaning and parsed result are shown so the operator sees what took effect.
     var toolsHint = key === "toolsAllow"
@@ -420,7 +432,7 @@ function drawerSections(form) {
     if (Object.prototype.hasOwnProperty.call(fields, "emoji")) esimple.push("emoji");
     if (Object.prototype.hasOwnProperty.call(fields, "role")) esimple.push("role");
     esimple.push("purpose", "model");
-    return { simple: esimple, advanced: ["domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"] };
+    return { simple: esimple, advanced: ["allowedModels", "domain", "thinking", "runTimeoutSeconds", "owner", "memory", "toolsAllow", "toolsDeny", "skills", "sharedRoots"] };
   }
   if (form.kind === "squad") {
     // Name, Look, Where work runs, and Memory adapter stay inline; Docker image/network and dashboards move to Advanced.

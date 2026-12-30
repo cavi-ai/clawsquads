@@ -220,7 +220,7 @@ describe("squad_assign", () => {
       .mockResolvedValueOnce(ok(JSON.stringify({ cards: [] })))
       .mockResolvedValueOnce(ok('{"card":{"id":"card-1"}}'))
       .mockResolvedValue(ok('{"board":{"id":"squad-alpha"}}'));
-    await tools(parsed.manifest, run).call("squad_assign", { member: "member-two", task: "Build it", workflow: "ship", step: "build", notes: fromPipeline });
+    await tools(parsed.manifest, run).call("squad_assign", { member: "member-two", task: "Build it", workflow: "ship", step: "build", notes: fromPipeline }, "member-one");
     expect((JSON.parse(run.mock.calls[1]![0][4]!) as { notes?: string }).notes).toBe(onThisHost);
   });
 
@@ -232,7 +232,7 @@ describe("squad_assign", () => {
       .mockResolvedValueOnce(ok('{"card":{"id":"card-2"}}'))
       .mockResolvedValue(ok('{"board":{"id":"squad-alpha","name":"squad-alpha"}}'));
     const t = tools(manifest(), run);
-    const result = await t.call("squad_assign", { member: "member-two", task: "Build it", workflow: "ship", step: "build" });
+    const result = await t.call("squad_assign", { member: "member-two", task: "Build it", workflow: "ship", step: "build" }, "member-one");
     expect(run).toHaveBeenNthCalledWith(1, ["workboard", "list", "--board", "squad-alpha", "--json"]);
     expect((result.details as { card: unknown }).card).toMatchObject({
       cardId: "card-2",
@@ -321,7 +321,7 @@ describe("squad_assign: a step that needs approval", () => {
       .mockResolvedValueOnce(ok('{"card":{"id":"card-1"}}'))
       .mockResolvedValue(ok('{"board":{"id":"squad-alpha"}}'));
     const t = tools(gated(), run, approvals());
-    const result = await t.call("squad_assign", assign);
+    const result = await t.call("squad_assign", assign, "member-one");
     expect(result.content[0]!.text).toContain("It is held for the operator's approval and starts once they approve it; read it in a later turn with squad_card_status.");
     const params = JSON.parse(run.mock.calls[1]![0][4]!) as Record<string, unknown>;
     expect(run.mock.calls[1]![0].slice(0, 3)).toEqual(["gateway", "call", "workboard.cards.create"]);
@@ -366,7 +366,7 @@ describe("squad_assign: parents / idempotencyKey (Lobster pipeline steps)", () =
       workflow: "ship",
       step: "build",
       parents: ["card-0"],
-    });
+    }, "member-one");
     expect(run).toHaveBeenNthCalledWith(
       2,
       workboardCreateCardCallArgs({

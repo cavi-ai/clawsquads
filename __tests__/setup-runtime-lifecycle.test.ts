@@ -8,7 +8,6 @@ import { openLedger } from "../src/ledger/store.js";
 import { createManifestAtomic, writeManifestAtomic } from "../src/manifest/manifest-write.js";
 import { bumpManifestVersion, listManifestHistory, ManifestConflictError } from "../src/manifest/squad-history.js";
 import { parseSquadManifest } from "../src/manifest/squad-manifest.js";
-import { MEMBER_SKILL_PATH } from "../src/profiles/member/member-skill.js";
 import type { ClawCommandRunner } from "../src/runners/claws-add-runner.js";
 import { applySquadPlan } from "../src/squad/lifecycle/squad-apply.js";
 import { buildSquadPlan } from "../src/squad/lifecycle/squad-plan.js";
@@ -114,10 +113,17 @@ describe("Setup and runtime lifecycle", () => {
         await fs.mkdir(outside);
         await fs.symlink(outside, path.join(target, "skills"));
       }
+      const skillSrc = path.join(root, "src-skills", "lead-check");
+      await fs.mkdir(skillSrc, { recursive: true });
+      await fs.writeFile(
+        path.join(skillSrc, "SKILL.md"),
+        "---\nname: lead-check\ndescription: Verify release gates\n---\nCheck outputs.\n",
+        "utf8",
+      );
       const parsed = parseSquadManifest({
         schemaVersion: 1, id: "attached", sharedDir: path.join(root, "shared"),
         privateRoot: path.join(root, "private"), sandbox: { enabled: false },
-        coordinator: { id: "lead", role: "planner", source: "host" }, specialists: [],
+        coordinator: { id: "lead", role: "planner", source: "host", skills: ["src-skills/lead-check"] }, specialists: [],
       });
       if (!parsed.ok) throw new Error(parsed.errors.join("; "));
       const manifestPath = path.join(root, "squad.json");
@@ -144,11 +150,13 @@ describe("Setup and runtime lifecycle", () => {
         if (kind === "linked directory") {
           expect(result.skillsWritten).toEqual(["lead"]);
           expect(result.skillsSkipped).toEqual([]);
-          expect(await fs.readFile(path.join(target, MEMBER_SKILL_PATH), "utf8")).toMatch(/name: clawsquads-member/);
+          expect(await fs.readFile(path.join(target, "skills", "lead-check", "SKILL.md"), "utf8")).toMatch(/name: lead-check/);
+          await expect(fs.stat(path.join(target, "skills", "clawsquads-member", "SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
         } else {
-          const reason = kind === "linked skills directory" ? /not written/i : /host workspace/i;
-          expect(result.skillsSkipped).toContainEqual({ id: "lead", reason: expect.stringMatching(reason) });
-          if (kind !== "linked skills directory") expect(result.skillsWritten).not.toContain("lead");
+          const id = kind === "linked skills directory" ? "lead:src-skills/lead-check" : "lead";
+          const reason = kind === "linked skills directory" ? /could not materialize/i : /host workspace/i;
+          expect(result.skillsSkipped).toContainEqual({ id, reason: expect.stringMatching(reason) });
+          expect(result.skillsWritten).not.toContain("lead");
           if (kind === "linked skills directory") expect(await fs.readdir(outside)).toEqual([]);
           if (kind === "linked file") expect(await fs.readFile(target, "utf8")).toBe("Not a directory");
           if (kind === "missing" || kind === "broken link") {

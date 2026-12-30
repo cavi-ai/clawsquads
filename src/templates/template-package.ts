@@ -5,8 +5,7 @@
 // mount, delegation) stays in the squad manifest; the package carries only what Add can apply.
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { MEMBER_SKILL_BUNDLE, MEMBER_SKILL_NAME, MEMBER_SKILL_PATH } from "../profiles/member/member-skill-paths.js";
-import { renderMemberSkill } from "../profiles/member/member-skill.js";
+import { MEMBER_SKILL_BUNDLE, MEMBER_SKILL_NAME } from "../profiles/member/member-skill-paths.js";
 import { PROFILE_PERSONA_FILE } from "../profiles/profile-skills.js";
 import type { SquadFirstClassMember, SquadManifest } from "../manifest/squad-manifest.js";
 import { resolveBundledPortrait } from "./bundled-portraits.js";
@@ -67,7 +66,7 @@ export function memberSoul(member: Pick<SquadFirstClassMember, "id">): string {
   return [
     `# ${member.id}`,
     "",
-    `When you are on a squad, your system prompt has a \`## Squad context\` block and your workspace has the \`${MEMBER_SKILL_NAME}\` skill (\`${MEMBER_SKILL_PATH}\`). They name your squad, your role and your teammates; follow the skill for squad work. When neither is there, you are not on a squad.`,
+    `When you are on a squad, your system prompt has a \`## Squad context\` block; follow the \`${MEMBER_SKILL_NAME}\` skill for squad coordination, handoffs, workflows, and shared memory. When \`## Squad context\` is absent, you are not in a squad session.`,
     "",
     `If your workspace has a \`${PROFILE_PERSONA_FILE}\`, read it: it is your operating persona.`,
     "",
@@ -160,9 +159,9 @@ function buildTemplateMarkdown(manifest: TemplateManifest, body: string): string
 }
 
 /**
- * The Template package for one standing member: `package.json`, `CLAW.md`, the bundled
- * `clawsquads-member` skill, and a file avatar when the member has one. A sandboxed squad declares
- * the session sandbox under `agent.sandbox`. `manifestDir` resolves a relative avatar path.
+ * The Template package for one standing member: `package.json`, `CLAW.md`, a declared persona when
+ * present, and a file avatar when the member has one. A sandboxed squad declares the session
+ * sandbox under `agent.sandbox`. `manifestDir` resolves a relative avatar path.
  */
 export function buildMemberTemplatePackage(
   manifest: SquadManifest,
@@ -208,7 +207,7 @@ export function buildMemberTemplatePackage(
         ...(member.persona ? [{ source: PROFILE_PERSONA_FILE, path: PROFILE_PERSONA_FILE }] : []),
       ],
     },
-    skills: [{ path: MEMBER_SKILL_BUNDLE }],
+    skills: [],
     plugins: [],
     mcpServers: {},
     automations: [],
@@ -216,7 +215,6 @@ export function buildMemberTemplatePackage(
   const files: TemplatePackageFile[] = [
     { path: "package.json", contents: `${JSON.stringify(packageJson, null, 2)}\n` },
     { path: "CLAW.md", contents: buildTemplateMarkdown(templateManifest, memberSoul(member)) },
-    { path: MEMBER_SKILL_PATH, contents: renderMemberSkill(manifest, member) },
   ];
   if (avatar?.kind === "file") {
     files.push({ path: avatar.assetPath, sourcePath: avatar.sourcePath });

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MEMBER_SKILL_PATH } from "../../src/profiles/member/member-skill.js";
+import { MEMBER_SKILL_PATH } from "../../src/profiles/member/member-skill-paths.js";
 import {
   materializeProfilePersona,
   materializeProfileSkills,

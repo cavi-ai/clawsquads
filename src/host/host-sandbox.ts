@@ -1,7 +1,7 @@
 // What the host config says about an agent's sandbox, the OpenShell plugin and the sandbox tool allowlists.
 // Pure reads of the host config object; missing or malformed pieces read as unset and nothing throws.
 import path from "node:path";
-import { listFirstClassMembers, listSharedMembers, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { isSharedWithSquad, listFirstClassMembers, listSharedMembers, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import { asRecord, asString } from "../values.js";
 
 export type HostSandboxFacts = { sandboxed: boolean; backend: string; binds: number; image?: string; refusedBind?: string };
@@ -68,6 +68,36 @@ export function deletedHostAgentReason(hostConfig: unknown, agentId: string): st
   const hasRegistry = asRecord(agents?.entries) !== undefined || Array.isArray(agents?.list);
   if (!hasRegistry || agentEntry(hostConfig, agentId)) return undefined;
   return `Agent ${JSON.stringify(agentId)} is no longer configured in OpenClaw (deleted or missing from agents config); update the squad roster or assign an active member.`;
+}
+
+/** Returns a refusal reason when `agentId` is absent from the squad roster (or unauthorized as a shared ref) or deleted from OpenClaw host config. */
+export function cardAssigneeGoneReason(
+  manifest: SquadManifest,
+  hostConfig: unknown,
+  agentId: string | undefined,
+  squadForMember?: (id: string) => SquadManifest | null | undefined,
+): string | undefined {
+  const trimmed = agentId?.trim() ?? "";
+  if (!trimmed) {
+    return `Card has no assigned agent; reassign it to an active member of squad ${JSON.stringify(manifest.id)}.`;
+  }
+  const standing = listFirstClassMembers(manifest).some((member) => member.id === trimmed);
+  if (!standing) {
+    const sharedRef = listSharedMembers(manifest).find((ref) => ref.id === trimmed);
+    if (!sharedRef) {
+      return `Agent ${JSON.stringify(trimmed)} is no longer a member of squad ${JSON.stringify(manifest.id)}; reassign the card to an active member.`;
+    }
+    if (squadForMember) {
+      const home = squadForMember(trimmed);
+      const homeMember = home && home.id === sharedRef.homeSquad
+        ? listFirstClassMembers(home).find((member) => member.id === trimmed)
+        : undefined;
+      if (!isSharedWithSquad(homeMember, manifest.id)) {
+        return `Shared agent ${JSON.stringify(trimmed)} is no longer authorized for squad ${JSON.stringify(manifest.id)}; reassign the card to an active member.`;
+      }
+    }
+  }
+  return deletedHostAgentReason(hostConfig, trimmed);
 }
 
 export function deletedWorkflowRunnerReason(

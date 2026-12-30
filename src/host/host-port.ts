@@ -57,8 +57,8 @@ export type BoardAttachmentRecord = { id: string; cardId: string; fileName: stri
 export type BoardAttachmentContent = { attachment: BoardAttachmentRecord; contentBase64: string };
 
 export type WorkboardPort = {
-  /** One board's cards. The gateway list always carries archived cards; the CLI is asked for them by name. */
-  listCards(boardId: string, options?: { includeArchived?: boolean; share?: boolean }): Promise<HostReply<WorkboardCardRecord[]>>;
+  /** With snapshot, skip recovery side effects. The gateway list always includes archived cards. */
+  listCards(boardId: string, options?: { includeArchived?: boolean; share?: boolean; snapshot?: boolean }): Promise<HostReply<WorkboardCardRecord[]>>;
   showCard(cardId: string): Promise<HostReply<WorkboardCardRecord>>;
   /** One pass over ready cards under the gateway's restricted workspace authority. */
   dispatch(boardId: string): Promise<HostReply<WorkboardDispatchReply>>;
@@ -68,8 +68,8 @@ export type WorkboardPort = {
   archiveCard(card: { id: string; expectedUpdatedAt?: number }): Promise<HostReply<void>>;
   /** Creates one card. The spec travels as one JSON value, so a title that starts with a dash stays a title. */
   createCard(spec: SquadCardSpec): Promise<HostReply<{ cardId: string }>>;
-  /** Starts one exact card (todo, backlog or ready). */
-  startCard(cardId: string, agentId?: string): Promise<HostReply<void>>;
+  /** Starts one exact card. Pass null to require restricted Gateway scopes. */
+  startCard(cardId: string, agentId?: string | null): Promise<HostReply<void>>;
   /** Names a board. A board exists from the moment a card names it, so this only sets how it is shown. */
   upsertBoard(spec: BoardUpsertSpec): Promise<HostReply<Record<string, unknown>>>;
   /** Every board the host knows. A board with a card and no name is listed without one. */
@@ -192,7 +192,9 @@ export function cliWorkboardPort(run: ClawCommandRunner): WorkboardPort {
       const cardId = parseCardId(result.stdout) ?? parseCardId(result.stderr);
       return cardId ? { ok: true, value: { cardId } } : unreadable("workboard.cards.create succeeded but reported no card id");
     },
-    startCard: (cardId) => done(workboardStartCardCallArgs(cardId)),
+    startCard: async (cardId, agentId) => agentId === null
+      ? { ...fail("A restricted Workboard start requires a scoped Gateway connection."), kind: "refused" }
+      : done(workboardStartCardCallArgs(cardId)),
     async upsertBoard(spec) {
       const result = await run(workboardUpsertBoardArgs(spec));
       if (result.code !== 0) return refused(result);
@@ -376,7 +378,8 @@ export function gatewayWorkboardPort(
     updateCard: (update, agentId) => change("workboard.cards.update", update,
       Object.hasOwn(update.patch, "workspace") ? writeOptionsFor(agentId) : undefined),
     archiveCard: ({ id, expectedUpdatedAt }) => change("workboard.cards.archive", { id, archived: true, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}) }),
-    startCard: (id, agentId) => change("workboard.cards.start", { id }, writeOptionsFor(agentId)),
+    startCard: (id, agentId) => change("workboard.cards.start", { id },
+      agentId === null ? { scopes: [...DISPATCH_SCOPES] } : writeOptionsFor(agentId)),
     async createCard(spec) {
       try {
         const params = createCardParams(spec);

@@ -337,6 +337,7 @@ describe("runPanelAction: dispatch", () => {
   it("runs workboard dispatch and counts started/startFailures", async () => {
     const run = vi
       .fn<(args: string[]) => Promise<ClawCommandResult>>()
+      .mockResolvedValueOnce(boardList())
       .mockResolvedValueOnce(ok(JSON.stringify({ started: ["c1", "c2"], startFailures: [{ id: "c3" }] })));
     const { deps } = harness({ run });
     const result = await runPanelAction(deps, "dispatch", { confirm: true });
@@ -345,24 +346,29 @@ describe("runPanelAction: dispatch", () => {
   });
 
   it("surfaces a runner failure", async () => {
-    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(fail('{"message":"board not found"}'));
+    const run = vi
+      .fn<(args: string[]) => Promise<ClawCommandResult>>()
+      .mockResolvedValueOnce(boardList())
+      .mockResolvedValueOnce(fail('{"message":"board not found"}'));
     const { deps } = harness({ run });
     const result = await runPanelAction(deps, "dispatch", { confirm: true });
     expect(result).toEqual({ ok: false, errors: ["board not found"] });
   });
 
-  it("checks the card's actual assignment before a local-only start or dispatch", async () => {
+  it("refuses starting and quarantines dispatching a card whose assignee is no longer in the squad", async () => {
     const squad = { ...manifest(), modelRouting: "local-only" as const };
     const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>()
-      .mockResolvedValue(boardList({ id: "review", status: "ready", agentId: "unaffiliated" }));
+      .mockResolvedValueOnce(boardList({ id: "review", status: "ready", agentId: "unaffiliated", updatedAt: 50 }))
+      .mockResolvedValueOnce(boardList({ id: "review", status: "ready", agentId: "unaffiliated", updatedAt: 50 }))
+      .mockResolvedValueOnce(ok("{}"));
     const { deps } = harness({ run }, squad);
 
-    for (const [action, args] of [["card-start", { cardId: "review" }], ["dispatch", { confirm: true }]] as const) {
-      expect(await runPanelAction(deps, action, args)).toEqual({
-        ok: false, errors: ["Local only requires a squad member assigned to Workboard card review."],
-      });
-    }
-    expect(run.mock.calls.map(([argv]) => argv.slice(0, 2))).toEqual([["workboard", "list"], ["workboard", "list"]]);
+    expect(await runPanelAction(deps, "card-start", { cardId: "review" })).toEqual({
+      ok: false, errors: ['Agent "unaffiliated" is no longer a member of squad "squad-alpha"; reassign the card to an active member.'],
+    });
+    const dispatched = await runPanelAction(deps, "dispatch", { confirm: true });
+    expect(dispatched.ok).toBe(false);
+    expect(run.mock.calls.map(([argv]) => argv.slice(0, 3))).toContainEqual(["gateway", "call", "workboard.cards.update"]);
   });
 });
 

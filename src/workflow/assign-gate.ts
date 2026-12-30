@@ -5,6 +5,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
 import type { Ledger } from "../ledger/store.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
+import { deletedHostAgentReason } from "../host/host-sandbox.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
@@ -70,6 +71,8 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
       if (!caller && isWorkboardSessionKey(ctx.sessionKey)) return block("This session cannot assign work on this board.");
       const manifest = caller ?? deps.squadForMember(member);
       if (manifest) {
+        const missingAgent = deletedHostAgentReason(deps.readHostConfig?.(), member);
+        if (missingAgent) return block(missingAgent);
         const now = (deps.now ?? Date.now)();
         const refusal = squadBudgetRefusal(manifest, deps.ledger, now, member, deps.squadForMember);
         if (refusal) return block(refusal);
@@ -107,6 +110,7 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
             const current = caller ? await activeSessionSquad(deps, ctx) : deps.squadForMember(member);
             if (current?.id !== manifest.id || current.modelRouting === "local-only") return;
             if (!targetCanUseBoard(current, member)) return;
+            if (deletedHostAgentReason(deps.readHostConfig?.(), member)) return;
             const latest = listWorkflows(current).find((entry) => entry.id === workflowId);
             if (!latest || workflowRevision(latest) !== binding.revision) return;
             if (deps.ledger.listWorkflowApprovals(filter).filter((row) => row.step === step.id).at(-1)?.id !== previous) return;

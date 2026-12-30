@@ -58,7 +58,7 @@ const hostRunner = (agents: string[], models: string[]): ClawCommandRunner => as
  * `archivedCardAgentIds` are cards Workboard's `--json` output still includes (unlike its default
  * text output) after `metadata.archivedAt` marks them closed — board-sync must not count them (F9c). */
 const syncHostRunner = (opts: {
-  agents?: string[];
+  agents?: Array<string | { id: string; workspace?: string }>;
   models?: string[];
   cardAgentIds?: string[];
   archivedCardAgentIds?: string[];
@@ -68,7 +68,10 @@ const syncHostRunner = (opts: {
   workboardCode?: number;
   boardsCode?: number;
 }): ClawCommandRunner => async (args) => {
-  if (args[0] === "agents") return { code: 0, stdout: JSON.stringify((opts.agents ?? []).map((id) => ({ id }))), stderr: "" };
+  if (args[0] === "agents") {
+    const entries = (opts.agents ?? []).map((entry) => (typeof entry === "string" ? { id: entry } : entry));
+    return { code: 0, stdout: JSON.stringify(entries), stderr: "" };
+  }
   if (args[0] === "models") return { code: 0, stdout: JSON.stringify({ models: (opts.models ?? []).map((key) => ({ key, available: true })) }), stderr: "" };
   if (args[0] === "config" && args[1] === "get" && args[2] === "agents.entries") return { code: 0, stdout: "{}", stderr: "" };
   if (args[0] === "config" && args[1] === "get" && args[2] === "plugins.entries.clawsquads.hooks") return { code: 0, stdout: "{}", stderr: "" };
@@ -209,7 +212,7 @@ describe("clawsquads doctor", () => {
     it("a board named for the squad with every card assignee a member: no board-sync finding", async () => {
       const root = await tempRoot();
       const manifest = await writeManifest(root, {});
-      const runner = syncHostRunner({ boardName: "squad-alpha", cardAgentIds: ["vale"] });
+      const runner = syncHostRunner({ agents: [{ id: "vale", workspace: path.join(root, "private", "vale") }], boardName: "squad-alpha", cardAgentIds: ["vale"] });
       const out: unknown[] = [];
       const cli = cliHarness({ writeJson: (v) => out.push(v), runClawCommand: runner });
       await cli.run("clawsquads doctor", { manifest, json: true, sync: true });
@@ -231,7 +234,7 @@ describe("clawsquads doctor", () => {
     it("F3: a board with a live card but no name yet (assign's best-effort naming has simply not landed) is not read as 'no board exists' — board-sync stays silent", async () => {
       const root = await tempRoot();
       const manifest = await writeManifest(root, {});
-      const runner = syncHostRunner({ boardExists: true, cardAgentIds: ["vale"] });
+      const runner = syncHostRunner({ agents: [{ id: "vale", workspace: path.join(root, "private", "vale") }], boardExists: true, cardAgentIds: ["vale"] });
       const out: unknown[] = [];
       const cli = cliHarness({ writeJson: (v) => out.push(v), runClawCommand: runner });
       await cli.run("clawsquads doctor", { manifest, json: true, sync: true });
@@ -266,7 +269,7 @@ describe("clawsquads doctor", () => {
     it("a card assigned to a non-member is reported by board-sync", async () => {
       const root = await tempRoot();
       const manifest = await writeManifest(root, {});
-      const runner = syncHostRunner({ boardName: "squad-alpha", cardAgentIds: ["vale", "ghost"] });
+      const runner = syncHostRunner({ agents: [{ id: "vale", workspace: path.join(root, "private", "vale") }], boardName: "squad-alpha", cardAgentIds: ["vale", "ghost"] });
       const out: unknown[] = [];
       const cli = cliHarness({ writeJson: (v) => out.push(v), runClawCommand: runner });
       await cli.run("clawsquads doctor", { manifest, json: true, sync: true });
@@ -274,6 +277,19 @@ describe("clawsquads doctor", () => {
       const found = doc.findings.filter((f) => f.code === "board-sync");
       expect(found).toHaveLength(1);
       expect(found[0]!.message).toMatch(/"ghost".*no longer a member/);
+    });
+
+    it("a live card whose member is missing from host agents is reported by board-sync", async () => {
+      const root = await tempRoot();
+      const manifest = await writeManifest(root, {});
+      const runner = syncHostRunner({ agents: [], boardName: "squad-alpha", cardAgentIds: ["vale"] });
+      const out: unknown[] = [];
+      const cli = cliHarness({ writeJson: (v) => out.push(v), runClawCommand: runner });
+      await cli.run("clawsquads doctor", { manifest, json: true, sync: true });
+      const doc = out[0] as { findings: { code: string; message: string }[] };
+      const found = doc.findings.filter((f) => f.code === "board-sync");
+      expect(found).toHaveLength(1);
+      expect(found[0]!.message).toMatch(/"vale".*no matching host agent/);
     });
 
     it("F4: no memory tree directory yet — memory-sync stays silent on the CLI path exactly as it already does on the tab (a brand-new squad has never written a fact)", async () => {

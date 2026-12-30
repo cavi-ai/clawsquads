@@ -18,13 +18,16 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
       name: "squad_card_status",
       label: "Squad card status",
       description:
-        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. When the operator asks in the original assignment conversation, pass `action: \"retry\"` for a blocked card or `action: \"accept\"` for a card in review. Held workflow approval gates still wait for the operator. A card on any other board is refused.",
+        "Read a squad task and its latest result or blocker. Report the result in this conversation. Check the actual outcome even if the card says done. When the operator asks in the original assignment conversation, pass `action: \"retry\"` for a blocked card, `action: \"accept\"` for a card in review, or `action: \"reassign\"` with `member` to reroute a non-running, non-done card to an active member. Held workflow approval gates still wait for the operator. A card on any other board is refused.",
       parameters: Type.Object({
         cardId: Type.String({ description: "Card id returned by squad_assign." }),
         action: Type.Optional(
-          Type.Union([Type.Literal("retry"), Type.Literal("accept")], {
+          Type.Union([Type.Literal("retry"), Type.Literal("accept"), Type.Literal("reassign")], {
             description: "Act on the operator's request in the original assignment conversation.",
           }),
+        ),
+        member: Type.Optional(
+          Type.String({ description: 'Target standing or shared member id when action is "reassign".' }),
         ),
       }),
       async execute(_toolCallId, params) {
@@ -34,7 +37,7 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
         }
         const callerSquad = await activeSquad(ctx);
         if (!callerSquad && (ctx.agentId || isWorkboardSessionKey(ctx.sessionKey))) throw new SquadToolError(notAMemberMessage(ctx.agentId, squadIds));
-        const { cardId, action } = params as { cardId: string; action?: "retry" | "accept" };
+        const { cardId, action, member } = params as { cardId: string; action?: "retry" | "accept" | "reassign"; member?: string };
         let { port } = portFor(callerSquad);
         let shown = await port.showCard(cardId);
         if (!shown.ok && !callerSquad && deps.squadForId) {
@@ -94,33 +97,56 @@ export function registerSquadCardStatusTool(api: OpenClawPluginApi, tools: Squad
           if (held) {
             throw new SquadToolError(`Card ${card.cardId} is held at a workflow approval gate; only the operator approval releases it.`);
           }
-          const expectedStatus = action === "retry" ? "blocked" : "review";
-          if (card.status !== expectedStatus) {
-            throw new SquadToolError(`Cannot ${action} card ${card.cardId}: status is ${card.status}, expected ${expectedStatus}.`);
-          }
           const updatedAt = shown.value.updatedAt;
           if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) {
             throw new SquadToolError(`Workboard did not report a revision for card ${card.cardId}.`);
           }
-          if (!deps.decideCard) {
-            throw new SquadToolError(`Card ${action} is unavailable on this host.`);
+          if (action === "reassign") {
+            const target = member?.trim();
+            if (!target) throw new SquadToolError('Action "reassign" requires a target member id.');
+            if (!deps.decideCard) {
+              throw new SquadToolError("Card reassign is unavailable on this host.");
+            }
+            const res = await deps.decideCard(callerSquad, {
+              cardId: card.cardId,
+              updatedAt,
+              action: "card-reassign",
+              member: target,
+            }, async () => {
+              const allowed = await canDecide(ctx, callerSquad.id, card.cardId);
+              requireOperatorChat(ctx);
+              return allowed;
+            });
+            actionResult = res;
+            if (!res.ok) {
+              throw new SquadToolError(`Could not reassign card ${card.cardId}: ${failureText(res)}`);
+            }
+            actionNote = `Reassigned card ${card.cardId} to ${target}${res.status === "todo" && card.status === "blocked" ? " (moved blocked -> todo)" : ""}.`;
+          } else {
+            const expectedStatus = action === "retry" ? "blocked" : "review";
+            if (card.status !== expectedStatus) {
+              throw new SquadToolError(`Cannot ${action} card ${card.cardId}: status is ${card.status}, expected ${expectedStatus}.`);
+            }
+            if (!deps.decideCard) {
+              throw new SquadToolError(`Card ${action} is unavailable on this host.`);
+            }
+            const res = await deps.decideCard(callerSquad, {
+              cardId: card.cardId,
+              updatedAt,
+              action: action === "retry" ? "card-retry" : "card-approve",
+            }, async () => {
+              const allowed = await canDecide(ctx, callerSquad.id, card.cardId);
+              requireOperatorChat(ctx);
+              return allowed;
+            });
+            actionResult = res;
+            if (!res.ok) {
+              throw new SquadToolError(`Could not ${action} card ${card.cardId}: ${failureText(res)}`);
+            }
+            actionNote = action === "retry"
+              ? (res.started ? `Retried card ${card.cardId}.` : `Re-queued card ${card.cardId}${res.startError ? ` (${String(res.startError)})` : ""}.`)
+              : `Accepted card ${card.cardId} and marked it done.`;
           }
-          const res = await deps.decideCard(callerSquad, {
-            cardId: card.cardId,
-            updatedAt,
-            action: action === "retry" ? "card-retry" : "card-approve",
-          }, async () => {
-            const allowed = await canDecide(ctx, callerSquad.id, card.cardId);
-            requireOperatorChat(ctx);
-            return allowed;
-          });
-          actionResult = res;
-          if (!res.ok) {
-            throw new SquadToolError(`Could not ${action} card ${card.cardId}: ${failureText(res)}`);
-          }
-          actionNote = action === "retry"
-            ? (res.started ? `Retried card ${card.cardId}.` : `Re-queued card ${card.cardId}${res.startError ? ` (${String(res.startError)})` : ""}.`)
-            : `Accepted card ${card.cardId} and marked it done.`;
         }
         return {
           content: [

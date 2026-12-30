@@ -39,8 +39,9 @@ it("refuses a rotated workflow session before creating any card", async () => {
   } catch (error) {
     throw new Error(`${diagnostics()}\n${JSON.stringify((await status()).squad?.pendingApprovals)}`, { cause: error });
   }
-  const gate = (await status()).squad?.pendingApprovals?.[0];
-  expect(gate?.approvalId).toBeTruthy();
+  const pendingGate = async () => (await status()).squad?.pendingApprovals?.[0];
+  await expect.poll(pendingGate, { timeout: 15_000 }).toMatchObject({ approvalId: expect.any(String) });
+  const gate = await pendingGate();
   if (!gate || gate.runId) throw new Error("Expected a board approval");
   const { workflowId, stepId, run, revision, cardId, updatedAt } = gate;
   const target = { workflowId, stepId, run, revision, cardId, updatedAt };

@@ -112,7 +112,12 @@ const ephemeral = Type.Object({
   memory: Type.Optional(Type.Literal("private", { description: "Private workspace memory across tasks. Requires an owner, sandbox and explicit memory tools." })),
   isolation: Type.Optional(Type.Union([Type.Literal("runtime"), Type.Literal("backing")], { description: "Lane isolation: 'runtime' (default, caller-session hook) or 'backing' (dedicated OpenClaw backing agent)." })),
   model: Type.Optional(Type.String({ description: "Optional exact provider/model key copied verbatim from the host catalog; omit to inherit the host default." })),
-  modelWhy: Type.Optional(Type.String({ description: "Required with model: why it fits this lane (<=600 chars)." })),
+  allowedModels: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
+    minItems: 1,
+    maxItems: 16,
+    description: "Optional allowlist of exact provider/model keys callers may pick per spawn via params.model.",
+  })),
+  modelWhy: Type.Optional(Type.String({ description: "Required with model or allowedModels: why it fits this lane (<=600 chars)." })),
   thinking: Type.Optional(Type.Union(PROFILE_THINKING_LEVELS.map((value) => Type.Literal(value)))),
   effort: Type.Optional(effortSchema),
   persona: Type.Optional(personaSchema),

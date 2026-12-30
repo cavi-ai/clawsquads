@@ -7,7 +7,6 @@ import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { withManifestUpdate, type ManifestTextWriter } from "../../manifest/squad-history.js";
 import { atomicWrite } from "../../memory/fact-file.js";
 import { clusterMcpTools, computeFanoutCostProof, toProposalEphemerals } from "../../profiles/mcp-profiler.js";
-import { syncSquadMemberDocs } from "../../profiles/member/member-sync.js";
 import {
   exportProfileViaAdapter,
   importProfileViaAdapter,
@@ -72,8 +71,6 @@ function registerProfileMcpCommand(command: CliCommand, ctx: CliContext): void {
           if (!validated.ok) throw new Error(`Updated manifest invalid:\n- ${validated.errors.join("\n- ")}`);
           await write(formatManifest(validated.manifest), { actor: "cli" });
           registry.invalidate();
-          const { failures } = await syncSquadMemberDocs(validated.manifest, () => api.config);
-          for (const failure of failures) api.logger.warn(`Member docs not updated: ${failure}`);
           return { written: true as const, manifestPath, added, updated };
         });
       }
@@ -217,8 +214,6 @@ async function runProfileImport(ctx: CliContext, opts: ProfileImportOpts): Promi
     if (write) {
       await write(formatManifest(validated.manifest), { actor: "cli" });
       registry.invalidate();
-      const { failures } = await syncSquadMemberDocs(validated.manifest, () => api.config);
-      for (const failure of failures) api.logger.warn(`Member docs not updated: ${failure}`);
     }
   };
   if (opts.write) await withManifestUpdate(manifestPath, importProfiles); else await importProfiles();

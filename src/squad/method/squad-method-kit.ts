@@ -156,6 +156,11 @@ export function modelFindings(
     if (ephemeral.model && bad.has(ephemeral.model)) {
       out.push({ path: `ephemerals.${index}.model`, message: message(ephemeral.model) });
     }
+    ephemeral.allowedModels?.forEach((model, allowedIndex) => {
+      if (bad.has(model)) {
+        out.push({ path: `ephemerals.${index}.allowedModels.${allowedIndex}`, message: message(model) });
+      }
+    });
   });
   return out;
 }

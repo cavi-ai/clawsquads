@@ -69,8 +69,10 @@ describe("Workshop & Workflow regression guards", () => {
   });
 
   it("denies plugin meta-skills from SKILL_MATCHERS and never double-binds one member across slots", () => {
-    expect(skillForSlot("builder", ["build-a-team", "design-a-workflow"])).toBeUndefined();
-    expect(skillForSlot("librarian", ["squad-library"])).toBeUndefined();
+    expect(skillForSlot("builder", ["build-a-team", "design-a-workflow", "clawsquads-member", "journal-run"])).toBeUndefined();
+    expect(skillForSlot("librarian", ["squad-library", "clawsquads-member", "journal-run"])).toBeUndefined();
+    expect(skillForSlot("reviewer", ["clawsquads-member", "journal-run"])).toBeUndefined();
+    expect(skillForSlot("researcher", ["clawsquads-member", "journal-run"])).toBeUndefined();
 
     const pacSquad = squad({
       coordinator: { id: "atlas", role: "coordinator" },

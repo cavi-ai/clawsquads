@@ -11,11 +11,14 @@ import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { proposalDigest, validateWorkflowProposal, type WorkflowProposalStore } from "./workflow-proposals.js";
+import { WorkflowEditError } from "./workflow-edit.js";
 import { workflowRevision } from "./workflow-run.js";
 import { writeWithWorkflowScheduleCleanup } from "./workflow-schedules.js";
 
 /** `needsApproval`: the step ids whose approval the write would have removed; the operator decides. */
-export type WorkflowApplyResult = { ok: true; saved?: SquadWorkflow } | { ok: false; errors: string[]; needsApproval?: string[] };
+export type WorkflowApplyResult =
+  | { ok: true; saved?: SquadWorkflow }
+  | { ok: false; errors: string[]; needsApproval?: string[]; editBlocked?: true };
 
 /** For each step, the approval steps it waits for: its own, and those of every step it needs, directly or through others. */
 function approvalsBefore(workflow: SquadWorkflow): Map<string, Set<string>> {
@@ -60,6 +63,7 @@ export type WorkflowApplier = (squadId: string, workflow: SquadWorkflow, options
 
 export type WorkflowApplierDeps = {
   registry: SquadRegistry;
+  run?: ClawCommandRunner;
   readHostConfig?: () => unknown;
   workboard?: ManifestChange["workboard"];
   workboardFor?: (manifest: SquadManifest) => ManifestChange["workboard"];
@@ -111,9 +115,25 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
     if (!edit.ok) return edit;
     try {
       const baseDigest = options?.baseDigest ?? manifestReadDigest(current);
-      await write(entry.path, edit.manifest, { actor: options?.actor ?? current.coordinator.id, summary: options?.summary, workboard: deps.workboardFor?.(current) ?? deps.workboard, ...(baseDigest ? { baseDigest } : {}) });
+      const change: ManifestChange = {
+        actor: options?.actor ?? current.coordinator.id,
+        summary: options?.summary,
+        workboard: deps.workboardFor?.(current) ?? deps.workboard,
+        ...(baseDigest ? { baseDigest } : {}),
+      };
+      if (deps.run) {
+        await writeWithWorkflowScheduleCleanup(deps.run, current, edit.manifest, (cleanup) =>
+          write(entry.path, edit.manifest, { ...change, ...cleanup }),
+        );
+      } else {
+        await write(entry.path, edit.manifest, change);
+      }
     } catch (error) {
-      return { ok: false, errors: [formatErrorMessage(error)] };
+      return {
+        ok: false,
+        errors: [formatErrorMessage(error)],
+        ...(error instanceof WorkflowEditError ? { editBlocked: true as const } : {}),
+      };
     }
     deps.registry.invalidate();
     const saved = deps.registry.get(squadId)?.manifest?.workflows?.find((wf) => wf.id === checked.workflow.id);

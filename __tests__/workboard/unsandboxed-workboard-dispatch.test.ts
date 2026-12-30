@@ -286,9 +286,12 @@ describe("unsandboxed Workboard dispatch", () => {
 
   it.each([
     { agentId: "atlas", writable: false },
-    { agentId: "outside-member", writable: true },
+    { agentId: "host-sandboxed", writable: true },
   ])("preserves restricted workspace access for $agentId with writable=$writable", async ({ agentId, writable }) => {
-    const manifest = makeManifest(false);
+    const base = makeManifest(false);
+    const manifest = agentId === "host-sandboxed"
+      ? { ...base, specialists: [...base.specialists, { id: "host-sandboxed", source: "host" as const }] }
+      : base;
     const card = {
       id: "card-1", agentId, status: "todo", updatedAt: 100,
       metadata: { automation: { workspaceAccess: { unrestricted: false, roots: ["/tmp"], writable } } },
@@ -303,7 +306,10 @@ describe("unsandboxed Workboard dispatch", () => {
       }
       return {} as never;
     };
-    const { deps } = harness({ callGateway, readHostConfig: () => ({}) }, manifest);
+    const hostConfig = agentId === "host-sandboxed"
+      ? { agents: { entries: { atlas: {}, "host-sandboxed": { sandbox: { mode: "all" } } } } }
+      : {};
+    const { deps } = harness({ callGateway, readHostConfig: () => hostConfig }, manifest);
 
     expect(await runCardStart(deps, manifest, { cardId: card.id }))
       .toEqual({ ok: false, errors: ["Workspace access disallows dispatch."] });

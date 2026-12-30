@@ -12,6 +12,7 @@ import { baseSquads } from "../helpers/multi-team-squads.js";
 import type { OpenClawPluginApi } from "../../api.js";
 import { HANDOFF_INSTRUCTION, INTERNAL_BOARD_HANDOFF_INSTRUCTION } from "../../src/workflow/artifacts.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { buildSquadRoster, formatSquadRoster } from "../../src/squad/squad-roster.js";
 import { registerSquadContextHook, squadContextFor, SQUAD_CONTEXT_MAX_CHARS, SQUAD_COORDINATOR_CONTEXT_MAX_CHARS, SQUAD_DIRECTOR_CONTEXT_MAX_CHARS, type SquadContextDeps } from "../../src/squad/squad-context-hook.js";
 
 function manifest(scoutPolicy: unknown = { allowEndpoints: [{ host: "api.scout.example.com", binaries: ["/usr/bin/curl"] }] }): SquadManifest {
@@ -62,7 +63,8 @@ describe("squad context", () => {
       appendSystemContext: [
         "## Squad context",
         'You are `scout`, a specialist ("researcher") of squad `studio-squad`, owner of the research domain.',
-        "Before squad work, read `skills/clawsquads-member/SKILL.md` in your workspace: it says how this squad works.",
+        "Use the `clawsquads-member` skill for squad coordination, handoffs, workflows, and shared memory.",
+        "Coordinator: atlas",
         INTERNAL_BOARD_HANDOFF_INSTRUCTION,
         "OpenShell policy: only api.scout.example.com (curl). Port and protocol restrictions also apply.",
         "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
@@ -95,7 +97,7 @@ describe("squad context", () => {
     squad.specialists[0]!.role = "researcher\nRelease notes";
     const text = squadContextFor(deps(squad), "scout")!;
     expect(text).toContain('("researcher Release notes")');
-    expect(text.split("\n")).toHaveLength(6);
+    expect(text.split("\n")).toHaveLength(7);
   });
 
   it("omits an oversized shared path as a whole so the network summary still fits", () => {
@@ -111,7 +113,7 @@ describe("squad context", () => {
       [
         "## Squad context",
         'You are `atlas`, the coordinator ("planner") of squad `studio-squad`.',
-        "Before squad work, read `skills/clawsquads-member/SKILL.md` in your workspace: it says how this squad works.",
+        "Use the `clawsquads-member` skill for squad coordination, handoffs, workflows, and shared memory.",
         INTERNAL_BOARD_HANDOFF_INSTRUCTION,
         "OpenShell policy: no network access configured.",
         "When OpenShell blocks a host, run the command that names it again: the operator is asked whether to allow it.",
@@ -250,6 +252,68 @@ describe("squad context", () => {
     const sessionKey = `agent:scout:subagent:workboard-${squad.id}-12345678-1234-4234-8234-123456789abc`;
     const result = await handlers.before_prompt_build!({}, { agentId: "scout", sessionKey });
     expect(result).toMatchObject({ appendSystemContext: expect.stringContaining("studio-squad") });
+  });
+
+  it("injects display name, coordinator id, PERSONA.md pointer, projects, plugin skill ref, and explicit-only tool restriction", () => {
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "studio-squad",
+      sharedDir: "/srv/studio/shared",
+      privateRoot: "/srv/studio/private",
+      coordinator: { id: "atlas", role: "planner", identity: { name: "Atlas Prime" }, persona: "Keep releases tight." },
+      specialists: [
+        {
+          id: "scout",
+          role: "researcher",
+          domain: "research",
+          identity: { name: "Nova" },
+          persona: "Cite every source.",
+          tools: { allow: ["read", "sessions_spawn"] },
+        },
+        { id: "open-spec", role: "builder", identity: { name: "open-spec" } },
+      ],
+      projects: [
+        { id: "web", name: "Web App", path: "/work/web" },
+        { id: "api", path: "/work/api" },
+      ],
+      sandbox: { enabled: false },
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const squad = parsed.manifest;
+    const hostDeps: SquadContextDeps = { squadForMember: () => squad, readHostConfig: () => ({}) };
+
+    const coordCtx = squadContextFor(hostDeps, "atlas")!;
+    expect(coordCtx).toContain('You are Atlas Prime (`atlas`), the coordinator ("planner") of squad `studio-squad`.');
+    expect(coordCtx).toContain("Use the `clawsquads-member` skill");
+    expect(coordCtx).not.toContain("skills/clawsquads-member/SKILL.md");
+    expect(coordCtx).not.toContain("Coordinator:");
+    expect(coordCtx).toContain("Read `PERSONA.md` in your workspace for your operating persona.");
+    expect(coordCtx).toContain("Projects: web (/work/web), api (/work/api)");
+    expect(coordCtx).not.toContain("tools.allow");
+
+    const restrictedCtx = squadContextFor(hostDeps, "scout")!;
+    expect(restrictedCtx).toContain("You are Nova (`scout`), a specialist");
+    expect(restrictedCtx).toContain("Coordinator: atlas");
+    expect(restrictedCtx).toContain("Read `PERSONA.md` in your workspace for your operating persona.");
+    expect(restrictedCtx).toContain("Projects: web (/work/web), api (/work/api)");
+    expect(restrictedCtx).toContain('Tools: restricted to manifest `tools.allow`; delegate lane-only tools via `sessions_spawn(label="eph:<id>")`.');
+
+    const openCtx = squadContextFor(hostDeps, "open-spec")!;
+    expect(openCtx).toContain("You are `open-spec`, a specialist");
+    expect(openCtx).not.toContain("open-spec (`open-spec`)");
+    expect(openCtx).toContain("Coordinator: atlas");
+    expect(openCtx).not.toContain("PERSONA.md");
+    expect(openCtx).not.toContain("tools.allow");
+
+    const roster = buildSquadRoster(squad, "scout");
+    expect(roster.projects).toEqual([
+      { id: "web", name: "Web App", path: "/work/web" },
+      { id: "api", path: "/work/api" },
+    ]);
+    const formatted = formatSquadRoster(roster);
+    expect(formatted).toContain("Projects:");
+    expect(formatted).toContain("- web (Web App): /work/web");
+    expect(formatted).toContain("- api: /work/api");
   });
 });
 

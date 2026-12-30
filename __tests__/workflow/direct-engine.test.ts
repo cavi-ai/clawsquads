@@ -75,11 +75,18 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
       const one = { agentId: "lead", sessionId: "first", sessionKey: "agent:lead:main", lifecycleRevision: "first-revision" };
       const two = { ...one, sessionId: "second", sessionKey: "agent:lead:second", lifecycleRevision: "second-revision", localOnly: true };
       const { deps } = harness({ ledger, run: async () => agentOk("done") }, manifest);
-      for (const origin of [one, two]) {
-        await expect(runWorkflowStartAction({ ...deps, authorizeAssignment: async () => origin }, manifest, {
-          workflowId: workflow.id, engine: "direct",
-        })).resolves.toMatchObject({ ok: true, status: "needs_approval" });
-      }
+      await expect(runWorkflowStartAction({ ...deps, authorizeAssignment: async () => one }, manifest, {
+        workflowId: workflow.id, engine: "direct",
+      })).resolves.toMatchObject({ ok: true, status: "needs_approval" });
+      await expect(runWorkflowStartAction({ ...deps, authorizeAssignment: async () => two }, manifest, {
+        workflowId: workflow.id, engine: "direct",
+      })).resolves.toMatchObject({ ok: false, errors: [expect.stringContaining("routed-r1")] });
+      await expect(runWorkflowApproveAction(deps, manifest, {
+        workflowId: workflow.id, engine: "direct", runId: "routed-r1", stepId: "publish", approve: false,
+      })).resolves.toMatchObject({ ok: true, status: "cancelled" });
+      await expect(runWorkflowStartAction({ ...deps, authorizeAssignment: async () => two }, manifest, {
+        workflowId: workflow.id, engine: "direct",
+      })).resolves.toMatchObject({ ok: true, status: "needs_approval" });
       const notices = ledger.notificationState()!;
       expect(notices.directRunTarget(manifest.id, "routed-r1")).toEqual({ ...one, localOnly: false });
       expect(notices.directRunTarget(manifest.id, "routed-r2")).toEqual(two);
@@ -127,8 +134,8 @@ describe("direct workflow engine (zero Workboard dependency)", () => {
         success: true, inputTokens: tokens, outputTokens: 0, tokens, calls: 1,
       });
       const deps = source === "panel"
-        ? { panelDeps: harness({ run, ledger, now: () => NOW }, manifest).deps }
-        : { args: { ledger } };
+        ? { panelDeps: harness({ run, ledger, now: () => NOW, boardStateDir: path.join(stateDir, "boards") }, manifest).deps }
+        : { args: { ledger }, board: createInternalBoardPort({ manifest, stateDir: path.join(stateDir, "boards"), run }) };
       return { context: { manifest, workflow, run, stateDir, ...deps }, calls, spend };
     }
 

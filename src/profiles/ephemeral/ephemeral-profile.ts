@@ -50,6 +50,8 @@ export type ResolvedEphemeralProfile = {
   owner?: string;
   domain?: string;
   memory?: "private";
+  /** Optional per-spawn model allowlist; callers may select any permitted model via `params.model`. */
+  allowedModels?: string[];
   /** Applied by the current runtime through documented spawn overrides. */
   applied: EphemeralSpawnOverrides;
   /** Runtime-enforced tool policy when running without a persistent backing agent. */
@@ -83,6 +85,8 @@ export function resolveEphemeralProfile(
   const allow = nonEmpty(ephemeral.tools?.allow);
   const deny = nonEmpty(ephemeral.tools?.deny);
   const rules = nonEmpty(ephemeral.tools?.rules);
+  const allowedModels = nonEmpty(ephemeral.allowedModels);
+  const defaultModel = ephemeral.model ?? allowedModels?.[0];
   const thinking = ephemeral.thinking ?? (ephemeral.effort ? effortToThinking(ephemeral.effort) : undefined);
   const pending: EphemeralUnenforcedFields = {
     ...(sharedRoots ? { sharedRoots } : {}),
@@ -102,9 +106,10 @@ export function resolveEphemeralProfile(
     ...(ephemeral.owner ? { owner: ephemeral.owner } : {}),
     ...(ephemeral.domain ? { domain: ephemeral.domain } : {}),
     ...(ephemeral.memory ? { memory: ephemeral.memory } : {}),
+    ...(allowedModels ? { allowedModels: [...allowedModels] } : {}),
     applied: {
       ...(backed ? { agentId: backingAgentId(manifest.id, ephemeral.id) } : {}),
-      ...(ephemeral.model ? { model: ephemeral.model } : {}),
+      ...(defaultModel ? { model: defaultModel } : {}),
       ...(thinking ? { thinking } : {}),
       ...(ephemeral.runTimeoutSeconds !== undefined
         ? { runTimeoutSeconds: ephemeral.runTimeoutSeconds }
@@ -241,6 +246,7 @@ export function formatEphemeralProfiles(profiles: ResolvedEphemeralProfile[]): s
       profile.runtimeTools ? `runtime-scoped tools` : undefined,
       profile.runtimeSkills?.length ? `skills ${profile.runtimeSkills.join(", ")}` : undefined,
       profile.applied.model ? `model ${profile.applied.model}` : undefined,
+      profile.allowedModels?.length ? `allowed models ${profile.allowedModels.join(", ")}` : undefined,
       profile.applied.thinking ? `thinking ${profile.applied.thinking}` : undefined,
       profile.applied.runTimeoutSeconds !== undefined
         ? `timeout ${profile.applied.runTimeoutSeconds}s`

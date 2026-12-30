@@ -11,6 +11,7 @@ import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { onInternalBoardWrite } from "../../src/workboard/internal-board-observers.js";
 import { lobsterWorkflowCardKey, workflowCardKey } from "../../src/workflow/workflow-card-link.js";
+import { workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { harness } from "../helpers/panel-actions-harness.js";
 
 const dirs: string[] = [];
@@ -147,6 +148,7 @@ describe("internal board recovery and observer regressions", () => {
       agentId: "lead",
       title: "Workflow step",
       priority: "normal",
+      labels: workflowCardLabels(manifest.workflows![0]!, "plan", false),
       idempotencyKey: workflowCardKey(manifest.id, "ship", 1, "plan"),
     });
     if (!created.ok) throw new Error(created.errors.join("; "));

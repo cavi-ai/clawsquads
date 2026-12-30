@@ -18,6 +18,27 @@ const notice = { target, local: true, ...buildSquadNotice({
 const day = 86_400_000;
 
 describe("notification receipts", () => {
+  it("waits for a requested approval to acquire its persisted ID", async () => {
+    const file = new DatabaseSync(":memory:");
+    try {
+      const db = openNotificationState(file);
+      const binding = JSON.stringify(["studio", "publish", "review"]);
+      const accepted = Promise.withResolvers<void>();
+      expect(db.reserve(binding, 1_000, 100)).toBe(true);
+      const registration = db.registerPrompt(binding, async () => {
+        await accepted.promise;
+        db.accepted(binding, "native-id", 101);
+      });
+      const status = db.waitForPromptRegistrations([binding]).then(() => db.activePrompts("studio", 102).byBinding.get(binding));
+      await db.waitForPromptRegistrations(["unrelated"]);
+      accepted.resolve();
+      await expect(status).resolves.toEqual({ approvalId: "native-id", requestedAt: 101 });
+      await registration;
+    } finally {
+      file.close();
+    }
+  });
+
   it("uses only the pinned host conversation and keeps local-only updates in the transcript", () => {
     const generation = { ...target, storePath: "/session-store" };
     const routed = { ...notice, local: false };

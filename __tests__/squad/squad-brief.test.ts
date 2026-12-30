@@ -66,7 +66,7 @@ describe("the squad brief", () => {
       routing: [
         { work: "research", kind: "member", to: "scout", how: "squad_assign with member and task" },
         { work: "copywriter long form", kind: "member", to: "writer", how: "squad_assign with member and task" },
-        { work: "Publish a sourced story", kind: "workflow", to: "story", how: "squad_assign with member, task, workflow and step for standing runners, or sessions_spawn for profile runners" },
+        { work: "Publish a sourced story", kind: "workflow", to: "story", how: "squad_workflow_run with workflowId (coordinator starts; sessions_spawn for profile runners)" },
         { work: "Read a PDF and return its text", kind: "profile", to: "pdf-reader", how: 'sessions_spawn with label "eph:pdf-reader"' },
       ],
     });
@@ -103,7 +103,7 @@ describe("the squad brief", () => {
         "- `scout`: researcher; owns research",
         "- `writer`: copywriter long form",
         "- `intern`: specialist",
-        "Workflows, by squad_assign (member, task, workflow, step) for standing runners:",
+        "Workflows, by squad_workflow_run (workflowId; coordinator starts):",
         "- `story`: Publish a sourced story (scout → writer → lead)",
         'Profiles, by sessions_spawn label "eph:<id>":',
         "- `pdf-reader`: Read a PDF and return its text",
@@ -148,7 +148,7 @@ describe("the squad brief", () => {
         "Routing:",
         "- research: member scout, by squad_assign with member and task",
         "- copywriter long form: member writer, by squad_assign with member and task",
-        "- Publish a sourced story: workflow story, by squad_assign with member, task, workflow and step for standing runners, or sessions_spawn for profile runners",
+        "- Publish a sourced story: workflow story, by squad_workflow_run with workflowId (coordinator starts; sessions_spawn for profile runners)",
         '- Read a PDF and return its text: profile pdf-reader, by sessions_spawn with label "eph:pdf-reader"',
       ].join("\n"),
     );

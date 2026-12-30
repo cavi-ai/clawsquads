@@ -14,7 +14,7 @@ import { openLedger, type Ledger } from "../../../src/ledger/store.js";
 import { manifestReadDigest } from "../../../src/manifest/squad-manifest-file-sync.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../../src/profiles/ephemeral/ephemeral-backing.js";
-import { renderMemberNote } from "../../../src/profiles/member/member-note.js";
+import { squadContextFor } from "../../../src/squad/squad-context-hook.js";
 import type { ClawCommandRunner } from "../../../src/runners/claws-add-runner.js";
 import { tabFn } from "../../helpers/tab-script.js";
 import { createStaticRegistry } from "../../helpers/static-registry.js";
@@ -89,11 +89,10 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
     expect(wren?.loadout).toEqual({ mode: "inherited", allow: [], deny: ["exec"], count: 0 });
   });
 
-  it("includes display name alongside immutable id in rendered member notes", () => {
+  it("includes display name alongside immutable id in squad prompt context", () => {
     const manifest = makeManifest();
-    const note = renderMemberNote(manifest, { ...manifest.coordinator, tier: "coordinator" });
-    expect(note["AGENTS.md"]).toContain("You are Atlas (`atlas`), the coordinator of the `media` squad, working as Orchestrator.");
-    expect(note["IDENTITY.md"]).toContain("- **Name:** Atlas");
+    const ctx = squadContextFor({ squadForMember: () => manifest, readHostConfig: () => ({}) }, "atlas");
+    expect(ctx).toContain('You are Atlas (`atlas`), the coordinator ("Orchestrator") of squad `media`.');
   });
 
   it("renders coordinator explicit role, ephemeral loadout chips, and prefers manifest identity name", () => {
@@ -303,8 +302,8 @@ describe("agent card routes & rename synchronization", () => {
     ] : []);
   });
 
-  it("syncs agents set-identity when renaming a source:'host' member via manifest save without changing id", async () => {
-    const { manifestRoute, readNonceAndToken, calls, manifest } = setupPanelRoutes();
+  it("syncs agents set-identity when renaming a source:'host' member via manifest save without mutating member workspace files", async () => {
+    const { manifestRoute, readNonceAndToken, calls, manifest, hostWs } = setupPanelRoutes();
     const { nonce } = await readNonceAndToken();
     const edited = structuredClone(manifest);
     edited.coordinator.identity = { ...(edited.coordinator.identity ?? {}), name: "Tempo" };
@@ -322,9 +321,12 @@ describe("agent card routes & rename synchronization", () => {
     expect(res.json().snapshot.manifest.coordinator.id).toBe("atlas");
     expect(res.json().snapshot.manifest.coordinator.identity.name).toBe("Tempo");
     expect(calls).toContainEqual(["agents", "set-identity", "--agent", "atlas", "--name", "Tempo", "--json"]);
+    expect(fs.readFileSync(path.join(hostWs, "AGENTS.md"), "utf8")).toBe("# Atlas\n");
+    expect(fs.readFileSync(path.join(hostWs, "IDENTITY.md"), "utf8")).toBe("# Identity\n");
+    expect(fs.existsSync(path.join(hostWs, "skills", "clawsquads-member", "SKILL.md"))).toBe(false);
   });
 
-  it("expires catalog and syncs member docs when set-identity action succeeds", async () => {
+  it("expires catalog and leaves member workspace docs untouched when set-identity action succeeds", async () => {
     const { getRoute, actionRoute, readNonceAndToken, calls, hostWs } = setupPanelRoutes();
     const { nonce, readToken } = await readNonceAndToken();
     // Warm catalog cache once.
@@ -342,10 +344,9 @@ describe("agent card routes & rename synchronization", () => {
     );
     expect(res.status).toBe(200);
     expect(res.json().ok).toBe(true);
-    const agentsMd = fs.readFileSync(path.join(hostWs, "AGENTS.md"), "utf8");
-    const identityMd = fs.readFileSync(path.join(hostWs, "IDENTITY.md"), "utf8");
-    expect(agentsMd).toContain("You are Big Atlas (`atlas`)");
-    expect(identityMd).toContain("- **Name:** Big Atlas");
+    expect(fs.readFileSync(path.join(hostWs, "AGENTS.md"), "utf8")).toBe("# Atlas\n");
+    expect(fs.readFileSync(path.join(hostWs, "IDENTITY.md"), "utf8")).toBe("# Identity\n");
+    expect(fs.existsSync(path.join(hostWs, "skills", "clawsquads-member", "SKILL.md"))).toBe(false);
     // Re-reading catalog after set-identity must rebuild instead of serving the expired cache.
     const nextToken = res.json().snapshot.readToken as string;
     const cat2 = await callRoute(getRoute, makeReq("GET", `${PANEL_PATH}?catalog=1&squad=media&token=${encodeURIComponent(nextToken)}`));

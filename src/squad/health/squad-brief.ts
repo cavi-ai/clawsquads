@@ -83,7 +83,7 @@ export const squadBriefSchema = z
 export type SquadBrief = z.infer<typeof squadBriefSchema>;
 
 const HOW_MEMBER = "squad_assign with member and task";
-const HOW_WORKFLOW = "squad_assign with member, task, workflow and step for standing runners, or sessions_spawn for profile runners";
+const HOW_WORKFLOW = "squad_workflow_run with workflowId (coordinator starts; sessions_spawn for profile runners)";
 
 /** One line of prompt text: whitespace and control characters folded, cut at `max`. */
 function oneLine(value: string, max: number): string {
@@ -221,7 +221,7 @@ export function renderSquadRouting(
       }),
     },
     {
-      head: "Workflows, by squad_assign (member, task, workflow, step) for standing runners:",
+      head: "Workflows, by squad_workflow_run (workflowId; coordinator starts):",
       lines: brief.workflows.map((workflow) => {
         const about = oneLine(workflow.goal ?? workflow.name ?? "", 100);
         const runners = oneLine(workflow.runners.join(" → "), 180);

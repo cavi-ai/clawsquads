@@ -16,7 +16,6 @@ import { createSquadRegistry, findNativeAgentClaim, isAuthorizedConsumer, router
 import { registerEphemeralSpawnHook } from "./src/profiles/ephemeral/ephemeral-spawn-hook.js";
 import { collectHostSkillSearchDirs } from "./src/profiles/profile-skills.js";
 import { createLaneSessionRegistry, registerLaneRuntimeEnforcement } from "./src/profiles/ephemeral/lane-runtime-enforce.js";
-import { syncSquadMemberDocs } from "./src/profiles/member/member-sync.js";
 import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "./src/memory/memory-tools.js";
 import { createSquadMemoryCorpusSupplement } from "./src/memory/corpus-supplement.js";
 import { searchNativeCanonicalMemory } from "./src/memory/adapters/native-canonical-recall.js";
@@ -25,7 +24,6 @@ import { registerSquadTools } from "./src/tools.js";
 import { registerSquadWorkflowTool } from "./src/workflow/workflow-proposal-tool.js";
 import { registerSquadWorkflowRunTool } from "./src/workflow/workflow-run-tool.js";
 import { registerSquadPlanContextTool } from "./src/squad/lifecycle/squad-plan-context.js";
-import { registerMemberNoteHook } from "./src/profiles/member/member-note-hook.js";
 import { registerSquadContextHook } from "./src/squad/squad-context-hook.js";
 import { createSquadProposalCapture, registerSquadProposalCapture } from "./src/squad/proposals/squad-proposal-capture.js";
 import { registerSquadProposalTool } from "./src/squad/proposals/squad-proposal-tool.js";
@@ -63,6 +61,7 @@ import { createGatewayRpcCaller } from "./src/runners/gateway-rpc.js";
 import { registerWorkflowAuditService } from "./src/audit/audit-scheduler.js";
 import { registerSkillWorkshopHooks } from "./src/workshop/hooks.js";
 import { createHostIdentityResolver } from "./src/control-ui/identity/host-identity.js";
+import { createKeyedMutex } from "./src/util/concurrency.js";
 
 export {
   BUILTIN_VERIFIED_ENGINES,
@@ -201,11 +200,15 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       readHostConfig,
       runReport: readRunReport,
     });
-    const applyWorkflow = createWorkflowApplier({
+    const squadWriteMutex = createKeyedMutex();
+    const rawApplyWorkflow = createWorkflowApplier({
       registry,
-      workboardFor: (manifest) => boardPortFor(manifest, { run, callGateway, hostConfig: readHostConfig() }),
+      run,
+      workboardFor: (manifest) => boardPortFor(manifest, { run, callGateway, hostConfig: readHostConfig(), readOnly: true }),
       readHostConfig,
     });
+    const applyWorkflow: typeof rawApplyWorkflow = (squadId, workflow, options) =>
+      squadWriteMutex.runExclusive(squadId, () => rawApplyWorkflow(squadId, workflow, options));
     const workshopMode = resolveWorkshopMode(pluginConfig);
     let panel: ReturnType<typeof registerControlUiPanel>;
     const notifications = registerSquadNotifications(api, {
@@ -253,14 +256,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
           api.logger?.warn?.(`clawsquads: pending workflow apply failed: ${formatErrorMessage(error)}`);
         },
       );
-      for (const entry of registry.list()) {
-        if (!entry.manifest) continue;
-        void syncSquadMemberDocs(entry.manifest, readHostConfig).then(({ failures }) => {
-          for (const failure of failures) api.logger?.warn?.(`clawsquads: member docs sync failed for ${entry.id}: ${failure}`);
-        }, (error: unknown) => {
-          api.logger?.warn?.(`clawsquads: member docs sync failed for ${entry.id}: ${formatErrorMessage(error)}`);
-        });
-      }
     });
     // Shared with the memory corpus supplement below, so the two never open a second SQLite handle
     // for the same squad's memory tree.
@@ -382,7 +377,6 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       notice: (ctx) => proposalCapture.noticeFor(ctx),
       guide: (ctx) => proposalCapture.guideFor(ctx),
     });
-    registerMemberNoteHook(api, { squadForMember: (id) => registry.byMember(id)?.manifest ?? undefined, readHostConfig });
     registerSquadProposalCapture(api, proposalCapture);
     // Token usage reaches the ledger through the host's `llm_output`/`agent_end` hooks.
     const ledgerHooks = registerLedgerHooks(api, {
@@ -452,7 +446,8 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       queueGuardRetry: (denial) => retry.queue(denial),
       enforcement,
       workflowProposals,
-      applyWorkflow,
+      applyWorkflow: rawApplyWorkflow,
+      squadWriteMutex,
       workshopMode,
       squadProposals,
       squadUp,

@@ -69,6 +69,7 @@ export const lobsterEngineAdapter: WorkflowEngineAdapter = {
     const gatewayToken = typeof ctx.args?.gatewayToken === "string" ? ctx.args.gatewayToken : undefined;
     const res = await runSquadLobsterWorkflow({
       manifest: ctx.manifest,
+      manifestPath: ctx.manifestPath ?? ctx.panelDeps?.manifestPath,
       registry: ctx.squadRegistry ?? ctx.panelDeps?.registry,
       workflow: ctx.workflow,
       args: ctx.args,

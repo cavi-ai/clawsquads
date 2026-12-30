@@ -205,7 +205,7 @@ describe("findSkillToolDrift", () => {
 });
 
 describe("profile import --dir bulk import", () => {
-  it("imports a mixed directory of cavi-producer and capability-v1 profiles and syncs member docs", async () => {
+  it("imports a mixed directory of cavi-producer and capability-v1 profiles without modifying member workspace docs", async () => {
     const root = await tempRoot();
     const profileDir = path.join(root, "profiles");
     const novaWorkspace = path.join(root, "private/nova");
@@ -283,10 +283,9 @@ describe("profile import --dir bulk import", () => {
       "mcp__splice__describe_a_sound",
     ]);
 
-    // Check member docs synced with the imported lane ids.
-    const agentsMd = await fs.readFile(path.join(novaWorkspace, "AGENTS.md"), "utf8");
-    expect(agentsMd).toContain("`drums`");
-    expect(agentsMd).toContain("`sample-scout`");
-    expect(agentsMd).toContain("`meme-maker`");
+    // Member workspace files stay untouched on profile import (plugin skill + Squad context replace doc sync).
+    expect(await fs.readFile(path.join(novaWorkspace, "AGENTS.md"), "utf8")).toBe("# Nova\n");
+    expect(await fs.readFile(path.join(novaWorkspace, "IDENTITY.md"), "utf8")).toBe("- **Name:** Nova\n");
+    await expect(fs.stat(path.join(novaWorkspace, "skills", "clawsquads-member", "SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

@@ -187,23 +187,21 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
     if (!current || current.modelRouting === "local-only" || rt.decided(squad, gate) ||
         (origin && !sameSession(origin, session))) return settle(current);
     if (origin && !bound) db.remember(promptRoute, squad, origin, now);
-    let reply: ApprovalReply;
-    if (existing?.id) {
-      reply = { status: "accepted", id: existing.id };
-    } else {
-      reply = await rt.deps.callGateway<ApprovalReply>("plugin.approval.request", {
+    let reply: ApprovalReply = existing?.id ? { status: "accepted", id: existing.id } : await db.registerPrompt(key, async () => {
+      const registered = await rt.deps.callGateway<ApprovalReply>("plugin.approval.request", {
         pluginId: "clawsquads",
         ...workflowApprovalRequest(squad, gate),
         ...(session ? { agentId: session.agentId, sessionKey: session.sessionKey } : {}),
         timeoutMs: APPROVAL_MS,
         twoPhase: true,
       }, options);
-      if (!reply?.id) throw new Error("Missing approval ID");
-      if (reply.status === "accepted") {
-        if (typeof reply.expiresAtMs === "number" && Number.isSafeInteger(reply.expiresAtMs)) expires = reply.expiresAtMs;
-        db.accepted(key, reply.id, reply.createdAtMs, expires);
+      if (!registered?.id) throw new Error("Missing approval ID");
+      if (registered.status === "accepted") {
+        if (typeof registered.expiresAtMs === "number" && Number.isSafeInteger(registered.expiresAtMs)) expires = registered.expiresAtMs;
+        db.accepted(key, registered.id, registered.createdAtMs, expires);
       }
-    }
+      return registered;
+    });
     if (rt.isStopped()) return;
     if (reply.status === "accepted" && expires > Date.now()) {
       const id = reply.id;

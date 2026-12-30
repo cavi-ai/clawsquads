@@ -52,7 +52,8 @@ describe("agent members: plan and apply", () => {
       model: "acme/one",
       identity: { name: "Ada", emoji: "🦉" },
     });
-    expect(agents[0]!.soul).toContain("skills/clawsquads-member/SKILL.md");
+    expect(agents[0]!.soul).toContain("`clawsquads-member` skill");
+    expect(agents[0]!.soul).not.toContain("skills/clawsquads-member/SKILL.md");
     expect(agents[0]!.soul).not.toMatch(/Alpha|planner|coordinator/);
     expect(plan.actions.some((action) => action.kind === "template")).toBe(false);
 

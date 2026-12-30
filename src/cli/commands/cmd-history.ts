@@ -1,5 +1,6 @@
 // `clawsquads history`: the revisions kept for a squad's manifest, what changed between two of
 // them, bringing one back, and raising the squad's version.
+import path from "node:path";
 import {
   bumpManifestVersion,
   listManifestHistory,
@@ -9,9 +10,11 @@ import {
   type ManifestRevision,
   type ManifestRevisionMeta,
 } from "../../manifest/squad-history.js";
+import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { isSquadVersionPart } from "../../manifest/squad-version.js";
 import { unifiedDiff } from "../../manifest/text-diff.js";
-import { cliWorkboardPort } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
+import { restoreWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { reportManifestError, requireManifestPath, type CliCommand, type CliContext, type ManifestOptions } from "../helpers.js";
 
 type HistoryDiffOptions = ManifestOptions & { from?: string; to?: string };
@@ -39,6 +42,13 @@ async function revisionOrThrow(manifestPath: string, rev?: number): Promise<Mani
 
 export function registerHistoryCommands(command: CliCommand, ctx: CliContext): void {
   const { api, writeJson, registry } = ctx;
+  const readHostConfig = () => (ctx.readHostConfig ? ctx.readHostConfig() : api.config);
+  const workboardForPath = async (manifestPath: string) => {
+    const resolved = path.resolve(manifestPath);
+    const manifest = registry.list().find((entry) => path.resolve(entry.path) === resolved)?.manifest
+      ?? await readSquadManifest(resolved).catch(() => null);
+    return boardPortFor(manifest, { run: ctx.runClawCommand, hostConfig: readHostConfig(), readOnly: true });
+  };
   const history = command.command("history").description("Revisions kept for a squad's manifest and its version: list, diff, restore, undo, bump");
 
   history
@@ -95,7 +105,10 @@ export function registerHistoryCommands(command: CliCommand, ctx: CliContext): v
       const manifestPath = requireManifestPath(opts, registry);
       const rev = parseRev("--rev", opts.rev);
       try {
-        const current = await restoreManifestRevision(manifestPath, rev, { actor: "cli", workboard: cliWorkboardPort(ctx.runClawCommand) });
+        const workboard = await workboardForPath(manifestPath);
+        const current = await restoreWithWorkflowScheduleCleanup(ctx.runClawCommand, manifestPath, rev, (cleanup) =>
+          restoreManifestRevision(manifestPath, rev, { actor: "cli", workboard, ...cleanup }),
+        );
         registry.invalidate();
         if (opts.json) {
           writeJson({ ok: true, manifestPath, restored: rev, current });
@@ -116,7 +129,10 @@ export function registerHistoryCommands(command: CliCommand, ctx: CliContext): v
     .action(async (opts: ManifestOptions) => {
       const manifestPath = requireManifestPath(opts, registry);
       try {
-        const result = await undoManifestChange(manifestPath, { actor: "cli", workboard: cliWorkboardPort(ctx.runClawCommand) });
+        const workboard = await workboardForPath(manifestPath);
+        const result = await restoreWithWorkflowScheduleCleanup(ctx.runClawCommand, manifestPath, undefined, (cleanup) =>
+          undoManifestChange(manifestPath, { actor: "cli", workboard, ...cleanup }),
+        );
         registry.invalidate();
         if (opts.json) {
           writeJson({ ok: true, manifestPath, ...result });

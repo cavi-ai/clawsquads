@@ -1,14 +1,14 @@
 import { availableLocalModel, configuredAgentModel, configuredChildModel, strictHostRoute, type ModelFact } from "../../host/catalog/model-catalog.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
 import { agentEntry } from "../../host/host-sandbox.js";
-import { listFirstClassMembers, listSharedMembers, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
-import { hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { listFirstClassMembers, listSharedMembers, profilePermittedModels, type SquadManifest, type SquadWorkflow } from "../../manifest/squad-manifest.js";
+import { backingAgentId, hasEphemeralBacking, listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { listHostModelsFull } from "../health/squad-doctor.js";
 import { acpDispatchIssue, needsDispatchCheck } from "../member-runtime.js";
 import { isAuthorizedSharedRef, sharedWorkflowProfileError, type SquadRegistry } from "../squad-registry.js";
-import type { WorkboardPort } from "../../host/host-port.js";
+import type { WorkboardCardRecord, WorkboardPort } from "../../host/host-port.js";
 import { failureText } from "../../values.js";
 
 export type SetupModelChoices = {
@@ -77,14 +77,24 @@ export function setupModelIssue(
   if (!manifest.modelRouting || manifest.modelRouting === "current") {
     return localModel ? "Choose prefer-local or local-only before setting a local model." : undefined;
   }
+  for (const profile of manifest.ephemerals) {
+    for (const allowedKey of profile.allowedModels ?? []) {
+      const row = catalog?.find((entry) => entry.key === allowedKey);
+      if (row?.available !== true) return `${allowedKey} is not confirmed available in OpenClaw. Refresh the model catalog.`;
+      if (manifest.modelRouting === "local-only" && !availableLocalModel(row)) return `${allowedKey} is not a verified local model.`;
+    }
+  }
   const managed = [...listFirstClassMembers(manifest).filter((member) => member.source !== "host"), ...manifest.ephemerals];
   if (!managed.length) {
     return localModel ? "Attached agents keep their host models. Choose a new member to set a local model." : undefined;
   }
   const key = typeof localModel === "string" ? localModel.trim() : "";
   if (!key && managed.every((entry) => {
-    const row = catalog?.find((row) => row.key === entry.model);
-    return manifest.modelRouting === "local-only" ? availableLocalModel(row) : row?.available === true;
+    const models = "allowedModels" in entry ? profilePermittedModels(entry) : entry.model ? [entry.model] : [];
+    return models.length > 0 && models.every((m) => {
+      const row = catalog?.find((row) => row.key === m);
+      return manifest.modelRouting === "local-only" ? availableLocalModel(row) : row?.available === true;
+    });
   })) return;
   if (!availableLocalModel(catalog?.find((row) => row.key === key))) {
     return "Select an available local model from OpenClaw first. Use openclaw onboard for llama.cpp setup.";
@@ -95,13 +105,19 @@ export function setupModelIssue(
 function routedMembers(manifest: SquadManifest) {
   return [
     ...listFirstClassMembers(manifest).map((m) => ({ id: m.id, host: m.source === "host", model: m.model, standing: true })),
-    ...listEphemeralBackings(manifest).map((m) => ({ id: m.agentId, host: false, model: m.model, standing: false })),
+    ...listEphemeralBackings(manifest).map((m) => ({ id: m.agentId, host: false, model: m.model ?? m.allowedModels?.[0], standing: false })),
   ];
 }
 
-function profileModels(manifest: SquadManifest, agentId: string) {
-  return manifest.ephemerals.flatMap((profile) =>
-    !hasEphemeralBacking(profile) && profile.model && (!profile.owner || profile.owner === agentId) ? [profile.model] : []);
+function profileModels(manifest: SquadManifest, agentId: string): string[] {
+  const isStanding = listFirstClassMembers(manifest).some((member) => member.id === agentId);
+  return manifest.ephemerals.flatMap((profile) => {
+    if (hasEphemeralBacking(profile)) {
+      return backingAgentId(manifest.id, profile.id) === agentId ? profilePermittedModels(profile) : [];
+    }
+    if (!isStanding) return [];
+    return !profile.owner || profile.owner === agentId ? profilePermittedModels(profile) : [];
+  });
 }
 
 /** The exact primary and profile overrides the local-only writer will permit. */
@@ -145,7 +161,7 @@ export async function verifyModelRoutes(
   if (typeof active === "object" && !routes.some((route) => route.id === active.agentId)) {
     throw new Error("Local only requires a target in this squad.");
   }
-  if (!strict && !routes.some((m) => m.model) && !manifest.ephemerals.some((m) => m.model)) return;
+  if (!strict && !routes.some((m) => m.model) && !manifest.ephemerals.some((m) => m.model || m.allowedModels?.length)) return;
   const configured = listHostAgentsFromConfig(hostConfig);
   if (strict && active && !configured) throw new Error("Local only requires an active OpenClaw agent configuration.");
   const roster = configured ?? await listHostAgents(run);
@@ -279,12 +295,19 @@ export async function verifyBoardDispatch(
   hostConfig: unknown,
   callGateway?: GatewayRpcCaller,
   homeFor?: HomeSquadFor,
+  cards?: readonly WorkboardCardRecord[],
 ): Promise<void> {
   const shared = new Set(listSharedMembers(manifest).map((ref) => ref.id));
   if (!needsDispatchCheck(manifest) && !shared.size) return;
-  const listed = await port.listCards(manifest.id);
-  if (!listed.ok) throw new Error(failureText(listed));
-  const queued = listed.value.filter((card) => {
+  let allCards: readonly WorkboardCardRecord[];
+  if (cards) {
+    allCards = cards;
+  } else {
+    const listed = await port.listCards(manifest.id);
+    if (!listed.ok) throw new Error(failureText(listed));
+    allCards = listed.value;
+  }
+  const queued = allCards.filter((card) => {
     const metadata = card.metadata as { archivedAt?: unknown } | undefined;
     return (card.status === "ready" || card.status === "todo" || card.status === "backlog") && metadata?.archivedAt === undefined;
   });

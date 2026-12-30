@@ -8,6 +8,7 @@ import { deletedHostAgentReason, usesOpenShellHandoff } from "../host/host-sandb
 import { listProjects, listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { isAuthorizedSharedRef, isWorkboardSessionKey } from "../squad/squad-registry.js";
 import { cliGitPort } from "../host/git-port.js";
+import { squadWorkflowSessionKey } from "../host/session-key.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { verifyLocalCardRoute } from "../squad/routing/model-routing.js";
@@ -15,11 +16,14 @@ import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
 import { directArtifactTransferIssue, referenceArtifacts, textArtifacts, transferNames } from "../workflow/artifacts.js";
+import { readDirectRunCheckpointsForWorkflow } from "../workflow/direct/direct-state.js";
 import { loadWorkflowRun } from "../workflow/workflow-gates.js";
 import {
+  activeWorkflowRunConflict,
   workflowCardLabels,
   holdWorkflowStepCard,
   isQueuedStatus,
+  openLobsterRunConflict,
   readBoardCards,
   releaseWorkflowStepCard,
   workflowCardKey,
@@ -47,7 +51,7 @@ function squadAssignParameters() {
       Type.Object(
         {
           kind: Type.Literal("dir"),
-          path: Type.String({ description: "Absolute directory the card runs in: one of the squad's projects (listed under Projects in your clawsquads-member skill) or a folder inside one." }),
+          path: Type.String({ description: "Absolute directory the card runs in: one of the squad's projects (from squad_roster or ## Squad context) or a folder inside one." }),
         },
         { description: "Run the card in this project directory instead of the member's own workspace." },
       ),
@@ -75,7 +79,17 @@ type SquadAssignInput = {
 };
 
 /** The key and label of a workflow step's card in the current run; undefined for a plain task. */
-async function workflowStepCard(tools: SquadToolContext, manifest: SquadManifest, member: string, workflowId: string | undefined, stepId: string | undefined, boardId: string | undefined, port: WorkboardPort, adapterId: string) {
+async function workflowStepCard(
+  tools: SquadToolContext,
+  ctx: OpenClawPluginToolContext,
+  manifest: SquadManifest,
+  member: string,
+  workflowId: string | undefined,
+  stepId: string | undefined,
+  boardId: string | undefined,
+  port: WorkboardPort,
+  adapterId: string,
+) {
   const { deps, run } = tools;
   if (workflowId === undefined && stepId === undefined) return undefined;
   if (workflowId === undefined || stepId === undefined) {
@@ -101,12 +115,29 @@ async function workflowStepCard(tools: SquadToolContext, manifest: SquadManifest
   }
   const errors = workboardDependencyErrors(workflow.steps, new Set(manifest.ephemerals.map((profile) => profile.id)));
   if (errors.length) throw new SquadToolError(errors.join(" "));
+  const isWorkflowSession = ctx.sessionKey === squadWorkflowSessionKey(manifest.coordinator.id, manifest.id, workflow.id);
+  if (!isWorkflowSession) {
+    const lobsterConflict = await openLobsterRunConflict(undefined, manifest.id, workflow.id);
+    if (lobsterConflict) throw new SquadToolError(lobsterConflict);
+  }
   const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port });
   if (!board.ok) {
     throw new SquadToolError(`Could not read the ${manifest.id} board: ${failureText(board)}`);
   }
+  const conflict = activeWorkflowRunConflict(
+    manifest, workflow, board.cards,
+    await readDirectRunCheckpointsForWorkflow(manifest, workflow),
+    { allowWorkboard: true },
+  );
+  if (conflict) throw new SquadToolError(conflict);
   const current = await loadWorkflowRun(manifest, workflow, board.cards);
   const { state } = current;
+  const isWorkflowStarter = ctx.agentId === manifest.coordinator.id || isWorkflowSession;
+  if (!state.cards.size && !isWorkflowStarter) {
+    throw new SquadToolError(
+      `Only squad ${manifest.id}'s coordinator (${manifest.coordinator.id}) or a workflow session can start a new run of ${workflow.id}; use squad_workflow_run as ${manifest.coordinator.id}.`,
+    );
+  }
   const existing = state.cards.get(step.id);
   const { approved, gateFor } = current.gates(deps.ledger);
   const gate = gateFor(step);
@@ -251,7 +282,7 @@ async function assignCard(
   const { deps, run, portFor } = tools;
   const { adapterId, port } = portFor(manifest);
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-  const workflowStep = await workflowStepCard(tools, manifest, targetMember, input.workflow, input.step, input.board, port, adapterId);
+  const workflowStep = await workflowStepCard(tools, ctx, manifest, targetMember, input.workflow, input.step, input.board, port, adapterId);
   const callerNotes = workflowStep?.renderings.includes(input.notes) ? undefined : input.notes;
   const built = buildSquadCardSpec({
     manifest: specManifest,
@@ -288,6 +319,8 @@ async function assignCard(
     if (refusal) throw new SquadToolError(refusal);
   }
   if (existing?.awaitingApproval && !workflowStep?.holdStatus) {
+    const missingAgent = deletedHostAgentReason(deps.readHostConfig(), built.spec.agentId);
+    if (missingAgent) throw new SquadToolError(missingAgent);
     const released = await releaseWorkflowStepCard(run, existing, deps.callGateway, port);
     if (!released.ok) throw new SquadToolError(`Could not release the approved card ${existing.id}: ${failureText(released)}`);
   } else if (existing?.awaitingApproval && (isQueuedStatus(existing.status) || existing.status === "triage")) {

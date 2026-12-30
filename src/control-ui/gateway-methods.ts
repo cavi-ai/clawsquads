@@ -179,8 +179,9 @@ async function serializeSquad(
     }
   }
   const { all: pendingApprovals } = workflowReviewQueue(live?.cards.ok ? live.cards.data.pendingApprovals : [], live?.directApprovals);
-  const prompts = pendingApprovals.length
-    ? deps.ledger.notificationState()?.activePrompts(manifest.id, Date.now()) : undefined;
+  const notifications = pendingApprovals.length ? deps.ledger.notificationState() : undefined;
+  if (notifications) await notifications.waitForPromptRegistrations(pendingApprovals.map((gate) => bindingFor(manifest.id, gate)));
+  const prompts = notifications?.activePrompts(manifest.id, Date.now());
   const liveSummary = summarizeLive(live);
   let hostConfig: unknown;
   try {

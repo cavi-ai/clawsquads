@@ -4,6 +4,7 @@
     { "file": "index.md", "title": "ClawSquads" },
     { "file": "getting-started.md", "title": "Getting started" },
     { "file": "concepts.md", "title": "Concepts" },
+    { "file": "principles.md", "title": "Principles" },
     { "file": "workflows.md", "title": "Workflows" },
     { "file": "security.md", "title": "Security" },
     { "file": "presets-and-templates.md", "title": "Presets and templates" },

@@ -3,7 +3,7 @@
 import { resolveWorkshopMode } from "../../config.js";
 import { nativeAgentIds } from "../../squad/squad-registry.js";
 import { createWorkflowApplier } from "../../workflow/workflow-apply.js";
-import { cliWorkboardPort } from "../../host/host-port.js";
+import { boardPortFor } from "../../workboard/adapters/index.js";
 import { isSquadSuggestionId, type SquadSuggestion } from "../../workshop/squad-suggest.js";
 import {
   applyWorkshopItem,
@@ -46,7 +46,7 @@ const squadRow = (suggestion: SquadSuggestion): string => `${suggestion.id}  ${s
 export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): void {
   const { api, pluginConfig, writeJson, registry, workflowProposals, runClawCommand, ledger } = ctx;
   const mode = resolveWorkshopMode(pluginConfig);
-  const readHostConfig = () => api.config;
+  const readHostConfig = () => (ctx.readHostConfig ? ctx.readHostConfig() : api.config);
   const deps: WorkshopDeps = {
     registry,
     sources: {
@@ -58,7 +58,12 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
     proposals: workflowProposals,
     store: createWorkshopStore(resolveWorkshopDir(pluginConfig)),
     readHostConfig,
-    apply: createWorkflowApplier({ registry, workboard: cliWorkboardPort(runClawCommand), readHostConfig }),
+    apply: createWorkflowApplier({
+      registry,
+      run: runClawCommand,
+      workboardFor: (manifest) => boardPortFor(manifest, { run: runClawCommand, hostConfig: readHostConfig(), readOnly: true }),
+      readHostConfig,
+    }),
     actor: "cli",
   };
   const workshop = command

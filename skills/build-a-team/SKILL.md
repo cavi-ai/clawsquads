@@ -5,14 +5,14 @@ description: Propose a team of agents for the operator to approve — build a te
 
 # Build a team
 
-Propose squads with `squad_propose`; never edit `squad.json` or claim a squad or capability exists before operator approval and execution verification.
+Propose squads with `squad_propose`; never edit `squad.json` or claim a squad or capability exists before operator approval and execution verification. Follow [Canonical principles](../../docs/principles.md).
 
 ## Quick Runbook
 
 ### 1. Ask at most 3 questions (skip any already answered)
 - What is the team's goal?
 - Model routing: `current` (default), `prefer-local`, or `local-only`?
-- Any off-limits folders, tools, or actions? (Optional naming theme: `studio`, `hip-hop`, `cyberpunk`, `mythology`, `noir`, `reef`, `rpg`, `scifi`.)
+- Any off-limits folders, tools, or actions, plus any decisions the operator explicitly reserves for human approval? (Optional naming theme: `studio`, `hip-hop`, `cyberpunk`, `mythology`, `noir`, `reef`, `rpg`, `scifi`.)
 
 ### 2. Call `squad_plan_context` first
 Pass `projectPath`, `modelRouting`, and candidate `roles`.
@@ -31,8 +31,8 @@ Pass `projectPath`, `modelRouting`, and candidate `roles`.
 ### 4. Sandbox, projects, and initial workflow
 - Default to host runtime: `sandbox: { enabled: false }`. Opt into `sandbox: { enabled: true, backend: "docker" }` or `sandbox: { enabled: true, backend: "openshell" }` only when container/sandbox isolation is explicitly wanted; preserve attached host agents' existing sandbox settings.
 - Register real workspace roots in `projects[]` (`{ id, path }`) when the squad works in existing repositories or directories.
-- Ship initial `workflows[]` for the lanes the operator asked for. Add an `approval` gate on publish/risky steps and a separate validator step before approval (see [acceptance and validation contract](../design-a-workflow/SKILL.md#acceptance-and-validation-contract) and [engineering & production workflow hygiene](../design-a-workflow/SKILL.md#engineering--production-workflow-hygiene)).
-- For audio/video squads without confirmed native audio input on any host model, note it in `modelWhy` and include a human listen/watch approval gate.
+- Ship initial `workflows[]` for the lanes the operator asked for, following [Canonical principles](../../docs/principles.md). Use automated proof everywhere (an independent validator step with positive and negative checks); add a human `approval` gate ONLY for decisions the operator explicitly reserves (see [acceptance and validation contract](../design-a-workflow/SKILL.md#acceptance-and-validation-contract) and [engineering & production workflow hygiene](../design-a-workflow/SKILL.md#engineering--production-workflow-hygiene)).
+- For audio/video squads without confirmed native audio input on any host model, note it in `modelWhy` and ask whether the operator wants to reserve a human listen/watch `approval` gate.
 
 ### 5. Submit via `squad_propose` (or emit a `clawsquads-proposal` block)
 - Pass lower-kebab `id`, display `name`, `theme`, `modelRouting`, `coordinator`, `specialists`, and optional `sharedMembers`, `ephemerals`, `workflows`, `projects`, `sandbox`.
@@ -91,7 +91,7 @@ Verify every box before calling `squad_propose`:
 - [ ] **Skills:** zero prose-only skill references; every required skill explicitly bound in `skills[]`.
 - [ ] **Tools:** standing members keep native tools by default unless explicitly narrowed; optional least-privilege `tools.allow` on scoped ephemerals; zero `tools.deny` overlapping allow wildcards.
 - [ ] **Plugins / MCP:** large catalogs (>25 tools) profiled via `squad_profile_mcp` / `clawsquads profile-mcp`; no "all plugins for all agents".
-- [ ] **Workflow gates:** independent verifier + approval gate before publish/destructive steps.
+- [ ] **Workflow gates:** automated proof everywhere (independent verifier with positive/negative checks); human `approval` gate ONLY for decisions the operator explicitly reserves (see [Canonical principles](../../docs/principles.md)).
 - [ ] **Isolation & negative tests:** verification workflow tests permitted actions and any declared denied actions/paths/tools.
 - [ ] **Doctor clean:** zero errors; every remaining warning either fixed or explicitly justified to the operator (including `shared-ref-*` and `ephemeral-prose-skill-unbound`).
 

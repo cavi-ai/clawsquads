@@ -109,7 +109,7 @@ export function createPanelWiring(api: OpenClawPluginApi, deps: ControlUiPanelDe
     deps.nativeVoiceStatePath ?? path.join(path.dirname(deps.lastSquadPath ?? resolveLedgerPath({ ledgerPath: deps.ledgerPath })), "voice-setups.json"),
     runtimeProfile, undefined, host.agentEntries, directGateway);
   const getVoices = (manifest: SquadManifest) => loadVoiceData(manifest, nativeVoiceSetup, { profile: runtimeProfile, hostConfig: deps.readHostConfig?.() ?? deps.hostConfig });
-  const squadWriteMutex = createKeyedMutex();
+  const squadWriteMutex = deps.squadWriteMutex ?? createKeyedMutex();
   const workflowRunFlight = createSingleFlight();
   return {
     run,

@@ -24,6 +24,8 @@ export function renderEphemeralFacts(e) {
   var route = live && live.matrix && live.matrix.routes && live.matrix.routes[e.id];
   var promotion = live && live.promotions && live.promotions.find(function (p) { return p.id === e.id; });
   row("Model", esc([(e.applied && e.applied.model) || (route && route.model), route && route.source].filter(Boolean).join(" · ") || "Checking model"));
+  var allowedModels = (e.allowedModels && e.allowedModels.length ? e.allowedModels : (rawEph && rawEph.allowedModels)) || [];
+  if (allowedModels.length) row("Allowed models", esc(allowedModels.join(", ")));
   if (rawEph && rawEph.owner) row("Owner", esc(rawEph.owner));
   if (e.applied && e.applied.agentId) row("Workspace", esc(e.applied.agentId + (rawEph && rawEph.memory ? " · Private memory" : " · Dedicated")));
   if (promotion) {

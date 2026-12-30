@@ -157,7 +157,7 @@ describe("plugin entry", () => {
     "subagent_spawned", "subagent_ended", "session_end", "before_tool_call", "before_prompt_build",
     "before_tool_call",
     "session_start", "session_end", "before_tool_call",
-    "after_tool_call", "before_tool_call", "agent_end", "before_prompt_build", "before_prompt_build", "agent_end", "agent_end",
+    "after_tool_call", "before_tool_call", "agent_end", "before_prompt_build", "agent_end",
     "llm_input", "llm_output", "before_tool_call", "agent_end", "before_tool_call", "gateway_stop",
     "agent_end", "gateway_start", "after_tool_call", "session_start", "session_end", "before_tool_call", "before_tool_call",
     "gateway_stop", "skill_changed",
@@ -410,6 +410,43 @@ describe("plugin entry", () => {
       ledger.close();
     }
   });
+
+  it("writes zero member workspace docs across gateway_start, before_prompt_build, and agent_end hooks", async () => {
+    const dir = await tempDir();
+    const manifestFile = path.join(dir, "squad.json");
+    const ledgerFile = path.join(dir, "ledger.sqlite");
+    const memberWs = path.join(dir, "member-ws");
+    await fs.mkdir(memberWs, { recursive: true });
+    const raw = JSON.parse(manifestJson("Alpha"));
+    raw.id = "alpha";
+    raw.coordinator = { id: "atlas", source: "host", role: "planner" };
+    await fs.writeFile(manifestFile, JSON.stringify(raw));
+
+    const eventHandlers = new Map<string, Function[]>();
+    plugin.register({
+      pluginConfig: withIsolatedSquadsDir({ manifestPath: manifestFile, ledgerPath: ledgerFile }),
+      config: { agents: { entries: { atlas: { workspace: memberWs } } } },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      registerTool: () => {},
+      registerCli: () => {},
+      on: (name: string, fn: Function) => {
+        const list = eventHandlers.get(name) ?? [];
+        list.push(fn);
+        eventHandlers.set(name, list);
+      },
+      registerHttpRoute: () => {},
+      registerMemoryCorpusSupplement: () => {},
+      registerGatewayMethod: () => {},
+      session: { controls: { registerControlUiDescriptor: () => {} } },
+    } as unknown as OpenClawPluginApi);
+
+    for (const fn of eventHandlers.get("gateway_start") ?? []) await fn({}, {});
+    for (const fn of eventHandlers.get("before_prompt_build") ?? []) await fn({}, { agentId: "atlas", sessionKey: "agent:atlas:main" });
+    for (const fn of eventHandlers.get("agent_end") ?? []) await fn({ runId: "r-1", success: true, durationMs: 10 }, { agentId: "atlas", sessionKey: "agent:atlas:main" });
+    for (const fn of eventHandlers.get("gateway_stop") ?? []) fn();
+
+    expect(await fs.readdir(memberWs)).toEqual([]);
+  });
 });
 
 describe("plugin manifest", () => {
@@ -470,7 +507,7 @@ function parseSkillFrontmatter(content: string): Record<string, string> {
 }
 
 describe("plugin skills", () => {
-  for (const name of ["build-a-team", "design-a-workflow"]) {
+  for (const name of ["build-a-team", "design-a-workflow", "clawsquads-member", "journal-run"]) {
     it(`${name}/SKILL.md declares a name matching its directory and a real description`, () => {
       const file = path.join(repoRoot, "skills", name, "SKILL.md");
       const frontmatter = parseSkillFrontmatter(readFileSync(file, "utf8"));

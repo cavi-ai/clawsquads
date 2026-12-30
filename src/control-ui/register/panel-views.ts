@@ -41,8 +41,11 @@ function createWorkshopViews(wiring: PanelWiring, deps: ControlUiPanelDeps) {
     readHostConfig: wiring.readHostConfig,
     apply: deps.applyWorkflow ?? createWorkflowApplier({
       registry: deps.registry,
+      run,
       write: writeManifest,
-      workboardFor: (manifest) => boardPortFor(manifest, { run, callGateway: directGateway, hostConfig: wiring.readHostConfig(), openclawWorkboard: deps.host?.workboard }),
+      workboardFor: (manifest) => boardPortFor(manifest, {
+        run, callGateway: directGateway, hostConfig: wiring.readHostConfig(), openclawWorkboard: deps.host?.workboard, readOnly: true,
+      }),
       readHostConfig: wiring.readHostConfig,
     }),
     actor: "tab",

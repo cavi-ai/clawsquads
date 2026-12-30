@@ -233,7 +233,7 @@ export async function readHostPluginHooks(
 function needsSetupModels(manifest: SquadManifest): boolean {
   return manifest.modelRouting === "local-only" || !!manifest.audit?.auditorModel ||
     listFirstClassMembers(manifest).some((member) => member.source === "host" || !!member.model) ||
-    manifest.ephemerals.some((profile) => !!profile.model);
+    manifest.ephemerals.some((profile) => !!profile.model || !!profile.allowedModels?.length);
 }
 
 /** The host half of a context: roster and model catalog, each failure recorded instead of thrown. */

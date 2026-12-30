@@ -42,9 +42,9 @@ function pause(resumeToken: string, approvalId = "approval"): LobsterEnvelope {
 describe("Lobster checkpoints", () => {
   it.each(["runner", "task", "project"])("refuses a changed direct %s under an earlier approval and still permits cancellation", async change => {
     const fixture = await setup();
-    const run = vi.fn(async () => ({
-      code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "done" }] } }), stderr: "",
-    }));
+    const run = vi.fn(async (argv: string[]) => argv[0] === "workboard"
+      ? { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" }
+      : { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "done" }] } }), stderr: "" });
     const options = { ...fixture, direct: true, approvals: { run } };
     const paused = await runSquadLobsterWorkflow(options);
     if (!paused.ok || !paused.requiresApproval) throw new Error(JSON.stringify(paused));
@@ -55,18 +55,18 @@ describe("Lobster checkpoints", () => {
     expect(await resumeSquadLobsterWorkflow({ ...options, token })).toMatchObject({
       ok: false, errors: [expect.stringMatching(/workflow has changed/i)],
     });
-    expect(run).not.toHaveBeenCalled();
+    expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toEqual([]);
     expect(await resumeSquadLobsterWorkflow({ ...options, token, cancel: true })).toMatchObject({ ok: true, status: "cancelled" });
   });
 
   it.each(["new", "replaced", "updated", "unchanged"])("checks the original Workboard approval binding (hold: %s)", async change => {
     const fixture = await setup();
-    const { workflow, manifest } = fixture;
+    const { workflow, manifest, stateDir } = fixture;
     const card = {
       id: "hold", status: "blocked", updatedAt: 1, labels: workflowCardLabels(workflow, "release", true),
       metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "release") } },
     };
-    const cards = change === "new" ? [] : [card];
+    const cards: Array<typeof card> = [];
     const run = async () => ({ code: 0, stdout: JSON.stringify({ cards }), stderr: "" });
     const ledger = openLedger(":memory:");
     const runtime = {
@@ -74,8 +74,30 @@ describe("Lobster checkpoints", () => {
       resumeToolRequest: vi.fn(async () => ({ ok: true })),
     };
     const options = { ...fixture, direct: false, approvals: { run, ledger }, runtime };
-    expect(await runSquadLobsterWorkflow(options)).toMatchObject({ ok: true, status: "needs_approval" });
-    if (change === "new") cards.push(card);
+    if (change === "new") {
+      expect(await runSquadLobsterWorkflow(options)).toMatchObject({ ok: true, status: "needs_approval" });
+      cards.push(card);
+    } else {
+      cards.push(card);
+      // Starting a new Lobster run while a Workboard hold is already open is refused.
+      expect(await runSquadLobsterWorkflow(options)).toMatchObject({ ok: false, errors: [expect.stringMatching(/unfinished Workboard run/i)] });
+      // Seed the checkpoint that was paused against this held card to verify resume binding checks.
+      const { createHash } = await import("node:crypto");
+      const { validateSquadPipeline } = await import("../../src/workflow/lobster/lobster-pipeline.js");
+      const { approvalBinding, approvalKey, workflowRevision, workflowRunState } = await import("../../src/workflow/workflow-run.js");
+      const validated = validateSquadPipeline(manifest, workflow, { direct: false });
+      if (!validated.ok) throw new Error(validated.errors.join("; "));
+      const pipelinePath = path.join(stateDir, "pipelines", `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`);
+      const state = workflowRunState(manifest, workflow, cards);
+      const binding = approvalKey(approvalBinding(workflow, state, "release"));
+      const cp = {
+        pipelinePath, gatewayUrl: "http://127.0.0.1:18789", squadId: manifest.id, workflowId: workflow.id,
+        revision: workflowRevision(workflow), projectPath: manifest.projects![0]!.path,
+        pendingSteps: ["release"], runNumber: state.run, binding, resumeToken: "first", approvalId: "approval",
+      };
+      await fs.mkdir(path.join(stateDir, "checkpoints"), { recursive: true });
+      await fs.writeFile(path.join(stateDir, "checkpoints", `${createHash("sha256").update("first").digest("hex")}.json`), JSON.stringify(cp));
+    }
     if (change === "replaced") card.id = "another";
     if (change === "updated") card.updatedAt++;
     const result = await resumeSquadLobsterWorkflow({ ...options, token: "first" });
@@ -183,21 +205,21 @@ describe("Lobster checkpoints", () => {
     );
     const ledger = openLedger(":memory:");
     try {
-      const run = vi.fn(async () => ({ code: 0, stdout: JSON.stringify({
-        status: "ok", result: { payloads: [{ text: "done" }] },
-      }), stderr: "" }));
+      const run = vi.fn(async (argv: string[]) => argv[0] === "workboard"
+        ? { code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" }
+        : { code: 0, stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "done" }] } }), stderr: "" });
       const options = { ...fixture, direct: true, approvals: { run, ledger } };
       const paused = await runSquadLobsterWorkflow(options);
       expect(paused).toMatchObject({ ok: true, status: "needs_approval" });
       if (!paused.ok || !paused.requiresApproval) throw new Error("Expected an approval checkpoint");
-      expect(run).toHaveBeenCalledTimes(1);
+      expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
       ledger.recordAgentRun({
         runId: "spent", member: "writer", squadId: "team", startedAt: Date.now() - 1000, endedAt: Date.now(),
         success: true, inputTokens: 20, outputTokens: 0, tokens: 20, calls: 1,
       });
       await expect(resumeSquadLobsterWorkflow({ ...options, token: paused.requiresApproval.resumeToken }))
         .resolves.toMatchObject({ ok: false, errors: [expect.stringMatching(/writer is over budget/)] });
-      expect(run).toHaveBeenCalledTimes(1);
+      expect(run.mock.calls.filter(([args]) => args[0] === "agent")).toHaveLength(1);
     } finally {
       ledger.close();
     }

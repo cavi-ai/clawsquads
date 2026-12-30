@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 
-import { coerceSecretRef, resolveSecretRefValues, resolveStateDir, type OpenClawPluginApi } from "../../../api.js";
+import { coerceSecretRef, resolveSecretRefValues, type OpenClawPluginApi } from "../../../api.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import type { AgentRunPort, LedgerStatus, WorkflowApprovalPort } from "../../ledger/ledger-types.js";
 import { squadBudgetRefusal } from "../../ledger/member-budget.js";
@@ -25,13 +25,14 @@ import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confi
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
-import { DIRECT_INTERRUPTED_MESSAGE } from "../direct/direct-state.js";
+import { DIRECT_INTERRUPTED_MESSAGE, readDirectRunCheckpointsForWorkflow } from "../direct/direct-state.js";
 import { directStepSessionKey, runDirectWorkflowStep } from "../direct/direct-runner.js";
 import { writeSquadPipelineFile } from "../pipeline-file.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, lobsterWorkflowCardKey, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
 import { loadWorkflowRun } from "../workflow-gates.js";
-import { approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, readBoardCards, workflowCardLabels, workflowRevision } from "../workflow-run.js";
-import { asRecord, fail, type Failure } from "../../values.js";
+import { activeLobsterMarkerPath, activeWorkflowRunConflict, approvalBinding, approvalKey, buildWorkflowStepCardSpec, heldApproval, openLobsterRunConflict, readBoardCards, requiresWorkflowBoardCheck, squadLobsterStateDir, withWorkflowRunLock, workflowCardLabels, workflowRevision } from "../workflow-run.js";
+import { workflowStartConflict } from "../workflow-revision.js";
+import { asRecord, fail, failureText, type Failure } from "../../values.js";
 
 const DEFAULT_GATEWAY_PORT = 18789;
 const DEFAULT_MAX_OUTPUT_BYTES = 512_000;
@@ -374,10 +375,6 @@ function directStepRegistry(
   };
 }
 
-function squadLobsterStateDir(squadId: string): string {
-  return path.join(resolveStateDir(), "clawsquads", "lobster", squadId);
-}
-
 function checkpointFile(stateDir: string, id: string): string {
   const key = createHash("sha256").update(id).digest("hex");
   return path.join(stateDir, "checkpoints", `${key}.json`);
@@ -423,6 +420,7 @@ async function recordCheckpoint(
 
 export type RunSquadLobsterOptions = GatewayInvokeOptions & {
   manifest: SquadManifest;
+  manifestPath?: string;
   registry?: Pick<SquadRegistry, "byMember">;
   workflow: SquadWorkflow;
   direct?: boolean;
@@ -497,41 +495,68 @@ export async function runSquadLobsterWorkflow(options: RunSquadLobsterOptions): 
       return fail("Direct Lobster workflows require the configured OpenClaw Gateway and command runner.");
     }
     const directRunKey = directRun ? randomUUID() : undefined;
-    let runNumber: number | undefined;
-    let binding: string | undefined;
-    if (!direct && validated.approvalSteps.length && options.approvals) {
-      if (!options.approvals.ledger || options.approvals.ledger.unavailable) {
+    const needsWorkboardApproval = !direct && validated.approvalSteps.length > 0 && Boolean(options.approvals);
+    if (needsWorkboardApproval) {
+      if (!options.approvals!.ledger || options.approvals!.ledger.unavailable) {
         return fail("The Workboard approval ledger is unavailable");
       }
       if (invoke.url !== resolveGatewayInvokeConfig({ ...options, gatewayUrl: undefined }).url) {
         return fail("Workflows with approval steps require the configured OpenClaw gateway");
       }
-      const boardPort = boardPortFor(options.manifest, { run: options.approvals.run, callGateway: options.approvals.callGateway, hostConfig: options.hostConfig, workboard: options.board });
-      const board = await readBoardCards(options.approvals.run, options.manifest.id, options.approvals.callGateway, { board: boardPort });
-      if (!board.ok) return fail(...board.errors);
-      const { state } = await loadWorkflowRun(options.manifest, options.workflow, board.cards);
-      if (state.stale) return fail(state.stale);
-      runNumber = state.run;
-      binding = approvalKey(approvalBinding(options.workflow, state, validated.approvalSteps[0]!));
     }
-    await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
-    await atomicWrite(pipelinePath, validated.yaml);
-    const registry = directRun && directRunKey
-      ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined, options.approvals?.callGateway)
-      : undefined;
-    const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
-    const envelope = await runtime.runToolRequest({
-      filePath: pipelinePath,
-      ...(options.args ? { args: options.args } : {}),
-      ctx,
+    const markerPath = activeLobsterMarkerPath(stateDir, options.workflow.id);
+    const claim = await withWorkflowRunLock(options.manifest.id, options.workflow.id, async () => {
+      const stale = await workflowStartConflict(options.manifest, options.manifestPath);
+      if (stale) return { ok: false as const, error: stale };
+      const openLobster = await openLobsterRunConflict(stateDir, options.manifest.id, options.workflow.id);
+      if (openLobster) return { ok: false as const, error: openLobster };
+      const checkBoard = options.board ?? directBoard ?? (options.approvals?.run
+        ? boardPortFor(options.manifest, { run: options.approvals.run, callGateway: options.approvals.callGateway, hostConfig: options.hostConfig, readOnly: true })
+        : resolveBoardAdapterId(options.manifest, options.hostConfig) === "internal"
+          ? boardPortFor(options.manifest, { run: async () => ({ code: 1, stdout: "", stderr: "unavailable" }), hostConfig: options.hostConfig, readOnly: true })
+          : undefined);
+      const board = checkBoard ? await checkBoard.listCards(options.manifest.id, { includeArchived: true, snapshot: true }).catch(() => undefined) : undefined;
+      if (needsWorkboardApproval && !board?.ok) return { ok: false as const, error: board ? board.errors.join("; ") : "The Workboard is unavailable" };
+      if (!board?.ok && requiresWorkflowBoardCheck(options.manifest, options.workflow, options.manifestPath, options.board ?? directBoard)) {
+        return { ok: false as const, error: "Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable.") };
+      }
+      const directCheckpoints = await readDirectRunCheckpointsForWorkflow(options.manifest, options.workflow);
+      const conflict = activeWorkflowRunConflict(options.manifest, options.workflow, board?.ok ? board.value : [], directCheckpoints);
+      if (conflict) return { ok: false as const, error: conflict };
+      let runNumber: number | undefined;
+      let binding: string | undefined;
+      if (needsWorkboardApproval && board?.ok) {
+        const { state } = await loadWorkflowRun(options.manifest, options.workflow, board.value);
+        if (state.stale) return { ok: false as const, error: state.stale };
+        runNumber = state.run;
+        binding = approvalKey(approvalBinding(options.workflow, state, validated.approvalSteps[0]!));
+      }
+      await atomicWrite(markerPath, JSON.stringify({ squadId: options.manifest.id, workflowId: options.workflow.id, ...executionOwner }), { mode: 0o600, dirMode: 0o700 });
+      return { ok: true as const, runNumber, binding };
     });
-    const result = normalizeEnvelope(envelope, pipelinePath);
-    await recordCheckpoint(stateDir, result, {
-      pipelinePath, gatewayUrl: invoke.url, squadId: options.manifest.id, workflowId: options.workflow.id,
-      revision, projectPath, pendingSteps: validated.approvalSteps, runNumber, binding,
-      ...(directRunKey ? { direct: true, directRunKey } : {}),
-    });
-    return result;
+    if (!claim.ok) return fail(claim.error);
+    try {
+      await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+      await atomicWrite(pipelinePath, validated.yaml);
+      const registry = directRun && directRunKey
+        ? directStepRegistry(options.manifest, options.workflow, directRun, directRunKey, options.registry, options.hostConfig, directBoard ? { board: directBoard, hostConfig: options.hostConfig } : undefined, options.approvals?.callGateway)
+        : undefined;
+      const ctx = buildContext({ ...invoke, cwd: path.dirname(pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
+      const envelope = await runtime.runToolRequest({
+        filePath: pipelinePath,
+        ...(options.args ? { args: options.args } : {}),
+        ctx,
+      });
+      const result = normalizeEnvelope(envelope, pipelinePath);
+      await recordCheckpoint(stateDir, result, {
+        pipelinePath, gatewayUrl: invoke.url, squadId: options.manifest.id, workflowId: options.workflow.id,
+        revision, projectPath, pendingSteps: validated.approvalSteps, runNumber: claim.runNumber, binding: claim.binding,
+        ...(directRunKey ? { direct: true, directRunKey } : {}),
+      });
+      return result;
+    } finally {
+      await fs.rm(markerPath, { force: true }).catch(() => undefined);
+    }
   } catch (error) {
     return { ...fail(formatErrorMessage(error)), pipelinePath };
   }

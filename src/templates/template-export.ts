@@ -28,7 +28,11 @@ const KEPT_BACKING_WHY = "Retained from exported squad.";
  * that package, relative to the export directory.
  */
 export function squadExportDocument(manifest: SquadManifest, packaged: ReadonlySet<string>): SquadExportDocument {
-  const model = (entry: { model?: string }) => (entry.model ? { model: entry.model, modelWhy: KEPT_MODEL_WHY } : {});
+  const model = (entry: { model?: string; allowedModels?: readonly string[] }) => ({
+    ...(entry.model ? { model: entry.model } : {}),
+    ...(entry.allowedModels?.length ? { allowedModels: [...entry.allowedModels] } : {}),
+    ...(entry.model || entry.allowedModels?.length ? { modelWhy: KEPT_MODEL_WHY } : {}),
+  });
   const member = (entry: SquadFirstClassMember): ProposalMember => {
     const domain = "domain" in entry ? entry.domain : undefined;
     const source = packaged.has(entry.id)

@@ -8,6 +8,7 @@ description: Design or improve an existing squad's workflow using its roster, Wo
 Use the squad's own tools and Workflows tab. Never edit files by hand. Members' plans, audit
 drafts and any change that removes an approval from a saved step require the operator's approval.
 The coordinator's other submissions are saved to the squad at once. Each step becomes a Workboard card.
+Follow [Canonical principles](../../docs/principles.md): automated proof everywhere, and human `approval` gates only for decisions the operator explicitly reserves.
 
 ## 1. Ask for the goal
 
@@ -37,9 +38,9 @@ on a step assigned to one of the squad's own standing members to run a profile f
 Prefer starting from a proven multi-agent workflow pattern (rather than isolated skills) when one
 fits the goal:
 
-- `plan-build-review` — plan -> research -> build -> review -> approval-gated sign-off
+- `plan-build-review` — plan -> research -> build -> review -> verified sign-off (plus `approval` gate if reserved by the operator)
 - `clip-ingest-synthesize` — librarian ingests clip -> researcher cross-checks -> coordinator brief
-- `mcp-creative-pipeline` — brief -> references -> scoped MCP passes -> QA -> approval-gated export
+- `mcp-creative-pipeline` — brief -> references -> scoped MCP passes -> QA -> verified export (plus `approval` gate if reserved by the operator)
 - `research-spec-implement-verify` — explore -> spec -> build -> verify
 - `bug-triage-bisect-fix` — triage -> repro -> targeted fix -> verify
 
@@ -51,8 +52,10 @@ For the stated goal, propose steps toward it. Each step:
   order and where steps could run in parallel. Keep independent downstream deliverables (such as a
   master edit and derivative cutdowns) in parallel waves when both consume the same upstream
   artifacts instead of serializing them unnecessarily.
-- Adds optional `approval: { prompt: "..." }` on risky, destructive, or publish steps so Lobster
-  pauses for human review before proceeding.
+- Uses automated proof everywhere (independent verification, positive/negative checks, and post-action
+  readback) and adds `approval: { prompt: "..." }` ONLY for decisions the operator explicitly
+  reserves so Lobster pauses only where human judgment was ordered (see
+  [Canonical principles](../../docs/principles.md)).
 - Names every handoff in the producer's `outputs` and the consumer's `inputs`. Include each producer
   directly in `needs`. On OpenShell, names under the team root are logical paths. Attach text up
   to 256 KiB with `workboard_attachment_add`. Read the relative name with `squad_handoff` on the
@@ -68,7 +71,7 @@ Pick one change. Keep the brief, inputs, tools and rubric fixed for the comparis
 
 | Evidence | Change to review | Check on the next run |
 |---|---|---|
-| A step was sent back twice | Review the Workshop suggestion for an independent reviewer or an approval gate. Preserve the original downstream dependencies. | Compare first-pass acceptance, returns and added time. |
+| A step was sent back twice | Review the Workshop suggestion for an independent automated reviewer (or an operator-reserved approval gate if human judgment is required). Preserve the original downstream dependencies. | Compare first-pass acceptance, returns and added time. |
 | Three runs repeat the same handoffs | Review the suggested sequence in Workflows. Name the required artifacts and add final sign-off. | Count manual handoffs and verified outputs. |
 | A reviewer repeats a correction | In Skill Workshop, teach only the affected member the correction and an explicit verification step. Confirm the saved revision. | Check the same mistake and restore the prior skill if it recurs. |
 | One routine step dominates time or tokens | Ask whether the operator wants a local model. Compare one allowed model in the member's settings. | Check quality first, then time and tokens. Restore the original model on regression. |
@@ -109,8 +112,10 @@ Do not invent CLI flags for `clawsquads status` beyond `--manifest`, `--squad`, 
 
 ### Acceptance and validation contract
 
-Use this contract for publishing, destructive actions, and changes to rosters, model routing, or
-permissions. Put the checks in step `notes` and use `approval.prompt` to tell the operator what to
+Use automated proof everywhere (independent validation, evidence digests, and post-action readback)
+for publishing, destructive actions, and changes to rosters, model routing, or permissions. Put the
+checks in step `notes`. Add `approval.prompt` ONLY when the operator explicitly reserves human
+approval for that decision; when reserved, use `approval.prompt` to tell the operator what to
 review. These checks are run procedures, not automatic guarantees.
 
 - **Independent validation:** Use a validator that did not produce the candidate and works in a
@@ -179,8 +184,9 @@ When the operator asks what the squad should turn into a workflow, start from wh
 2. Read one in full: `openclaw clawsquads workshop show --squad <squad-id> --id <item-id> --json`.
    `why` is the reason, `evidence` the cards, files or skills it rests on, `workflow` the whole
    workflow, and `diff` the change against the workflow the squad has now.
-3. Check it against the roster (step 3): every runner still fits its step, and a step a person must
-   decide carries an `approval` prompt. Change what does not fit.
+3. Check it against the roster (step 3) and [Canonical principles](../../docs/principles.md): every
+   runner still fits its step, automated proof verifies outcomes, and ONLY steps with a decision the
+   operator explicitly reserves carry an `approval` prompt. Change what does not fit.
 4. Submit your version with `squad_workflow_propose` (step 5) and tell the operator which evidence it
    rests on.
 

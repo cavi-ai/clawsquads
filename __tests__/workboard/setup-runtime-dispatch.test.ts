@@ -77,7 +77,9 @@ describe("restricted Workboard dispatch", () => {
 
   it("retains partial dispatch counts and explains the failed starts", async () => {
     const { deps, run } = fixture();
-    run.mockResolvedValue(ok(JSON.stringify({ started: ["other"], startFailures: [{ cardId: "plan-card", error: refusal }] })));
+    run.mockImplementation(async (args) => (args[1] === "list"
+      ? ok(JSON.stringify({ cards: [] }))
+      : ok(JSON.stringify({ started: ["other"], startFailures: [{ cardId: "plan-card", error: refusal }] }))));
     expect(await runPanelAction(deps, "dispatch", { confirm: true })).toMatchObject({
       ok: true, started: 1, failures: 1, diagnostic: expect.stringMatching(guidance),
     });

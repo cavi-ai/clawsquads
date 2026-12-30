@@ -40,6 +40,7 @@ export function openNotificationState(db: DatabaseSync) {
     FROM gate_prompts
     WHERE approval IS NOT NULL AND expires > ? AND json_valid(binding) AND json_extract(binding, '$[0]') = ?
   `);
+  const registering = new Map<string, Promise<void>>();
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
   const watch = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'card:*' LIMIT 1");
   const watchDirect = db.prepare("SELECT 1 FROM notice_targets WHERE board = ? AND ref GLOB 'direct:*' LIMIT 1");
@@ -127,6 +128,18 @@ export function openNotificationState(db: DatabaseSync) {
           ...(typeof row.requested_at === "number" ? { requestedAt: row.requested_at } : {}) });
       }
       return { byBinding, taskIds: new Set<string>() };
+    },
+    async waitForPromptRegistrations(bindings: string[]) {
+      await Promise.all(bindings.map((binding) => registering.get(binding)));
+    },
+    async registerPrompt<T>(binding: string, register: () => Promise<T>): Promise<T> {
+      const request = Promise.resolve().then(register);
+      registering.set(binding, request.then(() => undefined, () => undefined));
+      try {
+        return await request;
+      } finally {
+        registering.delete(binding);
+      }
     },
     reserve(binding: string, expires: number, now: number) {
       // An interrupted request may have reached the host. Allow a single retry only after it expires.
