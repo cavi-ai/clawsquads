@@ -228,4 +228,25 @@ describe("Host role inference & hybrid Squad Creation", () => {
     expect(created.manifest.specialists.find((s) => s.id === "mkt-hybrid-strategist")?.identity?.name).toBe("Kira");
     expect(created.manifest.specialists.find((s) => s.id === "mkt-hybrid-strategist")?.model).toBe("ollama/qwen3:8b");
   });
+
+  it("rewrites specialist delegates when hostOverrides replaces a delegated specialist id", async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-hybrid-del-")));
+    roots.push(root);
+    const registry = createSquadRegistry({ squadsDir: path.join(root, "squads") });
+    const run = async (args: string[]) => {
+      if (args[0] === "agents") {
+        return { code: 0, stderr: "", stdout: JSON.stringify([{ id: "my-mixer", workspace: "/ws/mixer" }]) };
+      }
+      return { code: 0, stderr: "", stdout: "{}" };
+    };
+    const created = await createSquad(
+      { registry, run, hostConfig: { agents: { entries: { "my-mixer": { workspace: "/ws/mixer" } } }, plugins: { entries: { openshell: { enabled: true } } } } },
+      { id: "ms-hybrid", preset: "media-studio", hostOverrides: { mixer: "my-mixer" } },
+    );
+    expect(created.ok ? [] : created.errors).toEqual([]);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.manifest.specialists.some((s) => s.delegates?.includes("my-mixer"))).toBe(true);
+    expect(created.manifest.specialists.some((s) => s.delegates?.includes("ms-hybrid-mixer"))).toBe(false);
+  });
 });

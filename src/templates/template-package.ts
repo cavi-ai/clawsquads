@@ -104,10 +104,11 @@ function resolveAvatarSourcePath(memberId: string, avatar: string, manifestDir: 
 
 export type MemberAvatar =
   | { kind: "data"; avatarValue: string }
+  | { kind: "url"; avatarValue: string }
   | { kind: "file"; avatarValue: string; assetPath: string; sourcePath: string };
 
 /**
- * Resolves one member's `identity.avatar`: a data URI passes through unchanged; a file path is
+ * Resolves one member's `identity.avatar`: a data URI or https URL passes through unchanged; a file path is
  * validated (confined to `manifestDir`, exists, allowed extension, size within the upstream limit)
  * and mapped to the package-relative asset and workspace paths it ships under. A bad file is a
  * thrown error naming the member and the resolved path, never a silent drop.
@@ -115,6 +116,9 @@ export type MemberAvatar =
 export function resolveMemberAvatar(memberId: string, avatar: string, manifestDir: string | undefined): MemberAvatar {
   if (AVATAR_DATA_URI_PATTERN.test(avatar)) {
     return { kind: "data", avatarValue: avatar };
+  }
+  if (/^https:\/\//i.test(avatar)) {
+    return { kind: "url", avatarValue: avatar };
   }
   const bundled = resolveBundledPortrait(avatar);
   const candidatePath = bundled ?? resolveAvatarSourcePath(memberId, avatar, manifestDir);

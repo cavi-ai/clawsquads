@@ -86,6 +86,7 @@ function locateAvatarSource(
   const bundled = portrait ? resolveBundledPortrait(portrait) : undefined;
   if (manifestAvatar !== undefined && !bundled) {
     if (manifestAvatar.startsWith("data:")) return { kind: "data", value: manifestAvatar };
+    if (/^https:\/\//i.test(manifestAvatar)) return { kind: "url", url: manifestAvatar };
     const manifestDir = path.resolve(path.dirname(manifestPath));
     const resolved = path.isAbsolute(manifestAvatar) ? path.resolve(manifestAvatar) : path.resolve(manifestDir, manifestAvatar);
     let withinBoundary = isWithinDir(manifestDir, resolved);

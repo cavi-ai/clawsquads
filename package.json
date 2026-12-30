@@ -76,8 +76,8 @@
   "pnpm": {
     "overrides": {
       "linkedom@0.18.15>htmlparser2": "12.0.0",
-      "openclaw@2026.12.15>minimatch": "11.0.20",
-      "openclaw@2026.12.15>parse5": "8.1.1"
+      "openclaw@2026.12.15>parse5": "8.1.1",
+      "minimatch": "11.0.31"
     }
   }
 }

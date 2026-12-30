@@ -116,6 +116,17 @@ describe("usesOpenShell and usesOpenShellHandoff", () => {
     expect(usesOpenShellHandoff(manifest, { agents: { entries: { "shared-os": { sandbox: { mode: "all", backend: "docker" } } } } }, flow)).toBe(false);
     expect(usesOpenShellHandoff(manifest, { agents: { entries: { "shared-os": { sandbox: { mode: "all", backend: "openshell" } } } } }, { id: "other", steps: [{ id: "s1", title: "Step", runner: "lead" }] })).toBe(false);
   });
+
+  it("usesOpenShell detects host-attached OpenShell members even when manifest.sandbox.enabled is false", () => {
+    const manifest = base({
+      sandbox: { enabled: false },
+      specialists: [{ id: "attached-os", source: "host", role: "builder", domain: "ops" }],
+    });
+    const hostWithOs = { agents: { entries: { "attached-os": { sandbox: { mode: "all", backend: "openshell" } } } } };
+    const hostWithoutOs = { agents: { entries: { "attached-os": { sandbox: { mode: "off" } } } } };
+    expect(usesOpenShell(manifest, hostWithOs)).toBe(true);
+    expect(usesOpenShell(manifest, hostWithoutOs)).toBe(false);
+  });
 });
 
 describe("openshellPlugin", () => {

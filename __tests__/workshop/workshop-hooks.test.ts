@@ -220,4 +220,21 @@ describe("registerSkillWorkshopHooks", () => {
     expect(logs.join("\n")).toContain("squad-alpha");
     expect(logs.join("\n")).toContain("squad-beta");
   });
+
+  it("appends newly created workspace skills to the owning member's latest stamp", async () => {
+    const store = await tempLedger();
+    store.recordStamp({ member: "atlas", at: 1, skills: [{ name: "existing", sha256: "e1" }] });
+    store.recordStamp({ member: "vale", at: 1, skills: [{ name: "existing", sha256: "e2" }] });
+
+    const { hooks } = harness([manifest()], store);
+    hooks.get("skill_changed")!(
+      changedEvent({ action: "created", after: { ...artifact("brand-new", "new-sha"), source: "openclaw-workspace" } }),
+      { workspaceDir: "/srv/a/private/atlas" },
+    );
+    expect(store.latestStamp("atlas")?.skills).toEqual([
+      { name: "brand-new", sha256: "new-sha" },
+      { name: "existing", sha256: "e1" },
+    ]);
+    expect(store.latestStamp("vale")?.skills).toEqual([{ name: "existing", sha256: "e2" }]);
+  });
 });

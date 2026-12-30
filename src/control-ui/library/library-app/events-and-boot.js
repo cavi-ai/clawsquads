@@ -68,13 +68,13 @@ document.addEventListener("keydown", function (ev) {
     renderLibraryReader();
     return;
   }
-  var typing = ev.target && ev.target.matches && ev.target.matches("input, textarea, select, [contenteditable]");
+  var typing = ev.target && ev.target.closest && ev.target.closest("input, textarea, select, [contenteditable]");
   if ((ev.key === "m" || ev.key === "M") && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !typing && (inView || ev.target === document.body)) {
     ev.preventDefault();
     libraryToggleMatrix();
     return;
   }
-  if (ev.key === "/" && (inView || ev.target === document.body)) {
+  if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !typing && (inView || ev.target === document.body)) {
     ev.preventDefault();
     var input = document.querySelector("[data-lib-search]");
     if (input) input.focus();

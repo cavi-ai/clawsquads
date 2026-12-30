@@ -137,13 +137,79 @@ export function normalizeRuntimeToolName(tool: string): string {
   return RUNTIME_TOOL_ALIASES.get(name) ?? name;
 }
 
+export const TOOL_SEARCH_CONTROL_TOOLS: ReadonlySet<string> = new Set([
+  "tool_search",
+  "tool_describe",
+  "tool_call",
+  "dispatch_action",
+]);
+
+export function normalizeMcpToolName(raw: string): string {
+  const lowered = normalizeRuntimeToolName(raw);
+  if (lowered.startsWith("mcp__")) {
+    const rest = lowered.slice(5);
+    if (rest.includes("__")) return rest;
+  }
+  return lowered;
+}
+
+export function matchesToolPattern(toolName: string, pattern: string): boolean {
+  const name = normalizeMcpToolName(toolName);
+  const pat = normalizeMcpToolName(pattern);
+  if (!name || !pat) return false;
+  if (pat === "*" || name === pat) return true;
+  if (!pat.includes("*")) return false;
+  const escaped = pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`).test(name);
+}
+
+export const matchesAnyToolPattern = (toolName: string, patterns: readonly string[] | undefined): boolean =>
+  Boolean(patterns?.some((pattern) => matchesToolPattern(toolName, pattern)));
+
+export const allowsMcpTools = (patterns: readonly string[] | undefined): boolean =>
+  Boolean(patterns?.some((p) => p.includes("__") || p.trim() === "*"));
+
+export function expandMcpToolNames(list: readonly string[]): string[] {
+  return [...new Set(list.filter((entry) => entry.trim().length > 0).flatMap((entry) => {
+    const bare = normalizeMcpToolName(entry);
+    return bare.includes("__") ? [entry, bare, `mcp__${bare}`] : [entry];
+  }))];
+}
+
+export function scopedPromptTools(allow: readonly string[], deny: readonly string[] | undefined): string[] {
+  const kept = allow.filter((entry) => !matchesAnyToolPattern(entry, deny));
+  if (allowsMcpTools(kept)) {
+    for (const control of TOOL_SEARCH_CONTROL_TOOLS) {
+      if (!matchesAnyToolPattern(control, deny)) kept.push(control);
+    }
+  }
+  return expandMcpToolNames(kept);
+}
+
+/** Expands MCP entries and adds discovery/proxy control tools for allowlists that permit MCP. */
+export function expandAllowlistWithMcp(allow: readonly string[], deny: readonly string[] | undefined): string[] {
+  const active = allow.filter((entry) => !matchesAnyToolPattern(entry, deny));
+  const out = [...allow];
+  if (allowsMcpTools(active)) {
+    for (const control of TOOL_SEARCH_CONTROL_TOOLS) {
+      if (!matchesAnyToolPattern(control, deny)) out.push(control);
+    }
+  }
+  return expandMcpToolNames(out);
+}
+
 export function runtimeLaneToolGrants(profiles: readonly SquadEphemeral[]): string[] {
-  const tools = profiles
-    .filter((profile) => !hasEphemeralBacking(profile))
-    .flatMap((profile) => profile.tools?.allow ?? [])
-    .map(normalizeRuntimeToolName);
   // Lane rules match tool names and patterns, while OpenClaw expands group selectors.
-  return [...new Set(tools.filter((tool) => tool && !tool.startsWith("group:")))];
+  return [...new Set(
+    profiles
+      .filter((profile) => !hasEphemeralBacking(profile))
+      .flatMap((profile) => {
+        const allow = (profile.tools?.allow ?? [])
+          .map(normalizeRuntimeToolName)
+          .filter((tool) => tool && !tool.startsWith("group:"));
+        return allow.length ? scopedPromptTools(allow, profile.tools?.deny) : [];
+      }),
+  )];
 }
 
 export function resolveEphemeralProfiles(manifest: SquadManifest): ResolvedEphemeralProfile[] {

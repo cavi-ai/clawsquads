@@ -13,7 +13,7 @@ import { backingCollision, listEphemeralBackings } from "../profiles/ephemeral/e
 import { recordOrEmpty } from "../values.js";
 
 /** A data URI or an https URL passes straight through to a provisioned member's host identity. */
-const AVATAR_REMOTE_RE = /^(data:|https:\/\/)/;
+const AVATAR_REMOTE_RE = /^(data:|https:\/\/)/i;
 
 export type MemberTier = "coordinator" | "specialist" | "ephemeral";
 

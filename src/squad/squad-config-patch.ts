@@ -17,6 +17,7 @@ import { BIND_ALLOWLIST_KEY } from "../host/host-config-schema.js";
 import { configuredModel, setAgentPrimary } from "../host/catalog/model-catalog.js";
 import { effortToThinking, type ThinkingLevel } from "../manifest/squad-manifest.js";
 import { backingIdsForMember } from "../profiles/ephemeral/ephemeral-backing.js";
+import { expandAllowlistWithMcp } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { SquadConfiguredAction } from "./lifecycle/squad-plan.js";
 import { COORDINATOR_DASHBOARD_TOOLS, COORDINATOR_GRANTED_TOOLS, MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS } from "./squad-tools.js";
 
@@ -28,18 +29,21 @@ function dedupe(list: readonly string[]): string[] {
 /** The agent-level and sandbox-level tool blocks for one member, in whichever shape its loadout needs. */
 function memberTools(action: SquadConfiguredAction, grant: readonly string[], sandboxed: boolean): SquadMemberConfigEntry["tools"] {
   const allow = action.tools?.allow;
+  const deny = action.tools?.deny?.length ? [...action.tools.deny] : undefined;
   if (!allow) {
     return {
       alsoAllow: [...grant],
-      ...(sandboxed ? { sandbox: { tools: { alsoAllow: [...grant, ...MEMORY_HOST_TOOLS] } } } : {}),
+      ...(deny ? { deny } : {}),
+      ...(sandboxed ? { sandbox: { tools: { alsoAllow: [...grant, ...MEMORY_HOST_TOOLS], ...(deny ? { deny: [...deny] } : {}) } } } : {}),
     };
   }
-  const deny = [...(action.tools?.deny ?? [])];
+  const expanded = expandAllowlistWithMcp(allow, action.tools?.deny);
+  const fullDeny = deny ?? [];
   return {
     profile: "full",
-    allow: dedupe([...allow, ...grant]),
-    deny,
-    ...(sandboxed ? { sandbox: { tools: { allow: dedupe([...allow, ...grant, ...MEMORY_HOST_TOOLS]), deny: [...deny] } } } : {}),
+    allow: dedupe([...expanded, ...grant]),
+    deny: fullDeny,
+    ...(sandboxed ? { sandbox: { tools: { allow: dedupe([...expanded, ...grant, ...MEMORY_HOST_TOOLS]), deny: [...fullDeny] } } } : {}),
   };
 }
 
@@ -442,18 +446,21 @@ export function applyMemberConfigPatch(
     if (entry.thinkingDefault !== undefined) target.thinkingDefault = entry.thinkingDefault;
     const attached = Boolean(options.attachedIds?.has(id));
     const tools = (target.tools ??= {});
-    const changes = attached ? attachedToolChanges(draft) : {};
+    const changes = attachedToolChanges(draft);
     const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
     const change: AttachedToolChange = {};
     if (attached) {
       change.agent = applyAttachedToolPolicy("agent", tools, entry.tools, previous?.agent, { deny: draft.tools?.deny });
     } else {
+      undoAttachedToolPolicy(tools, previous?.agent, { deny: draft.tools?.deny });
       clearOwnedToolsShape(tools);
       if (entry.tools.alsoAllow) tools.alsoAllow = [...entry.tools.alsoAllow];
       if (entry.tools.allow) {
         tools.profile = "full";
         tools.allow = [...entry.tools.allow];
         tools.deny = [...(entry.tools.deny ?? [])];
+      } else if (entry.tools.deny?.length) {
+        change.agent = applyAttachedToolPolicy("agent", tools, { deny: entry.tools.deny }, undefined, { deny: draft.tools?.deny });
       }
     }
     if (entry.subagents) {
@@ -515,14 +522,19 @@ export function applyMemberConfigPatch(
         if (!Object.keys(policy).length) delete sandboxTools.tools;
         if (!Object.keys(sandboxTools).length) delete tools.sandbox;
       } else {
+        undoAttachedToolPolicy(policy, previous?.sandbox, draft.tools?.sandbox?.tools);
         if (layer.alsoAllow) policy.alsoAllow = [...layer.alsoAllow];
         if (layer.allow) {
           policy.allow = [...layer.allow];
           policy.deny = [...(layer.deny ?? [])];
+        } else if (layer.deny?.length) {
+          change.sandbox = applyAttachedToolPolicy("sandbox", policy, { deny: layer.deny }, undefined, draft.tools?.sandbox?.tools);
         }
+        if (!Object.keys(policy).length) delete sandboxTools.tools;
+        if (!Object.keys(sandboxTools).length) delete tools.sandbox;
       }
     }
-    if (attached) recordAttachedToolChange(draft, id, change);
+    recordAttachedToolChange(draft, id, change);
     if (entry.memory) {
       const memory = (target.memory ??= {});
       const search = (memory.search ??= {});
@@ -625,9 +637,9 @@ export function removeMemberConfigPatch(
       }
     }
     const tools = target.tools;
+    const changes = attachedToolChanges(draft);
+    const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
     if (attached) {
-      const changes = attachedToolChanges(draft);
-      const previous = Object.hasOwn(changes, id) ? changes[id] : undefined;
       if (tools) {
         undoAttachedToolPolicy(tools, previous?.agent, { deny: draft.tools?.deny });
         const sandboxPolicy = tools.sandbox?.tools;
@@ -641,9 +653,11 @@ export function removeMemberConfigPatch(
       recordAttachedToolChange(draft, id, {});
       continue;
     }
+    if (previous) recordAttachedToolChange(draft, id, {});
     if (!tools) {
       continue;
     }
+    undoAttachedToolPolicy(tools, previous?.agent, { deny: draft.tools?.deny });
     const narrow = isNarrowTools(tools);
     delete tools.alsoAllow;
     if (narrow) {
@@ -653,6 +667,7 @@ export function removeMemberConfigPatch(
     }
     const policy = tools.sandbox?.tools;
     if (policy) {
+      undoAttachedToolPolicy(policy, previous?.sandbox, draft.tools?.sandbox?.tools);
       delete policy.alsoAllow;
       if (narrow) {
         delete policy.allow;

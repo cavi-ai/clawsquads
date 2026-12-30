@@ -157,7 +157,6 @@ export function hasSharedBind(
 
 /** Attachments retain the host's settings even when they differ from the squad. */
 export function usesOpenShell(manifest: SquadManifest, hostConfig: unknown): boolean {
-  if (!manifest.sandbox.enabled) return false;
   const managed = managedUsesOpenShell(manifest, hostConfig);
   if (managed && manifest.ephemerals.some(requiresEphemeralBacking)) return true;
   return listFirstClassMembers(manifest).some((member) => {

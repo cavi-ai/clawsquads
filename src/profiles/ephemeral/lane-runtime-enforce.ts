@@ -12,7 +12,17 @@ import { isCodeModeControlCall } from "../../host/code-mode.js";
 import { ephemeralSpawnIssue, type SquadEphemeral, type SquadFirstClassMember, type SquadManifest, type ToolArgRule } from "../../manifest/squad-manifest.js";
 import { memberToolGrants } from "../../squad/squad-config-patch.js";
 import { findNativeAgentClaim } from "../../squad/squad-registry.js";
-import { normalizeRuntimeToolName } from "./ephemeral-profile.js";
+import {
+  TOOL_SEARCH_CONTROL_TOOLS,
+  allowsMcpTools as allowsMcp,
+  matchesAnyToolPattern,
+  matchesToolPattern,
+  normalizeMcpToolName,
+  normalizeRuntimeToolName,
+  scopedPromptTools,
+} from "./ephemeral-profile.js";
+
+export { TOOL_SEARCH_CONTROL_TOOLS, matchesToolPattern };
 
 const PENDING_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING = 256;
@@ -24,13 +34,6 @@ const SCOPED_LANE_LABEL = /^clawsquads-lane:([a-z0-9-]+)\/([a-z0-9-]+)(?: — |$
 /** Native children use the subagent key space, apart from Workboard's own card sessions. */
 export const isSpawnedRun = (sessionKey: string | undefined): boolean => /(?:^|:)subagent:(?!workboard-)/i.test(sessionKey ?? "");
 
-export const TOOL_SEARCH_CONTROL_TOOLS: ReadonlySet<string> = new Set([
-  "tool_search",
-  "tool_describe",
-  "tool_call",
-  "dispatch_action",
-]);
-
 const PROXY_EXECUTION_TOOLS: ReadonlySet<string> = new Set([
   "dispatch_action",
   "tool_call",
@@ -38,25 +41,6 @@ const PROXY_EXECUTION_TOOLS: ReadonlySet<string> = new Set([
 
 const isProxyExecutionTool = (toolName: string): boolean =>
   PROXY_EXECUTION_TOOLS.has(normalizeRuntimeToolName(toolName));
-
-function normalizeMcpToolName(raw: string): string {
-  const lowered = normalizeRuntimeToolName(raw);
-  if (lowered.startsWith("mcp__")) {
-    const rest = lowered.slice(5);
-    if (rest.includes("__")) return rest;
-  }
-  return lowered;
-}
-
-export function matchesToolPattern(toolName: string, pattern: string): boolean {
-  const name = normalizeMcpToolName(toolName);
-  const pat = normalizeMcpToolName(pattern);
-  if (!name || !pat) return false;
-  if (pat === "*" || name === pat) return true;
-  if (!pat.includes("*")) return false;
-  const escaped = pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`).test(name);
-}
 
 export function toolPatternsOverlap(left: string, right: string): boolean {
   const a = normalizeMcpToolName(left);
@@ -73,32 +57,7 @@ export function toolPatternsOverlap(left: string, right: string): boolean {
     (aSuffix.endsWith(bSuffix) || bSuffix.endsWith(aSuffix));
 }
 
-const matchesAny = (toolName: string, patterns: readonly string[] | undefined): boolean =>
-  Boolean(patterns?.some((pattern) => matchesToolPattern(toolName, pattern)));
-
-const allowsMcp = (patterns: readonly string[] | undefined): boolean =>
-  Boolean(patterns?.some((p) => p.includes("__") || p.trim() === "*"));
-
-function dedupeTools(list: readonly string[]): string[] {
-  return [...new Set(list.filter((entry) => entry.trim().length > 0))];
-}
-
-function expandPromptToolNames(list: readonly string[]): string[] {
-  return dedupeTools(list.flatMap((entry) => {
-    const bare = normalizeMcpToolName(entry);
-    return bare.includes("__") ? [entry, bare, `mcp__${bare}`] : [entry];
-  }));
-}
-
-function scopedPromptTools(allow: readonly string[], deny: readonly string[] | undefined): string[] {
-  const kept = allow.filter((entry) => !matchesAny(entry, deny));
-  if (allowsMcp(kept)) {
-    for (const control of TOOL_SEARCH_CONTROL_TOOLS) {
-      if (!matchesAny(control, deny)) kept.push(control);
-    }
-  }
-  return expandPromptToolNames(kept);
-}
+const matchesAny = matchesAnyToolPattern;
 
 export type ActiveLane = { squadId: string; profileId: string; agentId?: string };
 export type LaneSpawnRequest = { requesterSessionKey: string; targetAgentId: string; squadId: string; profileId: string; label: string };

@@ -198,25 +198,31 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   });
   if (!asked.ok) return failed(failureText(asked));
   const review = asked.data;
-  const reviewed = save({
-    state: review.verdict === "pass" ? "passed" : "changes",
+  const nextRound = (row.rounds ?? 0) + (review.verdict === "changes" ? 1 : 0);
+  const nextRow = {
+    state: review.verdict === "pass" ? ("passed" as const) : ("changes" as const),
     priority: review.priority,
     summary: review.summary,
     comments: review.comments,
     files: diff.value.files,
     reviewer: model,
     reviewedHead: head,
-    rounds: (row.rounds ?? 0) + (review.verdict === "changes" ? 1 : 0),
+    rounds: nextRound,
     error: undefined,
     failedState: undefined,
-  });
-  if (review.verdict === "pass") return { ok: true, row: reviewed };
-
-  if (typeof card.updatedAt !== "number") {
-    deps.ledger.saveCardBranch({ ...reviewed, error: "Workboard did not report the review card's revision, so the card was not sent back.", failedState: await branch.settledHead() });
-    return fail("Workboard did not report the review card's revision.");
+  };
+  if (review.verdict === "pass") {
+    return { ok: true, row: save(nextRow) };
   }
-  const sentBack = `sent back, round ${reviewed.rounds} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then call workboard_complete again.`;
+
+  const returnFailed = async (error: string) => {
+    deps.ledger.saveCardBranch({ ...row, error, failedState: await branch.settledHead(), updatedAt: now() });
+    return fail(error);
+  };
+  if (typeof card.updatedAt !== "number") {
+    return returnFailed("Workboard did not report the review card's revision, so the card was not sent back.");
+  }
+  const sentBack = `sent back, round ${nextRound} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then call workboard_complete again.`;
   const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];
   const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
   const { adapterId, port } = resolveBoardPort(manifest, {
@@ -228,9 +234,9 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
     : undefined;
   const returned = await returnCardWithNotes(port, { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
   if (!returned.ok) {
-    deps.ledger.saveCardBranch({ ...reviewed, error: `the card was not sent back: ${failureText(returned)}`, failedState: await branch.settledHead() });
-    return fail(...returned.errors);
+    return returnFailed(`the card was not sent back: ${failureText(returned)}`);
   }
+  const reviewed = save(nextRow);
   deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: row.member, decision: "sent-back", note: review.summary, at: now() });
   const restarted = adapterId !== "openclaw"
     ? await port.startCard(row.cardId)

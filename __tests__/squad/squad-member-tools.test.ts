@@ -15,6 +15,7 @@ import {
 } from "../../src/squad/squad-config-patch.js";
 import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { runtimeLaneToolGrants } from "../../src/profiles/ephemeral/ephemeral-profile.js";
 import { buildSquadPlan, type SquadAttachAction, type SquadTemplateAction } from "../../src/squad/lifecycle/squad-plan.js";
 import { MEMBER_GRANTED_TOOLS, MEMORY_HOST_TOOLS, SQUAD_TOOL_NAMES, WORKBOARD_WORKER_TOOLS } from "../../src/squad/squad-tools.js";
 
@@ -112,9 +113,65 @@ describe("config patch: narrow member", () => {
     expect(tools).not.toHaveProperty("alsoAllow");
   });
 
-  it("keeps today's additive alsoAllow patch for a member without tools.allow, even with a deny list", () => {
-    const patch = buildMemberConfigPatch([attach({ tools: { deny: ["exec"] } })]);
-    expect(patch.agents.entries.vale?.tools).toEqual({ alsoAllow: [...MEMBER_GRANTED_TOOLS] });
+  it("carries tools.deny alongside additive alsoAllow for members without tools.allow", () => {
+    const attached = buildMemberConfigPatch([attach({ tools: { deny: ["exec"] } })]);
+    expect(attached.agents.entries.vale?.tools).toEqual({ alsoAllow: [...MEMBER_GRANTED_TOOLS], deny: ["exec"] });
+
+    const managed = buildMemberConfigPatch([template({ sharedMountConfig, tools: { deny: ["exec"] } })]);
+    expect(managed.agents.entries.atlas?.tools).toEqual({
+      alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard"],
+      deny: ["exec"],
+      sandbox: { tools: { alsoAllow: [...MEMBER_GRANTED_TOOLS, "lobster", "dashboard", ...MEMORY_HOST_TOOLS], deny: ["exec"] } },
+    });
+
+    const draft: HostConfigDraft = { agents: { entries: {} } };
+    applyMemberConfigPatch(draft, managed);
+    expect(draft.agents?.entries?.atlas?.tools?.deny).toEqual(["exec"]);
+    expect(draft.agents?.entries?.atlas?.tools?.sandbox?.tools?.deny).toEqual(["exec"]);
+
+    // Switching deny-only -> open removes plugin-owned deny while keeping operator-authored deny.
+    const withOp: HostConfigDraft = {
+      agents: { entries: { atlas: { tools: { deny: ["browser"], sandbox: { tools: { deny: ["browser"] } } } } } },
+    };
+    applyMemberConfigPatch(withOp, managed);
+    expect(withOp.agents?.entries?.atlas?.tools?.deny).toEqual(["browser", "exec"]);
+    expect(withOp.agents?.entries?.atlas?.tools?.sandbox?.tools?.deny).toEqual(["browser", "exec"]);
+    applyMemberConfigPatch(withOp, buildMemberConfigPatch([template({ sharedMountConfig })]));
+    expect(withOp.agents?.entries?.atlas?.tools?.deny).toEqual(["browser"]);
+    expect(withOp.agents?.entries?.atlas?.tools?.sandbox?.tools?.deny).toEqual(["browser"]);
+
+    // Removing a deny-only managed member drops plugin-owned deny and preserves operator-authored deny.
+    applyMemberConfigPatch(withOp, managed);
+    removeMemberConfigPatch(withOp, ["atlas"]);
+    expect(withOp.agents?.entries?.atlas?.tools).toEqual({
+      deny: ["browser"],
+      sandbox: { tools: { deny: ["browser"] } },
+    });
+    expect(withOp.plugins?.entries?.clawsquads?.config?.attachedToolChanges).toBeUndefined();
+  });
+
+  it("expands MCP tools and adds discovery/proxy control tools for narrow members and runtime-scoped lanes", () => {
+    const memberPatch = buildMemberConfigPatch([
+      template({ tools: { allow: ["read", "ableton__get_tempo", "ableton__bad"], deny: ["ableton__bad", "tool_describe"] } }),
+    ]);
+    expect(memberPatch.agents.entries.atlas?.tools.allow).toEqual(
+      expect.arrayContaining(["read", "ableton__get_tempo", "mcp__ableton__get_tempo", "tool_search", "tool_call", "dispatch_action"]),
+    );
+    expect(memberPatch.agents.entries.atlas?.tools.allow).not.toContain("tool_describe");
+
+    const directorPatch = buildMemberConfigPatch(
+      [template({ tools: { allow: ["read", "sessions_spawn"] } })],
+      {
+        runtimeLaneTools: () => runtimeLaneToolGrants([
+          { id: "daw", purpose: "DAW", tools: { allow: ["ableton__get_tempo", "ableton__bad"], deny: ["ableton__bad", "tool_describe"] } },
+        ]),
+      },
+    );
+    expect(directorPatch.agents.entries.atlas?.tools.allow).toEqual(
+      expect.arrayContaining(["ableton__get_tempo", "mcp__ableton__get_tempo", "tool_search", "tool_call", "dispatch_action"]),
+    );
+    expect(directorPatch.agents.entries.atlas?.tools.allow).not.toContain("ableton__bad");
+    expect(directorPatch.agents.entries.atlas?.tools.allow).not.toContain("tool_describe");
   });
 
   it("carries the manifest's loadout through the real plan into the patch", () => {

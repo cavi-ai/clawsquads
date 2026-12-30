@@ -138,6 +138,18 @@ describe("template export", () => {
       kind: "file",
       sourcePath: insidePng,
     });
+    const remoteUrl = "https://cdn.example.com/avatar?id=member-one";
+    expect(resolveMemberAvatar("member-one", remoteUrl, manifestDir)).toEqual({
+      kind: "url",
+      avatarValue: remoteUrl,
+    });
+    const exportedRemote = await exportSquadTemplates(
+      manifestFor(root, { coordinator: { id: "member-one", identity: { avatar: remoteUrl } } }),
+      { manifestDir: root, outDir: path.join(root, "remote-templates") },
+    );
+    expect(exportedRemote.members.map((m) => m.id)).toContain("member-one");
+    const { meta } = await frontmatterOf(path.join(root, "remote-templates", "member-one"));
+    expect(meta.agent.identity.avatar).toBe(remoteUrl);
   });
 
   it("skips host and template members, naming why", async () => {

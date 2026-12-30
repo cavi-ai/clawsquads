@@ -348,7 +348,7 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
       const hostById = new Map((hybridRoster ?? []).map((agent) => [agent.id, agent] as const));
       const draft = manifestObject as {
         coordinator: { id: string; source?: string; role?: string };
-        specialists: Array<{ id: string; source?: string; role?: string; domain?: string; [key: string]: unknown }>;
+        specialists: Array<{ id: string; source?: string; role?: string; domain?: string; delegates?: string[]; [key: string]: unknown }>;
         ephemerals?: Array<{ owner?: string; [key: string]: unknown }>;
         workflows?: Array<{ steps: Array<{ runner: string; [key: string]: unknown }>; [key: string]: unknown }>;
       };
@@ -407,6 +407,16 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
         }
       }
       if (renameMap.size > 0) {
+        for (const specialist of draft.specialists) {
+          if (!specialist.delegates?.length) continue;
+          const rewritten = [...new Set(
+            specialist.delegates
+              .map((target) => renameMap.get(target) ?? target)
+              .filter((target) => target !== specialist.id),
+          )];
+          if (rewritten.length) specialist.delegates = rewritten;
+          else delete specialist.delegates;
+        }
         for (const eph of draft.ephemerals ?? []) {
           if (eph.owner && renameMap.has(eph.owner)) eph.owner = renameMap.get(eph.owner);
         }

@@ -69,6 +69,7 @@ describe("Wave 6B — workflow refine, restyle template, art-style studio, and O
     expect(prompt).toContain("Bassline");
     expect(prompt).toContain("/tmp/reel/shared/avatars/director.png");
     expect(prompt).toContain("/tmp/reel/shared/avatars/audio.png");
+    expect(prompt).toContain("openclaw clawsquads identity set --squad reel-crew --member <id> --avatar <data-uri-or-https-url>");
   });
 
   it("dispatches skin-design and avatar-pack-design cards to the coordinator and validates inputs", async () => {

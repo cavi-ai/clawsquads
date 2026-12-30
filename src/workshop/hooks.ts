@@ -37,6 +37,7 @@ export function applySkillChanged(
   members: readonly SquadFirstClassMember[],
   event: PluginHookSkillChangedEvent,
   at: number,
+  allowCreate = false,
 ): { skillName: string; stamped: number } | undefined {
   const skillName = event.action === "removed" ? event.before?.name : event.after?.name;
   if (!skillName) {
@@ -50,13 +51,19 @@ export function applySkillChanged(
   let stamped = 0;
   for (const member of members) {
     const latest = store.latestStamp(member.id);
-    if (!latest || !latest.skills.some((skill) => skill.name === skillName)) {
+    if (!latest) {
+      continue;
+    }
+    const existing = latest.skills.some((skill) => skill.name === skillName);
+    if (!existing && !(event.action === "created" && allowCreate)) {
       continue;
     }
     const skills =
       event.action === "removed"
         ? latest.skills.filter((skill) => skill.name !== skillName)
-        : latest.skills.map((skill) => (skill.name === skillName ? { ...skill, sha256: newSha! } : skill));
+        : existing
+          ? latest.skills.map((skill) => (skill.name === skillName ? { ...skill, sha256: newSha! } : skill))
+          : [...latest.skills, { name: skillName, sha256: newSha! }];
     store.recordStamp({
       member: member.id,
       at,
@@ -112,7 +119,7 @@ export function registerSkillWorkshopHooks(api: OpenClawPluginApi, deps: SkillWo
       const members = listFirstClassMembers(manifest);
       const affected = owner ? members.filter((member) => member.id === owner) : members;
       if (!affected.length) continue;
-      const result = applySkillChanged(store, affected, event, now());
+      const result = applySkillChanged(store, affected, event, now(), Boolean(workspaceSkill && owner));
       if (result) {
         api.logger.info(
           `clawsquads workshop: skill_changed ${event.action} "${result.skillName}" restamped ${result.stamped} member(s) of ${manifest.id}`,

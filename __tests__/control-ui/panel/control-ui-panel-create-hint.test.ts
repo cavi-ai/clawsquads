@@ -32,4 +32,10 @@ describe("CREATE's private-root field follows the derivation while typing", () =
     refresh();
     expect(nodes['#view-create [data-f="privateRoot"]']!.value).toBe("/mine");
   });
+
+  it("updates the Files preview when the operator edits Id directly", () => {
+    const { refresh, nodes } = load({ ...blank, name: "Alpha", id: "beta", idEdited: true });
+    refresh();
+    expect(nodes["#view-create [data-create-files]"]!.textContent).toBe("Files: /squads/beta/{squad.json, shared, private}");
+  });
 });

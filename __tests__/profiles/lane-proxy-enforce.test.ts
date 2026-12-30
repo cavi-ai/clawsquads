@@ -197,6 +197,8 @@ describe("tool_call proxy enforcement", () => {
     expect(beforePrompt({}, denyChild)).toBeUndefined();
     expect(beforeTool({ toolName: "exec", params: {} }, denyChild)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "tool_call", params: { name: "exec" } }, denyChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "tool_call", params: { name: "dispatch_action", args: { name: "exec" } } }, denyChild)).toMatchObject({ block: true });
+    expect(beforeTool({ toolName: "tool_call", params: {} }, denyChild)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "read", params: {} }, denyChild)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "dispatch_action", params: { id: "read" } }, denyChild)).toMatchObject({ block: true });
     expect(beforeTool({ toolName: "mcp__srv__blocked", params: {} }, denyChild)).toMatchObject({ block: true });

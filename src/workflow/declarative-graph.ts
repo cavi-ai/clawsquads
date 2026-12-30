@@ -213,23 +213,52 @@ export function compileDeclarativeGraphV1(
     nodeIdMap.set(step.id, candidate);
   }
 
-  const nodes: DeclarativeGraphV1["nodes"] = workflow.steps.map((step) => {
+  const nodes: DeclarativeGraphV1["nodes"] = workflow.steps.flatMap((step): DeclarativeGraphV1["nodes"] => {
     const id = nodeIdMap.get(step.id)!;
     const isApproval = Boolean(step.approval);
-    const depends = (step.needs ?? []).map((need) => nodeIdMap.get(need)!);
+    const depends = [...new Set((step.needs ?? []).map((need) => nodeIdMap.get(need)!))];
     const outputs: Record<string, string> = {};
     (step.outputs ?? []).forEach((outPath, idx) => {
       outputs[`out_${idx + 1}`] = outPath;
     });
+    const hasOutputs = Object.keys(outputs).length > 0;
+    const execKind = step.ephemeral && step.ephemeralMode !== "context" ? "worker" : "agent";
+    if (isApproval && hasOutputs) {
+      let gateId = toGraphNodeId(`approve_${id}`);
+      if (used.has(gateId)) {
+        let n = 2;
+        while (used.has(`${gateId.slice(0, 60)}_${n}`)) n += 1;
+        gateId = `${gateId.slice(0, 60)}_${n}`;
+      }
+      used.add(gateId);
+      return [
+        {
+          id: gateId,
+          kind: "approval",
+          ...(depends.length ? { depends } : {}),
+          ...(step.approval!.prompt ? { task: clipText(step.approval!.prompt, 4096) } : {}),
+        },
+        {
+          id,
+          kind: execKind,
+          depends: [gateId],
+          ...(step.inputs?.length ? { inputs: step.inputs } : {}),
+          outputs,
+          ...(step.title ? { task: clipText(step.title, 4096) } : {}),
+        },
+      ];
+    }
     const task = isApproval ? step.approval!.prompt : step.title;
-    return {
-      id,
-      kind: isApproval ? "approval" : step.ephemeral && step.ephemeralMode !== "context" ? "worker" : "agent",
-      ...(depends.length ? { depends } : {}),
-      ...(step.inputs?.length ? { inputs: step.inputs } : {}),
-      ...(Object.keys(outputs).length ? { outputs } : {}),
-      ...(task ? { task: clipText(task, 4096) } : {}),
-    };
+    return [
+      {
+        id,
+        kind: isApproval ? "approval" : execKind,
+        ...(depends.length ? { depends } : {}),
+        ...(step.inputs?.length ? { inputs: step.inputs } : {}),
+        ...(hasOutputs ? { outputs } : {}),
+        ...(task ? { task: clipText(task, 4096) } : {}),
+      },
+    ];
   });
 
   const graph: DeclarativeGraphV1 = {

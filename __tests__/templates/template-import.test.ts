@@ -139,4 +139,28 @@ describe("importSquadExport", () => {
     if (!imported.ok) throw new Error(imported.errors.join("; "));
     expect(imported.packages).toEqual([path.join(outDir, "member-one")]);
   });
+
+  it("round-trips media-studio preserving delegates, owner, private memory, isolation, and context mode", async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-import-media-")));
+    roots.push(root);
+    const { instantiatePreset, loadPreset } = await import("../../src/templates/presets.js");
+    const { evaluateProposal } = await import("../../src/squad/proposals/squad-proposals.js");
+    const { squadExportDocument } = await import("../../src/templates/template-export.js");
+    const preset = await loadPreset("media-studio");
+    const instantiated = parseSquadManifest(instantiatePreset(preset, {
+      squadId: "ms-exp",
+      sharedDir: path.join(root, "shared"),
+      privateRoot: path.join(root, "private"),
+    }));
+    if (!instantiated.ok) throw new Error(instantiated.errors.join("; "));
+    const { createSquadRegistry } = await import("../../src/squad/squad-registry.js");
+    const doc = squadExportDocument(instantiated.manifest, new Set());
+    const evaluated = await evaluateProposal(doc.squad, { registry: createSquadRegistry({ squadsDir: path.join(root, "new-squads") }) });
+    expect(evaluated.errors).toEqual([]);
+    expect(evaluated.manifest).toBeDefined();
+    if (!evaluated.manifest) return;
+    expect(evaluated.manifest.specialists.find((s) => s.delegates?.length)?.delegates?.length).toBeGreaterThan(0);
+    expect(evaluated.manifest.ephemerals.some((e) => e.memory === "private" && Boolean(e.owner))).toBe(true);
+    expect(evaluated.manifest.workflows?.some((w) => w.steps.some((s) => s.ephemeralMode === "context"))).toBe(true);
+  });
 });
