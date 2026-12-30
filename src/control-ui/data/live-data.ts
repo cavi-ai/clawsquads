@@ -36,7 +36,7 @@ import { SQUAD_IDLE_MS, suggestIdleMembers } from "../../workshop/squad-suggest.
 export type LiveSource<T> = { ok: true; data: T; ms: number } | { ok: false; reason: string; errorSummary: string; ms: number };
 /** What the library setup status reports for the live read; `error` + `errorSummary` when the host config cannot be read. */
 export type KnowledgeLive =
-  | { enabled: boolean; memorySlot: string | null; store: { key: string; label: string; members: string[] } | null; missing: string[] }
+  | { enabled: boolean; memorySlot: string | null; store: { key: string; label: string; members: string[] } | null; missing: string[]; isolated: boolean }
   | { error: string; errorSummary: string };
 export type GatewayMemberIdentity = { name?: string; emoji?: string; avatarUrl?: string };
 export type GatewayRoster = Record<string, { known: boolean; workspaceMatches: boolean; model?: string; workspace?: string; identity?: GatewayMemberIdentity; shared?: true; homeSquad?: string }>;
@@ -191,8 +191,17 @@ async function readKnowledge(manifest: SquadManifest, deps: LiveDataDeps): Promi
     ]);
     const status = libraryStatus(manifest, host);
     const key = libraryStoreKey(manifest.id);
-    const store = status.storePresent ? { key, label: host.plugins?.entries?.knowledge?.config?.stores?.[key]?.label ?? key, members: status.storeMembers } : null;
-    return { enabled: status.knowledgeEnabled, memorySlot: status.memorySlot ?? null, store, missing: status.missingMembers };
+    const stores = host.plugins?.entries?.knowledge?.config?.stores ?? {};
+    const squadMembers = new Set(listFirstClassMembers(manifest).map((member) => member.id));
+    const store = status.storePresent ? {
+      key,
+      label: stores[key]?.label ?? key,
+      members: status.storeMembers.filter((member) => squadMembers.has(member)),
+    } : null;
+    const isolated = status.knowledgeEnabled && !store && !Object.values(stores).some((entry) =>
+      entry?.agents?.some((member) => squadMembers.has(member)),
+    );
+    return { enabled: status.knowledgeEnabled, memorySlot: status.memorySlot ?? null, store, missing: status.missingMembers, isolated };
   } catch (error) {
     const message = formatErrorMessage(error);
     return { error: message, errorSummary: errorSummary("library", message) };

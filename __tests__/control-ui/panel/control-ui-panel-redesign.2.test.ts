@@ -319,17 +319,18 @@ describe("LIBRARY setup", () => {
   };
   const noLibrary = { live: { knowledge: { enabled: false, memorySlot: null, store: null, missing: [] } }, inference: { library: { exists: false } } };
 
-  it("opens with one panel offering Knowledge or a wiki folder when the squad has no library", () => {
+  it("opens with squad-scoped setup first and explicit host-wide options when the squad has no library", () => {
     const { api } = load({ ...noLibrary }, async () => ({ ok: true }));
     const html = api.libraryHeaderMarkup(null);
     expect(html).toContain("Give the squad a library");
-    expect(html).toContain("Set up on Knowledge");
-    expect(html).toContain("Use a wiki folder");
+    expect(html).toContain("Configure squad memory");
+    expect(html).toContain("Set up host Knowledge");
+    expect(html).toContain("Use host wiki folder");
     expect(html).not.toContain("/Users/x/vault");
     expect(html).not.toContain("<details");
   });
 
-  it("shows the store and members when Knowledge is on, names who is missing, and keeps the path inside a closed Details", () => {
+  it("shows the store and members when Knowledge is on, names who is missing, and omits global config accordions from the header", () => {
     const { api } = load(
       { live: { knowledge: { enabled: true, memorySlot: "knowledge", store: { key: "k", label: "Dev library", members: ["atlas", "vale"] }, missing: ["juno"] } }, inference: { library: { exists: true } } },
       async () => ({ ok: true }),
@@ -338,10 +339,9 @@ describe("LIBRARY setup", () => {
     expect(api.libraryStoreLine()).toBe("Dev library · 2 members");
     expect(html).not.toContain("Dev library");
     expect(html).toContain("Not in the library yet: JUNO");
-    expect(html).toMatch(/<details class="libdetails"[^>]*><summary>Where the squad's memory lives<\/summary>[\s\S]*\/Users\/x\/vault/);
-    expect(html).not.toContain("<summary>Details</summary>");
-    expect(html).not.toMatch(/<details[^>]* open/);
-    expect(html.indexOf("/Users/x/vault")).toBeGreaterThan(html.indexOf("<details"));
+    expect(html).not.toContain("Where the squad's memory lives");
+    expect(html).not.toContain("/Users/x/vault");
+    expect(html).not.toContain("<details");
   });
 
   it("does not mark members as missing when Knowledge uses individual libraries", () => {

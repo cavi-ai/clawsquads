@@ -45,9 +45,8 @@ export function libraryItems(snapshot) {
       items.push({ kind: "fact", key: "fact:" + scopes[s2].label + ":" + (fact.id || s2 + ":" + f), title: fact.text, sub: (fact.tags || []).join(", "), owner: scopes[s2].label, updatedAt: fact.updatedAt, ref: fact, raw: false });
     }
   }
-  var files = (snapshot.shared && snapshot.shared.files) || [];
+  var files = librarySharedFiles(snapshot);
   for (var k = 0; k < files.length; k++) {
-    if (files[k].kind !== "file" || files[k].hidden) continue;
     var cm = files[k].clip;
     if (cm) {
       var site = String(cm.source).replace(/^https?:\/\//i, "").split("/")[0];
@@ -57,6 +56,10 @@ export function libraryItems(snapshot) {
     items.push({ kind: "file", key: "file:" + files[k].name, title: files[k].name, sub: files[k].bytes + " bytes", owner: "shared", updatedAt: files[k].mtime, ref: files[k].name, raw: false });
   }
   return items;
+}
+export function librarySharedFiles(snapshot) {
+  var files = snapshot && snapshot.shared && snapshot.shared.files;
+  return Array.isArray(files) ? files.filter(function (file) { return file && file.kind === "file" && !file.hidden; }) : [];
 }
 /** Rows of one type ("all" keeps every type) whose title, detail, or owner contains query,
  * case-insensitively. Pure. */

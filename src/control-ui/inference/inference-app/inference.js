@@ -20,14 +20,20 @@ function inferConfirmFor(kind, status, value) {
   var enableLine = lib && !lib.enabled ? "Also enable memory-wiki (openclaw plugins enable memory-wiki)." : "";
   var enable = !!(lib && !lib.enabled);
   if (kind === "link") {
-    var lines = ["Set " + INFER_VAULT_KEY + " to " + value];
+    var lines = [
+      "Warning: affects ALL agents and squads on this OpenClaw host (not just this squad).",
+      "Set " + INFER_VAULT_KEY + " to " + value,
+    ];
     if (enableLine) lines.push(enableLine);
-    return { kind: kind, title: "Link this library", lines: lines, action: "library-link", args: { path: value, enable: enable, confirm: true } };
+    return { kind: kind, title: "Update host-wide memory-wiki vault", lines: lines, action: "library-link", args: { path: value, enable: enable, confirm: true } };
   }
   if (kind === "init") {
-    var initLines = ["Run openclaw wiki init to create the library at " + (lib ? lib.vaultPath : "")];
+    var initLines = [
+      "Warning: affects ALL agents and squads on this OpenClaw host (not just this squad).",
+      "Run openclaw wiki init to create the library at " + (lib ? lib.vaultPath : ""),
+    ];
     if (enableLine) initLines.push(enableLine);
-    return { kind: kind, title: "Create the library", lines: initLines, action: "library-init", args: { enable: enable, confirm: true }, progress: true };
+    return { kind: kind, title: "Create host-wide memory-wiki vault", lines: initLines, action: "library-init", args: { enable: enable, confirm: true }, progress: true };
   }
   var sq = status && status.squadsDir;
   return {
@@ -75,7 +81,7 @@ function inferenceBlockMarkup(status, ui, scope, hints) {
   var confirm = ui.confirm;
   if (show("library")) {
     var lib = status.library;
-    out += '<p class="infer-line"><b>Library</b> ' + esc(lib.vaultPath) + ' <span class="dim">(' + esc(lib.source) + (lib.scope === "agent" ? ", one per agent" : "") + ")</span> ";
+    out += '<p class="infer-line"><b>Host memory-wiki</b> <span class="infer-scope">Host-wide</span> ' + esc(lib.vaultPath) + ' <span class="dim">(' + esc(lib.source) + (lib.scope === "agent" ? ", one per agent" : "") + ")</span> ";
     out += lib.enabled ? "" : '<span class="warn">memory-wiki is off</span> ';
     out += lib.exists ? '<span class="infer-ok">found</span>' : '<span class="warn">not created yet</span>';
     out += "</p>";
