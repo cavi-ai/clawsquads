@@ -95,7 +95,7 @@ describe("renderWorkflowStepRow / renderWorkflowProposalReview — runner is a s
   it("renders check and notes as textareas and inputs/outputs as structured chips without duplicating Verify or why-model", () => {
     const { renderWorkflowStepRow } = loadWorkflowHelpers(workflowSnapshot(), baseWorkflowState(), vi.fn(), vi.fn(), vi.fn(), vi.fn());
     const step = workflowStep("run", "Run pipeline", "atlas", {
-      inputs: [".tmp/pipeline/runner.md"],
+      inputs: ["workflows/pipeline/runner.md"],
       outputs: ["output/pipeline/submitted.md"],
       check: "Every queued role is confirmed.",
       notes: "Runs only when submitted.",
@@ -105,7 +105,7 @@ describe("renderWorkflowStepRow / renderWorkflowProposalReview — runner is a s
     expect(html).toContain('<textarea data-f="wfCheck0" rows="2"');
     expect(html).toContain('<textarea data-f="wfNotes0" rows="3"');
     expect(html).toContain('<dl class="wf-step-io">');
-    expect(html).toContain('<code class="cfile">.tmp/pipeline/runner.md</code>');
+    expect(html).toContain('<code class="cfile">workflows/pipeline/runner.md</code>');
     expect(html).toContain('<code class="cfile">output/pipeline/submitted.md</code>');
     expect(html).not.toContain("why-model");
     expect(html).not.toContain("<dt>Verify</dt>");

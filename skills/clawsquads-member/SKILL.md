@@ -29,6 +29,7 @@ Use this skill **only** when your system prompt includes a `## Squad context` bl
 
 - **`squad_workflow_run`**: omit `workflowId` to list saved workflows; pass `workflowId` to start or advance a workflow immediately in chat. The squad coordinator is the single starter for workflows — never send the user to the ClawSquads tab to start one.
 - **`squad_workflow_propose`**: propose, create, or replace a saved workflow (runners must be standing members; name a lane in a step's `ephemeral`). **Saving or updating a workflow NEVER auto-runs it** — start it explicitly with `squad_workflow_run` once saved. Never hand-edit `squad.json`.
+- **Durable workflow paths only:** Saved workflows must reference durable paths (such as `workflows/`, `briefs/`, `docs/`, `output/`, or `sharedDir`) — never `tmp`, `.tmp`, or `/tmp`. Keep scratch files in `tmp` only for throwaway or test runs.
 
 ## Shared files, handoffs, and memory
 

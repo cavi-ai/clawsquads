@@ -2,6 +2,7 @@
 import { deletedHostAgentReason } from "../../host/host-sandbox.js";
 import { listFirstClassMembers, listProjects, listSharedMembers, listWorkflows } from "../../manifest/squad-manifest.js";
 import { openShellHandoffIssues } from "../../workflow/artifacts.js";
+import { workflowTemporaryNoteIssues, workflowTemporaryPathIssues } from "../../workflow/durable-paths.js";
 import { resolveBoardAdapterId } from "../../workboard/adapters/index.js";
 import { workflowWorkboardConfinementRunners } from "../../workboard/dispatch-confinement.js";
 import {
@@ -39,6 +40,30 @@ export const WORKFLOW_RULES: readonly MethodRule[] = [
     check: (manifest, ctx) => listWorkflows(manifest).flatMap((workflow, i) =>
       openShellHandoffIssues(manifest, workflow, ctx.hostConfig).map(({ stepIndex, message }) => ({
         path: `workflows.${i}.steps.${stepIndex}`, message,
+      })),
+    ),
+  },
+  {
+    code: "workflow-tmp-path",
+    severity: "error",
+    summary: "saved workflow inputs and outputs use durable paths, never tmp/.tmp",
+    check: (manifest) => listWorkflows(manifest).flatMap((workflow, i) =>
+      workflowTemporaryPathIssues(workflow).map(({ stepIndex, field, message }) => ({
+        path: `workflows.${i}.steps.${stepIndex}.${field}`,
+        message,
+        fix: "Move durable workflow inputs and outputs out of tmp/.tmp into a permanent project, workspace, or shared directory.",
+      })),
+    ),
+  },
+  {
+    code: "workflow-tmp-note-ref",
+    severity: "warn",
+    summary: "saved workflow notes and checks do not reference files under tmp/.tmp",
+    check: (manifest) => listWorkflows(manifest).flatMap((workflow, i) =>
+      workflowTemporaryNoteIssues(workflow).map(({ stepIndex, message }) => ({
+        path: `workflows.${i}.steps.${stepIndex}.notes`,
+        message,
+        fix: "Move durable briefs, protocols, and scripts out of tmp/.tmp into a permanent directory (for example workflows/ or briefs/).",
       })),
     ),
   },
