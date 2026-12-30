@@ -37,14 +37,16 @@ function makeHost(overrides: Partial<ControlUiHost> & Record<string, unknown>) {
       create: vi.fn(async () => "agent:lead:new"),
       open: vi.fn(),
     },
+    ...overrides,
     ui: {
       registerNoticeView: noop,
+      registerNavigation: noop,
       registerPanel: noop,
       registerAccessory: noop,
       registerWidget: noop,
       openPanel: vi.fn(),
+      ...overrides.ui,
     },
-    ...overrides,
   } as unknown as ControlUiHost;
 }
 

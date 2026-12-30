@@ -8,10 +8,14 @@ import { mountNoticeView, SQUAD_NOTICE_VIEW_ID, SQUAD_NOTICE_VIEW_VERSION } from
 
 export function activate(host: ControlUiHost) {
   const disposers = [
+    host.ui.registerNavigation({
+      id: "clawsquads",
+      label: "ClawSquads",
+      page: { id: "clawsquads" },
+    }),
     host.ui.registerPanel({
       id: "squad",
       label: "Squad",
-      icon: "users",
       mount: (container, ctx) => mountSquadPanel(container, ctx),
     }),
     host.ui.registerAccessory({
