@@ -13,7 +13,8 @@ import { openCard } from "../drawers/10b-card-drawer.js";
 import { applySkin, resumeJob } from "./11b-resume-job.js";
 import { render } from "../drawers/12-first-drawer-control.js";
 import { catalogProposals, welcomeDraft } from "../drawers/12a-welcome-view.js";
-import { askDisband, askRejectProposal, createStarter, csvAdd, csvPop, csvRemove, loadoutHidden, openStartStep, saveProposalEdit, startUp, upCanStart, updateProposalDraftField } from "../drawers/12b-create-starter.js";
+import { askDisband, createStarter, csvAdd, csvPop, csvRemove, loadoutHidden, openStartStep, startUp, upCanStart } from "../drawers/12b-create-starter.js";
+import { askRejectProposal, dismissProposal, focusProposalEdit, onProposalChipClick, removeProposalEphemeral, saveProposalEdit, updateProposalDraftField } from "../drawers/12c-squad-proposals.js";
 import { loadoutFill, loadoutSet, pickStockTemplate } from "./13-loadout-set.js";
 import { go } from "./13b-on-browse-click.js";
 import { previewSkinDraft } from "../workflows/14-remember-scan-model.js";
@@ -42,9 +43,21 @@ document.addEventListener("click", function (ev) {
     render();
     return;
   }
+  if ((hit = t.closest("[data-pedit-remove-eph]"))) {
+    removeProposalEphemeral(Number(hit.getAttribute("data-pedit-remove-eph")));
+    return;
+  }
+  if ((hit = t.closest("[data-prop-dismiss]"))) {
+    dismissProposal(hit.getAttribute("data-prop-dismiss"));
+    return;
+  }
+  if ((hit = t.closest("[data-prop-edit-focus]"))) {
+    focusProposalEdit(hit.getAttribute("data-prop-edit-focus"));
+    return;
+  }
   if (t.closest("[data-remove-squad]")) { void askDisband(); return; }
   if ((hit = t.closest("[data-prop-reject]"))) { void askRejectProposal(hit.getAttribute("data-prop-reject")); return; }
-  if (t.closest("[data-proposal-chip]")) { state.proposalOpen = true; go("#fight"); return; }
+  if (t.closest("[data-proposal-chip]")) { onProposalChipClick(); return; }
   if ((hit = t.closest("[data-stock-pick]"))) { pickStockTemplate(hit.getAttribute("data-stock-pick")); return; }
   if ((hit = t.closest("[data-tok-remove]"))) {
     var rk = hit.getAttribute("data-tok-remove");
@@ -86,6 +99,9 @@ document.addEventListener("change", function (ev) {
   if (ev.target && ev.target.matches && ev.target.matches("[data-pf]")) {
     updateProposalDraftField(ev.target.getAttribute("data-pf"), ev.target.value);
   }
+  if (ev.target && ev.target.matches && ev.target.matches("[data-pedit]")) {
+    updateProposalDraftField(ev.target.getAttribute("data-pedit"), ev.target.value);
+  }
 });
 document.addEventListener("input", function (ev) {
   var el = ev.target;
@@ -94,6 +110,9 @@ document.addEventListener("input", function (ev) {
   if (el && el.matches && el.matches("[data-w]")) welcomeDraft()[el.getAttribute("data-w")] = el.value;
   if (el && el.matches && el.matches("[data-pf]") && el.tagName === "INPUT") {
     updateProposalDraftField(el.getAttribute("data-pf"), el.value);
+  }
+  if (el && el.matches && el.matches("[data-pedit]") && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+    updateProposalDraftField(el.getAttribute("data-pedit"), el.value);
   }
 });
 window.addEventListener("message", function (ev) {

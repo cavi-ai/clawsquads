@@ -12,6 +12,7 @@ import { manifestDigest } from "../manifest/squad-manifest-file.js";
 import { asRecord } from "../values.js";
 import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.js";
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
+import { writeManifestAtomic } from "../manifest/manifest-write.js";
 import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
 import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
 import { resolveBoardAdapterId, resolveBoardPort } from "../workboard/adapters/index.js";
@@ -216,6 +217,8 @@ async function executeSquadProposalAction(
         proposedBy: updated.proposedBy,
         goal: updated.goal,
         squad: updated.squad,
+        mode: evalUpdated.mode,
+        ...(evalUpdated.upgradeDiff ? { upgradeDiff: evalUpdated.upgradeDiff } : {}),
         doctor: { errors: evalUpdated.errors, warnings: evalUpdated.warnings },
         status: "pending",
       },
@@ -238,9 +241,25 @@ async function executeSquadProposalAction(
   if (evaluation.errors.length || !targetManifest) {
     return { ok: false, errors: evaluation.errors.map((issue) => `${issue.code}: ${issue.message}`) };
   }
-  const manifestPath = squadManifestPathFor(deps.registry, proposal.squad.id);
-  const plan = await deps.squadUp.plan(manifestPath, targetManifest);
-  if (!confirm) return { ok: true, plan };
+  const existingEntry = evaluation.mode === "upgrade" ? deps.registry.get(targetManifest.id) : undefined;
+  if (evaluation.mode === "upgrade") {
+    if (!existingEntry?.manifest || !(await managedSquadDir(deps.registry, targetManifest.id, existingEntry.path))) {
+      return { ok: false, errors: ["refusing to upgrade an unmanaged squad directory"] };
+    }
+  }
+  const targetPath = existingEntry ? existingEntry.path : squadManifestPathFor(deps.registry, proposal.squad.id);
+  const plan = await deps.squadUp.plan(targetPath, targetManifest);
+  if (!confirm) {
+    if (evaluation.mode === "upgrade") {
+      return {
+        ok: true,
+        mode: "upgrade",
+        ...(evaluation.upgradeDiff ? { upgradeDiff: evaluation.upgradeDiff } : {}),
+        plan,
+      };
+    }
+    return { ok: true, plan };
+  }
   const review = reviewedBackings(plan, args);
   if (review.error) return { ok: false, errors: [review.error] };
   let acknowledgeTemplateRisk = args.acknowledgeTemplateRisk === true;
@@ -261,8 +280,29 @@ async function executeSquadProposalAction(
     const refusal = approved.refusal(current);
     if (refusal) return { ok: false, errors: [refusal] };
   }
+  if (evaluation.mode === "upgrade") {
+    if (!evaluation.resumeSaved) {
+      try {
+        await writeManifestAtomic(targetPath, targetManifest, {
+          actor: "proposal-approve",
+          summary: proposal.goal.slice(0, 140),
+        });
+      } catch (error) {
+        return { ok: false, errors: [formatErrorMessage(error)] };
+      }
+      deps.registry.invalidate();
+    }
+    const { result, stamp } = await deps.squadUp.run(targetPath, targetManifest, { acknowledgeTemplateRisk, ...review.approval });
+    const failure = upFailureMessage(result);
+    if (failure) {
+      return { ok: false, errors: [`squad ${targetManifest.id} upgrade is saved but proposal stays pending for retry; ${failure}`] };
+    }
+    await deps.proposals.resolve(id, "approved");
+    void deps.proposalOutcome?.(id, `Squad ${targetManifest.id} was upgraded.`, targetManifest.modelRouting === "local-only");
+    return { ok: true, mode: "upgrade", squad: targetManifest.id, ...result, served: true, ...(stamp ? { ledger: stamp } : {}) };
+  }
   let createdId = targetManifest.id;
-  let createdPath = manifestPath;
+  let createdPath = targetPath;
   let createdManifest = targetManifest;
   if (!evaluation.resumeSaved) {
     const created = await (deps.createSquad ?? ((manifestObject) =>

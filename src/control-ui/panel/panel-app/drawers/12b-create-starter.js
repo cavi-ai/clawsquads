@@ -1,14 +1,15 @@
 import { ID_PATTERN, splitList } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, enterSquad, esc, replaceSnapshot, state, switchSquad } from "../core/01-squad-query.js";
 import { announceSquadReady } from "../core/03-card-actions.js";
-import { createArgs, modelRoutingFields, newSandboxField, reopenOnSquad } from "./04-create-draft.js";
+import { createArgs, reopenOnSquad } from "./04-create-draft.js";
 import { findMember, isHostMember, readinessMarkup } from "../squad/04b-empty-catalog.js";
 import { upCommand } from "../squad/05b-away-recap-markup.js";
-import { clearErrors, errorsMarkup, setErrors } from "../forms/09-field-markup.js";
+import { clearErrors, setErrors } from "../forms/09-field-markup.js";
 import { copyText, post, toast, waitJob } from "../core/11-read-form.js";
 import { confirmDanger } from "../core/11c-danger-confirm.js";
 import { render } from "./12-first-drawer-control.js";
-import { DEFAULT_PRESET, catalogProposals, faceChip, knownToolNames, loadoutLabel, stockForRef, stockForRole, toolsWord, welcomeDraft } from "./12a-welcome-view.js";
+import { DEFAULT_PRESET, catalogProposals, knownToolNames, stockForRole, toolsWord, welcomeDraft } from "./12a-welcome-view.js";
+import { renderProposalsMarkup, settlePlanReveal, syncProposalChip } from "./12c-squad-proposals.js";
 import { go } from "../core/13b-on-browse-click.js";
 export async function createStarter() {
   var w = welcomeDraft();
@@ -245,295 +246,18 @@ function startSquadBlock() {
   );
 }
 export function squadTopMarkup() {
-  return startStepMarkup(state.up, state.up && !state.up.proposalId ? upCommand() : "") + startSquadBlock() + (state.proposalOpen ? proposalsMarkup() : "");
+  return startStepMarkup(state.up, state.up && !state.up.proposalId ? upCommand() : "") + startSquadBlock() + proposalsMarkup("fight");
 }
 
-// ---- Proposed squads ----------------------------------------------------------------------------
-function proposalMemberLoadout(m) {
-  var allow = m.tools && m.tools.allow ? m.tools.allow : [];
-  if (allow.length) return { mode: "narrow", count: allow.length };
-  var stock = stockForRef(m.template);
-  if (stock && stock.tools && stock.tools.length) return { mode: "narrow", count: stock.tools.length };
-  return { mode: "open", count: 0 };
-}
-function proposalProfileMarkup(profile) {
-  var level = profile.thinking || profile.effort;
-  return (level ? '<span class="wmeta">Thinking: ' + esc(level === "none" ? "off" : level) + '</span>' : "") +
-    (profile.persona
-      ? '<details class="prop-persona"><summary>Persona</summary><pre class="code-box" tabindex="0">' +
-        esc(profile.persona) + '</pre></details>'
-      : "");
-}
-function proposalHostModel(id) {
-  var agents = state.catalog && state.catalog.agents;
-  var agent = agents && agents.ok && agents.data.find(function (a) { return a.id === id; });
-  if (!agent || !agent.model) return "Host model unverified";
-  var fallback = agent.fallbacks ? agent.fallbacks.join(" → ") || "none" : "unverified";
-  return "Host model · " + agent.model + " · Fallbacks · " + fallback;
-}
-function proposalTileMarkup(m) {
-  var meta = [];
-  if (m.domain) meta.push(esc(m.domain));
-  if (m.delegates && m.delegates.length) meta.push("Delegates to " + esc(m.delegates.join(", ")));
-  meta.push(esc(m.source === "host" ? proposalHostModel(m.id) : m.model || "host default"));
-  return (
-    '<li class="ptile">' + faceChip(m.emoji, m.name || m.id) +
-    '<span class="wname">' + esc(m.name || m.id) + '</span><span class="wrole">' + esc(m.role) + "</span>" +
-    '<span class="wmeta">' + meta.join(" · ") + "</span>" +
-    (m.modelWhy ? '<span class="why-model">Model: ' + esc(m.modelWhy) + "</span>" : "") +
-    (m.template ? '<span class="chip">' + esc(m.template) + "</span>" : "") +
-    '<span class="chip lo">' + esc(loadoutLabel(proposalMemberLoadout(m))) + "</span>" +
-    (m.skills && m.skills.length ? '<span class="why-model">Skills: ' + esc(m.skills.join(", ")) + "</span>" : "") +
-    proposalProfileMarkup(m) +
-    (m.why ? '<span class="why">' + esc(m.why) + "</span>" : "") + "</li>"
-  );
-}
-function sandboxEnabled(sb) {
-  return Boolean(sb && sb.enabled !== false && (sb.enabled === true || Boolean(sb.backend)));
-}
-function proposalExtrasMarkup(squad, policyOnly) {
-  var html = "";
-  var ephs = squad.ephemerals || [];
-  var sb = squad.sandbox || {};
-  var owners = [squad.coordinator].concat(squad.specialists || [], ephs).filter(Boolean);
-  var grants = [];
-  if (sandboxEnabled(sb) && (!sb.backend || sb.backend === "openshell")) {
-    var describePolicy = function (owner, policy) {
-      if (!policy) return;
-      var access = (policy.presets || []).concat((policy.allowEndpoints || []).map(function (ep) { return ep.host; }));
-      if (access.length) grants.push(owner + " · " + access.join(", "));
-      if (policy.landlock === "hard_requirement") grants.push(owner + " · Landlock required");
-    };
-    describePolicy("Squad", sb.openshellPolicy);
-    owners.forEach(function (member) { describePolicy(member.id, member.openshellPolicy); });
-    if (grants.length) html += '<p class="dim">' + (sb.backend ? "OpenShell grants" : "Grants if the Gateway uses OpenShell") + ' · ' + esc(grants.join(" / ")) + "</p>";
-  }
-  if (owners.some(function (member) { return member.source === "host"; })) html += '<p class="dim">Adopted agents keep their host sandbox settings.</p>';
-  if (policyOnly) return html;
-  if (ephs.length) {
-    var eRows = "";
-    for (var i = 0; i < ephs.length; i++) {
-      var e = ephs[i];
-      var count = e.tools && e.tools.allow ? e.tools.allow.length : 0;
-      eRows +=
-        "<li><strong>" + esc(e.id) + "</strong> — " + esc(e.purpose) +
-        (e.owner ? ' <span class="chip">' + esc(e.owner) + (e.memory ? " · Private memory" : "") + "</span>" : "") +
-        (count ? ' <span class="chip lo">' + count + (count === 1 ? " tool" : " tools") + "</span>" : "") +
-        (count ? ' <span class="why-model">Dedicated agent · ' + esc(e.tools.allow.join(", ")) + "</span>" : ' <span class="why-model">Uses the caller’s agent and permissions</span>') +
-        (e.model ? ' <span class="chip">' + esc(e.model) + "</span>" : "") +
-        (e.backingWhy ? '<span class="why-model">Persistent backing: ' + esc(e.backingWhy) + "</span>" : "") +
-        (e.modelWhy ? '<span class="why-model">Model: ' + esc(e.modelWhy) + "</span>" : "") +
-        (e.skills && e.skills.length ? '<span class="why-model">Skills: ' + esc(e.skills.join(", ")) + "</span>" : "") +
-        proposalProfileMarkup(e) +
-        (e.why ? '<span class="dim"> ' + esc(e.why) + "</span>" : "") + "</li>";
-    }
-    var allScoped = ephs.every(function (e) { return e.tools && e.tools.allow && e.tools.allow.length; });
-    html += '<div class="pextra"><h4>' + (allScoped ? "Tool-scoped profiles" : "On-call profiles") + " (" + ephs.length + ")</h4><ul>" + eRows + "</ul></div>";
-  }
-  var wfs = squad.workflows || [];
-  if (wfs.length) {
-    var wRows = "";
-    for (var j = 0; j < wfs.length; j++) {
-      var wf = wfs[j];
-      var steps = wf.steps || [];
-      var hasGate = false;
-      var chain = [];
-      for (var k = 0; k < steps.length; k++) {
-        chain.push(steps[k].id);
-        if (steps[k].approval && steps[k].approval.prompt) hasGate = true;
-      }
-      wRows +=
-        "<li><strong>" + esc(wf.name || wf.id) + "</strong>: " + esc(chain.join(" -> ")) +
-        (hasGate ? ' <span class="chip">Approval gate</span>' : "") + "</li>";
-    }
-    html += '<div class="pextra"><h4>Proposed workflows (' + wfs.length + ")</h4><ul>" + wRows + "</ul></div>";
-  }
-  var projects = squad.projects || [];
-  if (projects.length) {
-    var projectRows = projects.map(function (project) {
-      return "<li><strong>" + esc(project.name || project.id) + '</strong> <span class="why-model">' + esc(project.path) + "</span></li>";
-    });
-    html += '<div class="pextra"><h4>Project folders</h4><ul>' + projectRows.join("") + "</ul></div>";
-  }
-  return html;
-}
-function proposalEditorMarkup(p, draft, busy) {
-  var hostAgents = state.catalog && state.catalog.agents && state.catalog.agents.ok ? state.catalog.agents.data : [];
-  var models = state.catalog && state.catalog.models && state.catalog.models.ok ? state.catalog.models.data : [];
-  var modelOpts = function (val) {
-    var out = '<option value="">(host default)</option>';
-    var found = !val;
-    for (var i = 0; i < models.length; i++) {
-      var m = models[i];
-      if (m.key === val) found = true;
-      var eligible = m.available === true && (draft.modelRouting !== "local-only" || m.local === true);
-      out += '<option value="' + esc(m.key) + '"' + (m.key === val ? " selected" : "") + (eligible ? "" : " disabled") + ">" + esc(m.key + (m.local ? " (local)" : "") + (m.available == null ? " · unverified" : m.available ? "" : " · unavailable")) + "</option>";
-    }
-    if (!found && val) out += '<option value="' + esc(val) + '" selected>' + esc(val) + " (custom)</option>";
-    return out;
-  };
-  var hostOpts = function (val) {
-    var found = false;
-    var out = '<option value="">Choose a host agent</option>';
-    for (var i = 0; i < hostAgents.length; i++) {
-      var a = hostAgents[i];
-      if (a.id === val) found = true;
-      out += '<option value="' + esc(a.id) + '"' + (a.id === val ? " selected" : "") + ">" + esc(a.id + (a.name && a.name !== a.id ? " (" + a.name + ")" : "")) + "</option>";
-    }
-    if (val && !found) out += '<option value="' + esc(val) + '" selected>' + esc(val) + ' (unavailable)</option>';
-    return out;
-  };
-  var renderMemberRow = function (m, idx, isCoord) {
-    var prefix = isCoord ? "coord" : "spec." + idx;
-    var src = m.source || (m.template ? "template" : "agent");
-    var idInput = src === "host" && hostAgents.length
-      ? '<select data-pf="' + prefix + '.id">' + hostOpts(m.id) + "</select>"
-      : '<input data-pf="' + prefix + '.id" value="' + esc(m.id || "") + '" placeholder="id">';
-    return (
-      '<div class="pedit-row" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;align-items:center">' +
-      '<strong>' + (isCoord ? "Coordinator" : "Specialist " + (idx + 1)) + "</strong>" +
-      '<select data-pf="' + prefix + '.source">' +
-      '<option value="agent"' + (src === "agent" ? " selected" : "") + '>new agent</option>' +
-      '<option value="template"' + (src === "template" ? " selected" : "") + '>template</option>' +
-      '<option value="host"' + (src === "host" ? " selected" : "") + '>host agent</option></select>' +
-      idInput +
-      '<input data-pf="' + prefix + '.name" value="' + esc(m.name || "") + '" placeholder="Display name">' +
-      '<input data-pf="' + prefix + '.role" value="' + esc(m.role || "") + '" placeholder="Role">' +
-      (src !== "host" ? '<label>Identity rationale <input data-pf="' + prefix + '.why" maxlength="400" value="' + esc(m.why || "") + '"></label>' : "") +
-      (!isCoord ? '<input data-pf="' + prefix + '.domain" value="' + esc(m.domain || "") + '" placeholder="Domain">' : "") +
-      (src === "template" ? '<label>Template <input data-pf="' + prefix + '.template" value="' + esc(m.template || "") + '"></label>' : "") +
-      (src === "host" ? '<span>' + esc(proposalHostModel(m.id)) + "</span>" :
-        '<label>Model <select data-pf="' + prefix + '.model">' + modelOpts(m.model || "") + "</select></label>") +
-      (m.model ? '<label>Model rationale <input data-pf="' + prefix + '.modelWhy" maxlength="600" value="' + esc(m.modelWhy || "") + '"></label>' : "") +
-      (!isCoord ? '<button type="button" class="btn ghost sm" data-prop-rm="' + idx + '">Remove</button>' : "") +
-      "</div>"
-    );
-  };
-  var sb = draft.sandbox || {};
-  var sbMode = sandboxEnabled(sb) ? (sb.backend || "gateway") : "off";
-  var rows = renderMemberRow(draft.coordinator, -1, true);
-  var specs = draft.specialists || [];
-  for (var s = 0; s < specs.length; s++) rows += renderMemberRow(specs[s], s, false);
-  var ephemerals = draft.ephemerals || [];
-  for (var e = 0; e < ephemerals.length; e++) {
-    var ephemeral = ephemerals[e];
-    rows += '<label>Model for ' + esc(ephemeral.id) + '<select data-pf="eph.' + e + '.model">' + modelOpts(ephemeral.model || "") + "</select></label>";
-    if (ephemeral.model) {
-      rows += '<label>Model rationale for ' + esc(ephemeral.id) + '<input data-pf="eph.' + e + '.modelWhy" maxlength="600" value="' + esc(ephemeral.modelWhy || "") + '"></label>';
-      if (ephemeral.tools && ephemeral.tools.allow && ephemeral.tools.allow.length) {
-        rows += '<label>Persistent backing rationale for ' + esc(ephemeral.id) + '<input data-pf="eph.' + e + '.backingWhy" maxlength="600" value="' + esc(ephemeral.backingWhy || "") + '"></label>';
-      }
-    }
-  }
-  return (
-    '<div class="pedit" style="margin:10px 0">' +
-    '<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
-    '<label>Squad name <input data-pf="name" value="' + esc(draft.name || "") + '"></label>' +
-    newSandboxField('data-pf="sandbox"', sbMode, false, true) +
-    modelRoutingFields("data-pf", draft, false) +
-    "</div>" + proposalExtrasMarkup(draft, true) + rows + errorsMarkup("proposal") +
-    '<div class="row" style="margin-top:8px">' +
-    '<button type="button" class="btn" data-prop-save="' + esc(p.id) + '"' + (busy ? " disabled" : "") + '>Save changes</button>' +
-    '<button type="button" class="btn ghost" data-prop-cancel="1">Cancel</button>' +
-    "</div></div>"
-  );
-}
-function proposalCardMarkup(p, busy) {
-  var errs = (p.doctor && p.doctor.errors) || [];
-  var warns = (p.doctor && p.doctor.warnings) || [];
-  var members = [p.squad.coordinator].concat(p.squad.specialists || []);
-  var tiles = "";
-  for (var i = 0; i < members.length; i++) tiles += proposalTileMarkup(members[i]);
-  var findings = "";
-  for (var e = 0; e < errs.length; e++) findings += '<li class="ko">' + esc(errs[e].code) + ": " + esc(errs[e].message) + "</li>";
-  for (var w = 0; w < warns.length; w++) findings += '<li class="warn">' + esc(warns[w].code) + ": " + esc(warns[w].message) + "</li>";
-  var titleId = "prop-" + esc(p.id);
-  var sb = p.squad.sandbox || {};
-  var backend = !sandboxEnabled(sb) ? "Sandbox off" : sb.backend === "docker" ? "Docker sandbox" : sb.backend === "openshell" ? "OpenShell sandbox" : "Gateway default sandbox";
-  var sandboxBadge = members.every(function (m) { return m.source === "host"; }) ? "" : ' <span class="chip lo">' + backend + "</span>";
-  var editing = typeof state !== "undefined" && state && state.propEdit && state.propEdit.id === p.id;
-  var fresh = typeof state !== "undefined" && state && !(state.planSeen && state.planSeen[p.id]);
-  var counts = [members.length + (members.length === 1 ? " member" : " members")];
-  if (p.squad.modelRouting === "local-only") counts.push("Local only");
-  if (p.squad.modelRouting === "prefer-local") counts.push("Prefer local · cloud allowed");
-  var onCall = (p.squad.ephemerals || []).length;
-  var flows = (p.squad.workflows || []).length;
-  if (onCall) counts.push(onCall + (onCall === 1 ? " on-call profile" : " on-call profiles"));
-  if (flows) counts.push(flows + (flows === 1 ? " workflow" : " workflows"));
-  var summary = "";
-  for (var s = 0; s < counts.length; s++) summary += '<span class="chip">' + esc(counts[s]) + "</span>";
-  var reject = '<button type="button" class="btn danger" data-prop-reject="' + esc(p.id) + '"' + (busy ? " disabled" : "") + ">REJECT</button>";
-  return (
-    '<section class="panel prop" aria-labelledby="' + titleId + '"><h2>Proposed squad</h2>' +
-    '<h3 class="w-title" id="' + titleId + '">' + esc(p.goal) + "</h3>" +
-    '<p class="dim">' + esc(p.squad.name || p.squad.id) + (p.squad.theme ? " · " + esc(p.squad.theme) : "") + " · proposed by " + esc(p.proposedBy) + sandboxBadge + "</p>" +
-    '<p class="plan-sum">' + summary + "</p>" +
-    (editing ? proposalEditorMarkup(p, state.propEdit.squad, busy) : '<ul class="ptiles' + (fresh ? ' reveal" data-plan="' + esc(p.id) : "") + '" role="list">' + tiles + "</ul>" + proposalExtrasMarkup(p.squad)) +
-    (findings ? '<ul class="pfind">' + findings + "</ul>" : "") +
-    (editing ? "" : '<div class="row"><button type="button" class="btn w-big" data-prop-approve="' + esc(p.id) + '"' + (errs.length || busy ? " disabled" : "") + '>APPROVE</button><button type="button" class="btn ghost" data-prop-edit="' + esc(p.id) + '"' + (busy ? " disabled" : "") + ">Edit plan</button>" + reject + "</div>") +
-    "</section>"
-  );
-}
-/** After a render: a plan that has just been shown is seen, so its roster flips in once and stays put. */
+// ---- Proposed squads (delegated to 12c-squad-proposals.js) ------------------------------------
 export function planRevealSettle() {
-  var lists = document.querySelectorAll(".ptiles.reveal[data-plan]");
-  if (!lists.length) return;
-  if (!state.planSeen) state.planSeen = {};
-  for (var i = 0; i < lists.length; i++) state.planSeen[lists[i].getAttribute("data-plan")] = 1;
+  settlePlanReveal();
 }
-export function proposalsMarkup() {
-  var list = catalogProposals();
-  var html = "";
-  for (var i = 0; i < list.length; i++) html += proposalCardMarkup(list[i], !!state.up);
-  return html;
+export function proposalsMarkup(surface) {
+  return renderProposalsMarkup(surface);
 }
 export function renderProposalChip() {
-  var chip = document.getElementById("proposal-chip");
-  if (!chip) return;
-  var n = SNAPSHOT.configured === false ? 0 : catalogProposals().length;
-  chip.hidden = n === 0;
-  chip.textContent = n + " proposed " + (n === 1 ? "squad" : "squads");
-}
-export async function saveProposalEdit(id) {
-  if (!state.propEdit || state.propEdit.id !== id) return;
-  var parsed = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: "squad-proposal-update", args: { id: id, squad: state.propEdit.squad } }, "proposal");
-  if (!parsed || !parsed.ok || !parsed.proposal) return;
-  state.proposals = catalogProposals().map(function (p) { return p.id === id ? parsed.proposal : p; });
-  state.propEdit = null;
-  toast("Proposal updated.", "ok");
-  render();
-}
-export function updateProposalDraftField(path, value) {
-  if (!state.propEdit) return;
-  var sq = state.propEdit.squad;
-  if (path === "name") { sq.name = value; return; }
-  if (path === "modelRouting") { sq.modelRouting = value; render(); return; }
-  if (path === "sandbox") {
-    sq.sandbox = Object.assign({}, sq.sandbox, { enabled: value !== "off" });
-    if (value === "docker" || value === "openshell") sq.sandbox.backend = value;
-    else delete sq.sandbox.backend;
-    render();
-    return;
-  }
-  var parts = path.split(".");
-  var target = parts[0] === "coord" ? sq.coordinator : (parts[0] === "eph" ? sq.ephemerals : sq.specialists)[Number(parts[1])];
-  var key = parts[parts.length - 1];
-  if (!target) return;
-  if (key === "source") {
-    target.source = value;
-    if (value !== "template") delete target.template;
-    if (value === "host") { delete target.model; delete target.modelWhy; }
-    render();
-    return;
-  }
-  if (key === "id" && target.source === "host") { delete target.model; delete target.modelWhy; }
-  if (value) target[key] = value;
-  else delete target[key];
-  if (key === "id" && target.source === "host") render();
-  if (key === "model") {
-    delete target.modelWhy;
-    render();
-  }
+  syncProposalChip();
 }
 /** What the danger dialog asks before the open squad is disbanded. */
 function disbandAsk(squadId) {
@@ -564,26 +288,6 @@ export function openAgentChat(memberId) {
   }
   copyText(key);
   toast("Session key copied: " + key, "ok");
-}
-/** What the danger dialog asks before a proposed squad is rejected. */
-function rejectAsk(proposal) {
-  return { title: "Reject this plan?", message: "The proposed squad " + (proposal.squad.name || proposal.squad.id) + " is dropped from the proposals.", confirmLabel: "Reject plan" };
-}
-/** Asks in the danger dialog before rejecting a proposal; only its red button rejects it. */
-export function askRejectProposal(id) {
-  var found = catalogProposals().filter(function (p) { return p.id === id; })[0];
-  if (!found) return Promise.resolve();
-  return confirmDanger(rejectAsk(found)).then(function (ok) {
-    if (ok) return rejectProposal(id);
-  });
-}
-async function rejectProposal(id) {
-  var parsed = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: "squad-proposal-reject", args: { id: id } }, "welcome");
-  if (!parsed || !parsed.ok) return;
-  state.proposals = catalogProposals().filter(function (p) { return p.id !== id; });
-  if (!state.proposals.length) state.proposalOpen = false;
-  toast("Proposal rejected.", "ok");
-  render();
 }
 
 // ---- Loadouts ---------------------------------------------------------------------------------

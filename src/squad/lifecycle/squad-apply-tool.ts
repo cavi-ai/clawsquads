@@ -18,7 +18,7 @@ import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { SquadToolError } from "../../workboard/squad-tool-context.js";
 import { resolveProvisioning } from "./squad-provisioning.js";
 import { buildSquadPlan } from "./squad-plan.js";
-import { evaluateProposal, squadManifestPathFor, type SquadProposal } from "../proposals/squad-proposals.js";
+import { evaluateProposal, squadManifestPathFor, type SquadProposal, type SquadProposalMode } from "../proposals/squad-proposals.js";
 import { applySkillInstalled, systemAgentAccess, systemAgentId, systemAgentTurn } from "../system-agent.js";
 import { clipText } from "../../values.js";
 
@@ -64,6 +64,7 @@ type Approval = {
   runId?: string;
   proposalId: string;
   squadId: string;
+  mode: SquadProposalMode;
   digest: string;
   manifest: SquadManifest;
   isolationDigest: string;
@@ -127,23 +128,30 @@ function configReview(manifest: SquadManifest, manifestPath: string, hostConfig:
   return { text, digest };
 }
 
-function closingLine(warnings: string[] | undefined): string {
-  if (!warnings) return "Allowing creates the squad unless a Template needs review; that keeps it pending for the ClawSquads tab.";
-  if (!warnings.length) return "Allowing creates the squad. Full plan: ClawSquads tab.";
+function closingLine(warnings: string[] | undefined, mode: SquadProposalMode): string {
+  const verb = mode === "upgrade" ? "upgrades" : "creates";
+  if (!warnings) return `Allowing ${verb} the squad unless a Template needs review; that keeps it pending for the ClawSquads tab.`;
+  if (!warnings.length) return `Allowing ${verb} the squad. Full plan: ClawSquads tab.`;
   const accepted = warnings.length === 1 ? "the Template warning" : `all ${warnings.length} Template warnings`;
-  return `Allowing creates the squad and accepts ${accepted}. Full plan: ClawSquads tab.`;
+  return `Allowing ${verb} the squad and accepts ${accepted}. Full plan: ClawSquads tab.`;
 }
 
 /** The prompt inside the host's 512 characters: the member list is placed first, then the goal, then the warnings. */
-function promptText(proposal: SquadProposal, manifest: SquadManifest, configText: string, warnings: string[] | undefined): { description: string; templateWarnings?: string[] } {
-  const base = `${oneLine(proposal.proposedBy, 80)} planned squad ${manifest.id}`;
-  const tail = [configText, closingLine(warnings?.length ? undefined : warnings)];
+function promptText(
+  proposal: SquadProposal,
+  manifest: SquadManifest,
+  configText: string,
+  warnings: string[] | undefined,
+  mode: SquadProposalMode,
+): { description: string; templateWarnings?: string[] } {
+  const base = `${oneLine(proposal.proposedBy, 80)} ${mode === "upgrade" ? "planned upgrade for squad" : "planned squad"} ${manifest.id}`;
+  const tail = [configText, closingLine(warnings?.length ? undefined : warnings, mode)];
   const used = (lines: string[]): number => lines.reduce((sum, line) => sum + line.length + 1, 0);
   const members = membersLine(listFirstClassMembers(manifest), DESCRIPTION_MAX - used([base, ...tail]) - GOAL_RESERVE);
   const goalRoom = Math.min(GOAL_MAX, DESCRIPTION_MAX - used([base, members, ...tail]) - 2);
   const head = goalRoom > 1 ? `${base}: ${clipText(oneLine(proposal.goal, 2000), goalRoom)}` : base;
   if (warnings?.length) {
-    const full = [head, members, tail[0]!, WARNING_HEAD + warnings.join("; ").replace(/\s+/g, " "), closingLine(warnings)].join("\n");
+    const full = [head, members, tail[0]!, WARNING_HEAD + warnings.join("; ").replace(/\s+/g, " "), closingLine(warnings, mode)].join("\n");
     if (full.length <= DESCRIPTION_MAX) return { description: full, templateWarnings: warnings };
   }
   return { description: clipText([head, members, ...tail].join("\n"), DESCRIPTION_MAX) };
@@ -157,7 +165,7 @@ function handoffMessage(input: ProposalHandoff): string {
   ].join("\n");
 }
 
-function resultMessage(proposalId: string, squadId: string, result: PanelActionResult): string {
+function resultMessage(proposalId: string, squadId: string, result: PanelActionResult, mode: SquadProposalMode): string {
   if (!result.ok && result.missing) {
     return [
       `ClawSquads: proposal ${proposalId} for squad ${squadId} is no longer pending: it was approved or rejected in the ClawSquads tab after the operator allowed your prompt.`,
@@ -173,7 +181,7 @@ function resultMessage(proposalId: string, squadId: string, result: PanelActionR
   }
   const ids = (key: string): string => (Array.isArray(result[key]) ? (result[key] as unknown[]).map(String).join(", ") : "");
   return [
-    `ClawSquads: squad ${squadId} was created from proposal ${proposalId}.`,
+    `ClawSquads: squad ${squadId} was ${mode === "upgrade" ? "upgraded" : "created"} from proposal ${proposalId}.`,
     ...(ids("installed") ? [`Installed: ${ids("installed")}.`] : []),
     ...(ids("attached") ? [`Attached: ${ids("attached")}.`] : []),
     "Follow the Prove and Report steps of the apply-squad skill.",
@@ -243,13 +251,17 @@ async function prepareApplyApproval(
       [`Proposal ${id} cannot be applied until these errors are fixed:`, ...evaluation.errors.map((issue) => `- ${issue.code}: ${issue.message}`)].join("\n"),
     );
   }
-  const manifestPath = squadManifestPathFor(deps.proposals.registry, proposal.squad.id);
+  const existingEntry = evaluation.mode === "upgrade" ? deps.proposals.registry.get(proposal.squad.id) : undefined;
+  const manifestPath = existingEntry?.path ?? squadManifestPathFor(deps.proposals.registry, proposal.squad.id);
   const review = configReview(manifest, manifestPath, hostConfig);
   const warnings = await readTemplateWarnings(deps, manifestPath, manifest);
-  const prompt = promptText(proposal, manifest, review.text, warnings);
+  const prompt = promptText(proposal, manifest, review.text, warnings, evaluation.mode);
+  const titleText = evaluation.mode === "upgrade"
+    ? `Upgrade squad ${proposal.squad.name} (${proposal.squad.id})`
+    : `Create squad ${proposal.squad.name}`;
   return {
     requireApproval: {
-      title: clipText(oneLine(`Create squad ${proposal.squad.name}`, 400), TITLE_MAX),
+      title: clipText(oneLine(titleText, 400), TITLE_MAX),
       description: prompt.description,
       severity: "warning" as const,
       timeoutMs: APPROVAL_MS,
@@ -268,6 +280,7 @@ async function prepareApplyApproval(
           ...(ctx.runId ? { runId: ctx.runId } : {}),
           proposalId: id,
           squadId: proposal.squad.id,
+          mode: evaluation.mode,
           digest: digestOf(proposal),
           manifest,
           isolationDigest: review.digest,
@@ -297,7 +310,9 @@ async function applyApprovedProposal(
     refusal: (proposal) => {
       if (digestOf(proposal) !== approval.digest) return `proposal ${id} changed after it was approved`;
       if (approval.expiresAt <= now()) return "The approval expired before provisioning.";
-      const manifestPath = squadManifestPathFor(registry, proposal.squad.id);
+      const manifestPath = approval.mode === "upgrade"
+        ? (registry.get(proposal.squad.id)?.path ?? squadManifestPathFor(registry, proposal.squad.id))
+        : squadManifestPathFor(registry, proposal.squad.id);
       if (configReview(approval.manifest, manifestPath, deps.readHostConfig()).digest !== approval.isolationDigest) {
         return "Gateway isolation settings changed after approval. Review the plan again.";
       }
@@ -354,8 +369,8 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
         }
         queued.set(id, approval);
         return {
-          content: [{ type: "text", text: [`Approved. ClawSquads creates squad ${approval.squadId} when this turn ends and sends you the result.`, "End your turn now; do not call squad_apply again."].join("\n") }],
-          details: { ok: true, proposalId: id, squad: approval.squadId, state: "approved" },
+          content: [{ type: "text", text: [`Approved. ClawSquads ${approval.mode === "upgrade" ? "upgrades" : "creates"} squad ${approval.squadId} when this turn ends and sends you the result.`, "End your turn now; do not call squad_apply again."].join("\n") }],
+          details: { ok: true, proposalId: id, squad: approval.squadId, ...(approval.mode === "upgrade" ? { mode: "upgrade" } : {}), state: "approved" },
         };
       },
     }),
@@ -365,9 +380,9 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
   async function finish(id: string, approval: Approval): Promise<void> {
     const result = await applyApprovedProposal(deps, now, sleep, id, approval).catch((error: unknown): PanelActionResult => ({ ok: false, errors: [formatErrorMessage(error)] }));
     if (!result.ok && !result.missing) {
-      await deps.notifications?.outcome(id, `Squad ${approval.squadId} could not be created. Review the proposal in ClawSquads.`, false, "apply-failed");
+      await deps.notifications?.outcome(id, `Squad ${approval.squadId} could not be ${approval.mode === "upgrade" ? "upgraded" : "created"}. Review the proposal in ClawSquads.`, false, "apply-failed");
     }
-    const turn = await systemAgentTurn(run, { agentId: approval.agentId, squadId: approval.squadId, message: resultMessage(id, approval.squadId, result), callGateway: deps.callGateway });
+    const turn = await systemAgentTurn(run, { agentId: approval.agentId, squadId: approval.squadId, message: resultMessage(id, approval.squadId, result, approval.mode), callGateway: deps.callGateway });
     if (turn.code !== 0) {
       deps.logger?.warn?.(`clawsquads: the system agent's report turn for ${approval.squadId} failed: ${commandErrorMessage(turn)}`);
     }

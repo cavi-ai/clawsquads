@@ -12,6 +12,19 @@ function nextVersions(version) {
   var parts = String(version).split(".").map(BigInt);
   return { patch: parts[0] + "." + parts[1] + "." + (parts[2] + 1n), minor: parts[0] + "." + (parts[1] + 1n) + ".0", major: (parts[0] + 1n) + ".0.0" };
 }
+/** Render manifest revision diff lines with add/del/hunk styling, omitting noisy file headers. */
+function historyDiffMarkup(lines) {
+  var rows = "";
+  var list = lines || [];
+  for (var i = 0; i < list.length; i++) {
+    var line = String(list[i]);
+    if (line.indexOf("--- ") === 0 || line.indexOf("+++ ") === 0) continue;
+    var cls = line.indexOf("@@") === 0 ? "hist-hunk" : line.charAt(0) === "+" ? "hist-add" : line.charAt(0) === "-" ? "hist-del" : "hist-ctx";
+    rows += '<div class="hist-line ' + cls + '">' + esc(line) + "</div>";
+  }
+  if (!rows) rows = '<div class="hist-line hist-ctx dim">Nothing to compare: no earlier change is kept.</div>';
+  return '<div class="hist-diff" role="region" aria-label="Revision changes">' + rows + "</div>";
+}
 /** Squad settings' changes block: the squad's version and what it can be raised to, the revisions kept for the manifest, what the open one changed, Restore, and Undo. */
 export function historyMarkup(history, busy) {
   var head = '<p class="dim" style="margin:10px 0 4px">Changes to this squad</p>';
@@ -42,10 +55,7 @@ export function historyMarkup(history, busy) {
       (i > 0 ? ' <button type="button" class="btn danger sm" data-history-restore="' + esc(String(row.rev)) + '"' + (busy ? " disabled" : "") + ">Restore</button>" : "") +
       "</span></div>";
     if (open) {
-      rows +=
-        '<pre style="white-space:pre-wrap;overflow:auto;max-height:240px;font-size:12px">' +
-        esc((history.diff || []).join("\n") || "Nothing to compare: no earlier change is kept.") +
-        "</pre>";
+      rows += historyDiffMarkup(history.diff);
     }
   }
   var undo = list.length > 1

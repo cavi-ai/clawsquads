@@ -41,7 +41,7 @@ describe("the changes block in Squad settings", () => {
     expect(html).toContain("#3 · tab · 6 min ago");
     expect(html).toContain("saved &lt;b&gt;");
     expect(html).toContain('data-history-diff="2"');
-    expect(html).toContain("-old &lt;x&gt;\n+new");
+    expect(html).toContain('<div class="hist-diff" role="region" aria-label="Revision changes"><div class="hist-line hist-del">-old &lt;x&gt;</div><div class="hist-line hist-add">+new</div></div>');
     expect(html.split("data-history-undo=")).toHaveLength(2);
     expect(html).toContain('<button type="button" class="btn danger" data-history-undo="1">Undo the last change</button>');
     expect(html).toContain('<button type="button" class="btn danger sm" data-history-restore="2">Restore</button>');
