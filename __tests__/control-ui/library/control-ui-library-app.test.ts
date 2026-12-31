@@ -325,13 +325,15 @@ describe("LIBRARY list + reader", () => {
 
   it("keeps HTML comments inside fenced code, avoids sentinel collisions, and preserves non-YAML rules", () => {
     const fence = "`".repeat(3);
-    const html = h.renderMarkdown(["---", "hello", "---", "", "@@CS_TOK_0@@ and \u00000\u0000 with [[Target]].", "", fence + "html", "<!-- keep me -->", fence, "", "<!-- drop me -->"].join("\n"));
+    const html = h.renderMarkdown(["---", "hello", "---", "", "@@CS_TOK_0@@ and \u00000\u0000 with [[Target]].", "", fence + "html", "<!-- keep me -->", fence, "", "<!-- drop me", fence + "html", "hidden", "-->", "Visible prose"].join("\n"));
     expect(html).toContain("<p>--- hello ---</p>");
     expect(html).toContain("@@CS_TOK_0@@");
     expect(html).toContain("\u00000\u0000");
     expect(html).toContain('data-lib-open-title="Target"');
     expect(html).toContain("&lt;!-- keep me --&gt;");
     expect(html).not.toContain("drop me");
+    expect(html).not.toContain("hidden");
+    expect(html).toContain("<p>Visible prose</p>");
   });
 
   it("reader: a hint with nothing open, a fact in full, a loading and an error line, a page rendered", () => {

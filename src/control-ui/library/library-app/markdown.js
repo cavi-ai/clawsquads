@@ -41,28 +41,27 @@ export function renderMarkdown(text, decorate, options) {
   var stripFrontmatter = !options || options.frontmatter !== false;
   var fence = String.fromCharCode(96, 96, 96);
   // HTML comments are stripped only outside fenced code blocks so code examples remain verbatim.
-  var rawLines = String(text || "").replace(/\r\n/g, "\n").split("\n");
-  var lines = [];
+  var source = String(text || "").replace(/\r\n/g, "\n");
+  var boundaries = new RegExp("^" + fence + "|<!--|-->", "gm");
   var inFence = false;
-  var proseChunk = [];
-  function flushProseChunk() {
-    if (!proseChunk.length) return;
-    var cleaned = proseChunk.join("\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
-    for (var c = 0; c < cleaned.length; c++) lines.push(cleaned[c]);
-    proseChunk = [];
-  }
-  for (var r = 0; r < rawLines.length; r++) {
-    if (rawLines[r].indexOf(fence) === 0) {
-      flushProseChunk();
-      lines.push(rawLines[r]);
+  var commentAt = -1;
+  var from = 0;
+  var cleaned = "";
+  var boundary;
+  while ((boundary = boundaries.exec(source))) {
+    if (commentAt !== -1) {
+      if (boundary[0] === "-->") {
+        cleaned += source.slice(from, commentAt);
+        from = boundaries.lastIndex;
+        commentAt = -1;
+      }
+    } else if (boundary[0] === fence) {
       inFence = !inFence;
-    } else if (inFence) {
-      lines.push(rawLines[r]);
-    } else {
-      proseChunk.push(rawLines[r]);
+    } else if (!inFence && boundary[0] === "<!--") {
+      commentAt = boundary.index;
     }
   }
-  flushProseChunk();
+  var lines = (cleaned + source.slice(from, commentAt === -1 ? source.length : commentAt)).split("\n");
   var i = 0;
   if (stripFrontmatter && lines[0] === "---") {
     for (var j = 1; j < lines.length; j++) {

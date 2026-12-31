@@ -208,6 +208,12 @@ export function cardEventWords(e) {
   if (to === "running") return "Started";
   return "Moved to " + cardStatusWord(to);
 }
+export function cardBranchDiscardButton(card, branch, small) {
+  if (!branch || card.awaitingApproval || card.status === "running" || card.status === "done") return "";
+  var busy = !!(state.discardBusy && state.discardBusy[card.id]);
+  var label = busy ? "Discarding…" : branch.state === "discarding" ? "Retry discard" : "Discard branch";
+  return '<button type="button" class="btn danger' + (small ? " sm" : "") + '" data-review-discard="' + esc(card.id) + '"' + (busy ? " disabled" : "") + ">" + label + "</button>";
+}
 /** The drawer's one row of buttons for the card's status. */
 export function cardDrawerButtons(c) {
   var st = c.status;
@@ -219,10 +225,7 @@ export function cardDrawerButtons(c) {
   }
   var reviews = (state.live && state.live.reviews) || [];
   var branchItem = reviews.find(function (it) { return it && it.cardId === c.id; });
-  var discarding = !!(state.discardBusy && state.discardBusy[c.id]);
-  var cancelOrDiscard = branchItem && st !== "running" && st !== "done"
-    ? '<button type="button" class="btn danger" data-review-discard="' + esc(c.id) + '"' + (discarding ? " disabled" : "") + ">" + (discarding ? "Discarding…" : branchItem.state === "discarding" ? "Retry discard" : "Discard branch") + "</button>"
-    : cardCancelButton(c.id, st, false, c.updatedAt);
+  var cancelOrDiscard = cardBranchDiscardButton(c, branchItem, false) || cardCancelButton(c.id, st, false, c.updatedAt);
   if (st === "review") {
     return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' + cancelOrDiscard) + session;
   }

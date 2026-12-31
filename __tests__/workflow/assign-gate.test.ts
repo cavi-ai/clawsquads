@@ -100,6 +100,17 @@ describe("workflow assign gate", () => {
     expect((await call(release))!.requireApproval).toBeDefined();
   });
 
+  it("drops a fresh-run decision after its coordinator loses starter authority", async () => {
+    const squad = { ...manifest, workflows: [{ id: "ship", steps: [{ ...manifest.workflows![0]!.steps[1]!, needs: [] }] }] };
+    const { call, ledger } = await gate("done", { code: 0, stdout: '{"cards":[]}', stderr: "" }, squad);
+    const asked = (await call(release))!.requireApproval!;
+    expect(asked).toBeDefined();
+    squad.specialists = [{ ...squad.coordinator, domain: "delivery" }];
+    squad.coordinator = { id: "new-lead" };
+    await asked.onResolution("allow-once");
+    expect(rows(ledger)).toEqual([]);
+  });
+
   it("lets a local-only assignment create a held card without requesting chat approval", async () => {
     const { call, ledger } = await gate("done", undefined, { ...manifest, modelRouting: "local-only" });
     expect(await call(release)).toBeUndefined();

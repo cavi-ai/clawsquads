@@ -350,6 +350,22 @@ async function withCardBranchAction(args: Record<string, unknown>, execute: () =
   return cardBranchActions.runExclusive(id, execute);
 }
 
+async function currentWorkflowGate(manifest: SquadManifest, card: BoardCard, cards: BoardCard[]) {
+  if (!isWorkflowApprovalHeld(card)) return undefined;
+  const link = workflowLinkOfCard(card);
+  if (!link || link.squadId !== manifest.id || isDirectWorkflowCard(card, link)) return undefined;
+  const workflow = listWorkflows(manifest).find((entry) => entry.id === link.workflowId);
+  const step = workflow?.steps.find((entry) => entry.id === link.stepId);
+  const revision = recordedWorkflowRevision([card]);
+  if (!workflow || !step?.approval || !revision || workflowRevision(workflow) !== revision) return undefined;
+  const { state } = await loadWorkflowRun(manifest, workflow, cards);
+  if (state.run !== link.run) return undefined;
+  const current = state.cards.get(step.id);
+  if (!current || current.id !== card.id) return undefined;
+  if (!current.archived && !heldApproval(workflow, state, step, revision)) return undefined;
+  return { workflowId: link.workflowId, stepId: link.stepId, run: link.run, revision };
+}
+
 const RETURN_COMMENTS_MAX = 50;
 type LineComment = { file: string; line?: number; body: string };
 
@@ -417,6 +433,10 @@ export async function runReviewDiscard(deps: PanelActionDeps, manifest: SquadMan
     const found = await boardCard(deps, manifest, "review-discard", args);
     if ("errors" in found) return { ok: false, errors: found.errors };
     if (found.card.status === "running") return { ok: false, errors: ["The card is still running. Wait for it to stop before discarding its branch."] };
+    if (isWorkflowApprovalHeld(found.card) &&
+        (isDirectWorkflowCard(found.card) || await currentWorkflowGate(manifest, found.card, found.cards))) {
+      return fail("Manage this approval through its workflow run.");
+    }
     const ledger = deps.ledger;
     const branch = ledger?.listCardBranches({ squad: manifest.id, cardId: found.cardId })[0];
     if (!branch || !ledger) return { ok: false, errors: ["This card has no branch of its own to discard."] };
@@ -470,28 +490,15 @@ export async function runCardCancel(deps: PanelActionDeps, manifest: SquadManife
   if (card.status === "done") return fail("This card is already done.");
   const link = workflowLinkOfCard(card);
   if (isDirectWorkflowCard(card, link)) return fail("Manage this card through its workflow run.");
-  if (hasWorkflowApprovalLabel(card)) {
-    const revision = recordedWorkflowRevision([card]);
-    const workflow = link?.squadId === manifest.id ? listWorkflows(manifest).find((entry) => entry.id === link.workflowId) : undefined;
-    const step = workflow?.steps.find((entry) => entry.id === link!.stepId);
-    const liveGate = Boolean(
-      link?.squadId === manifest.id &&
-      isWorkflowApprovalHeld(card) &&
-      workflow &&
-      step &&
-      revision &&
-      workflowRevision(workflow) === revision,
-    );
-    if (liveGate && link && workflow && step && revision) {
-      const { state } = await loadWorkflowRun(manifest, workflow, found.cards);
-      if (state.run === link.run && heldApproval(workflow, state, step, revision)?.cardId === cardId) {
-        const result = await runWorkflowApprove(deps, manifest, {
-          workflowId: link.workflowId, stepId: link.stepId, run: link.run, revision, cardId,
-          updatedAt: args.expectedUpdatedAt ?? card.updatedAt,
-        }, false);
-        return result.ok && !result.decisionSent ? { ...result, cardId, archived: true } : result;
-      }
-    }
+  const gate = await currentWorkflowGate(manifest, card, found.cards);
+  if (gate) {
+    const result = await runWorkflowApprove(deps, manifest, {
+      ...gate, cardId, updatedAt: args.expectedUpdatedAt ?? card.updatedAt,
+    }, false);
+    return result.ok && !result.decisionSent ? { ...result, cardId, archived: true } : result;
+  }
+  if (card.metadata?.archivedAt !== undefined) {
+    return fail("This approval is out of date. Refresh the workflow to see the current step.");
   }
   const running = card.status === "running";
   if (running && args.archiveRunning !== true) return fail("The card is still running. Archive it to remove it from the board.");

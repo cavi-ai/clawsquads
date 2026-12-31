@@ -44,7 +44,7 @@ function decorateBriefTokens(escaped, hold) {
   var tokenRe = /(https?:\/\/[^\s<>"')\]}]+)|(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
   return escaped.replace(/ -&gt; /g, " → ").replace(tokenRe, function (match, bareUrl, ephRef, agentRef, absPath, relPath, fileName, _tool, offset, source) {
     if (bareUrl) {
-      var cleanUrl = bareUrl.replace(/[.,;:!?]+$/, "");
+      var cleanUrl = bareUrl.replace(/[*.,;:!?]+$/, "");
       return hold(cleanUrl) + bareUrl.slice(cleanUrl.length);
     }
     var trimmed = match.replace(/\.+$/, "");

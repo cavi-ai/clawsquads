@@ -11,10 +11,10 @@ import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import {
-  isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
+  readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
 } from "../workflow/workflow-run.js";
 import { workflowRevisionTags } from "../workflow/workflow-revision.js";
-import { runWorkflowAudit } from "./workflow-auditor.js";
+import { buildWorkflowRunRecordFromBoard, isFinishedAuditCard, recordedAuditRunFinish, runWorkflowAudit } from "./workflow-auditor.js";
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,8 +67,7 @@ export async function findUngradedCompletedRuns(
     if (!workflow) continue;
     const key = `${workflow.id}:${link.run}`;
     const group = grouped.get(key) ?? { workflow, runNumber: link.run, cards: new Map<string, StepCard>(), disqualified: false };
-    const terminal = card.status === "done" || card.status === "review" || card.status === "blocked";
-    if (isWorkflowApprovalHeld(card) || !terminal || group.cards.has(link.step)) {
+    if (!isFinishedAuditCard(card) || group.cards.has(link.step)) {
       group.disqualified = true;
     } else {
       group.cards.set(link.step, { id: card.id, labels: card.labels });
@@ -96,17 +95,8 @@ export async function findUngradedCompletedRuns(
       if (archived?.workflow.id !== active.id) continue;
       ({ workflow, ephemerals } = archived);
     }
-    const boardSteps = workflow.steps.filter((step) => !ephemerals.has(step.runner));
-    if (!boardSteps.length || cards.size !== boardSteps.length) continue;
-    let finished = 0;
-    const complete = boardSteps.every((step) => {
-      const card = cards.get(step.id);
-      const run = card && ledger.getRun(card.id);
-      if (!run) return false;
-      finished = Math.max(finished, run.completedAt ?? run.sampledAt);
-      return true;
-    });
-    if (complete) pending.push({ workflow, runNumber, finished });
+    const finished = recordedAuditRunFinish(ledger, workflow.steps, ephemerals, cards);
+    if (finished !== undefined) pending.push({ workflow, runNumber, finished });
   }
   return pending.sort((a, b) => a.finished - b.finished || a.runNumber - b.runNumber)
     .map(({ workflow, runNumber }) => ({ workflow, runNumber }));
@@ -200,14 +190,15 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         .filter(({ failedAt }) => currentMs - failedAt >= FAILED_RUN_BACKOFF_MS)
         .sort((a, b) => a.failedAt === b.failedAt ? 0 : a.failedAt - b.failedAt)[0];
       if (!next) return false;
+      const runRecord = buildWorkflowRunRecordFromBoard(manifest, next.workflow, deps.ledger, board.cards, next.runNumber);
+      if (!runRecord) return false;
       lastSquad = manifest.id;
       const result = await runWorkflowAudit(
         { run: deps.run, ledger: deps.ledger, registry: deps.registry, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway, signal },
         {
           manifest,
           workflow: next.workflow,
-          runNumber: next.runNumber,
-          boardCards: board.cards,
+          runRecord,
           trigger: audit.schedule === "after-run" ? "after-run" : "scheduled",
         },
       );

@@ -604,7 +604,7 @@ describe("registerWorkflowAuditService", () => {
     ledger.close();
   });
 
-  it("disqualifies held, unfinished, duplicate, or mixed-revision step cards in findUngradedCompletedRuns", async () => {
+  it("disqualifies held, unfinished, duplicate, or mixed-revision step cards in scheduled and manual audits", async () => {
     const ledger = await tempLedger();
     const manifest = sampleManifest();
     const wf = manifest.workflows![0]!;
@@ -624,10 +624,18 @@ describe("registerWorkflowAuditService", () => {
       makeCard("r1s", 1, "script", { status: "blocked", labels: [...revLabels, WORKFLOW_APPROVAL_LABEL] }), makeCard("r1r", 1, "review"),
       makeCard("r2s", 2, "script", { status: "running" }), makeCard("r2r", 2, "review"),
       makeCard("r3s", 3, "script"), makeCard("r3s-dup", 3, "script"), makeCard("r3r", 3, "review"),
-      makeCard("r4s", 4, "script", { labels: ["clawsquads:wfrev:000000000000"] }), makeCard("r4r", 4, "review"),
+      makeCard("r4s", 4, "script", { labels: ["clawsquads:v:" + "0".repeat(24)] }), makeCard("r4r", 4, "review"),
       makeCard("r5s", 5, "script"), makeCard("r5r", 5, "review"),
     ];
     expect(await findUngradedCompletedRuns(manifest, ledger, cards, new Map())).toEqual([{ workflow: wf, runNumber: 5 }]);
+    const loadCatalog = vi.fn(async () => []);
+    for (const runNumber of [1, 2, 3]) {
+      expect(await runWorkflowAudit({ ledger, loadCatalog, run: vi.fn() }, { manifest, workflow: wf, runNumber, boardCards: cards }))
+        .toMatchObject({ ok: false, errors: [expect.stringContaining("finished")] });
+    }
+    expect(await runWorkflowAudit({ ledger, loadCatalog, run: vi.fn() }, { manifest, workflow: wf, runNumber: 4, boardCards: cards }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("revision tags")] });
+    expect(loadCatalog).not.toHaveBeenCalled();
     ledger.close();
   });
 

@@ -438,6 +438,7 @@ describe("renderSquad composition", () => {
       at: now,
       gateway: { ok: true, data: {} },
       usage: { ok: false },
+      reviews: [{ cardId: "c-returned", state: "changes" }],
       cards: {
         ok: true,
         data: {
@@ -445,6 +446,7 @@ describe("renderSquad composition", () => {
           list: [
             { id: "c-blocked", title: "Blocked item", status: "blocked", agentId: "orion-lead", updatedAt: now - 5000, createdAt: now - 10000 },
             { id: "c-run", title: "Running item", status: "running", agentId: "orion-lead", startedAt: now - 5000, updatedAt: now - 2000, createdAt: now - 10000 },
+            { id: "c-returned", title: "Returned item", status: "todo", updatedAt: now },
           ],
         },
       },
@@ -458,6 +460,8 @@ describe("renderSquad composition", () => {
     expect(needsAt).toBeLessThan(nextAt);
     expect(nextAt).toBeLessThan(rightNowAt);
     expect(rightNowAt).toBeLessThan(onCallAt);
+    expect(html.slice(rightNowAt, onCallAt)).toContain('data-review-discard="c-returned">Discard branch</button>');
+    expect(html.slice(rightNowAt, onCallAt)).not.toContain('data-card-cancel="c-returned"');
     expect(html).not.toContain("member-cards");
   });
 });

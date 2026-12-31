@@ -140,6 +140,9 @@ describe("card drawer: the story, the answer and the buttons", () => {
     expect(words).toContain('<div class="lbl">Brief</div><div class="cbrief cprose"><p>Fix the typo.</p></div></section>');
     expect(words).not.toContain("cspec");
     expect(words).not.toContain("cbrief-more");
+    const url = "https://example.com/foo/bar";
+    const emphasis = drawer("todo", { brief: { text: "**" + url + "**, *See " + url + "*, and " + url + "*." } });
+    expect(emphasis).toContain("<strong>" + url + "</strong>, <em>See " + url + "</em>, and " + url + "*.");
     expect(drawer("todo", { brief: { text: "", profile: "ghost" } })).toContain('<span class="cchip eph">ghost</span><small>Spawned for this card</small>');
     expect(drawer("todo")).not.toContain(">Brief<");
     expect(drawer("todo", { brief: { text: "" } })).not.toContain(">Brief<");
@@ -217,8 +220,9 @@ describe("card drawer: the story, the answer and the buttons", () => {
       expect(queued).toContain(`data-card-cancel="c1" data-card-revision="${rev}"`);
       expect(queued).toContain('data-card-session="1"');
     }
-    const held = drawer("todo", { awaitingApproval: true, updatedAt: rev });
+    const held = drawer("todo", { awaitingApproval: true, updatedAt: rev }, { live: { reviews: [{ cardId: "c1", state: "open" }] } });
     expect(held).not.toContain("data-card-start");
+    expect(held).not.toContain("data-review-discard");
     expect(held).toContain(`data-card-cancel="c1" data-card-revision="${rev}"`);
     const branched = drawer("todo", { updatedAt: rev }, { live: { reviews: [{ cardId: "c1", state: "open" }] } });
     expect(branched).toContain('data-review-discard="c1">Discard branch</button>');

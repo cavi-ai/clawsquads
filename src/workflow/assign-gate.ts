@@ -107,9 +107,10 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
       if (!targetCanUseBoard(manifest, member)) return undefined;
       const run = await loadWorkflowRun(manifest, workflow, cards);
       const { state } = run;
-      const isWorkflowStarter = ctx.agentId === manifest.coordinator.id ||
-        ctx.sessionKey === squadWorkflowSessionKey(manifest.coordinator.id, manifest.id, workflow.id);
-      if (!state.cards.size && !isWorkflowStarter) return undefined;
+      const isWorkflowStarter = (squad: SquadManifest) => ctx.agentId === squad.coordinator.id ||
+        ctx.sessionKey === squadWorkflowSessionKey(squad.coordinator.id, squad.id, workflow.id);
+      const freshRun = !state.cards.size;
+      if (freshRun && !isWorkflowStarter(manifest)) return undefined;
       const filter = { squad: manifest.id, workflow: workflow.id, run: state.run };
       const { rows, gateFor } = run.gates(deps.ledger);
       const gate = gateFor(step);
@@ -132,6 +133,7 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
             if (decision !== "allow-once" && decision !== "deny") return;
             const current = caller ? await activeSessionSquad(deps, ctx) : manifest.id === homeManifest?.id ? deps.squadForMember(member) : deps.squadForId?.(manifest.id);
             if (current?.id !== manifest.id || current.modelRouting === "local-only") return;
+            if (freshRun && !isWorkflowStarter(current)) return;
             if (!targetCanUseBoard(current, member)) return;
             if (deletedHostAgentReason(deps.readHostConfig?.(), member)) return;
             const latest = listWorkflows(current).find((entry) => entry.id === workflowId);
