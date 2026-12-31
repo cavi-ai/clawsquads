@@ -1,7 +1,7 @@
 import { capitalize, manifestSpecialist, nextStepsModel } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, squadTitle, state, switcherOptions } from "../core/01-squad-query.js";
 import { memberCard, selectedMemberModel, stripFor } from "../forms/02-form-for-host-agent.js";
-import { bindRefusedText, bindSettingName, boardList, cardBeat, cardCancelButton, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
+import { bindRefusedText, bindSettingName, boardList, cardBeat, cardCancelButton, cardRevisionOf, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
 import { displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, findMember, hostWorkspaceFor, isHostMember, memberLive } from "./04b-empty-catalog.js";
 import { awayNote, awayRecap, campSceneMarkup, cardRoleLine, memberActivity, memberStatus, needsYouMarkup, needsYouModel, squadSentence } from "./05-member-status.js";
@@ -10,7 +10,7 @@ import { finishWorkflowReview, resetWorkflowDraft, savedWorkflowRevision } from 
 import { renderWorkflowStartResult, workflowEngineOccupied, workflowStartEntry } from "../workflows/07c-workflow-width-for-chars.js";
 import { renderTeamCheck } from "./08b-team-check-model.js";
 import { errorsMarkup } from "../forms/09-field-markup.js";
-import { agoSaid, cardBranchDiscardButton } from "../results/10a-render-roi-strip.js";
+import { agoSaid, cardActionFlags, cardBranchDiscardButton } from "../results/10a-render-roi-strip.js";
 import { post, progressMarkup } from "../core/11-read-form.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { squadTopMarkup } from "../drawers/12b-create-starter.js";
@@ -378,9 +378,9 @@ export function ageWords(ms, now) {
 /** The moment a card's age counts from: a running card from startedAt, a review or blocked one from
  * its last update, a waiting one from its creation. */
 export function cardAgeSource(card) {
-  if (card.status === "running") return card.startedAt || card.createdAt || card.updatedAt;
-  if (card.status === "review" || card.status === "blocked") return card.updatedAt;
-  return card.createdAt || card.updatedAt;
+  if (card.status === "running") return card.startedAt || card.patchedAt || card.createdAt || card.updatedAt;
+  if (card.status === "review" || card.status === "blocked") return card.patchedAt || card.updatedAt;
+  return card.createdAt || card.patchedAt || card.updatedAt;
 }
 /** Right now: the open cards the queue does not hold, as one-line rows (face, title, who, status, age, a small Start on
  * waiting cards), six at most until Show all; nothing while no such card is open. */
@@ -401,10 +401,9 @@ function renderInFlight() {
   for (var i = 0; i < shown.length; i++) {
     var r = shown[i];
     var owner = r.agentId ? findMember(r.agentId) || { id: r.agentId } : null;
-    var queued = r.status === "todo" || r.status === "ready" || r.status === "backlog";
-    var canStart = !r.awaitingApproval && queued;
-    var canCancel = queued || r.status === "scheduled" || r.status === "triage";
-    var cancelOrDiscard = canCancel ? cardBranchDiscardButton(r, branchCards[r.id], true) || cardCancelButton(r.id, r.status, true, r.updatedAt) : "";
+    var acts = cardActionFlags(r, branchCards[r.id]);
+    var canCancel = r.status === "todo" || r.status === "ready" || r.status === "backlog" || r.status === "scheduled" || r.status === "triage";
+    var cancelOrDiscard = canCancel ? cardBranchDiscardButton(r, branchCards[r.id], true) || cardCancelButton(r.id, r.status, true, cardRevisionOf(r)) : "";
     body +=
       '<div class="frow"><button type="button" class="frow-main" data-card="' + esc(r.id) + '">' +
       '<span class="face avatar sm">' + (owner ? faceMarkup(owner) : "") + "</span>" +
@@ -413,7 +412,7 @@ function renderInFlight() {
       (cardBeat(r, now) ? '<span class="fbeat"><i></i>' + esc(cardBeat(r, now)) + "</span>" : "") +
       '<span class="fgap"></span>' + (r.awaitingApproval ? '<span class="chip">Waiting for approval</span>' : cardPill(r.status)) +
       '<span class="age">' + esc(ageWords(cardAgeSource(r), now)) + "</span></button>" +
-      (canStart ? cardStartButton(r.id, r.status, true) : "") +
+      (acts.canStart ? cardStartButton(r.id, r.status, true) : "") +
       cancelOrDiscard + "</div>";
   }
   body += "</div>";

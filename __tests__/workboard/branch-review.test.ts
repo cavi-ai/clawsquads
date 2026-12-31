@@ -430,7 +430,7 @@ describe("discarding a card's branch", () => {
 
     const first = await runReviewDiscard({ ...panelDeps(t), run: failing }, t.manifest, { cardId: "card-1", confirm: true });
     expect(first).toMatchObject({ ok: false, errors: [expect.stringContaining("gateway closed")] });
-    expect(t.row().state).toBe("discarding");
+    expect(t.row().state).toBe("open");
     expect(fs.existsSync(t.row().worktree)).toBe(true);
 
     expect(await runReviewDiscard(panelDeps(t), t.manifest, { cardId: "card-1", confirm: true })).toEqual({ ok: true, cardId: "card-1", archived: true });

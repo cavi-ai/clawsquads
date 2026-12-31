@@ -22,6 +22,7 @@ import { parseJsonOutput } from "../cli/cli-output.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import { authorizedSharedIds, type SquadRegistry } from "../squad/squad-registry.js";
 import { backingAgentId } from "../profiles/ephemeral/ephemeral-backing.js";
+import { dedupeBoardCards } from "../workflow/workflow-card-link.js";
 import { readSquadStamp } from "./squad-stamp.js";
 import type { SessionUsage } from "./ledger-types.js";
 import type { Ledger, LedgerRun, SkillStamp } from "./store.js";
@@ -293,7 +294,7 @@ export function sampleFinishedBoardCards(
     ...(extraMemberIds ?? []),
   ]);
   const finishedById = new Map<string, FinishedCard>();
-  for (const raw of boardCards) {
+  for (const raw of dedupeBoardCards(boardCards)) {
     const meta = raw.metadata && typeof raw.metadata === "object" ? (raw.metadata as Record<string, unknown>) : undefined;
     const auto = meta?.automation && typeof meta.automation === "object" ? (meta.automation as Record<string, unknown>) : undefined;
     const boardId = auto?.boardId;

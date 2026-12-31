@@ -7,6 +7,8 @@ import { openLedger } from "../../../src/ledger/store.js";
 import { workflowLinkOfCard } from "../../../src/workflow/workflow-card-link.js";
 import { createInternalBoardPort } from "../../../src/workboard/adapters/index.js";
 import { drainInternalBoardRuns } from "../../../src/workboard/internal-board-store.js";
+import { cliGitPort } from "../../../src/host/git-port.js";
+import { makeRepo, removeAll } from "../../host/git-repo.js";
 import { harness, manifest, ok } from "../../helpers/panel-actions-harness.js";
 
 let root: string;
@@ -19,7 +21,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it("checks the entire held workflow before cancelling it and lets the next run start", async () => {
+it("checks the entire held workflow before cancelling it, discards open branches, and lets the next run start", async () => {
   const team = manifest();
   team.workflows = [{ id: "release", steps: [
     { id: "gate", title: "Gate", runner: "member-one", approval: { prompt: "Proceed?" } },
@@ -27,7 +29,12 @@ it("checks the entire held workflow before cancelling it and lets the next run s
   ] }];
   const workboard = createInternalBoardPort({ stateDir: root });
   const ledger = openLedger(join(root, "ledger.sqlite"));
-  const { deps } = harness({ workboard, ledger }, team);
+  const repos: string[] = [];
+  const repo = makeRepo(repos);
+  const git = cliGitPort();
+  const added = await git.addCard({ repo, folder: repo, branch: "squad/member-one/release", base: "main" });
+  if (!added.ok) throw new Error(added.errors.join("; "));
+  const { deps } = harness({ workboard, ledger, git }, team);
   const start = () => runPanelAction(deps, "workflow-start", { workflowId: "release" });
   try {
     expect(await start()).toMatchObject({ ok: true, run: 1 });
@@ -37,19 +44,18 @@ it("checks the entire held workflow before cancelling it and lets the next run s
     const ship = listed.value.find((card) => workflowLinkOfCard(card)?.stepId === "ship")!;
     const branch = {
       cardId: String(ship.id), squad: team.id, project: "release", member: "member-one", title: "Ship",
-      repo: root, branch: "release", base: "main", worktree: join(root, "release"), state: "open" as const,
+      repo, branch: "squad/member-one/release", base: "main", worktree: added.value.worktree, state: "open" as const,
       comments: [], files: [], createdAt: 1, updatedAt: 1,
     };
     ledger.saveCardBranch(branch);
     const cancel = () => runPanelAction(deps, "card-cancel", { cardId: gate.id });
-    expect(await cancel()).toMatchObject({ ok: false, errors: [expect.stringContaining("unmerged branch")] });
-    expect(await workboard.listCards(team.id)).toMatchObject({ ok: true, value: [{ id: gate.id }, { id: ship.id }] });
-    ledger.saveCardBranch({ ...branch, state: "discarded" });
     expect(await cancel()).toMatchObject({ ok: true, cardId: gate.id, archivedDependents: ["ship"] });
+    expect(ledger.listCardBranches({ squad: team.id, cardId: String(ship.id) })[0]?.state).toBe("discarded");
     expect(await workboard.listCards(team.id, { includeArchived: false })).toEqual({ ok: true, value: [] });
     expect(await start()).toMatchObject({ ok: true, run: 2 });
   } finally {
     ledger.close();
+    removeAll(repos);
   }
 });
 

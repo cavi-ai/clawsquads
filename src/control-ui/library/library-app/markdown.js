@@ -33,35 +33,88 @@ export function renderInlineMarkdown(text, decorate) {
   }
   return out.join("");
 }
+function fenceInfo(line) {
+  var m = /^(`{3,}|~{3,})/.exec(line);
+  return m ? { ch: m[1][0], len: m[1].length } : null;
+}
+function isClosingFence(line, fence) {
+  if (!fence || line.length < fence.len) return false;
+  var n = 0;
+  while (n < line.length && line[n] === fence.ch) n++;
+  return n >= fence.len && !line.slice(n).trim();
+}
+function stripHtmlCommentsOutsideCode(source) {
+  var out = "";
+  var pos = 0;
+  var atLineStart = true;
+  var openFence = null;
+  var tick = String.fromCharCode(96);
+  while (pos < source.length) {
+    if (atLineStart) {
+      var nl = source.indexOf("\n", pos);
+      var end = nl === -1 ? source.length : nl;
+      var line = source.slice(pos, end);
+      var next = nl === -1 ? source.length : nl + 1;
+      if (openFence) {
+        out += source.slice(pos, next);
+        if (isClosingFence(line, openFence)) openFence = null;
+        pos = next;
+        continue;
+      }
+      var opened = fenceInfo(line);
+      if (opened) {
+        openFence = opened;
+        out += source.slice(pos, next);
+        pos = next;
+        continue;
+      }
+    }
+    var ch = source[pos];
+    if (ch === tick) {
+      var tickEnd = pos;
+      while (tickEnd < source.length && source[tickEnd] === tick) tickEnd++;
+      var len = tickEnd - pos;
+      var scan = tickEnd;
+      var closeEnd = -1;
+      while (scan < source.length) {
+        if (source[scan] === "\n" && /^\n[ \t]*\n/.test(source.slice(scan))) break;
+        if (source[scan] === tick) {
+          var runEnd = scan;
+          while (runEnd < source.length && source[runEnd] === tick) runEnd++;
+          if (runEnd - scan === len) { closeEnd = runEnd; break; }
+          scan = runEnd;
+          continue;
+        }
+        scan++;
+      }
+      var emitTo = closeEnd === -1 ? tickEnd : closeEnd;
+      out += source.slice(pos, emitTo);
+      atLineStart = emitTo > pos && source[emitTo - 1] === "\n";
+      pos = emitTo;
+      continue;
+    }
+    if (ch === "<" && source.startsWith("<!--", pos)) {
+      var close = source.indexOf("-->", pos + 4);
+      if (close !== -1) { pos = close + 3; atLineStart = false; continue; }
+      out += "<!--";
+      pos += 4;
+      atLineStart = false;
+      continue;
+    }
+    out += ch;
+    atLineStart = ch === "\n";
+    pos++;
+  }
+  return out;
+}
 /** A page body rendered for reading: frontmatter dropped, fenced code kept verbatim, headings,
  * bullet and numbered lists, block quotes, paragraphs. An image shows as its text and address. Every character is escaped before any tag is added, so a
  * page can never inject markup. Pure. */
 export function renderMarkdown(text, decorate, options) {
   var renderInline = function (s) { return renderInlineMarkdown(s, decorate); };
   var stripFrontmatter = !options || options.frontmatter !== false;
-  var fence = String.fromCharCode(96, 96, 96);
-  // HTML comments are stripped only outside fenced code blocks so code examples remain verbatim.
-  var source = String(text || "").replace(/\r\n/g, "\n");
-  var boundaries = new RegExp("^" + fence + "|<!--|-->", "gm");
-  var inFence = false;
-  var commentAt = -1;
-  var from = 0;
-  var cleaned = "";
-  var boundary;
-  while ((boundary = boundaries.exec(source))) {
-    if (commentAt !== -1) {
-      if (boundary[0] === "-->") {
-        cleaned += source.slice(from, commentAt);
-        from = boundaries.lastIndex;
-        commentAt = -1;
-      }
-    } else if (boundary[0] === fence) {
-      inFence = !inFence;
-    } else if (!inFence && boundary[0] === "<!--") {
-      commentAt = boundary.index;
-    }
-  }
-  var lines = (cleaned + source.slice(from, commentAt === -1 ? source.length : commentAt)).split("\n");
+  // HTML comments are stripped only outside fenced code blocks and inline code spans.
+  var lines = stripHtmlCommentsOutsideCode(String(text || "").replace(/\r\n/g, "\n")).split("\n");
   var i = 0;
   if (stripFrontmatter && lines[0] === "---") {
     for (var j = 1; j < lines.length; j++) {
@@ -86,10 +139,11 @@ export function renderMarkdown(text, decorate, options) {
   function flushList() { if (list) { html += "<" + list.tag + ">" + list.items.join("") + "</" + list.tag + ">"; list = null; } }
   for (; i < lines.length; i++) {
     var line = lines[i];
-    if (line.indexOf(fence) === 0) {
+    var open = fenceInfo(line);
+    if (open) {
       flushPara(); flushList();
       var code = [];
-      for (i = i + 1; i < lines.length && lines[i].indexOf(fence) !== 0; i++) code.push(lines[i]);
+      for (i = i + 1; i < lines.length && !isClosingFence(lines[i], open); i++) code.push(lines[i]);
       html += '<pre class="lib-code">' + esc(code.join("\n")) + "</pre>";
       continue;
     }

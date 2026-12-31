@@ -3,6 +3,7 @@ import { createGatewayRpcCaller } from "../../../runners/gateway-rpc.js";
 import { cliGitPort } from "../../../host/git-port.js";
 import { squadBudgetRefusal } from "../../../ledger/member-budget.js";
 import type { AgentRunPort, LedgerStatus } from "../../../ledger/ledger-types.js";
+import type { CardBranchPort } from "../../../ledger/ports/card-branches.js";
 import { cardAssigneeGoneReason, deletedHostAgentReason, usesOpenShellHandoff } from "../../../host/host-sandbox.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
 import { verifyBoardDispatch, verifyLocalCardRoute, verifyModelRoutes, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
@@ -30,7 +31,7 @@ export type CardReassignDeps = Pick<
   PanelActionDeps,
   "run" | "callGateway" | "readHostConfig" | "registry" | "workboard" | "boardAdapters" | "boardStateDir" | "now" | "startCard"
 > & {
-  ledger?: AgentRunPort & LedgerStatus;
+  ledger?: AgentRunPort & LedgerStatus & CardBranchPort;
   squadForMember?: (id: string) => SquadManifest | null | undefined;
 };
 
@@ -216,6 +217,8 @@ async function boardCard(deps: CardReassignDeps, manifest: SquadManifest, action
       : "This card advanced while awaiting approval. Review the run before continuing."] };
   }
   if (dispatching) {
+    const branch = deps.ledger?.listCardBranches({ squad: manifest.id, cardId })[0];
+    if (branch?.state === "discarding") return { errors: ["Finish discarding this branch first."] };
     const config = deps.readHostConfig?.();
     const assignee = typeof card.agentId === "string" ? card.agentId.trim() : "";
     const assigneeGone = assignee ? cardAssigneeGoneReason(manifest, config, assignee, squadForMember) : undefined;
@@ -433,7 +436,8 @@ export async function runReviewDiscard(deps: PanelActionDeps, manifest: SquadMan
     const found = await boardCard(deps, manifest, "review-discard", args);
     if ("errors" in found) return { ok: false, errors: found.errors };
     if (found.card.status === "running") return { ok: false, errors: ["The card is still running. Wait for it to stop before discarding its branch."] };
-    if (isWorkflowApprovalHeld(found.card) &&
+    if (found.card.status === "done") return fail("This card is already done.");
+    if (!found.card.metadata?.archivedAt && isWorkflowApprovalHeld(found.card) &&
         (isDirectWorkflowCard(found.card) || await currentWorkflowGate(manifest, found.card, found.cards))) {
       return fail("Manage this approval through its workflow run.");
     }
@@ -444,12 +448,14 @@ export async function runReviewDiscard(deps: PanelActionDeps, manifest: SquadMan
     const revision = found.card.updatedAt;
     const expectedUpdatedAt = typeof revision === "number" && Number.isSafeInteger(revision) ? revision : undefined;
     if (!found.card.metadata?.archivedAt && expectedUpdatedAt === undefined) return { ok: false, errors: ["Workboard did not report the card's revision."] };
-    const pending = branch.state === "discarded" ? branch : { ...branch, state: "discarding" as const, updatedAt: (deps.now ?? Date.now)() };
-    if (pending !== branch) ledger.saveCardBranch(pending);
     if (!found.card.metadata?.archivedAt) {
       const archived = await boardOps(deps, manifest).port.archiveCard({ id: found.cardId, expectedUpdatedAt });
       if (!archived.ok) return { ok: false, errors: [`The card could not be archived: ${failureText(archived)}`] };
     }
+    const pending = branch.state === "discarded" || branch.state === "discarding"
+      ? branch
+      : { ...branch, state: "discarding" as const, updatedAt: (deps.now ?? Date.now)() };
+    if (pending !== branch) ledger.saveCardBranch(pending);
     const discarded = await discardCardBranch({ git: deps.git ?? cliGitPort(), ledger, now: deps.now }, pending);
     if (!discarded.ok) return { ok: false, errors: discarded.errors };
     return { ok: true, cardId: found.cardId, archived: true };

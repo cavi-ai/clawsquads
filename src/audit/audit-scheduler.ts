@@ -4,48 +4,28 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { Ledger } from "../ledger/store.js";
 import { sampleFinishedBoardCards } from "../ledger/sampler.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
-import { storedRevisions } from "../manifest/squad-history.js";
-import { listFirstClassMembers, listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listWorkflows, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { createKeyedMutex } from "../util/concurrency.js";
+import { dedupeBoardCards } from "../workflow/workflow-card-link.js";
 import {
   readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
 } from "../workflow/workflow-run.js";
 import { workflowRevisionTags } from "../workflow/workflow-revision.js";
-import { buildWorkflowRunRecordFromBoard, isFinishedAuditCard, recordedAuditRunFinish, runWorkflowAudit } from "./workflow-auditor.js";
+import {
+  buildWorkflowRunRecordFromBoard,
+  historicalWorkflows,
+  isFinishedAuditCard,
+  recordedAuditRunFinish,
+  runWorkflowAudit,
+  type WorkflowRevision,
+} from "./workflow-auditor.js";
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
-
-type WorkflowRevision = { workflow: SquadWorkflow; ephemerals: ReadonlySet<string> };
-
-async function historicalWorkflows(
-  squadId: string,
-  manifestPath: string,
-): Promise<{ revisions: Map<string, WorkflowRevision>; members: Set<string> }> {
-  const revisions = new Map<string, WorkflowRevision>();
-  const members = new Set<string>();
-  for (const revision of await storedRevisions(manifestPath)) {
-    try {
-      const parsed = parseSquadManifest(JSON.parse(revision.text));
-      if (!parsed.ok || parsed.manifest.id !== squadId) continue;
-      for (const member of listFirstClassMembers(parsed.manifest)) members.add(member.id);
-      const ephemerals = new Set(parsed.manifest.ephemerals.map(({ id }) => id));
-      for (const id of ephemerals) members.add(id);
-      for (const workflow of listWorkflows(parsed.manifest)) {
-        const key = workflowRevision(workflow);
-        // storedRevisions is newest-first: keep the newest matching revision.
-        if (!revisions.has(key)) revisions.set(key, { workflow, ephemerals });
-      }
-    } catch {
-      // An unreadable revision cannot be used as evidence.
-    }
-  }
-  return { revisions, members };
-}
 
 export async function findUngradedCompletedRuns(
   manifest: SquadManifest,
@@ -55,11 +35,12 @@ export async function findUngradedCompletedRuns(
   manifestPath?: string,
 ): Promise<Array<{ workflow: SquadWorkflow; runNumber: number }>> {
   if (!graded) return [];
+  const cards = dedupeBoardCards(boardCards);
   const workflows = new Map(listWorkflows(manifest).map((workflow) => [workflow.id, workflow]));
-  const links = workflowCardLinks(manifest.id, boardCards);
+  const links = workflowCardLinks(manifest.id, cards);
   type StepCard = WorkflowBoardCard & { id: string };
   const grouped = new Map<string, { workflow: SquadWorkflow; runNumber: number; cards: Map<string, StepCard>; disqualified: boolean }>();
-  for (const card of boardCards) {
+  for (const card of cards) {
     if (typeof card.id !== "string") continue;
     const link = links.get(card.id);
     if (!link || graded.get(link.workflow)?.has(link.run)) continue;

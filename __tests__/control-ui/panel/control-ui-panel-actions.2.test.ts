@@ -9,6 +9,8 @@ import { openLedger } from "../../../src/ledger/store.js";
 import { createInternalBoardPort } from "../../../src/workboard/adapters/index.js";
 import { workflowCardKey, workflowCardLabels } from "../../../src/workflow/workflow-run.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
+import { cliGitPort } from "../../../src/host/git-port.js";
+import { makeRepo } from "../../host/git-repo.js";
 import { manifest, ok, fail, ledgerRoots, harness, deps } from "../../helpers/panel-actions-harness.js";
 
 afterEach(async () => {
@@ -47,10 +49,14 @@ it("keeps held gates on the workflow cancellation path, including retries after 
     const expectedUpdatedAt = Number(snapshot.value.updatedAt);
     expect(Number.isSafeInteger(expectedUpdatedAt)).toBe(true);
     const archiveCard = vi.fn(board.archiveCard);
-    const { deps } = harness({ ledger, workboard: { ...board, archiveCard } }, team);
+    const repo = makeRepo(ledgerRoots);
+    const git = cliGitPort();
+    const added = await git.addCard({ repo, folder: repo, branch: "squad/member-one/gate", base: "main" });
+    if (!added.ok) throw new Error(added.errors.join(", "));
+    const { deps } = harness({ ledger, git, workboard: { ...board, archiveCard } }, team);
     const branch = {
       cardId: gate, squad: team.id, project: "site", member: "member-one", title: "Gate",
-      repo: root, branch: "gate", base: "main", worktree: root, state: "open" as const,
+      repo, branch: "squad/member-one/gate", base: "main", worktree: added.value.worktree, state: "open" as const,
       comments: [], files: [], createdAt: 1, updatedAt: 1,
     };
     ledger.saveCardBranch(branch);
@@ -58,14 +64,57 @@ it("keeps held gates on the workflow cancellation path, including retries after 
     expect(discarded).toMatchObject({ ok: false, errors: [expect.stringContaining("workflow")] });
     expect(archiveCard).not.toHaveBeenCalled();
     expect(ledger.listCardBranches({ squad: team.id, cardId: gate })[0]?.state).toBe("open");
-    ledger.saveCardBranch({ ...branch, state: "discarded" });
     archiveCard.mockImplementationOnce(board.archiveCard).mockResolvedValueOnce({ ok: false, errors: ["revision conflict"] });
     const cancel = (revision: number) => runPanelAction(deps, "card-cancel", { cardId: gate, expectedUpdatedAt: revision });
     expect(await cancel(expectedUpdatedAt)).toMatchObject({ ok: false, errors: ["step build: revision conflict"] });
     expect(await cancel(expectedUpdatedAt + 1)).toMatchObject({ ok: false });
     expect(await cancel(expectedUpdatedAt)).toMatchObject({ ok: true, archived: true, archivedDependents: ["build"] });
+    expect(ledger.listCardBranches({ squad: team.id, cardId: gate })[0]?.state).toBe("discarded");
     expect(await board.listCards(team.id, { includeArchived: false })).toMatchObject({ ok: true, value: [] });
     expect(archiveCard.mock.calls.map(([args]) => args.id)).toEqual([gate, build, build]);
+  } finally {
+    ledger.close();
+  }
+});
+
+it("keeps branch state on archive failure, guards done/revision on discard, and blocks discarding starts", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-discard-guards-"));
+  ledgerRoots.push(root);
+  const ledger = openLedger(":memory:");
+  const team = manifest();
+  const board = createInternalBoardPort({ stateDir: root });
+  try {
+    const mk = async (title: string, status: "todo" | "blocked" | "done") => {
+      const c = await board.createCard({ boardId: team.id, agentId: "member-one", priority: "normal", title, status });
+      if (!c.ok) throw new Error(c.errors.join(", "));
+      const s = await board.showCard(c.value.cardId);
+      if (!s.ok) throw new Error(s.errors.join(", "));
+      return { id: c.value.cardId, rev: Number(s.value.updatedAt) };
+    };
+    const open = await mk("Open", "todo");
+    const blocked = await mk("Blocked", "blocked");
+    const done = await mk("Done", "done");
+    const row = (cardId: string, state: "open" | "discarding") => ({
+      cardId, squad: team.id, project: "site", member: "member-one", title: cardId,
+      repo: root, branch: `b-${cardId}`, base: "main", worktree: root, state,
+      comments: [], files: [], createdAt: 1, updatedAt: 1,
+    });
+    ledger.saveCardBranch(row(open.id, "open"));
+    ledger.saveCardBranch(row(blocked.id, "discarding"));
+    ledger.saveCardBranch(row(done.id, "open"));
+    const archiveCard = vi.fn(async () => ({ ok: false as const, errors: ["offline"] }));
+    const { deps } = harness({ ledger, workboard: { ...board, archiveCard } }, team);
+    expect(await runPanelAction(deps, "review-discard", { cardId: open.id, confirm: true, expectedUpdatedAt: open.rev }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("offline")] });
+    expect(ledger.listCardBranches({ squad: team.id, cardId: open.id })[0]?.state).toBe("open");
+    expect(await runPanelAction(deps, "review-discard", { cardId: open.id, confirm: true, expectedUpdatedAt: open.rev + 1 }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("changed")] });
+    expect(await runPanelAction(deps, "review-discard", { cardId: done.id, confirm: true }))
+      .toMatchObject({ ok: false, errors: ["This card is already done."] });
+    expect(await runPanelAction(deps, "card-start", { cardId: blocked.id }))
+      .toMatchObject({ ok: false, errors: ["Finish discarding this branch first."] });
+    expect(await runPanelAction(deps, "card-retry", { cardId: blocked.id }))
+      .toMatchObject({ ok: false, errors: ["Finish discarding this branch first."] });
   } finally {
     ledger.close();
   }

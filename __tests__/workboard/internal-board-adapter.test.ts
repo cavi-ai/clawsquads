@@ -545,6 +545,25 @@ describe("board adapter resolution & Control UI integration", () => {
       expect(listedOther.ok && listedOther.value).toHaveLength(1);
       const shown = await port.showCard(second.value.cardId);
       expect(shown.ok && shown.value.title).toBe("Second board card");
+
+      // canStartCard enforces cardAssigneeGoneReason (empty agentId, removed squad member, revoked shared member).
+      const unassigned = await port.createCard({ boardId: "os-board", title: "No agent", priority: "normal" });
+      expect(unassigned.ok).toBe(true);
+      if (unassigned.ok) expect(await port.startCard(unassigned.value.cardId)).toMatchObject({ ok: false, errors: [expect.stringContaining("no assigned agent")] });
+      const outsider = await port.createCard({ boardId: "os-board", agentId: "removed-member", title: "Outsider", priority: "normal" });
+      expect(outsider.ok).toBe(true);
+      if (outsider.ok) expect(await port.startCard(outsider.value.cardId)).toMatchObject({ ok: false, errors: [expect.stringContaining("no longer a member")] });
+      const sharedManifest = makeManifest(dir, { sharedMembers: [{ id: "shared-one", homeSquad: "home" }] });
+      const sharedPort = boardPortFor(sharedManifest, {
+        run,
+        hostConfig: { agents: { list: [{ id: "shared-one" }] } },
+        boardStateDir: dir,
+        ledger,
+        squadForMember: () => makeManifest(dir, { id: "home", coordinator: { id: "shared-one", sharedWith: [] } }),
+      });
+      const revoked = await sharedPort.createCard({ boardId: "os-board", agentId: "shared-one", title: "Revoked", priority: "normal" });
+      expect(revoked.ok).toBe(true);
+      if (revoked.ok) expect(await sharedPort.startCard(revoked.value.cardId)).toMatchObject({ ok: false, errors: [expect.stringContaining("no longer authorized")] });
     } finally {
       ledger.close();
     }

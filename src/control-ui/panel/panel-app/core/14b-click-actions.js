@@ -98,7 +98,7 @@ export function onPanelClick(ev) {
   }
   var rd = ev.target.closest("[data-review-discard]");
   if (rd) {
-    void askDiscardReview(rd.dataset.reviewDiscard);
+    void askDiscardReview(rd.dataset.reviewDiscard, Number(rd.dataset.cardRevision));
     return;
   }
   var cr = ev.target.closest("[data-card-retry]");

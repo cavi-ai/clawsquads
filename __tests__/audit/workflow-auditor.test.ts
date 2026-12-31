@@ -654,6 +654,45 @@ describe("registerWorkflowAuditService", () => {
     expect(ledger.getRun("nobid")).toBeDefined();
     expect(ledger.getRun("blank")).toBeUndefined();
     expect(ledger.getRun("other")).toBeUndefined();
+    expect(sampleFinishedBoardCards(manifest, ledger, [
+      { id: "race", agentId: "writer", status: "done", completedAt: 1000, execution: { sessionKey: "agent:writer:race" } },
+      { id: "race", agentId: "writer", status: "running", execution: { sessionKey: "agent:writer:race" } },
+    ], () => 5000)).toBe(0);
+    expect(ledger.getRun("race")).toBeUndefined();
+    ledger.close();
+  });
+
+  it("grades duplicate objects for the same card id and samples removed members via manifestPath history", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-audit-hist-"));
+    roots.push(dir);
+    const manifestPath = path.join(dir, "squad.json");
+    const ledger = await tempLedger();
+    const current = sampleManifest();
+    const wf = current.workflows![0]!;
+    const former = parseSquadManifest({
+      ...current,
+      specialists: [{ id: "old-writer", role: "writer", domain: "copy" }],
+      workflows: [{ ...wf, steps: [{ id: "script", title: "Draft script", runner: "old-writer" }, wf.steps[1]!] }],
+    });
+    if (!former.ok) throw new Error(former.errors.join("; "));
+    const histDir = path.join(dir, ".history");
+    await fs.mkdir(histDir, { recursive: true });
+    await fs.writeFile(
+      path.join(histDir, "squad.000001.json"),
+      JSON.stringify({ rev: 1, digest: "d1", at: "2026-12-30T00:00:00.000Z", actor: "test", summary: "former", text: JSON.stringify(former.manifest) }),
+    );
+    await fs.writeFile(manifestPath, JSON.stringify(current));
+    const scriptCard = { id: "h-script", agentId: "old-writer", status: "done", completedAt: 10_000, labels: workflowCardLabels(wf, "script", false), execution: { sessionKey: "agent:old-writer:h-script" }, metadata: { automation: { boardId: current.id, idempotencyKey: workflowCardKey(current.id, wf.id, 1, "script") } } };
+    const reviewCard = { id: "h-review", agentId: "lead", status: "done", completedAt: 12_000, labels: workflowCardLabels(wf, "review", false), execution: { sessionKey: "agent:lead:h-review" }, metadata: { automation: { boardId: current.id, idempotencyKey: workflowCardKey(current.id, wf.id, 1, "review") } } };
+    const cards = [scriptCard, scriptCard, reviewCard];
+    const payload = { overallScore: 84, summary: "Ok.", rubric: { quality: { score: 85, rationale: "Ok." }, completeness: { score: 85, rationale: "Ok." }, efficiency: { score: 80, rationale: "Ok." }, adherence: { score: 85, rationale: "Ok." }, reliability: { score: 85, rationale: "Ok." } }, findings: [], suggestions: [] };
+    const res = await runWorkflowAudit({
+      ledger, loadCatalog: async () => [{ key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000 }],
+      run: async (args) => args[0] === "infer" ? { code: 0, stderr: "", stdout: JSON.stringify({ ok: true, provider: "anthropic", model: "claude-opus-4-6", outputs: [{ text: JSON.stringify(payload) }] }) } : { code: 0, stdout: "{}", stderr: "" },
+    }, { manifest: current, workflow: wf, runNumber: 1, boardCards: cards, manifestPath });
+    expect(res.ok).toBe(true);
+    expect(ledger.getRun("h-script")?.member).toBe("old-writer");
+    expect(await findUngradedCompletedRuns(current, ledger, cards, new Map())).toEqual([{ workflow: wf, runNumber: 1 }]);
     ledger.close();
   });
 });

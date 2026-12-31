@@ -96,7 +96,7 @@ describe("a card's status right after an action", () => {
     let clock = 5000;
     const api = run(["state", "Date"], [state, { now: () => clock }], "return { patch: patchLiveCard, apply: applyCardPatches };") as { patch: (id: string, status: string) => void; apply: () => void };
     api.patch("c1", "running");
-    expect(first(state)).toMatchObject({ status: "running", startedAt: 5000, updatedAt: 5000 });
+    expect(first(state)).toMatchObject({ status: "running", startedAt: 5000, patchedAt: 5000, optimistic: true, updatedAt: 1 });
     state.live = board(4000, "blocked");
     api.apply();
     expect(first(state).status).toBe("running");
@@ -565,5 +565,47 @@ describe("squadSentence", () => {
     const long = "x".repeat(41);
     expect(sentence(live([card("1", "atlas", "running", long)]), members)).toContain("“" + "x".repeat(39) + "…”");
     expect(sentence(live([card("1", "atlas", "running", "y".repeat(40))]), members)).toContain("“" + "y".repeat(40) + "”");
+  });
+});
+
+describe("card optimistic patches, discarding flags, and review-discard revisions", () => {
+  it("preserves server updatedAt on optimistic patches and hides conflicting actions while discarding", async () => {
+    const card = { id: "c1", title: "Build", status: "todo", agentId: "vale", updatedAt: 42 };
+    const st: Record<string, any> = {
+      liveRequest: 1, cardPatches: {}, cardStartBusy: {}, cardCancelBusy: {}, discardBusy: {},
+      cardDetail: { id: "c1", card: { ...card } }, cardView: "c1",
+      live: { at: 10, cards: { ok: true, data: { list: [card] } }, reviews: [] },
+    };
+    const api = run(["state", "SNAPSHOT", "post", "render", "poll"], [
+      st, { nonce: "n1", members: [{ id: "vale", displayName: "Vale" }] },
+      async () => ({ ok: true, cardId: "c1" }), () => {}, async () => {},
+    ], "return { startCard, cardRevisionOf, cardDrawerButtons, reviewQueueMarkup, renderInFlight };") as {
+      startCard: (id: string) => Promise<void>;
+      cardRevisionOf: (c: Record<string, unknown>) => number | undefined;
+      cardDrawerButtons: (c: Record<string, unknown>) => string;
+      reviewQueueMarkup: () => string;
+      renderInFlight: () => string;
+    };
+    await api.startCard("c1");
+    expect(card.updatedAt).toBe(42);
+    expect((card as Record<string, unknown>).optimistic).toBe(true);
+    expect(typeof (card as Record<string, unknown>).patchedAt).toBe("number");
+    expect(api.cardRevisionOf(card)).toBeUndefined();
+    expect(api.cardRevisionOf(st.cardDetail.card)).toBeUndefined();
+    expect(api.cardDrawerButtons(card)).not.toContain("data-card-revision");
+
+    st.live.reviews = [{ cardId: "c1", member: "vale", project: "site", branch: "b1", files: 1, comments: [], state: "discarding" }];
+    for (const status of ["todo", "blocked", "review"]) {
+      const html = api.cardDrawerButtons({ id: "c1", status, updatedAt: 99 });
+      expect(html).toContain('data-review-discard="c1" data-card-revision="99"');
+      expect(html).not.toMatch(/data-card-(start|retry|approve)|data-return-open/);
+    }
+    st.live.cards.data.list = [{ id: "c1", title: "Live", status: "todo", updatedAt: 99 }];
+    expect(api.renderInFlight()).toContain('data-review-discard="c1" data-card-revision="99"');
+    expect(api.renderInFlight()).not.toContain("data-card-start");
+    expect(api.reviewQueueMarkup()).toContain('data-review-discard="c1" data-card-revision="99"');
+    st.live.cards.data.list = [];
+    expect(api.reviewQueueMarkup()).toContain('data-review-discard="c1">Retry discard</button>');
+    expect(api.reviewQueueMarkup()).not.toContain("data-card-revision");
   });
 });
