@@ -104,6 +104,31 @@ async function runGradeSuggestionMethod(
   return deps.squadWriteMutex ? await deps.squadWriteMutex.runExclusive(squadId, run) : await run();
 }
 
+async function runDashboardSeedMethod(
+  deps: SquadGatewayMethodDeps,
+  squad: (id: string) => SquadManifest,
+  params: MethodParams,
+) {
+  const squadId = trimmedString(params?.squadId);
+  if (!squadId) throw invalid("squadId is required");
+  const manifest = squad(squadId);
+  const sessionKey = trimmedString(params?.sessionKey);
+  const result = await seedSquadDashboard({
+    manifest,
+    run: deps.run,
+    registry: deps.registry,
+    ...(sessionKey ? { sessionKey } : {}),
+    force: params?.force === true,
+  });
+  if (!result.ok) {
+    const message = failureText(result);
+    if (result.unavailable) throw new MethodFailure("UNAVAILABLE", message);
+    if (result.invalidRequest) throw invalid(message);
+    throw new Error(message);
+  }
+  return result;
+}
+
 const USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 function extractAgentId(params: Record<string, unknown> | undefined): string | undefined {
@@ -620,17 +645,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     };
   });
 
-  method("clawsquads.dashboard.seed", "operator.write", async (params) => {
-    const squadId = trimmedString(params?.squadId);
-    if (!squadId) throw invalid("squadId is required");
-    const manifest = squad(squadId);
-    const sessionKey = trimmedString(params?.sessionKey);
-    const result = await seedSquadDashboard({ manifest, run: deps.run, ...(sessionKey ? { sessionKey } : {}), force: params?.force === true });
-    if (!result.ok) {
-      const message = failureText(result);
-      if (result.unavailable) throw new MethodFailure("UNAVAILABLE", message);
-      throw new Error(message);
-    }
-    return result;
-  });
+  method("clawsquads.dashboard.seed", "operator.write", (params) =>
+    runDashboardSeedMethod(deps, squad, params),
+  );
 }

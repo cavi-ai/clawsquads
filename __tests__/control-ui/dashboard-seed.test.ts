@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { OpenClawPluginApi } from "../../api.js";
+import { registerSquadGatewayMethods } from "../../src/control-ui/gateway-methods.js";
 import {
   buildDashboardDesignPrompt,
   defaultCoordinatorSessionKey,
@@ -12,6 +14,8 @@ import {
 import { resolveSkin } from "../../src/manifest/skins.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { testLedger } from "../helpers/live-data-fixtures.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 function sampleManifest(overrides: Partial<SquadManifest> = {}): SquadManifest {
   return {
@@ -299,5 +303,118 @@ describe("dashboard-seed", () => {
     expect(prompt).toContain("clawsquads.dashboard.seed");
     expect(prompt).toContain("clawsquads.squad.for-session");
     expect(prompt).toContain(skin.tokens.bg);
+  });
+
+  it("rejects non-member session keys (even with force: true) before invoking gateway", async () => {
+    const run = vi.fn(async () => ok({ tabs: [], widgets: [] }));
+    const res = await seedSquadDashboard({
+      manifest: sampleManifest(),
+      sessionKey: "agent:outsider:main",
+      force: true,
+      run,
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
+  });
+
+  it("rejects incognito session keys before invoking gateway", async () => {
+    const run = vi.fn(async () => ok({ tabs: [], widgets: [] }));
+    const res = await seedSquadDashboard({
+      manifest: sampleManifest(),
+      sessionKey: "agent:director:dashboard:incognito-private",
+      run,
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
+  });
+
+  it("rejects malformed session keys without falling back to coordinator", async () => {
+    const run = vi.fn(async () => ok({ tabs: [], widgets: [] }));
+    const res = await seedSquadDashboard({
+      manifest: sampleManifest(),
+      sessionKey: "director:main",
+      run,
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
+  });
+
+  it("allows an authorized shared member only when registry confirms authorization", async () => {
+    const studio = sampleManifest({
+      sharedMembers: [{ id: "ally", homeSquad: "partner" }],
+    });
+    const partnerAuthorized = sampleManifest({
+      id: "partner",
+      coordinator: { id: "partner-lead", role: "lead" },
+      specialists: [{ id: "ally", role: "ally", sharedWith: ["studio"] }],
+    });
+    const partnerUnauthorized = sampleManifest({
+      id: "partner",
+      coordinator: { id: "partner-lead", role: "lead" },
+      specialists: [{ id: "ally", role: "ally" }],
+    });
+
+    const run = vi.fn(async (args: string[]) => (args[2] === "board.get" ? ok({ tabs: [], widgets: [] }) : ok({ revision: 2 })));
+    const allowed = await seedSquadDashboard({
+      manifest: studio,
+      sessionKey: "agent:ally:main",
+      registry: createStaticRegistry([
+        { id: studio.id, path: "/tmp/studio/squad.json", manifest: studio },
+        { id: partnerAuthorized.id, path: "/tmp/partner/squad.json", manifest: partnerAuthorized },
+      ]),
+      run,
+    });
+    expect(allowed).toMatchObject({ ok: true, sessionKey: "agent:ally:main" });
+
+    const runNoRegistry = vi.fn(async () => ok({ tabs: [], widgets: [] }));
+    const noRegistry = await seedSquadDashboard({ manifest: studio, sessionKey: "agent:ally:main", run: runNoRegistry });
+    expect(runNoRegistry).not.toHaveBeenCalled();
+    expect(noRegistry).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
+
+    const runUnauthorized = vi.fn(async () => ok({ tabs: [], widgets: [] }));
+    const unauthorized = await seedSquadDashboard({
+      manifest: studio,
+      sessionKey: "agent:ally:main",
+      registry: createStaticRegistry([
+        { id: studio.id, path: "/tmp/studio/squad.json", manifest: studio },
+        { id: partnerUnauthorized.id, path: "/tmp/partner/squad.json", manifest: partnerUnauthorized },
+      ]),
+      run: runUnauthorized,
+    });
+    expect(runUnauthorized).not.toHaveBeenCalled();
+    expect(unauthorized).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
+  });
+
+  it("maps rejected session keys in clawsquads.dashboard.seed RPC to INVALID_REQUEST with zero gateway calls", async () => {
+    const manifest = sampleManifest();
+    const handlers = new Map<string, (ctx: { params?: Record<string, unknown>; respond: (ok: boolean, payload?: unknown, error?: { code: string; message: string }) => void }) => Promise<void>>();
+    const api = {
+      registerGatewayMethod(method: string, handler: (ctx: { params?: Record<string, unknown>; respond: (ok: boolean, payload?: unknown, error?: { code: string; message: string }) => void }) => Promise<void>) {
+        handlers.set(method, handler);
+      },
+    } as unknown as OpenClawPluginApi;
+    const run = vi.fn(async () => ok({ tabs: [], widgets: [] }));
+    registerSquadGatewayMethods(api, {
+      registry: createStaticRegistry([{ id: manifest.id, path: "/tmp/studio/squad.json", manifest }]),
+      ledger: testLedger(),
+      run,
+      expireLive: vi.fn(),
+      createCard: vi.fn(),
+      createLinkedCard: vi.fn(),
+      upsertBoard: vi.fn(),
+      identitySet: vi.fn(),
+    });
+    const handler = handlers.get("clawsquads.dashboard.seed")!;
+    const call = (sessionKey: string) => new Promise<{ ok: boolean; error?: { code: string; message: string } }>((resolve) => {
+      void handler({
+        params: { squadId: "studio", sessionKey },
+        respond: (okFlag, _payload, error) => resolve({ ok: okFlag, error }),
+      });
+    });
+
+    expect(await call("agent:outsider:main")).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+    expect(await call("agent:director:dashboard:incognito-private")).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+    expect(await call("director:main")).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+    expect(run).not.toHaveBeenCalled();
   });
 });

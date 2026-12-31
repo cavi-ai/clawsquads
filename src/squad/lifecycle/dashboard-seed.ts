@@ -1,10 +1,12 @@
 // Idempotent starter Session Dashboard seeder & coordinator design brief builder.
 // Uses OpenClaw's official board.* gateway RPCs (`board.get`, `board.update`, `board.widget.put`)
 // with trusted plugin widgets (`content.kind === "plugin"`, never the retired `"registered"`).
+import { isIncognitoSessionKey, parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
 import { parseJsonOutput } from "../../cli/cli-output.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { listSkinsForManifest, resolveSkin, resolveSkinShape, type Skin } from "../../manifest/skins.js";
+import { authorizedSharedIds, type SquadRegistry } from "../squad-registry.js";
 
 export const SQUAD_DASHBOARD_TAB_ID = "squad";
 export const SQUAD_OVERVIEW_WIDGET_NAME = "squad-overview";
@@ -18,6 +20,7 @@ const BOARD_TAB_ID_REGEX = /^[a-z0-9-]{1,40}$/;
 export type SeedSquadDashboardOptions = {
   manifest: SquadManifest;
   run: ClawCommandRunner;
+  registry?: Pick<SquadRegistry, "byMember">;
   sessionKey?: string;
   force?: boolean;
   tabId?: string;
@@ -36,6 +39,7 @@ export type SeedSquadDashboardResult =
       ok: false;
       skipped: false;
       unavailable: boolean;
+      invalidRequest?: boolean;
       sessionKey: string;
       tabId: string;
       errors: string[];
@@ -55,11 +59,6 @@ type BoardSnapshot = {
 
 export function defaultCoordinatorSessionKey(manifest: SquadManifest): string {
   return `agent:${manifest.coordinator.id}:main`;
-}
-
-function agentIdFromSessionKey(sessionKey: string, fallback: string): string {
-  const match = /^agent:([^:]+):/.exec(sessionKey);
-  return match?.[1] || fallback;
 }
 
 function parseBoardSnapshot(stdout: string, stderr: string): BoardSnapshot | undefined {
@@ -124,19 +123,45 @@ export async function seedSquadDashboard(options: SeedSquadDashboardOptions): Pr
   const tabId = (options.tabId ?? SQUAD_DASHBOARD_TAB_ID).trim();
   const coordinatorSessionKey = defaultCoordinatorSessionKey(manifest);
   const sessionKey = options.sessionKey?.trim() || coordinatorSessionKey;
-  const fail = (error: string, unavailable = false): SeedSquadDashboardResult => ({
-    ok: false, skipped: false, unavailable, sessionKey, tabId, errors: [error],
+  const fail = (
+    error: string,
+    opts: { unavailable?: boolean; invalidRequest?: boolean } = {},
+  ): SeedSquadDashboardResult => ({
+    ok: false,
+    skipped: false,
+    unavailable: opts.unavailable === true,
+    ...(opts.invalidRequest ? { invalidRequest: true } : {}),
+    sessionKey,
+    tabId,
+    errors: [error],
   });
   if (!BOARD_TAB_ID_REGEX.test(tabId)) {
-    return fail(`Invalid dashboard tabId "${tabId}": must be a lowercase slug up to 40 characters`);
+    return fail(`Invalid dashboard tabId "${tabId}": must be a lowercase slug up to 40 characters`, { invalidRequest: true });
   }
-  const agentId = agentIdFromSessionKey(sessionKey, manifest.coordinator.id);
+  if (isIncognitoSessionKey(sessionKey)) {
+    return fail("Cannot seed a squad dashboard into an incognito session", { invalidRequest: true });
+  }
+  const parsedSession = parseAgentSessionKey(sessionKey);
+  if (!parsedSession?.agentId || !sessionKey.startsWith(`agent:${parsedSession.agentId}:`)) {
+    return fail(`Invalid dashboard sessionKey "${sessionKey}": expected agent:<memberId>:<session>`, { invalidRequest: true });
+  }
+  const allowedMembers = new Set([
+    ...listFirstClassMembers(manifest).map((m) => m.id),
+    ...(options.registry ? authorizedSharedIds(options.registry, manifest) : []),
+  ]);
+  if (!allowedMembers.has(parsedSession.agentId)) {
+    return fail(
+      `Session "${sessionKey}" belongs to agent "${parsedSession.agentId}", which is not a member of squad "${manifest.id}"`,
+      { invalidRequest: true },
+    );
+  }
+  const agentId = parsedSession.agentId;
   const call = (method: string, params: Record<string, unknown> = {}) => run([
     "gateway", "call", method, "--params", JSON.stringify({ sessionKey, agentId, ...params }), "--json",
   ]);
 
   const getRes = await call("board.get");
-  if (getRes.code !== 0) return fail(commandErrorMessage(getRes), true);
+  if (getRes.code !== 0) return fail(commandErrorMessage(getRes), { unavailable: true });
 
   const snapshot = parseBoardSnapshot(getRes.stdout, getRes.stderr);
   if (!snapshot) return fail("Could not read the session dashboard snapshot");

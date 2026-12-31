@@ -27,6 +27,7 @@ export function registerDashboardCommands(command: CliCommand, ctx: CliContext):
       const res = await seedSquadDashboard({
         manifest,
         run: runClawCommand,
+        registry,
         ...(opts.session?.trim() ? { sessionKey: opts.session.trim() } : {}),
         force: opts.force === true,
       });

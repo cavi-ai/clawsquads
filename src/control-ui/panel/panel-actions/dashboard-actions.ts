@@ -51,6 +51,7 @@ export async function runDashboardSeed(
   const res = await seedSquadDashboard({
     manifest,
     run: deps.run,
+    ...(deps.registry ? { registry: deps.registry } : {}),
     ...(sessionKey ? { sessionKey } : {}),
     force,
   });
