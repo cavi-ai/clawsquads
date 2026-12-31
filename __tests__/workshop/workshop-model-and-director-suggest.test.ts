@@ -102,7 +102,12 @@ describe("model-assignment health checks", () => {
       ],
     });
     const manifest = fixture.manifest();
+    const usageCalls: Array<unknown[]> = [];
     const gathered = await gatherSquadInput({
+      activity: {
+        usageByMember: (...args: unknown[]) => { usageCalls.push(args); return {}; },
+        listStamps: () => [],
+      },
       run: async (args) => args[0] === "models"
         ? { code: 0, stderr: "", stdout: JSON.stringify({ models: [
           { key: "provider/model-a", available: true, local: true },
@@ -113,6 +118,7 @@ describe("model-assignment health checks", () => {
         : workshopRun(args),
     }, manifest, {}, NOW);
     const checks = suggestSquadHealthChecks({ manifest, ...gathered });
+    expect(usageCalls).toEqual([[0, { squadId: manifest.id, members: ["atlas", "brick", "quill"] }]]);
     expect(checks.find((entry) => entry.kind === "model-assignment")?.evidence).toContain("1 alternative(s) available");
   });
 });

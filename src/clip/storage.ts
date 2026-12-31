@@ -17,6 +17,12 @@ import { failureText, type Failure } from "../values.js";
 export type WriteClipResult = { path: string; relPath: string; existing: boolean; mediaSaved: number };
 export type ClipAssign = (manifest: SquadManifest, member: string, task: string, notes: string, idempotencyKey: string, reconcile: boolean) => Promise<{ ok: true; cardId: string } | Failure>;
 export const CLIP_READER_MAX_BYTES = 4 * 1024 * 1024;
+export class ClipDocumentTooLargeError extends Error {
+  constructor() {
+    super("clip document is larger than 4 MB");
+    this.name = "ClipDocumentTooLargeError";
+  }
+}
 /** The url and content hash of each clip file, by file name, so a save does not read every clip to find a duplicate. */
 const CLIP_INDEX_PATH = "clips/.index.json";
 const pendingWrites = createKeyedMutex();
@@ -141,7 +147,7 @@ async function writeClipInRoot(shared: SharedRoot, clip: Clip, now: Date, prepar
 
   const relPath = `clips/${slug}.md`;
   const document = buildClipDocument(clip, now.toISOString(), hash, `media/${slug}`);
-  if (Buffer.byteLength(document) > CLIP_READER_MAX_BYTES) throw new Error("clip document is larger than 4 MB");
+  if (Buffer.byteLength(document) > CLIP_READER_MAX_BYTES) throw new ClipDocumentTooLargeError();
   for (const file of clip.files) {
     const mediaDir = `clips/media/${slug}`;
     const target = path.posix.join(mediaDir, file.name);

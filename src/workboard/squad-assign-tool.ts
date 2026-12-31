@@ -1,6 +1,7 @@
 // `squad_assign`: puts a card for a standing member on its squad's board, as a plain task or a workflow step.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import fs from "node:fs/promises";
+import path from "node:path";
 import { Type } from "typebox";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "../../api.js";
 import type { WorkboardPort } from "../host/host-port.js";
@@ -166,13 +167,26 @@ async function workflowStepCard(
   };
 }
 
-/** A workspace that exists must still be inside a project once symlinks are resolved. */
+/** A workspace (or its nearest existing ancestor) must still be inside a project once symlinks are resolved. */
 async function workspaceLeavesProjects(manifest: SquadManifest, workspacePath: string): Promise<boolean> {
-  const real = await fs.realpath(workspacePath).catch(() => undefined);
-  if (!real) return false;
+  let cursor = path.resolve(workspacePath);
+  const tail: string[] = [];
+  let resolvedTarget: string | undefined;
+  while (true) {
+    const real = await fs.realpath(cursor).catch(() => undefined);
+    if (real) {
+      resolvedTarget = tail.length ? path.join(real, ...tail) : real;
+      break;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    tail.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  if (!resolvedTarget) return true;
   for (const project of listProjects(manifest)) {
     const projectReal = await fs.realpath(project.path).catch(() => project.path);
-    if (isInsideDir(projectReal, real)) return false;
+    if (isInsideDir(projectReal, resolvedTarget)) return false;
   }
   return true;
 }

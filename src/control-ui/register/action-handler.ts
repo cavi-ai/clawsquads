@@ -248,7 +248,7 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       ? await executeAllow()
       : parsed.action === "set-identity" || isManifestHistoryAction(parsed.action) || parsed.action === "workshop-item-apply" || parsed.action === "model-suggest-apply"
         ? await executeIdentity()
-        : parsed.action === "remove-squad" || parsed.action === "workshop-item-discard" || parsed.action === "openshell-policies-apply"
+        : parsed.action === "remove-squad" || parsed.action === "workshop-item-discard" || parsed.action === "openshell-policies-apply" || parsed.action === "grade-suggestion"
           ? await inManifestOrder(executePanel)
           : workflowRequest
             ? (await workflowRunFlight.run(workflowRequest, () =>

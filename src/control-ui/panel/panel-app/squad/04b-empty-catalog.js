@@ -118,11 +118,15 @@ function landingView(snapshot, live, hashView) {
   return "#fight";
 }
 
+function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch (e) { return s; }
+}
+
 export function parseHash() {
   // No synthetic "#fight" default: landingView must see an empty hash as "not a real view" to reach the stranded check on a hash-less landing.
   var h = location.hash || "";
   var jobMatch = /&job=([^&\/]*)/.exec(h);
-  state.jobRef = jobMatch ? decodeURIComponent(jobMatch[1]) : state.jobRef || "";
+  state.jobRef = jobMatch ? safeDecode(jobMatch[1]) : state.jobRef || "";
   if (jobMatch) h = h.replace(jobMatch[0], "");
   if (h.indexOf("&up=1") !== -1) {
     h = h.replace("&up=1", "");
@@ -130,19 +134,19 @@ export function parseHash() {
   }
   var wfMatch = /&wf=([^&\/]*)/.exec(h);
   if (wfMatch) {
-    state.wf = decodeURIComponent(wfMatch[1]);
+    state.wf = safeDecode(wfMatch[1]);
     h = h.replace(wfMatch[0], "");
   }
   var parts = h.split("/");
   var view = parts[0];
   var rest = parts[1];
   state.view = landingView(SNAPSHOT, state.live, view);
-  state.node = rest && rest.indexOf("node=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
-  state.libraryNode = rest && rest.indexOf("lib=") === 0 ? decodeURIComponent(rest.slice(4)) : null;
-  state.add = rest && rest.indexOf("add=") === 0 ? decodeURIComponent(rest.slice(4)) : null;
+  state.node = rest && rest.indexOf("node=") === 0 ? safeDecode(rest.slice(5)) : null;
+  state.libraryNode = rest && rest.indexOf("lib=") === 0 ? safeDecode(rest.slice(4)) : null;
+  state.add = rest && rest.indexOf("add=") === 0 ? safeDecode(rest.slice(4)) : null;
   if (state.add !== "workflow" && state.workflowEditing) resetWorkflowDraft();
-  state.move = rest && rest.indexOf("move=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
-  state.openCardOnLoad = rest && rest.indexOf("card=") === 0 ? decodeURIComponent(rest.slice(5)) : null;
+  state.move = rest && rest.indexOf("move=") === 0 ? safeDecode(rest.slice(5)) : null;
+  state.openCardOnLoad = rest && rest.indexOf("card=") === 0 ? safeDecode(rest.slice(5)) : null;
 }
 
 export function memberLive(id) {

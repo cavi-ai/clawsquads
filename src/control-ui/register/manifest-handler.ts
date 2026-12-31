@@ -12,6 +12,8 @@ import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { ensureSquadWorkflowDirs } from "../../workflow/workflow-dirs.js";
+import { planWorkflowPathRepair } from "../../tab-rules/workflow-path-repair.js";
+import { workflowPathRepairError } from "../../workflow/verify-path-repair.js";
 import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squad-doctor.js";
@@ -89,6 +91,7 @@ type ManifestPostBody = {
   approvedProposalId?: unknown;
   editMember?: unknown;
   editModel?: unknown;
+  repairWorkflowPaths?: unknown;
 };
 
 type PostResponder = Parameters<typeof json>[0];
@@ -272,6 +275,15 @@ async function saveSquadEdit(
   if (!edit.ok) {
     json(res, 422, cors, { ok: false, errors: edit.errors, nonce: nonces.mint(scope()) });
     return true;
+  }
+  if (typeof parsed.repairWorkflowPaths === "string") {
+    const repair = planWorkflowPathRepair(edit.manifest, parsed.repairWorkflowPaths);
+    const error = await workflowPathRepairError(current, edit.manifest, repair);
+    if (error) {
+      json(res, 422, cors, { ok: false, errors: [error], nonce: nonces.mint(scope()) });
+      return true;
+    }
+    edit.manifest = repair.manifest;
   }
   const { findings, errors: doctorErrors } = await computeNewDoctorErrors(ctx, current, edit.manifest);
   if (doctorErrors.length) {

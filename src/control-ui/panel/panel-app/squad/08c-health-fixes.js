@@ -2,9 +2,11 @@ import { SNAPSHOT, activateSubtab, esc, state } from "../core/01-squad-query.js"
 import { displayNameOf } from "../core/03-card-actions.js";
 import { startModelSuggest } from "./04b-empty-catalog.js";
 import { renderStaffingCheckItems, renderSyncBlock, staffingChecksModel, teamCheckModel } from "./08b-team-check-model.js";
-import { errorsMarkup } from "../forms/09-field-markup.js";
+import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
 import { post, toast } from "../core/11-read-form.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { planWorkflowPathRepair } from "../../../../tab-rules/workflow-path-repair.js";
+import { approveWorkflowProposal } from "../workflows/07b-render-workflow-proposal-review.js";
 
 var PROSE_SKILL_REF_RE = /[\w./@-]+\/SKILL\.md\b|[\w./@-]+\.skill\b/gi;
 
@@ -73,6 +75,7 @@ export function resolveFindingTarget(manifest, findingPath) {
     var eph = manifest.ephemerals[Number(parts[1])];
     if (eph && eph.id) return { kind: "ephemeral", id: eph.id, label: safeDisplayName(eph.id) };
   }
+  if (head === "workflowsDir") return { kind: "workflows-dir", id: "workflowsDir", label: "Workflows folder" };
   if (head === "workflows" && manifest && Array.isArray(manifest.workflows) && /^[0-9]+$/.test(parts[1] || "")) {
     var wf = manifest.workflows[Number(parts[1])];
     if (wf && wf.id) return { kind: "workflow", id: wf.id, label: wf.name || wf.id };
@@ -92,10 +95,19 @@ function findEphemeralEntry(manifest, id) {
 
 /** Pure manifest transformer for 1-click Staffing & Health fixes. Never mutates the input manifest. */
 export function buildHealthFixManifest(manifest, fixKind, targetId) {
-  if (!manifest || !Array.isArray(manifest.ephemerals)) {
+  if (!manifest) {
     return { error: "Squad manifest is unavailable." };
   }
+  if (fixKind === "fix-workflow-tmp") {
+    var wfFix = planWorkflowPathRepair(manifest, targetId);
+    if (!wfFix.rewrites) return { error: "No temporary workflow paths were found." };
+    var wfSummary = "Rewrote " + wfFix.rewrites + " temporary workflow " + (wfFix.rewrites === 1 ? "path" : "paths") + " into durable workflow folders.";
+    return { manifest: wfFix.manifest, summary: wfSummary, changed: wfFix.changed };
+  }
   var next = JSON.parse(JSON.stringify(manifest));
+  if (!Array.isArray(next.ephemerals)) {
+    return { error: "Squad manifest is unavailable." };
+  }
   var ephs = next.ephemerals;
   if (fixKind === "bind-skills") {
     var updatedEphs = 0;
@@ -151,6 +163,12 @@ function gotoAttr(target) {
 function groupMeta(code) {
   if (code === "ephemeral-prose-skill-unbound") {
     return { title: "Unbound skills referenced in prose", hint: "Bind referenced skill paths into skills[] so they load reliably at runtime." };
+  }
+  if (code === "workflow-tmp-path") {
+    return { title: "Temporary workflow paths", hint: "Move workflow folders, inputs, and outputs from tmp/.tmp into durable workflow folders (briefs/, inputs/, runs/)." };
+  }
+  if (code === "workflow-tmp-note-ref") {
+    return { title: "Temporary paths in workflow notes", hint: "Update workflow notes and checks to reference durable workflow folders instead of tmp/.tmp." };
   }
   if (code === "model-unknown") {
     return { title: humanizeCode(code), hint: "Review model assignments across the squad to match availability." };
@@ -216,6 +234,15 @@ function groupHeaderActions(group, manifest, busy) {
   if (code === "ephemeral-prose-skill-unbound") {
     var bindable = group.items.filter(function (entry) { return entry.unboundSkills.length > 0; }).length;
     if (bindable > 0) acts.push(actionBtn("Bind all skills (" + bindable + ")", 'data-health-fix="bind-skills:*"', "btn sm", busy));
+  } else if (code === "workflow-tmp-path" || code === "workflow-tmp-note-ref") {
+    var tmpTargets = Object.create(null);
+    var tmpCount = 0;
+    for (var ti = 0; ti < group.items.length; ti++) {
+      var t = group.items[ti].target;
+      var tk = t ? t.kind + ":" + t.id : "workflows-dir:*";
+      if (!tmpTargets[tk]) { tmpTargets[tk] = true; tmpCount += 1; }
+    }
+    if (tmpCount > 0) acts.push(actionBtn("Fix all workflow paths (" + tmpCount + ")", 'data-health-fix="fix-workflow-tmp:*"', "btn sm", busy));
   } else if (code === "model-unknown") {
     acts.push(actionBtn("Suggest models", 'data-health-suggest-models="1"', "btn sm"));
   } else if (/^openshell-/.test(code)) {
@@ -238,6 +265,13 @@ function itemActions(code, entry, busy) {
         acts.push(actionBtn("Bind skills", 'data-health-fix="' + esc("bind-skills:" + target.id) + '"', "btn ghost sm", busy));
       }
       acts.push(actionBtn("Edit", gotoAttr("/node=" + encodeURIComponent(target.id)), "btn ghost sm"));
+    }
+  } else if (code === "workflow-tmp-path" || code === "workflow-tmp-note-ref") {
+    if (target && target.kind === "workflow") {
+      acts.push(actionBtn("Fix workflow paths", 'data-health-fix="' + esc("fix-workflow-tmp:" + target.id) + '"', "btn ghost sm", busy));
+      acts.push(actionBtn("Edit workflow", 'data-wf-edit="' + esc(target.id) + '"', "btn ghost sm"));
+    } else {
+      acts.push(actionBtn("Fix workflow paths", 'data-health-fix="fix-workflow-tmp:*"', "btn ghost sm", busy));
     }
   } else if (target) {
     if (target.kind === "member" || target.kind === "ephemeral") {
@@ -315,26 +349,36 @@ export function renderStaffingHealthView() {
 }
 
 /** Runs one 1-click Staffing & Health manifest fix (`<fixKind>:<targetId>`). */
-export async function runHealthFix(spec) {
+export async function runHealthFix(spec, inDrawer) {
   if (state.healthFixBusy) return;
   var raw = String(spec || "");
   var sep = raw.indexOf(":");
   if (sep < 1) return;
   var fixKind = raw.slice(0, sep);
   var targetId = raw.slice(sep + 1);
+  var repair = fixKind === "fix-workflow-tmp";
+  if (repair && inDrawer && state.add === "workflow" && state.workflowProposal) {
+    await approveWorkflowProposal(true);
+    return;
+  }
   var built = buildHealthFixManifest(SNAPSHOT.manifest, fixKind, targetId);
   if (built.error) {
     toast(built.error, "err");
     return;
   }
+  var errSlot = inDrawer ? "drawer" : "staffing";
   state.healthFixBusy = true;
   render();
-  var body = await post("/plugins/clawsquads/panel/manifest", { nonce: SNAPSHOT.nonce, manifest: built.manifest }, "staffing");
+  var save = repair
+    ? { nonce: SNAPSHOT.nonce, manifest: SNAPSHOT.manifest, repairWorkflowPaths: targetId }
+    : { nonce: SNAPSHOT.nonce, manifest: built.manifest };
+  var body = await post("/plugins/clawsquads/panel/manifest", save, errSlot);
   state.healthFixBusy = false;
   if (!body || !body.ok) {
     render();
     return;
   }
+  clearErrors();
   toast(built.summary, "ok");
   render();
   void poll();

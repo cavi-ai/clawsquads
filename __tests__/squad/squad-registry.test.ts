@@ -212,6 +212,21 @@ describe("createSquadRegistry", () => {
     expect(registry.byMember("a9")?.id).toBe("alpha");
   });
 
+  it("re-reads a manifest atomically replaced with the same size and mtime", async () => {
+    const root = await tempRoot();
+    const dir = await home(root, { alpha: squadJson("alpha", ["a1", "a2"]) });
+    const target = path.join(dir, "alpha", "squad.json");
+    const replacement = path.join(root, "alpha-next.json");
+    const registry = createSquadRegistry({ squadsDir: dir });
+    expect(registry.byMember("a2")?.id).toBe("alpha");
+    const originalStat = await fs.stat(target);
+    await fs.writeFile(replacement, squadJson("alpha", ["a1", "b2"]));
+    await fs.utimes(replacement, originalStat.atime, originalStat.mtime);
+    await fs.rename(replacement, target);
+    expect(registry.byMember("b2")?.id).toBe("alpha");
+    expect(registry.byMember("a2")).toBeUndefined();
+  });
+
   it("discovers squad.json added later inside a pre-existing empty directory without invalidate", async () => {
     const root = await tempRoot();
     const dir = await home(root, { alpha: squadJson("alpha", ["a1"]) });

@@ -468,15 +468,18 @@ function swarmOpenModal(shotId, triggerEl) {
 function swarmCloseModal() {
   var s = swarmStateFor();
   var modal = document.getElementById("swarm-shot-modal");
-  if (!modal || !modal.open) return;
-  modal.close();
-  if (!s || !s.modalShotId) return;
+  if (modal && modal.open) modal.close();
+  if (!s) return;
+  var hadShot = !!s.modalShotId;
   var back = s.modalReturn;
-  var triggerId = back && back.getAttribute("data-swarm-shot-open");
+  var triggerId = back && typeof back.getAttribute === "function" ? back.getAttribute("data-swarm-shot-open") : null;
   s.modalShotId = "";
   s.modalReturn = null;
-  if (state.view !== "#workflows" || state.workflowsSubtab !== "swarm" || !triggerId) return;
-  if (!document.body.contains(back)) back = document.querySelector('[data-swarm-shot-open="' + CSS.escape(triggerId) + '"]');
+  if (!hadShot || state.view !== "#workflows" || state.workflowsSubtab !== "swarm" || !triggerId) return;
+  var escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(triggerId)
+    : String(triggerId).replace(/["\\]/g, "\\$&");
+  if (!back || !document.body.contains(back)) back = document.querySelector('[data-swarm-shot-open="' + escaped + '"]');
   if (back) back.focus();
 }
 function swarmStepModal(delta) {

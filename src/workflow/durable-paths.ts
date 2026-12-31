@@ -1,46 +1,15 @@
 // Guards saved workflows against depending on temporary/scratch directories (`tmp`, `.tmp`, `/tmp`,
 // `/var/tmp`, `/private/tmp`). Scratch dirs are fine for throwaway or test runs, never durable steps.
 import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
+import { isTemporaryPath, sharedWorkflowRoots, temporaryNoteMatches } from "../tab-rules/workflow-path-repair.js";
 
-const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
-const DRIVE_OR_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,}:\//i;
-const NOTE_PATH_RE = /(?:^|[\s([`"'])([\w.<>/@~%+:\\-]+)/g;
-const TEMP_SEGMENTS = new Set(["tmp", ".tmp"]);
-const PATH_SEPARATORS = /[/\\]+/;
+export { isTemporaryPath } from "../tab-rules/workflow-path-repair.js";
+
 type WorkflowSharedPathContext = Pick<SquadManifest, "sharedDir" | "sharedMount" | "sandbox">;
-
-function sharedRoots(manifest: WorkflowSharedPathContext): string[] {
-  return manifest.sandbox.enabled ? [manifest.sharedDir, manifest.sharedMount] : [manifest.sharedDir];
-}
-
-/** True when a local path traverses a `tmp` or `.tmp` directory segment. */
-export function isTemporaryPath(raw: string, roots: readonly string[] = []): boolean {
-  const value = raw.trim();
-  if (!value || URL_SCHEME_RE.test(value) || DRIVE_OR_SCHEME_RE.test(value)) return false;
-  let relative = value;
-  if (!value.split(PATH_SEPARATORS).includes("..")) {
-    for (const root of roots) {
-      const prefix = root.replace(/[/\\]+$/, "");
-      if (value === prefix || value.startsWith(prefix + "/") || value.startsWith(prefix + "\\")) {
-        relative = value.slice(prefix.length);
-        break;
-      }
-    }
-  }
-  return relative.split(PATH_SEPARATORS).some((segment) => TEMP_SEGMENTS.has(segment.toLowerCase()));
-}
 
 /** Extracts explicit file/subpath references under a `tmp/` or `.tmp/` directory from prose. */
 export function findTemporaryNoteRefs(text: string | undefined, roots: readonly string[] = []): string[] {
-  if (!text) return [];
-  const seen = new Set<string>();
-  for (const match of text.matchAll(NOTE_PATH_RE)) {
-    const ref = match[1]!.replace(/[.,;:!?]+$/, "");
-    const path = ref.replace(/[/\\]+$/, "");
-    const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    if (separator >= 0 && isTemporaryPath(path.slice(0, separator), roots)) seen.add(ref);
-  }
-  return [...seen];
+  return [...new Set(temporaryNoteMatches(text ?? "", roots).map(({ ref }) => ref))];
 }
 
 export type WorkflowTemporaryPathIssue = {
@@ -97,7 +66,7 @@ export function workflowTemporaryDirIssues(
 /** Reports every step `inputs` or `outputs` entry pointing into a temporary directory. */
 export function workflowTemporaryPathIssues(manifest: WorkflowSharedPathContext, workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryPathIssue[] {
   const issues: WorkflowTemporaryPathIssue[] = [];
-  const roots = sharedRoots(manifest);
+  const roots = sharedWorkflowRoots(manifest);
   workflow.steps.forEach((step, stepIndex) => {
     for (const field of ["inputs", "outputs"] as const) {
       for (const value of step[field] ?? []) {
@@ -118,7 +87,7 @@ export function workflowTemporaryPathIssues(manifest: WorkflowSharedPathContext,
 /** Reports every step whose `notes` or `check` references explicit files under `tmp/` or `.tmp/`. */
 export function workflowTemporaryNoteIssues(manifest: WorkflowSharedPathContext, workflow: Pick<SquadWorkflow, "id" | "steps">): WorkflowTemporaryNoteIssue[] {
   const issues: WorkflowTemporaryNoteIssue[] = [];
-  const roots = sharedRoots(manifest);
+  const roots = sharedWorkflowRoots(manifest);
   workflow.steps.forEach((step, stepIndex) => {
     const refs = [...new Set([
       ...findTemporaryNoteRefs(step.notes, roots),

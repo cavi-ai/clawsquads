@@ -88,7 +88,7 @@ type ReaderSlot = { reader: ManifestReader; lastWarning: string | undefined; las
 function defaultStat(target: string): ManifestStat | undefined {
   try {
     const stat = statSync(target);
-    return { mtimeMs: stat.mtimeMs, size: stat.size };
+    return { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, ctimeMs: stat.ctimeMs };
   } catch {
     // No such file.
     return undefined;

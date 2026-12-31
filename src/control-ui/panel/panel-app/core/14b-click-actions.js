@@ -178,7 +178,7 @@ export function onPanelClick(ev) {
   }
   var hfix = ev.target.closest("[data-health-fix]");
   if (hfix) {
-    void runHealthFix(hfix.getAttribute("data-health-fix"));
+    void runHealthFix(hfix.getAttribute("data-health-fix"), !!hfix.closest("#drawer"));
     return;
   }
   if (ev.target.closest("[data-health-suggest-models]")) {

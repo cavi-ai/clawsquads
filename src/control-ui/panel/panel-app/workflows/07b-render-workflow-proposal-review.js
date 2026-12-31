@@ -398,7 +398,7 @@ function workflowProposalFromForm() {
 }
 /** Approve: builds the edited workflow from the live form and posts it as one manifest edit (clone SNAPSHOT.manifest,
  * upsert manifest.workflows by id) through the nonce-gated route. Only an explicit click reaches here. */
-export async function approveWorkflowProposal() {
+export async function approveWorkflowProposal(repairPaths = false) {
   if (state.workflowSaveBusy || state.workflowRefineBusy) return;
   var workflow = workflowProposalFromForm();
   if (!workflow) return;
@@ -427,6 +427,7 @@ export async function approveWorkflowProposal() {
   if (!replaced) next.push(workflow);
   manifest.workflows = next;
   var save = { nonce: SNAPSHOT.nonce, manifest: manifest };
+  if (repairPaths) save.repairWorkflowPaths = workflow.id;
   // A pending (agent-submitted) proposal is retired by the server once this manifest write succeeds.
   if (state.workflowPendingId) {
     save.approvedWorkflow = state.workflowPendingId;

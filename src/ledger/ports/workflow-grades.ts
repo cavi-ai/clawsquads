@@ -54,7 +54,7 @@ export type WorkflowGradeFinding = {
   evidence: string;
 };
 
-export type WorkflowGradeSuggestionStatus = "pending" | "proposed" | "applied" | "dismissed" | "superseded";
+export type WorkflowGradeSuggestionStatus = "pending" | "applying" | "proposed" | "applied" | "dismissed" | "superseded";
 
 export type WorkflowSuggestionProposal = {
   id: string;
@@ -365,8 +365,12 @@ export function updateWorkflowGradeSuggestionStatus(
     let changed = false;
     const updated = existing.suggestions.map((suggestion) => {
       if (suggestion.id !== suggestionId) return suggestion;
+      if (status === "applying" && (suggestion.status !== "pending" || suggestion.kind !== "skill_patch")) return suggestion;
+      if (status === "pending" && suggestion.status !== "applying") return suggestion;
       if (suggestion.status === "proposed") {
         if (!proposal || suggestion.proposal?.id !== proposal.id || status === "proposed") return suggestion;
+      } else if (suggestion.status === "applying") {
+        if (status !== "applied" && status !== "pending") return suggestion;
       } else if (suggestion.status !== "pending") return suggestion;
       if (status === "proposed" && (!proposal || suggestion.kind !== "workflow_patch")) return suggestion;
       if (status === "applied" && suggestion.kind === "workflow_patch" && suggestion.status !== "proposed") return suggestion;

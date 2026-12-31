@@ -79,6 +79,31 @@ export type SquadGatewayMethodDeps = {
   memoryDir?: string;
 };
 
+async function runGradeSuggestionMethod(
+  deps: SquadGatewayMethodDeps,
+  squad: (id: string) => SquadManifest,
+  params: Record<string, unknown> | undefined,
+) {
+  const squadId = trimmedString(params?.squadId);
+  const gradeId = trimmedString(params?.gradeId);
+  const suggestionId = trimmedString(params?.suggestionId);
+  const decision = params?.decision;
+  if (!squadId || !gradeId || !suggestionId || (decision !== "apply" && decision !== "dismiss")) {
+    throw invalid("squadId, gradeId, suggestionId, and decision (apply|dismiss) are required");
+  }
+  const run = async () => {
+    const result = await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision });
+    if (result.ok) {
+      if (result.kind === "skill_patch" && typeof result.member === "string" && result.member.trim()) {
+        deps.expireAgentSkills?.(result.member.trim());
+      }
+      deps.expireWorkshop?.(squadId);
+    }
+    return accepted(result);
+  };
+  return deps.squadWriteMutex ? await deps.squadWriteMutex.runExclusive(squadId, run) : await run();
+}
+
 const USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 function extractAgentId(params: Record<string, unknown> | undefined): string | undefined {
@@ -534,23 +559,9 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     }));
   });
 
-  method("clawsquads.workflow.gradeSuggestion", "operator.write", async (params) => {
-    const squadId = trimmedString(params?.squadId);
-    const gradeId = trimmedString(params?.gradeId);
-    const suggestionId = trimmedString(params?.suggestionId);
-    const decision = params?.decision;
-    if (!squadId || !gradeId || !suggestionId || (decision !== "apply" && decision !== "dismiss")) {
-      throw invalid("squadId, gradeId, suggestionId, and decision (apply|dismiss) are required");
-    }
-    const result = await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision });
-    if (result.ok) {
-      if (result.kind === "skill_patch" && typeof result.member === "string" && result.member.trim()) {
-        deps.expireAgentSkills?.(result.member.trim());
-      }
-      deps.expireWorkshop?.(squadId);
-    }
-    return accepted(result);
-  });
+  method("clawsquads.workflow.gradeSuggestion", "operator.write", (params) =>
+    runGradeSuggestionMethod(deps, squad, params),
+  );
 
   method("clawsquads.card.assign", "operator.write", async (params, authorize) => {
     const squadId = trimmedString(params?.squadId);

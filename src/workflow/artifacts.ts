@@ -9,11 +9,11 @@ import { artifactName, textArtifacts, transferNames } from "./artifact-names.js"
 export { artifactName, referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
 
 /** True when a squad uses direct/internal execution where Workboard attachment handoffs are unnecessary. */
-export function usesInternalHandoff(manifest: SquadManifest, hostConfig?: unknown): boolean {
-  return (
-    resolveBoardAdapterId(manifest, hostConfig ?? {}) === "internal" ||
-    manifest.workflowEngine === "direct"
-  );
+export function usesInternalHandoff(manifest: SquadManifest, hostConfig?: unknown, workflow?: Pick<SquadWorkflow, "engine">): boolean {
+  const isDirect = workflow
+    ? (workflow.engine ?? manifest.workflowEngine) === "direct"
+    : manifest.workflowEngine === "direct" && !listWorkflows(manifest).some((wf) => wf.engine && wf.engine !== "direct");
+  return resolveBoardAdapterId(manifest, hostConfig ?? {}) === "internal" || isDirect;
 }
 
 /** Setup files describe intended sharing. Only the per-turn context can confirm a Docker bind. */

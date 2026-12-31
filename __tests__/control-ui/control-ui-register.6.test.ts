@@ -209,10 +209,12 @@ describe("registerControlUiPanel: a save from a page that is out of date", () =>
       await read.handler(fakeReq(`${PANEL_PATH}?snapshot=1&squad=squad-alpha`), response.io);
       return JSON.parse(response.res.body) as Page;
     };
-    const post = async (page: Page, manifest: unknown, base: { digest?: string } = { digest: page.manifestDigest }) => {
+    const post = async (page: Page, manifest: unknown, base: { digest?: string; repairWorkflowPaths?: string } = { digest: page.manifestDigest }) => {
       const response = fakeRes();
       await save.handler(
-        req("POST", PANEL_MANIFEST_PATH, JSON.stringify({ nonce: page.nonce, squad: "squad-alpha", baseDigest: base.digest, manifest })),
+        req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+          nonce: page.nonce, squad: "squad-alpha", baseDigest: base.digest, manifest, repairWorkflowPaths: base.repairWorkflowPaths,
+        })),
         response.io,
       );
       return {
@@ -232,6 +234,43 @@ describe("registerControlUiPanel: a save from a page that is out of date", () =>
     const saved = await post(page, { ...page.manifest, ephemerals: [{ id: "scout", purpose: "deep survey" }] });
     expect(saved.status).toBe(200);
     expect(nameOf(saved.body.snapshot!)).toBe("Bea");
+  });
+
+  it("repairs a submitted workflow only after the original folder and static files are accounted for", async () => {
+    const { open, post, onDisk } = await squadOnDisk();
+    const page = await open();
+    const scratch = path.join(page.manifest.sharedDir, ".tmp", "report");
+    const durable = path.join(page.manifest.sharedDir, "workflows", "report");
+    const draft = {
+      ...page.manifest,
+      workflows: [{
+        id: "report", name: "Draft title", dir: scratch,
+        steps: [{ id: "write", title: "Prepare report", runner: "member-one", inputs: [".tmp/seed.csv"], outputs: ["tmp/report.md"] }],
+      }],
+    };
+    await fs.mkdir(path.join(scratch, "briefs"), { recursive: true });
+    await fs.writeFile(path.join(scratch, "briefs", "guide.md"), "Instructions");
+    const original = await onDisk();
+    const options = { digest: page.manifestDigest, repairWorkflowPaths: "report" };
+    const hasFiles = await post(page, draft, options);
+    expect(hasFiles).toMatchObject({ status: 422, body: { errors: [expect.stringContaining(scratch)] } });
+    expect(await onDisk()).toEqual(original);
+    expect(await fs.readFile(path.join(scratch, "briefs", "guide.md"), "utf8")).toBe("Instructions");
+
+    await fs.mkdir(durable, { recursive: true });
+    await fs.rename(path.join(scratch, "briefs"), path.join(durable, "briefs"));
+    const missingInput = await post({ ...page, nonce: hasFiles.body.nonce }, draft, options);
+    expect(missingInput).toMatchObject({ status: 422, body: { errors: [expect.stringContaining("inputs/seed.csv")] } });
+    expect(await onDisk()).toEqual(original);
+
+    await fs.mkdir(path.join(durable, "inputs"));
+    await fs.writeFile(path.join(durable, "inputs", "seed.csv"), "seed");
+    const saved = await post({ ...page, nonce: missingInput.body.nonce }, draft, options);
+    expect(saved.status, saved.body.errors?.join("\n")).toBe(200);
+    const [workflow] = (await onDisk()).workflows!;
+    expect(workflow).toMatchObject({ name: "Draft title", steps: [{ inputs: ["inputs/seed.csv"], outputs: ["runs/report.md"] }] });
+    expect(workflow!.dir).toBeUndefined();
+    expect(await fs.readFile(path.join(durable, "briefs", "guide.md"), "utf8")).toBe("Instructions");
   });
 
   it("refuses the older page's save, answers with the squad as it is, and saves a change made from that", async () => {

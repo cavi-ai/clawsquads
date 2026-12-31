@@ -156,7 +156,7 @@ export async function gatherSquadInput(sources: SuggestSources, manifest: SquadM
   const lastRunAt: Record<string, number> = {};
   const knownSince: Record<string, number> = {};
   try {
-    const usage = sources.activity?.usageByMember(0, { members: members.map((member) => member.id) }) ?? {};
+    const usage = sources.activity?.usageByMember(0, { squadId: manifest.id, members: members.map((member) => member.id) }) ?? {};
     for (const member of members) {
       const last = usage[member.id]?.lastActivityAt;
       if (last !== undefined) lastRunAt[member.id] = last;

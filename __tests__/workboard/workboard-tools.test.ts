@@ -508,10 +508,8 @@ describe("squad_assign: who may assign, and where the card may run", () => {
     await fs.mkdir(outside);
     await fs.symlink(outside, path.join(project, "link"));
     const t = tools(manifestWithProject(project));
-    await expectToolInputError(
-      t.call("squad_assign", { member: "member-two", task: "x", workspace: { kind: "dir", path: path.join(project, "link") } }, "member-one"),
-      /resolves outside/,
-    );
+    await expectToolInputError(t.call("squad_assign", { member: "member-two", task: "x", workspace: { kind: "dir", path: path.join(project, "link") } }, "member-one"), /resolves outside/);
+    await expectToolInputError(t.call("squad_assign", { member: "member-two", task: "x", workspace: { kind: "dir", path: path.join(project, "link", "new-subdir") } }, "member-one"), /resolves outside/);
     expect(t.run).not.toHaveBeenCalled();
   });
 

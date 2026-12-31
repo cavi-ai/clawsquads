@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { parseHTML } from "linkedom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { runSquadDoctor } from "../../../src/squad/health/squad-doctor.js";
@@ -70,6 +70,7 @@ type HealthTab = ReturnType<typeof loadTab> & {
   }>;
   renderStaffingHealthView: () => string;
   renderTeamCheck: () => string;
+  errorsMarkup: (at: string, lines?: string[]) => string;
 };
 
 function loadHealthTab(manifest: SquadManifest, doctor?: unknown[]): HealthTab {
@@ -253,5 +254,117 @@ describe("Staffing & Health quick fixes", () => {
     expect(sandbox.querySelector('[data-move="guard"]')).toBeNull();
     expect(sandbox.querySelectorAll(".health-item")[0]?.textContent).toContain("Review the host deny rules.");
     expect(sandbox.querySelectorAll(".health-item")[1]?.textContent).toContain("clawsquads up");
+  });
+
+  it("rewrites temporary workflow paths into durable folders and surfaces the 1-click button", () => {
+    const manifest = makeManifest({
+      workflowsDir: "/tmp/wf-root",
+      workflows: [
+        {
+          id: "batch-flow",
+          name: "Batch flow",
+          dir: "/tmp/batch-flow",
+          steps: [
+            {
+              id: "source",
+              title: "Source",
+              runner: "lead",
+              inputs: [".tmp/pipeline/runner.md", ".tmp/batch/seed.csv"],
+              outputs: [".tmp/batch/roles.md"],
+              notes: "Follow .tmp/pipeline/runner.md and write .tmp/batch/roles.md.",
+            },
+            {
+              id: "answers",
+              title: "Answers",
+              runner: "lead",
+              needs: ["source"],
+              inputs: [".tmp/batch/roles.md"],
+              outputs: [".tmp/batch/answers.md"],
+              check: "Verify .tmp/batch/answers.md exists.",
+            },
+          ],
+        },
+        {
+          id: "other-wf",
+          name: "Other workflow",
+          steps: [{ id: "run", title: "Run", runner: "lead", outputs: [".tmp/other/out.md"] }],
+        },
+      ],
+    });
+    const findings = runSquadDoctor(manifest).findings;
+    expect(findings.some((f) => f.code === "workflow-tmp-path")).toBe(true);
+    expect(findings.some((f) => f.code === "workflow-tmp-note-ref")).toBe(true);
+
+    const tab = loadHealthTab(manifest, findings);
+    const single = tab.buildHealthFixManifest(manifest, "fix-workflow-tmp", "batch-flow");
+    expect(single.manifest?.workflowsDir).toBe("/tmp/wf-root");
+    expect(single.manifest?.workflows?.[0]?.dir).toBeUndefined();
+    expect(single.manifest?.workflows?.[0]?.steps[0]?.inputs).toEqual(["briefs/pipeline/runner.md", "inputs/batch/seed.csv"]);
+    expect(single.manifest?.workflows?.[0]?.steps[0]?.outputs).toEqual(["runs/batch/roles.md"]);
+    expect(single.manifest?.workflows?.[0]?.steps[0]?.notes).toBe("Follow briefs/pipeline/runner.md and write runs/batch/roles.md.");
+    expect(single.manifest?.workflows?.[0]?.steps[1]?.inputs).toEqual(["runs/batch/roles.md"]);
+    expect(single.manifest?.workflows?.[0]?.steps[1]?.outputs).toEqual(["runs/batch/answers.md"]);
+    expect(single.manifest?.workflows?.[0]?.steps[1]?.check).toBe("Verify runs/batch/answers.md exists.");
+    expect(single.manifest?.workflows?.[1]?.steps[0]?.outputs).toEqual([".tmp/other/out.md"]);
+
+    const batch = tab.buildHealthFixManifest(manifest, "fix-workflow-tmp", "*");
+    expect(batch.manifest?.workflowsDir).toBeUndefined();
+    expect(batch.manifest?.workflows?.[1]?.steps[0]?.outputs).toEqual(["runs/other/out.md"]);
+    const remaining = runSquadDoctor(batch.manifest!).findings;
+    expect(remaining.filter((f) => f.code === "workflow-tmp-path" || f.code === "workflow-tmp-note-ref")).toEqual([]);
+    expect(manifest.workflowsDir).toBe("/tmp/wf-root");
+
+    const healthHtml = tab.renderStaffingHealthView();
+    expect(healthHtml).toContain('data-health-fix="fix-workflow-tmp:*"');
+    expect(healthHtml).toContain('data-health-fix="fix-workflow-tmp:batch-flow"');
+    expect(tab.renderTeamCheck()).toContain('data-health-fix="fix-workflow-tmp:*"');
+    expect(tab.errorsMarkup("drawer", ['error workflow-tmp-path workflows.0.steps.0.outputs: step "source" outputs uses temporary path ".tmp/batch/roles.md"'])).toContain('data-health-fix="fix-workflow-tmp:*"');
+  });
+
+  it("keeps mounted and relative artifact names linked and rewrites only local prose tokens", () => {
+    const manifest = makeManifest({
+      sharedMount: "/squad",
+      sandbox: { enabled: true },
+      workflows: [{
+        id: "report",
+        steps: [
+          { id: "write", title: "Write", runner: "lead", outputs: ["/squad/tmp/report.md"] },
+          {
+            id: "read", title: "Read", runner: "lead", needs: ["write"], inputs: ["tmp/report.md"],
+            notes: "Read tmp/report.md, then compare https://example.com/tmp/report.md.",
+          },
+        ],
+      }],
+    });
+    const fixed = loadHealthTab(manifest).buildHealthFixManifest(manifest, "fix-workflow-tmp", "report");
+    expect(fixed.manifest?.workflows?.[0]?.steps).toMatchObject([
+      { outputs: ["runs/report.md"] },
+      { inputs: ["runs/report.md"], notes: "Read runs/report.md, then compare https://example.com/tmp/report.md." },
+    ]);
+  });
+
+  it("resubmits the rejected workflow draft with its live edits and targets only that workflow", async () => {
+    const manifest = makeManifest();
+    const tab = loadHealthTab(manifest);
+    Object.assign(tab.state, {
+      add: "workflow",
+      workflowProposal: { id: "draft", steps: [{ id: "run", runner: "lead", title: "Run" }] },
+    });
+    tab.render = vi.fn();
+    tab.post = vi.fn().mockResolvedValue({ ok: false });
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = '<input data-f="wfDir" value="/tmp/draft"><input data-f="wfTitle0" value="Edited title">' +
+      tab.errorsMarkup("drawer", ['workflow "draft" dir uses temporary path "/tmp/draft"']);
+    tab.onPanelClick({ target: drawer.querySelector('[data-health-fix="fix-workflow-tmp:*"]') });
+    await setImmediate();
+
+    expect(tab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/manifest", expect.objectContaining({
+      repairWorkflowPaths: "draft",
+      manifest: expect.objectContaining({
+        workflows: [...manifest.workflows!, {
+          id: "draft", dir: "/tmp/draft", steps: [{ id: "run", runner: "lead", title: "Edited title" }],
+        }],
+      }),
+    }), "drawer");
   });
 });
