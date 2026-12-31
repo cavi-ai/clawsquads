@@ -188,6 +188,41 @@ describe("profile-bundle", () => {
     expect(parsePortableProfile({ version: 1, id: "ok", persona: "a".repeat(16_385) }).ok).toBe(false);
   });
 
+  it("preserves owner, domain, and purpose when importing capability-v1 profiles", () => {
+    const imported = importProfileViaAdapter({
+      version: 1,
+      id: "music-song-producer",
+      owner: "pac",
+      domain: "music",
+      role: "Local song & stem producer",
+      purpose: "Local ACE-Step song takes and stems.",
+      model: "openai/gpt-6.2-sol",
+      thinking: "low",
+      providers: {
+        "cavi-producer-song": { song_render: {}, song_stems: {} },
+      },
+      skills: ["plugins/cavi-media-adaptor/specialists/pac/SKILL.md"],
+    }, "capability-v1");
+    if (!imported.ok) throw new Error(imported.errors.join("; "));
+    const eph = portableProfileToEphemeral(imported.profile);
+    expect(eph).toMatchObject({
+      id: "music-song-producer",
+      owner: "pac",
+      domain: "music",
+      role: "Local song & stem producer",
+      purpose: "Local ACE-Step song takes and stems.",
+      model: "openai/gpt-6.2-sol",
+      thinking: "low",
+      skills: ["plugins/cavi-media-adaptor/specialists/pac/SKILL.md"],
+    });
+    const reExported = ephemeralToPortableProfile(eph);
+    expect(reExported).toMatchObject({
+      owner: "pac",
+      domain: "music",
+      brief: "Local ACE-Step song takes and stems.",
+    });
+  });
+
   it("round-trips tool names that are also object property names", () => {
     const allow = ["mcp__constructor__read", "mcp__safe____proto__"];
     const profile = { version: 1 as const, id: "test", ...splitAllowlistToProviders(allow) };

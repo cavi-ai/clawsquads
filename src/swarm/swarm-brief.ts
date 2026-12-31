@@ -9,18 +9,30 @@ function workerLine(worker: SwarmWorker): string {
     worker.thinking ? `thinking \`${worker.thinking}\`` : undefined,
     `workspace \`${worker.workspace}\`${worker.readOnly ? " (read-only)" : ""}`,
     worker.skills.length ? `skills ${worker.skills.map((skill) => `\`${skill}\``).join(", ")}` : undefined,
+    worker.lanes?.length ? `domain lanes ${worker.lanes.map((lane) => `@${lane}`).join(" ")}` : undefined,
   ].filter(Boolean);
   const flow = [
+    worker.launchedBy ? `launched by ${worker.launchedBy}` : undefined,
     worker.waitsFor.length ? `waits for ${worker.waitsFor.join(" ")}` : undefined,
     worker.handoffs.length ? `hands off to ${worker.handoffs.join(" ")}` : undefined,
     worker.reportsTo ? `reports to ${worker.reportsTo}` : undefined,
   ].filter(Boolean);
-  return `- ${bits.join("; ")}${flow.length ? `\n  - ${flow.join("; ")}` : ""}`;
+  return [
+    `- ${bits.join("; ")}`,
+    ...(flow.length ? [`  - ${flow.join("; ")}`] : []),
+    ...(Object.keys(worker.tools).length ? [`  - tool policy ${JSON.stringify(worker.tools)}`] : []),
+  ].join("\n");
 }
 
 export function renderSwarmBrief(bundle: SwarmBundle): string {
-  const { plan, workers, approvalSteps } = bundle;
+  const { plan, workers, profiles, approvalSteps } = bundle;
   const gate = workers.find((worker) => worker.kind === "verifier");
+  const hasDomainOrchestrators = workers.some(
+    (worker) => Boolean(worker.launchedBy || worker.lanes?.length),
+  );
+  const hasDelegatedSteps = plan.steps.some((step) => step.launchedBy);
+  const roster = new Set(workers.map((worker) => worker.name));
+  const helpers = profiles.filter((profile) => !roster.has(profile.name));
   const lines: string[] = [
     `# Swarm brief: ${plan.goal.title}`,
     "",
@@ -28,7 +40,9 @@ export function renderSwarmBrief(bundle: SwarmBundle): string {
     "",
     `Plan \`${plan.schema}\` · squad \`${plan.squadId}\`${plan.workflowId ? ` · workflow \`${plan.workflowId}\`` : ""} · run \`${plan.runId}\``,
     "",
-    `Lead: \`${plan.lead}\`. Keep the configured workspace and tool boundaries.${plan.workflowId ? " Start only workers with assigned tasks." : ""}`,
+    `Lead: \`${plan.lead}\`. Keep the configured workspace and tool boundaries.${hasDomainOrchestrators ? " Domain specialists launch and coordinate their owned profile lanes." : ""}${plan.workflowId ? " Start only workers with assigned tasks." : ""}`,
+    ...(hasDelegatedSteps ? ["The launcher named for each delegated step starts that profile after the step's prerequisites are met."] : []),
+    "Apply the listed tool policy when launching each worker or helper. If the harness cannot enforce the policy, report the launch as blocked.",
     "",
     "## Threads",
     "",
@@ -37,6 +51,12 @@ export function renderSwarmBrief(bundle: SwarmBundle): string {
     "",
     ...workers.map(workerLine),
     "",
+    ...(helpers.length ? [
+      "## On-demand profile lanes",
+      "",
+      ...helpers.map((profile) => `- @${profile.name} (launched by @${profile.owner})${profile.tools ? ` · tool policy ${JSON.stringify(profile.tools)}` : ""} · ${profile.purpose}`),
+      "",
+    ] : []),
     "## Tasks",
     "",
     ...Object.entries(plan.tasks).flatMap(([name, task]) => [`### @${name}`, "", task, ""]),

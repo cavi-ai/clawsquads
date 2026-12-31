@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareWorkflowEngines, defaultWorkflowEngineRegistry, swarmEngineAdapter } from "../../src/workflow/adapters/index.js";
 import { compileSwarmBundle } from "../../src/swarm/swarm-plan.js";
+import { readSwarmState } from "../../src/swarm/swarm-sync.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
 import { swarmManifest, tempShared } from "../swarm/swarm-fixture.js";
@@ -229,6 +230,101 @@ describe("swarm engine adapter", () => {
     expect(JSON.parse(fs.readFileSync(path.join(runDir, "workers.json"), "utf8")).workers.some((entry: { kind: string }) => entry.kind === "monitor")).toBe(true);
   });
 
+  it("exports 3-tier specialist-owned runtime profiles with launchedBy, lanes, and profiles.json entries", () => {
+    const root = tempShared();
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "media-3tier",
+      sharedDir: path.join(root, "shared"),
+      privateRoot: path.join(root, "private"),
+      coordinator: { id: "machine", role: "orchestrator" },
+      specialists: [
+        { id: "pac", role: "music director", domain: "music", tools: { allow: ["read", "sessions_spawn", "agents_wait"] } },
+        { id: "butcher", role: "visual director", domain: "visuals", tools: { allow: ["read", "sessions_spawn", "agents_wait"] } },
+      ],
+      ephemerals: [
+        { id: "music-pilot", purpose: "Pilot audio take", owner: "pac", domain: "music", tools: { allow: ["read"] } },
+        { id: "music-mix", purpose: "Mix and master stems", owner: "pac", domain: "music", tools: { allow: ["read"] } },
+        { id: "visual-shot", purpose: "Render moving shot", owner: "butcher", domain: "visuals", tools: { allow: ["read"] } },
+        { id: "visual-qa", purpose: "Verify temporal motion", owner: "butcher", domain: "visuals", tools: { allow: ["read"] } },
+        {
+          id: "music-notes",
+          purpose: "Private music notes",
+          owner: "pac",
+          domain: "music",
+          memory: "private",
+          tools: { allow: ["read", "write", "memory_search", "memory_get"] },
+        },
+        {
+          id: "visual-backed",
+          purpose: "Backed visual lane",
+          owner: "butcher",
+          domain: "visuals",
+          isolation: "backing",
+          tools: { allow: ["read"] },
+        },
+      ],
+      workflows: [
+        {
+          id: "music-video",
+          steps: [
+            { id: "brief", title: "Brief", runner: "machine" },
+            { id: "pilot-audio", title: "Pilot audio", runner: "pac", ephemeral: "music-pilot", needs: ["brief"] },
+            { id: "song-swarm", title: "Song swarm", runner: "pac", needs: ["pilot-audio"] },
+            { id: "visual-swarm", title: "Visual swarm", runner: "butcher", needs: ["brief"] },
+            { id: "qa", title: "Motion QA", runner: "butcher", ephemeral: "visual-qa", needs: ["visual-swarm"] },
+          ],
+        },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const manifest = parsed.manifest;
+    const workflow = manifest.workflows![0]!;
+
+    const json = adapter.exportSpec!(manifest, workflow);
+    const md = adapter.exportSpec!(manifest, workflow, { format: "markdown" });
+    if (!json.ok || !md.ok) throw new Error("unexpected 3-tier export failure");
+    const bundle = JSON.parse(json.spec.content);
+    const worker = (name: string) => bundle.workers.find((entry: { name: string }) => entry.name === name);
+    expect(worker("pac")).toMatchObject({ kind: "specialist", lanes: ["music-pilot", "music-mix"] });
+    expect(worker("butcher")).toMatchObject({ kind: "specialist", lanes: ["visual-shot", "visual-qa"] });
+    expect(worker("music-pilot")).toMatchObject({ kind: "profile", launchedBy: "@pac", reportsTo: "@pac" });
+    expect(worker("visual-qa")).toMatchObject({ kind: "profile", launchedBy: "@butcher", reportsTo: "@butcher" });
+    const profileNames = bundle.profiles.map((entry: { name: string }) => entry.name);
+    expect(profileNames).toEqual(expect.arrayContaining(["machine", "pac", "butcher", "music-pilot", "music-mix", "visual-shot", "visual-qa"]));
+    expect(profileNames).not.toContain("music-notes");
+    expect(profileNames).not.toContain("visual-backed");
+    expect(md.spec.content).toContain("Domain specialists launch and coordinate their owned profile lanes.");
+    expect(md.spec.content).toContain("domain lanes @music-pilot @music-mix");
+    expect(md.spec.content).toContain("launched by @pac");
+    expect(md.spec.content).toContain("launched by @butcher");
+
+    // Refuses wrong owner on step.ephemeral, direct runner on specialist-owned profile, private memory, and backing isolation.
+    const wrongOwner = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "butcher", ephemeral: "music-pilot" }],
+    });
+    expect(wrongOwner).toMatchObject({ ok: false, errors: [expect.stringContaining("Only pac can spawn music-pilot")] });
+
+    const directRunner = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "music-pilot" }],
+    });
+    expect(directRunner).toMatchObject({ ok: false, errors: [expect.stringContaining("must set runner to profile owner")] });
+
+    const privateStep = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "pac", ephemeral: "music-notes" }],
+    });
+    expect(privateStep).toMatchObject({ ok: false, errors: [expect.stringContaining("private workspace")] });
+
+    const backingStep = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "butcher", ephemeral: "visual-backed" }],
+    });
+    expect(backingStep).toMatchObject({ ok: false, errors: [expect.stringContaining("private workspace")] });
+  });
+
   it("run refuses an invalid workflow without creating any directory", async () => {
     const sharedDir = tempShared();
     const manifest = swarmManifest(sharedDir);
@@ -236,5 +332,112 @@ describe("swarm engine adapter", () => {
     const res = await adapter.run({ manifest, workflow: { ...wf, steps: [{ ...wf.steps[0]!, needs: ["approve"] }, ...wf.steps.slice(1)] } });
     expect(res).toMatchObject({ ok: false, engine: "swarm" });
     expect(fs.existsSync(path.join(sharedDir, "swarms"))).toBe(false);
+  });
+
+  it("assigns launch work to a specialist with only delegated steps", () => {
+    const manifest = swarmManifest(tempShared(), {
+      ephemerals: [{ id: "pilot", purpose: "Make a pilot", owner: "composer" }],
+    });
+    const workflow = { ...manifest.workflows![0]!, steps: [
+      { id: "brief", title: "Write brief", runner: "director" },
+      { id: "pilot", title: "Make a pilot", runner: "composer", ephemeral: "pilot", needs: ["brief"] },
+    ] };
+    const json = adapter.exportSpec!(manifest, workflow);
+    const md = adapter.exportSpec!(manifest, workflow, { format: "markdown" });
+    if (!json.ok || !md.ok) throw new Error("unexpected launch export failure");
+    const { plan, workers } = JSON.parse(json.spec.content);
+    expect(workers).toContainEqual(expect.objectContaining({ name: "composer", steps: [], lanes: ["pilot"] }));
+    expect(plan.steps[1]).toMatchObject({ worker: "pilot", launchedBy: "@composer" });
+    expect(workers).toContainEqual(expect.objectContaining({ name: "director", handoffs: ["@pilot", "@composer"] }));
+    expect(plan.tasks.composer).toContain("[pilot] Launch @pilot");
+    expect(plan.tasks.composer).toContain("Waits for: brief.");
+    expect(md.spec.content).toContain("### @composer\n\n[pilot] Launch @pilot");
+  });
+
+  it("keeps each launcher when a specialist and lead share an unowned profile", async () => {
+    const manifest = swarmManifest(tempShared(), {
+      ephemerals: [{ id: "pilot", purpose: "Make a pilot" }],
+    });
+    const workflow = { ...manifest.workflows![0]!, steps: [
+      { id: "audio", title: "Audio pilot", runner: "composer", ephemeral: "pilot" },
+      { id: "video", title: "Video pilot", runner: "director", ephemeral: "pilot", needs: ["audio"] },
+    ] };
+    const res = await adapter.run({ manifest, workflow, args: { runId: "mixed-launchers" } });
+    if (!res.ok) throw new Error(res.errors.join("\n"));
+    const workers = JSON.parse(fs.readFileSync(path.join(res.runDir!, "workers.json"), "utf8")).workers;
+    const pilot = workers.find((worker: { name: string }) => worker.name === "pilot");
+    expect(pilot).not.toHaveProperty("launchedBy");
+    expect(pilot).not.toHaveProperty("reportsTo");
+    const state = await readSwarmState(manifest.sharedDir, "mixed-launchers");
+    if (!state.ok) throw new Error(state.errors.join("\n"));
+    expect(state.state.plan.steps).toMatchObject([
+      { id: "audio", worker: "pilot", launchedBy: "@composer" },
+      { id: "video", worker: "pilot", launchedBy: "@director" },
+    ]);
+    const brief = fs.readFileSync(path.join(res.runDir!, "brief.md"), "utf8");
+    expect(brief).toContain("### @composer\n\n[audio] Launch @pilot");
+    expect(brief).toContain("### @director\n\n[video] Launch @pilot");
+    expect(pilot.handoffs).toContain("@director");
+
+    const events = path.join(res.runDir!, "events.jsonl");
+    fs.appendFileSync(events, [
+      JSON.stringify({ seq: 2, agent: "director", text: "[blocked] audio Wrong launcher" }),
+      JSON.stringify({ seq: 3, agent: "composer", text: "[done] audio Launcher cannot complete the profile's work" }),
+      JSON.stringify({ seq: 4, agent: "director", text: "[blocked] video Cannot enforce the tool policy" }),
+      "",
+    ].join("\n"));
+    const after = await readSwarmState(manifest.sharedDir, "mixed-launchers");
+    if (!after.ok) throw new Error(after.errors.join("\n"));
+    expect(after.state.steps).toMatchObject([
+      { id: "audio", status: "waiting" },
+      { id: "video", status: "blocked" },
+    ]);
+  });
+
+  it("writes full tool policies for scheduled and optional lanes", async () => {
+    const tools = { allow: ["read"], deny: ["write"], rules: [{ tool: "read", params: { path: { required: true, prefix: ["out/"] } } }] };
+    const manifest = swarmManifest(tempShared(), {
+      ephemerals: [
+        { id: "pilot", purpose: "Make a pilot", owner: "composer", tools },
+        { id: "mix", purpose: "Check the mix", owner: "composer", tools },
+      ],
+    });
+    const workflow = { ...manifest.workflows![0]!, steps: [
+      { id: "pilot", title: "Make a pilot", runner: "composer", ephemeral: "pilot" },
+      { id: "review", title: "Review audio", runner: "composer", needs: ["pilot"] },
+    ] };
+    const res = await adapter.run({ manifest, workflow, args: { runId: "lane-policies" } });
+    if (!res.ok) throw new Error(res.errors.join("\n"));
+    const workers = JSON.parse(fs.readFileSync(path.join(res.runDir!, "workers.json"), "utf8")).workers;
+    const profiles = JSON.parse(fs.readFileSync(path.join(res.runDir!, "profiles.json"), "utf8")).profiles;
+    expect(workers).toContainEqual(expect.objectContaining({ name: "pilot", tools }));
+    expect(profiles).toContainEqual(expect.objectContaining({ name: "mix", tools }));
+    const brief = fs.readFileSync(path.join(res.runDir!, "brief.md"), "utf8");
+    expect(brief).toContain(`tool policy ${JSON.stringify(tools)}`);
+    expect(brief).toContain(`@mix (launched by @composer) · tool policy ${JSON.stringify(tools)}`);
+    expect(brief).toContain("If the harness cannot enforce the policy, report the launch as blocked.");
+  });
+
+  it("reserves optional lane names before naming the verifier and monitor", () => {
+    const manifest = swarmManifest(tempShared(), {
+      ephemerals: [
+        { id: "verifier", purpose: "Audio helper", owner: "composer" },
+        { id: "monitor", purpose: "Meter helper", owner: "composer" },
+      ],
+    });
+    const workflow = { ...manifest.workflows![0]!, steps: [
+      { id: "audio", title: "Compose audio", runner: "composer", check: "Check the track" },
+    ] };
+    const compiled = compileSwarmBundle(manifest, workflow, { runId: "gates", monitor: true });
+    if (!compiled.ok) throw new Error(compiled.errors.join("\n"));
+    expect(compiled.bundle.workers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "composer", lanes: ["verifier", "monitor"], handoffs: ["@verifier-2"] }),
+      expect.objectContaining({ name: "verifier-2", kind: "verifier" }),
+      expect.objectContaining({ name: "monitor-2", kind: "monitor" }),
+    ]));
+    expect(compiled.bundle.profiles).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "verifier", kind: "profile", owner: "composer" }),
+      expect.objectContaining({ name: "monitor", kind: "profile", owner: "composer" }),
+    ]));
   });
 });
