@@ -85,17 +85,21 @@ export async function restoreWithWorkflowScheduleCleanup<T>(
   run: ClawCommandRunner,
   manifestPath: string,
   targetRev: number | undefined,
-  restore: (change?: Pick<ManifestChange, "beforeReplace">) => Promise<T>,
+  restore: (change?: Pick<ManifestChange, "beforeReplace" | "baseDigest">) => Promise<T>,
 ): Promise<T> {
-  const current = parseManifestText((await readManifestRevision(manifestPath))?.text);
-  if (!current) return restore();
+  const currentRevision = await readManifestRevision(manifestPath);
+  if (!currentRevision) return restore();
+  const baseDigest = currentRevision.digest;
+  const current = parseManifestText(currentRevision.text);
+  if (!current) return restore({ baseDigest });
   const rev = targetRev ?? (await listManifestHistory(manifestPath)).revisions[0]?.rev;
-  if (rev === undefined) return restore();
+  if (rev === undefined) return restore({ baseDigest });
   const next = parseManifestText((await readManifestRevision(manifestPath, rev))?.text);
-  if (!next) return restore();
+  if (!next) return restore({ baseDigest });
   const stale = staleScheduledWorkflowIds(current, next);
-  if (!stale.length) return restore();
+  if (!stale.length) return restore({ baseDigest });
   return withWorkflowScheduleLock(current.id, () => restore({
+    baseDigest,
     beforeReplace: async () => {
       const result = await removeWorkflowSchedules(run, current.id, stale);
       if (!result.ok) throw new Error(result.errors.join("; "));

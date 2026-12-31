@@ -426,7 +426,7 @@ describe("registerControlUiPanel", () => {
     expect(bytes.res.statusCode).toBe(200);
     expect(bytes.res.headers["content-type"]).toBe("image/png");
     expect(bytes.res.headers["content-length"]).toBe("7");
-    expect(bytes.res.headers["cache-control"]).toBe("private, max-age=60");
+    expect(bytes.res.headers["cache-control"]).toBe("private, no-cache");
     expect(bytes.res.body.toString()).toBe("PNGDATA");
     expect(bytes.res.headers["access-control-allow-origin"]).toBeUndefined();
 

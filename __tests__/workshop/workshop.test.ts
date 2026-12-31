@@ -103,6 +103,12 @@ describe("a proposal that is submitted again while the operator acts on it", () 
     const interrupted = { ...deps, proposals: {
       ...proposals,
       list: async (squadId: string) => readable ? proposals.list(squadId) : [],
+      withPending: (squadId: string, digest: string, write: Parameters<typeof proposals.withPending>[2]) =>
+        proposals.withPending(squadId, digest, () => write(async () => {
+          if (reason === "exception") throw new Error("Entry is locked");
+          readable = reason !== "unreadable store";
+          return false;
+        })),
       remove: async () => {
         if (reason === "exception") throw new Error("Entry is locked");
         readable = reason !== "unreadable store";

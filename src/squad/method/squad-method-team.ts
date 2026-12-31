@@ -287,7 +287,7 @@ export const TEAM_RULES: readonly MethodRule[] = [
       if (!delegation || !installed) return [];
       const members = listFirstClassMembers(m);
       const coordinator = members[0];
-      if (!coordinator || members.length < 2 || !installed.has(coordinator.id)) return [];
+      if (!coordinator || (members.length < 2 && !listSharedMembers(m).length) || !installed.has(coordinator.id)) return [];
       const allowed = delegation[coordinator.id];
       // `*` is the whole roster (`agents/subagents/spawn/subagent-target-policy.ts`).
       if (allowed?.includes("*")) return [];

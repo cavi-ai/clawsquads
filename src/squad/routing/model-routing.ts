@@ -267,7 +267,7 @@ function localCardManifest(manifest: SquadManifest, card: CardRunner, homeFor?: 
     if (listFirstClassMembers(manifest).some((member) => member.id === id)) return manifest;
     if (isAuthorizedSharedRef(homeFor?.(id), manifest, id)) {
       // Verify the actual host route without treating the borrowed agent as owned by the consumer.
-      return { ...manifest, specialists: [...manifest.specialists, { id, source: "host" }] };
+      return { ...manifest, ephemerals: [], specialists: [...manifest.specialists, { id, source: "host" }] };
     }
   }
   throw new Error(`Local only requires a squad member assigned to Workboard card ${String(card.id)}.`);

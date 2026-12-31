@@ -2,7 +2,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../../api.js";
 import { agentEntry, agentSandboxMode, agentSandboxScope, hasSharedBind, hostSandboxFacts, openshellPlugin } from "../../host/host-sandbox.js";
 import { configuredAgentModel, strictHostRoute } from "../../host/catalog/model-catalog.js";
-import { ephemeralSpawnIssue, listFirstClassMembers, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { ephemeralSpawnIssue, listFirstClassMembers, listSharedMembers, type SquadEphemeral, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { assertBackingMemoryScope, backingCollision, backingMemoryMatches, type EphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { explainMemberModel } from "../routing/member-model.js";
 import { acpMemberRoute } from "../member-runtime.js";
@@ -21,7 +21,8 @@ export function sharedProfileRoutes(manifest: SquadManifest, config: unknown, ro
   const cache = new Map<string | undefined, { model?: string; source: string }>();
   const members = listFirstClassMembers(manifest);
   return (profile: SquadEphemeral) => {
-    const hit = cache.get(profile.domain);
+    const canCache = !profile.allowedModels?.length;
+    const hit = canCache ? cache.get(profile.domain) : undefined;
     if (hit) return hit;
     const choices = members.filter(member => !ephemeralSpawnIssue(profile, member)).map(({ id: callerId }) => {
       const route = explainMemberModel(manifest, profile.id, config, { callerId, preview });
@@ -29,7 +30,7 @@ export function sharedProfileRoutes(manifest: SquadManifest, config: unknown, ro
       return !route.model && caller?.model ? { model: caller.model, source: "Caller configured model" } : route;
     });
     const result = choices.some(route => route.model !== choices[0]?.model) ? { source: "Varies by caller" } : choices[0]!;
-    cache.set(profile.domain, result);
+    if (canCache) cache.set(profile.domain, result);
     return result;
   };
 }
@@ -121,7 +122,9 @@ function delegation(policy: Policy, id: string, entry: Entry | undefined, backin
   const names = (ids: string[]) => ids.map(key => backings.find(b => b.agentId === key)?.ephemeralId ?? key).join(", ") || "None";
   const required = backing ? [] : patch.agents.entries[id]!.subagents?.allowAgents;
   if (!required) {
-    const targets = id === manifest.coordinator.id ? manifest.specialists.map(member => member.id) : [];
+    const targets = id === manifest.coordinator.id
+      ? [...manifest.specialists.map(member => member.id), ...listSharedMembers(manifest).map(ref => ref.id)]
+      : [];
     targets.push(...backings.filter(b => b.owner === id).map(b => b.agentId));
     const missing = targets.filter(key => !actual.includes("*") && !actual.includes(key));
     return { planned: entry ? names(actual) : "Host settings", issue: entry && missing.length ? "Missing " + names(missing) : undefined };
@@ -141,7 +144,7 @@ export function squadReadiness(policy: Policy, roster?: Roster) {
     const entry: Entry | undefined = agentEntry(hostConfig, key);
     const observed = roster?.[key];
     if (manifest.modelRouting === "local-only" && !policy.attachedIds.has(key)) {
-      const primary = backing ? backing.model : policy.patch.agents.entries[key]?.model;
+      const primary = backing ? (backing.model ?? backing.allowedModels?.[0]) : policy.patch.agents.entries[key]?.model;
       if (!primary) model.issue = "Local model missing";
       else if (entry && !model.issue) {
         const keys = managedModelKeys(manifest, key, primary);
@@ -181,7 +184,7 @@ export function squadReadiness(policy: Policy, roster?: Roster) {
   const shared = sharedProfileRoutes(manifest, hostConfig, roster, true);
   for (const profile of manifest.ephemerals) {
     const backing = policy.backings.find(b => b.ephemeralId === profile.id);
-    const route = backing || profile.model || profile.owner
+    const route = backing || profile.model || profile.owner || profile.allowedModels?.length
       ? explainMemberModel(manifest, profile.id, hostConfig, { preview: true })
       : shared(profile);
     const model = { planned: route.model ?? route.source, issue: route.source === "Unknown model" ? "Unresolved" : undefined };

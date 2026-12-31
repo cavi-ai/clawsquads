@@ -546,6 +546,7 @@ export function askDisband() {
 async function removeCurrentSquad() {
   var parsed = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: "remove-squad", args: { confirm: true } }, "drawer");
   if (!parsed || !parsed.ok || !parsed.snapshot) return;
+  if (parsed.snapshot.configured === false) { if (state.libraryRainRaf) cancelAnimationFrame(state.libraryRainRaf); location.replace(location.pathname); return; }
   replaceSnapshot(parsed.snapshot);
   enterSquad();
   var keptAgents = (parsed.agents || []).length;

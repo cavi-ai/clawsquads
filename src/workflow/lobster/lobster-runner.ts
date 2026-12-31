@@ -341,7 +341,7 @@ function directStepRegistry(
       const prior = asRecord(JSON.parse(args.prior));
       if (!prior) throw new Error("Lobster step inputs are unreadable.");
       const priorOutputs = Object.fromEntries((step.needs ?? []).flatMap((id) =>
-        typeof prior[id] === "string" ? [[id, prior[id]]] : []));
+        typeof prior[id] === "string" ? [[id, Buffer.from(prior[id], "base64").toString("utf8")]] : []));
       ctx.assertInvocationCurrent?.();
       const budget = directBudgetRefusal(manifest, workflow, [step.id], registry, approvals?.ledger);
       if (budget) throw new Error(budget);
@@ -370,7 +370,7 @@ function directStepRegistry(
         if (result.ok && !updated?.ok) throw new Error(`Could not finish the handoff card for step ${step.id}.`);
       }
       if (!result.ok) throw new Error(`Direct step ${step.id} failed: ${result.error}`);
-      return { output: Readable.from([{ details: { step: { ...result, status: "done" } } }]) };
+      return { output: Readable.from([{ details: { step: { ...result, status: "done", textBase64: Buffer.from(result.text, "utf8").toString("base64") } } }]) };
     },
   };
   return {
@@ -618,6 +618,8 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (!workflow || workflowRevision(workflow) !== checkpoint.revision || listProjects(options.manifest).find(p => p.id === workflow.project)?.path !== checkpoint.projectPath) {
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
+      const deleted = deletedWorkflowRunnerReason(options.hostConfig, workflow.steps, options.manifest.ephemerals);
+      if (deleted) return fail(deleted);
       await verifyPipelineRoutes(options, workflow);
     }
     const runtime = await loadLobsterRuntime(options.runtime);
@@ -657,7 +659,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
         return fail("This workflow has changed. Cancel the checkpoint and run the updated workflow.");
       }
       const boardPort = boardPortFor(options.manifest, { run: approvals.run, callGateway: approvals.callGateway, hostConfig: options.hostConfig, workboard: options.board });
-      const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway, { board: boardPort });
+      const board = await readBoardCards(approvals.run, options.manifest.id, approvals.callGateway, { board: boardPort, includeArchived: true });
       if (!board.ok) return fail(...board.errors);
       const workflowRun = await loadWorkflowRun(options.manifest, workflow, board.cards);
       const { state } = workflowRun;
@@ -676,21 +678,18 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       }
     }
     const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
-    const envelope = await runtime.resumeToolRequest({
-      ...(checkpoint.resumeToken ? { token: checkpoint.resumeToken } : {}),
-      ...(checkpoint.approvalId ? { approvalId: checkpoint.approvalId } : {}),
-      ...(options.cancel ? { cancel: true } : { approved: options.approve ?? true }),
-      ctx,
-    });
-    const result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
-    await recordCheckpoint(stateDir, result, { ...checkpoint, binding: nextBinding, pendingSteps: checkpoint.pendingSteps.slice(1) });
-    if (result.ok || dispatched) {
-      const next = result.ok && result.status === "needs_approval" ? result.requiresApproval : null;
-      for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) {
-        if (id && id !== next?.resumeToken && id !== next?.approvalId) await fs.rm(checkpointFile(stateDir, id), { force: true });
+    let result: LobsterRunResult | undefined;
+    try {
+      const envelope = await runtime.resumeToolRequest({ ...(checkpoint.resumeToken ? { token: checkpoint.resumeToken } : {}), ...(checkpoint.approvalId ? { approvalId: checkpoint.approvalId } : {}), ...(options.cancel ? { cancel: true } : { approved: options.approve ?? true }), ctx });
+      result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
+      await recordCheckpoint(stateDir, result, { ...checkpoint, binding: nextBinding, pendingSteps: checkpoint.pendingSteps.slice(1) });
+      return result;
+    } finally {
+      if (result?.ok || dispatched) {
+        const next = result?.ok && result.status === "needs_approval" ? result.requiresApproval : null;
+        for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) if (id && id !== next?.resumeToken && id !== next?.approvalId) await fs.rm(checkpointFile(stateDir, id), { force: true });
       }
     }
-    return result;
   } catch (error) {
     return { ...fail(formatErrorMessage(error)), pipelinePath: checkpoint.pipelinePath };
   }

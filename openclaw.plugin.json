@@ -66,7 +66,18 @@
           "properties": {
             "squadId": { "type": "string", "minLength": 1 },
             "workflowId": { "type": "string", "minLength": 1 },
-            "engine": { "type": "string", "minLength": 1 }
+            "engine": { "type": "string", "minLength": 1 },
+            "session": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sessionKey": { "type": "string", "minLength": 1 },
+                "agentId": { "type": "string", "minLength": 1 },
+                "sessionId": { "type": "string", "minLength": 1 },
+                "lifecycleRevision": { "type": ["string", "number", "null"] }
+              },
+              "required": ["sessionKey", "sessionId"]
+            }
           },
           "required": ["squadId", "workflowId"]
         }
@@ -156,7 +167,18 @@
             "squadId": { "type": "string", "minLength": 1 },
             "member": { "type": "string", "minLength": 1 },
             "task": { "type": "string", "minLength": 1 },
-            "notes": { "type": "string" }
+            "notes": { "type": "string" },
+            "session": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sessionKey": { "type": "string", "minLength": 1 },
+                "agentId": { "type": "string", "minLength": 1 },
+                "sessionId": { "type": "string", "minLength": 1 },
+                "lifecycleRevision": { "type": ["string", "number", "null"] }
+              },
+              "required": ["sessionKey", "sessionId"]
+            }
           },
           "required": ["squadId", "member", "task"]
         }

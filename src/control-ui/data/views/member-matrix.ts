@@ -79,7 +79,7 @@ export function memberMatrix(manifest: SquadManifest, config: unknown, live: Liv
     const id = profile.id;
     const backed = hasEphemeralBacking(profile);
     const assigned = workflows.filter(({ workflow }) => workflow.steps.some(s => s.ephemeral === id || s.runner === id));
-    const route = backed || profile.model || profile.owner
+    const route = backed || profile.model || profile.owner || profile.allowedModels?.length
       ? explainMemberModel(manifest, id, config)
       : shared(profile);
     routes.set(id, route);

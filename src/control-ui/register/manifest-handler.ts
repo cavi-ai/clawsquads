@@ -17,7 +17,8 @@ import { validateWorkflowProposal, workflowProposalId } from "../../workflow/wor
 import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squad-doctor.js";
 import { prepareMemberModels } from "../../squad/routing/member-model-write.js";
 import { listHostAgents, listHostAgentsFromConfig } from "../../host/host-roster.js";
-import { hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
+import { agentEntry } from "../../host/host-sandbox.js";
+import { backingAgentId, hasEphemeralBacking } from "../../profiles/ephemeral/ephemeral-backing.js";
 import { commandErrorMessage } from "../../runners/claws-add-runner.js";
 import { syncBackingIdentity } from "../../runners/identity-set.js";
 import { isMemberProvisioned, readSquadStatus } from "../../squad/health/squad-status.js";
@@ -193,15 +194,27 @@ async function writeSquadManifestEdit(
     }));
 }
 
-async function syncBackingIdentities(ctx: PanelRouteContext, current: SquadManifest, next: SquadManifest): Promise<void> {
+async function syncBackingIdentities(
+  ctx: PanelRouteContext, current: SquadManifest, next: SquadManifest, editMember: unknown,
+): Promise<string[]> {
   const previous = new Map(current.ephemerals.map((profile) => [profile.id, profile.identity]));
+  const errors: string[] = [];
   for (const profile of next.ephemerals) {
     if (!hasEphemeralBacking(profile)) continue;
-    const prev = previous.get(profile.id);
-    const name = profile.identity?.name !== prev?.name ? profile.identity?.name : undefined;
-    const emoji = profile.identity?.emoji !== prev?.emoji ? profile.identity?.emoji : undefined;
-    if (name || emoji) await syncBackingIdentity(next, profile.id, { name, emoji }, ctx.deps.mutateConfig);
+    try {
+      const prev = profile.id === editMember
+        ? asRecord(agentEntry(ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig, backingAgentId(next.id, profile.id))?.identity)
+        : previous.get(profile.id);
+      const name = profile.identity?.name !== prev?.name ? profile.identity?.name : undefined;
+      const emoji = profile.identity?.emoji !== prev?.emoji ? profile.identity?.emoji : undefined;
+      if (!name && !emoji) continue;
+      const { writeError } = await syncBackingIdentity(next, profile.id, { name, emoji }, ctx.deps.mutateConfig);
+      if (writeError !== undefined) errors.push(`OpenClaw did not update ${profile.id}: ${writeError}`);
+    } catch (error) {
+      errors.push(`OpenClaw did not update ${profile.id}: ${formatErrorMessage(error)}`);
+    }
   }
+  return errors;
 }
 
 async function saveSquadEdit(
@@ -333,8 +346,10 @@ async function saveSquadEdit(
       return true;
     }
   }
-  const identityErrors = cleanupOnly ? [] : await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
-  if (!cleanupOnly) await syncBackingIdentities(ctx, current, edit.manifest);
+  const identityErrors = cleanupOnly ? [] : [
+    ...await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember),
+    ...await syncBackingIdentities(ctx, current, edit.manifest, parsed.editMember),
+  ];
   const snapshot = await snapshotFor({
     manifest: cleanupOnly ? current : edit.manifest,
     manifestDigest: cleanupOnly ? readDigest : savedManifestDigest(edit.manifest),
@@ -356,11 +371,15 @@ async function saveSquadEdit(
 }
 
 export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler {
-  const { registry, scope, nonces, squadWriteMutex } = ctx;
+  const { deps, registry, scope, nonces, squadWriteMutex } = ctx;
   return async (req, res) => {
     const post = await readPanelPost<ManifestPostBody>(req, res, MAX_EDIT_BODY_BYTES);
     if (!post) return true;
     const { cors, body: parsed } = post;
+    if (deps.runtimeProfile === "preview") {
+      json(res, 422, cors, { ok: false, errors: ["Preview: nothing is changed."] });
+      return true;
+    }
     const bodyNonce = typeof parsed.nonce === "string" ? parsed.nonce : undefined;
     if (!bodyNonce || !nonces.peek(scope(), bodyNonce)) return denyNonce(res, cors);
     const entry = typeof parsed.squad === "string" ? registry.get(parsed.squad) : undefined;
@@ -369,6 +388,13 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       return true;
     }
     nonces.consume(scope(), bodyNonce);
-    return squadWriteMutex.runExclusive(entry.id, () => saveSquadEdit(ctx, res, cors, entry.id, parsed));
+    return squadWriteMutex.runExclusive(entry.id, async () => {
+      try {
+        return await saveSquadEdit(ctx, res, cors, entry.id, parsed);
+      } catch (error) {
+        json(res, 500, cors, { ok: false, errors: [formatErrorMessage(error)], nonce: nonces.mint(scope()) });
+        return true;
+      }
+    });
   };
 }

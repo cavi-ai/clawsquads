@@ -104,6 +104,10 @@ describe("a squad proposal written in chat", () => {
     ["the global deny list names the plugin group", { tools: { deny: ["group:plugins"] } }],
     ["the global deny list names this plugin", { tools: { deny: ["clawsquads"] } }],
     ["the sandbox denies the plugin group", { agents: { defaults: { sandbox: { mode: "all" } } }, tools: { sandbox: { tools: { deny: ["group:plugins"] } } } }],
+    ["the agent's sandbox deny overrides the global list with a matching wildcard", {
+      agents: { entries: { main: { sandbox: { mode: "all" }, tools: { sandbox: { tools: { deny: ["squad_prop*"] } } } } } },
+      tools: { sandbox: { tools: { deny: ["group:plugins"] } } },
+    }],
   ])("is not filed when %s", async (_name, hostConfig) => {
     const w = await world(hostConfig);
     expect(await captureSquadProposal(w.deps, { agentId: "main", messages: [reply(proposal())] })).toEqual({ status: "denied" });

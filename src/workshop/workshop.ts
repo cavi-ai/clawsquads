@@ -109,7 +109,7 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
   const { item } = found;
   if (item.errors.length) return { ok: false, errors: item.errors };
   const baseDigest = manifestReadDigest(manifest);
-  const pending = item.proposalDigest ? { store: deps.proposals, digest: item.proposalDigest } : undefined;
+  const pending = item.proposalDigest ? { store: deps.proposals, digest: item.proposalDigest, removeOnSuccess: true } : undefined;
   const applied = await deps.apply(manifest.id, item.workflow, {
     actor: deps.actor, operatorApproved: true,
     ...(pending ? { pending } : {}),
@@ -119,7 +119,7 @@ export async function applyWorkshopItem(deps: WorkshopDeps, manifest: SquadManif
   if (!applied.ok) return applied;
   if (item.source === "proposal") {
     const verified = (!item.sourceRevision || applied.saved) &&
-      await removeProposal(deps, manifest.id, item, applied.saved).catch(() => false);
+      (applied.pendingRemoved === true || (applied.pendingRemoved === undefined && await removeProposal(deps, manifest.id, item, applied.saved).catch(() => false)));
     // A newer ordinary proposal is a separate submission. It must remain available for review.
     const replaced = !verified && !item.sourceRevision && (await deps.proposals.list(manifest.id))
       .some(entry => entry.workflow.id === item.workflowId && proposalDigest(entry) !== item.proposalDigest);

@@ -26,7 +26,7 @@ export async function runManifestUndo(deps: Pick<PanelActionDeps, "manifestPath"
   try {
     const workboard = boardPortFor(deps.getManifest?.(), { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), workboard: deps.workboard, readOnly: true });
     const { restored, current } = await restoreWithWorkflowScheduleCleanup(deps.run, deps.manifestPath, undefined, (cleanup) =>
-      undoManifestChange(deps.manifestPath, { actor: "tab", baseDigest, workboard, ...cleanup }),
+      undoManifestChange(deps.manifestPath, { actor: "tab", workboard, ...cleanup, baseDigest }),
     );
     return { ok: true, restored, rev: current.rev };
   } catch (error) {
@@ -44,7 +44,7 @@ export async function runManifestRestore(deps: Pick<PanelActionDeps, "manifestPa
   try {
     const workboard = boardPortFor(deps.getManifest?.(), { run: deps.run, callGateway: deps.callGateway, hostConfig: deps.readHostConfig?.(), workboard: deps.workboard, readOnly: true });
     const current = await restoreWithWorkflowScheduleCleanup(deps.run, deps.manifestPath, rev, (cleanup) =>
-      restoreManifestRevision(deps.manifestPath, rev, { actor: "tab", baseDigest, workboard, ...cleanup }),
+      restoreManifestRevision(deps.manifestPath, rev, { actor: "tab", workboard, ...cleanup, baseDigest }),
     );
     return { ok: true, restored: rev, rev: current.rev };
   } catch (error) {

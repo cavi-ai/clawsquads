@@ -334,11 +334,14 @@ export function backingOwnerIssue(
   const ownerWorkspace = isOwnedBackingWorkspace(agentId, workspace);
   const claim = findNativeAgentClaim(manifests, agentId);
   if (claim === "ambiguous") return `Multiple squad roles claim OpenClaw agent ${agentId}. Choose a unique member or profile id.`;
-  if (launch && claim && "tier" in claim.member && caller) {
+  if (launch && claim && caller) {
     const source = findNativeAgentClaim(manifests, normalizeAgentId(caller));
     if (source === "ambiguous") return `Multiple squad roles claim OpenClaw agent ${caller}.`;
-    if (source && source.manifest.id !== claim.manifest.id && !isAuthorizedSharedRef(claim.manifest, source.manifest, agentId)) {
-      return `Squad ${source.manifest.id} is not authorized to launch shared member ${agentId}.`;
+    if (source && source.manifest.id !== claim.manifest.id &&
+      (!("tier" in claim.member) || !isAuthorizedSharedRef(claim.manifest, source.manifest, agentId))) {
+      return "tier" in claim.member
+        ? `Squad ${source.manifest.id} is not authorized to launch shared member ${agentId}.`
+        : `Squad ${source.manifest.id} is not authorized to launch profile backing ${agentId}.`;
     }
   }
   const profile = claim && !("tier" in claim.member) ? claim.member : undefined;
@@ -519,7 +522,9 @@ export function registerEphemeralSpawnHook(
           const policy = checkLaneModelPolicy(deps, agentId, model, params);
           if (policy && "block" in policy) return policy;
           if (model === undefined) {
-            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, params) : update;
+            return claim.manifest.modelRouting === "local-only" || (own?.modelRouting === "local-only" && own.id !== claim.manifest.id)
+              ? checkLocalSpawn(claim.manifest.modelRouting === "local-only" ? claim.manifest : own!, ctx?.agentId, params)
+              : update;
           }
           const sameRoute = (route: unknown) => exactLaneModel(route) && exactLaneModel(model) && laneModelKey(route) === laneModelKey(model);
           const nativeRoute = event.toolName === "sessions_create"
@@ -532,9 +537,11 @@ export function registerEphemeralSpawnHook(
               return { block: true, blockReason: `Use sessions_spawn with label "eph:${claim.member.id}" to pin the backing's lane model.` };
             }
             const next = { ...params, model };
-            return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, next) : { params: next };
+            const localManifest = claim.manifest.modelRouting === "local-only" ? claim.manifest : own?.modelRouting === "local-only" ? own : undefined;
+            return localManifest ? checkLocalSpawn(localManifest, ctx?.agentId, next) : { params: next };
           }
-          return claim.manifest.modelRouting === "local-only" ? checkLocalSpawn(claim.manifest, ctx?.agentId, { ...params, model }) : update;
+          const localManifest = claim.manifest.modelRouting === "local-only" ? claim.manifest : own?.modelRouting === "local-only" ? own : undefined;
+          return localManifest ? checkLocalSpawn(localManifest, ctx?.agentId, { ...params, model }) : update;
         }
       }
       if (own?.modelRouting === "local-only") return checkLocalSpawn(own, ctx?.agentId, params);

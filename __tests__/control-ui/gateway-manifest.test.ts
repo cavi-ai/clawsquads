@@ -38,6 +38,8 @@ describe("official OpenClaw plugin manifest contract", () => {
     );
     const startSchema = verbs.get("workflow.start")?.paramShape;
     expect(startSchema?.properties).toHaveProperty("engine");
+    expect(startSchema?.properties).toHaveProperty("session");
+    expect(verbs.get("card.assign")?.paramShape?.properties).toHaveProperty("session");
     const approveSchema = verbs.get("workflow.approve")?.paramShape;
     expect(approveSchema?.required).toEqual(["squadId", "workflowId"]);
     for (const key of ["engine", "runId", "token", "approvalId", "threadId", "approved", "cancel"]) {

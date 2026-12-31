@@ -226,7 +226,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
         const stored = await store.put({ goal: input.goal, squad: input.squad }, ctx.agentId ?? "unknown");
         const doctor = { errors, warnings };
         const ok = errors.length === 0;
-        const handedTo = ok && ctx.agentId && !warnings.some((issue) => ["persistent-backings", "proposal-policy", "reserved-lane-model"].includes(issue.code))
+        const handedTo = ok && ctx.agentId && !warnings.some((issue) => ["proposal-policy", "reserved-lane-model"].includes(issue.code))
           ? await deps.handOff?.({
               proposalId: stored.id, squadId: input.squad.id, proposedBy: ctx.agentId,
               sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,

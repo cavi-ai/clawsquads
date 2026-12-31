@@ -2,10 +2,12 @@ name: ci
 
 on:
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "*.md"
-      - "LICENSE"
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!*.md"
+      - "!LICENSE"
+      - "docs/principles.md"
 
 permissions:
   contents: read

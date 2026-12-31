@@ -151,6 +151,7 @@ export function enterSquad() {
   state.openshellPresetsDraft = null;
   state.openshellResult = "";
   state.live = null;
+  state.squadUnavailable = false;
   state.staleReads = 0;
   state.cardPatches = Object.create(null);
   state.liveError = null;
@@ -283,7 +284,7 @@ export var state = {
   // needsSkip the queue items parked behind the others; away the absence the recap covers; hiddenAt when the tab
   // last left view; trophySeen the trophies the shelf has shown.
   needsSkip: Object.create(null), away: null, hiddenAt: 0, trophySeen: null,
-  stale: false, sessionExpired: false,
+  stale: false, sessionExpired: false, squadUnavailable: false,
   // TEACH (drawer, a done card): teachFor is the card the form is open for; teachBusy guards the workshop-teach POST;
   // teachResult is the success line. teachSkill/teachNewSkillName/teachNewSkillDescription live in state because every
   // poll re-render rebuilds the <select> and would drop a DOM-only choice. teachSkill defaults to "__new__":

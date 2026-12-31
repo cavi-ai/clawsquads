@@ -236,15 +236,15 @@ export async function reviewCardBranch(deps: BranchReviewDeps, manifest: SquadMa
   const sentBack = `sent back, round ${nextRound} of ${REVIEW_MAX_ROUNDS}. Your earlier work is still in this folder, on its branch. Change what the "Review:" lines after this one ask, stay on this branch, then ${finish}.`;
   const toChange = review.comments.length ? review.comments.map(reviewNote) : [`the reviewer named no line. Its summary: ${review.summary}`];
   const notes = [sentBack, ...toChange].map((note) => `Review: ${note}`.slice(0, WORKBOARD_REVIEW_NOTE_LIMIT));
-  const restartAssignee = card.agentId === row.member && card.metadata?.automation?.workspaceAccess?.unrestricted !== false
-    ? row.member
+  const restartAssignee = card.metadata?.automation?.workspaceAccess?.unrestricted !== false
+    ? assignee
     : undefined;
   const returned = await returnCardWithNotes(port, { id: row.cardId, updatedAt: card.updatedAt, metadata: card.metadata }, notes, now());
   if (!returned.ok) {
     return returnFailed(`the card was not sent back: ${failureText(returned)}`);
   }
-  const reviewed = save(nextRow);
-  deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: row.member, decision: "sent-back", note: review.summary, at: now() });
+  const reviewed = save({ ...nextRow, member: assignee });
+  deps.ledger.recordReviewOutcome({ cardId: row.cardId, squad: row.squad, member: assignee, decision: "sent-back", note: review.summary, at: now() });
   const restarted = adapterId !== "openclaw"
     ? await port.startCard(row.cardId)
     : await (deps.startCard ?? startSquadCardViaGateway)(row.cardId, deps.run, deps.callGateway, port, restartAssignee);

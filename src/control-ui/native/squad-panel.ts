@@ -566,7 +566,8 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
     switcher?.dispose();
     root.remove();
   };
-  ctx.signal.addEventListener("abort", onAbort, { once: true });
+  let boundSignal = ctx.signal;
+  boundSignal.addEventListener("abort", onAbort, { once: true });
   void load(takeNoticeTarget(activation, ctx.props));
 
   return {
@@ -574,12 +575,17 @@ export function mountSquadPanel(container: HTMLElement, initialCtx: SquadViewCon
       const changed =
         nextCtx.props.sessionKey !== ctx.props.sessionKey || nextCtx.props.agentId !== ctx.props.agentId;
       ctx = nextCtx;
+      if (nextCtx.signal !== boundSignal) {
+        boundSignal.removeEventListener("abort", onAbort);
+        boundSignal = nextCtx.signal;
+        boundSignal.addEventListener("abort", onAbort, { once: true });
+      }
       forms?.updateAccess();
       if (changed) void load(takeNoticeTarget(activation, ctx.props));
       else if (lastSquad) renderLive(lastSquad);
     },
     dispose() {
-      ctx.signal.removeEventListener("abort", onAbort);
+      boundSignal.removeEventListener("abort", onAbort);
       onAbort();
     },
   };

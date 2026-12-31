@@ -225,7 +225,7 @@ async function handleAvatarGet(ctx: PanelRouteContext, res: PanelGetRes, read: R
           }
         : {}),
       "content-length": String(resolution.body.length),
-      "cache-control": "private, max-age=60",
+      "cache-control": "private, no-cache",
     });
     res.end(resolution.body);
     return true;

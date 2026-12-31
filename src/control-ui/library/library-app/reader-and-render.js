@@ -280,6 +280,11 @@ export function libraryAfterRender() {
     cancelAnimationFrame(state.libraryRaf);
     state.libraryRaf = null;
   }
+  if ((!mapOn || !state.libraryMatrix) && state.libraryRainRaf) {
+    cancelAnimationFrame(state.libraryRainRaf);
+    state.libraryRainRaf = 0;
+    state.libraryRain = null;
+  }
   if (state.view !== "#library") {
     state.libraryError = null;
     return;

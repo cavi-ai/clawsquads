@@ -18,7 +18,7 @@ import { writeWithWorkflowScheduleCleanup } from "./workflow-schedules.js";
 
 /** `needsApproval`: the step ids whose approval the write would have removed; the operator decides. */
 export type WorkflowApplyResult =
-  | { ok: true; saved?: SquadWorkflow }
+  | { ok: true; saved?: SquadWorkflow; pendingRemoved?: boolean }
   | { ok: false; errors: string[]; needsApproval?: string[]; editBlocked?: true };
 
 /** For each step, the approval steps it waits for: its own, and those of every step it needs, directly or through others. */
@@ -58,7 +58,7 @@ type WorkflowApplyOptions = ManifestChange & {
   sourceRevision?: string;
   expectedRevision?: string | null;
   coordinator?: string;
-  pending?: { store: WorkflowProposalStore; digest: string };
+  pending?: { store: WorkflowProposalStore; digest: string; removeOnSuccess?: boolean };
 };
 export type WorkflowApplier = (squadId: string, workflow: SquadWorkflow, options?: WorkflowApplyOptions) => Promise<WorkflowApplyResult>;
 
@@ -150,7 +150,12 @@ export function createWorkflowApplier(deps: WorkflowApplierDeps): WorkflowApplie
       const pending = options?.pending;
       if (!pending) return apply(squadId, workflow, options);
       try {
-        const result = await pending.store.withPending(squadId, pending.digest, () => apply(squadId, workflow, options));
+        const result = await pending.store.withPending(squadId, pending.digest, async (remove) => {
+          const applied = await apply(squadId, workflow, options);
+          if (!applied.ok || !pending.removeOnSuccess) return applied;
+          const pendingRemoved = await remove({ saved: applied.saved }).catch(() => false);
+          return { ...applied, pendingRemoved };
+        });
         return result ?? { ok: false, errors: ["The pending workflow proposal changed before the write."] };
       } catch (error) {
         return { ok: false, errors: [formatErrorMessage(error)] };

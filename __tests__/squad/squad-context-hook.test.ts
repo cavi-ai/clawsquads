@@ -237,7 +237,7 @@ describe("squad context", () => {
     }
   });
 
-  it("falls back to render() when workboardSessionBoard rejects directly", async () => {
+  it("fails closed when workboardSessionBoard rejects for a workboard session", async () => {
     const squad = manifest();
     const handlers: Record<string, Handler> = {};
     const api = { on: (name: string, registered: Handler) => { handlers[name] = registered; } };
@@ -249,7 +249,7 @@ describe("squad context", () => {
     });
     const sessionKey = `agent:scout:subagent:workboard-${squad.id}-12345678-1234-4234-8234-123456789abc`;
     const result = await handlers.before_prompt_build!({}, { agentId: "scout", sessionKey });
-    expect(result).toMatchObject({ appendSystemContext: expect.stringContaining("studio-squad") });
+    expect(result).toBeUndefined();
   });
 
   it("injects display name, coordinator id, PERSONA.md pointer, projects, plugin skill ref, and explicit-only tool restriction", () => {

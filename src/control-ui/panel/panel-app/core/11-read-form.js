@@ -1,5 +1,5 @@
 import { formForArchetype, formForEphemeral, formForHostAgent, formForMember, formForSquad, splitList } from "../../../../tab-rules/edit-model.js";
-import { SNAPSHOT, esc, squadQuery, state } from "./01-squad-query.js";
+import { SNAPSHOT, esc, replaceSnapshot, squadQuery, state } from "./01-squad-query.js";
 import { CUSTOM_SENTINEL, existingLeadDomains, squadFormWithProjects } from "./01b-creature-face.js";
 import { formForAssign, formForIdentity, formForTemplate, hostAddPick } from "../forms/02-form-for-host-agent.js";
 import { catalogOrLoading, findEphemeral, findMember } from "../squad/04b-empty-catalog.js";
@@ -284,7 +284,7 @@ export async function post(path, body, at, stale, _retried) {
     parsed.errors = reasons;
     var refreshed = (parsed.code === "conflict" || parsed.code === "identity-sync" || parsed.code === "model-sync") && !!parsed.snapshot;
     if (refreshed) {
-      Object.assign(SNAPSHOT, parsed.snapshot);
+      replaceSnapshot(parsed.snapshot);
       applySkin(SNAPSHOT.skin);
       state.projectRows = null;
       state.openshellPresetsDraft = null;
@@ -296,7 +296,7 @@ export async function post(path, body, at, stale, _retried) {
   state.sessionExpired = false;
   // create-squad's snapshot is a different squad: the caller swaps it in with replaceSnapshot() instead of merging it.
   if (parsed.snapshot && body.action !== "create-squad" && body.action !== "remove-squad") {
-    Object.assign(SNAPSHOT, parsed.snapshot);
+    replaceSnapshot(parsed.snapshot);
     applySkin(SNAPSHOT.skin);
   }
   clearErrors();
@@ -458,10 +458,12 @@ export function jobOutcome(job, at, keepSnapshot, expectedNonce) {
   var acceptCredentials = !keepSnapshot && expectedNonce !== undefined && SNAPSHOT.nonce === expectedNonce;
   var snapshot = job.state === "done" && result.snapshot;
   if (!keepSnapshot && snapshot) {
+    var prevNonce = SNAPSHOT.nonce;
+    var prevReadToken = SNAPSHOT.readToken;
     var { nonce, readToken, ...data } = snapshot;
-    Object.assign(SNAPSHOT, data);
-    if (acceptCredentials && typeof readToken === "string" && readToken) SNAPSHOT.readToken = readToken;
-    if (acceptCredentials && typeof nonce === "string" && nonce) SNAPSHOT.nonce = nonce;
+    replaceSnapshot(data);
+    SNAPSHOT.nonce = acceptCredentials && typeof nonce === "string" && nonce ? nonce : prevNonce;
+    SNAPSHOT.readToken = acceptCredentials && typeof readToken === "string" && readToken ? readToken : prevReadToken;
     applySkin(SNAPSHOT.skin);
   }
   if (acceptCredentials && typeof result.nonce === "string" && result.nonce) SNAPSHOT.nonce = result.nonce;

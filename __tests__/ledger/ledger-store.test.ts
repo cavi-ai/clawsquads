@@ -170,7 +170,10 @@ describe("openLedger", () => {
     const since = ledger.listRuns({ member: "member-one", since: 2_000 });
     expect(since.map((r) => r.cardId)).toEqual(["card-2"]);
 
-    expect(ledger.listRuns().map((r) => r.cardId).sort()).toEqual(["card-1", "card-2", "card-3"]);
+    ledger.recordRun(run({ cardId: "failed-internal", member: "member-one", status: "failed", completedAt: undefined, sampledAt: 4_000 }));
+    expect(ledger.listRuns({ member: "member-one", since: 2_000 }).map((r) => r.cardId)).toEqual(["failed-internal", "card-2"]);
+
+    expect(ledger.listRuns().map((r) => r.cardId).sort()).toEqual(["card-1", "card-2", "card-3", "failed-internal"]);
     ledger.close();
   });
 

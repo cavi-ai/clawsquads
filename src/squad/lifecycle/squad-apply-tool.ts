@@ -390,7 +390,7 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
       if (!proposal || proposal.squad.id !== input.squadId || proposal.proposedBy !== input.proposedBy) return undefined;
       const local = proposal.squad.modelRouting === "local-only";
       await deps.notifications?.proposal({ agentId: input.proposedBy, sessionKey: input.sessionKey, sessionId: input.sessionId }, proposal.id, proposal.squad.id, local);
-      if (local) return undefined;
+      if (local || proposal.squad.ephemerals?.some((p) => hasEphemeralBacking(p as SquadManifest["ephemerals"][number]))) return undefined;
       const hostConfig = deps.readHostConfig();
       const agentId = systemAgentId(hostConfig);
       if (!agentId || agentId === input.proposedBy || !systemAgentAccess(hostConfig, agentId).ready) return undefined;

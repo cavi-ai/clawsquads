@@ -32,27 +32,34 @@ export async function syncBackingIdentity(
   profileId: string,
   { name, emoji }: { name?: string; emoji?: string },
   mutateConfig: MutateIdentityConfig = mutateConfigFile,
-): Promise<string> {
+): Promise<{ host: string; writeError?: string }> {
   const backing = listEphemeralBackings(manifest).find((entry) => entry.ephemeralId === profileId);
-  if (!backing) return "skipped: not provisioned";
-  if (name === undefined && emoji === undefined) return "skipped: no identity changes";
+  if (!backing) return { host: "skipped: not provisioned" };
+  if (name === undefined && emoji === undefined) return { host: "skipped: no identity changes" };
   const missing = new Error("Backing agent is not registered");
+  let collision: Error | undefined;
   try {
     await mutateConfig({ mutate: (draft) => {
       const target = agentEntry(draft, backing.agentId);
       if (!target) throw missing;
       const conflict = backingCollision(backing, target.workspace);
-      if (conflict) throw new Error(conflict);
+      if (conflict) {
+        collision = new Error(conflict);
+        throw collision;
+      }
       target.identity = {
         ...recordOrEmpty(target.identity),
         ...(name !== undefined ? { name } : {}),
         ...(emoji !== undefined ? { emoji } : {}),
       };
     } });
-    return "written";
+    return { host: "written" };
   } catch (error) {
-    if (error === missing) return "skipped: not provisioned";
-    return `failed: ${String(error)}`;
+    if (error === missing) return { host: "skipped: not provisioned" };
+    const message = String(error);
+    const host = `failed: ${message}`;
+    if (collision && error === collision) return { host };
+    return { host, writeError: message };
   }
 }
 
@@ -168,7 +175,7 @@ export async function setMemberIdentity(
 
   let host: string;
   if (tier === "ephemeral") {
-    host = await syncBackingIdentity(parsed.manifest, memberId, input, deps.mutateConfig);
+    ({ host } = await syncBackingIdentity(parsed.manifest, memberId, input, deps.mutateConfig));
   } else if (!provisioned) {
     host = "skipped: not provisioned";
   } else {

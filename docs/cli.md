@@ -192,7 +192,7 @@ Writes a member's cosmetic identity to the manifest, and to the host once the me
 | Flag | Description |
 | --- | --- |
 | `--member <id>` | Member id (standing member or ephemeral profile). |
-| `--name <name>` | Display name (standing members only). |
+| `--name <name>` | Display name (standing members and ephemeral profiles). |
 | `--emoji <emoji>` | A single emoji. |
 | `--avatar <value>` | Data URI or https URL (provisioned members); a workspace-relative path otherwise. |
 | `--theme <theme>` | Host identity theme, not the tab skin (standing members only). |
@@ -362,7 +362,7 @@ openclaw clawsquads workflow grade --squad research-desk --workflow weekly-diges
 | Command | Flags |
 | --- | --- |
 | `workflow engines` | `--json`. Lists registered engine adapters and their capabilities. |
-| `workflow export` | `--squad <id>` (required), `--workflow <id>` (required), `--engine <engine>` (`langgraph` or `lobster`, default `langgraph`), `--format <format>` (for langgraph: `json`, `python` or `graph-v1`; default `json`), `--out <path>` (default: stdout), `--json` (wrap export metadata) |
+| `workflow export` | `--squad <id>` (required), `--workflow <id>` (required), `--engine <engine>` (`langgraph`, `lobster`, or `swarm`, default `langgraph`), `--format <format>` (for langgraph: `json`, `python` or `graph-v1`; for swarm: `json` or `markdown`; default `json`), `--out <path>` (default: stdout), `--json` (wrap export metadata) |
 | `workflow compare` | `--squad <id>` (required), `--workflow <id>` (required), `--json`. Compares validation, host compatibility and exports across registered adapters. |
 | `workflow import-graph` | `--squad <id>` (required), `--file <path>` (required, declarative Graph v1 JSON), `--runner <id>` (default: coordinator), `--project <id>`, `--by <agent-id>`, `--json`. Files a pending proposal; writes no manifest. |
 
@@ -524,7 +524,7 @@ openclaw clawsquads swarm sync --squad research-desk --run weekly-digest-2026010
 
 ## Doctor
 
-`openclaw clawsquads doctor` checks a squad against the team method: errors block provisioning, warnings inform. It checks shared-member references and warns about missing ephemeral models, tool policies, positive timeouts and skill bindings.
+`openclaw clawsquads doctor` checks a squad against the team method: errors block provisioning, warnings inform. It checks shared-member references and warns about unbound prose skills, missing ephemeral skills, skill/tool drift, and unenforced profiles.
 
 | Flag | Default | Description |
 | --- | --- | --- |

@@ -201,6 +201,7 @@ async function saveNow(action) {
     var moveBuilt = actionBody(state.move, moveForm);
     var moveBody = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: moveBuilt.action, args: moveBuilt.args }, "drawer");
     if (!moveBody || !moveBody.ok) return;
+    if (state.move === "identity") state.avatarRev = (state.avatarRev || 0) + 1;
     if (moveBody.warnings && moveBody.warnings.length) toast(moveBody.warnings.join(" "), "err");
     go(state.view);
     void poll();
@@ -232,9 +233,9 @@ async function saveNow(action) {
     return;
   }
   postBody.manifest = built.manifest;
-  if (form.kind === "member" && !form.isNew && action !== "remove") {
+  if ((form.kind === "member" || form.kind === "ephemeral") && !form.isNew && action !== "remove") {
     postBody.editMember = form.id;
-    if (form.editModel !== undefined) postBody.editModel = form.editModel;
+    if (form.kind === "member" && form.editModel !== undefined) postBody.editModel = form.editModel;
   }
   var body = await post("/plugins/clawsquads/panel/manifest", postBody, "drawer");
   if (!body || !body.ok) return;
@@ -327,7 +328,7 @@ function revokeAvatar(src) {
 }
 
 function avatarCache() {
-  var scope = squadQuery() + (document.documentElement.classList.contains("pixelate") ? ":pixelated" : ":raw");
+  var scope = squadQuery() + ":" + (SNAPSHOT.manifestDigest || "") + ":" + (state.avatarRev || 0) + (document.documentElement.classList.contains("pixelate") ? ":pixelated" : ":raw");
   if (scope !== avatarScope) {
     avatarLoaded.forEach(revokeAvatar);
     avatarLoaded = new Map();
@@ -387,7 +388,7 @@ export function loadAvatars(root) {
         return;
       }
       cache.set(id, null);
-      fetch(location.pathname + "?avatar=" + encodeURIComponent(id) + squadQuery() + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), {
+      fetch(location.pathname + "?avatar=" + encodeURIComponent(id) + squadQuery() + "&v=" + encodeURIComponent(String(state.avatarRev || 0)) + "&token=" + encodeURIComponent(SNAPSHOT.readToken || ""), {
         credentials: "include",
       })
         .then(/** @returns {any} */ function (r) {

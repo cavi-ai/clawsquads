@@ -258,11 +258,20 @@ export function openshellPlugin(hostConfig: unknown): OpenShellPluginInfo {
   };
 }
 
-/** The sandbox layer's allowed tool names for an agent: the global allow and alsoAllow plus the agent's own. */
+/** Effective sandbox tool policy for an agent: each key uses agent-replaces-global precedence. */
+export function effectiveSandboxPolicy(hostConfig: unknown, agentId: string): {
+  allow: unknown; alsoAllow: unknown; deny: unknown; openAllow: boolean;
+} {
+  const layer = (tools: unknown) => asRecord(asRecord(asRecord(tools)?.sandbox)?.tools);
+  const local = layer(agentEntry(hostConfig, agentId)?.tools);
+  const defaults = layer(asRecord(hostConfig)?.tools);
+  const pick = (key: string) => (Array.isArray(local?.[key]) ? local[key] : defaults?.[key]);
+  const allow = pick("allow");
+  return { allow, alsoAllow: pick("alsoAllow"), deny: pick("deny"), openAllow: Array.isArray(allow) && allow.length === 0 };
+}
+
+/** The sandbox layer's allowed tool names for an agent (agent-replaces-global per key). */
 export function sandboxToolsAllowed(hostConfig: unknown, agentId: string): string[] {
-  const layer = (tools: unknown) => {
-    const policy = asRecord(asRecord(asRecord(tools)?.sandbox)?.tools);
-    return [...strings(policy?.allow), ...strings(policy?.alsoAllow)];
-  };
-  return [...new Set([...layer(asRecord(hostConfig)?.tools), ...layer(agentEntry(hostConfig, agentId)?.tools)])];
+  const policy = effectiveSandboxPolicy(hostConfig, agentId);
+  return [...new Set([...strings(policy.allow), ...strings(policy.alsoAllow)])];
 }

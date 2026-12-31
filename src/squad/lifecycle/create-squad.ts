@@ -182,7 +182,9 @@ async function writeNewSquad(
     listFirstClassMembers(original.manifest).some((member) => member.source !== "host"));
   if (hasManaged && setup) {
     try {
-      const models = await listHostModelsFull(deps.run, { fallbackAgentId: options.roster?.[0]?.id ?? null });
+      const roster = options.roster ?? listHostAgentsFromConfig(deps.hostConfig) ?? undefined;
+      const fallbackAgentId = roster ? (roster.find((a) => a.isDefault)?.id ?? roster[0]?.id ?? null) : undefined;
+      const models = await listHostModelsFull(deps.run, { fallbackAgentId });
       const recommended = models.find((model) => availableLocalModel(model));
       if (recommended) setup = { ...setup, localModel: recommended.key };
     } catch {

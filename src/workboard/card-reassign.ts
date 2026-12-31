@@ -5,6 +5,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { WorkboardCardRecord, WorkboardPort } from "../host/host-port.js";
 import { cardAssigneeGoneReason } from "../host/host-sandbox.js";
 import type { AgentRunPort, LedgerStatus } from "../ledger/ledger-types.js";
+import type { CardBranchPort } from "../ledger/ports/card-branches.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
@@ -26,7 +27,7 @@ export type ReassignCardContext = {
   callGateway?: GatewayRpcCaller;
   hostConfig: unknown;
   squadForMember: (id: string) => SquadManifest | null | undefined;
-  ledger?: AgentRunPort & LedgerStatus;
+  ledger?: AgentRunPort & LedgerStatus & Partial<CardBranchPort>;
   now?: () => number;
 };
 
@@ -108,6 +109,13 @@ export async function reassignBoardCard(
     const updated = await ctx.port.updateCard({ id: cardId, expectedUpdatedAt, patch });
     if (!updated.ok) {
       return fail(`Could not reassign card ${cardId} to ${member}: ${failureText(updated)}`);
+    }
+    if (ctx.ledger && !ctx.ledger.unavailable && ctx.ledger.listCardBranches && ctx.ledger.saveCardBranch) {
+      for (const row of ctx.ledger.listCardBranches({ squad: manifest.id, cardId })) {
+        if (row.state !== "merged" && row.state !== "discarded" && row.member !== member) {
+          ctx.ledger.saveCardBranch({ ...row, member, updatedAt: at });
+        }
+      }
     }
     return { ok: true, cardId, previousAgentId: previousAgent, agentId: member, status: nextStatus ?? card.status };
   });

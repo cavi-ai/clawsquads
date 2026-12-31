@@ -414,7 +414,8 @@ export class NativeVoiceSetup {
         },
         mutate: (draft) => {
           const entry = object(object(object(draft).agents).entries)[member];
-          if (!entry || digest(object(entry).tts) !== digest(saved.applied)) {
+          const currentTts = object(entry).tts === undefined ? null : object(object(entry).tts);
+          if (!entry || digest(currentTts) !== digest(saved.applied)) {
             throw new Error("TTS configuration changed; recovery was refused");
           }
           if (saved.previous === null) delete object(entry).tts;

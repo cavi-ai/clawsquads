@@ -16,6 +16,7 @@ import { acpDispatchIssue } from "../squad/member-runtime.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { createCardInWorktree } from "./card-worktree.js";
 import { directArtifactTransferIssue } from "../workflow/artifacts.js";
+import { workflowDirForAgent } from "../workflow/workflow-dirs.js";
 import { readDirectRunCheckpointsForWorkflow } from "../workflow/direct/direct-state.js";
 import { loadWorkflowRun } from "../workflow/workflow-gates.js";
 import {
@@ -106,7 +107,8 @@ async function workflowStepCard(
   }
   const hostConfig = deps.readHostConfig();
   const usePort = adapterId !== "openclaw" || deps.workboard !== undefined;
-  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw" }) : undefined;
+  const registry = { byMember: (id: string) => { const m = deps.squadForMember(id); return m ? { id: m.id, path: "", manifest: m, external: false } : undefined; } };
+  const transfer = usePort ? directArtifactTransferIssue(manifest, workflow, hostConfig, { board: port, nativeWorkboard: adapterId === "openclaw", registry }) : undefined;
   if (transfer) throw new SquadToolError(transfer.message);
   const step = workflow.steps.find((entry) => entry.id === stepId);
   if (!step) {
@@ -122,7 +124,7 @@ async function workflowStepCard(
     const lobsterConflict = await openLobsterRunConflict(undefined, manifest.id, workflow.id);
     if (lobsterConflict) throw new SquadToolError(lobsterConflict);
   }
-  const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port });
+  const board = await readBoardCards(run, manifest.id, deps.callGateway, { board: port, includeArchived: true });
   if (!board.ok) {
     throw new SquadToolError(`Could not read the ${manifest.id} board: ${failureText(board)}`);
   }
@@ -156,7 +158,7 @@ async function workflowStepCard(
     existing,
     parents,
     idempotencyKey: workflowCardKey(manifest.id, workflow.id, state.run, step.id),
-    ...workflowCardDelivery(manifest, step, handoffMode),
+    ...workflowCardDelivery(manifest, step, handoffMode, workflowDirForAgent(manifest, workflow, hostConfig, step.runner)),
     // A pipeline passes the step's notes as it rendered them; the card carries this run's rendering only.
     renderings: [formatStepCardNotes(step, manifest, true), formatStepCardNotes(step, manifest, false)],
     labels: workflowCardLabels(workflow, step.id, !open),

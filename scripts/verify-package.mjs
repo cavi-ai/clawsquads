@@ -23,6 +23,9 @@ export function verifyBuild(pkg, stamp, head, dirty, dist) {
 }
 
 export function verifyEntries(pkg, manifest, included, surface = null) {
+  if (manifest.version !== pkg.version) {
+    throw new Error(`Version mismatch: openclaw.plugin.json (${manifest.version}) !== package.json (${pkg.version}).`);
+  }
   const { entry, styles, panelIcon, navigationIcon } = manifest.controlUi;
   const required = ["openclaw.plugin.json", "dist/build-info.json", pkg.main, pkg.types,
     ...pkg.openclaw.extensions, entry, ...styles, ...(panelIcon ? [panelIcon] : []),
@@ -34,6 +37,9 @@ export function verifyEntries(pkg, manifest, included, surface = null) {
     const declared = new Set((pkg.files ?? []).map((f) => String(f).replace(/\/$/, "")));
     for (const entryName of [...surface.dirs, ...surface.files]) {
       if (!declared.has(entryName)) throw new Error(`Runtime surface entry "${entryName}" missing from package.json "files".`);
+    }
+    for (const file of surface.files) {
+      if (!included(file)) throw new Error(`Missing runtime surface file: ${file}.`);
     }
     for (const icon of [panelIcon, navigationIcon].filter(Boolean)) {
       if (!icon.startsWith("assets/")) throw new Error(`controlUi icon "${icon}" must live under assets/.`);
