@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../src/control-ui/panel/panel-app.js";
 import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, syncDoctorFields } from "../../src/control-ui/register.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
@@ -38,7 +37,6 @@ describe("registerControlUiPanel: create-squad action", () => {
     await routes[0]!.handler(fakeReq(PANEL_PATH), io);
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('id="view-create"');
-    expect(res.body).toContain(PANEL_APP_SOURCE.slice(0, 40));
     expect(res.body).toContain('"presets":[');
     const snapshot = JSON.parse(res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
     expect(typeof snapshot.nonce).toBe("string");

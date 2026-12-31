@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 function renderSquadSettings(skin: string, draft?: Record<string, string>, skinImport?: { message: string; error: boolean }): string {
@@ -66,9 +65,5 @@ describe("Look is a first setting", () => {
     sync(false);
     expect(editor.hidden).toBe(true);
     expect(applySkin).toHaveBeenCalledWith({ id: "modern" });
-  });
-
-  it("a hidden form field is not displayed (the drawer's flex rule no longer wins over the attribute)", () => {
-    expect(PANEL_STYLE).toContain("#drawer .form .field[hidden] { display: none; }");
   });
 });

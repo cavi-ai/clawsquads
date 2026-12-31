@@ -653,4 +653,34 @@ describe("host context", () => {
       ok('{"tony":{"subagents":{"allowAgents":["vale","rue"]}},"vale":{"model":{"primary":"x"}}}');
     expect(await readHostDelegation(run)).toEqual({ tony: ["vale", "rue"], vale: undefined });
   });
+
+  describe("host model policy", () => {
+    const manifest = good({ coordinator: { id: "scout", source: "host", role: "research" }, specialists: [], ephemerals: [] });
+    const model = "google/gemini-3.8-flash";
+    const otherModel = "google/gemini-4-neon";
+    const finding = (allow: string[], memberAllow?: string[]) => runSquadDoctor(manifest, {
+      hostConfig: { agents: {
+        defaults: { modelPolicy: { allow }, models: { [model]: { alias: "fast" } } },
+        entries: { scout: { model, ...(memberAllow && { modelPolicy: { allow: memberAllow } }) } },
+      } },
+    }).findings.find((f) => f.code === "host-model-restricted");
+
+    it.each([model, "google/*", "google/gemini-*", "fast"])("accepts the OpenClaw selector %s", (selector) => {
+      expect(finding([selector])).toBeUndefined();
+    });
+    it("reports the default allowlist when it denies the model", () => {
+      expect(finding([otherModel])).toMatchObject({
+        severity: "error", path: "coordinator.model", fix: expect.stringContaining("agents.defaults.modelPolicy.allow"),
+      });
+    });
+    it("reports the member allowlist when it overrides an allowing default", () => {
+      expect(finding([model], [otherModel])).toMatchObject({
+        severity: "error", path: "coordinator.model", fix: expect.stringContaining("agents.entries.scout.modelPolicy.allow"),
+      });
+    });
+    it("honors an allowing or empty member policy over a restrictive default", () => {
+      expect(finding([otherModel], ["google/gemini-3.*"])).toBeUndefined();
+      expect(finding([otherModel], [])).toBeUndefined();
+    });
+  });
 });

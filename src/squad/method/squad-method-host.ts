@@ -1,10 +1,12 @@
 // The team method, part: folders, ids and the host the squad runs on.
 import path from "node:path";
+import { DEFAULT_PROVIDER, resolveAgentConfig, resolveAllowedModelRef } from "openclaw/plugin-sdk/agent-runtime";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
+import { configuredAgentModel } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
-import { recordOrEmpty } from "../../values.js";
+import { asRecord, recordOrEmpty } from "../../values.js";
 import { isSharedWithSquad, listFirstClassMembers, listSharedMembers } from "../../manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { SharedMemberDoctorContext } from "../squad-registry.js";
@@ -226,6 +228,37 @@ export const HOST_RULES: readonly MethodRule[] = [
             fix: "set agents.defaults.subagents.maxSpawnDepth to 1 (or 2 for coordinator -> director -> lane squads)",
           }]
         : [];
+    },
+  },
+  {
+    code: "host-model-restricted",
+    severity: "error",
+    summary: "each standing member's configured model is permitted by OpenClaw modelPolicy.allow",
+    check: (m, ctx) => {
+      const hostConfig = asRecord(ctx.hostConfig);
+      if (!hostConfig) return [];
+      const cfg = hostConfig as Parameters<typeof resolveAllowedModelRef>[0]["cfg"];
+      return listFirstClassMembers(m).flatMap((member, i) => {
+        const entry = resolveAgentConfig(cfg, member.id);
+        if (!entry) return [];
+        const memberAllow = entry.modelPolicy?.allow;
+        const allow = memberAllow ?? cfg.agents?.defaults?.modelPolicy?.allow;
+        if (!Array.isArray(allow) || !allow.length) return [];
+        const primary = configuredAgentModel(cfg, member.id);
+        if (!primary) return [];
+        const resolved = resolveAllowedModelRef({
+          cfg, agentId: member.id, raw: primary, defaultProvider: DEFAULT_PROVIDER, catalog: [],
+        });
+        if (!("error" in resolved)) return [];
+        const policyPath = memberAllow
+          ? `agents.entries.${member.id}.modelPolicy.allow`
+          : "agents.defaults.modelPolicy.allow";
+        return [{
+          path: `${memberPath(i)}.model`,
+          message: `${member.id} uses model "${primary}", which is blocked by OpenClaw modelPolicy.allow (OpenClaw shows Model as "Not set" and locks selection).`,
+          fix: `Add "${primary}" to ${policyPath} or switch ${member.id} to an allowed model.`,
+        }];
+      });
     },
   },
   {

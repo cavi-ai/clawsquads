@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { fitRow as tsFitRow, maxRowChars as tsMaxRowChars } from "../../../src/control-ui/graph/graph-layout.js";
 import { deriveDomain as tsDeriveDomain } from "../../../src/host/member/host-member-derive.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { cardDetail } from "../../../src/control-ui/register/card-detail.js";
 import { laneLine } from "../../../src/squad/squad-workflow.js";
 import { loadTab, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";

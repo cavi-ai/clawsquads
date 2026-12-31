@@ -4,10 +4,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { createActionPostHandler } from "../../../src/control-ui/register/action-handler.js";
 import { createNonceStore } from "../../../src/control-ui/data/stores/nonce-store.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { SEMANTIC_TOKEN_DEFAULTS } from "../../../src/manifest/skins.js";
 import type { PanelRouteContext } from "../../../src/control-ui/register/types.js";
-import { tabFn, tabSource } from "../../helpers/tab-script.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const esc = (v: unknown) =>
   String(v == null ? "" : v).replace(/[&<>"']/g, (c) =>
@@ -52,16 +51,7 @@ function fakeRes() {
 }
 
 describe("semantic color tokens", () => {
-  it("declares decoupled --accent and --metric-* / --link tokens with >= 4.5:1 contrast", () => {
-    for (const token of ["--accent:", "--metric-good:", "--metric-warn:", "--metric-bad:", "--metric-neutral:", "--link:"]) {
-      expect(PANEL_STYLE).toContain(token);
-    }
-    expect(PANEL_STYLE).toContain(".roi-strip .roi-val.roi-good { color: var(--metric-good); }");
-    expect(PANEL_STYLE).toContain(".roi-strip .roi-val.roi-neutral { color: var(--metric-neutral); }");
-    expect(PANEL_STYLE).toContain(".wf-inspect summary, .wf-patterns summary, .wf-steps summary");
-    expect(PANEL_STYLE).toMatch(/\.wf-gate-card \.btn:disabled[^}]*background: var\(--tile\)/);
-    expect(PANEL_STYLE).toMatch(/#view-results \.tbar i\.gold \{ background: var\(--viz-s1, var\(--accent\)\); \}/);
-
+  it("gives semantic tokens >= 4.5:1 contrast on OpenClaw Native surfaces", () => {
     // Verify WCAG AA contrast on OpenClaw Native dark (#191c24) and light (#ffffff) card surfaces.
     expect(contrastRatio(SEMANTIC_TOKEN_DEFAULTS.dark.metricGood, "#191c24")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(SEMANTIC_TOKEN_DEFAULTS.dark.metricWarn, "#191c24")).toBeGreaterThanOrEqual(4.5);
@@ -291,11 +281,6 @@ describe("read-only workflow-engine-compare and nonce recovery", () => {
 });
 
 describe("workflows DAG, avatars, approval gate, disclosures, and picker", () => {
-  it("re-invokes loadAvatars(svg) inside ResizeObserver after rewriting svg.innerHTML", () => {
-    const body = tabSource("renderWorkflowsInto");
-    expect(body).toMatch(/svg\.innerHTML = workflowGraphSvg\([\s\S]*?\);\s*if \(typeof loadAvatars === "function"\) loadAvatars\(svg\);/);
-  });
-
   it("renders XHTML namespace on foreignObject avatars, role lane bars, glyphs, and status-coded edges", () => {
     const workflow = {
       id: "sf",

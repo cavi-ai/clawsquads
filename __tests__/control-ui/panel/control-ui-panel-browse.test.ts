@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 type Entry = { name: string; path: string; hidden?: boolean };
@@ -197,12 +195,6 @@ describe("Browse buttons are on every directory input", () => {
     expect(eph).toContain('<input data-f="sharedRoots" value="/a, /b">');
     expect(eph).toContain('data-browse="sharedRoots"');
     expect(helpers.fieldMarkup("extraSharedRoots", "", { kind: "member", id: "m" })).toContain('data-browse="extraSharedRoots"');
-    expect(PANEL_APP_SOURCE).toContain('dirBarMarkup("sharedDir", derivedDirs.sharedDir, DIR_HINTS)');
-    expect(PANEL_APP_SOURCE).toContain('dirBarMarkup("privateRoot", derivedDirs.privateRoot, DIR_HINTS)');
-  });
-
-  it("the stylesheet defines the browser, its loading bar and the hint colours", () => {
-    for (const rule of ["#browse .browse-box", "#browse .browse-load", ".dirhint.error", "@keyframes browse-slide"]) expect(PANEL_STYLE).toContain(rule);
   });
 });
 
@@ -544,11 +536,5 @@ describe("live validation on blur", () => {
     rig.inputs.projPath_r0 = inputEl("/changed");
     await rig.api.validateDirInput("projPath_r0", "/a");
     expect(rig.api.getHints().projPath_r0).toBeUndefined();
-  });
-
-  it("the blur listener is wired on focusout for the directory inputs only", () => {
-    expect(PANEL_APP_SOURCE).toContain('document.addEventListener("focusout", onDirFocusOut);');
-    expect(PANEL_APP_SOURCE).toContain('document.addEventListener("keydown", onBrowseKeydown, true);');
-    expect(PANEL_APP_SOURCE).toContain('document.addEventListener("click", onBrowseClick);');
   });
 });

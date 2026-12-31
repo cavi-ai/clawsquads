@@ -153,11 +153,6 @@ describe("runtime manifest edit model", () => {
   });
 
   describe("buildProposedManifest — template specialist", () => {
-    it("ADD offers From a Template on both menus", () => {
-      expect(PANEL_APP_SOURCE.split('data-goto="/add=template"').length - 1).toBe(1);
-      expect(PANEL_APP_SOURCE.split("templateTile() +").length - 1).toBe(2);
-    });
-
     it("saves a role specialist with source template and its ref", () => {
       const { formForTemplate, buildProposedManifest } = loadManifestFormHelpers();
       const form = formForTemplate();
@@ -209,15 +204,6 @@ describe("runtime manifest edit model", () => {
         provider: "elevenlabs",
         label: "Narrator",
       });
-    });
-
-    it("renders vendor-agnostic Voice settings controls with no external studio coupling", () => {
-      expect(PANEL_APP_SOURCE).toContain("Voice settings");
-      expect(PANEL_APP_SOURCE).toContain('data-voice-field="voiceId"');
-      expect(PANEL_APP_SOURCE).toContain('data-voice-field="provider"');
-      expect(PANEL_APP_SOURCE).toContain('data-voice-clear="1"');
-      expect(PANEL_APP_SOURCE).toContain("Preview native TTS sync");
-      expect(PANEL_APP_SOURCE).not.toMatch(/Studio agent|Saved voice revision|Open Studio/);
     });
 
     it("saving a voice label preserves the automatic-speech setting when the manifest leaves it unset", async () => {

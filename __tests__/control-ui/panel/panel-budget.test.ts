@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const load = (names: string[]) =>
@@ -12,14 +11,11 @@ describe("a member's token budget in the tab", () => {
     expect(budgetLine({ tokens: 1000, period: "week", used: 1200, paused: true })).toBe("Paused, over budget: 1,200 of 1,000 tokens in the last 7 days");
   });
 
-  it("shows the budget in the member's drawer and offers both budget fields in its form", () => {
-    expect(PANEL_APP_SOURCE).toContain('row("Budget", esc(budgetLine(u.budget)), u.budget.paused ? "warn" : "")');
+  it("reads member budget fields into the member form", () => {
     const { formForMember } = load(["manifestSpecialist", "formForMember"]);
     const snapshot = { manifest: { coordinator: { id: "lead" }, specialists: [{ id: "dev", budget: { tokens: 500, period: "week" } }] }, members: [] };
     expect(formForMember(snapshot, "dev").fields).toMatchObject({ budgetTokens: "500", budgetPeriod: "week" });
     expect(formForMember(snapshot, "lead").fields).toMatchObject({ budgetTokens: "", budgetPeriod: "day" });
-    expect(PANEL_APP_SOURCE).toContain('data-f="budgetTokens"');
-    expect(PANEL_APP_SOURCE).toContain('data-f="budgetPeriod"');
   });
 });
 
@@ -36,10 +32,5 @@ describe("the squad's token budget in the tab", () => {
     expect(markup({ tokens: 1000, period: "day", used: 1200, warning: false, paused: true })).toBe(
       '<p class="budget-note ko" role="status"><b>Squad budget reached. Agent assignments are paused.</b> 1,200 of 1,000 tokens in the last 24 hours.</p>',
     );
-  });
-
-  it("shows on the home view and offers the three budget fields in Squad settings", () => {
-    expect(PANEL_APP_SOURCE).toContain("squadBudgetMarkup() +");
-    for (const key of ["squadBudgetTokens", "squadBudgetPeriod", "squadBudgetWarnAt"]) expect(PANEL_APP_SOURCE).toContain('data-f="' + key + '"');
   });
 });

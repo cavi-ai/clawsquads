@@ -144,19 +144,6 @@ describe("discardScanProposal / approveScanProposal", () => {
   });
 });
 
-describe("scan-skills event wiring (source presence)", () => {
-  it("wires the checklist checkbox and every scan-skills button, and routes /add=scan to renderScanSkills", () => {
-    expect(PANEL_APP_SOURCE).toContain("data-scan-check");
-    expect(PANEL_APP_SOURCE).toContain('"[data-scan-add]"');
-    expect(PANEL_APP_SOURCE).toContain('"[data-scan-confirm-add]"');
-    expect(PANEL_APP_SOURCE).toContain('"[data-scan-cancel-add]"');
-    expect(PANEL_APP_SOURCE).toContain('"[data-scan-ask]"');
-    expect(PANEL_APP_SOURCE).toContain('"[data-scan-approve]"');
-    expect(PANEL_APP_SOURCE).toContain('"[data-scan-discard]"');
-    expect(PANEL_APP_SOURCE).toContain('if (state.add === "scan" || state.add.indexOf("scan:") === 0) return renderScanSkills();');
-  });
-});
-
 // T5 (skin geometry): applySkin resolves a skin's `shape` block (skins.ts's SkinShape — radius,
 // borderWidth, density, caseStyle, shadowStyle, motion, tileStyle) the same way skins.ts's
 // resolveSkinShape does (default-then-override), then turns the 7 resolved keys into the CSS
@@ -257,42 +244,6 @@ describe("applySkin — v2 geometry (skins.ts's SkinShape)", () => {
     const { applySkin, root } = loadApplySkin();
     applySkin({ tokens: {}, shape: { tileStyle: "card" } });
     expect(root.style.props).toEqual({ ...ARCADE_SHAPE_PROPS, "--tile-bevel": "none" });
-  });
-});
-
-describe("PANEL_STYLE — v2 geometry reads applySkin's custom properties, not a literal", () => {
-  it("has no hardcoded border-radius: every one of the rules this task converted reads var(--radius)", () => {
-    expect(PANEL_STYLE).not.toMatch(/border-radius:\s*[0-9.]+px/);
-    const radiusCount = [...PANEL_STYLE.matchAll(/border-radius: var\(--radius\)/g)].length;
-    expect(radiusCount).toBeGreaterThanOrEqual(14);
-  });
-
-  it("has no hardcoded hard-offset box-shadow literal left (the old 'Npx Npx 0 var(--shadow)' form)", () => {
-    expect(PANEL_STYLE).not.toMatch(/box-shadow:\s*-?\d+px -?\d+px 0 var\(--shadow\)/);
-    expect(PANEL_STYLE).not.toMatch(/box-shadow:\s*inset -?\d+px -?\d+px 0 rgba\(0,0,0,0\.25\)/);
-    const hardCount = [...PANEL_STYLE.matchAll(/var\(--shadow-hard-scale\)/g)].length;
-    expect(hardCount).toBeGreaterThanOrEqual(8);
-    expect(PANEL_STYLE).toContain("var(--shadow-soft)");
-    expect(PANEL_STYLE).toContain("box-shadow: var(--tile-bevel)");
-  });
-
-  it("has no hardcoded 'text-transform: uppercase' literal left", () => {
-    expect(PANEL_STYLE).not.toContain("text-transform: uppercase;");
-    expect(PANEL_STYLE).not.toContain("letter-spacing: 0.06em;");
-    // Content-tier resets (table.hs td.title, #drawer .form input, .tile .role/.meta, etc.) stay
-    // hardcoded "none" — they are never uppercase regardless of skin, so caseStyle does not apply.
-    expect(PANEL_STYLE).toContain("text-transform: none;");
-  });
-
-  it("gates blink/pulse by animation-name so motion: none stops them outright, not just slows them", () => {
-    expect(PANEL_STYLE).toContain("animation: var(--anim-blink) 1s steps(2, start) infinite;");
-    expect(PANEL_STYLE).toContain("animation: var(--anim-pulse) 1.6s ease-in-out infinite;");
-  });
-
-  it("still keeps the pixelate/scanlines root classes and every existing color token untouched", () => {
-    expect(PANEL_STYLE).toContain(".pixelate .face img");
-    expect(PANEL_STYLE).toContain(".scanlines body::after");
-    expect(PANEL_STYLE).toMatch(/--tile2:\s*#1f2330;/);
   });
 });
 

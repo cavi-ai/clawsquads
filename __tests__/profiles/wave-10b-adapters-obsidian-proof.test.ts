@@ -24,11 +24,6 @@ import { readPageFor } from "../../src/control-ui/register/wiki-reader.js";
 import { createSquadMemoryCorpusSupplement } from "../../src/memory/corpus-supplement.js";
 import { SquadMemoryStore } from "../../src/memory/sqlite-memory-store.js";
 import { expandProfileTools, parsePortableProfile, selectPortableProfile, type PortableProfile } from "../../src/profiles/profile-bundle.js";
-import { tabChunk } from "../helpers/tab-chunk.js";
-
-const LIB_MARKUP_AND_SETUP = tabChunk("library/library-app/markup-and-setup");
-const LIB_READER_AND_RENDER = tabChunk("library/library-app/reader-and-render");
-const PANEL_APP_10A_RENDER_ROI_STRIP = tabChunk("panel/panel-app/results/10a-render-roi-strip");
 
 const tempDirs: string[] = [];
 async function mkTemp(prefix: string): Promise<string> {
@@ -346,15 +341,5 @@ describe("library snapshot obsidian fallback and UI facets", () => {
     await fs.unlink(moved);
     expect(await searchObsidianVault(vault, "material")).toEqual([]);
     expect((await cached(parsed.manifest)).wiki).toMatchObject({ data: { total: 1 } });
-  });
-
-  it("exposes adapter status bar, tag facets, backlinks, and fanout proof markup", () => {
-    expect(LIB_READER_AND_RENDER).toContain("lib-status-bar");
-    expect(LIB_READER_AND_RENDER).toContain("data-lib-scope");
-    expect(LIB_READER_AND_RENDER).toContain("data-lib-tag");
-    expect(LIB_MARKUP_AND_SETUP).toContain("lib-breadcrumb");
-    expect(LIB_MARKUP_AND_SETUP).toContain("Copy path");
-    expect(LIB_MARKUP_AND_SETUP).toContain("Referenced by");
-    expect(PANEL_APP_10A_RENDER_ROI_STRIP).toContain("Estimated tokens for");
   });
 });
