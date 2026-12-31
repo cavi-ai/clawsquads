@@ -225,7 +225,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
     expect(held).not.toContain("data-review-discard");
     expect(held).toContain(`data-card-cancel="c1" data-card-revision="${rev}"`);
     const branched = drawer("todo", { updatedAt: rev }, { live: { reviews: [{ cardId: "c1", state: "open" }] } });
-    expect(branched).toContain('data-review-discard="c1">Discard branch</button>');
+    expect(branched).toContain(`data-review-discard="c1" data-card-revision="${rev}">Discard branch</button>`);
     expect(branched).not.toContain("data-card-cancel");
     const running = drawer("running", { sessionKey: "agent:vale:x", updatedAt: rev });
     expect(running).toContain("Open run session");

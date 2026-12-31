@@ -1,6 +1,6 @@
 import { PANEL_VALUES } from "../../panel-values.js";
 import { SNAPSHOT, ago, coordinatorSessionKey, esc, faceMarkup, fmtTokens, sessionKeyLine, state } from "../core/01-squad-query.js";
-import { cardApproveButton, cardCancelButton, cardStartButton } from "../forms/02b-preserved-work-task.js";
+import { cardApproveButton, cardCancelButton, cardRevisionOf, cardStartButton } from "../forms/02b-preserved-work-task.js";
 import { cardRetryButton, displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, findMember } from "../squad/04b-empty-catalog.js";
 import { needsYouModel } from "../squad/05-member-status.js";
@@ -208,11 +208,28 @@ export function cardEventWords(e) {
   if (to === "running") return "Started";
   return "Moved to " + cardStatusWord(to);
 }
+export function cardActionFlags(card, branch) {
+  var st = card.status;
+  var discarding = !!(branch && branch.state === "discarding");
+  var queued = st === "todo" || st === "ready" || st === "backlog";
+  var canDiscard = !!(branch && !card.awaitingApproval && st !== "running" && st !== "done");
+  return {
+    discarding: discarding,
+    canStart: !card.awaitingApproval && !discarding && queued,
+    canRetry: !card.awaitingApproval && !discarding && st === "blocked",
+    canReview: !discarding && st === "review",
+    canDiscard: canDiscard,
+    canCancel: !canDiscard && st !== "done",
+  };
+}
 export function cardBranchDiscardButton(card, branch, small) {
-  if (!branch || card.awaitingApproval || card.status === "running" || card.status === "done") return "";
+  if (!cardActionFlags(card, branch).canDiscard) return "";
   var busy = !!(state.discardBusy && state.discardBusy[card.id]);
+  var rev = cardRevisionOf(card);
+  var hasRevision = Number.isSafeInteger(rev);
+  var revAttr = hasRevision ? ' data-card-revision="' + rev + '"' : "";
   var label = busy ? "Discarding…" : branch.state === "discarding" ? "Retry discard" : "Discard branch";
-  return '<button type="button" class="btn danger' + (small ? " sm" : "") + '" data-review-discard="' + esc(card.id) + '"' + (busy ? " disabled" : "") + ">" + label + "</button>";
+  return '<button type="button" class="btn danger' + (small ? " sm" : "") + '" data-review-discard="' + esc(card.id) + '"' + revAttr + (busy || !hasRevision ? " disabled" : "") + ">" + label + "</button>";
 }
 /** The drawer's one row of buttons for the card's status. */
 export function cardDrawerButtons(c) {
@@ -225,14 +242,17 @@ export function cardDrawerButtons(c) {
   }
   var reviews = (state.live && state.live.reviews) || [];
   var branchItem = reviews.find(function (it) { return it && it.cardId === c.id; });
-  var cancelOrDiscard = cardBranchDiscardButton(c, branchItem, false) || cardCancelButton(c.id, st, false, c.updatedAt);
+  var acts = cardActionFlags(c, branchItem);
+  var rev = cardRevisionOf(c);
+  var cancelOrDiscard = cardBranchDiscardButton(c, branchItem, false) || cardCancelButton(c.id, st, false, rev);
   if (st === "review") {
-    return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' + cancelOrDiscard) + session;
+    var reviewActs = acts.canReview ? cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' : "";
+    return (state.returnFor === c.id ? "" : reviewActs + cancelOrDiscard) + session;
   }
-  if (st === "blocked") return (c.awaitingApproval ? "" : cardRetryButton(c.id, false)) + cancelOrDiscard + session;
-  if (st === "todo" || st === "ready" || st === "backlog") return (c.awaitingApproval ? "" : cardStartButton(c.id, st)) + cancelOrDiscard + session;
+  if (st === "blocked") return (acts.canRetry ? cardRetryButton(c.id, false) : "") + cancelOrDiscard + session;
+  if (st === "todo" || st === "ready" || st === "backlog") return (acts.canStart ? cardStartButton(c.id, st) : "") + cancelOrDiscard + session;
   if (st === "scheduled" || st === "triage") return cancelOrDiscard + session;
-  if (st === "running") return session + cardCancelButton(c.id, st, false, c.updatedAt);
+  if (st === "running") return session + cardCancelButton(c.id, st, false, rev);
   if (st === "done") return session;
   return session;
 }

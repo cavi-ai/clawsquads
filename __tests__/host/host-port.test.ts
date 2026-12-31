@@ -83,6 +83,7 @@ describe("the Workboard port", () => {
     });
     expect(await down.port.listCards("squad-alpha")).toEqual({ ok: false, kind: "refused", errors: ["gateway closed"] });
     expect(await down.port.dispatch("squad-alpha")).toEqual({ ok: false, kind: "refused", errors: ["gateway closed"] });
+    expect(await down.port.archiveCard({ id: "card-1", expectedUpdatedAt: 7 })).toEqual({ ok: false, kind: "unreadable", errors: ["gateway closed"] });
   });
 
   it("shows one card", async () => {

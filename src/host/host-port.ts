@@ -183,8 +183,10 @@ export function cliWorkboardPort(run: ClawCommandRunner): WorkboardPort {
         : gatewayCall("workboard.cards.move", { id, status, expectedUpdatedAt }),
     updateCard: ({ id, patch, expectedUpdatedAt }) =>
       gatewayCall("workboard.cards.update", { id, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}), patch }),
-    archiveCard: ({ id, expectedUpdatedAt }) =>
-      gatewayCall("workboard.cards.archive", { id, archived: true, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}) }),
+    async archiveCard({ id, expectedUpdatedAt }) {
+      const result = await gatewayCall("workboard.cards.archive", { id, archived: true, ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}) });
+      return result.ok ? result : { ...result, kind: "unreadable" };
+    },
     async createCard(spec) {
       const result = await run(workboardCreateCardCallArgs(spec));
       if (result.code === 124) return unreadable(commandErrorMessage(result));
@@ -357,7 +359,7 @@ export function gatewayWorkboardPort(
       await (callOptions ? callGateway(method, params, callOptions) : callGateway(method, params));
       return { ok: true, value: undefined };
     } catch (error) {
-      return refused(error);
+      return isGatewayClientRequestError(error) ? refused(error) : unreadable(formatErrorMessage(error));
     } finally {
       // Move, archive, update and start take a card id only. References can span boards.
       invalidateBoardRead(callGateway);

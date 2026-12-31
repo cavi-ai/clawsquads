@@ -336,6 +336,24 @@ describe("LIBRARY list + reader", () => {
     expect(html).toContain("<p>Visible prose</p>");
   });
 
+  it("keeps inline-code and unclosed HTML comment tokens intact and matches 4-backtick fences", () => {
+    const f3 = "`".repeat(3);
+    const f4 = "`".repeat(4);
+    const inlineHtml = h.renderMarkdown(["Use `<!--` to start a comment.", "", "## Next", "Body.", "", "Use `<!--` and `-->` for comments.", "", "before <!-- literal"].join("\n"));
+    expect(inlineHtml).toContain("<code>&lt;!--</code>");
+    expect(inlineHtml).toContain("<h4>Next</h4>");
+    expect(inlineHtml).toContain("<p>Body.</p>");
+    expect(inlineHtml).toContain("<code>&lt;!--</code> and <code>--&gt;</code>");
+    expect(inlineHtml).toContain("<p>before &lt;!-- literal</p>");
+    const nested = h.renderMarkdown([f4 + "markdown", f3 + "html", "<!-- keep -->", f3, f4, "", "<!-- drop -->"].join("\n"));
+    expect(nested).toContain(`<pre class="lib-code">${f3}html\n&lt;!-- keep --&gt;\n${f3}</pre>`);
+    expect(nested).not.toContain("drop");
+    for (const fence of [f3, "~~~"]) {
+      const afterProse = h.renderMarkdown(["Literal backtick `", fence + "text", "`", "<!-- keep -->", fence].join("\n"));
+      expect(afterProse).toContain('<pre class="lib-code">`\n&lt;!-- keep --&gt;</pre>');
+    }
+  });
+
   it("reader: a hint with nothing open, a fact in full, a loading and an error line, a page rendered", () => {
     const items = h.libraryItems(snapshot);
     const page = items[0];

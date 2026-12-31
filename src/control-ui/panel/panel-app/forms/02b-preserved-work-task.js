@@ -475,6 +475,9 @@ export function patchLiveCard(id, status, draft) {
   };
   applyCardPatches();
 }
+export function cardRevisionOf(card) {
+  return card && !card.optimistic && Number.isSafeInteger(card.updatedAt) ? card.updatedAt : undefined;
+}
 /** Re-applies pending changes until a newer successful board read confirms the card, or a minute passes. */
 export function applyCardPatches() {
   var cards = state.live && state.live.cards;
@@ -491,7 +494,8 @@ export function applyCardPatches() {
     }
     if (!card) continue;
     card.status = patch.status;
-    card.updatedAt = patch.at;
+    card.patchedAt = patch.at;
+    card.optimistic = true;
     if (patch.status === "running") card.startedAt = patch.at;
   }
 }
@@ -507,7 +511,14 @@ export async function startCard(id) {
   render();
   var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-start", args: { cardId: id } }, state.cardView ? "drawer" : "work");
   delete state.cardStartBusy[id];
-  if (body && body.ok) patchLiveCard(id, "running");
+  if (body && body.ok) {
+    patchLiveCard(id, "running");
+    if (state.cardDetail && state.cardDetail.id === id && state.cardDetail.card) {
+      state.cardDetail.card.status = "running";
+      state.cardDetail.card.patchedAt = Date.now();
+      state.cardDetail.card.optimistic = true;
+    }
+  }
   render();
   void poll();
 }

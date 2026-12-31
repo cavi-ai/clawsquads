@@ -118,4 +118,4 @@ export type SquadProposalActionDeps = {
   createSquad?: (manifestObject: unknown) => Promise<CreateSquadResult>;
 };
 
-export type PanelActionResult = { ok: true; [key: string]: unknown } | { ok: false; errors: string[]; sessionKey?: string; missing?: true; reviewRequired?: true };
+export type PanelActionResult = { ok: true; [key: string]: unknown } | { ok: false; errors: string[]; sessionKey?: string; missing?: true; reviewRequired?: true; discardConfirmationRequired?: true };

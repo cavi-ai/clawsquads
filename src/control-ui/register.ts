@@ -366,7 +366,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
     denyGate: (manifest: SquadManifest, gate: ReviewGate) =>
       runBoardWrite(gatewayDeps, manifest, "workflow-approve", "runId" in gate
         ? { workflowId: gate.workflowId, stepId: gate.stepId, runId: gate.runId, approved: false, cancel: true }
-        : { ...gate, approved: false, cancel: true }, { approvalVia: "prompt" }),
+        : { ...gate, approved: false, cancel: true, confirm: true }, { approvalVia: "prompt" }),
     approveWorkflow: (
       manifest: SquadManifest,
       args: Record<string, unknown>,

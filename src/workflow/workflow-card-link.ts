@@ -45,3 +45,14 @@ export function isDirectWorkflowCard(card: WorkflowBoardCard, link = workflowLin
   if (!link) return LOBSTER_CARD_KEY_RE.test(idempotencyKey(card) ?? "");
   return link.engine === "direct" || (Array.isArray(card.labels) && card.labels.includes(DIRECT_WORKFLOW_CARD_LABEL));
 }
+
+/** Deduplicates board cards by string id, keeping the last entry when duplicates exist. */
+export function dedupeBoardCards<T extends { id?: unknown }>(cards: readonly T[]): T[] {
+  const byId = new Map<string, T>();
+  const keyless: T[] = [];
+  for (const card of cards) {
+    if (typeof card.id === "string") byId.set(card.id, card);
+    else keyless.push(card);
+  }
+  return [...byId.values(), ...keyless];
+}

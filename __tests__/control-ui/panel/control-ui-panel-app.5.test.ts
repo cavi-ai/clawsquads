@@ -460,7 +460,7 @@ describe("renderSquad composition", () => {
     expect(needsAt).toBeLessThan(nextAt);
     expect(nextAt).toBeLessThan(rightNowAt);
     expect(rightNowAt).toBeLessThan(onCallAt);
-    expect(html.slice(rightNowAt, onCallAt)).toContain('data-review-discard="c-returned">Discard branch</button>');
+    expect(html.slice(rightNowAt, onCallAt)).toMatch(/data-review-discard="c-returned" data-card-revision="\d+">Discard branch<\/button>/);
     expect(html.slice(rightNowAt, onCallAt)).not.toContain('data-card-cancel="c-returned"');
     expect(html).not.toContain("member-cards");
   });

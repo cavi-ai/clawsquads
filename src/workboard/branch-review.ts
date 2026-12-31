@@ -300,6 +300,31 @@ export async function reviewWaitingBranches(deps: BranchReviewDeps, manifest: Sq
   return out;
 }
 
+/** The caller holds the card lock. Persist discard intent before an archive whose reply could be lost. */
+export async function archiveCardAndDiscardBranch(
+  deps: { git: GitPort; ledger: CardBranchPort; now?: () => number },
+  port: WorkboardPort,
+  cardId: string,
+  expectedUpdatedAt: number | undefined,
+  row?: LedgerCardBranch,
+): Promise<{ ok: true } | (Failure & { archived?: true })> {
+  if (row?.state === "merged") return fail("The branch has already merged; there is nothing to discard.");
+  const pending = row && row.state !== "discarded" && row.state !== "discarding"
+    ? { ...row, state: "discarding" as const, updatedAt: (deps.now ?? Date.now)() }
+    : row;
+  if (pending && pending !== row) deps.ledger.saveCardBranch(pending);
+  if (expectedUpdatedAt !== undefined) {
+    const archived = await port.archiveCard({ id: cardId, expectedUpdatedAt });
+    if (!archived.ok) {
+      if (archived.kind === "refused" && row && pending !== row) deps.ledger.saveCardBranch(row);
+      return archived;
+    }
+  }
+  if (!pending) return { ok: true };
+  const discarded = await discardCardBranch(deps, pending);
+  return discarded.ok ? discarded : { ...discarded, archived: true };
+}
+
 /** Throws a card's branch away: its worktree with any uncommitted work, and its unmerged commits. The branch it left is not touched. */
 export async function discardCardBranch(
   deps: { git: GitPort; ledger: CardBranchPort; now?: () => number },

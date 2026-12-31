@@ -188,9 +188,11 @@ async function promptForGate(rt: NoticeRuntime, db: NotificationState, manifest:
         (origin && !sameSession(origin, session))) return settle(current);
     if (origin && !bound) db.remember(promptRoute, squad, origin, now);
     let reply: ApprovalReply = existing?.id ? { status: "accepted", id: existing.id } : await db.registerPrompt(key, async () => {
+      const request = workflowApprovalRequest(squad, gate);
       const registered = await rt.deps.callGateway<ApprovalReply>("plugin.approval.request", {
         pluginId: "clawsquads",
-        ...workflowApprovalRequest(squad, gate),
+        ...request,
+        description: "runId" in gate ? request.description : `${request.description} Deny cancels the held step and dependent cards and deletes their unmerged work, including worktrees.`,
         ...(session ? { agentId: session.agentId, sessionKey: session.sessionKey } : {}),
         timeoutMs: APPROVAL_MS,
         twoPhase: true,

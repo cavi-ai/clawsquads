@@ -36,6 +36,7 @@ export async function runWorkflowGradeAction(
     {
       manifest,
       workflow,
+      manifestPath: deps.manifestPath,
       runNumber,
       explicitModel,
       trigger: "on-demand",
