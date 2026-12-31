@@ -110,6 +110,12 @@ describe("Direct workflow CLI", () => {
 
       process.exitCode = undefined;
       out.length = 0;
+      await cli.run("clawsquads workflow run", { squad: manifest.id, workflow: "missing-wf", engine: "workboard", json: true });
+      expect(out[0]).toMatchObject({ ok: false, errors: [expect.stringContaining('no workflow "missing-wf"')] });
+      expect(process.exitCode).toBe(1);
+
+      process.exitCode = undefined;
+      out.length = 0;
       await cli.run("clawsquads workflow resume", { squad: manifest.id, runId: "review-r1", step: "one", approve: true, json: true });
       expect(out[0]).toMatchObject({ ok: false, errors: [expect.stringContaining('step one: Agent "ds-lead" is no longer configured')] });
       expect(process.exitCode).toBe(1);

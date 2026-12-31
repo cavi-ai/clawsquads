@@ -16,6 +16,7 @@ import { usageModelKey } from "./model-key.js";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { runStartedAt, workboardExecution } from "../host/host-port.js";
 import { commandErrorMessage, type ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
@@ -273,6 +274,70 @@ async function collectSkillStamps(deps: Pick<LedgerSamplerDeps, "run" | "skillFi
     stamps.push({ name: skill.name, sha256: await hashSkill(memberId, skill) });
   }
   return stamps;
+}
+
+/** Synchronously records finished board cards into the ledger when audits run without panel polling. */
+export function sampleFinishedBoardCards(
+  manifest: SquadManifest,
+  store: Ledger,
+  boardCards: readonly Record<string, unknown>[],
+  now: () => number,
+  registry?: Pick<SquadRegistry, "byMember">,
+): number {
+  if (store.unavailable) return 0;
+  const memberIds = new Set([
+    ...listFirstClassMembers(manifest).map((m) => m.id),
+    ...(registry ? authorizedSharedIds(registry, manifest) : []),
+    ...manifest.ephemerals.flatMap((e) => [e.id, backingAgentId(manifest.id, e.id)]),
+  ]);
+  const finished: FinishedCard[] = [];
+  for (const raw of boardCards) {
+    const meta = raw.metadata && typeof raw.metadata === "object" ? (raw.metadata as Record<string, unknown>) : undefined;
+    const auto = meta?.automation && typeof meta.automation === "object" ? (meta.automation as Record<string, unknown>) : undefined;
+    const boardId = auto?.boardId;
+    if ((boardId !== undefined && boardId !== manifest.id) || ("boardId" in raw && raw.boardId !== manifest.id)) continue;
+    const id = typeof raw.id === "string" ? raw.id : undefined;
+    const agentId = typeof raw.agentId === "string" ? raw.agentId : undefined;
+    const status = typeof raw.status === "string" ? raw.status : undefined;
+    if (!id || !agentId || !status || !CARD_OUTCOME[status] || !memberIds.has(agentId)) continue;
+    const { sessionKey, runId } = workboardExecution(raw);
+    if (typeof sessionKey !== "string") continue;
+    const startedAt = runStartedAt(raw);
+    const execution = raw.execution && typeof raw.execution === "object" ? (raw.execution as Record<string, unknown>) : undefined;
+    finished.push({
+      id,
+      agentId,
+      status,
+      sessionKey,
+      ...(typeof runId === "string" ? { runId } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(typeof raw.completedAt === "number" ? { completedAt: raw.completedAt } : {}),
+      ...(typeof execution?.model === "string" ? { model: execution.model } : {}),
+    });
+  }
+  if (!finished.length) return 0;
+  const recorded = new Map(store.listRuns({ cardIds: finished.map((card) => card.id) }).map((row) => [row.cardId, row]));
+  const totals = store.usageBySession([...new Set(finished.map((card) => card.sessionKey))]);
+  const samples: LedgerRun[] = [];
+  for (const card of finished) {
+    const existing = recorded.get(card.id);
+    const usage = totals.get(card.sessionKey);
+    const sameRun = existing && existing.member === card.agentId &&
+      existing.boardId === manifest.id &&
+      (existing.sessionKey === undefined || existing.sessionKey === card.sessionKey) &&
+      existing.status === CARD_OUTCOME[card.status] && existing.runId === card.runId &&
+      existing.completedAt === card.completedAt;
+    if (sameRun && existing.startedAt === card.startedAt && (!usage || (
+      usage.tokens <= existing.tokens && usage.inputTokens <= (existing.inputTokens ?? 0) &&
+      usage.outputTokens <= (existing.outputTokens ?? 0) && (usage.toolCalls === undefined || usage.toolCalls === existing.toolCalls) &&
+      (usage.model === undefined || usage.model === existing.model) &&
+      (usage.durationMs === undefined || usage.durationMs === existing.durationMs)
+    ))) continue;
+    samples.push(sampleOneCard(store, now, manifest.id, card, usage, sameRun ? existing : undefined));
+  }
+  if (!samples.length) return 0;
+  const failures = store.recordSamples(samples);
+  return samples.length - failures.size;
 }
 
 /** Ledger sampling and stamping over an injected CLI runner and store. */

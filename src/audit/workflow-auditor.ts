@@ -8,6 +8,7 @@ import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { availableLocalModel, strictHostRoute } from "../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import { buildWorkflowRunRecord, readTaskRecord, type WorkflowRunRecord } from "../ledger/quality.js";
+import { sampleFinishedBoardCards } from "../ledger/sampler.js";
 import type { Ledger } from "../ledger/store.js";
 import type {
   AuditTrigger,
@@ -18,6 +19,7 @@ import type {
 import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
 import { askModelForJson } from "../runners/ask-model.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
 import { selectImpartialAuditorModel, type AuditorSelection } from "./auditor-select.js";
@@ -249,6 +251,7 @@ export type RunWorkflowAuditDeps = {
   callGateway?: GatewayRpcCaller;
   run: ClawCommandRunner;
   ledger: Ledger;
+  registry?: Pick<SquadRegistry, "byMember">;
   loadCatalog?: () => Promise<CatalogModel[]>;
   hostConfig?: unknown;
   now?: () => number;
@@ -341,6 +344,7 @@ export async function runWorkflowAudit(
       if (!board.ok) return { ok: false, errors: board.errors };
       cards = board.cards;
     }
+    sampleFinishedBoardCards(params.manifest, deps.ledger, cards, deps.now ?? Date.now, deps.registry);
     runRecord = buildWorkflowRunRecordFromBoard(params.manifest, params.workflow, deps.ledger, cards, params.runNumber);
   }
   if (!runRecord || runRecord.totals.tasks === 0) {

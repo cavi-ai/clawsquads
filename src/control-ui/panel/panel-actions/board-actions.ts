@@ -8,7 +8,8 @@ import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../
 import { verifyBoardDispatch, verifyLocalCardRoute, verifyModelRoutes, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
-import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, staleWorkflowCard } from "../../../workflow/workflow-run.js";
+import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, recordedWorkflowRevision, staleWorkflowCard } from "../../../workflow/workflow-run.js";
+import { runWorkflowApprove } from "../../../workflow/workboard-workflow.js";
 import { resolveBoardPort } from "../../../workboard/adapters/index.js";
 import { blockOrphanedQueuedCards, dispatchBoardWithStaleGuard } from "../../../workboard/advance-hook.js";
 import { reassignBoardCard } from "../../../workboard/card-reassign.js";
@@ -16,7 +17,7 @@ import { unrestrictedWorkboardAgents } from "../../../workboard/adapters/opencla
 import { cardConfinementIssue, dispatchDiagnostic } from "../../../workboard/dispatch-confinement.js";
 import { buildBoardUpsert } from "../../../workboard/board-spec.js";
 import { branchDiffRevision } from "../../../workboard/branch-diff.js";
-import { cardBranchActions, commentLine, discardCardBranch, mergeCardBranch, returnCardWithNotes, reviewWaitingBranches } from "../../../workboard/branch-review.js";
+import { cardBranchActions, cardBranchArchiveRefusal, commentLine, discardCardBranch, mergeCardBranch, returnCardWithNotes, reviewWaitingBranches } from "../../../workboard/branch-review.js";
 import { handoffFor, verifyOutputs } from "../../../workboard/handoff.js";
 import { buildSquadCardSpec } from "../../../workboard/card-spec.js";
 import { createSquadCard, startSquadCardViaGateway, WORKBOARD_REVIEW_NOTE_LIMIT } from "../../../workboard/workboard-runner.js";
@@ -184,15 +185,19 @@ async function boardCard(deps: CardReassignDeps, manifest: SquadManifest, action
     return { errors: [`${action} needs cardId`] };
   }
   const { port, usePort, squadForMember } = boardOps(deps, manifest);
-  const allowArchived = action === "review-discard";
-  const listed = await port.listCards(manifest.id, allowArchived ? { includeArchived: true } : undefined);
+  const cancelling = action === "card-cancel";
+  const discarding = action === "review-discard";
+  const retryingCancel = cancelling && Number.isSafeInteger(args.expectedUpdatedAt);
+  const listed = await port.listCards(manifest.id, discarding || retryingCancel ? { includeArchived: true } : undefined);
   if (!listed.ok) {
     return { errors: listed.errors };
   }
   const cards = listed.value as BoardCard[];
-  const card = cards.find((c) => c.id === cardId && (allowArchived || !c.metadata?.archivedAt));
+  const card = cards.find((c) => c.id === cardId &&
+    (c.metadata?.archivedAt === undefined || discarding || (retryingCancel && hasWorkflowApprovalLabel(c))));
   if (!card) return { errors: ["card is not on this squad's board"] };
-  if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== card.updatedAt) {
+  const retryingArchivedGate = retryingCancel && card.metadata?.archivedAt !== undefined;
+  if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== card.updatedAt && !retryingArchivedGate) {
     return { errors: ["The task changed after the request. Check its latest status before deciding."] };
   }
   const link = workflowLinkOfCard(card);
@@ -204,7 +209,7 @@ async function boardCard(deps: CardReassignDeps, manifest: SquadManifest, action
     const stale = staleWorkflowCard(workflow, step, card);
     if (stale) return { errors: [stale] };
   }
-  if (!allowArchived && hasWorkflowApprovalLabel(card)) {
+  if (!discarding && !cancelling && hasWorkflowApprovalLabel(card)) {
     return { errors: [isWorkflowApprovalHeld(card)
       ? "Approve this step in the workflow before starting it."
       : "This card advanced while awaiting approval. Review the run before continuing."] };
@@ -225,7 +230,7 @@ async function boardCard(deps: CardReassignDeps, manifest: SquadManifest, action
     const issue = await acpDispatchIssue(manifest, [card.agentId], config) ?? (usePort ? undefined : cardConfinementIssue(card, config));
     if (issue) return { errors: [issue] };
   }
-  if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard" && action !== "card-reassign") {
+  if (manifest.modelRouting === "local-only" && action !== "card-approve" && action !== "review-discard" && action !== "card-reassign" && action !== "card-cancel") {
     try {
       await verifyLocalCardRoute(manifest, card, deps.run, deps.readHostConfig?.(), deps.callGateway, squadForMember);
     } catch (error) {
@@ -454,6 +459,34 @@ export async function runBranchReview(deps: PanelActionDeps, manifest: SquadMani
   return result.errors.length && !result.reviewed.length
     ? { ok: false, errors: result.errors }
     : { ok: true, reviewed: result.reviewed.map((row) => ({ cardId: row.cardId, state: row.state })), errors: result.errors };
+}
+
+/** `card-cancel`: routes held gates to their workflow and archives other eligible cards. */
+export async function runCardCancel(deps: PanelActionDeps, manifest: SquadManifest, args: Record<string, unknown>): Promise<PanelActionResult> {
+  const found = await boardCard(deps, manifest, "card-cancel", args);
+  if ("errors" in found) return fail(...found.errors);
+  const { card, cardId } = found;
+  if (card.status === "done") return fail("This card is already done.");
+  const link = workflowLinkOfCard(card);
+  if (isDirectWorkflowCard(card, link)) return fail("Manage this card through its workflow run.");
+  if (hasWorkflowApprovalLabel(card)) {
+    const revision = recordedWorkflowRevision([card]);
+    if (link?.squadId !== manifest.id || !revision) return fail("Workboard could not verify the workflow approval for this card.");
+    const result = await runWorkflowApprove(deps, manifest, {
+      workflowId: link.workflowId, stepId: link.stepId, run: link.run, revision, cardId,
+      updatedAt: args.expectedUpdatedAt ?? card.updatedAt,
+    }, false);
+    return result.ok && !result.decisionSent ? { ...result, cardId, archived: true } : result;
+  }
+  const running = card.status === "running";
+  if (running && args.archiveRunning !== true) return fail("The card is still running. Archive it to remove it from the board.");
+  if (!running && args.archiveRunning === true) return fail("The card has stopped running. Refresh before continuing.");
+  const refusal = cardBranchArchiveRefusal(deps.ledger, manifest.id, cardId);
+  if (refusal) return fail(refusal);
+  const expectedUpdatedAt = card.updatedAt;
+  if (typeof expectedUpdatedAt !== "number" || !Number.isSafeInteger(expectedUpdatedAt)) return fail("Workboard did not report the card's revision.");
+  const archived = await boardOps(deps, manifest).port.archiveCard({ id: cardId, expectedUpdatedAt });
+  return archived.ok ? { ok: true, cardId, archived: true, ...(running ? { archivedRunning: true } : {}) } : fail(...archived.errors);
 }
 
 /** `card-reassign`: reroutes a non-running, non-done, non-held, non-direct card to an active standing or authorized shared member. */

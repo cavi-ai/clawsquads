@@ -119,22 +119,27 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .csec { display: flex; flex-direction: column; gap: 6px; }
 #drawer .csec > .lbl { margin: 0; color: var(--dim); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.01em; }
 #drawer .csec .guard-list { margin: 0; }
-#drawer .cprose { font-family: var(--font-content); font-size: 0.875rem; font-weight: 400; line-height: 1.6; color: var(--ink-body); text-wrap: pretty; overflow-wrap: anywhere; text-transform: none; }
+#drawer .cprose { font-family: var(--font-content); font-size: 0.875rem; font-weight: 400; line-height: 1.65; color: var(--ink-body); text-wrap: pretty; overflow-wrap: anywhere; text-transform: none; }
 #drawer .cprose strong, #drawer .cprose b { font-weight: 700; color: var(--ink); }
 #drawer .cprose > :first-child { margin-top: 0; }
 #drawer .cprose > :last-child { margin-bottom: 0; }
-#drawer .cprose p, #drawer .cprose ul, #drawer .cprose ol { margin: 0 0 10px; }
+#drawer .cprose p, #drawer .cprose ul, #drawer .cprose ol { margin: 0 0 10px; max-width: 65ch; }
 #drawer .cprose ul, #drawer .cprose ol { padding-left: 20px; }
 #drawer .cprose li { margin: 2px 0; }
 #drawer .cprose :is(h3, h4, h5, h6) { margin: 12px 0 6px; padding: 0; background: none; color: var(--ink); font-size: 0.875rem; font-weight: 800; }
 #drawer .cprose code { display: inline; margin: 0; padding: 1px 6px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; font-weight: 500; word-break: break-word; }
 #drawer .cprose code.cpath { color: color-mix(in srgb, var(--cyan) 72%, var(--ink)); }
+#drawer .cprose code.cagent { color: color-mix(in srgb, var(--gold) 78%, var(--ink)); }
+#drawer .cprose .cchip.eph { display: inline-flex; vertical-align: baseline; padding: 1px 7px; font-size: 0.78rem; font-weight: 600; line-height: 1.4; }
 #drawer .cprose pre { margin: 0 0 10px; padding: 10px 12px; overflow: auto; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 7%, transparent); font-size: 0.78rem; }
 #drawer .canswer { max-height: 320px; overflow: auto; padding: 14px 16px; background: var(--tile2); border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); border-left: 3px solid var(--gold); border-radius: calc(var(--radius) * 0.75); }
 #drawer .canswer.hot { border-left-color: var(--hot); }
 #drawer .canswer.lime { border-left-color: var(--lime); }
 #drawer .canswer.cyan { border-left-color: var(--cyan); }
-#drawer .cbrief { padding: 12px 14px; background: color-mix(in srgb, var(--tile2) 72%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
+#drawer .cbrief { padding: 14px 16px; background: color-mix(in srgb, var(--tile2) 72%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
+#drawer .cbrief ol, #drawer .cbrief ul { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; padding-left: 20px; }
+#drawer .cbrief ol > li, #drawer .cbrief ul > li { margin: 0; }
+#drawer .cbrief ol > li + li, #drawer .cbrief ul > li + li { padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 7%, transparent); }
 #drawer .cbrief-lead { margin: 0 0 10px; color: var(--ink-body); }
 #drawer .cbrief-kv { display: flex; flex-direction: column; gap: 0; margin: 0; }
 #drawer .cbrief-kv > div { display: flex; flex-direction: column; gap: 3px; padding: 8px 0; }
@@ -158,6 +163,7 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .cspec dd.ccheck { display: block; color: var(--ink-body); overflow-wrap: anywhere; }
 #drawer .cspec .cfile { display: inline-block; margin: 0; padding: 2px 7px; border-radius: calc(var(--radius) * 0.5); background: color-mix(in srgb, var(--ink) 8%, transparent); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; font-weight: 500; word-break: break-all; }
 #drawer .cact { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn.ghost.c-cancel:hover:not(:disabled), .btn.ghost.c-cancel:focus-visible { border-color: color-mix(in srgb, var(--hot) 55%, transparent); color: var(--hot); }
 #drawer .mlede { margin: 2px 0 12px; font-size: 14px; color: var(--dim); }
 #drawer .mstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
 #drawer .mstat { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; background: var(--tile2); border-radius: calc(var(--radius) * 0.75); }

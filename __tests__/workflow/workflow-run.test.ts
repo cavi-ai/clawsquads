@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
 import { runWorkflowApprove } from "../../src/workflow/workboard-workflow.js";
 import { conflictingWorkflow, guardWorkflowEdit } from "../../src/workflow/workflow-edit.js";
@@ -211,6 +212,10 @@ describe("readBoardCards through the gateway call", () => {
 });
 
 describe("cancelling a held Workboard approval gate", () => {
+  let ledger: Ledger;
+  beforeEach(() => { ledger = openLedger(":memory:"); });
+  afterEach(() => ledger.close());
+
   it("archives transitive downstream dependent cards so the run does not wedge", async () => {
     const flow = {
       id: "chain",
@@ -232,7 +237,7 @@ describe("cancelling a held Workboard approval gate", () => {
       archiveCard: async ({ id }: { id: string }) => { archived.push(id); return { ok: true as const }; },
     };
     const res = await runWorkflowApprove(
-      { run: vi.fn(), getManifest: () => squad, workboard } as never,
+      { run: vi.fn(), getManifest: () => squad, workboard, ledger } as never,
       squad,
       { workflowId: "chain", stepId: "gate", run: 1, revision: workflowRevision(flow), cardId: "c-gate", updatedAt: 10 },
       false,
@@ -259,7 +264,7 @@ describe("cancelling a held Workboard approval gate", () => {
       card.metadata.archivedAt = ++card.updatedAt;
       return { ok: true };
     });
-    const deps = { run: vi.fn(), getManifest: () => squad, workboard: { listCards: async () => ({ ok: true, value: cards }), archiveCard } };
+    const deps = { run: vi.fn(), getManifest: () => squad, ledger, workboard: { listCards: async () => ({ ok: true, value: cards }), archiveCard } };
     const binding = { workflowId: flow.id, stepId: "gate", run: 1, revision: workflowRevision(flow), cardId: "retry-gate", updatedAt: 10 };
     await expect(runWorkflowApprove(deps as never, squad, binding, false)).resolves.toMatchObject({
       ok: false, errors: ["step build: revision conflict"],

@@ -649,3 +649,27 @@ describe("runPanelAction: workflow-start — F2 label round trip at the schema-l
     expect(createLinkedCard).toHaveBeenCalledTimes(1); // only from the first start
   });
 });
+
+describe("runPanelAction: card-cancel", () => {
+  it("archives queued cards and refuses done cards and unmerged branches", async () => {
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>()
+      .mockResolvedValueOnce(boardList({ id: "c-queued", status: "todo", updatedAt: 7 }))
+      .mockResolvedValueOnce(ok("{}"))
+      .mockResolvedValueOnce(boardList({ id: "c-done", status: "done", updatedAt: 8 }))
+      .mockResolvedValueOnce(boardList({ id: "c-branch", status: "review", updatedAt: 9 }));
+    const ledger = openLedger(":memory:");
+    const { deps } = harness({ run, ledger });
+    try {
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-queued" })).toEqual({ ok: true, cardId: "c-queued", archived: true });
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-done" })).toEqual({ ok: false, errors: ["This card is already done."] });
+      ledger.saveCardBranch({
+        cardId: "c-branch", squad: "squad-alpha", project: "site", member: "member-one", title: "Review",
+        repo: "/srv/site", branch: "review", base: "main", worktree: "/srv/site/review", state: "open",
+        comments: [], files: [], createdAt: 1, updatedAt: 1,
+      });
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-branch" })).toEqual({ ok: false, errors: ["This card has an unmerged branch. Use Discard branch to remove it and its worktree."] });
+    } finally {
+      ledger.close();
+    }
+  });
+});

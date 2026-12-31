@@ -110,6 +110,31 @@ it("passes includeArchived and boardStateDir when checking workflow approval run
   expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toMatchObject([{ workflow: "ship", run: 2, step: "publish", decision: "approved" }]);
 });
 
+it("resolves consumer board workflows and budgets when an unassigned caller passes board for a shared member", async ({ onTestFinished }) => {
+  const { home, alpha } = baseSquads();
+  const stateDir = await makeTempDir("assign-gate-consumer-");
+  const registry = await writeRegistry([home, {
+    ...alpha,
+    board: { adapter: "internal" },
+    sharedMembers: [...alpha.sharedMembers!, { id: "sage", homeSquad: home.id }],
+    workflows: [{ id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish consumer?" } }] }],
+  }]);
+  const router = routerFor(registry);
+  const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
+  onTestFinished(() => ledger.close());
+  const check = workflowAssignGate({
+    squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger, boardStateDir: stateDir,
+  });
+  const request = await check(
+    { toolName: "squad_assign", params: { member: "sage", board: alpha.id, workflow: "ship", step: "publish" } },
+    { sessionKey: "agent:other:main" },
+  );
+  if (!request || !("requireApproval" in request)) throw new Error("Expected consumer workflow approval prompt");
+  await request.requireApproval.onResolution("allow-once");
+  expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toMatchObject([{ workflow: "ship", step: "publish", decision: "approved" }]);
+});
+
 it("keeps shared work on the authorized board through follow-up and recording", async ({ onTestFinished }) => {
   const { home, alpha, beta } = baseSquads();
   const registry = await writeRegistry([home, alpha, beta]);

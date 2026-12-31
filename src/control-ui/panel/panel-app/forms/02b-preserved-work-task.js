@@ -511,6 +511,26 @@ export async function startCard(id) {
   render();
   void poll();
 }
+/** Removes a cancelled card from the current live list before the next poll finishes. */
+export function removeLiveCard(id) {
+  if (state.sentCard?.id === id) {
+    state.sentCard = null;
+    clearSentTimers();
+  }
+  if (state.cardPatches) delete state.cardPatches[id];
+  var cards = state.live && state.live.cards;
+  if (!cards || !cards.ok || !cards.data || !Array.isArray(cards.data.list)) return;
+  cards.data.list = cards.data.list.filter(function (row) { return row && row.id !== id; });
+}
+export function cardCancelButton(id, status, small, approvalRevision) {
+  if (status === "done") return "";
+  var busy = !!(state.cardCancelBusy && state.cardCancelBusy[id]);
+  var running = status === "running";
+  var intent = running ? ' data-archive-running title="Remove from the board. The run may continue."' : "";
+  if (Number.isSafeInteger(approvalRevision)) intent += ' data-approval-revision="' + approvalRevision + '"';
+  var label = running ? (busy ? "Archiving…" : "Archive") : (busy ? "Cancelling…" : "Cancel");
+  return '<button type="button" class="btn ghost c-cancel' + (small ? " sm" : "") + '" data-card-cancel="' + esc(id) + '"' + intent + (busy ? " disabled" : "") + ">" + label + "</button>";
+}
 /** The Approve button in a review card's drawer. */
 export function cardApproveButton(id) {
   var busy = !!(state.cardApproveBusy && state.cardApproveBusy[id]);

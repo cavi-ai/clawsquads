@@ -9,7 +9,7 @@ import { kanbanLabel } from "../forms/09b-restyle-card-markup.js";
 import { KANBAN_DOTS, agoSaid, cardDrawerButtons, cardEventWords, cardReturnMarkup, cardStory, renderTeachForm, teachProjectFor } from "../results/10a-render-roi-strip.js";
 import { progressMarkup } from "../core/11-read-form.js";
 import { render } from "./12-first-drawer-control.js";
-import { renderMarkdown } from "../../../library/library-app/markdown.js";
+import { renderInlineMarkdown, renderMarkdown } from "../../../library/library-app/markdown.js";
 /** A card's status in the board's own words, with its colour. */
 function cardStatusPill(c) {
   var tone = c.awaitingApproval ? "gold" : KANBAN_DOTS[c.status] || "dim";
@@ -37,33 +37,32 @@ function cardFilesMarkup(list) {
   for (var i = 0; i < list.length; i++) out += '<code class="cfile">' + esc(list[i]) + "</code>";
   return out;
 }
-/** Format inline code, long paths, filenames, and snake_case tools without risking nested markup. */
 function formatInlineBriefText(raw) {
-  var tick = String.fromCharCode(96);
-  var parts = String(raw || "").split(tick);
-  var tokenRe = /(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
-  for (var i = 0; i < parts.length; i++) {
-    if (i % 2 === 1 && i < parts.length - 1) {
-      parts[i] = "<code>" + esc(parts[i]) + "</code>";
-      continue;
-    }
-    var segment = i % 2 === 1 ? tick + parts[i] : parts[i];
-    parts[i] = esc(segment).replace(tokenRe, function (match, absPath, relPath, fileName) {
-      var trail = "";
-      var trimmed = match.replace(/\.+$/, function (dots) { trail = dots; return ""; });
-      if (absPath) {
-        var cleanAbs = absPath.slice(0, absPath.length - trail.length);
-        var segs = cleanAbs.split("/").filter(Boolean);
-        var shown = segs.length > 3 ? "…/" + segs.slice(-2).join("/") : cleanAbs;
-        return (segs.length > 3
-          ? '<code class="cpath" title="' + cleanAbs + '">' + shown + "</code>"
-          : '<code class="cpath">' + cleanAbs + "</code>") + trail;
+  return renderInlineMarkdown(raw, decorateBriefTokens);
+}
+function decorateBriefTokens(escaped, hold) {
+  var tokenRe = /(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
+  return escaped.replace(/ -&gt; /g, " → ").replace(tokenRe, function (match, ephRef, agentRef, absPath, relPath, fileName, _tool, offset, source) {
+    var trimmed = match.replace(/\.+$/, "");
+    var trail = match.slice(trimmed.length);
+    if (ephRef) {
+      if (trimmed.endsWith("*")) {
+        var opening = /(?:^|[^*])(\*\*?)(?:[^*\s][^*]*)?$/.exec(source.slice(0, offset));
+        if (opening && trimmed.endsWith(opening[1])) {
+          trail = opening[1] + trail;
+          trimmed = trimmed.slice(0, -opening[1].length);
+        }
       }
-      if (relPath || fileName) return '<code class="cpath">' + trimmed + "</code>" + trail;
-      return "<code>" + trimmed + "</code>" + trail;
-    });
-  }
-  return parts.join("");
+      return hold('<span class="cchip eph">' + trimmed + "</span>") + trail;
+    }
+    if (agentRef) return hold('<code class="cagent">' + trimmed + "</code>") + trail;
+    if (absPath) {
+      var segs = trimmed.split("/").filter(Boolean);
+      if (segs.length > 3) return hold('<code class="cpath" title="' + trimmed + '">…/' + segs.slice(-2).join("/") + "</code>") + trail;
+    }
+    if (absPath || relPath || fileName) return hold('<code class="cpath">' + trimmed + "</code>") + trail;
+    return hold("<code>" + trimmed + "</code>") + trail;
+  });
 }
 /** Turn camelCase or snake_case JSON keys into readable labels. */
 function humanizeBriefKey(key) {
@@ -193,8 +192,8 @@ function renderBriefBody(text) {
   var jsonHtml = renderJsonBrief(text);
   if (jsonHtml) return jsonHtml;
   var hasMarkdown = /(?:^|\n)(?:#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s|>|```)|\n\n/.test(text);
-  if (hasMarkdown || text.length <= 160) return renderMarkdown(text);
-  return renderLabeledBrief(text) || renderMarkdown(text);
+  if (hasMarkdown || text.length <= 160) return renderMarkdown(text, decorateBriefTokens);
+  return renderLabeledBrief(text) || renderMarkdown(text, decorateBriefTokens);
 }
 /** The card's brief: its formatted words, then what the step spawns, reads, writes and checks, one row each. "" for a card with no notes. */
 function cardBriefMarkup(c) {

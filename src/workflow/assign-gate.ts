@@ -6,7 +6,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { Ledger } from "../ledger/store.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { deletedHostAgentReason } from "../host/host-sandbox.js";
-import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
+import { listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
@@ -72,7 +72,17 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
       const member = rawMember.trim();
       const caller = await activeSessionSquad(deps, ctx);
       if (!caller && isWorkboardSessionKey(ctx.sessionKey)) return block("This session cannot assign work on this board.");
-      const manifest = caller ?? deps.squadForMember(member);
+      const homeManifest = deps.squadForMember(member);
+      const requestedBoard = typeof event.params.board === "string" ? event.params.board.trim() : "";
+      let manifest = caller ?? homeManifest;
+      if (!caller && requestedBoard && homeManifest && requestedBoard !== homeManifest.id && deps.squadForId) {
+        const consumer = deps.squadForId(requestedBoard);
+        if (consumer && listSharedMembers(consumer).some((entry) => entry.id === member) &&
+            isAuthorizedSharedRef(homeManifest, consumer, member) &&
+            deps.isAuthorizedConsumer?.(member, consumer.id) !== false) {
+          manifest = consumer;
+        }
+      }
       if (manifest) {
         const missingAgent = deletedHostAgentReason(deps.readHostConfig?.(), member);
         if (missingAgent) return block(missingAgent);
@@ -110,7 +120,7 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
           ...workflowApprovalRequest(manifest.id, { workflowId: workflow.id, title: step.id, run: state.run, prompt: step.approval.prompt }),
           onResolution: async (decision: string) => {
             if (decision !== "allow-once" && decision !== "deny") return;
-            const current = caller ? await activeSessionSquad(deps, ctx) : deps.squadForMember(member);
+            const current = caller ? await activeSessionSquad(deps, ctx) : manifest.id === homeManifest?.id ? deps.squadForMember(member) : deps.squadForId?.(manifest.id);
             if (current?.id !== manifest.id || current.modelRouting === "local-only") return;
             if (!targetCanUseBoard(current, member)) return;
             if (deletedHostAgentReason(deps.readHostConfig?.(), member)) return;

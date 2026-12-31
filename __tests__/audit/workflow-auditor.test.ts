@@ -10,6 +10,7 @@ import { runGradeSuggestionAction } from "../../src/control-ui/panel/panel-actio
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { workflowCardKey } from "../../src/workflow/workflow-run.js";
+import { createStaticRegistry } from "../helpers/static-registry.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -260,6 +261,10 @@ describe("registerWorkflowAuditService", () => {
     };
     const squadA = mkSquad("squad-a", "daily");
     const squadB = mkSquad("squad-b", "after-run");
+    squadA.specialists[0]!.sharedWith = [squadB.id];
+    squadB.sharedMembers = [{ id: "squad-a-worker", homeSquad: squadA.id }];
+    squadB.workflows![0]!.steps[0]!.runner = "squad-a-worker";
+    const registry = createStaticRegistry([{ id: squadA.id, path: "/srv/squads/squad-a/squad.json", manifest: squadA }]);
     const record = (squadId: string, cardId: string, member: string) => {
       ledger.recordRun({
         cardId,
@@ -281,7 +286,7 @@ describe("registerWorkflowAuditService", () => {
       });
     };
     record("squad-a", "card-a1", "squad-a-worker");
-    record("squad-b", "card-b1", "squad-b-worker");
+    record("squad-b", "card-b1", "squad-a-worker");
 
     let scheduledRun: (() => Promise<void>) | undefined;
     const api = {
@@ -315,7 +320,9 @@ describe("registerWorkflowAuditService", () => {
             cards: [
               { id: cardId, status: "done", metadata: { automation: { idempotencyKey: workflowCardKey(boardId!, "wf", 1, "s1") } } },
               ...(boardId === "squad-b" && secondRunComplete ? [
-                { id: "card-b2", status: "done", metadata: { automation: { idempotencyKey: workflowCardKey(boardId, "wf", 2, "s1") } } },
+                { id: "card-b2", agentId: "squad-a-worker", status: "done", completedAt: 400,
+                  execution: { sessionKey: "agent:squad-a-worker:card-b2", startedAt: 300, model: "openai/gpt-5" },
+                  metadata: { automation: { idempotencyKey: workflowCardKey(boardId, "wf", 2, "s1") } } },
               ] : []),
             ],
           }),
@@ -329,7 +336,7 @@ describe("registerWorkflowAuditService", () => {
         };
       }
       if (args[0] === "infer") {
-        const isA = (input ?? "").includes("squad-a");
+        const isA = (input ?? "").includes("Squad: squad-a\n");
         runCalls.push(isA ? "squad-a" : "squad-b");
         if (isA) return { code: 1, stdout: "", stderr: "provider timeout" };
         return {
@@ -362,6 +369,7 @@ describe("registerWorkflowAuditService", () => {
 
     const scheduler = registerWorkflowAuditService(api as never, {
       ledger,
+      registry,
       listManifests: () => [squadA, squadB],
       run,
       now: () => 50_000,
@@ -371,7 +379,6 @@ describe("registerWorkflowAuditService", () => {
     expect(runCalls).toEqual(["squad-a", "squad-b"]);
 
     // Verify trigger() schedules an after-run audit promptly.
-    record("squad-b", "card-b2", "squad-b-worker");
     secondRunComplete = true;
     vi.useFakeTimers();
     try {
@@ -379,6 +386,7 @@ describe("registerWorkflowAuditService", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(runCalls.length).toBeGreaterThanOrEqual(2);
       expect(runCalls).toEqual(["squad-a", "squad-b", "squad-b"]);
+      expect(ledger.getRun("card-b2")).toMatchObject({ member: "squad-a-worker", boardId: "squad-b" });
       expect(ledger.workflowAuditHistory("squad-b", 0)?.graded.get("wf")?.has(2)).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -521,6 +529,77 @@ describe("registerWorkflowAuditService", () => {
     await running;
     expect(warnings).toEqual([]);
     expect(ledger.workflowAuditHistory(manifest.id, 0)?.auditsToday).toBe(0);
+    ledger.close();
+  });
+
+  it.each(["lead", "shared-planner"])("samples %s's finished card headlessly and ignores manual steps", async (runner) => {
+    const ledger = await tempLedger();
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "headless",
+      sharedDir: "/tmp/headless/shared",
+      privateRoot: "/tmp/headless/private",
+      coordinator: { id: "lead" },
+      sharedMembers: [{ id: "shared-planner", homeSquad: "planners" }],
+      ephemerals: [{ id: "helper", purpose: "Check", model: "openai/gpt-5" }],
+      audit: { enabled: true, schedule: "after-run", maxAuditsPerDay: 5 },
+      workflows: [{
+        id: "mixed",
+        steps: [
+          { id: "plan", title: "Plan", runner },
+          { id: "check", title: "Check", runner: "helper", needs: ["plan"] },
+        ],
+      }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const manifest = parsed.manifest;
+    const home = { ...sampleManifest(), id: "planners", coordinator: { ...manifest.coordinator, id: "shared-planner", sharedWith: [manifest.id] } };
+    const registry = createStaticRegistry([{ id: home.id, path: "/srv/squads/planners/squad.json", manifest: home }]);
+    const card = {
+      id: "plan-c1",
+      agentId: runner,
+      status: "done",
+      completedAt: 20_000,
+      execution: { sessionKey: `agent:${runner}:plan-c1`, startedAt: 10_000, model: "openai/gpt-5" },
+      metadata: { automation: { boardId: manifest.id, idempotencyKey: workflowCardKey(manifest.id, "mixed", 1, "plan") } },
+    };
+    expect(ledger.getRun("plan-c1")).toBeUndefined();
+    const res = await runWorkflowAudit(
+      {
+        ledger,
+        registry,
+        now: () => 25_000,
+        loadCatalog: async () => [{ key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000 }],
+        async run(args) {
+          if (args[0] === "infer") {
+            const payload = {
+              overallScore: 88,
+              summary: "Clean run.",
+              rubric: {
+                quality: { score: 90, rationale: "Clear output." },
+                completeness: { score: 90, rationale: "Done." },
+                efficiency: { score: 85, rationale: "Lean." },
+                adherence: { score: 90, rationale: "On brief." },
+                reliability: { score: 85, rationale: "Stable." },
+              },
+              findings: [],
+              suggestions: [],
+            };
+            return {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({ ok: true, provider: "anthropic", model: "claude-opus-4-6", outputs: [{ text: JSON.stringify(payload) }] }),
+            };
+          }
+          return { code: 0, stdout: "{}", stderr: "" };
+        },
+      },
+      { manifest, workflow: manifest.workflows![0]!, runNumber: 1, boardCards: [card], trigger: "after-run" },
+    );
+    expect(res.ok).toBe(true);
+    expect(ledger.getRun("plan-c1")).toBeDefined();
+    const pending = await findUngradedCompletedRuns(manifest, ledger, [card], new Map());
+    expect(pending).toEqual([{ workflow: manifest.workflows![0], runNumber: 1 }]);
     ledger.close();
   });
 });

@@ -21,7 +21,7 @@ import { answerSquadlessAction } from "./squadless-actions.js";
 import type { PanelActionBody, PanelActionReply, PanelRouteContext, RouteHandler } from "./types.js";
 
 const BOARD_WRITE_ACTIONS = new Set([
-  "assign", "clip-create", "card-start", "card-approve", "card-retry", "card-return", "card-reassign", "review-run", "review-discard", "dispatch",
+  "assign", "clip-create", "card-start", "card-cancel", "card-approve", "card-retry", "card-return", "card-reassign", "review-run", "review-discard", "dispatch",
   "workflow-start", "workflow-approve", "workflow-lobster-run", "workflow-lobster-resume",
   "workflow-engine-run", "workflow-engine-resume", "dashboard-design", "skin-design", "avatar-pack-design",
 ]);

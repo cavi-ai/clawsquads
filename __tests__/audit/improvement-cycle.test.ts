@@ -56,7 +56,7 @@ describe("improvement history", () => {
   });
 
   function record(work: SquadWorkflow, run: number) {
-    return work.steps.map((step, i) => {
+    return work.steps.filter((step) => !manifest.ephemerals.some((profile) => profile.id === step.runner)).map((step, i) => {
       const built = buildWorkflowStepCardSpec({ manifest, workflow: work, step, run, parents: [] });
       if (!built.ok) throw new Error("Expected a valid workflow card");
       const id = `card-${run}-${step.id}`;
@@ -225,6 +225,17 @@ describe("improvement history", () => {
       { workflow: reviewed, runNumber: 2 },
     ]);
     expect(await findUngradedCompletedRuns(manifest, ledger, board)).toEqual([{ workflow: reviewed, runNumber: 2 }]);
+  });
+
+  it("grades a historical Workboard run after its manual step and profile are removed", async () => {
+    const file = path.join(root, "squad.json");
+    const mixed = { ...workflow, steps: [...workflow.steps, { id: "check", title: "Check the brief", runner: "helper", needs: ["write"] }] };
+    manifest = { ...manifest, ephemerals: [{ id: "helper", purpose: "Verify the brief", model: "openai/gpt-5" }], workflows: [mixed] };
+    await writeManifestAtomic(file, manifest);
+    const cards = record(mixed, 1);
+    manifest = { ...manifest, ephemerals: [], workflows: [workflow] };
+    await writeManifestAtomic(file, manifest, { workboard: cliWorkboardPort(workshopRun) });
+    expect(await findUngradedCompletedRuns(manifest, ledger, cards, undefined, file)).toEqual([{ workflow: mixed, runNumber: 1 }]);
   });
 
   it("preserves earlier completed runs, sorts oldest first and enforces the daily count beyond the UI window", async () => {

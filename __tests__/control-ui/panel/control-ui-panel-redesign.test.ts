@@ -446,7 +446,7 @@ describe("SQUAD view parts", () => {
       { id: "c1", title: "Plan it", status: "todo", agentId: "vale" },
       { id: "c2", title: "Build it", status: "running", agentId: "atlas" },
     ])).renderInFlight();
-    expect(html).toContain('</button><button type="button" class="btn ghost sm" data-card-start="c1">Start</button></div>');
+    expect(html).toContain('</button><button type="button" class="btn ghost sm" data-card-start="c1">Start</button><button type="button" class="btn ghost c-cancel sm" data-card-cancel="c1">Cancel</button></div>');
     expect(html).toContain("To do");
     expect(html).not.toContain('data-card-start="c2"');
     expect(html).not.toContain('class="btn" data-card-start');
