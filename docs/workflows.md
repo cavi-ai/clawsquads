@@ -89,7 +89,51 @@ Open **Workflows → Workflow DAG** to inspect step state and open a step's card
 
 For an internal board card or a Direct step, start the final reply with `Blocked:` and the reason when the task or a required check cannot finish. The board holds dependent work. A normal result summary signals completion, subject to the required artifact checks. On a claimed OpenClaw Workboard card, use the native completion and blocking actions.
 
-Swarm export requires a workflow that can run outside the native owner session. Keep private context consultations and local-only routing on a native engine. In an exported run, start a verdict with `[done] <step-id>` or `[blocked] <step-id>` followed by evidence. A verifier addresses one check per message. An operator decides each approval gate.
+### Workboard cards and branches
+
+Open a card to inspect its latest result and open its run session. For cards
+with a worktree, use the review queue to inspect the diff, send changes back,
+merge, or discard the branch. **Discard branch** deletes the card's worktree
+and unmerged commits after confirmation.
+
+Use **Cancel** on an eligible card. Cancelling a held workflow step also
+cancels its dependent cards. If any affected card has an unmerged branch,
+select **Cancel and discard branches** to delete those worktrees and unmerged
+commits. **Archive** removes a running card from the board. Its agent session
+may continue.
+
+## Export to Swarm
+
+An exported workflow runs in a Swarm-capable harness. Use a native engine
+for private context consultations, profiles with private memory or backing
+workspaces, and squads with local-only model routing. Check the Swarm adapter
+with `workflow compare` before exporting.
+
+For a delegated step, set `runner` to a standing squad member and
+`ephemeral` to a runtime profile. If the profile has an owner, use that
+member as the runner. For example, with a `music-pilot` profile owned by
+`composer`, add this step to the workflow:
+
+```json
+{ "id": "audio-pilot", "title": "Prepare an audio pilot", "runner": "composer", "ephemeral": "music-pilot" }
+```
+
+The run's `plan.json` names the launcher for each delegated step. The
+launcher gets a task even when all of their work is delegated. Active
+specialists can also launch eligible owned profiles as on-demand helpers.
+Find the scheduled workers and their tools in `workers.json`, the profile
+definitions in `profiles.json`, and the launch instructions in `brief.md`.
+The receiving harness must enforce each worker's or helper's tool policy,
+including argument rules. Report a blocked launch if the harness cannot
+enforce the policy.
+
+Export and sync with the [Swarm CLI](cli.md#swarm). Give `brief.md` to the
+lead and save the board transcript as `events.jsonl` in the run directory.
+Append one JSON object per message with `seq`, `agent`, `text`, and optional
+`time`. Workers start verdicts with `[done] <step-id>` or `[blocked] <step-id>`
+followed by evidence. A launcher can report its delegated step as blocked.
+A verifier addresses one check per message. An operator decides each
+approval gate. After syncing, inspect the run under **Workflows → Swarm Runs**.
 
 ## Approval gates
 
@@ -113,6 +157,9 @@ An approval is bound to the workflow revision and run number. The editor blocks 
 ## Artifact handoffs
 
 Each workflow gets an organized directory at `<workflowsDir>/<workflow-id>/{briefs,inputs,runs}/` (default `<sharedDir>/workflows/<workflow-id>/`). Link a custom squad root with `workflowsDir` or per-workflow folder with `workflows[].dir`. Never point saved workflows at `tmp` or `.tmp`.
+
+If **Members → Staffing & Health** lists temporary workflow paths, select
+**Fix workflow paths** to rewrite the configuration to durable folders.
 
 Name every handoff in the producer's `outputs` and the consumer's `inputs`, and give the consumer a direct `needs` edge to the producer. Names are relative to the workflow root (`feature/spec.md`); a name prefixed with the shared mount, such as `/squad/feature/spec.md`, refers to the same file. A name may not contain `:`, `\`, control characters, empty segments, or segments starting with `.`.
 

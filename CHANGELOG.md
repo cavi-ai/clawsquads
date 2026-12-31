@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- [Swarm exports](docs/workflows.md#export-to-swarm) support specialist-owned runtime profiles. Each delegated step identifies its launcher, and the bundle carries tool policies for scheduled and on-demand profiles.
+- Native OpenClaw Swarm collectors can run scoped ephemeral profiles with one-shot results and configured model, skill, and tool policies.
+- The squad coordinator can list, start, and advance saved workflows from chat. Workboard cards and workflow run records link to their OpenClaw sessions.
+- Workboard cards have a cancel action. Cancelling a held workflow step asks for confirmation before discarding affected worktrees and unmerged commits.
+- **Members → Staffing & Health** groups findings and offers fixes for temporary workflow paths and profile setup issues. **Library → Connections** shows which storage and knowledge adapters are connected.
+- The [`journal-run` skill](skills/journal-run/SKILL.md) records run outputs, usage, and recurring friction for workflow improvement.
+- Ephemeral profiles can declare exact per-spawn model choices with `allowedModels`. Portable profile imports and exports preserve the profile owner.
+
 ### Changed
 
 - Bundled squads use the host runtime by default. Their workflows verify outputs without adding approval steps. Saved workflows keep their configured decisions.
@@ -10,8 +20,24 @@
 - Workflow design and Workshop suggestions use role and skill matches, direct artifact dependencies and checks against the requested result.
 - Agent runs follow OpenClaw's timeout settings. OpenShell denials stay in Guard without prompting again in chat.
 - Media Studio assigns continuity to its audio and video directors without provisioning separate private profiles.
-- Replaced artist/setup-specific handles in the `hip-hop` naming theme with generic original studio handles and removed a host-specific prefix from skill tool-reference detection.
-- Decoupled test fixtures from operator-specific agent and MCP server names.
+- The `hip-hop` naming theme uses generic studio handles.
+- Squad guidance loads through the plugin's member skill and session context. Skill edits and reversions use OpenClaw Skill Workshop.
+- Control UI shows structured squad notices for results that need attention and handles routine updates without adding chat messages.
+
+### Fixed
+
+- Keep approvals bound to the run and revision under review, preserve resumable checkpoints when an approval fails, and block conflicting edits while a workflow is active.
+- Enforce squad and member budgets before Direct workflow starts and approvals. Stop assignments to deleted agents and allow eligible cards to be reassigned.
+- Preserve existing model choices and fallbacks when reapplying a squad. Authorized shared members link to model settings in their home squad.
+- Verify handoffs against the consumer's board, workflow revision, run, and completed parent. Keep archived cards from advancing dependent work.
+- Deduplicate completed card samples and keep run reports scoped to the recorded workflow and its linked cards.
+- Render briefs and notes with Markdown headings, tables, and lists while preserving literal text inside code spans.
+- Include the Control UI assets and the workflow principles reference in the packaged plugin.
+
+### Security
+
+- Enforce lane tool policies on proxied calls and keep model routing and sandbox restrictions in effect during delegation.
+- Reject unsafe links in captured pages and update the lockfile to `minimatch` 11.0.31 and `ws` 8.23.4.
 
 ## [1.0.2] - 2026-12-27
 

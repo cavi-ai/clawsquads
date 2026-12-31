@@ -518,9 +518,13 @@ Exports a squad workflow to a Swarm run and syncs the Swarm board back. `--squad
 | `status` | `--run <id-or-dir>` (omit to list runs), `--json` | Show one run's status without saving, or list the squad's runs. |
 
 ```sh
-openclaw clawsquads swarm export --squad research-desk --workflow weekly-digest --monitor
-openclaw clawsquads swarm sync --squad research-desk --run weekly-digest-20260101
+openclaw clawsquads swarm export --squad research-desk --workflow weekly-digest --run-id digest-01 --monitor
+openclaw clawsquads swarm sync --squad research-desk --run digest-01
 ```
+
+Between these commands, give the lead the exported `brief.md` and save the
+run's transcript as `events.jsonl`. See [Export to Swarm](workflows.md#export-to-swarm)
+for launcher ownership, tool policies, and workflow requirements.
 
 ## Doctor
 
