@@ -22,6 +22,7 @@ export type WorkflowAssignGateDeps = SessionLookup & {
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
   readHostConfig?: () => unknown;
+  boardStateDir?: string;
   ledger: Ledger;
   hasPendingApproval?: (squadId: string, gate: PendingWorkflowApproval) => boolean;
   now?: () => number;
@@ -49,10 +50,11 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
         run: deps.run,
         callGateway: deps.callGateway,
         hostConfig: deps.readHostConfig?.(),
+        stateDir: deps.boardStateDir,
         ledger: deps.ledger,
         squadForMember: deps.squadForMember,
       });
-      const result = await Promise.race([readBoardCards(deps.run, manifest.id, deps.callGateway, { board }), timeout]);
+      const result = await Promise.race([readBoardCards(deps.run, manifest.id, deps.callGateway, { board, includeArchived: true }), timeout]);
       return result?.ok ? result.cards : undefined;
     } catch {
       // The board read failed: the caller decides without it.

@@ -579,8 +579,14 @@ export function errorsMarkup(at, lines) {
   if (!lines && state.errorsAt === at) lines = state.errors;
   if (!lines || !lines.length) return "";
   var html = '<ul class="errs">';
-  for (var i = 0; i < lines.length; i++) html += "<li>" + esc(lines[i]) + "</li>";
-  return html + "</ul>";
+  var hasTmp = false;
+  for (var i = 0; i < lines.length; i++) {
+    if (/workflow-tmp-path|uses temporary path/i.test(String(lines[i] || ""))) hasTmp = true;
+    html += "<li>" + esc(lines[i]) + "</li>";
+  }
+  html += "</ul>";
+  if (hasTmp) html += '<div class="row"><button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy ? " disabled" : "") + ">Fix all workflow paths</button></div>";
+  return html;
 }
 
 export function renderForm(form, factsHtml, faceHtml) {

@@ -35,8 +35,12 @@ function artifactLink(artifacts: unknown, name: string, since?: number): { url: 
   const result = Array.isArray(artifacts) && artifacts.slice().reverse().find(entry =>
     entry?.path === name && (since === undefined || (Number.isSafeInteger(entry.createdAt) && entry.createdAt >= since)));
   if (typeof result?.url === "string") {
-    const url = new URL(result.url);
-    if (url.protocol === "https:" && !url.username && !url.password) return { url: url.href, createdAt: result.createdAt };
+    try {
+      const url = new URL(result.url);
+      if (url.protocol === "https:" && !url.username && !url.password) return { url: url.href, createdAt: result.createdAt };
+    } catch {
+      // Fall through to the explicit validation error below.
+    }
   }
   throw new Error("Pass workboard_complete an artifact with path " + name + " and an https URL that carries no user name or password.");
 }

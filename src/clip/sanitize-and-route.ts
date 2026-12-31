@@ -23,7 +23,6 @@ const ARXIV_HOSTS = new Set(["arxiv.org", "www.arxiv.org"]);
 const REDDIT_HOSTS = new Set(["reddit.com", "www.reddit.com", "old.reddit.com", "np.reddit.com"]);
 
 const ZERO_WIDTH_OR_BIDI_RE = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/g;
-const MD_LINK_RE = /\[([^\[\]\r\n]*)\]\(((?:[^()]|\([^)]*\))*)\)/g;
 const UNSAFE_SCHEME_RE = /^(?:(?:javascript|vbscript):|data:(?:text\/html|image\/svg\+xml)(?:[,;]|$))/i;
 
 function decodeLinkTarget(raw: string): string {
@@ -106,12 +105,60 @@ export function canonicalizeClipUrl(rawUrl: string): string {
   return url.toString();
 }
 
+function rewriteMarkdownLinks(input: string): string {
+  let out = "";
+  let i = 0;
+  while (i < input.length) {
+    const open = input.indexOf("[", i);
+    if (open === -1) {
+      out += input.slice(i);
+      break;
+    }
+    out += input.slice(i, open);
+    let close = -1;
+    for (let j = open + 1; j < input.length; j++) {
+      const ch = input[j];
+      if (ch === "\r" || ch === "\n" || ch === "[") break;
+      if (ch === "]") {
+        close = j;
+        break;
+      }
+    }
+    if (close === -1 || input[close + 1] !== "(") {
+      out += "[";
+      i = open + 1;
+      continue;
+    }
+    let depth = 1;
+    let end = -1;
+    for (let j = close + 2; j < input.length; j++) {
+      const ch = input[j];
+      if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end === -1) {
+      out += "[";
+      i = open + 1;
+      continue;
+    }
+    const label = input.slice(open + 1, close);
+    const target = input.slice(close + 2, end);
+    out += UNSAFE_SCHEME_RE.test(decodeLinkTarget(target))
+      ? `[${label}](blocked-unsafe-url)`
+      : input.slice(open, end + 1);
+    i = end + 1;
+  }
+  return out;
+}
+
 export function sanitizeClipMarkdown(markdown: string): string {
-  return markdown
-    .replace(ZERO_WIDTH_OR_BIDI_RE, "")
-    .replace(MD_LINK_RE, (full, label: string, target: string) =>
-      UNSAFE_SCHEME_RE.test(decodeLinkTarget(target)) ? `[${label}](blocked-unsafe-url)` : full,
-    );
+  return rewriteMarkdownLinks(markdown.replace(ZERO_WIDTH_OR_BIDI_RE, ""));
 }
 
 export type ClipRoutingTarget = {

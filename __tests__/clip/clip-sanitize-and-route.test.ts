@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { CLIP_PATH, createClipHandler } from "../../src/clip/route.js";
-import { writeClip } from "../../src/clip/storage.js";
+import { ClipDocumentTooLargeError, writeClip } from "../../src/clip/storage.js";
 import {
   canonicalizeClipUrl,
   detectClipSourceKind,
@@ -95,10 +95,10 @@ describe("clip sanitize-and-route helpers", () => {
     expect(detectClipSourceKind("https://example.com/blog")).toBe("web");
   });
 
-  it("strips zero-width/bidi characters and neutralizes unsafe markdown links", () => {
-    const raw = "Hello\u200B\u202E world [click](javascript:alert(1)) [svg](data:image/svg+xml,<svg/>) [enc](&#106;avascript%3Aalert(1)) [bad](data:text/html,<script>) [ok](https://example.com)";
+  it("strips zero-width/bidi characters and neutralizes unsafe markdown links including nested parens", () => {
+    const raw = "Hello\u200B\u202E world [click](javascript:alert(1)) [nested](javascript:alert(foo(1))) [svg](data:image/svg+xml,<svg/>) [enc](&#106;avascript%3Aalert(1)) [bad](data:text/html,<script>) [ok](https://example.com) [wiki](https://en.wikipedia.org/wiki/Foo_(bar_(baz)))";
     expect(sanitizeClipMarkdown(raw)).toBe(
-      "Hello world [click](blocked-unsafe-url) [svg](blocked-unsafe-url) [enc](blocked-unsafe-url) [bad](blocked-unsafe-url) [ok](https://example.com)",
+      "Hello world [click](blocked-unsafe-url) [nested](blocked-unsafe-url) [svg](blocked-unsafe-url) [enc](blocked-unsafe-url) [bad](blocked-unsafe-url) [ok](https://example.com) [wiki](https://en.wikipedia.org/wiki/Foo_(bar_(baz)))",
     );
   });
 
@@ -255,5 +255,41 @@ describe("clip route auto-routing and canonical dedup", () => {
     expect(answer.status).toBe(500);
     expect(answer.json).toEqual({ ok: false, errors: ["The clip was not saved: a file or folder it needs is missing. The gateway log has the detail."] });
     expect(logged).toEqual([expect.stringContaining(blocker)]);
+  });
+
+  it("throws ClipDocumentTooLargeError from writeClip and answers 413 on oversized documents", async () => {
+    const root = tempRoot();
+    const sharedDir = path.join(root, "shared");
+    await expect(writeClip(sharedDir, {
+      squad: "notes",
+      url: "https://example.com/huge",
+      title: "Huge clip",
+      markdown: "a".repeat(4 * 1024 * 1024 + 128),
+      tags: [],
+      media: [],
+      files: [],
+      ingest: false,
+    }, new Date("2026-12-23T12:00:00Z"))).rejects.toBeInstanceOf(ClipDocumentTooLargeError);
+
+    const squad = makeSquad({ id: "notes", name: "Notes", sharedDir, coordinator: { id: "sage", role: "Librarian" } });
+    const handler = createClipHandler({
+      registry: createStaticRegistry([{ id: "notes", path: path.join(root, "notes.json"), manifest: squad }]),
+      assign: async () => ({ ok: true, cardId: "card-1" }),
+    });
+    // Build a clip body where markdown + serialized YAML tags/selection exceed CLIP_READER_MAX_BYTES (4 MB).
+    const body = {
+      squad: "notes",
+      url: "https://example.com/huge-route",
+      title: "Huge route clip",
+      markdown: "x".repeat(1_000_000),
+      selection: "y".repeat(1_000_000),
+      tags: Array.from({ length: 1 }, () => "z".repeat(10)),
+      media: Array.from({ length: 1000 }, (_, i) => ({ url: `https://example.com/${i}/${"m".repeat(2500)}`, kind: "image" })),
+      files: [],
+      ingest: false,
+    };
+    const answer = await post(handler, body);
+    expect(answer.status).toBe(413);
+    expect(answer.json).toEqual({ ok: false, errors: ["clip document is larger than 4 MB"] });
   });
 });

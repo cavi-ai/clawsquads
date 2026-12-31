@@ -9,7 +9,7 @@ import type { SquadRegistry } from "../squad/squad-registry.js";
 import { readClipBody } from "./body-stream.js";
 import { CLIP_MAX_FILES, CLIP_MAX_FILE_BYTES, CLIP_MAX_MARKDOWN_BYTES, parseClipBody } from "./markdown.js";
 import { suggestClipRouting } from "./sanitize-and-route.js";
-import { saveClip, type ClipAssign } from "./storage.js";
+import { ClipDocumentTooLargeError, saveClip, type ClipAssign } from "./storage.js";
 import { fail, handlerError } from "../values.js";
 
 export const CLIP_PATH = "/plugins/clawsquads/clip";
@@ -96,6 +96,7 @@ export function createClipHandler(deps: ClipRouteDeps) {
         ...(routing?.suggestedTarget ? { suggestedTarget: routing.suggestedTarget } : {}),
       });
     } catch (error) {
+      if (error instanceof ClipDocumentTooLargeError) return send(res, 413, fail(error.message));
       deps.warn?.(`clawsquads: The clip was not saved: ${formatErrorMessage(error)}`);
       return send(res, 500, fail(handlerError("The clip was not saved", error)));
     }

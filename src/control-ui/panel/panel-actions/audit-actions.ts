@@ -114,6 +114,7 @@ export async function runGradeSuggestionAction(
   }
   if (decision === "dismiss") {
     const updated = ledger.setGradeSuggestionStatus(gradeId, suggestionId, "dismissed");
+    if (!updated) return { ok: false, errors: ["This suggestion has already been decided."] };
     return { ok: true, decision, grade: updated };
   }
 
@@ -144,6 +145,7 @@ export async function runGradeSuggestionAction(
     });
     if (!res.ok) return res;
     const updated = ledger.setGradeSuggestionStatus(gradeId, suggestionId, "applied");
+    if (!updated) return { ok: false, errors: ["This suggestion has already been decided."] };
     return { ...res, decision, kind: suggestion.kind, member, grade: updated };
   }
 

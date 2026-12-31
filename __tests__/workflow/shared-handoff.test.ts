@@ -9,7 +9,7 @@ import { runSquadDoctor } from "../../src/squad/health/squad-doctor.js";
 import { buildBoardUpsert } from "../../src/workboard/board-spec.js";
 import { handoffFor, readAttachment, verifyAttachment } from "../../src/workboard/handoff.js";
 import { listBoardCards } from "../../src/host/host-port.js";
-import { artifactName, openShellHandoffIssues } from "../../src/workflow/artifacts.js";
+import { artifactName, openShellHandoffIssues, usesInternalHandoff } from "../../src/workflow/artifacts.js";
 import { buildWorkflowStepCardSpec, workflowCardKey } from "../../src/workflow/workflow-run.js";
 
 const parsed = parseSquadManifest({
@@ -171,11 +171,26 @@ describe("Workboard handoff", () => {
       (b: ReturnType<typeof cards>) => { b[1]!.status = "done"; },
       (b: ReturnType<typeof cards>) => { b[0]!.labels = []; },
       (b: ReturnType<typeof cards>) => { b[0]!.metadata.artifacts[0]!.url = "file:///private"; },
+      (b: ReturnType<typeof cards>) => { b[0]!.metadata.artifacts[0]!.url = "not-a-url"; },
     ]) {
       const board = cards();
       change(board);
-      expect(() => handoffFor(manifest, board, "child", worker)).toThrow();
+      const isMalformed = board[0]!.metadata.artifacts[0]?.url === "not-a-url";
+      expect(() => handoffFor(manifest, board, "child", worker)).toThrow(isMalformed ? /Pass workboard_complete an artifact/ : undefined);
     }
+  });
+
+  it("treats workflowEngine direct as internal only when no workflow overrides to another engine", () => {
+    const mixed = structuredClone(manifest);
+    mixed.sandbox = { enabled: false, backend: "docker" };
+    mixed.workflowEngine = "direct";
+    mixed.workflows = [
+      { id: "wf-direct", steps: [{ id: "s1", title: "S1", runner: "lead" }] },
+      { id: "wf-board", engine: "workboard", steps: [{ id: "s1", title: "S1", runner: "lead" }] },
+    ];
+    expect(usesInternalHandoff(mixed, {})).toBe(false);
+    expect(usesInternalHandoff(mixed, {}, mixed.workflows[0])).toBe(true);
+    expect(usesInternalHandoff(mixed, {}, mixed.workflows[1])).toBe(false);
   });
   it("checks the returned identity, text, encoding and byte count", () => {
     const result = { attachment: file, contentBase64: "SGVsbG8gc3F1YWQK" };

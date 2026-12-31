@@ -6,6 +6,7 @@ import { findUngradedCompletedRuns, registerWorkflowAuditService } from "../../s
 import { buildAuditEvidencePacket, buildWorkflowRunRecordFromBoard, runWorkflowAudit } from "../../src/audit/workflow-auditor.js";
 import { isCompatibleReturnedModel } from "../../src/runners/ask-model.js";
 import { compareWorkflowGrades } from "../../src/audit/workflow-trends.js";
+import { runGradeSuggestionAction } from "../../src/control-ui/panel/panel-actions/audit-actions.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { workflowCardKey } from "../../src/workflow/workflow-run.js";
@@ -167,6 +168,19 @@ describe("workflow-grades SQLite round-trip, auditor, trends, and scheduler", ()
 
     const updated = ledger.setGradeSuggestionStatus!(res.grade.id, "sug-1", "dismissed");
     expect(updated?.suggestions[0]?.status).toBe("dismissed");
+
+    // Simulate a concurrent decision winning on real SQLite between read and status update.
+    const racingLedger = Object.create(ledger) as typeof ledger;
+    racingLedger.setGradeSuggestionStatus = (gId, sId, status) => {
+      ledger.setGradeSuggestionStatus!(gId, sId, "applied");
+      return ledger.setGradeSuggestionStatus!(gId, sId, status);
+    };
+    const conflict = await runGradeSuggestionAction(
+      { run: async () => ({ code: 0, stdout: "", stderr: "" }), ledger: racingLedger } as never,
+      manifest,
+      { gradeId: res.grade.id, suggestionId: "sug-1", decision: "dismiss" },
+    );
+    expect(conflict).toEqual({ ok: false, errors: ["This suggestion has already been decided."] });
 
     const trend = compareWorkflowGrades([
       { ...res.grade, runNumber: 1, scoredAt: 1000, overallScore: 90, metrics: { ...res.grade.metrics, tokens: 1000, failed: 0 } },

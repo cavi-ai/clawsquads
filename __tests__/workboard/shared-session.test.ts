@@ -9,6 +9,7 @@ import { createInternalBoardPort } from "../../src/workboard/internal-board-stor
 import { assignSquadTask } from "../../src/workboard/squad-assign-tool.js";
 import { squadToolContext } from "../../src/workboard/squad-tool-context.js";
 import { workflowAssignGate } from "../../src/workflow/assign-gate.js";
+import { workflowCardKey, workflowCardLabels } from "../../src/workflow/workflow-run.js";
 import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
 import { baseSquads } from "../helpers/multi-team-squads.js";
 
@@ -72,6 +73,41 @@ it("rechecks the shared target's grant independently of the caller's grant", asy
   await request.requireApproval.onResolution("allow-once");
   expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toEqual([]);
   expect(await check(event, ctx)).toBeUndefined();
+});
+
+it("passes includeArchived and boardStateDir when checking workflow approval run numbers", async ({ onTestFinished }) => {
+  const { home, alpha } = baseSquads();
+  const stateDir = await makeTempDir("assign-gate-archived-");
+  const wf = { id: "ship", steps: [{ id: "publish", title: "Publish", runner: "alpha-dev", approval: { prompt: "Publish?" } }] };
+  const registry = await writeRegistry([home, { ...alpha, board: { adapter: "internal" }, workflows: [wf] }]);
+  const router = routerFor(registry);
+  const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
+  onTestFinished(() => ledger.close());
+  const board = createInternalBoardPort({ stateDir, run: openclawCliRunner() });
+  const created = await board.createCard({
+    boardId: alpha.id,
+    title: "Publish",
+    agentId: "alpha-dev",
+    status: "done",
+    idempotencyKey: workflowCardKey(alpha.id, "ship", 1, "publish"),
+    labels: workflowCardLabels(wf, "publish", false),
+  });
+  if (!created.ok) throw new Error(created.errors.join("; "));
+  const shown = await board.showCard(created.value.cardId);
+  if (!shown.ok || !shown.value) throw new Error("Expected created card on internal board");
+  const archived = await board.archiveCard({ id: created.value.cardId, expectedUpdatedAt: Number(shown.value.updatedAt) });
+  if (!archived.ok) throw new Error(archived.errors.join("; "));
+  const check = workflowAssignGate({
+    squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger, boardStateDir: stateDir,
+  });
+  const request = await check(
+    { toolName: "squad_assign", params: { member: "alpha-dev", workflow: "ship", step: "publish" } },
+    { sessionKey: `clawsquads:${alpha.id}:card:brief` },
+  );
+  if (!request || !("requireApproval" in request)) throw new Error("Expected approval prompt for run 2");
+  await request.requireApproval.onResolution("allow-once");
+  expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toMatchObject([{ workflow: "ship", run: 2, step: "publish", decision: "approved" }]);
 });
 
 it("keeps shared work on the authorized board through follow-up and recording", async ({ onTestFinished }) => {
