@@ -9,8 +9,10 @@ function workerLine(worker: SwarmWorker): string {
     worker.thinking ? `thinking \`${worker.thinking}\`` : undefined,
     `workspace \`${worker.workspace}\`${worker.readOnly ? " (read-only)" : ""}`,
     worker.skills.length ? `skills ${worker.skills.map((skill) => `\`${skill}\``).join(", ")}` : undefined,
+    worker.lanes?.length ? `domain lanes ${worker.lanes.map((lane) => `@${lane}`).join(" ")}` : undefined,
   ].filter(Boolean);
   const flow = [
+    worker.launchedBy ? `launched by ${worker.launchedBy}` : undefined,
     worker.waitsFor.length ? `waits for ${worker.waitsFor.join(" ")}` : undefined,
     worker.handoffs.length ? `hands off to ${worker.handoffs.join(" ")}` : undefined,
     worker.reportsTo ? `reports to ${worker.reportsTo}` : undefined,
@@ -21,6 +23,9 @@ function workerLine(worker: SwarmWorker): string {
 export function renderSwarmBrief(bundle: SwarmBundle): string {
   const { plan, workers, approvalSteps } = bundle;
   const gate = workers.find((worker) => worker.kind === "verifier");
+  const hasDomainOrchestrators = workers.some(
+    (worker) => Boolean(worker.launchedBy || (worker.kind === "specialist" && worker.lanes?.length && worker.steps.length)),
+  );
   const lines: string[] = [
     `# Swarm brief: ${plan.goal.title}`,
     "",
@@ -28,7 +33,7 @@ export function renderSwarmBrief(bundle: SwarmBundle): string {
     "",
     `Plan \`${plan.schema}\` · squad \`${plan.squadId}\`${plan.workflowId ? ` · workflow \`${plan.workflowId}\`` : ""} · run \`${plan.runId}\``,
     "",
-    `Lead: \`${plan.lead}\`. Keep the configured workspace and tool boundaries.${plan.workflowId ? " Start only workers with assigned tasks." : ""}`,
+    `Lead: \`${plan.lead}\`. Keep the configured workspace and tool boundaries.${hasDomainOrchestrators ? " Domain specialists launch and coordinate their owned profile lanes." : ""}${plan.workflowId ? " Start only workers with assigned tasks." : ""}`,
     "",
     "## Threads",
     "",

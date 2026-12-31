@@ -229,6 +229,101 @@ describe("swarm engine adapter", () => {
     expect(JSON.parse(fs.readFileSync(path.join(runDir, "workers.json"), "utf8")).workers.some((entry: { kind: string }) => entry.kind === "monitor")).toBe(true);
   });
 
+  it("exports 3-tier specialist-owned runtime profiles with launchedBy, lanes, and profiles.json entries", () => {
+    const root = tempShared();
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "media-3tier",
+      sharedDir: path.join(root, "shared"),
+      privateRoot: path.join(root, "private"),
+      coordinator: { id: "machine", role: "orchestrator" },
+      specialists: [
+        { id: "pac", role: "music director", domain: "music", tools: { allow: ["read", "sessions_spawn", "agents_wait"] } },
+        { id: "butcher", role: "visual director", domain: "visuals", tools: { allow: ["read", "sessions_spawn", "agents_wait"] } },
+      ],
+      ephemerals: [
+        { id: "music-pilot", purpose: "Pilot audio take", owner: "pac", domain: "music", tools: { allow: ["read"] } },
+        { id: "music-mix", purpose: "Mix and master stems", owner: "pac", domain: "music", tools: { allow: ["read"] } },
+        { id: "visual-shot", purpose: "Render moving shot", owner: "butcher", domain: "visuals", tools: { allow: ["read"] } },
+        { id: "visual-qa", purpose: "Verify temporal motion", owner: "butcher", domain: "visuals", tools: { allow: ["read"] } },
+        {
+          id: "music-notes",
+          purpose: "Private music notes",
+          owner: "pac",
+          domain: "music",
+          memory: "private",
+          tools: { allow: ["read", "write", "memory_search", "memory_get"] },
+        },
+        {
+          id: "visual-backed",
+          purpose: "Backed visual lane",
+          owner: "butcher",
+          domain: "visuals",
+          isolation: "backing",
+          tools: { allow: ["read"] },
+        },
+      ],
+      workflows: [
+        {
+          id: "music-video",
+          steps: [
+            { id: "brief", title: "Brief", runner: "machine" },
+            { id: "pilot-audio", title: "Pilot audio", runner: "pac", ephemeral: "music-pilot", needs: ["brief"] },
+            { id: "song-swarm", title: "Song swarm", runner: "pac", needs: ["pilot-audio"] },
+            { id: "visual-swarm", title: "Visual swarm", runner: "butcher", needs: ["brief"] },
+            { id: "qa", title: "Motion QA", runner: "butcher", ephemeral: "visual-qa", needs: ["visual-swarm"] },
+          ],
+        },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const manifest = parsed.manifest;
+    const workflow = manifest.workflows![0]!;
+
+    const json = adapter.exportSpec!(manifest, workflow);
+    const md = adapter.exportSpec!(manifest, workflow, { format: "markdown" });
+    if (!json.ok || !md.ok) throw new Error("unexpected 3-tier export failure");
+    const bundle = JSON.parse(json.spec.content);
+    const worker = (name: string) => bundle.workers.find((entry: { name: string }) => entry.name === name);
+    expect(worker("pac")).toMatchObject({ kind: "specialist", lanes: ["music-pilot", "music-mix"] });
+    expect(worker("butcher")).toMatchObject({ kind: "specialist", lanes: ["visual-shot", "visual-qa"] });
+    expect(worker("music-pilot")).toMatchObject({ kind: "profile", launchedBy: "@pac", reportsTo: "@pac" });
+    expect(worker("visual-qa")).toMatchObject({ kind: "profile", launchedBy: "@butcher", reportsTo: "@butcher" });
+    const profileNames = bundle.profiles.map((entry: { name: string }) => entry.name);
+    expect(profileNames).toEqual(expect.arrayContaining(["machine", "pac", "butcher", "music-pilot", "music-mix", "visual-shot", "visual-qa"]));
+    expect(profileNames).not.toContain("music-notes");
+    expect(profileNames).not.toContain("visual-backed");
+    expect(md.spec.content).toContain("Domain specialists launch and coordinate their owned profile lanes.");
+    expect(md.spec.content).toContain("domain lanes @music-pilot @music-mix");
+    expect(md.spec.content).toContain("launched by @pac");
+    expect(md.spec.content).toContain("launched by @butcher");
+
+    // Refuses wrong owner on step.ephemeral, direct runner on specialist-owned profile, private memory, and backing isolation.
+    const wrongOwner = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "butcher", ephemeral: "music-pilot" }],
+    });
+    expect(wrongOwner).toMatchObject({ ok: false, errors: [expect.stringContaining("Only pac can spawn music-pilot")] });
+
+    const directRunner = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "music-pilot" }],
+    });
+    expect(directRunner).toMatchObject({ ok: false, errors: [expect.stringContaining("must set runner to profile owner")] });
+
+    const privateStep = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "pac", ephemeral: "music-notes" }],
+    });
+    expect(privateStep).toMatchObject({ ok: false, errors: [expect.stringContaining("private workspace")] });
+
+    const backingStep = adapter.validate(manifest, {
+      ...workflow,
+      steps: [{ id: "bad", title: "Bad", runner: "butcher", ephemeral: "visual-backed" }],
+    });
+    expect(backingStep).toMatchObject({ ok: false, errors: [expect.stringContaining("private workspace")] });
+  });
+
   it("run refuses an invalid workflow without creating any directory", async () => {
     const sharedDir = tempShared();
     const manifest = swarmManifest(sharedDir);

@@ -4,6 +4,7 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import {
   effortToThinking,
+  ephemeralSpawnIssue,
   listFirstClassMembers,
   listProjects,
   thinkingToEffort,
@@ -14,6 +15,7 @@ import {
   type SquadWorkflowStep,
   type ThinkingLevel,
 } from "../manifest/squad-manifest.js";
+import { hasEphemeralBacking } from "../profiles/ephemeral/ephemeral-backing.js";
 import { findDuplicateStepIds } from "../manifest/step-ids.js";
 import { computeWaves, findDanglingNeeds } from "../squad/squad-workflow.js";
 import type { WorkflowEngineValidation } from "../workflow/engine-adapter.js";
@@ -47,6 +49,10 @@ export type SwarmWorker = {
   handoffs: string[];
   /** The standing member a profile lane reports back to, as an `@mention`. */
   reportsTo?: string;
+  /** The domain specialist that launches this profile lane, as an `@mention` (omitted when launched by the squad lead). */
+  launchedBy?: string;
+  /** Runtime profile lanes owned by a domain specialist that it may launch as helpers. */
+  lanes?: string[];
 };
 
 export type SwarmThread = { id: string; title: string; goal: string; tasks: string[]; domain?: string };
@@ -117,15 +123,27 @@ export function swarmExportRestrictions(manifest: SquadManifest, workflow?: Squa
     return ["A local-only squad must use a native workflow engine that can verify model routing."];
   }
   if (!workflow) return [];
+  const standing = new Map(listFirstClassMembers(manifest).map((member) => [member.id, member]));
   const profiles = new Map(manifest.ephemerals.map((profile) => [profile.id, profile]));
   return workflow.steps.flatMap((step) => {
     if (step.ephemeralMode === "context") {
       return [`step ${JSON.stringify(step.id)} requires a native workflow engine for its private context consultation`];
     }
     const profile = profiles.get(workerOf(step));
-    return profile?.memory === "private" || (profile?.owner && profile.owner !== manifest.coordinator.id)
-      ? [`step ${JSON.stringify(step.id)} needs its native profile owner or private workspace`]
-      : [];
+    if (!profile) return [];
+    if (profile.memory === "private" || hasEphemeralBacking(profile)) {
+      return [`step ${JSON.stringify(step.id)} needs its native profile owner or private workspace`];
+    }
+    if (step.ephemeral === profile.id) {
+      const spawnIssue = ephemeralSpawnIssue(profile, standing.get(step.runner));
+      return spawnIssue
+        ? [`step ${JSON.stringify(step.id)} cannot launch profile ${JSON.stringify(profile.id)}: ${spawnIssue}`]
+        : [];
+    }
+    if (step.runner === profile.id && profile.owner && profile.owner !== manifest.coordinator.id) {
+      return [`step ${JSON.stringify(step.id)} must set runner to profile owner ${JSON.stringify(profile.owner)} and ephemeral to ${JSON.stringify(profile.id)}`];
+    }
+    return [];
   });
 }
 
@@ -320,6 +338,11 @@ export function compileSwarmBundle(
     const checks = mine.flatMap((step) => (step.check ? [`${step.id}: ${step.check}`] : []));
     const terminal = !(handoffs.get(draft.name)?.length) && draft.name !== lead;
     const owner = owners.get(draft.name) ?? (draft.kind === "profile" ? ordered.find((step) => workerOf(step) === draft.name)?.runner : undefined);
+    const ownedLanes = draft.kind === "specialist"
+      ? manifest.ephemerals
+          .filter((profile) => profile.owner === draft.name && profile.memory !== "private" && !hasEphemeralBacking(profile))
+          .map((profile) => profile.id)
+      : [];
     return {
       ...draft,
       steps: mine.map((step) => step.id),
@@ -329,6 +352,8 @@ export function compileSwarmBundle(
       waitsFor: waitsFor.get(draft.name) ?? [],
       handoffs: handoffs.get(draft.name) ?? (terminal ? [`@${lead}`] : []),
       ...(draft.kind === "profile" && owner && owner !== draft.name ? { reportsTo: `@${owner}` } : {}),
+      ...(draft.kind === "profile" && owner && owner !== lead && owner !== draft.name ? { launchedBy: `@${owner}` } : {}),
+      ...(ownedLanes.length ? { lanes: ownedLanes } : {}),
     };
   });
   const roster = [...workers, ...gates];
@@ -363,6 +388,25 @@ export function compileSwarmBundle(
     steps,
   };
   const profiles: SwarmProfile[] = roster.map((worker) => profileFor(manifest, worker));
+  const profiledNames = new Set(profiles.map((profile) => profile.name));
+  for (const worker of workers) {
+    if (worker.kind !== "specialist" || !worker.steps.length || !worker.lanes?.length) continue;
+    for (const laneId of worker.lanes) {
+      if (profiledNames.has(laneId)) continue;
+      profiledNames.add(laneId);
+      const profile = manifest.ephemerals.find((entry) => entry.id === laneId);
+      if (!profile) continue;
+      profiles.push({
+        name: profile.id,
+        kind: "profile",
+        purpose: clip(profile.purpose, 120),
+        ...(profile.persona ? { persona: profile.persona } : {}),
+        ...(profile.owner ? { owner: profile.owner } : {}),
+        ...(profile.domain ? { domain: profile.domain } : {}),
+        ...(profile.runTimeoutSeconds !== undefined ? { runTimeoutSeconds: profile.runTimeoutSeconds } : {}),
+      });
+    }
+  }
   return {
     ok: true,
     bundle: {
