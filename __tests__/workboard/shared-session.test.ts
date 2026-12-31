@@ -21,16 +21,25 @@ it.for([
   ["agent:scout:clawsquads:alpha-team:card:brief", "allow-once", "revoked"],
 ] as const)("rechecks a session-only assignment for %s before recording %s (%s)", async ([sessionKey, decision, outcome], { onTestFinished }) => {
   const { home, alpha } = baseSquads();
+  const stateDir = await makeTempDir("assign-gate-");
+  const wf = { id: "ship", steps: [{ id: "publish", title: "Publish", runner: "alpha-dev", approval: { prompt: "Publish?" } }] };
   const registry = await writeRegistry([home, {
     ...alpha, board: { adapter: "internal" },
-    workflows: [{ id: "ship", steps: [{ id: "publish", title: "Publish", runner: "alpha-dev", approval: { prompt: "Publish?" } }] }],
+    workflows: [wf],
   }]);
   const router = routerFor(registry);
-  const ledger = openLedger(path.join(await makeTempDir("assign-gate-"), "ledger.sqlite"));
+  const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
   onTestFinished(() => ledger.close());
+  const board = createInternalBoardPort({ stateDir, run: openclawCliRunner() });
+  const seeded = await board.createCard({
+    boardId: alpha.id, title: "Publish", agentId: "alpha-dev", status: "blocked",
+    idempotencyKey: workflowCardKey(alpha.id, "ship", 1, "publish"),
+    labels: workflowCardLabels(wf, "publish", true),
+  });
+  if (!seeded.ok) throw new Error(seeded.errors.join("; "));
   const check = workflowAssignGate({
     squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
-    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger, boardStateDir: stateDir,
   });
   const event = { toolName: "squad_assign", params: { member: "alpha-dev", workflow: "ship", step: "publish" } };
   const request = await check(event, { sessionKey });
@@ -49,17 +58,26 @@ it.for([
 
 it("rechecks the shared target's grant independently of the caller's grant", async ({ onTestFinished }) => {
   const { home, alpha } = baseSquads();
+  const stateDir = await makeTempDir("assign-gate-shared-");
+  const wf = { id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish?" } }] };
   const registry = await writeRegistry([home, {
     ...alpha, board: { adapter: "internal" },
     sharedMembers: [...alpha.sharedMembers!, { id: "sage", homeSquad: home.id }],
-    workflows: [{ id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish?" } }] }],
+    workflows: [wf],
   }]);
   const router = routerFor(registry);
-  const ledger = openLedger(path.join(await makeTempDir("assign-gate-"), "ledger.sqlite"));
+  const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
   onTestFinished(() => ledger.close());
+  const board = createInternalBoardPort({ stateDir, run: openclawCliRunner() });
+  const seeded = await board.createCard({
+    boardId: alpha.id, title: "Publish", agentId: "sage", status: "blocked",
+    idempotencyKey: workflowCardKey(alpha.id, "ship", 1, "publish"),
+    labels: workflowCardLabels(wf, "publish", true),
+  });
+  if (!seeded.ok) throw new Error(seeded.errors.join("; "));
   const check = workflowAssignGate({
     squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
-    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger, boardStateDir: stateDir,
   });
   const ctx = { sessionKey: `agent:scout:clawsquads:${alpha.id}:card:brief` };
   const event = { toolName: "squad_assign", params: { member: "sage", workflow: "ship", step: "publish" } };
@@ -103,7 +121,7 @@ it("passes includeArchived and boardStateDir when checking workflow approval run
   });
   const request = await check(
     { toolName: "squad_assign", params: { member: "alpha-dev", workflow: "ship", step: "publish" } },
-    { sessionKey: `clawsquads:${alpha.id}:card:brief` },
+    { agentId: alpha.coordinator.id, sessionKey: `clawsquads:${alpha.id}:card:brief` },
   );
   if (!request || !("requireApproval" in request)) throw new Error("Expected approval prompt for run 2");
   await request.requireApproval.onResolution("allow-once");
@@ -113,15 +131,23 @@ it("passes includeArchived and boardStateDir when checking workflow approval run
 it("resolves consumer board workflows and budgets when an unassigned caller passes board for a shared member", async ({ onTestFinished }) => {
   const { home, alpha } = baseSquads();
   const stateDir = await makeTempDir("assign-gate-consumer-");
+  const wf = { id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish consumer?" } }] };
   const registry = await writeRegistry([home, {
     ...alpha,
     board: { adapter: "internal" },
     sharedMembers: [...alpha.sharedMembers!, { id: "sage", homeSquad: home.id }],
-    workflows: [{ id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish consumer?" } }] }],
+    workflows: [wf],
   }]);
   const router = routerFor(registry);
   const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
   onTestFinished(() => ledger.close());
+  const board = createInternalBoardPort({ stateDir, run: openclawCliRunner() });
+  const seeded = await board.createCard({
+    boardId: alpha.id, title: "Publish", agentId: "sage", status: "blocked",
+    idempotencyKey: workflowCardKey(alpha.id, "ship", 1, "publish"),
+    labels: workflowCardLabels(wf, "publish", true),
+  });
+  if (!seeded.ok) throw new Error(seeded.errors.join("; "));
   const check = workflowAssignGate({
     squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
     isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger, boardStateDir: stateDir,
@@ -133,6 +159,34 @@ it("resolves consumer board workflows and budgets when an unassigned caller pass
   if (!request || !("requireApproval" in request)) throw new Error("Expected consumer workflow approval prompt");
   await request.requireApproval.onResolution("allow-once");
   expect(ledger.listWorkflowApprovals({ squad: alpha.id })).toMatchObject([{ workflow: "ship", step: "publish", decision: "approved" }]);
+});
+
+it("refuses unauthorized consumer board fallback and non-starter fresh workflow approvals", async ({ onTestFinished }) => {
+  const { home, alpha } = baseSquads();
+  const stateDir = await makeTempDir("assign-gate-strict-");
+  const wf = { id: "ship", steps: [{ id: "publish", title: "Publish", runner: "sage", approval: { prompt: "Publish?" } }] };
+  const registry = await writeRegistry([
+    { ...home, workflows: [wf], board: { adapter: "internal" } },
+    { ...alpha, board: { adapter: "internal" }, sharedMembers: [{ id: "scout", homeSquad: home.id }], workflows: [wf] },
+  ]);
+  const router = routerFor(registry);
+  const ledger = openLedger(path.join(stateDir, "ledger.sqlite"));
+  onTestFinished(() => ledger.close());
+  const check = workflowAssignGate({
+    squadForMember: router.squadFor, squadForId: router.squadForId, squadIds: router.squadIds,
+    isAuthorizedConsumer: router.isAuthorizedConsumer, run: openclawCliRunner(), ledger, boardStateDir: stateDir,
+  });
+  // Unassigned caller asking for a board where sage is NOT authorized must never fall back to home's manifest.
+  expect(await check(
+    { toolName: "squad_assign", params: { member: "sage", board: alpha.id, workflow: "ship", step: "publish" } },
+    { sessionKey: "agent:other:main" },
+  )).toBeUndefined();
+  expect(ledger.listWorkflowApprovals({ squad: home.id })).toEqual([]);
+  // Non-coordinator member cannot pre-approve a brand-new run (no cards yet).
+  expect(await check(
+    { toolName: "squad_assign", params: { member: "sage", workflow: "ship", step: "publish" } },
+    { agentId: "sage", sessionKey: `agent:sage:clawsquads:${home.id}:card:brief` },
+  )).toBeUndefined();
 });
 
 it("keeps shared work on the authorized board through follow-up and recording", async ({ onTestFinished }) => {

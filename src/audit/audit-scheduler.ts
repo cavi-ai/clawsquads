@@ -5,15 +5,16 @@ import type { Ledger } from "../ledger/store.js";
 import { sampleFinishedBoardCards } from "../ledger/sampler.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { storedRevisions } from "../manifest/squad-history.js";
-import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
+import { listFirstClassMembers, listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import {
-  isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
+  readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard,
 } from "../workflow/workflow-run.js";
-import { runWorkflowAudit } from "./workflow-auditor.js";
+import { workflowRevisionTags } from "../workflow/workflow-revision.js";
+import { buildWorkflowRunRecordFromBoard, isFinishedAuditCard, recordedAuditRunFinish, runWorkflowAudit } from "./workflow-auditor.js";
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,19 +22,29 @@ const WEEK_MS = 7 * DAY_MS;
 
 type WorkflowRevision = { workflow: SquadWorkflow; ephemerals: ReadonlySet<string> };
 
-async function historicalWorkflows(squadId: string, manifestPath: string): Promise<Map<string, WorkflowRevision>> {
-  const history = new Map<string, WorkflowRevision>();
+async function historicalWorkflows(
+  squadId: string,
+  manifestPath: string,
+): Promise<{ revisions: Map<string, WorkflowRevision>; members: Set<string> }> {
+  const revisions = new Map<string, WorkflowRevision>();
+  const members = new Set<string>();
   for (const revision of await storedRevisions(manifestPath)) {
     try {
       const parsed = parseSquadManifest(JSON.parse(revision.text));
       if (!parsed.ok || parsed.manifest.id !== squadId) continue;
+      for (const member of listFirstClassMembers(parsed.manifest)) members.add(member.id);
       const ephemerals = new Set(parsed.manifest.ephemerals.map(({ id }) => id));
-      for (const workflow of listWorkflows(parsed.manifest)) history.set(workflowRevision(workflow), { workflow, ephemerals });
+      for (const id of ephemerals) members.add(id);
+      for (const workflow of listWorkflows(parsed.manifest)) {
+        const key = workflowRevision(workflow);
+        // storedRevisions is newest-first: keep the newest matching revision.
+        if (!revisions.has(key)) revisions.set(key, { workflow, ephemerals });
+      }
     } catch {
       // An unreadable revision cannot be used as evidence.
     }
   }
-  return history;
+  return { revisions, members };
 }
 
 export async function findUngradedCompletedRuns(
@@ -47,46 +58,45 @@ export async function findUngradedCompletedRuns(
   const workflows = new Map(listWorkflows(manifest).map((workflow) => [workflow.id, workflow]));
   const links = workflowCardLinks(manifest.id, boardCards);
   type StepCard = WorkflowBoardCard & { id: string };
-  const grouped = new Map<string, { workflow: SquadWorkflow; runNumber: number; cards: Map<string, StepCard> }>();
+  const grouped = new Map<string, { workflow: SquadWorkflow; runNumber: number; cards: Map<string, StepCard>; disqualified: boolean }>();
   for (const card of boardCards) {
-    if (typeof card.id !== "string" || isWorkflowApprovalHeld(card)) continue;
+    if (typeof card.id !== "string") continue;
     const link = links.get(card.id);
     if (!link || graded.get(link.workflow)?.has(link.run)) continue;
     const workflow = workflows.get(link.workflow);
-    if (!workflow || !(card.status === "done" || card.status === "review" || card.status === "blocked")) continue;
+    if (!workflow) continue;
     const key = `${workflow.id}:${link.run}`;
-    const group = grouped.get(key) ?? { workflow, runNumber: link.run, cards: new Map<string, StepCard>() };
-    group.cards.set(link.step, { id: card.id, labels: card.labels });
+    const group = grouped.get(key) ?? { workflow, runNumber: link.run, cards: new Map<string, StepCard>(), disqualified: false };
+    if (!isFinishedAuditCard(card) || group.cards.has(link.step)) {
+      group.disqualified = true;
+    } else {
+      group.cards.set(link.step, { id: card.id, labels: card.labels });
+    }
     grouped.set(key, group);
   }
 
   const pending: Array<{ workflow: SquadWorkflow; runNumber: number; finished: number }> = [];
-  let history: Map<string, WorkflowRevision> | undefined;
+  let history: { revisions: Map<string, WorkflowRevision>; members: Set<string> } | undefined;
   const current = new Map<string, string>();
   const currentEphemerals = new Set(manifest.ephemerals.map(({ id }) => id));
-  for (const { workflow: active, runNumber, cards } of grouped.values()) {
-    const revision = recordedWorkflowRevision([...cards.values()]);
+  for (const { workflow: active, runNumber, cards, disqualified } of grouped.values()) {
+    if (disqualified) continue;
+    const cardList = [...cards.values()];
+    const hasRevTag = cardList.some((card) => workflowRevisionTags(card).length > 0);
+    const revision = recordedWorkflowRevision(cardList);
+    if (hasRevTag && !revision) continue;
     if (!current.has(active.id)) current.set(active.id, workflowRevision(active));
     let workflow = active;
     let ephemerals: ReadonlySet<string> = currentEphemerals;
     if (revision && revision !== current.get(active.id)) {
       if (!manifestPath) continue;
       history ??= await historicalWorkflows(manifest.id, manifestPath);
-      const archived = history.get(revision);
+      const archived = history.revisions.get(revision);
       if (archived?.workflow.id !== active.id) continue;
       ({ workflow, ephemerals } = archived);
     }
-    const boardSteps = workflow.steps.filter((step) => !ephemerals.has(step.runner));
-    if (!boardSteps.length || cards.size !== boardSteps.length) continue;
-    let finished = 0;
-    const complete = boardSteps.every((step) => {
-      const card = cards.get(step.id);
-      const run = card && ledger.getRun(card.id);
-      if (!run) return false;
-      finished = Math.max(finished, run.completedAt ?? run.sampledAt);
-      return true;
-    });
-    if (complete) pending.push({ workflow, runNumber, finished });
+    const finished = recordedAuditRunFinish(ledger, workflow.steps, ephemerals, cards);
+    if (finished !== undefined) pending.push({ workflow, runNumber, finished });
   }
   return pending.sort((a, b) => a.finished - b.finished || a.runNumber - b.runNumber)
     .map(({ workflow, runNumber }) => ({ workflow, runNumber }));
@@ -163,8 +173,10 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         return { ok: false as const };
       });
       if (!board.ok || signal.aborted) return false;
-      sampleFinishedBoardCards(manifest, deps.ledger, board.cards, now, deps.registry);
-      const pending = await findUngradedCompletedRuns(manifest, deps.ledger, board.cards, history.graded, deps.manifestPathFor?.(manifest.id));
+      const manifestPath = deps.manifestPathFor?.(manifest.id);
+      const extraMembers = manifestPath ? (await historicalWorkflows(manifest.id, manifestPath)).members : undefined;
+      sampleFinishedBoardCards(manifest, deps.ledger, board.cards, now, deps.registry, extraMembers);
+      const pending = await findUngradedCompletedRuns(manifest, deps.ledger, board.cards, history.graded, manifestPath);
       const pendingKeys = new Set(pending.map((run) => `${manifest.id}:${run.workflow.id}:${run.runNumber}`));
       pruneFailedRunAt(currentMs, manifest.id, pendingKeys, history.graded);
       if (!pending.length || signal.aborted) return false;
@@ -178,14 +190,15 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         .filter(({ failedAt }) => currentMs - failedAt >= FAILED_RUN_BACKOFF_MS)
         .sort((a, b) => a.failedAt === b.failedAt ? 0 : a.failedAt - b.failedAt)[0];
       if (!next) return false;
+      const runRecord = buildWorkflowRunRecordFromBoard(manifest, next.workflow, deps.ledger, board.cards, next.runNumber);
+      if (!runRecord) return false;
       lastSquad = manifest.id;
       const result = await runWorkflowAudit(
         { run: deps.run, ledger: deps.ledger, registry: deps.registry, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway, signal },
         {
           manifest,
           workflow: next.workflow,
-          runNumber: next.runNumber,
-          boardCards: board.cards,
+          runRecord,
           trigger: audit.schedule === "after-run" ? "after-run" : "scheduled",
         },
       );

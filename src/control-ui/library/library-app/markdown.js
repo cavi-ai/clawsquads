@@ -10,11 +10,13 @@ export function renderInlineMarkdown(text, decorate) {
   for (var i = 0; i < out.length; i++) {
     if (i % 2 === 1 && i < out.length - 1) { out[i] = "<code>" + out[i] + "</code>"; continue; }
     if (i % 2 === 1) { out[i] = tick + out[i]; continue; }
+    var mark = "@@CS_TOK_";
+    while (out[i].indexOf(mark) !== -1) mark += "X";
     var tokens = [];
     var hold = function (html) {
       var id = tokens.length;
       tokens.push(html);
-      return "\u0000" + id + "\u0000";
+      return mark + id + "@@";
     };
     var s = out[i]
       .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, function (_m, target, label) {
@@ -27,21 +29,55 @@ export function renderInlineMarkdown(text, decorate) {
         return hold(inlineEmphasis(text) + ' <span class="dim">(' + href + ")</span>");
       });
     if (decorate) s = decorate(s, hold);
-    out[i] = inlineEmphasis(s).replace(/\u0000(\d+)\u0000/g, function (_m, idx) { return tokens[Number(idx)]; });
+    out[i] = inlineEmphasis(s).replace(new RegExp(mark + "(\\d+)@@", "g"), function (_m, idx) { return tokens[Number(idx)]; });
   }
   return out.join("");
 }
 /** A page body rendered for reading: frontmatter dropped, fenced code kept verbatim, headings,
  * bullet and numbered lists, block quotes, paragraphs. An image shows as its text and address. Every character is escaped before any tag is added, so a
  * page can never inject markup. Pure. */
-export function renderMarkdown(text, decorate) {
+export function renderMarkdown(text, decorate, options) {
   var renderInline = function (s) { return renderInlineMarkdown(s, decorate); };
+  var stripFrontmatter = !options || options.frontmatter !== false;
   var fence = String.fromCharCode(96, 96, 96);
-  // HTML comments are the wiki's own markers (openclaw:human:start and friends), never content.
-  var lines = String(text || "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  // HTML comments are stripped only outside fenced code blocks so code examples remain verbatim.
+  var source = String(text || "").replace(/\r\n/g, "\n");
+  var boundaries = new RegExp("^" + fence + "|<!--|-->", "gm");
+  var inFence = false;
+  var commentAt = -1;
+  var from = 0;
+  var cleaned = "";
+  var boundary;
+  while ((boundary = boundaries.exec(source))) {
+    if (commentAt !== -1) {
+      if (boundary[0] === "-->") {
+        cleaned += source.slice(from, commentAt);
+        from = boundaries.lastIndex;
+        commentAt = -1;
+      }
+    } else if (boundary[0] === fence) {
+      inFence = !inFence;
+    } else if (!inFence && boundary[0] === "<!--") {
+      commentAt = boundary.index;
+    }
+  }
+  var lines = (cleaned + source.slice(from, commentAt === -1 ? source.length : commentAt)).split("\n");
   var i = 0;
-  if (lines[0] === "---") {
-    for (var j = 1; j < lines.length; j++) if (lines[j] === "---") { i = j + 1; break; }
+  if (stripFrontmatter && lines[0] === "---") {
+    for (var j = 1; j < lines.length; j++) {
+      if (lines[j] !== "---") continue;
+      var block = lines.slice(1, j);
+      var hasKey = false;
+      var isYaml = true;
+      for (var k = 0; k < block.length; k++) {
+        var entry = block[k];
+        if (!entry.trim()) continue;
+        if (/^[A-Za-z0-9_.-]+\s*:/.test(entry)) hasKey = true;
+        else if (!/^\s+/.test(entry) && !/^-\s/.test(entry)) { isYaml = false; break; }
+      }
+      if (hasKey && isYaml) i = j + 1;
+      break;
+    }
   }
   var html = "";
   var para = [];

@@ -21,7 +21,8 @@ import { askModelForJson } from "../runners/ask-model.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
-import { readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
+import { isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
+import { workflowRevisionTags } from "../workflow/workflow-revision.js";
 import { selectImpartialAuditorModel, type AuditorSelection } from "./auditor-select.js";
 import { compareWorkflowGrades, type WorkflowGradeTrend } from "./workflow-trends.js";
 import { clipText } from "../values.js";
@@ -281,6 +282,28 @@ export type RunWorkflowAuditResult =
       errors: string[];
     };
 
+export function isFinishedAuditCard(card: WorkflowBoardCard): boolean {
+  return !isWorkflowApprovalHeld(card) && (card.status === "done" || card.status === "review" || card.status === "blocked");
+}
+
+export function recordedAuditRunFinish(
+  ledger: Ledger,
+  steps: SquadWorkflow["steps"],
+  ephemerals: ReadonlySet<string>,
+  cards: ReadonlyMap<string, { id: string }>,
+): number | undefined {
+  const boardSteps = steps.filter((step) => !ephemerals.has(step.runner));
+  if (!boardSteps.length || cards.size !== boardSteps.length) return undefined;
+  let finished = 0;
+  for (const step of boardSteps) {
+    const card = cards.get(step.id);
+    const run = card && ledger.getRun(card.id);
+    if (!run) return undefined;
+    finished = Math.max(finished, run.completedAt ?? run.sampledAt);
+  }
+  return finished;
+}
+
 export function buildWorkflowRunRecordFromBoard(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
@@ -344,8 +367,28 @@ export async function runWorkflowAudit(
       if (!board.ok) return { ok: false, errors: board.errors };
       cards = board.cards;
     }
+    const links = [...workflowCardLinks(params.manifest.id, cards)].filter(([, link]) => link.workflow === params.workflow.id);
+    const targetRun = params.runNumber ?? links.reduce((latest, [, link]) => Math.max(latest, link.run), 0);
+    const runLinks = new Map(links.filter(([, link]) => link.run === targetRun));
+    const runCards = cards.filter((card): card is WorkflowBoardCard & { id: string } =>
+      typeof card.id === "string" && runLinks.has(card.id));
+    const byStep = new Map<string, { id: string }>();
+    for (const card of runCards) {
+      const step = runLinks.get(card.id)!.step;
+      if (!isFinishedAuditCard(card) || byStep.has(step)) {
+        return { ok: false, errors: ["The selected run must have one finished card per board step to be graded."] };
+      }
+      byStep.set(step, card);
+    }
+    if (runCards.some((card) => workflowRevisionTags(card).length > 0) && !recordedWorkflowRevision(runCards)) {
+      return { ok: false, errors: ["The selected run has mixed or invalid workflow revision tags and cannot be graded."] };
+    }
     sampleFinishedBoardCards(params.manifest, deps.ledger, cards, deps.now ?? Date.now, deps.registry);
-    runRecord = buildWorkflowRunRecordFromBoard(params.manifest, params.workflow, deps.ledger, cards, params.runNumber);
+    const ephemerals = new Set(params.manifest.ephemerals.map(({ id }) => id));
+    if (runCards.length && recordedAuditRunFinish(deps.ledger, params.workflow.steps, ephemerals, byStep) === undefined) {
+      return { ok: false, errors: ["The selected run needs recorded results for every finished board step before it can be graded."] };
+    }
+    runRecord = buildWorkflowRunRecordFromBoard(params.manifest, params.workflow, deps.ledger, cards, targetRun);
   }
   if (!runRecord || runRecord.totals.tasks === 0) {
     return { ok: false, errors: [`No recorded step runs found for workflow ${JSON.stringify(params.workflow.id)}.`] };

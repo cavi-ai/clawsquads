@@ -5,12 +5,70 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ClawCommandResult } from "../../../src/runners/claws-add-runner.js";
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
+import { openLedger } from "../../../src/ledger/store.js";
+import { createInternalBoardPort } from "../../../src/workboard/adapters/index.js";
+import { workflowCardKey, workflowCardLabels } from "../../../src/workflow/workflow-run.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { manifest, ok, fail, ledgerRoots, harness, deps } from "../../helpers/panel-actions-harness.js";
 
 afterEach(async () => {
   vi.unstubAllEnvs();
   while (ledgerRoots.length) await fs.rm(ledgerRoots.pop()!, { recursive: true, force: true });
+});
+
+it("keeps held gates on the workflow cancellation path, including retries after a partial archive", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-cancel-"));
+  ledgerRoots.push(root);
+  vi.stubEnv("OPENCLAW_STATE_DIR", root);
+  const ledger = openLedger(":memory:");
+  const team = manifest();
+  const flow = { id: "cancel", steps: [
+    { id: "gate", title: "Gate", runner: "member-one", approval: { prompt: "Continue?" } },
+    { id: "build", title: "Build", runner: "member-one", needs: ["gate"] },
+  ] };
+  team.workflows = [flow];
+  let now = 10;
+  const board = createInternalBoardPort({ stateDir: root, now: () => ++now });
+  try {
+    const card = async (step: "gate" | "build", parents: string[]) => {
+      const held = step === "gate";
+      const created = await board.createCard({
+        boardId: team.id, agentId: "member-one", priority: "normal", title: step, parents,
+        status: held ? "blocked" : "scheduled", labels: workflowCardLabels(flow, step, held),
+        idempotencyKey: workflowCardKey(team.id, flow.id, 1, step),
+      });
+      if (!created.ok) throw new Error(created.errors.join(", "));
+      return created.value.cardId;
+    };
+    const gate = await card("gate", []);
+    const build = await card("build", [gate]);
+    const snapshot = await board.showCard(gate);
+    if (!snapshot.ok) throw new Error(snapshot.errors.join(", "));
+    const expectedUpdatedAt = Number(snapshot.value.updatedAt);
+    expect(Number.isSafeInteger(expectedUpdatedAt)).toBe(true);
+    const archiveCard = vi.fn(board.archiveCard);
+    const { deps } = harness({ ledger, workboard: { ...board, archiveCard } }, team);
+    const branch = {
+      cardId: gate, squad: team.id, project: "site", member: "member-one", title: "Gate",
+      repo: root, branch: "gate", base: "main", worktree: root, state: "open" as const,
+      comments: [], files: [], createdAt: 1, updatedAt: 1,
+    };
+    ledger.saveCardBranch(branch);
+    const discarded = await runPanelAction(deps, "review-discard", { cardId: gate, confirm: true });
+    expect(discarded).toMatchObject({ ok: false, errors: [expect.stringContaining("workflow")] });
+    expect(archiveCard).not.toHaveBeenCalled();
+    expect(ledger.listCardBranches({ squad: team.id, cardId: gate })[0]?.state).toBe("open");
+    ledger.saveCardBranch({ ...branch, state: "discarded" });
+    archiveCard.mockImplementationOnce(board.archiveCard).mockResolvedValueOnce({ ok: false, errors: ["revision conflict"] });
+    const cancel = (revision: number) => runPanelAction(deps, "card-cancel", { cardId: gate, expectedUpdatedAt: revision });
+    expect(await cancel(expectedUpdatedAt)).toMatchObject({ ok: false, errors: ["step build: revision conflict"] });
+    expect(await cancel(expectedUpdatedAt + 1)).toMatchObject({ ok: false });
+    expect(await cancel(expectedUpdatedAt)).toMatchObject({ ok: true, archived: true, archivedDependents: ["build"] });
+    expect(await board.listCards(team.id, { includeArchived: false })).toMatchObject({ ok: true, value: [] });
+    expect(archiveCard.mock.calls.map(([args]) => args.id)).toEqual([gate, build, build]);
+  } finally {
+    ledger.close();
+  }
 });
 
 /** The gateway envelope `openclaw agent --json` prints, carrying `reply` as the agent's JSON text —

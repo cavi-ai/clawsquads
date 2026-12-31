@@ -522,12 +522,12 @@ export function removeLiveCard(id) {
   if (!cards || !cards.ok || !cards.data || !Array.isArray(cards.data.list)) return;
   cards.data.list = cards.data.list.filter(function (row) { return row && row.id !== id; });
 }
-export function cardCancelButton(id, status, small, approvalRevision) {
+export function cardCancelButton(id, status, small, cardRevision) {
   if (status === "done") return "";
   var busy = !!(state.cardCancelBusy && state.cardCancelBusy[id]);
   var running = status === "running";
   var intent = running ? ' data-archive-running title="Remove from the board. The run may continue."' : "";
-  if (Number.isSafeInteger(approvalRevision)) intent += ' data-approval-revision="' + approvalRevision + '"';
+  if (Number.isSafeInteger(cardRevision)) intent += ' data-card-revision="' + cardRevision + '"';
   var label = running ? (busy ? "Archiving…" : "Archive") : (busy ? "Cancelling…" : "Cancel");
   return '<button type="button" class="btn ghost c-cancel' + (small ? " sm" : "") + '" data-card-cancel="' + esc(id) + '"' + intent + (busy ? " disabled" : "") + ">" + label + "</button>";
 }

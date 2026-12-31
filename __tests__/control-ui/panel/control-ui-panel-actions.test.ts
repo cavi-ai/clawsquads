@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClawCommandResult } from "../../../src/runners/claws-add-runner.js";
 import type { SetMemberIdentityResult } from "../../../src/runners/identity-set.js";
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
-import { WORKFLOW_APPROVAL_LABEL, workflowStepLabel } from "../../../src/workflow/workflow-run.js";
+import { WORKFLOW_APPROVAL_LABEL, workflowCardKey, workflowCardLabels, workflowStepLabel } from "../../../src/workflow/workflow-run.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { laneLine } from "../../../src/squad/squad-workflow.js";
 import { manifest, ok, fail, ledgerRoots, harness, deps, boardList } from "../../helpers/panel-actions-harness.js";
@@ -668,6 +668,26 @@ describe("runPanelAction: card-cancel", () => {
         comments: [], files: [], createdAt: 1, updatedAt: 1,
       });
       expect(await runPanelAction(deps, "card-cancel", { cardId: "c-branch" })).toEqual({ ok: false, errors: ["This card has an unmerged branch. Use Discard branch to remove it and its worktree."] });
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("archives stale-revision held gates and advanced-status cards carrying the approval label", async () => {
+    const team = manifest();
+    const workflow = team.workflows![0]!;
+    workflow.steps[0]!.approval = { prompt: "Continue?" };
+    const metadata = { automation: { idempotencyKey: workflowCardKey(team.id, workflow.id, 1, "plan") } };
+    const staleCard = { id: "c-stale", status: "todo", updatedAt: 10, labels: [WORKFLOW_APPROVAL_LABEL, "clawsquads:v:" + "0".repeat(24)], metadata };
+    const reviewCard = { id: "c-adv", status: "review", updatedAt: 11, labels: workflowCardLabels(workflow, "plan", true), metadata };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>()
+      .mockResolvedValueOnce(boardList(staleCard)).mockResolvedValueOnce(ok("{}"))
+      .mockResolvedValueOnce(boardList(reviewCard)).mockResolvedValueOnce(ok("{}"));
+    const ledger = openLedger(":memory:");
+    const { deps } = harness({ run, ledger }, team);
+    try {
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-stale" })).toEqual({ ok: true, cardId: "c-stale", archived: true });
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-adv" })).toEqual({ ok: true, cardId: "c-adv", archived: true });
     } finally {
       ledger.close();
     }

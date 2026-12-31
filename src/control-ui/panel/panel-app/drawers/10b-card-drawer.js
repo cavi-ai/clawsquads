@@ -41,8 +41,12 @@ function formatInlineBriefText(raw) {
   return renderInlineMarkdown(raw, decorateBriefTokens);
 }
 function decorateBriefTokens(escaped, hold) {
-  var tokenRe = /(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
-  return escaped.replace(/ -&gt; /g, " → ").replace(tokenRe, function (match, ephRef, agentRef, absPath, relPath, fileName, _tool, offset, source) {
+  var tokenRe = /(https?:\/\/[^\s<>"')\]}]+)|(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
+  return escaped.replace(/ -&gt; /g, " → ").replace(tokenRe, function (match, bareUrl, ephRef, agentRef, absPath, relPath, fileName, _tool, offset, source) {
+    if (bareUrl) {
+      var cleanUrl = bareUrl.replace(/[*.,;:!?]+$/, "");
+      return hold(cleanUrl) + bareUrl.slice(cleanUrl.length);
+    }
     var trimmed = match.replace(/\.+$/, "");
     var trail = match.slice(trimmed.length);
     if (ephRef) {
@@ -192,8 +196,8 @@ function renderBriefBody(text) {
   var jsonHtml = renderJsonBrief(text);
   if (jsonHtml) return jsonHtml;
   var hasMarkdown = /(?:^|\n)(?:#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s|>|```)|\n\n/.test(text);
-  if (hasMarkdown || text.length <= 160) return renderMarkdown(text, decorateBriefTokens);
-  return renderLabeledBrief(text) || renderMarkdown(text, decorateBriefTokens);
+  if (hasMarkdown || text.length <= 160) return renderMarkdown(text, decorateBriefTokens, { frontmatter: false });
+  return renderLabeledBrief(text) || renderMarkdown(text, decorateBriefTokens, { frontmatter: false });
 }
 /** The card's brief: its formatted words, then what the step spawns, reads, writes and checks, one row each. "" for a card with no notes. */
 function cardBriefMarkup(c) {
@@ -285,8 +289,8 @@ export function renderCardDrawer() {
     cardApprovalMarkup(c, now) +
     (beat ? '<p class="cbeat"><i></i>' + esc(beat) + "</p>" : "") +
     (refused ? '<p class="warn">' + esc(refused) + '</p><div class="row"><button type="button" class="btn ghost sm" data-copy="' + esc(bindSettingName(c.agentId)) + '">Copy setting name</button></div>' : "") +
-    (c.answer ? '<section class="csec"><div class="lbl">What ' + esc(name) + ' said</div><div class="canswer' + answerTone + ' cprose">' + renderMarkdown(c.answer) + "</div></section>" : "") +
-    (c.summary && c.summary !== c.answer ? '<section class="csec"><div class="lbl">Workboard result</div><div class="canswer' + answerTone + ' cprose">' + renderMarkdown(c.summary) + "</div></section>" : "") +
+    (c.answer ? '<section class="csec"><div class="lbl">What ' + esc(name) + ' said</div><div class="canswer' + answerTone + ' cprose">' + renderMarkdown(c.answer, undefined, { frontmatter: false }) + "</div></section>" : "") +
+    (c.summary && c.summary !== c.answer ? '<section class="csec"><div class="lbl">Workboard result</div><div class="canswer' + answerTone + ' cprose">' + renderMarkdown(c.summary, undefined, { frontmatter: false }) + "</div></section>" : "") +
     (guard ? '<section class="csec">' + guard + "</section>" : "") +
     (loaded ? cardBriefMarkup(c) : failed || progressMarkup("card", "Loading the rest", true)) +
     (buttons ? '<div class="cact">' + buttons + "</div>" : "") +
