@@ -551,15 +551,21 @@ async function decideWorkflowGate(
         dependents.set(id, dependent);
       }
       const targets = [{ stepId: step.id, cardId: card.id }, ...Array.from(dependents, ([stepId, card]) => ({ stepId, cardId: card.id })), ...discardOnly];
+      let needsDiscardConfirmation = false;
       for (const target of targets) {
         const branch = ledger.listCardBranches({ squad: manifest.id, cardId: target.cardId })[0];
         if (branch?.state === "merged") return fail(`Step ${target.stepId}: The branch has already merged; there is nothing to cancel.`);
-        if (args.confirm !== true && branch && branch.state !== "discarded") return discardConfirmationRequired();
+        if (args.confirm !== true && branch && branch.state !== "discarded") {
+          needsDiscardConfirmation = true;
+          break;
+        }
       }
-      if (held && manifest.modelRouting !== "local-only") {
+      // A caller with a prompt resolver may submit a cancellation only after discard confirmation.
+      if (held && manifest.modelRouting !== "local-only" && (!needsDiscardConfirmation || !deps.resolveWorkflowPrompt)) {
         const submitted = await submitPendingDecision(deps, manifest.id, held, false);
         if (submitted) return submitted;
       }
+      if (needsDiscardConfirmation) return discardConfirmationRequired();
       return await cancelHeldGateAndDependents(
         port, dependents, step.id, binding.run, card.id, updatedAt,
         { file, key, gateArchived: card.archived },

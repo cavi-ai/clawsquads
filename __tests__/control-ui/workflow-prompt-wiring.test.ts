@@ -8,14 +8,19 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
+import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { registerSquadGatewayMethods, type SquadGatewayMethodDeps } from "../../src/control-ui/gateway-methods.js";
 import { registerControlUiPanel } from "../../src/control-ui/register.js";
+import { cliGitPort } from "../../src/host/git-port.js";
 import type { Ledger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { bindingFor } from "../../src/notifications.js";
+import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
 import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-runner.js";
+import type { PendingWorkflowApproval } from "../../src/workflow/workflow-run.js";
 import { testLedger } from "../helpers/live-data-fixtures.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
+import { makeRepo, removeAll } from "../host/git-repo.js";
 
 const tempRoots: string[] = [];
 afterEach(async () => {
@@ -120,6 +125,49 @@ describe("resolveWorkflowPrompt boundary", () => {
     expect(resolveWorkflowPrompt).not.toHaveBeenCalled();
     expect(await loadDirectWorkflowRun(manifest.id, runId)).toMatchObject({ status: "needs_approval", pendingApproval: { stepId } });
     ledger.close();
+  });
+
+  it("refuses Gateway cancellation before offering to discard a branch owned by an active approval", async ({ onTestFinished }) => {
+    const manifest = squad("desk-workboard");
+    manifest.board = { adapter: "internal" };
+    manifest.workflows![0]!.engine = "workboard";
+    const ledger = testLedger();
+    const repos: string[] = [];
+    onTestFinished(() => {
+      ledger.close();
+      removeAll(repos);
+    });
+    const workboard = createInternalBoardPort({ run: hostRun });
+    const { api, call } = capturingApi();
+    registerSquadGatewayMethods(api, gatewayDeps(manifest, ledger, {
+      getLive: (team) => buildLiveData(team, {}, { run: hostRun, workboard }),
+    }));
+
+    const start = { squadId: manifest.id, workflowId: "ship", engine: "workboard" };
+    expect(await call("clawsquads.workflow.start", start)).toMatchObject({ ok: true });
+    const status = await call("clawsquads.squad.status", { squadId: manifest.id });
+    const { squad: { pendingApprovals: [gate] } } = status.payload as { squad: { pendingApprovals: PendingWorkflowApproval[] } };
+    if (!gate) throw new Error("Workboard did not hold the approval gate");
+    const repo = makeRepo(repos);
+    const branch = "squad/desk-workboard-lead/ship";
+    const added = await cliGitPort().addCard({ repo, folder: repo, branch, base: "main" });
+    if (!added.ok) throw new Error(added.errors.join("; "));
+    ledger.saveCardBranch({
+      cardId: gate.cardId, squad: manifest.id, project: "ship", member: manifest.coordinator.id, title: gate.title,
+      repo, branch, base: "main", worktree: added.value.worktree, state: "open", comments: [], files: [], createdAt: 1, updatedAt: 1,
+    });
+    const prompts = ledger.notificationState()!;
+    const binding = bindingFor(manifest.id, gate);
+    const now = Date.now();
+    expect(prompts.reserve(binding, now + 60_000, now)).toBe(true);
+    prompts.accepted(binding, "plugin:ship", now);
+
+    const cancel = { ...start, ...gate, cancel: true };
+    const refusal = { ok: false, payload: undefined, error: { code: "INVALID_REQUEST", message: "Resolve the active request in OpenClaw." } };
+    expect(await call("clawsquads.workflow.approve", cancel)).toEqual(refusal);
+    expect(await call("clawsquads.workflow.approve", { ...cancel, confirm: true })).toEqual(refusal);
+    expect(ledger.listCardBranches({ cardId: gate.cardId })[0]?.state).toBe("open");
+    await expect(fs.stat(added.value.worktree)).resolves.toBeDefined();
   });
 });
 
