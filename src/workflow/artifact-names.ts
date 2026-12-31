@@ -1,11 +1,10 @@
 import path from "node:path";
 import type { SquadManifest, SquadWorkflowStep } from "../manifest/squad-manifest.js";
+import { relativeArtifactPath } from "../tab-rules/workflow-path-repair.js";
 
 /** Names are relative to the team root, including paths prefixed with that root. */
 export function artifactName(manifest: SquadManifest, value: string): string | undefined {
-  const root = manifest.sandbox.enabled ? manifest.sharedMount : manifest.sharedDir;
-  const prefix = root.endsWith("/") ? root : root + "/";
-  const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  const name = relativeArtifactPath(manifest, value);
   if (/[:\\\u0000-\u001f\u007f]/.test(name) || name.split("/").some((part) => !part || part.startsWith("."))) return undefined;
   return name;
 }

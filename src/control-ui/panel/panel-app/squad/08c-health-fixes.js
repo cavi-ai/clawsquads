@@ -5,194 +5,10 @@ import { renderStaffingCheckItems, renderSyncBlock, staffingChecksModel, teamChe
 import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
 import { post, toast } from "../core/11-read-form.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
+import { planWorkflowPathRepair } from "../../../../tab-rules/workflow-path-repair.js";
+import { approveWorkflowProposal } from "../workflows/07b-render-workflow-proposal-review.js";
 
 var PROSE_SKILL_REF_RE = /[\w./@-]+\/SKILL\.md\b|[\w./@-]+\.skill\b/gi;
-var URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
-var DRIVE_OR_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,}:\//i;
-var NOTE_PATH_RE = /(?:^|[\s([`"'])([\w.<>/@~%+:\\-]+)/g;
-var STATIC_BRIEF_RE = /(?:^|[-_/])(brief|runner|protocol|answer|guide|rules)/i;
-
-function workflowSharedRoots(manifest) {
-  if (!manifest) return [];
-  var roots = [];
-  if (manifest.sharedDir) roots.push(String(manifest.sharedDir));
-  if (manifest.sandbox && manifest.sandbox.enabled && manifest.sharedMount) roots.push(String(manifest.sharedMount));
-  return roots;
-}
-
-function isTempWorkflowPath(raw, roots) {
-  var value = String(raw || "").trim();
-  if (!value || URL_SCHEME_RE.test(value) || DRIVE_OR_SCHEME_RE.test(value)) return false;
-  var relative = value;
-  var parts = value.split(/[/\\]+/);
-  if (parts.indexOf("..") === -1) {
-    var list = Array.isArray(roots) ? roots : [];
-    for (var i = 0; i < list.length; i++) {
-      var prefix = String(list[i] || "").replace(/[/\\]+$/, "");
-      if (prefix && (value === prefix || value.indexOf(prefix + "/") === 0 || value.indexOf(prefix + "\\") === 0)) {
-        relative = value.slice(prefix.length);
-        break;
-      }
-    }
-  }
-  var segs = relative.split(/[/\\]+/);
-  for (var s = 0; s < segs.length; s++) {
-    var low = segs[s].toLowerCase();
-    if (low === "tmp" || low === ".tmp") return true;
-  }
-  return false;
-}
-
-function findTempNoteRefs(text, roots) {
-  if (!text) return [];
-  var re = new RegExp(NOTE_PATH_RE.source, "g");
-  var seen = Object.create(null);
-  var out = [];
-  var match;
-  while ((match = re.exec(String(text))) !== null) {
-    var ref = match[1].replace(/[.,;:!?]+$/, "");
-    var stripped = ref.replace(/[/\\]+$/, "");
-    var sep = Math.max(stripped.lastIndexOf("/"), stripped.lastIndexOf("\\"));
-    if (sep >= 0 && isTempWorkflowPath(stripped.slice(0, sep), roots) && !seen[ref]) {
-      seen[ref] = true;
-      out.push(ref);
-    }
-  }
-  return out;
-}
-
-function durableWorkflowPath(raw, kind) {
-  var value = String(raw || "").trim();
-  var trailing = /[/\\]$/.test(value) ? "/" : "";
-  var norm = value.replace(/\\/g, "/").replace(/\/+$/, "");
-  var segs = norm.split("/").filter(Boolean);
-  var lastTmp = -1;
-  for (var i = 0; i < segs.length; i++) {
-    var low = segs[i].toLowerCase();
-    if (low === "tmp" || low === ".tmp") lastTmp = i;
-  }
-  var tail = lastTmp >= 0 ? segs.slice(lastTmp + 1) : segs;
-  var clean = tail.filter(function (seg) { return seg && seg !== "." && seg !== ".."; });
-  if (!clean.length) clean = ["artifact"];
-  if (clean[0] === "runs" || clean[0] === "briefs" || clean[0] === "inputs") {
-    return clean.join("/") + trailing;
-  }
-  var bucket = kind === "output" ? "runs" : (STATIC_BRIEF_RE.test(clean.join("/")) ? "briefs" : "inputs");
-  return bucket + "/" + clean.join("/") + trailing;
-}
-
-function rewriteTempRefsInText(text, roots, producerMap) {
-  var refs = findTempNoteRefs(text, roots);
-  if (!refs.length) return { text: text, count: 0 };
-  refs.sort(function (a, b) { return b.length - a.length; });
-  var next = String(text);
-  for (var i = 0; i < refs.length; i++) {
-    var ref = refs[i];
-    var replacement = producerMap[ref] || durableWorkflowPath(ref, "input");
-    next = next.split(ref).join(replacement);
-  }
-  return { text: next, count: refs.length };
-}
-
-function dedupeStrings(list) {
-  var seen = Object.create(null);
-  var out = [];
-  for (var i = 0; i < list.length; i++) {
-    var item = list[i];
-    if (seen[item]) continue;
-    seen[item] = true;
-    out.push(item);
-  }
-  return out;
-}
-
-function rewriteWorkflowTempPaths(manifest, targetId) {
-  var roots = workflowSharedRoots(manifest);
-  var changed = 0;
-  var rewrites = 0;
-  if (targetId === "*" && manifest.workflowsDir && isTempWorkflowPath(manifest.workflowsDir)) {
-    delete manifest.workflowsDir;
-    changed += 1;
-    rewrites += 1;
-  }
-  var workflows = Array.isArray(manifest.workflows) ? manifest.workflows : [];
-  for (var wi = 0; wi < workflows.length; wi++) {
-    var wf = workflows[wi];
-    if (!wf || (targetId !== "*" && wf.id !== targetId)) continue;
-    var wfChanged = false;
-    if (wf.dir && isTempWorkflowPath(wf.dir)) {
-      delete wf.dir;
-      wfChanged = true;
-      rewrites += 1;
-    }
-    var steps = Array.isArray(wf.steps) ? wf.steps : [];
-    var producerMap = Object.create(null);
-    for (var o = 0; o < steps.length; o++) {
-      var oStep = steps[o];
-      if (!oStep || !Array.isArray(oStep.outputs)) continue;
-      var nextOut = [];
-      var outChanged = false;
-      for (var oi = 0; oi < oStep.outputs.length; oi++) {
-        var rawOut = String(oStep.outputs[oi] || "");
-        var keyOut = rawOut.trim();
-        if (isTempWorkflowPath(keyOut, roots)) {
-          var mappedOut = producerMap[keyOut] || durableWorkflowPath(keyOut, "output");
-          producerMap[keyOut] = mappedOut;
-          nextOut.push(mappedOut);
-          outChanged = true;
-          rewrites += 1;
-        } else {
-          nextOut.push(rawOut);
-        }
-      }
-      if (outChanged) {
-        oStep.outputs = dedupeStrings(nextOut);
-        wfChanged = true;
-      }
-    }
-    for (var s = 0; s < steps.length; s++) {
-      var step = steps[s];
-      if (!step) continue;
-      if (Array.isArray(step.inputs)) {
-        var nextIn = [];
-        var inChanged = false;
-        for (var ii = 0; ii < step.inputs.length; ii++) {
-          var rawIn = String(step.inputs[ii] || "");
-          var keyIn = rawIn.trim();
-          if (isTempWorkflowPath(keyIn, roots)) {
-            nextIn.push(producerMap[keyIn] || durableWorkflowPath(keyIn, "input"));
-            inChanged = true;
-            rewrites += 1;
-          } else {
-            nextIn.push(rawIn);
-          }
-        }
-        if (inChanged) {
-          step.inputs = dedupeStrings(nextIn);
-          wfChanged = true;
-        }
-      }
-      if (typeof step.notes === "string") {
-        var notesFix = rewriteTempRefsInText(step.notes, roots, producerMap);
-        if (notesFix.count > 0) {
-          step.notes = notesFix.text;
-          rewrites += notesFix.count;
-          wfChanged = true;
-        }
-      }
-      if (typeof step.check === "string") {
-        var checkFix = rewriteTempRefsInText(step.check, roots, producerMap);
-        if (checkFix.count > 0) {
-          step.check = checkFix.text;
-          rewrites += checkFix.count;
-          wfChanged = true;
-        }
-      }
-    }
-    if (wfChanged) changed += 1;
-  }
-  return { changed: changed, rewrites: rewrites };
-}
 
 function normalizeSkillRef(ref) {
   return String(ref || "").trim().replace(/^\.\//, "");
@@ -282,13 +98,13 @@ export function buildHealthFixManifest(manifest, fixKind, targetId) {
   if (!manifest) {
     return { error: "Squad manifest is unavailable." };
   }
-  var next = JSON.parse(JSON.stringify(manifest));
   if (fixKind === "fix-workflow-tmp") {
-    var wfFix = rewriteWorkflowTempPaths(next, targetId);
+    var wfFix = planWorkflowPathRepair(manifest, targetId);
     if (!wfFix.rewrites) return { error: "No temporary workflow paths were found." };
     var wfSummary = "Rewrote " + wfFix.rewrites + " temporary workflow " + (wfFix.rewrites === 1 ? "path" : "paths") + " into durable workflow folders.";
-    return { manifest: next, summary: wfSummary, changed: wfFix.changed };
+    return { manifest: wfFix.manifest, summary: wfSummary, changed: wfFix.changed };
   }
+  var next = JSON.parse(JSON.stringify(manifest));
   if (!Array.isArray(next.ephemerals)) {
     return { error: "Squad manifest is unavailable." };
   }
@@ -533,22 +349,30 @@ export function renderStaffingHealthView() {
 }
 
 /** Runs one 1-click Staffing & Health manifest fix (`<fixKind>:<targetId>`). */
-export async function runHealthFix(spec) {
+export async function runHealthFix(spec, inDrawer) {
   if (state.healthFixBusy) return;
   var raw = String(spec || "");
   var sep = raw.indexOf(":");
   if (sep < 1) return;
   var fixKind = raw.slice(0, sep);
   var targetId = raw.slice(sep + 1);
+  var repair = fixKind === "fix-workflow-tmp";
+  if (repair && inDrawer && state.add === "workflow" && state.workflowProposal) {
+    await approveWorkflowProposal(true);
+    return;
+  }
   var built = buildHealthFixManifest(SNAPSHOT.manifest, fixKind, targetId);
   if (built.error) {
     toast(built.error, "err");
     return;
   }
-  var errSlot = state.errorsAt || "staffing";
+  var errSlot = inDrawer ? "drawer" : "staffing";
   state.healthFixBusy = true;
   render();
-  var body = await post("/plugins/clawsquads/panel/manifest", { nonce: SNAPSHOT.nonce, manifest: built.manifest }, errSlot);
+  var save = repair
+    ? { nonce: SNAPSHOT.nonce, manifest: SNAPSHOT.manifest, repairWorkflowPaths: targetId }
+    : { nonce: SNAPSHOT.nonce, manifest: built.manifest };
+  var body = await post("/plugins/clawsquads/panel/manifest", save, errSlot);
   state.healthFixBusy = false;
   if (!body || !body.ok) {
     render();

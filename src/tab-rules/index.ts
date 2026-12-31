@@ -6,6 +6,7 @@ import { EDIT_MODEL_RULES } from "./edit-model.js";
 import { GRAPH_LAYOUT_RULES } from "./graph-layout.js";
 import { MEMBER_RUNTIME_RULES } from "./member-runtime.js";
 import { WORKFLOW_WAVES_RULES } from "./workflow-waves.js";
+import { WORKFLOW_PATH_REPAIR_RULES } from "./workflow-path-repair.js";
 
 type TabConstant = string | number | boolean | null | RegExp | readonly unknown[] | { readonly [key: string]: unknown };
 export type TabRuleSet = {
@@ -31,5 +32,6 @@ export const TAB_RULE_SETS: readonly TabRuleSet[] = [
   COMPARE_STAMPS_RULES,
   MEMBER_RUNTIME_RULES,
   EDIT_MODEL_RULES,
+  WORKFLOW_PATH_REPAIR_RULES,
 ];
 export const TAB_RULES_SOURCE = tabRuleSource(TAB_RULE_SETS);

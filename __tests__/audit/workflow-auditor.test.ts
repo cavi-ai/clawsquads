@@ -169,18 +169,50 @@ describe("workflow-grades SQLite round-trip, auditor, trends, and scheduler", ()
     const updated = ledger.setGradeSuggestionStatus!(res.grade.id, "sug-1", "dismissed");
     expect(updated?.suggestions[0]?.status).toBe("dismissed");
 
-    // Simulate a concurrent decision winning on real SQLite between read and status update.
+    const raceGrade = { ...res.grade, id: "race", runNumber: 2 };
+    ledger.recordWorkflowGrade(raceGrade);
+    const concurrent = openLedger(path.join(roots.at(-1)!, "ledger.sqlite"));
     const racingLedger = Object.create(ledger) as typeof ledger;
-    racingLedger.setGradeSuggestionStatus = (gId, sId, status) => {
-      ledger.setGradeSuggestionStatus!(gId, sId, "applied");
+    racingLedger.setGradeSuggestionStatus = vi.fn((gId, sId, status) => {
+      expect(concurrent.setGradeSuggestionStatus(gId, sId, "dismissed")?.suggestions[0]?.status).toBe("dismissed");
       return ledger.setGradeSuggestionStatus!(gId, sId, status);
-    };
+    });
+    const blockedRun = vi.fn();
     const conflict = await runGradeSuggestionAction(
-      { run: async () => ({ code: 0, stdout: "", stderr: "" }), ledger: racingLedger } as never,
+      { run: blockedRun, ledger: racingLedger } as never,
       manifest,
-      { gradeId: res.grade.id, suggestionId: "sug-1", decision: "dismiss" },
+      { gradeId: raceGrade.id, suggestionId: "sug-1", decision: "apply" },
     );
-    expect(conflict).toEqual({ ok: false, errors: ["This suggestion has already been decided."] });
+    expect(racingLedger.setGradeSuggestionStatus).toHaveBeenCalledWith("race", "sug-1", "applying");
+    expect(blockedRun).not.toHaveBeenCalled();
+    expect(conflict).toEqual({ ok: false, errors: ["This suggestion has already been decided or is being applied."] });
+
+    const applyGrade = { ...res.grade, id: "apply", runNumber: 3 };
+    ledger.recordWorkflowGrade(applyGrade);
+    const apply = { gradeId: applyGrade.id, suggestionId: "sug-1", decision: "apply" };
+    const reply = (data: unknown) => ({
+      code: 0,
+      stdout: JSON.stringify({ status: "completed", result: { payloads: [{ text: JSON.stringify(data) }] } }),
+      stderr: "",
+    });
+    const noChange = await runGradeSuggestionAction({
+      ledger, run: async () => reply({ skill: "script-hooks", action: "unchanged", summary: "Nothing to change" }),
+    } as never, manifest, apply);
+    expect(noChange.ok).toBe(false);
+    expect(ledger.getWorkflowGrade("apply")?.suggestions[0]?.status).toBe("pending");
+    const run = vi.fn()
+      .mockImplementationOnce(async () => {
+        expect(concurrent.getWorkflowGrade("apply")?.suggestions[0]?.status).toBe("applying");
+        expect(concurrent.setGradeSuggestionStatus("apply", "sug-1", "dismissed")).toBeUndefined();
+        return reply({ skill: "script-hooks", action: "patched", summary: "Tightened the hook" });
+      })
+      .mockResolvedValueOnce({ code: 0, stderr: "", stdout: JSON.stringify({
+        changes: [{ skillName: "script-hooks", action: "patch", createdAtMs: 12_000 }],
+      }) });
+    const applied = await runGradeSuggestionAction({ ledger, run, now: () => 12_000 } as never, manifest, apply);
+    expect(applied).toMatchObject({ ok: true, grade: { suggestions: [{ id: "sug-1", status: "applied" }] } });
+    expect(concurrent.getWorkflowGrade("apply")?.suggestions[0]?.status).toBe("applied");
+    concurrent.close();
 
     const trend = compareWorkflowGrades([
       { ...res.grade, runNumber: 1, scoredAt: 1000, overallScore: 90, metrics: { ...res.grade.metrics, tokens: 1000, failed: 0 } },

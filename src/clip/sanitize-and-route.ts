@@ -105,9 +105,20 @@ export function canonicalizeClipUrl(rawUrl: string): string {
   return url.toString();
 }
 
+function closingParentheses(input: string): Uint32Array {
+  const ends = new Uint32Array(input.length);
+  const openings: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] === "(") openings.push(i);
+    else if (input[i] === ")" && openings.length) ends[openings.pop()!] = i;
+  }
+  return ends;
+}
+
 function rewriteMarkdownLinks(input: string): string {
   let out = "";
   let i = 0;
+  let ends: Uint32Array | undefined;
   while (i < input.length) {
     const open = input.indexOf("[", i);
     if (open === -1) {
@@ -129,20 +140,9 @@ function rewriteMarkdownLinks(input: string): string {
       i = open + 1;
       continue;
     }
-    let depth = 1;
-    let end = -1;
-    for (let j = close + 2; j < input.length; j++) {
-      const ch = input[j];
-      if (ch === "(") depth += 1;
-      else if (ch === ")") {
-        depth -= 1;
-        if (depth === 0) {
-          end = j;
-          break;
-        }
-      }
-    }
-    if (end === -1) {
+    ends ??= closingParentheses(input);
+    const end = ends[close + 1];
+    if (!end) {
       out += "[";
       i = open + 1;
       continue;

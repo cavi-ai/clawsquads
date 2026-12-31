@@ -109,6 +109,9 @@ export async function runGradeSuggestionAction(
   if (!suggestion) {
     return { ok: false, errors: [`no suggestion ${JSON.stringify(suggestionId)} on grade ${gradeId}`] };
   }
+  if (suggestion.status === "applying") {
+    return { ok: false, errors: ["This suggestion is being applied."] };
+  }
   if (suggestion.status !== "pending") {
     return { ok: false, errors: ["This suggestion has already been decided."] };
   }
@@ -135,17 +138,25 @@ export async function runGradeSuggestionAction(
       ...(operatorNote ? [operatorNote] : []),
     ].join("\n");
     const skillName = suggestion.skillName?.trim();
-    const res = await teachMemberSkill(deps, manifest.id, member, {
-      cardId: `${grade.workflow}-r${grade.runNumber}`,
-      cardTitle: `Audit improvement: ${suggestion.summary}`,
-      cardStatus: "review",
-      goal: suggestion.summary,
-      evidence,
-      ...(skillName ? { skill: skillName } : { newSkill: { name: `${grade.workflow}-lessons`.slice(0, 48), description: suggestion.summary.slice(0, 140) } }),
-    });
+    if (!ledger.setGradeSuggestionStatus(gradeId, suggestionId, "applying")) {
+      return { ok: false, errors: ["This suggestion has already been decided or is being applied."] };
+    }
+    let res: PanelActionResult;
+    try {
+      res = await teachMemberSkill(deps, manifest.id, member, {
+        cardId: `${grade.workflow}-r${grade.runNumber}`,
+        cardTitle: `Audit improvement: ${suggestion.summary}`,
+        cardStatus: "review",
+        goal: suggestion.summary,
+        evidence,
+        ...(skillName ? { skill: skillName } : { newSkill: { name: `${grade.workflow}-lessons`.slice(0, 48), description: suggestion.summary.slice(0, 140) } }),
+      });
+    } catch (error) {
+      res = { ok: false, errors: [formatErrorMessage(error)] };
+    }
+    const updated = ledger.setGradeSuggestionStatus(gradeId, suggestionId, res.ok ? "applied" : "pending");
+    if (!updated) return { ok: false, errors: ["Could not record the skill suggestion result."] };
     if (!res.ok) return res;
-    const updated = ledger.setGradeSuggestionStatus(gradeId, suggestionId, "applied");
-    if (!updated) return { ok: false, errors: ["This suggestion has already been decided."] };
     return { ...res, decision, kind: suggestion.kind, member, grade: updated };
   }
 

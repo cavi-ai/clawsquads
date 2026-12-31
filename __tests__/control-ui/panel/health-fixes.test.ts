@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { parseHTML } from "linkedom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { runSquadDoctor } from "../../../src/squad/health/squad-doctor.js";
@@ -319,5 +319,52 @@ describe("Staffing & Health quick fixes", () => {
     expect(healthHtml).toContain('data-health-fix="fix-workflow-tmp:batch-flow"');
     expect(tab.renderTeamCheck()).toContain('data-health-fix="fix-workflow-tmp:*"');
     expect(tab.errorsMarkup("drawer", ['error workflow-tmp-path workflows.0.steps.0.outputs: step "source" outputs uses temporary path ".tmp/batch/roles.md"'])).toContain('data-health-fix="fix-workflow-tmp:*"');
+  });
+
+  it("keeps mounted and relative artifact names linked and rewrites only local prose tokens", () => {
+    const manifest = makeManifest({
+      sharedMount: "/squad",
+      sandbox: { enabled: true },
+      workflows: [{
+        id: "report",
+        steps: [
+          { id: "write", title: "Write", runner: "lead", outputs: ["/squad/tmp/report.md"] },
+          {
+            id: "read", title: "Read", runner: "lead", needs: ["write"], inputs: ["tmp/report.md"],
+            notes: "Read tmp/report.md, then compare https://example.com/tmp/report.md.",
+          },
+        ],
+      }],
+    });
+    const fixed = loadHealthTab(manifest).buildHealthFixManifest(manifest, "fix-workflow-tmp", "report");
+    expect(fixed.manifest?.workflows?.[0]?.steps).toMatchObject([
+      { outputs: ["runs/report.md"] },
+      { inputs: ["runs/report.md"], notes: "Read runs/report.md, then compare https://example.com/tmp/report.md." },
+    ]);
+  });
+
+  it("resubmits the rejected workflow draft with its live edits and targets only that workflow", async () => {
+    const manifest = makeManifest();
+    const tab = loadHealthTab(manifest);
+    Object.assign(tab.state, {
+      add: "workflow",
+      workflowProposal: { id: "draft", steps: [{ id: "run", runner: "lead", title: "Run" }] },
+    });
+    tab.render = vi.fn();
+    tab.post = vi.fn().mockResolvedValue({ ok: false });
+    const drawer = tab.document.getElementById("drawer");
+    drawer.innerHTML = '<input data-f="wfDir" value="/tmp/draft"><input data-f="wfTitle0" value="Edited title">' +
+      tab.errorsMarkup("drawer", ['workflow "draft" dir uses temporary path "/tmp/draft"']);
+    tab.onPanelClick({ target: drawer.querySelector('[data-health-fix="fix-workflow-tmp:*"]') });
+    await setImmediate();
+
+    expect(tab.post).toHaveBeenCalledWith("/plugins/clawsquads/panel/manifest", expect.objectContaining({
+      repairWorkflowPaths: "draft",
+      manifest: expect.objectContaining({
+        workflows: [...manifest.workflows!, {
+          id: "draft", dir: "/tmp/draft", steps: [{ id: "run", runner: "lead", title: "Edited title" }],
+        }],
+      }),
+    }), "drawer");
   });
 });

@@ -102,6 +102,12 @@ describe("clip sanitize-and-route helpers", () => {
     );
   });
 
+  it("preserves a long sequence of unmatched links and still sanitizes the links that close", () => {
+    const malformed = "[broken](ordinary(text) ".repeat(30_000);
+    expect(sanitizeClipMarkdown(malformed + "[click](javascript:alert(1))"))
+      .toBe(malformed + "[click](blocked-unsafe-url)");
+  });
+
   it("routes through the dedicated librarian squad while suggesting the matching domain lead", () => {
     const root = tempRoot();
     const librarianSquad = makeSquad({

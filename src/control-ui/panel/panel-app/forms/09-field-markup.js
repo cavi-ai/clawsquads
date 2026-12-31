@@ -581,11 +581,11 @@ export function errorsMarkup(at, lines) {
   var html = '<ul class="errs">';
   var hasTmp = false;
   for (var i = 0; i < lines.length; i++) {
-    if (/workflow-tmp-path|uses temporary path/i.test(String(lines[i] || ""))) hasTmp = true;
+    if (/workflow-tmp-(?:path|note-ref)|uses temporary path|workflow path repair needs/i.test(String(lines[i] || ""))) hasTmp = true;
     html += "<li>" + esc(lines[i]) + "</li>";
   }
   html += "</ul>";
-  if (hasTmp) html += '<div class="row"><button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy ? " disabled" : "") + ">Fix all workflow paths</button></div>";
+  if (hasTmp) html += '<div class="row"><button type="button" class="btn sm" data-health-fix="fix-workflow-tmp:*"' + (state.healthFixBusy || (at === "drawer" && state.workflowSaveBusy) ? " disabled" : "") + ">" + (at === "drawer" && state.add === "workflow" ? "Fix workflow paths" : "Fix all workflow paths") + "</button></div>";
   return html;
 }
 
