@@ -128,6 +128,31 @@ describe("LangGraph checkpoint closes on a vanished thread or a changed endpoint
     expect(saved?.closed).toBeUndefined();
   });
 
+  it("verifies the recovered live interrupt before rejecting an unresolved checkpoint", async () => {
+    const ctx = await setup();
+    await openUnresolvedRun(ctx);
+    let activeApproval = "different-gate";
+    const remote = server((url) => {
+      if (url.endsWith("/threads/thread-a")) return Response.json({ metadata: {
+        squad_id: ctx.manifest.id, workflow_id: ctx.workflow.id, assistant_id: ctx.workflow.id,
+      } });
+      if (url.endsWith("/state")) return Response.json({
+        tasks: [{ interrupts: [{ id: activeApproval, value: { stepId: "publish" } }] }],
+      });
+      if (url.endsWith("/runs/wait")) return Response.json({ status: "success" });
+    });
+    expect(await resume(ctx, remote.fetch, false)).toMatchObject({
+      ok: false, errors: [expect.stringContaining("does not match a pending LangGraph interrupt")],
+    });
+    expect(remote.calls.map(({ method }) => method)).toEqual(["GET", "GET"]);
+    expect((await loadLangGraphCheckpoint(ctx.file))?.closed).toBeUndefined();
+
+    activeApproval = "gate-1";
+    expect(await resume(ctx, remote.fetch, false)).toMatchObject({ ok: true, status: "cancelled" });
+    expect(remote.calls.map(({ method }) => method)).toEqual(["GET", "GET", "GET", "GET", "POST"]);
+    expect((await loadLangGraphCheckpoint(ctx.file))?.closed).toBe(true);
+  });
+
   it("cancelling after the endpoint changed closes the checkpoint without contacting either server", async () => {
     const ctx = await setup();
     await openGate(ctx);

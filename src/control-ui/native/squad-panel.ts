@@ -244,29 +244,34 @@ function membersSection(view: SquadPanelView, squad: SquadPayload, membersCard =
 }
 
 /** Collapsible roster of on-demand ephemeral profiles. */
-function ephemeralsSection(squad: SquadPayload): HTMLElement {
+function ephemeralsSection(squad: SquadPayload) {
   const details = el("details", "cs-native-card cs-native-details");
   const summary = el("summary", "cs-native-details__summary");
-  summary.append(el("span", "cs-native-section-title", "On-demand profiles"), el("span", "cs-native-chip", String(squad.ephemerals.length)));
+  const count = el("span", "cs-native-chip");
+  summary.append(el("span", "cs-native-section-title", "On-demand profiles"), count);
   const list = el("ul", "cs-native-list");
-  for (const eph of squad.ephemerals) {
-    const li = el("li", "cs-native-list-item");
-    const info = el("div", "cs-native-member-meta");
-    info.append(el("strong", "cs-native-member-name", `${eph.emoji ? `${eph.emoji} ` : ""}${eph.name || eph.id}`), el("span", "cs-native-muted", eph.role || eph.purpose));
-    const modelLabel = shortModel(eph.model);
-    const toolCount = eph.toolCount ?? 0;
-    if (eph.owner || modelLabel || toolCount > 0) {
-      const chips = el("div", "cs-native-pills");
-      if (eph.owner) chips.append(el("span", "cs-native-chip", eph.owner));
-      if (modelLabel) chips.append(el("span", "cs-native-chip", modelLabel));
-      if (toolCount > 0) chips.append(el("span", "cs-native-chip", `${toolCount} tool${toolCount === 1 ? "" : "s"}`));
-      info.append(chips);
-    }
-    li.append(info);
-    list.append(li);
+  function update(ephemerals: SquadPayload["ephemerals"]) {
+    count.textContent = String(ephemerals.length);
+    list.replaceChildren(...ephemerals.map((eph) => {
+      const li = el("li", "cs-native-list-item");
+      const info = el("div", "cs-native-member-meta");
+      info.append(el("strong", "cs-native-member-name", `${eph.emoji ? `${eph.emoji} ` : ""}${eph.name || eph.id}`), el("span", "cs-native-muted", eph.role || eph.purpose));
+      const modelLabel = shortModel(eph.model);
+      const toolCount = eph.toolCount ?? 0;
+      if (eph.owner || modelLabel || toolCount > 0) {
+        const chips = el("div", "cs-native-pills");
+        if (eph.owner) chips.append(el("span", "cs-native-chip", eph.owner));
+        if (modelLabel) chips.append(el("span", "cs-native-chip", modelLabel));
+        if (toolCount > 0) chips.append(el("span", "cs-native-chip", `${toolCount} tool${toolCount === 1 ? "" : "s"}`));
+        info.append(chips);
+      }
+      li.append(info);
+      return li;
+    }));
   }
   details.append(summary, list);
-  return details;
+  update(squad.ephemerals);
+  return { element: details, update };
 }
 
 /** The quick-assign form: one task for one member. */
@@ -367,13 +372,13 @@ function replaceLiveRegion(region: HTMLElement, pieces: HTMLElement[], work: HTM
 /** Keep drafts and their selected owners intact while the board refreshes. */
 function squadForms(view: SquadPanelView, squad: SquadPayload, refresh: () => void) {
   let roster = membersSection(view, squad);
-  let ephemeralsEl = squad.ephemerals.length ? ephemeralsSection(squad) : undefined;
+  let profiles = squad.ephemerals.length ? ephemeralsSection(squad) : undefined;
   const workflows = workflowsSection(view, squad, refresh);
   const assignment = assignSection(view, squad, refresh);
   const designer = mountDashboardDesigner(() => view.ctx.host, () => view.activeSquadId,
     () => view.ctx.props.sessionKey, () => view.ctx.props.agentId);
   const elements = [roster.element];
-  if (ephemeralsEl) elements.push(ephemeralsEl);
+  if (profiles) elements.push(profiles.element);
   elements.push(workflows.element, assignment.element, designer);
   return {
     elements,
@@ -383,13 +388,14 @@ function squadForms(view: SquadPanelView, squad: SquadPayload, refresh: () => vo
         assignment.updateMembers(next.members);
       } else assignment.updateAccess();
       if (next.ephemerals.length) {
-        const nextEphemerals = ephemeralsSection(next);
-        if (ephemeralsEl?.isConnected) ephemeralsEl.replaceWith(nextEphemerals);
-        else workflows.element.before(nextEphemerals);
-        ephemeralsEl = nextEphemerals;
-      } else if (ephemeralsEl) {
-        ephemeralsEl.remove();
-        ephemeralsEl = undefined;
+        if (profiles) profiles.update(next.ephemerals);
+        else {
+          profiles = ephemeralsSection(next);
+          workflows.element.before(profiles.element);
+        }
+      } else if (profiles) {
+        profiles.element.remove();
+        profiles = undefined;
       }
       workflows.update(next.workflows);
       designer.hidden = !view.ctx.host.connection.canWrite;

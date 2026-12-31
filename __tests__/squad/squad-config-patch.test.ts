@@ -467,13 +467,17 @@ describe("applyMemberConfigPatch: safe attached host config preservation", () =>
     expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toEqual(originalExtraPaths);
   });
 
-  it("removes object-form memory.search.extraPaths entries matching sharedDir", () => {
+  it("preserves an operator's matching object-form memory path through apply and remove", () => {
     const sharedDir = "/srv/squads/media/shared";
     const keep = { path: "/team/library/promoted", pattern: "**/*.md" };
+    const custom = { path: sharedDir, pattern: "notes/*.md" };
     const draft: HostConfigDraft = {
-      agents: { entries: { lead: { memory: { search: { extraPaths: [keep, { path: sharedDir, pattern: "**/*.md" }] } } } } },
+      agents: { entries: { lead: { memory: { search: { extraPaths: [keep, custom] } } } } },
     };
-    removeMemberConfigPatch(draft, ["lead"], sharedDir, new Set(["lead"]));
-    expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toEqual([keep]);
+    const attached = new Set(["lead"]);
+    applyMemberConfigPatch(draft, buildMemberConfigPatch([attach({ agentId: "lead", tier: "coordinator" })], { sharedDir }), { attachedIds: attached });
+    expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toEqual([keep, custom]);
+    removeMemberConfigPatch(draft, ["lead"], sharedDir, attached);
+    expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toEqual([keep, custom]);
   });
 });

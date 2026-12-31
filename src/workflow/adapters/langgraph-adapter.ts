@@ -620,8 +620,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
         // current workflow if the original thread predates it.
         const originalRevision = saved && !saved.closed ? saved.revision
           : typeof metadata.workflow_revision === "string" ? metadata.workflow_revision : "";
-        if (ctx.approved && (!saved || saved.closed)) {
-          if (originalRevision !== revision) {
+        const unresolvedCheckpoint = saved && !saved.closed && !saved.approvals.length;
+        if (unresolvedCheckpoint || (ctx.approved && (!saved || saved.closed))) {
+          if (ctx.approved && originalRevision !== revision) {
             return { ok: false, engine: "langgraph", errors: ["Cannot verify the original LangGraph workflow revision."] };
           }
           const pending = await readLangGraphInterrupts(fetchFn, threadUrl, options, ctx.workflow);

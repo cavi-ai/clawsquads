@@ -35,9 +35,9 @@ function manifest(): SquadManifest {
   return result.manifest;
 }
 
-type Handler = (event: unknown, ctx: unknown) => void;
+type Handler = (event: unknown, ctx: unknown) => void | Promise<void>;
 
-function fakeApi(): { api: OpenClawPluginApi; emit: (name: string, event: unknown, ctx: unknown) => void } {
+function fakeApi(): { api: OpenClawPluginApi; emit: (name: string, event: unknown, ctx: unknown) => void | Promise<void> } {
   const handlers: Record<string, Handler> = {};
   const api = {
     on: (name: string, fn: Handler) => {
@@ -426,6 +426,46 @@ describe("registerLedgerHooks", () => {
     );
     emit("agent_end", { runId: "r-revoked", messages: [], success: true }, ctx({ runId: "r-revoked", sessionKey: revokedKey }));
     expect(store.listAgentRuns({ squadId: home.id })).toEqual([]);
+    store.close();
+  });
+
+  it("attributes a sanitized native session to its verified board without accepting revoked consumers", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    const home = { ...manifest(), id: "media--ops" };
+    const collision = { ...manifest(), id: "media-ops" };
+    let persistedBoard = home.id;
+    const ledger = registerLedgerHooks(api, {
+      store,
+      memberSquad: () => home,
+      squadForId: (id) => [home, collision].find((squad) => squad.id === id) ?? null,
+      squadIds: () => [home.id, collision.id],
+      workboardSessionBoard: async () => persistedBoard,
+      now: () => 1000,
+    });
+    const sessionKey = "agent:member-one:subagent:workboard-media-ops-12345678-1234-4234-8234-123456789abc";
+    const turn = ctx({ sessionKey });
+    await emit("llm_input", { runId: "r1" }, turn);
+    expect(ledger.inFlight()).toMatchObject([{ member: "member-one", sessionKey }]);
+    await emit("llm_output", { runId: "r1", provider: "p", model: "m", usage: { input: 50 } }, turn);
+    await emit("agent_end", { runId: "r1", success: true }, turn);
+    expect(store.listAgentRuns({ squadId: home.id })).toMatchObject([{ runId: "r1", tokens: 50 }]);
+
+    const late = ctx({ sessionKey, runId: "r2" });
+    await Promise.all([
+      emit("agent_end", { runId: "r2", success: true }, late),
+      emit("llm_output", { runId: "r2", provider: "p", model: "m", usage: { input: 15 } }, late),
+    ]);
+    expect(store.listAgentRuns({ squadId: home.id })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ runId: "r2", tokens: 15 }),
+    ]));
+
+    persistedBoard = collision.id;
+    const revoked = ctx({ sessionKey, runId: "r3" });
+    await emit("llm_input", { runId: "r3" }, revoked);
+    await emit("agent_end", { runId: "r3", success: true }, revoked);
+    expect(ledger.inFlight()).toEqual([]);
+    expect(store.listAgentRuns({ member: "member-one" })).toHaveLength(2);
     store.close();
   });
 });
