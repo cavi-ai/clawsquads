@@ -1,11 +1,12 @@
 // The team method, part: folders, ids and the host the squad runs on.
 import path from "node:path";
+import { DEFAULT_PROVIDER, resolveAgentConfig, resolveAllowedModelRef } from "openclaw/plugin-sdk/agent-runtime";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
 import { configuredAgentModel } from "../../host/catalog/model-catalog.js";
 import { agentEntry } from "../../host/host-sandbox.js";
 import { resolveHostSwarmConfig } from "../../host/swarm-config.js";
-import { recordOrEmpty } from "../../values.js";
+import { asRecord, recordOrEmpty } from "../../values.js";
 import { isSharedWithSquad, listFirstClassMembers, listSharedMembers } from "../../manifest/squad-manifest.js";
 import { listEphemeralBackings } from "../../profiles/ephemeral/ephemeral-backing.js";
 import type { SharedMemberDoctorContext } from "../squad-registry.js";
@@ -234,25 +235,28 @@ export const HOST_RULES: readonly MethodRule[] = [
     severity: "error",
     summary: "each standing member's configured model is permitted by OpenClaw modelPolicy.allow",
     check: (m, ctx) => {
-      if (ctx.hostConfig === undefined) return [];
-      const defaults = recordOrEmpty(recordOrEmpty(recordOrEmpty(ctx.hostConfig).agents).defaults);
+      const hostConfig = asRecord(ctx.hostConfig);
+      if (!hostConfig) return [];
+      const cfg = hostConfig as Parameters<typeof resolveAllowedModelRef>[0]["cfg"];
       return listFirstClassMembers(m).flatMap((member, i) => {
-        const entry = agentEntry(ctx.hostConfig, member.id);
+        const entry = resolveAgentConfig(cfg, member.id);
         if (!entry) return [];
-        const primary = configuredAgentModel(ctx.hostConfig, member.id);
-        if (!primary) return [];
-        const allow = recordOrEmpty(entry.modelPolicy).allow ?? recordOrEmpty(defaults.modelPolicy).allow;
+        const memberAllow = entry.modelPolicy?.allow;
+        const allow = memberAllow ?? cfg.agents?.defaults?.modelPolicy?.allow;
         if (!Array.isArray(allow) || !allow.length) return [];
-        const permitted = allow.some((raw) => {
-          if (typeof raw !== "string") return false;
-          if (raw === primary) return true;
-          return raw.endsWith("/*") && primary.startsWith(raw.slice(0, -1));
+        const primary = configuredAgentModel(cfg, member.id);
+        if (!primary) return [];
+        const resolved = resolveAllowedModelRef({
+          cfg, agentId: member.id, raw: primary, defaultProvider: DEFAULT_PROVIDER, catalog: [],
         });
-        if (permitted) return [];
+        if (!("error" in resolved)) return [];
+        const policyPath = memberAllow
+          ? `agents.entries.${member.id}.modelPolicy.allow`
+          : "agents.defaults.modelPolicy.allow";
         return [{
           path: `${memberPath(i)}.model`,
           message: `${member.id} uses model "${primary}", which is blocked by OpenClaw modelPolicy.allow (OpenClaw shows Model as "Not set" and locks selection).`,
-          fix: `Add "${primary}" to agents.defaults.modelPolicy.allow or switch ${member.id} to an allowed model.`,
+          fix: `Add "${primary}" to ${policyPath} or switch ${member.id} to an allowed model.`,
         }];
       });
     },
