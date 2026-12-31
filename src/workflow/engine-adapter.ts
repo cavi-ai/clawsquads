@@ -95,6 +95,7 @@ export type WorkflowEngineRunResult =
       ok: false;
       engine: string;
       errors: string[];
+      discardConfirmationRequired?: true;
     };
 
 export type WorkflowEngineDescriptor = {

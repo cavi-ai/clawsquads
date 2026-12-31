@@ -391,7 +391,10 @@ export async function runWorkflowApproveAction(
     hostConfig,
     fetch: deps.engineFetch,
   });
-  if (!res.ok) return { ok: false, errors: res.errors };
+  if (!res.ok) return {
+    ok: false, errors: res.errors,
+    ...(res.discardConfirmationRequired ? { discardConfirmationRequired: true } : {}),
+  };
   return { ...res, workflowId };
 }
 

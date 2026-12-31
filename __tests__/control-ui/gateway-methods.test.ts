@@ -7,6 +7,7 @@ import {
   type SquadGatewayMethodDeps,
 } from "../../src/control-ui/gateway-methods.js";
 import { currentBuildInfo } from "../../src/build-info.js";
+import { cliGitPort } from "../../src/host/git-port.js";
 import { resolveSkin } from "../../src/manifest/skins.js";
 import { buildLiveData } from "../../src/control-ui/data/live-data.js";
 import { bindingFor } from "../../src/notifications.js";
@@ -14,6 +15,7 @@ import { testLedger } from "../helpers/live-data-fixtures.js";
 import { createInternalBoardPort, drainInternalBoardRuns } from "../../src/workboard/adapters/index.js";
 import { workflowCardLabels, workflowCardKey, workflowRevision } from "../../src/workflow/workflow-run.js";
 import type { SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { makeRepo, removeAll } from "../host/git-repo.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { createMultiTeamHarness } from "../helpers/multi-team-harness.js";
 import { baseSquads } from "../helpers/multi-team-squads.js";
@@ -522,7 +524,7 @@ describe("gateway-methods", () => {
     expect((await statusForStudio()).payload).toMatchObject({ squad: { pendingApprovals: [], approvalError: expect.stringMatching(/workboard/i) } });
   });
 
-  it("archives the held Workboard card and its dependents on cancellation so the next start begins a fresh run", async () => {
+  it("requires confirmation before cancelling a held Workboard run with an open branch", async ({ onTestFinished }) => {
     const manifest = sampleManifest({ id: "cancel-studio", board: { adapter: "internal" } });
     manifest.workflows![0]!.steps.push({ id: "release", title: "Release", runner: "writer", needs: ["cut"] });
     const run = vi.fn(async (_args: string[]) => ({ code: 0, stderr: "", stdout: JSON.stringify({ status: "ok", result: { payloads: [{ text: "script ready" }] } }) }));
@@ -537,7 +539,22 @@ describe("gateway-methods", () => {
     expect(gate).toMatchObject({ stepId: "cut", run: 1 });
     const decision = { ...start, ...gate, cancel: true };
     expect(await h.call("clawsquads.workflow.approve", { ...decision, updatedAt: gate!.updatedAt + 1 })).toMatchObject({ ok: false });
-    expect(await h.call("clawsquads.workflow.approve", decision)).toMatchObject({ ok: true, payload: { status: "cancelled" } });
+    const repos: string[] = [];
+    onTestFinished(() => removeAll(repos));
+    const repo = makeRepo(repos);
+    const branch = "squad/director/cut";
+    const added = await cliGitPort().addCard({ repo, folder: repo, branch, base: "main" });
+    if (!added.ok) throw new Error(added.errors.join("; "));
+    h.ledger.saveCardBranch({
+      cardId: gate!.cardId, squad: manifest.id, project: "launch-reel", member: "director", title: "Cut",
+      repo, branch, base: "main", worktree: added.value.worktree, state: "open", comments: [], files: [], createdAt: 1, updatedAt: 1,
+    });
+    expect(await h.call("clawsquads.workflow.approve", decision)).toMatchObject({
+      ok: false, error: { code: "INVALID_REQUEST", details: { discardConfirmationRequired: true } },
+    });
+    expect(h.ledger.listCardBranches({ cardId: gate!.cardId })[0]?.state).toBe("open");
+    expect(await h.call("clawsquads.workflow.approve", { ...decision, confirm: true })).toMatchObject({ ok: true, payload: { status: "cancelled" } });
+    expect(h.ledger.listCardBranches({ cardId: gate!.cardId })[0]?.state).toBe("discarded");
     expect(await board.showCard(gate!.cardId)).toMatchObject({ ok: true, value: { metadata: { archivedAt: expect.any(Number) } } });
     expect(await status()).toMatchObject({ payload: { squad: { pendingApprovals: [] } } });
     expect(await h.call("clawsquads.workflow.approve", { ...decision, cancel: false })).toMatchObject({ ok: false });
