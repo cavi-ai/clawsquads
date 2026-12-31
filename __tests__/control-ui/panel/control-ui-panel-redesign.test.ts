@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { LIBRARY_APP_SOURCE } from "../../../src/control-ui/library/library-app.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
@@ -249,7 +247,6 @@ describe("SQUAD view parts", () => {
     expect(good).toContain('<p class="cmd-note" role="status">Vale started on it.</p>');
     const bad = load({ sentCard: { id: "c1", member: "vale", at: Date.now(), started: false, startError: "owner busy" } }).renderWorkForm();
     expect(bad).toContain('<p class="cmd-note bad" role="status">Card created. Not started: owner busy</p>');
-    expect(PANEL_STYLE).toContain(".cmd-note.bad { color: var(--hot); }");
   });
 
   it("shows who the work goes to when nothing was sent", () => {

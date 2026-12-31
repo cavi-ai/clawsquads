@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { applyMemberConfigPatch, buildMemberConfigPatch, type HostConfigDraft } from "../../src/squad/squad-config-patch.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
@@ -142,5 +142,25 @@ describe("agent members: up", () => {
     });
     expect(result.failed).toEqual({ id: "member-two", error: "boom" });
     expect(result.installedComplete).toBe(false);
+  });
+
+  it("reports an incomplete install when agents add succeeds without creating a workspace", async () => {
+    const manifest = manifestFor(await tempRoot(), { specialists: [] });
+    const roster: { id: string; workspace: string }[] = [];
+    const readStatus = vi.fn(() => readSquadStatus(manifest, { listHostAgentIds: async () => roster }));
+    const result = await runUp({
+      ensureFiles: async () => { await applySquadPlan(buildSquadPlan(manifest)); },
+      readStatus,
+      addAgent: async ({ id, workspace }) => {
+        roster.push({ id, workspace });
+        return { ok: true };
+      },
+      addTemplate: async () => { throw new Error("unexpected template install"); },
+    });
+
+    expect(readStatus).toHaveBeenCalledTimes(2);
+    expect(result.installed).toEqual(["member-one"]);
+    expect(result.installedComplete).toBe(false);
+    expect(result.missing).toEqual(["member-one"]);
   });
 });

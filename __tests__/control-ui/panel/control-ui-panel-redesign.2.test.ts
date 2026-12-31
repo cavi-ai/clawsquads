@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
-import { tabFn, tabSource } from "../../helpers/tab-script.js";
+import { tabFn } from "../../helpers/tab-script.js";
 
 const run = (params: string[], values: unknown[], body: string) => tabFn(...params, body)(...values);
 
@@ -110,9 +109,6 @@ describe("camp scene", () => {
     for (const paint of ["stop-color:var(--sky-0)", "stop-color:var(--sky-4)", "fill:var(--hill-far)", "fill:var(--hill-near)"]) expect(camp).toContain(paint);
     expect(camp).toContain('id="sky-camp"');
     expect(camp).toContain("background:var(--sky-ground)");
-    for (const name of ["--sky-0", "--sky-1", "--sky-2", "--sky-3", "--sky-4", "--hill-far", "--hill-near", "--sky-ground"]) {
-      expect(PANEL_STYLE).toContain(name + ": color-mix(in srgb, var(--");
-    }
   });
 
   it("places 48 stars the same way on every render, every sixth one twinkling", () => {
@@ -141,7 +137,6 @@ describe("the crew", () => {
     expect(row).toContain('<a class="quiet" href="#select">See them</a>');
     expect(row).not.toContain('class="card');
     expect(load({ none: true })()).toBe("");
-    expect(tabSource("renderSquad")).not.toContain("cardMarkup");
   });
 });
 

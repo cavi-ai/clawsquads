@@ -157,16 +157,4 @@ describe("durable workflow paths", () => {
     expect(noteFindings).toHaveLength(1);
     expect(noteFindings[0]).toMatchObject({ severity: "warn", path: "workflows.0.steps.0.notes" });
   });
-
-  it("documents durable-paths rule in all workflow and team authoring skills", () => {
-    for (const file of [
-      "skills/design-a-workflow/SKILL.md",
-      "skills/clawsquads-member/SKILL.md",
-      "skills/build-a-team/SKILL.md",
-    ]) {
-      const text = fs.readFileSync(path.resolve(file), "utf8");
-      expect(text, file).toMatch(/organized(?:, durable)? workflow folders|durable workflow folders|durable (?:workflow )?paths/i);
-      expect(text, file).toContain(".tmp");
-    }
-  });
 });

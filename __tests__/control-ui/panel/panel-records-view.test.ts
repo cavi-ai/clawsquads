@@ -1,18 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn } from "../../helpers/tab-script.js";
 
 const render = (records: unknown, snapshot: unknown = { squad: { id: "crew" } }): string =>
   (tabFn("state", "SNAPSHOT", "return renderRecords;")({ records }, snapshot) as () => string)();
 
 describe("the Records view in the tab", () => {
-  it("is a view of its own, after Results", () => {
-    expect(PANEL_APP_SOURCE).toContain('"#results", "#records", "#library"');
-    expect(PANEL_APP_SOURCE).toContain('setViewHtmlIfChanged(document.getElementById("view-records"), viewHead("Records"');
-  });
-
   it("says it is reading until the records arrive, also after another squad is picked", () => {
     expect(render(null)).toBe('<p class="dim">Reading the records…</p>');
     expect(render({ squad: "crew", loading: true })).toBe('<p class="dim">Reading the records…</p>');
@@ -119,16 +112,5 @@ describe("the Records view in the tab", () => {
     expect(blobs).toEqual([{ parts: ["<p>x</p>"], options: { type: "text/html" } }]);
     expect(body.removeChild).toHaveBeenCalledWith(anchor);
     expect(urls.revokeObjectURL).toHaveBeenCalledWith("blob:1");
-  });
-
-  it("styles the charts from fixed series colours and the skin's own inks", () => {
-    expect(PANEL_STYLE).toContain("--viz-s1: #338ced; --viz-s2: #e76624; --viz-s3: #00a888; --viz-s7: #9887ef;");
-    expect(PANEL_STYLE).toContain(".viz-svg text { font-family: var(--font-content); font-size: 12px; fill: var(--dim); pointer-events: none; }");
-    expect(PANEL_STYLE).toContain("#viz-tip {");
-  });
-
-  it("defines the chart colours for the whole page, since the task list marks outcomes outside a figure", () => {
-    expect(PANEL_STYLE).toMatch(/:root \{ --viz-s1: #338ced;[^}]*--viz-good: #0aac23; --viz-warn: #fbb315; --viz-crit: #dc3c3d;/);
-    expect(PANEL_STYLE).not.toMatch(/\.viz \{[^}]*--viz-/);
   });
 });

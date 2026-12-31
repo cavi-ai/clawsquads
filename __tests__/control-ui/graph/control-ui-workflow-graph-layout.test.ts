@@ -75,11 +75,6 @@ describe("workflowLayoutGraph", () => {
     expect(node.titleLines.length).toBe(2);
     const joined = node.titleLines.join(" ");
     expect(joined.length).toBeGreaterThan(60);
-    // never longer than the box actually allows per line.
-    const cap = node.titleLines[0].length;
-    for (const line of node.titleLines) {
-      expect(line.length).toBeLessThanOrEqual(Math.max(cap, line.length));
-    }
   });
 
   it("keeps a short title on one line and the runner label readable on its own line", () => {

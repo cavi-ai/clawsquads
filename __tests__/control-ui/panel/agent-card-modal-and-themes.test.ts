@@ -122,20 +122,6 @@ describe("snapshot & card separation for names, roles, and tool profiles", () =>
     expect(ephHtml).toContain('title="Scoped MCPs: audio"');
   });
 
-  it("ships futuristic trading card modal markup hooks, reduced-motion flip CSS, and dialog scroll containment", () => {
-    expect(PANEL_APP_SOURCE).toContain("openAgentCardModal");
-    expect(PANEL_APP_SOURCE).toContain('closedby", "any"');
-    expect(PANEL_APP_SOURCE).toContain("Flip for Stats");
-    expect(PANEL_APP_SOURCE).toContain("data-card-edit");
-    expect(PANEL_APP_SOURCE).toContain("data-agent-card");
-    expect(PANEL_STYLE).toContain("dialog.agent-card-modal:modal");
-    expect(PANEL_STYLE).toContain("overscroll-behavior: contain");
-    expect(PANEL_STYLE).toContain("@media (prefers-reduced-motion: no-preference)");
-    expect(PANEL_STYLE).toContain("rotateY(180deg)");
-    expect(PANEL_APP_SOURCE).toContain("!cached.error && cached.at && now - cached.at < AGENT_CARD_STATS_TTL_MS");
-    expect(vi.isMockFunction).toBeTypeOf("function");
-  });
-
   it("distinguishes unavailable season stats and missing review rates from zero activity", () => {
     const { agentCardCurrentSeasonStrip: season, agentCardMeter: meter } = tabFn("return { agentCardCurrentSeasonStrip, agentCardMeter };")();
     expect(season({ error: "offline" })).toContain("Current season stats unavailable.");

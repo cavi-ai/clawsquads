@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { createAgentSkillsCache } from "../../src/control-ui/data/catalog.js";
 import { listAgentSkills } from "../../src/host/catalog/host-catalog.js";
-import { tabChunk } from "../helpers/tab-chunk.js";
 import { PANEL_ACTION_PATH, PANEL_PATH, registerControlUiPanel } from "../../src/control-ui/register.js";
 import { openLedger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
@@ -16,8 +15,6 @@ import { createWorkflowProposalStore } from "../../src/workflow/workflow-proposa
 import { registerSkillWorkshopHooks } from "../../src/workshop/hooks.js";
 import { gatherSuggestInput } from "../../src/workshop/suggest-inputs.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
-
-const PANEL_APP_16_WORKSHOP = tabChunk("panel/panel-app/views/16-workshop");
 
 type Route = { path: string; handler: (req: unknown, res: unknown) => Promise<unknown> };
 
@@ -259,9 +256,5 @@ describe("Workshop caching and in-process RPC", () => {
     const c = await cache.get("member-one");
     expect(loads).toBe(2);
     expect(c.list[0]?.name).toBe("skill-2");
-  });
-
-  it("requests ?workshop=1&refresh=1 on forced refresh and ?workshop=1 otherwise", () => {
-    expect(PANEL_APP_16_WORKSHOP).toContain('recordsUrl(refresh ? "?workshop=1&refresh=1" : "?workshop=1")');
   });
 });

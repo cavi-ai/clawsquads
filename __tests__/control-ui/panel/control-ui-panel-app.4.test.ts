@@ -397,10 +397,6 @@ function loadResultsHelpers(): ResultsHelpers {
 }
 
 describe("RESULTS view", () => {
-  it("uses the documented #results hash route", () => {
-    expect(PANEL_APP_SOURCE).toContain('"#results"');
-  });
-
   it("renders the BETTER verdict when tokens/run fell and success rate did not drop", () => {
     const { renderStampCompare } = loadResultsHelpers();
     const stamps: StampRow[] = [

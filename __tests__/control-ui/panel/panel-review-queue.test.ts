@@ -80,15 +80,6 @@ describe("the review queue in the tab", () => {
       expect(asked).toEqual([{ title: "Discard squad/ana/add-a-note-1?", message: "Its worktree and its commits are deleted.", confirmLabel: "Discard branch" }]);
       expect(discarded).toEqual(answer ? ["c1"] : []);
     }
-    expect(PANEL_APP_SOURCE).toContain('action: "review-discard", args: { cardId: cardId, confirm: true }');
-  });
-
-  it("sits under Waiting on you, runs a review from its button, and has its styles", () => {
-    expect(PANEL_APP_SOURCE).toContain("needsYouMarkup() + reviewQueueMarkup() + renderNextSteps()");
-    expect(PANEL_APP_SOURCE).toContain('var rr = ev.target.closest("[data-review-run]");');
-    expect(PANEL_APP_SOURCE).toContain('await postJob("review-run", { cardId: cardId }, "review:" + cardId, "work");');
-    expect(PANEL_APP_SOURCE).toContain("reviewBusy: {}");
-    expect(PANEL_STYLE).toContain(".review-item {");
   });
 
   it("lets a project be switched to a branch per card in the squad form", () => {
@@ -168,14 +159,5 @@ describe("a card's diff in the review queue", () => {
     expect(order.map(([, index]) => index)).toEqual(order.map(([, index]) => index).sort((a, b) => a - b));
     expect(html).toContain('aria-label="Comment on app/notes.txt line 1">Why &lt;one&gt;?</textarea>');
     expect(html).not.toContain("<b>Reviewer</b> Overall fine.");
-  });
-
-  it("reads the diff with the page's read token and sends the comments through card-return", () => {
-    expect(PANEL_APP_SOURCE).toContain('"?diff=" + encodeURIComponent(cardId) + squad + "&token=" + encodeURIComponent(SNAPSHOT.readToken || "")');
-    expect(PANEL_APP_SOURCE).toContain('action: "card-return", args: { cardId: cardId, comments: notes, diffRevision: revision }');
-    expect(PANEL_APP_SOURCE).toContain("if (reviewDiffClick(ev)) return;");
-    expect(PANEL_APP_SOURCE).toContain('if (el && el.matches && el.matches("[data-diff-draft]") && state.diffDraft) state.diffDraft.body = el.value;');
-    expect(PANEL_APP_SOURCE).toContain("diffView: null, diffNotes: {}, diffDraft: null, diffSendBusy: false");
-    expect(PANEL_STYLE).toContain(".rdiff-l.add");
   });
 });

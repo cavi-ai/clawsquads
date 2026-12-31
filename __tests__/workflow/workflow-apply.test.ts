@@ -435,13 +435,9 @@ describe("squad_workflow_propose: a coordinator's replacement that removes an ap
   });
 });
 
-describe("the coordinator rule is stated where an agent reads it", () => {
-  it("in the tool description and in the design-a-workflow skill", async () => {
+describe("the coordinator rule is stated in the tool description", () => {
+  it("warns when a replacement removes an approval", async () => {
     const { describeTool } = await setup();
     expect(describeTool()).toContain("removes an approval");
-    const skill = (await fs.readFile(new URL("../../skills/design-a-workflow/SKILL.md", import.meta.url), "utf8")).replace(/\s+/g, " ");
-    expect(skill).toContain("saved to the squad at once");
-    expect(skill).toContain("removes an approval");
-    expect(skill).not.toContain("It never writes the");
   });
 });

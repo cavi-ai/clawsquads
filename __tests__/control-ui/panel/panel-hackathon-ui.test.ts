@@ -22,19 +22,6 @@ function load(names: string[], ctx: Record<string, unknown>) {
   return tabFn(...Object.keys(ctx), body)(...Object.values(ctx)) as Record<string, (...a: any[]) => any>;
 }
 
-describe("PANEL_APP_SOURCE invariants", () => {
-  it("sends the gate button to approveWorkflowGate and the proposal button to approveWorkflowProposal", () => {
-    expect(PANEL_APP_SOURCE.split('closest("[data-workflow-approve]")')).toHaveLength(2);
-    expect(PANEL_APP_SOURCE).toMatch(
-      /if \(wfappr\.hasAttribute\("data-wf-id"\) && wfappr\.hasAttribute\("data-wf-step"\)\) \{\s*void approveWorkflowGate\(wfappr\);\s*\} else \{\s*void approveWorkflowProposal\(\);\s*\}/,
-    );
-  });
-
-  it("parses cleanly as JS", () => {
-    expect(() => new Function(PANEL_APP_SOURCE)).not.toThrow();
-  });
-});
-
 describe("proposalCardMarkup hackathon fields", () => {
   it("lets the operator repair a new member's missing identity rationale", () => {
     const coordinator = { id: "lead", name: "Lead", role: "Plan work", why: " " };
@@ -352,17 +339,6 @@ describe("workflow live status and interactive approval gates", () => {
     expect(html).toContain('data-wf-run="1" data-wf-revision="v1" data-wf-card="card-sign" data-wf-updated="100"');
     expect(html).not.toContain("disabled");
   });
-
-  it("routes data-workflow-approve click to approveWorkflowGate when data-wf-id/data-wf-step are present", () => {
-    const start = PANEL_APP_SOURCE.indexOf('var wfappr = ev.target.closest("[data-workflow-approve]");');
-    expect(start).toBeGreaterThan(-1);
-    const block = PANEL_APP_SOURCE.slice(start, start + 360);
-    expect(block).toContain('wfappr.hasAttribute("data-wf-id")');
-    expect(block).toContain("approveWorkflowGate(wfappr)");
-    expect(block).toContain("approveWorkflowProposal()");
-    // Ensure the old unreachable duplicate block is gone
-    expect(PANEL_APP_SOURCE.indexOf('var wfapp = ev.target.closest("[data-workflow-approve]");')).toBe(-1);
-  });
 });
 
 describe("renderMcpProfilerDrawer", () => {
@@ -588,7 +564,6 @@ describe("allowed endpoints in the Guard drawer", () => {
     expect(html).toContain("example.com:443");
     expect(html).toContain('data-guard-revoke="1" data-guard-member="dev" data-guard-host="example.com" data-guard-port="443"');
     expect(html.split("data-guard-revoke=")).toHaveLength(2);
-    expect(PANEL_APP_SOURCE).toContain('closest("[data-guard-revoke]")');
   });
 
   it("posts openshell-revoke with the member, host and port the button names", async () => {

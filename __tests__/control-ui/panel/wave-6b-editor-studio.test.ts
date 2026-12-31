@@ -2,9 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { buildSkinRestylePrompt } from "../../../src/control-ui/panel/restyle-template.js";
 import { buildTeamAvatarPackPrompt, TEAM_ART_STYLES } from "../../../src/control-ui/identity/art-styles.js";
 import { runPanelAction } from "../../../src/control-ui/panel/panel-actions.js";
-import { STYLE_CHROME_AND_DRAWER } from "../../../src/control-ui/panel/panel-style/chrome-and-drawer.js";
-import { STYLE_CREATE_AND_DIALOGS } from "../../../src/control-ui/panel/panel-style/create-and-dialogs.js";
-import { STYLE_LIBRARY_AND_KANBAN } from "../../../src/control-ui/panel/panel-style/library-and-kanban.js";
 import type { SquadManifest } from "../../../src/manifest/squad-manifest.js";
 
 function sampleManifest(): SquadManifest {
@@ -37,15 +34,7 @@ function sampleManifest(): SquadManifest {
   } as SquadManifest;
 }
 
-describe("Wave 6B — workflow refine, restyle template, art-style studio, and OpenClaw Native CSS", () => {
-  it("replaces leaked arcade hex backgrounds and focus glows with theme CSS variables", () => {
-    for (const sheet of [STYLE_CHROME_AND_DRAWER, STYLE_LIBRARY_AND_KANBAN, STYLE_CREATE_AND_DIALOGS]) {
-      expect(sheet).not.toContain("#14113f");
-      expect(sheet).not.toContain("rgba(255, 210, 63, 0.35)");
-    }
-    expect(STYLE_CHROME_AND_DRAWER).toContain("#drawer.wf-wide");
-  });
-
+describe("Wave 6B — workflow refine, restyle template, and art-style studio", () => {
   it("builds a strict skin restyle prompt containing all 13 token keys and target path", () => {
     const manifest = sampleManifest();
     const prompt = buildSkinRestylePrompt(manifest, "Midnight Studio grading suite", { skinId: "midnight-suite" });

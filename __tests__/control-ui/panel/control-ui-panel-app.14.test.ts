@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
-import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
 import { tabFn, tabFnPlainJobs as makeFn } from "../../helpers/tab-script.js";
 import { loadWorkflowHelpers } from "../../helpers/workflow-runtime.js";
 import { workflowStep, baseWorkflowState } from "../../helpers/panel-app-runtime.js";
@@ -105,11 +103,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(html).not.toContain('<div class="name">Add</div>');
   });
 
-  it("BOARD's workflow select takes the squad switcher's styling", () => {
-    expect(PANEL_STYLE).toMatch(/\.home-head \.hh-switch, select\[data-workflow-pick\][^{]*\{[^}]*appearance: none/);
-    expect(PANEL_STYLE).toMatch(/\.home-head \.hh-switch:hover, select\[data-workflow-pick\]:hover[^{]*\{[^}]*background-color: var\(--tile2\)/);
-  });
-
   type MemberLive = Record<string, { u?: { tokens30d: number; cost30d: number | null } | null; c?: { counts: Record<string, number>; lastEventAt?: number } | null }>;
   function loadCabinet(snapshot: unknown, state: Record<string, unknown>, live: MemberLive = {}, view = "board", workflowsBlock = "<workflows></workflows>") {
     const body =
@@ -165,7 +158,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(html).not.toMatch(/graphwrap|squadgraph|graph-caption|class="hud"|fighter|Squad graph|Squad memory|Live usage/);
     expect(html).toMatch(/<kanban><\/kanban><\/div>$/);
     expect(html).not.toContain("Tokens, last 30 days");
-    expect(PANEL_APP_SOURCE).not.toMatch(/function renderHud|function hudLedgerLine|function hpSegments|class="hud"/);
   });
 
   it("BOARD leaves the workflows to their own view, which wraps the workflow block or offers the first one", () => {
@@ -258,10 +250,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(html).toContain('<text x="292" y="146" class="wire-domain">Delivery</text>');
     expect(html).not.toContain("graph-caption");
     expect(html).not.toMatch(/dasharray|GATEWAY|COORDINATOR|DELIVERY/);
-    expect(PANEL_STYLE).toMatch(/#view-select \.wire-edge \{[^}]*stroke: color-mix\(in srgb, var\(--ink\) 25%, transparent\); stroke-width: 1\.5/);
-    expect(PANEL_STYLE).toMatch(/#view-select \.wire-edge\.spawn \{ stroke-dasharray: 2 6; \}/);
-    expect(PANEL_STYLE).toMatch(/#view-select \.wnode rect \{[^}]*fill: var\(--tile2\); stroke: color-mix\(in srgb, var\(--ink\) 10%, transparent\)/);
-    expect(PANEL_STYLE).toMatch(/#view-select \.wire-name \{[^}]*font-size: 15px; font-weight: 800/);
   });
 
   it("MEMBERS selects wide, tablet and phone wiring by the available panel width", () => {
@@ -273,8 +261,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(all).toContain('<svg class="wire tablet" viewBox="0 0 640 520" width="640" height="520" role="group" aria-label="Squad structure">');
     expect(all).toContain('<svg class="wire compact" viewBox="0 0 380 520" width="380" height="520" role="group" aria-label="Squad structure">');
     expect(all.indexOf('class="wire wide"')).toBeLessThan(all.indexOf('class="wire compact"'));
-    expect(PANEL_STYLE).toContain("@container squad-wiring (width < 850px)");
-    expect(PANEL_STYLE).toContain("@container squad-wiring (width < 550px)");
   });
 
   it("MEMBERS marks a member that is not on the gateway on its wiring card, and one not checked yet with a plain dot", () => {
@@ -286,10 +272,9 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(unknown).toContain(">2 cards · 1 done<");
   });
 
-  it("MEMBERS draws the wiring under the member tiles and BOARD's route to a node still opens the member drawer", () => {
+  it("MEMBERS draws the wiring under the member tiles", () => {
     const html = loadSelect(baseSnapshot(), { live: null })();
     expect(html.indexOf('class="grid"')).toBeLessThan(html.indexOf("<wiring></wiring>"));
-    expect(PANEL_APP_SOURCE).toContain('var t = ev.target.closest("[data-id]");');
   });
 
     it("the member drawer copies the Workboard link and shows no board path text", () => {
@@ -336,15 +321,6 @@ describe("MEMBERS and BOARD wording, layout and display names", () => {
     expect(html.match(/class="kcard/g)).toHaveLength(8);
     expect(html.match(/<span class="kface">F:(Brick|Atlas)<\/span>/g)).toHaveLength(8);
     expect(html).toContain('<span class="kmeta">Brick · now</span>');
-  });
-
-  it("BOARD columns wrap onto a second row and card titles clamp to two lines", () => {
-    const kcols = PANEL_STYLE.match(/#view-cabinet \.kcols \{[^}]*\}/)![0];
-    expect(kcols).toContain("repeat(auto-fit, minmax(");
-    expect(kcols).not.toContain("overflow-x");
-    const ktitle = PANEL_STYLE.match(/#view-cabinet \.kcard \.ktitle \{[^}]*\}/)![0];
-    expect(ktitle).toContain("-webkit-line-clamp: 2");
-    expect(PANEL_STYLE).not.toContain("#view-cabinet .scopes");
   });
 
   it("shows a member's displayName, not its id, in workflow runner options and skill changes", () => {

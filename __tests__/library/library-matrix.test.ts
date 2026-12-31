@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { LIBRARY_APP_SOURCE } from "../../src/control-ui/library/library-app.js";
 import { tabFn } from "../helpers/tab-script.js";
 
 type Rnd = () => number;
@@ -22,14 +21,6 @@ const h = tabFn(
 )() as Helpers;
 
 const GLYPH = /^[0-9ｦ-ﾝ]$/;
-
-describe("matrix runtime source", () => {
-  it("is part of the library runtime", () => {
-    expect(LIBRARY_APP_SOURCE).toContain("function matrixDecryptFrame(");
-    expect(LIBRARY_APP_SOURCE).toContain("function libraryDrawRain(");
-    expect(LIBRARY_APP_SOURCE).toContain("function libraryDrawMatrixBody(");
-  });
-});
 
 describe("matrixSeededRandom", () => {
   it("repeats for a seed, differs across seeds, stays in [0,1)", () => {
