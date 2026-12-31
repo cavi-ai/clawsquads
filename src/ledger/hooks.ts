@@ -16,12 +16,13 @@
 // a squad ledger with no opinion is not grounds to break anything.
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import type { OpenClawPluginApi } from "../../api.js";
+import type { WorkboardSessionBoardLookup } from "../host/host-port.js";
 import type { SquadManifest } from "../manifest/squad-manifest.js";
-import { memberSessionSquad } from "../squad/squad-registry.js";
+import { lookupNativeWorkboardBoard, memberSessionSquad } from "../squad/squad-registry.js";
 import type { Ledger, LedgerAgentRun } from "./store.js";
 import { UNKNOWN_MODEL, usageModelKey } from "./model-key.js";
 
-type ToolCompletion = (ctx: { agentId?: string; sessionKey?: string }) => void;
+type ToolCompletion = (ctx: { agentId?: string; sessionKey?: string }) => void | Promise<void>;
 
 export type LedgerHooksDeps = {
   store: Ledger;
@@ -30,6 +31,7 @@ export type LedgerHooksDeps = {
   /** Optional lookup by squad id for attributing cross-squad shared service card runs. */
   squadForId?: (squadId: string) => SquadManifest | null;
   squadIds?: () => string[];
+  workboardSessionBoard?: WorkboardSessionBoardLookup;
   sessionLane?: (sessionKey: string | undefined, agentId: string) => { squadId: string; profileId: string } | undefined;
   registerToolCompletion?: (observer: ToolCompletion) => void;
   now: () => number;
@@ -109,13 +111,20 @@ function accumulatorKey(ctx: HookAgentContext, runId = ctx.runId): string {
   return `${ctx.sessionKey ?? ""}|${runId ?? ""}`;
 }
 
-function attributeRun(deps: LedgerHooksDeps, member: string, sessionKey: string | undefined): RunAttribution | undefined {
+function attributeRun(
+  deps: LedgerHooksDeps, member: string, sessionKey: string | undefined, live?: LiveRun,
+): RunAttribution | undefined | Promise<RunAttribution | undefined> {
   const lane = deps.sessionLane?.(sessionKey, member);
   if (lane) return lane;
+  if (live?.member === member) return live.attribution;
   const squad = deps.memberSquad(member);
   if (!squad) return undefined;
-  const active = memberSessionSquad(squad, member, sessionKey, deps);
-  return { squadId: active?.id ?? squad.id };
+  const resolve = (nativeBoard?: string | null): RunAttribution | undefined => {
+    const active = memberSessionSquad(squad, member, sessionKey, deps, nativeBoard);
+    return active ? { squadId: active.id } : undefined;
+  };
+  const board = lookupNativeWorkboardBoard(sessionKey, deps.workboardSessionBoard);
+  return board ? board.then(resolve, () => undefined) : resolve();
 }
 
 /** A run-less key would match every later run-less output exactly and bypass the late-output
@@ -161,10 +170,11 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
     return run;
   };
 
-  api.on("llm_input", (_event, ctx) => {
+  api.on("llm_input", async (_event, ctx) => {
     const member = ctx.agentId;
     if (!member) return;
-    const attribution = attributeRun(deps, member, ctx.sessionKey);
+    const pending = attributeRun(deps, member, ctx.sessionKey);
+    const attribution = pending instanceof Promise ? await pending : pending;
     if (!attribution) return;
     const now = deps.now();
     sweep(now);
@@ -172,7 +182,7 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
     if (run) run.thinkingSince = now;
   });
 
-  api.on("llm_output", (event, ctx) => {
+  api.on("llm_output", async (event, ctx) => {
     try {
       const member = ctx.agentId;
       if (!member) return;
@@ -182,8 +192,10 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
       // the next turn starts. An exact run ID still permits a late output during a new turn.
       const outputKey = accumulatorKey(ctx, event.runId);
       const key = accumulatorKey(ctx, ctx.runId ?? event.runId);
-      const exact = closed.get(outputKey) ?? closed.get(key);
       const session = ctx.sessionKey;
+      const pending = attributeRun(deps, member, session, session ? live.get(session) : undefined);
+      const attribution = pending instanceof Promise ? await pending : pending;
+      const exact = closed.get(outputKey) ?? closed.get(key);
       const fallback = session && !live.has(session) ? lastClosedBySession.get(session) : undefined;
       const candidateRunId = event.runId ?? ctx.runId;
       // An unfamiliar attempt ID needs the host session identity before it can use the grace window.
@@ -209,7 +221,6 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
         rememberClosed(key, closedEntry);
         return;
       }
-      const attribution = attributeRun(deps, member, session) ?? (session ? live.get(session)?.attribution : undefined);
       if (!attribution) return;
       const tokens = normalizeUsageTokens(event.usage);
       const run = beat(member, session, now, attribution);
@@ -252,25 +263,28 @@ export function registerLedgerHooks(api: OpenClawPluginApi, deps: LedgerHooksDep
   }, { priority: -20 });
 
   const observeToolCompletion: ToolCompletion = (ctx) => {
-    if (!ctx.agentId || !ctx.sessionKey) return;
-    const run = live.get(ctx.sessionKey);
-    const attribution = run?.attribution ?? attributeRun(deps, ctx.agentId, ctx.sessionKey);
-    if (!attribution) return;
-    const now = deps.now();
-    sweep(now);
-    const active = beat(ctx.agentId, ctx.sessionKey, now, attribution);
-    if (active) active.completedTools += 1;
+    const { agentId, sessionKey } = ctx;
+    if (!agentId || !sessionKey) return;
+    const complete = (attribution: RunAttribution | undefined) => {
+      if (!attribution) return;
+      const now = deps.now();
+      sweep(now);
+      const active = beat(agentId, sessionKey, now, attribution);
+      if (active) active.completedTools += 1;
+    };
+    const pending = attributeRun(deps, agentId, sessionKey, live.get(sessionKey));
+    return pending instanceof Promise ? pending.then(complete) : complete(pending);
   };
   if (deps.registerToolCompletion) deps.registerToolCompletion(observeToolCompletion);
   else api.on("after_tool_call", (_event, ctx) => observeToolCompletion(ctx));
 
-  api.on("agent_end", (event, ctx) => {
+  api.on("agent_end", async (event, ctx) => {
     try {
       const member = ctx.agentId;
       if (!member) return;
       const activity = ctx.sessionKey ? live.get(ctx.sessionKey) : undefined;
-      const currentAttribution = attributeRun(deps, member, ctx.sessionKey);
-      const attribution = currentAttribution?.profileId ? currentAttribution : activity?.attribution ?? currentAttribution;
+      const pending = attributeRun(deps, member, ctx.sessionKey, activity);
+      const attribution = pending instanceof Promise ? await pending : pending;
       if (!attribution) return;
       const now = deps.now();
       if (ctx.sessionKey) live.delete(ctx.sessionKey);

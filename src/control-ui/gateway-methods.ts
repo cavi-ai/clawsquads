@@ -488,7 +488,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     const run = params?.run;
     const revision = trimmedString(params?.revision);
     const updatedAt = params?.updatedAt;
-    if (!stepId || !cardId || !Number.isSafeInteger(run) || !revision || !Number.isSafeInteger(updatedAt)) {
+    if (!stepId || !cardId || typeof run !== "number" || !Number.isSafeInteger(run) || run < 1 || !revision || typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt) || updatedAt < 0) {
       throw invalid("squadId, workflowId, stepId, cardId, run, revision and updatedAt are required");
     }
     return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {

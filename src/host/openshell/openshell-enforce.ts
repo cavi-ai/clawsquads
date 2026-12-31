@@ -38,7 +38,7 @@ export type OpenShellEnforcerDeps = {
   resolveRuntime: (agentId: string, sessionKey: string, config: unknown, signal?: AbortSignal) => Promise<string>;
   exec?: ProbeExec;
   logger?: { warn: (m: string) => void };
-  observeToolCompletion?: (ctx: { agentId?: string; sessionKey?: string }) => void;
+  observeToolCompletion?: (ctx: { agentId?: string; sessionKey?: string }) => void | Promise<void>;
   /** Stores observed denials after a sandboxed command ends. Repeated log reads may return the same events. */
   recordDenials?: (agentId: string, events: GuardEvent[], attempt?: OpenShellAttempt) => void;
 };
@@ -358,18 +358,23 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
     return { block: true, blockReason: `OpenShell policy for ${agentId} is not applied, so this command did not run: ${result.error}` };
   }, { timeoutMs: OPEN_SHELL_START_TIMEOUT_MS });
 
+  const warnToolCompletion = (error: unknown) => {
+    deps.logger?.warn(`clawsquads ledger: tool completion hook failed: ${formatErrorMessage(error)}`);
+  };
   api.on("after_tool_call", (event, ctx) => {
+    let completion: Promise<void> | undefined;
     try {
-      deps.observeToolCompletion?.(ctx);
+      const observed = deps.observeToolCompletion?.(ctx);
+      if (observed) completion = observed.catch(warnToolCompletion);
     } catch (error) {
-      deps.logger?.warn(`clawsquads ledger: tool completion hook failed: ${formatErrorMessage(error)}`);
+      warnToolCompletion(error);
     }
-    if (!NETWORK_TOOL_NAMES.has(event.toolName)) return;
+    if (!NETWORK_TOOL_NAMES.has(event.toolName)) return completion;
     const key = toolCallKey(event, ctx);
-    if ((event.toolName === "exec" && key && codeModeCalls.delete(key)) || isCodeModeExecCall(event, ctx)) return;
+    if ((event.toolName === "exec" && key && codeModeCalls.delete(key)) || isCodeModeExecCall(event, ctx)) return completion;
     const { sessionKey } = ctx ?? {};
     const agentId = toolAgentId(ctx?.agentId, sessionKey);
-    if (!agentId || !sessionKey) return;
+    if (!agentId || !sessionKey) return completion;
     const { command, background, elevated, host } = event.params ?? {};
     const record = enforcer.session(agentId, sessionKey);
     const endedAt = Date.now();
@@ -382,6 +387,7 @@ export function registerOpenShellPolicyEnforcement(api: OpenClawPluginApi, deps:
       ? { command, policyHash: record.policyHash, startedAt: Math.max(record.appliedAt, endedAt - duration), endedAt }
       : undefined;
     void recordDenials(agentId, sessionKey, attempt);
+    return completion;
   });
 
   return enforcer;

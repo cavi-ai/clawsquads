@@ -23,7 +23,28 @@ const ARXIV_HOSTS = new Set(["arxiv.org", "www.arxiv.org"]);
 const REDDIT_HOSTS = new Set(["reddit.com", "www.reddit.com", "old.reddit.com", "np.reddit.com"]);
 
 const ZERO_WIDTH_OR_BIDI_RE = /[\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/g;
-const UNSAFE_MD_LINK_RE = /\[([^\[\]\r\n]*)\]\(\s*<?\s*(?:(?:javascript|vbscript)\s*:|data\s*:\s*text\/html(?:[,;:\s]|$))(?:[^()]|\([^)]*\))*\)/gi;
+const MD_LINK_RE = /\[([^\[\]\r\n]*)\]\(((?:[^()]|\([^)]*\))*)\)/g;
+const UNSAFE_SCHEME_RE = /^(?:(?:javascript|vbscript):|data:(?:text\/html|image\/svg\+xml)(?:[,;]|$))/i;
+
+function decodeLinkTarget(raw: string): string {
+  let target = raw.trim().replace(/^<|>$/g, "");
+  target = target
+    .replace(/&#x([0-9a-f]+);?/gi, (m, hex: string) => {
+      const code = parseInt(hex, 16);
+      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    })
+    .replace(/&#([0-9]+);?/g, (m, dec: string) => {
+      const code = parseInt(dec, 10);
+      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    })
+    .replace(/&colon;/gi, ":");
+  try {
+    target = decodeURIComponent(target);
+  } catch {
+    // Keep partially decoded target so unsafe prefixes are still caught below.
+  }
+  return target.replace(/[\s\u0000-\u001f]+/g, "");
+}
 
 const TOKEN_STOPWORDS = new Set([
   "the", "and", "for", "with", "that", "this", "from", "your", "have", "about", "into", "over",
@@ -88,7 +109,9 @@ export function canonicalizeClipUrl(rawUrl: string): string {
 export function sanitizeClipMarkdown(markdown: string): string {
   return markdown
     .replace(ZERO_WIDTH_OR_BIDI_RE, "")
-    .replace(UNSAFE_MD_LINK_RE, "[$1](blocked-unsafe-url)");
+    .replace(MD_LINK_RE, (full, label: string, target: string) =>
+      UNSAFE_SCHEME_RE.test(decodeLinkTarget(target)) ? `[${label}](blocked-unsafe-url)` : full,
+    );
 }
 
 export type ClipRoutingTarget = {

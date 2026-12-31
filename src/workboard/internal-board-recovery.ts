@@ -115,6 +115,7 @@ export async function recoverBoardCards(
   withBoard: <T>(
     boardId: string,
     fn: (cards: WorkboardCardRecord[]) => Promise<{ result: HostReply<T>; save?: WorkboardCardRecord[] }>,
+    readOnlyRecovery?: boolean,
   ) => Promise<HostReply<T>>,
   advance?: () => void,
   readOnlyRecovery = false,
@@ -141,5 +142,5 @@ export async function recoverBoardCards(
     const at = now();
     const recovered = cards.map((card) => isInterrupted(card) ? blockInterruptedRun(card, at) : card);
     return { result: { ok: true, value: recovered }, save: recovered };
-  });
+  }, readOnlyRecovery);
 }

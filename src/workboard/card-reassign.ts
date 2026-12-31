@@ -52,10 +52,10 @@ export async function reassignBoardCard(
   }
   return cardBranchActions.runExclusive(cardId, async () => {
     const listed = await ctx.port.listCards(manifest.id);
-    if (!listed.ok && listed.kind === "refused") {
+    if (!listed.ok) {
       return { ok: false, errors: listed.errors };
     }
-    const cards: WorkboardCardRecord[] = listed.ok ? listed.value : [];
+    const cards: WorkboardCardRecord[] = listed.value;
     const card = cards.find((entry) => entry.id === cardId && !asRecord(entry.metadata)?.archivedAt);
     if (!card) return { ok: false, errors: ["card is not on this squad's board"] };
     if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== card.updatedAt) {

@@ -313,7 +313,7 @@ async function runGuardRevoke(button) {
 }
 /** Returns the selected OpenShell network preset list (draft if edited, else manifest). */
 export function activeOpenShellPresets() {
-  if (Array.isArray(state.openshellPresetsDraft)) return state.openshellPresetsDraft;
+  if (state.openshellPresetsDraft) return state.openshellPresetsDraft.presets;
   var policy = SNAPSHOT && SNAPSHOT.manifest && SNAPSHOT.manifest.sandbox && SNAPSHOT.manifest.sandbox.openshellPolicy;
   return Array.isArray(policy && policy.presets) ? policy.presets.slice() : [];
 }
@@ -321,11 +321,13 @@ export function activeOpenShellPresets() {
 export async function saveOpenShellPresets() {
   if (state.openshellBusy || !SNAPSHOT || !SNAPSHOT.manifest) return;
   var chosen = activeOpenShellPresets().slice();
+  var draft = state.openshellPresetsDraft;
+  var baseDigest = draft ? draft.baseDigest : SNAPSHOT.manifestDigest;
   var squadId = SNAPSHOT.manifest.id;
   state.openshellBusy = true;
   state.openshellResult = "";
   render();
-  var result = await post("/plugins/clawsquads/panel/manifest", { nonce: SNAPSHOT.nonce, openshellPresets: chosen }, "drawer");
+  var result = await post("/plugins/clawsquads/panel/manifest", { nonce: SNAPSHOT.nonce, openshellPresets: chosen, baseDigest: baseDigest }, "drawer");
   state.openshellBusy = false;
   if (result && result.ok && SNAPSHOT.manifest && SNAPSHOT.manifest.id === squadId) {
     state.openshellPresetsDraft = null;

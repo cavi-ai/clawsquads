@@ -1,6 +1,15 @@
 name: ci
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!*.md"
+      - "!LICENSE"
+      - "docs/principles.md"
   pull_request:
     paths:
       - "**"
@@ -36,6 +45,7 @@ jobs:
 
       - name: Check packaged plugin files
         run: |
+          node scripts/verify-package.mjs
           npm pack --dry-run --json --ignore-scripts > "$RUNNER_TEMP/package-files.json"
           node scripts/verify-package.mjs "$RUNNER_TEMP/package-files.json"
 

@@ -186,10 +186,10 @@ async function boardCard(deps: CardReassignDeps, manifest: SquadManifest, action
   const { port, usePort, squadForMember } = boardOps(deps, manifest);
   const allowArchived = action === "review-discard";
   const listed = await port.listCards(manifest.id, allowArchived ? { includeArchived: true } : undefined);
-  if (!listed.ok && listed.kind === "refused") {
+  if (!listed.ok) {
     return { errors: listed.errors };
   }
-  const cards = listed.ok ? (listed.value as BoardCard[]) : [];
+  const cards = listed.value as BoardCard[];
   const card = cards.find((c) => c.id === cardId && (allowArchived || !c.metadata?.archivedAt));
   if (!card) return { errors: ["card is not on this squad's board"] };
   if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== card.updatedAt) {

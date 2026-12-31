@@ -460,7 +460,8 @@ export function gatewayWorkboardPort(
           }
           candidates.delete(cardId);
           try {
-            started.push(await callGateway("workboard.cards.start", { id: cardId }, scopes));
+            await callGateway("workboard.cards.start", { id: cardId }, scopes);
+            started.push(cardId);
           } catch (error) {
             startFailures.push({ ...record, error: formatErrorMessage(error) });
           } finally {

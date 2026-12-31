@@ -235,12 +235,13 @@ describe("native Control UI plugin", () => {
     expect.soft(findByText(container, "View board")[0]?.getAttribute("href")).toBe("/plugins/clawsquads/panel?squad=studio#cabinet");
     expect(findByText(container, "claude-sonnet-5-5")).toHaveLength(1);
     expect(container.querySelectorAll(".cs-native-dot--ok")).toHaveLength(2);
-
     const designerInput = container.querySelector<HTMLInputElement>("form.cs-native-designer input")!;
     const designerForm = container.querySelector<HTMLFormElement>("form.cs-native-designer")!;
     expect(designerInput.placeholder).toBe("Unleash your creativity and design your ideal dashboard");
     designerInput.value = "Show live video renders and audio waveforms";
-
+    const profiles = container.querySelector<HTMLDetailsElement>("details.cs-native-details")!;
+    const profileSummary = profiles.querySelector("summary");
+    profiles.open = true;
     const event = "plugin.workboard.changed";
     events.emit(event, { epoch: "board", cardsRevision: 1 });
     events.emit(event, { epoch: "board", cardsRevision: 3 });
@@ -249,8 +250,10 @@ describe("native Control UI plugin", () => {
       method: "clawsquads.squad.status", params: { squadId: "studio", workboardChange: { epoch: "board", cardsRevision: 3 } },
     }]));
     expect(container.querySelector("form.cs-native-designer input")).toBe(designerInput);
+    expect(container.querySelector("details.cs-native-details")).toBe(profiles);
+    expect(profiles.open).toBe(true);
+    expect(profiles.querySelector("summary")).toBe(profileSummary);
     submitForm(designerForm, Event);
-
     await vi.waitFor(() => expect(requests).toContainEqual({
       method: "clawsquads.dashboard.design",
       params: {
@@ -259,7 +262,6 @@ describe("native Control UI plugin", () => {
         session: { sessionKey: "agent:director:main", agentId: "director", sessionId: "sid-dir", lifecycleRevision: 1 },
       },
     }));
-
     const run = [...container.querySelectorAll("button")].find((b) => b.textContent === "Run")!;
     run.click();
     await vi.waitFor(() => expect(requests).toContainEqual({

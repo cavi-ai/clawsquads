@@ -27,9 +27,31 @@ const contract = "../../notice-contract.ts";
 sources.push(contract);
 if (sources.includes("index.ts")) fail("src/control-ui/native/index.ts would overwrite the entry");
 
-const bareImportRe = /^\s*(?:import|export)\s+[^'"]*from\s+["'][^./]/m;
-const relativeImportRe = /^\s*(?:import|export)\s+[^'"]*from\s+["'](\.[^'"]*)["']/gm;
+function browserImports(name, output) {
+  const source = ts.createSourceFile(name, output, ts.ScriptTarget.ES2022, false, ts.ScriptKind.JS);
+  const imports = [];
+  function visit(node) {
+    let specifier;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      specifier = node.moduleSpecifier;
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      specifier = node.arguments[0];
+      if (!specifier || !ts.isStringLiteralLike(specifier)) fail(`${name} contains a non-static module import`);
+    }
+    if (specifier && ts.isStringLiteralLike(specifier)) {
+      if (!specifier.text.startsWith("./") && !specifier.text.startsWith("../")) {
+        fail(`${name} contains a bare module import: ${specifier.text}`);
+      }
+      imports.push({ text: specifier.text, start: specifier.getStart(source), end: specifier.end });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return imports;
+}
+
 const emitted = new Map();
+const dependencies = new Map();
 for (const name of sources) {
   const fileName = path.join(nativeDir, name);
   const result = ts.transpileModule(fs.readFileSync(fileName, "utf8"), {
@@ -44,17 +66,23 @@ for (const name of sources) {
   });
   const errors = (result.diagnostics ?? []).filter((d) => d.category === ts.DiagnosticCategory.Error);
   if (errors.length > 0) fail(errors.map((err) => ts.flattenDiagnosticMessageText(err.messageText, "\n")).join("\n"));
-  if (bareImportRe.test(result.outputText)) fail(`${outName(name)} contains a bare module import`);
   // A module of types only leaves nothing for the browser to load.
   if (!/\S/.test(result.outputText.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").replace("export {};", ""))) continue;
   const asset = path.basename(outName(name));
   if (emitted.has(asset)) fail(`duplicate browser asset: ${asset}`);
-  const output = result.outputText.replace(relativeImportRe, (statement, specifier) =>
-    specifier === outName(contract) ? statement.replace(specifier, "./notice-contract.js") : statement);
+  let output = result.outputText;
+  const imports = browserImports(asset, output);
+  for (const specifier of imports.toReversed()) {
+    if (specifier.text === outName(contract)) {
+      output = output.slice(0, specifier.start) + '"./notice-contract.js"' + output.slice(specifier.end);
+      specifier.text = "./notice-contract.js";
+    }
+  }
+  dependencies.set(asset, imports.map((specifier) => specifier.text));
   emitted.set(asset, output);
 }
-for (const [name, text] of emitted) {
-  for (const [, specifier] of text.matchAll(relativeImportRe)) {
+for (const [name, imports] of dependencies) {
+  for (const specifier of imports) {
     if (!emitted.has(path.posix.normalize(specifier))) fail(`${name} imports ${specifier}, which this build does not emit`);
   }
 }

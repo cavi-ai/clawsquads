@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildProposedManifest, formForSquad } from "../../../src/tab-rules/edit-model.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { tabFn } from "../../helpers/tab-script.js";
+import { loadTab, tabFn } from "../../helpers/tab-script.js";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -35,6 +35,34 @@ const load = (names: string[], state: Record<string, unknown>, params: Record<st
   const body = "return {" + names.map((n) => n + ": " + n).join(",") + "};";
   return tabFn("state", "SNAPSHOT", ...Object.keys(params), body)(state, SNAP, ...Object.values(params)) as Fns;
 };
+
+it("sends the Guard preset draft's original digest after a successful action refresh", async () => {
+  const snapshot = (manifestDigest: string, presets: string[]) => ({
+    configured: true, squad: { id: "studio" }, nonce: "nonce", manifestDigest,
+    manifest: { id: "studio", sandbox: { openshellPolicy: { presets } } },
+  });
+  const refreshed = snapshot("digest-b", ["pypi"]);
+  const writes: unknown[] = [];
+  const tab = loadTab({
+    SNAPSHOT: snapshot("digest-a", []), render: () => {}, applySkin: () => {},
+    fetch: async (url: string, init: RequestInit) => {
+      if (url.endsWith("/action")) return Response.json({ ok: true, snapshot: refreshed });
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({ ok: false, code: "conflict", snapshot: refreshed, errors: ["Squad changed."] }, { status: 409 });
+    },
+  });
+  const toggle = tab.document.createElement("input");
+  toggle.type = "checkbox";
+  toggle.setAttribute("data-openshell-preset", "npm");
+  toggle.checked = true;
+  tab.document.body.append(toggle);
+  toggle.dispatchEvent(new tab.Event("change", { bubbles: true }));
+  await tab.runOpenShellAction("openshell-policies-lint");
+  expect(tab.SNAPSHOT.manifestDigest).toBe("digest-b");
+  await tab.saveOpenShellPresets();
+  expect(writes).toMatchObject([{ openshellPresets: ["npm"], baseDigest: "digest-a" }]);
+  expect(tab.activeOpenShellPresets()).toEqual(["pypi"]);
+});
 
 describe("guard words", () => {
   const ev = { at: NOW, member: "brick", sandbox: "s", binary: "/usr/bin/curl", host: "example.com", port: 443, reason: "endpoint example.com:443 is not allowed by any policy" };

@@ -22,12 +22,15 @@ function renderMemberMatrix(squad: SquadPayload) {
   for (const [index, values] of squad.matrix.rows.entries()) {
     const tr = body.insertRow();
     for (const [i, value] of values.entries()) tr.append(el(i ? "td" : "th", "", value));
-    for (const change of squad.matrix.evidence[index]?.changes ?? []) {
-      const link = el("a", "", change.text);
-      link.href = squad.panelUrl + "#workflows&wf=" + encodeURIComponent(change.workflow);
-      link.target = "_blank";
-      link.rel = "noopener";
-      tr.cells[tr.cells.length - 1].append(el("br"), link);
+    const lastCell = tr.cells[tr.cells.length - 1];
+    if (lastCell) {
+      for (const change of squad.matrix.evidence[index]?.changes ?? []) {
+        const link = el("a", "", change.text);
+        link.href = squad.panelUrl + "#workflows&wf=" + encodeURIComponent(change.workflow);
+        link.target = "_blank";
+        link.rel = "noopener";
+        lastCell.append(el("br"), link);
+      }
     }
   }
   region.append(table);

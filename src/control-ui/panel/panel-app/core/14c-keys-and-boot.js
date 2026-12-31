@@ -79,7 +79,8 @@ document.addEventListener("change", function (ev) {
     var idx = draft.indexOf(presetId);
     if (ev.target.checked && idx < 0) draft.push(presetId);
     if (!ev.target.checked && idx >= 0) draft.splice(idx, 1);
-    state.openshellPresetsDraft = draft;
+    var existingDraft = state.openshellPresetsDraft;
+    state.openshellPresetsDraft = { presets: draft, baseDigest: existingDraft ? existingDraft.baseDigest : SNAPSHOT.manifestDigest ?? null };
     return;
   }
   if (ev.target && ev.target.matches && ev.target.matches("[data-pf]")) {

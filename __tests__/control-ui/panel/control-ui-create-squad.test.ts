@@ -182,6 +182,52 @@ describe("createSquad", () => {
     expect(registry.get("demo")?.manifest?.workflows?.[0]?.id).toBe("plan-build-review");
   });
 
+  it("hybrid preset creation fails closed on roster lookup error and promotes coordinator: true", async () => {
+    const squadsDir = path.join(await tempRoot(), "squads");
+    const registry = createSquadRegistry({ squadsDir });
+    const failingRoster: ClawCommandRunner = async (args) => args[0] === "agents"
+      ? { code: 1, stdout: "", stderr: "agents unavailable" }
+      : host([])(args);
+    const failed = await createSquad(
+      { registry, run: failingRoster },
+      { preset: "starter-squad", id: "hybrid-fail", members: [{ id: "atlas", coordinator: true }] },
+    );
+    expect(failed.ok).toBe(false);
+    expect(!failed.ok && failed.errors.join(" ")).toMatch(/Cannot verify the OpenClaw agents to attach/);
+
+    const promoted = await createSquad(
+      { registry, run: twoHostAgents },
+      { preset: "starter-squad", id: "hybrid-ok", members: [{ id: "atlas", coordinator: true }] },
+    );
+    expect(promoted.ok).toBe(true);
+    if (!promoted.ok) return;
+    expect(promoted.manifest.coordinator.id).toBe("atlas");
+    expect(promoted.manifest.coordinator.source).toBe("host");
+    expect(promoted.manifest.specialists.some((s) => s.id === "atlas")).toBe(false);
+    expect(promoted.manifest.workflows?.[0]?.steps[0]?.runner).toBe("atlas");
+  });
+
+  it("keeps an explicit specialist in the vacated preset slot without requiring a host roster", async () => {
+    const registry = createSquadRegistry({ squadsDir: path.join(await tempRoot(), "squads") });
+    const preset = await loadPreset("starter-squad");
+    const id = "managed-team";
+    const specialist = `${id}-${preset.coordinator.id}`;
+    const run: ClawCommandRunner = async (args) => args[0] === "agents"
+      ? { code: 1, stdout: "", stderr: "agents unavailable" }
+      : host([])(args);
+    const result = await createSquad({ registry, run }, {
+      id, preset: "starter-squad", members: [
+        { id: specialist, source: "agent" },
+        { id: "new-lead", source: "agent", coordinator: true },
+      ],
+    });
+    expect(result).toMatchObject({ ok: true, manifest: {
+      coordinator: { id: "new-lead", source: "agent" },
+      specialists: expect.arrayContaining([expect.objectContaining({ id: specialist, source: "agent" })]),
+      workflows: [expect.objectContaining({ steps: expect.arrayContaining([expect.objectContaining({ runner: "new-lead" })]) })],
+    } });
+  });
+
   it("refuses a bad id, a taken id, a taken member, and a doctor error, writing nothing", async () => {
     const squadsDir = path.join(await tempRoot(), "squads");
     const registry = createSquadRegistry({ squadsDir });

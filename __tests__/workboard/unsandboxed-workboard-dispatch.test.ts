@@ -138,7 +138,7 @@ describe("unsandboxed Workboard dispatch", () => {
     };
     const port = openclawBoardAdapter.createPort({ run: async () => ok("{}"), callGateway, manifest: makeManifest(true), hostConfig: mixedHostConfig });
 
-    expect(await port.dispatch("media")).toEqual({ ok: true, value: { started: [{ card: cards[0] }], startFailures: failures.slice(1) } });
+    expect(await port.dispatch("media")).toEqual({ ok: true, value: { started: ["off"], startFailures: failures.slice(1) } });
     expect(calls).toEqual([
       { method: "workboard.cards.dispatchWithOptions", params: { boardId: "media", maxStarts: 3 }, options: { scopes: RESTRICTED_DISPATCH } },
       { method: "workboard.cards.list", params: { boardId: "media" }, options: undefined },

@@ -259,7 +259,7 @@ export function registerWorkflowCommands(command: CliCommand, ctx: CliContext): 
   // the operator's own delete, writes squad.json (control-ui/panel-actions.ts's header: never a direct manifest write from an agent).
   const workflowCommand = command
     .command("workflow")
-    .description("List, remove, propose, validate, export, run, and resume squad workflows: list, remove, propose, pending, withdraw, validate, engines, export, run, resume");
+    .description("List, remove, propose, validate, export, run, resume, grade, and schedule squad workflows: list, remove, propose, pending, withdraw, validate, engines, compare, export, import-graph, run, resume, grade, grades, rate, schedule, unschedule");
 
   const workflowFail = (opts: { json?: boolean }, errors: string[]): void => refuseCommand(ctx, opts, errors);
   const workflowSquad = (squadId: string) => registry.get(squadId)?.manifest ?? null;

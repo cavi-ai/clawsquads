@@ -324,7 +324,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       },
     });
     // Share the tool-completion subscription between guard enforcement and the ledger.
-    let observeToolCompletion: ((ctx: { agentId?: string; sessionKey?: string }) => void) | undefined;
+    let observeToolCompletion: ((ctx: { agentId?: string; sessionKey?: string }) => void | Promise<void>) | undefined;
     const enforcement = registerOpenShellPolicyEnforcement(api, {
       resolveRuntime: resolveOpenShellRuntime,
       listManifests,
@@ -383,6 +383,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     const ledgerHooks = registerLedgerHooks(api, {
       store: ledger,
       registerToolCompletion: (observer) => { observeToolCompletion = observer; },
+      workboardSessionBoard,
       memberSquad: (id) => guardSquad(id) ?? null,
       squadForId: (id) => registry.get(id)?.manifest ?? null,
       squadIds: () => router.squadIds(),

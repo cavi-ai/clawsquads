@@ -249,7 +249,7 @@ async function saveSquadEdit(
     json(res, 409, cors, body);
     return true;
   };
-  if (parsed.openshellPresets === undefined && readDigest !== undefined && parsed.baseDigest !== readDigest) {
+  if (readDigest !== undefined && parsed.baseDigest !== readDigest) {
     return refuseStale();
   }
   const skinParsed = parseSkinDraft(parsed.skinDraft);

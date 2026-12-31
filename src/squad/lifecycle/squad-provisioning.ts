@@ -180,7 +180,9 @@ export async function commitProvisioning(
         if (!isDeepStrictEqual(current, plugin)) throw new Error("OpenShell settings changed. Review the plan again.");
         const error = await creationPolicyError(baseline, landlock);
         if (error) throw new Error(error);
-        const entry = draft.plugins!.entries!.openshell!;
+        const plugins = (draft.plugins ??= {});
+        const entries = (plugins.entries ??= {});
+        const entry = (entries.openshell ??= { enabled: true });
         const settings = entry.config ??= {};
         if (!current.policy) settings.policy = baseline;
         if (!current.from) settings.from = image;
