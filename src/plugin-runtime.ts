@@ -97,7 +97,6 @@ export type PluginControlUiDeps<THostIdentity = unknown> = {
     checkBoard: SquadNotifications["checkBoard"];
     registry: SquadRegistry;
     memoryDir?: string;
-    closeMemoryStore: (manifest: SquadManifest) => void;
     ledger: Ledger;
     ledgerPath?: string;
     hostIdentity: (memberId: string) => THostIdentity | undefined;
@@ -163,6 +162,8 @@ function createCoreRuntime<THostIdentity>(api: OpenClawPluginApi, controlUi: Plu
   const callGateway = createGatewayRpcCaller({ run, useDirect: true });
   const workboardSessionBoard = workboardSessionBoardLookup(callGateway);
   const host = hostPort(run, { callGateway, readHostConfig });
+  // Memory tools and the corpus supplement share the gateway's handles.
+  const memoryStoreFor = createSquadMemoryStoreResolver({ memoryDir: pluginConfig.memoryDir, readHostConfig });
 
   // Every squad under the squads home, plus the config/env manifest outside it: read on demand and
   // re-read when the home or a manifest changes, so a squad created by the CLI or the tab is served
@@ -170,6 +171,7 @@ function createCoreRuntime<THostIdentity>(api: OpenClawPluginApi, controlUi: Plu
   const registry = createSquadRegistry({
     squadsDir: resolveSquadsDir(pluginConfig),
     extraManifestPaths: () => [pluginConfig.manifestPath, process.env[SQUAD_MANIFEST_ENV_KEY]],
+    onSquadRemoved: (manifest) => memoryStoreFor.closeFor?.(manifest),
     logger: api.logger,
   });
   const router = routerFor(registry);
@@ -180,12 +182,8 @@ function createCoreRuntime<THostIdentity>(api: OpenClawPluginApi, controlUi: Plu
   // The proposal store records the matching audit decision on the same lazy ledger as the panel.
   const ledger = openLedger(resolveLedgerPath({ ledgerPath: pluginConfig.ledgerPath }), { logger: api.logger });
   const workflowProposals = createWorkflowProposalStore(resolveWorkflowProposalsDir(pluginConfig), undefined, ledger);
-  // Shared with the memory corpus supplement below, so the two never open a second SQLite handle
-  // for the same squad's memory tree.
-  const memoryStoreFor = createSquadMemoryStoreResolver({ memoryDir: pluginConfig.memoryDir, readHostConfig });
-  const closeMemoryStore = (manifest: SquadManifest) => { memoryStoreFor.closeFor?.(manifest); };
   registerClawsquadsCli(api, pluginConfig, {
-    registry, ledger, workflowProposals, runClawCommand: run, readHostConfig, runReport: controlUi.readRunReport, closeMemoryStore,
+    registry, ledger, workflowProposals, runClawCommand: run, readHostConfig, runReport: controlUi.readRunReport,
   });
   const squadWriteMutex = createKeyedMutex();
   const rawApplyWorkflow = createWorkflowApplier({
@@ -203,7 +201,7 @@ function createCoreRuntime<THostIdentity>(api: OpenClawPluginApi, controlUi: Plu
 
   return {
     pluginConfig, readHostConfig, run, callGateway, workboardSessionBoard, host, registry, router, ledger,
-    workflowProposals, memoryStoreFor, closeMemoryStore, squadWriteMutex, rawApplyWorkflow, applyWorkflow,
+    workflowProposals, memoryStoreFor, squadWriteMutex, rawApplyWorkflow, applyWorkflow,
     workshopMode, listManifests, guardSquad,
   };
 }
@@ -428,7 +426,7 @@ function registerPanelAndServices<THostIdentity>(
   bridges: RuntimeBridges,
   controlUi: PluginControlUiDeps<THostIdentity>,
 ) {
-  const { pluginConfig, readHostConfig, run, callGateway, workboardSessionBoard, host, registry, router, ledger, workflowProposals, memoryStoreFor, closeMemoryStore, squadWriteMutex, rawApplyWorkflow, workshopMode, listManifests, guardSquad } = core;
+  const { pluginConfig, readHostConfig, run, callGateway, workboardSessionBoard, host, registry, router, ledger, workflowProposals, memoryStoreFor, squadWriteMutex, rawApplyWorkflow, workshopMode, listManifests, guardSquad } = core;
   const { notifications, squadProposals } = memoryState;
   const { enforcement, recordingGuard, squadUp, ledgerHooks } = guardState;
 
@@ -436,7 +434,7 @@ function registerPanelAndServices<THostIdentity>(
   const panel = bridges.panel.set(controlUi.registerControlUiPanel(api, {
     run, callGateway, host, registry, ledger, enforcement, workflowProposals, squadWriteMutex, workshopMode, squadProposals, squadUp,
     proposalOutcome: notifications.outcome, onBoardRead: notifications.onBoardRead, resolveWorkflowPrompt: notifications.resolveWorkflowPrompt,
-    workboardSessionBoard, checkBoard: notifications.checkBoard, memoryDir: pluginConfig.memoryDir, closeMemoryStore,
+    workboardSessionBoard, checkBoard: notifications.checkBoard, memoryDir: pluginConfig.memoryDir,
     ledgerPath: pluginConfig.ledgerPath, hostIdentity: controlUi.createHostIdentityResolver(readHostConfig), hostConfig: api.config,
     readHostConfig, runActivity: ledgerHooks.inFlight, probeImage: dockerImageProbe(), probeOpenShell: openshellProbe(),
     readGuard: recordingGuard, queueGuardRetry: (denial) => bridges.retry.get().queue(denial), applyWorkflow: rawApplyWorkflow,

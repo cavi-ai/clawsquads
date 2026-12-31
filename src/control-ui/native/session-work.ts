@@ -145,24 +145,30 @@ function appendCardDecisionButtons(
     decisionButtons.push(button);
     actions.append(button);
   }
-  const cancelBtn = el("button", "cs-native-btn cs-native-btn--sm", "Cancel");
+  if (item.workflowManaged) return;
+  const running = item.status === "running";
+  const cancelBtn = el("button", "cs-native-btn cs-native-btn--sm", running ? "Archive" : "Cancel");
   cancelBtn.type = "button";
   cancelBtn.dataset.cardAction = "cancel";
   cancelBtn.addEventListener("click", async () => {
     if (cancelBtn.disabled || !host.connection.canWrite) return;
     cancelBtn.disabled = true;
     try {
-      await host.request("clawsquads.card.cancel", {
+      const result = await host.request<{ archivedRunning?: boolean }>("clawsquads.card.cancel", {
         squadId,
         cardId: item.id,
         ...(Number.isSafeInteger(item.updatedAt) ? { expectedUpdatedAt: item.updatedAt } : {}),
-        ...(item.status === "running" ? { archiveRunning: true } : {}),
+        ...(running ? { archiveRunning: true } : {}),
       });
-      status.textContent = "Cancelled";
+      status.textContent = result.archivedRunning ? "Card archived. Its run may continue." : "Cancelled";
       for (const btn of decisionButtons) btn.remove();
+      if (feedback) {
+        feedback.replaceChildren(...(result.archivedRunning ? [status] : []));
+        feedback.hidden = !result.archivedRunning;
+      }
       onDecided?.();
     } catch (error) {
-      status.textContent = errorText(error, "Could not cancel this card.");
+      status.textContent = errorText(error, running ? "Could not archive this card." : "Could not cancel this card.");
       cancelBtn.disabled = false;
     }
   });

@@ -262,9 +262,12 @@ describe("clawsquads.card.cancel gateway RPC", () => {
 });
 
 describe("native workSection Cancel button", () => {
-  it("renders Cancel on non-done non-held cards, hides it when canWrite is false, and sends archiveRunning for running cards", async () => {
+  it("shows Archive for running cards and hides Cancel for workflow-managed, held, done, and read-only cards", async () => {
     const { container, Event } = createDom();
-    const request = vi.fn(async () => ({ ok: true }));
+    const request = vi.fn(async (_method: string, args: { archiveRunning?: boolean }) => ({
+      ok: true,
+      ...(args.archiveRunning ? { archivedRunning: true } : {}),
+    }));
     const onDecided = vi.fn();
     const squad = sampleSquadPayload({
       live: {
@@ -278,6 +281,7 @@ describe("native workSection Cancel button", () => {
           { id: "c-run", title: "Run build", status: "running", agentId: "writer", updatedAt: 10 },
           { id: "c-rev", title: "Review copy", status: "review", agentId: "writer", updatedAt: 20 },
           { id: "c-held", title: "Held gate", status: "blocked", awaitingApproval: true, agentId: "director", updatedAt: 30 },
+          { id: "c-direct", title: "Direct step", status: "running", workflowManaged: true, agentId: "writer", updatedAt: 35 },
         ],
         recent: [
           { id: "c-done", title: "Published", status: "done", agentId: "writer", updatedAt: 40 },
@@ -297,11 +301,12 @@ describe("native workSection Cancel button", () => {
     const heldCard = el.querySelector<HTMLElement>('[data-board-card="c-held"]')!;
     const doneCard = el.querySelector<HTMLElement>('[data-board-card="c-done"]')!;
 
-    expect(runCard.querySelector('[data-card-action="cancel"]')).not.toBeNull();
+    expect(runCard.querySelector('[data-card-action="cancel"]')?.textContent).toBe("Archive");
     expect(revCard.querySelector('[data-card-action="cancel"]')).not.toBeNull();
     expect(revCard.querySelector('[data-card-action="approve"]')).not.toBeNull();
     expect(heldCard.querySelector('[data-card-action="cancel"]')).toBeNull();
     expect(doneCard.querySelector('[data-card-action="cancel"]')).toBeNull();
+    expect(el.querySelector('[data-board-card="c-direct"] [data-card-action="cancel"]')).toBeNull();
 
     runCard.querySelector<HTMLButtonElement>('[data-card-action="cancel"]')!
       .dispatchEvent(new Event("click", { bubbles: true }));
@@ -313,7 +318,7 @@ describe("native workSection Cancel button", () => {
         archiveRunning: true,
       }),
     );
-    await vi.waitFor(() => expect(runCard.querySelector('[role="status"]')?.textContent).toBe("Cancelled"));
+    await vi.waitFor(() => expect(runCard.querySelector('[role="status"]')?.textContent).toBe("Card archived. Its run may continue."));
     expect(runCard.querySelector('[data-card-action="cancel"]')).toBeNull();
     expect(onDecided).toHaveBeenCalledTimes(1);
 
@@ -334,22 +339,25 @@ describe("native workSection Cancel button", () => {
 });
 
 describe("workflow-dag widget grade & trend badge", () => {
-  it("fetches workflow.grades, shows latest score and signed delta, and omits ungraded workflows", async () => {
+  it("requests grades for the selected workflow and uses the gateway's trend even when rows include a regrade", async () => {
     const { container, Event } = createDom();
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, params?: { workflowId?: string }) => {
       if (method === "clawsquads.squad.status") return { squad: sampleSquadPayload() };
       if (method === "clawsquads.workflows.list") {
         return { squadId: "studio", workflows: sampleSquadPayload().workflows };
       }
       if (method === "clawsquads.workflow.grades") {
+        const workflow = params?.workflowId;
         return {
           squadId: "studio",
           grades: [
             { id: "g-a1", workflow: "wf-a", runNumber: 1, overallScore: 85, auditorModel: "m", scoredAt: 10 },
             { id: "g-a2", workflow: "wf-a", runNumber: 2, overallScore: 90, auditorModel: "m", scoredAt: 20 },
-            { id: "g-b2", workflow: "wf-b", runNumber: 2, overallScore: 81.5, auditorModel: "m", scoredAt: 20 },
-            { id: "g-b1", workflow: "wf-b", runNumber: 1, overallScore: 85, auditorModel: "m", scoredAt: 10 },
+            { id: "g-a2-earlier", workflow: "wf-a", runNumber: 2, overallScore: 74, auditorModel: "m", scoredAt: 15 },
           ],
+          trend: workflow === "wf-a" ? { workflow, latestScore: 90, scoreDelta: 5 }
+            : workflow === "wf-b" ? { workflow, latestScore: 81.5, scoreDelta: -3.5 }
+            : null,
         };
       }
       return {};
@@ -367,7 +375,7 @@ describe("workflow-dag widget grade & trend badge", () => {
       await vi.waitFor(() =>
         expect(container.querySelector('[data-workflow-grade-badge="wf-a"]')?.textContent).toBe("Grade 90/100 (+5)"),
       );
-      expect(request).toHaveBeenCalledWith("clawsquads.workflow.grades", { squadId: "studio", limit: 50 });
+      expect(request).toHaveBeenCalledWith("clawsquads.workflow.grades", { squadId: "studio", workflowId: "wf-a", limit: 50 });
 
       const picker = container.querySelector<HTMLSelectElement>("select")!;
       const selectWorkflow = (id: string) => {
@@ -378,10 +386,46 @@ describe("workflow-dag widget grade & trend badge", () => {
       };
 
       selectWorkflow("wf-b");
-      expect(container.querySelector('[data-workflow-grade-badge="wf-b"]')?.textContent).toBe("Grade 81.5/100 (-3.5)");
+      await vi.waitFor(() => expect(container.querySelector('[data-workflow-grade-badge="wf-b"]')?.textContent).toBe("Grade 81.5/100 (-3.5)"));
+      expect(request).toHaveBeenCalledWith("clawsquads.workflow.grades", { squadId: "studio", workflowId: "wf-b", limit: 50 });
 
       selectWorkflow("wf-c");
       expect(container.querySelector('[data-workflow-grade-badge="wf-c"]')).toBeNull();
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  it("keeps start feedback after changing the workflow prop while the RPC is in flight", async () => {
+    const { container, Event } = createDom();
+    const start = Promise.withResolvers<{ started: string[] }>();
+    const request = vi.fn(async (method: string) => {
+      if (method === "clawsquads.squad.status") return { squad: sampleSquadPayload() };
+      if (method === "clawsquads.workflows.list") return { workflows: sampleSquadPayload().workflows };
+      if (method === "clawsquads.workflow.start") return start.promise;
+      return { trend: null };
+    });
+    const ctx = {
+      host: makeHost({ request }),
+      signal: new AbortController().signal,
+      props: { widget: { name: "workflow-dag", props: { squadId: "studio", workflowId: "wf-a" } } },
+      presented: true,
+      mountDefault: () => () => {},
+    };
+    const handle = mountWorkflowWidget(container, ctx);
+    try {
+      await vi.waitFor(() => expect(container.querySelector("button")?.textContent).toBe("Start Alpha"));
+      container.querySelector("button")!.dispatchEvent(new Event("click", { bubbles: true }));
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith("clawsquads.workflow.start", { squadId: "studio", workflowId: "wf-a" }));
+
+      handle.update({ ...ctx, props: { widget: { name: "workflow-dag", props: { squadId: "studio", workflowId: "wf-b" } } } });
+      await vi.waitFor(() => expect(container.querySelector("button")?.textContent).toBe("Start Beta"));
+      start.resolve({ started: ["s1"] });
+      handle.update(ctx);
+      await vi.waitFor(() => {
+        expect(container.querySelector("button")?.textContent).toBe("Start Alpha");
+        expect(container.querySelector(".cs-native-status")?.textContent).toBe("Started 1 step(s).");
+      });
     } finally {
       handle.dispose();
     }

@@ -536,7 +536,7 @@ function registerDisband(command: CliCommand, ctx: CliContext): void {
         const active = await gatewayActiveWork(runClawCommand);
         if (active.state === "busy") throw new Error(liveSwapRefusalLine(active));
         const result = await disbandSquad(
-          { run: runClawCommand, mutateConfig, registry, closeMemoryStore: ctx.deps.closeMemoryStore },
+          { run: runClawCommand, mutateConfig, registry },
           entry.manifest,
           squadDir,
         );

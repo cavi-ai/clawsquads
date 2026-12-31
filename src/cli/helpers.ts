@@ -309,8 +309,6 @@ export type ClawsquadsCliDeps = {
   hostRosterTimeoutMs?: number;
   /** Reads the live host config snapshot instead of startup api.config. */
   readHostConfig?: () => unknown;
-  /** Closes and evicts any cached memory store handle for a squad being disbanded. */
-  closeMemoryStore?: (manifest: SquadManifest) => void;
 };
 
 export async function readProcessStdin(): Promise<string> {

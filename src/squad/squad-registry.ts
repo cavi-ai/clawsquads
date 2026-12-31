@@ -76,6 +76,7 @@ export type SquadRegistryDeps = {
   squadsDir: string;
   /** Manifests outside the home (config `manifestPath`, env). Blank or undefined entries are skipped. */
   extraManifestPaths?: () => (string | undefined)[];
+  onSquadRemoved?: (manifest: SquadManifest) => void;
   logger?: SquadManifestLogger;
   /** Injected in tests. Undefined means the path is absent. */
   stat?: (target: string) => ManifestStat | undefined;
@@ -113,6 +114,7 @@ export function createSquadRegistry(deps: SquadRegistryDeps): SquadRegistry {
   const stat = deps.stat ?? defaultStat;
   const readDir = deps.readDir ?? defaultReadDir;
   const readers = new Map<string, ReaderSlot>();
+  let loadedSquads = new Map<string, SquadManifest>();
   let listing: { homeStat: ManifestStat | undefined; extras: string; folders: string; dirStats: string; candidates: Candidate[] } | undefined;
 
   const readerFor = (manifestPath: string) => {
@@ -199,6 +201,13 @@ export function createSquadRegistry(deps: SquadRegistryDeps): SquadRegistry {
         external: candidate.external,
         ...(manifest ? {} : { parseError: slot.lastWarning ?? `could not read ${candidate.path}`, ...(slot.lastProblem ? { problem: slot.lastProblem } : {}) }),
       });
+    }
+    if (deps.onSquadRemoved) {
+      const previous = loadedSquads;
+      loadedSquads = new Map(entries.flatMap((entry) => entry.manifest ? [[entry.path, entry.manifest]] : []));
+      for (const [manifestPath, manifest] of previous) {
+        if (loadedSquads.get(manifestPath)?.id !== manifest.id) deps.onSquadRemoved(manifest);
+      }
     }
     return entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   };

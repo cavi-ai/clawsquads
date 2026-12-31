@@ -40,17 +40,11 @@ function formatSignedDelta(delta: number): string {
 
 function workflowGradeBadge(
   wfId: string,
-  grades: WorkflowGradesResponse["grades"],
-  fallback: SquadWorkflowPayload["latestGrade"] | undefined,
-): HTMLSpanElement | undefined {
-  const matching = grades
-    .filter((g) => g.workflow === wfId)
-    .sort((a, b) => b.runNumber - a.runNumber || b.scoredAt - a.scoredAt);
-  const latest = matching[0] ?? (grades.length === 0 ? fallback : undefined);
-  if (!latest) return undefined;
-  const prior = matching[1];
-  const deltaText = prior ? ` ${formatSignedDelta(latest.overallScore - prior.overallScore)}` : "";
-  const badge = el("span", "cs-native-chip", `Grade ${formatScore(latest.overallScore)}/100${deltaText}`);
+  score: number,
+  delta: number | null = null,
+): HTMLSpanElement {
+  const deltaText = delta === null ? "" : ` ${formatSignedDelta(delta)}`;
+  const badge = el("span", "cs-native-chip", `Grade ${formatScore(score)}/100${deltaText}`);
   badge.dataset.workflowGradeBadge = wfId;
   return badge;
 }
@@ -58,11 +52,11 @@ function workflowGradeBadge(
 function renderWorkflowWaveView(
   wf: SquadWorkflowPayload,
   squadId: string,
-  badge: HTMLSpanElement | undefined,
   start: WorkflowStartFeedback,
   getCtx: () => WorkflowWidgetContext,
   isCurrent: () => boolean,
-): HTMLElement {
+  ownsFeedback: () => boolean,
+) {
   const ctx = getCtx();
   const view = el("div", "cs-native-wf-view");
   const stepById = new Map((wf.steps ?? []).map((s) => [s.id, s]));
@@ -99,24 +93,24 @@ function renderWorkflowWaveView(
     note.textContent = `Starting ${wf.name}…`;
     try {
       const result = await startSessionWorkflow(currentCtx, squadId, wf.id, isCurrent);
-      if (!result || !isCurrent()) return;
-      showWorkflowStart(note, result);
+      if (!ownsFeedback()) return;
+      if (result) showWorkflowStart(note, result);
+      else note.textContent = "";
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!ownsFeedback()) return;
       note.classList.add("cs-native-status--error");
       note.textContent = errorText(error, "Could not start workflow.");
     } finally {
       start.pending = false;
-      if (!currentCtx.signal.aborted && start.button) start.button.disabled = false;
+      if (ownsFeedback() && start.button) start.button.disabled = false;
     }
   });
   const summaryRow = el("div", "cs-native-row");
   summaryRow.append(el("p", "cs-native-muted", wf.goal ?? wf.name));
-  if (badge) summaryRow.append(badge);
   const footer = el("div", "cs-native-row");
   footer.append(startBtn, note);
   view.append(summaryRow, wavesWrap, footer);
-  return view;
+  return { view, summaryRow };
 }
 
 export function mountWorkflowWidget(container: HTMLElement, initialCtx: WorkflowWidgetContext) {
@@ -151,13 +145,9 @@ export function mountWorkflowWidget(container: HTMLElement, initialCtx: Workflow
         return;
       }
       applyThemeTokens(root, squad.skin);
-      const [wfRes, gradesRes] = await Promise.all([
-        ctx.host.request<WorkflowsListResponse>("clawsquads.workflows.list", { squadId: squad.id }),
-        ctx.host.request<WorkflowGradesResponse>("clawsquads.workflow.grades", { squadId: squad.id, limit: 50 }).catch(() => null),
-      ]);
+      const wfRes = await ctx.host.request<WorkflowsListResponse>("clawsquads.workflows.list", { squadId: squad.id });
       if (disposed || seq !== runSeq || ctx.signal.aborted) return;
       const workflows = wfRes?.workflows ?? [];
-      const grades = Array.isArray(gradesRes?.grades) ? gradesRes.grades : [];
       if (selection?.squadId !== squad.id) feedback.clear();
       for (const id of feedback.keys()) {
         if (!workflows.some((workflow) => workflow.id === id)) feedback.delete(id);
@@ -191,16 +181,28 @@ export function mountWorkflowWidget(container: HTMLElement, initialCtx: Workflow
         }
         const start = feedback.get(wf.id) ?? { pending: false, note: el("p", "cs-native-status") };
         feedback.set(wf.id, start);
-        const fallback = squad.workflows.find((w) => w.id === wf.id)?.latestGrade;
-        const badge = workflowGradeBadge(wf.id, grades, fallback);
-        const view = renderWorkflowWaveView(
+        const ownsFeedback = () => !disposed && !ctx.signal.aborted && selection?.squadId === squad.id && feedback.get(wf.id) === start;
+        const isCurrent = () => seq === runSeq && ownsFeedback();
+        const { view, summaryRow } = renderWorkflowWaveView(
           wf,
           squad.id,
-          badge,
           start,
           () => ctx,
-          () => !disposed && !ctx.signal.aborted && seq === runSeq && feedback.get(wf.id) === start,
+          isCurrent,
+          ownsFeedback,
         );
+        const latestGrade = squad.workflows.find((w) => w.id === wf.id)?.latestGrade;
+        const badge = latestGrade ? workflowGradeBadge(wf.id, latestGrade.overallScore) : undefined;
+        if (badge) summaryRow.append(badge);
+        void ctx.host.request<WorkflowGradesResponse>("clawsquads.workflow.grades", { squadId: squad.id, workflowId: wf.id, limit: 50 })
+          .then((result) => {
+            const trend = result?.trend;
+            if (!isCurrent() || trend?.workflow !== wf.id) return;
+            const graded = workflowGradeBadge(wf.id, trend.latestScore, trend.scoreDelta);
+            if (badge) badge.replaceWith(graded);
+            else summaryRow.append(graded);
+          })
+          .catch(() => {});
         views.set(wf.id, view);
         body.replaceChildren(view);
       };

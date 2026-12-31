@@ -307,7 +307,7 @@ export async function runRemoveSquad(deps: PanelActionDeps, manifest: SquadManif
   }
   try {
     const result = await disbandSquad(
-      { run: deps.run, mutateConfig: deps.mutateConfig, registry: deps.registry, closeMemoryStore: deps.closeMemoryStore },
+      { run: deps.run, mutateConfig: deps.mutateConfig, registry: deps.registry },
       manifest,
       realSquadDir,
     );

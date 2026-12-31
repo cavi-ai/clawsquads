@@ -11,7 +11,7 @@ import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
 import { runStartedAt, workboardExecution, workboardSessionBoardLookup, type WorkboardSessionBoardLookup } from "../host/host-port.js";
-import { workflowLinkOfCard } from "../workflow/workflow-card-link.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
 import { agentEntry } from "../host/host-sandbox.js";
 import { configuredAgentModel } from "../host/catalog/model-catalog.js";
 import { explainMemberModel } from "../squad/routing/member-model.js";
@@ -163,6 +163,7 @@ function summarizeLive(live: LiveData | undefined) {
       ...(priority ? { priority } : {}),
       ...(attempts !== undefined ? { attempts } : {}),
       ...(link ? { workflowId: link.workflowId, stepId: link.stepId } : {}),
+      ...(isDirectWorkflowCard(raw, link) ? { workflowManaged: true } : {}),
     };
     if (item.awaitingApproval || !["running", "done", "review", "blocked"].includes(item.status)) return base;
     const { title, result, update, event, updateAt } = cardOutcome(raw);

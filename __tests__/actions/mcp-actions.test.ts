@@ -372,26 +372,29 @@ describe("probeStdioMcpServer", () => {
 });
 
 describe("probeHttpMcpServer", () => {
-  it("completes initialize with Mcp-Session-Id, notifications/initialized, and paginated JSON tools/list", async () => {
-    const requests: Array<{ method: string; sessionId: string | null; redirect: RequestRedirect | undefined; cursor?: string }> = [];
+  it("sends the negotiated protocol version and session ID on every request after initialization", async () => {
+    const requests: Array<{ method: string; sessionId: string | null; version: string | null; redirect: RequestRedirect | undefined; cursor?: string }> = [];
     const capturedObjects: unknown[] = [];
 
     const fetchImpl: typeof fetch = async (_input, init) => {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { id?: number; method: string; params?: { cursor?: string } };
+      const body = JSON.parse(String(init?.body ?? "{}")) as { id?: number; method: string; params?: { cursor?: string; protocolVersion?: string } };
       const headers = new Headers(init?.headers);
       requests.push({
         method: body.method,
         sessionId: headers.get("mcp-session-id"),
+        version: headers.get("mcp-protocol-version"),
         redirect: init?.redirect,
         cursor: body.params?.cursor,
       });
 
       if (body.method === "initialize") {
-        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2024-11-05" } }), {
+        expect(body.params?.protocolVersion).toBe("2025-11-25");
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } }), {
           status: 200,
           headers: { "content-type": "application/json", "Mcp-Session-Id": "sess-99" },
         });
       }
+      if (headers.get("mcp-protocol-version") !== "2025-06-18") return new Response(null, { status: 400 });
       if (body.method === "notifications/initialized") {
         return new Response(null, { status: 202 });
       }
@@ -416,21 +419,33 @@ describe("probeHttpMcpServer", () => {
     expect(tools).toEqual(["alpha_tool", "beta_tool"]);
     expect(capturedObjects).toHaveLength(2);
     expect(requests).toEqual([
-      { method: "initialize", sessionId: null, redirect: "error", cursor: undefined },
-      { method: "notifications/initialized", sessionId: "sess-99", redirect: "error", cursor: undefined },
-      { method: "tools/list", sessionId: "sess-99", redirect: "error", cursor: undefined },
-      { method: "tools/list", sessionId: "sess-99", redirect: "error", cursor: "p2" },
+      { method: "initialize", sessionId: null, version: null, redirect: "error", cursor: undefined },
+      { method: "notifications/initialized", sessionId: "sess-99", version: "2025-06-18", redirect: "error", cursor: undefined },
+      { method: "tools/list", sessionId: "sess-99", version: "2025-06-18", redirect: "error", cursor: undefined },
+      { method: "tools/list", sessionId: "sess-99", version: "2025-06-18", redirect: "error", cursor: "p2" },
     ]);
   });
 
-  it("supports SSE text/event-stream responses across paginated tools/list", async () => {
+  it("consumes matching SSE events across paginated tools/list while each stream stays open", async () => {
+    const cancel = vi.fn();
+    const encoder = new TextEncoder();
+    function eventStream(payload: unknown, sessionId?: string) {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(": heartbeat\r\n\r\nevent: message\r\n"));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\r`));
+          controller.enqueue(encoder.encode("\n\r\n"));
+        },
+        cancel,
+      });
+      return new Response(stream, {
+        headers: { "content-type": "text/event-stream", ...(sessionId ? { "mcp-session-id": sessionId } : {}) },
+      });
+    }
     const fetchImpl: typeof fetch = async (_input, init) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { id?: number; method: string; params?: { cursor?: string } };
       if (body.method === "initialize") {
-        return new Response(
-          `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2024-11-05" } })}\n\n`,
-          { status: 200, headers: { "content-type": "text/event-stream", "mcp-session-id": "sse-1" } },
-        );
+        return eventStream({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25" } }, "sse-1");
       }
       if (body.method === "notifications/initialized") {
         return new Response(null, { status: 204 });
@@ -439,14 +454,25 @@ describe("probeHttpMcpServer", () => {
       const payload = page2
         ? { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "sse_two", description: "Two" }] } }
         : { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "sse_one", description: "One" }], nextCursor: "next" } };
-      return new Response(`event: message\ndata: ${JSON.stringify(payload)}\n\n`, {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      });
+      return eventStream(payload);
     };
 
     const tools = await probeHttpMcpServer({ url: "http://127.0.0.1:8080/mcp" }, { fetchImpl });
     expect(tools).toEqual(["sse_one", "sse_two"]);
+    expect(cancel).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps configured credentials and remote error text out of HTTP probe errors", async () => {
+    await expect(probeHttpMcpServer({ url: "https://mcp.example.com:bad-port/rpc?token=example" }))
+      .rejects.toThrow(/^Invalid MCP HTTP URL$/);
+
+    const fetchImpl: typeof fetch = async () => Response.json({
+      jsonrpc: "2.0",
+      id: 1,
+      error: { code: -32602, message: "Rejected credential example" },
+    });
+    await expect(probeHttpMcpServer({ url: "https://mcp.example.com/rpc" }, { fetchImpl }))
+      .rejects.toThrow(/^MCP RPC error for initialize \(-32602\)$/);
   });
 
   it("enforces redirect: error and fails when redirects occur", async () => {

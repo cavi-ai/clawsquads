@@ -468,6 +468,7 @@ describe("store cache eviction on disband", () => {
     storeFor.closeFor?.(alpha);
 
     expect(closeAlpha).toHaveBeenCalledTimes(1);
+    await expect(alphaStore1.recall({ query: "alpha", scope: {} })).rejects.toThrow("Squad memory store is closed.");
     expect(closeBeta).not.toHaveBeenCalled();
     expect(storeFor(beta)).toBe(betaStore1);
     expect((await betaStore1.recall({ query: "beta", scope: {} })).length).toBe(1);
@@ -477,7 +478,7 @@ describe("store cache eviction on disband", () => {
     expect((await alphaStore2.recall({ query: "alpha", scope: {} })).length).toBe(1);
   });
 
-  it("disbandSquad and runRemoveSquad invoke closeMemoryStore before returning", async () => {
+  it("evicts the gateway's store when it observes a CLI disband and during panel disband", async () => {
     const squadsDir = path.join(root, "squads");
     const alphaDir = path.join(squadsDir, "alpha");
     const betaDir = path.join(squadsDir, "beta");
@@ -504,12 +505,7 @@ describe("store cache eviction on disband", () => {
     await alphaStore.recall({ query: "alpha", scope: {} });
     await betaStore.recall({ query: "beta", scope: {} });
 
-    const events: string[] = [];
-    const origAlphaClose = alphaStore.close.bind(alphaStore);
-    vi.spyOn(alphaStore, "close").mockImplementation(() => {
-      events.push("alpha-store-closed");
-      origAlphaClose();
-    });
+    const closeAlpha = vi.spyOn(alphaStore, "close");
     const closeBeta = vi.spyOn(betaStore, "close");
 
     const run = async (args: string[]) => {
@@ -518,43 +514,33 @@ describe("store cache eviction on disband", () => {
       return { code: 1, stdout: "", stderr: "unhandled" };
     };
 
-    const closedManifests: string[] = [];
+    const gatewayRegistry = createSquadRegistry({
+      squadsDir,
+      onSquadRemoved: (manifest) => storeFor.closeFor?.(manifest),
+    });
+    expect(gatewayRegistry.list().map((entry) => entry.id)).toEqual(["alpha", "beta"]);
+    const cliRegistry = createSquadRegistry({ squadsDir });
     const disbandResult = await disbandSquad(
-      {
-        run,
-        closeMemoryStore: (m) => {
-          events.push(`disband-close:${m.id}`);
-          closedManifests.push(m.id);
-          storeFor.closeFor?.(m);
-        },
-      },
+      { run, registry: cliRegistry },
       alpha,
       await fs.realpath(alphaDir),
     );
     expect(disbandResult.agents).toEqual(["alpha-lead", "alpha-worker"]);
-    expect(closedManifests).toEqual(["alpha"]);
-    expect(events).toEqual(["disband-close:alpha", "alpha-store-closed"]);
+    expect(closeAlpha).not.toHaveBeenCalled();
+    expect(gatewayRegistry.byMember("alpha-worker")).toBeUndefined();
+    expect(closeAlpha).toHaveBeenCalledTimes(1);
     expect(closeBeta).not.toHaveBeenCalled();
 
     const betaStore2 = storeFor(beta) as SquadMemoryStore;
     expect(betaStore2).toBe(betaStore);
 
-    const registry = createSquadRegistry({ squadsDir });
     const removeResult = await runRemoveSquad(
-      {
-        run,
-        registry,
-        manifestPath: betaManifestPath,
-        closeMemoryStore: (m) => {
-          closedManifests.push(m.id);
-          storeFor.closeFor?.(m);
-        },
-      } as unknown as PanelActionDeps,
+      { run, registry: gatewayRegistry, manifestPath: betaManifestPath } as PanelActionDeps,
       beta,
       { confirm: true },
     );
     expect(removeResult.ok).toBe(true);
-    expect(closedManifests).toEqual(["alpha", "beta"]);
+    await expect(fs.stat(betaManifestPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(closeBeta).toHaveBeenCalledTimes(1);
   });
 });
