@@ -45,5 +45,6 @@ describe("official OpenClaw plugin manifest contract", () => {
     for (const key of ["engine", "runId", "token", "approvalId", "threadId", "approved", "cancel"]) {
       expect(approveSchema?.properties).toHaveProperty(key);
     }
+    expect(approveSchema?.properties?.confirm).toEqual({ type: "boolean" });
   });
 });

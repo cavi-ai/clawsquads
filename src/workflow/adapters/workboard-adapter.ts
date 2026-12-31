@@ -100,7 +100,10 @@ export const workboardEngineAdapter: WorkflowEngineAdapter = {
       workflowId: ctx.workflow.id,
       stepId: ctx.stepId,
     }, ctx.approved);
-    if (!res.ok) return { ok: false, engine: "workboard", errors: res.errors };
+    if (!res.ok) return {
+      ok: false, engine: "workboard", errors: res.errors,
+      ...(res.discardConfirmationRequired ? { discardConfirmationRequired: true } : {}),
+    };
     const pending = Array.isArray(res.pendingApprovals) && res.pendingApprovals.length > 0;
     return { ...res, engine: "workboard", status: ctx.approved ? (pending ? "needs_approval" : "ok") : "cancelled" };
   },

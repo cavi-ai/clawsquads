@@ -322,7 +322,7 @@ type MethodErrorCode = "INVALID_REQUEST" | "NOT_FOUND" | "UNAVAILABLE" | "INTERN
 /** Thrown inside a method to answer with that code. Anything else thrown answers INTERNAL with one plain sentence. */
 class MethodFailure extends Error {
   readonly code: MethodErrorCode;
-  constructor(code: MethodErrorCode, message: string) {
+  constructor(code: MethodErrorCode, message: string, readonly details?: { discardConfirmationRequired: true }) {
     super(message);
     this.code = code;
   }
@@ -340,7 +340,10 @@ const invalid = (message: string) => new MethodFailure("INVALID_REQUEST", messag
 
 /** A refused action answers INVALID_REQUEST with its reasons. */
 function accepted(result: PanelActionResult): Extract<PanelActionResult, { ok: true }> {
-  if (!result.ok) throw invalid(result.errors.join("; "));
+  if (!result.ok) {
+    const details = result.discardConfirmationRequired ? { discardConfirmationRequired: true as const } : undefined;
+    throw new MethodFailure("INVALID_REQUEST", result.errors.join("; "), details);
+  }
   return result;
 }
 
@@ -356,7 +359,10 @@ function methodKit(api: OpenClawPluginApi, registry: SquadRegistry) {
           try {
             respond(true, await run(params, withSessionTurnAuthority));
           } catch (error) {
-            if (error instanceof MethodFailure) return respond(false, undefined, { code: error.code, message: error.message });
+            if (error instanceof MethodFailure) {
+              const { code, message, details } = error;
+              return respond(false, undefined, { code, message, ...(details ? { details } : {}) });
+            }
             api.logger?.warn?.(`clawsquads: ${name} did not finish: ${formatErrorMessage(error)}`);
             respond(false, undefined, { code: "INTERNAL", message: handlerError(`${name} did not finish`, error) });
           }
@@ -522,6 +528,7 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
       workflowId, stepId, cardId, run, revision, updatedAt,
       ...(typeof params?.approved === "boolean" ? { approved: params.approved } : {}),
       ...(params?.cancel === true ? { cancel: true } : {}),
+      ...(params?.confirm === true ? { confirm: true } : {}),
     }));
   });
 

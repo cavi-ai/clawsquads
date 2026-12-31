@@ -103,7 +103,8 @@
             "approvalId": { "type": "string", "minLength": 1 },
             "threadId": { "type": "string", "minLength": 1 },
             "approved": { "type": "boolean" },
-            "cancel": { "type": "boolean" }
+            "cancel": { "type": "boolean" },
+            "confirm": { "type": "boolean" }
           },
           "required": ["squadId", "workflowId"]
         }
