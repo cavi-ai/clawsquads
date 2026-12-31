@@ -330,7 +330,7 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
       checkSources(manifest);
       return liveCache.peekFresh(manifest);
     } } : {}),
-    expireLive: views.expireBoard, createCard, createLinkedCard, upsertBoard: upsertBoardAction, identitySet, memoryDir: deps.memoryDir,
+    expireLive: views.expireBoard, expireWorkshop, expireAgentSkills, createCard, createLinkedCard, upsertBoard: upsertBoardAction, identitySet, memoryDir: deps.memoryDir,
   };
   // ClawClip: the extension's bearer token is checked by the gateway before this handler runs.
   api.registerHttpRoute({

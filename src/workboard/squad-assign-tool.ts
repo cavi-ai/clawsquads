@@ -180,14 +180,14 @@ async function workspaceLeavesProjects(manifest: SquadManifest, workspacePath: s
 /** Which squad's board takes the card: the member's own squad, or the consumer squad of a shared member. */
 async function assignTarget(tools: SquadToolContext, ctx: OpenClawPluginToolContext, input: SquadAssignInput) {
   const { deps, run } = tools;
-  const targetMember = input.member ?? "";
+  const targetMember = input.member?.trim() ?? "";
   const callerSquad = await tools.activeSquad(ctx);
   if (!callerSquad && isWorkboardSessionKey(ctx.sessionKey)) {
     throw new SquadToolError("This session cannot assign work on this board.");
   }
   const homeManifest = deps.squadForMember(targetMember);
   if (!homeManifest) {
-    const lane = callerSquad?.ephemerals.find((entry) => entry.id === input.member);
+    const lane = callerSquad?.ephemerals.find((entry) => entry.id === targetMember);
     if (lane) {
       throw new SquadToolError(`${JSON.stringify(lane.id)} is a lane of your squad, not a standing member, so it cannot hold a card. Start it with sessions_spawn and label "eph:${lane.id}".`);
     }

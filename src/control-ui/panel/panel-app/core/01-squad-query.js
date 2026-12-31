@@ -221,6 +221,16 @@ export function enterSquad() {
   state.skillDetail = null;
   state.libClipOpen = false;
   state.libraryConnectionsOpen = false;
+  state.reviewBusy = {};
+  state.discardBusy = {};
+  state.diffView = null;
+  state.diffNotes = {};
+  state.diffDraft = null;
+  state.diffSendBusy = false;
+  state.history = null;
+  state.historyBusy = false;
+  state.swarm = null;
+  state.voiceDraft = null;
   // The catalog is per-squad; clear it on a switch so the tab does not offer another coordinator's skills.
   // CATALOG_GEN drops a fetch still in flight for the squad switched away from.
   resetCatalog();

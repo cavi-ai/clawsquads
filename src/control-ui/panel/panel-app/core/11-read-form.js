@@ -487,7 +487,8 @@ export var JOB_LABELS = {
   "scan-ephemerals": "Discover scan",
   "workshop-teach": "Skill update",
   "workshop-item-apply": "Applying workflow",
-  "workshop-item-discard": "Discarding item"
+  "workshop-item-discard": "Discarding item",
+  "review-run": "Branch review"
 };
 export function jobNotice(action, outcome) {
   var name = JOB_LABELS[action] || action;

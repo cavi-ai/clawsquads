@@ -257,7 +257,10 @@ export function selectOpenShellSandboxes(
     if (entry?.backendId !== "openshell" || entry.running === false) continue;
     const { containerName: name, sessionKey: key } = entry;
     if (filter.sandboxName && name !== filter.sandboxName) continue;
-    if (typeof key !== "string" || !key) throw new Error("OpenShell sandbox has no registry scope");
+    if (typeof key !== "string" || !key) {
+      if (filter.sandboxName) throw new Error("OpenShell sandbox has no registry scope");
+      continue;
+    }
     if (typeof name === "string") {
       if (scopes.has(name) && scopes.get(name) !== key) conflicts.add(name);
       scopes.set(name, key);

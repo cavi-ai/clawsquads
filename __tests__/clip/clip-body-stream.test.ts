@@ -92,5 +92,7 @@ describe("reading a clip request as it arrives", () => {
     expect(await read('{"squad": ')).toEqual({ ok: false, status: 400, errors: ["body is not JSON"] });
     expect(await read('{"files":[{"name":"a","base64":"AAAA')).toEqual({ ok: false, status: 400, errors: ["body is not JSON"] });
     expect(await read("")).toEqual({ ok: false, status: 400, errors: ["body is not JSON"] });
+    expect(await read({ files: [{ name: "a.bin", base64: "AA=" }] })).toEqual({ ok: false, status: 400, errors: ["files[0].base64 is not valid base64"] });
+    expect(await read({ files: [{ name: "a.bin", base64: "A=" }] })).toEqual({ ok: false, status: 400, errors: ["files[0].base64 is not valid base64"] });
   });
 });

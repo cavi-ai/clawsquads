@@ -123,7 +123,10 @@ export async function dispatchBoardWithStaleGuard(params: {
     isQueuedStatus(card.status) &&
     !isWorkflowApprovalHeld(card) &&
     !isDirectWorkflowCard(card) &&
-    cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+    cardParents(card).every((parentId) => {
+      const parent = byId.get(parentId);
+      return parent?.status === "done" && asRecord(parent.metadata)?.archivedAt === undefined;
+    }),
   );
   const started: string[] = [];
   const startFailures: Array<{ cardId: string; error: string }> = [];

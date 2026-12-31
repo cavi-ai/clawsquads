@@ -153,6 +153,9 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
       throw new Error(`Profile "${profile.id}" has tool denials that cavi-producer format cannot represent.`);
     }
     const split = splitAllowlistToProviders(expanded.allow);
+    if (split.hostTools?.length) {
+      throw new Error(`Profile "${profile.id}" has host tools that cavi-producer format cannot represent.`);
+    }
     const providers: Record<string, string[]> = Object.create(null);
     for (const [server, tools] of Object.entries(split.providers ?? {})) {
       providers[server] = Object.keys(tools);
@@ -162,7 +165,7 @@ export const caviProducerProfileAdapter: ProfileAdapter = {
       : Object.hasOwn(providers, "ableton-mcp")
         ? "ableton-mcp"
         : undefined;
-    const tools = abletonKey ? [...providers[abletonKey]!] : [...(split.hostTools ?? [])];
+    const tools = abletonKey ? [...providers[abletonKey]!] : [];
     const servers: Record<string, string[]> = Object.create(null);
     for (const [server, list] of Object.entries(providers)) {
       if (server === abletonKey || !list.length) continue;

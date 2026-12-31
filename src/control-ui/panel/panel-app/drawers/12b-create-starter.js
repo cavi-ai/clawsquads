@@ -193,9 +193,9 @@ export async function startUp() {
     return;
   }
   var job = body.jobId
-    ? await waitJob(body.jobId, "", function (j) { up.step = j.step || 0; up.of = j.of || 0; render(); })
+    ? await waitJob(body.jobId, "", function (j) { up.step = j.step || 0; up.of = j.of || 0; render(); }, SNAPSHOT.squad?.id, req.action, function () { return state.up !== up; })
     : { state: "done", result: body };
-  if (state.up !== up) return;
+  if (!job || state.up !== up) return;
   var result = job.result && typeof job.result === "object" ? job.result : {};
   if (result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state !== "done") {

@@ -251,12 +251,14 @@ async function startVerifiedWorkflow(
     .map(step => step.runner));
   const refusal = squadBudgetRefusal(manifest, deps.ledger, (deps.now ?? Date.now)(), newRunners, (id) => deps.registry?.byMember(id)?.manifest);
   if (refusal && (!state.cards.size || (decision && !state.cards.has(decision.stepId)))) return fail(refusal);
-  decision?.record?.();
-  const { approved, gateFor } = workflowRun.gates(deps.ledger);
+  const initialGates = workflowRun.gates(deps.ledger);
+  const gateForHold = decision?.record
+    ? (step: SquadWorkflowStep) => step.id === decision.stepId ? ({ state: "open" } as const) : initialGates.gateFor(step)
+    : initialGates.gateFor;
 
   // Held steps are not started this pass. A held step Workboard can run gets its card now, blocked until
   // its approval is recorded; its descendants get theirs too and wait on it as parents.
-  const holds = planWorkflowHolds({ orderedSteps, state, gateFor, manualSteps, pauseNewCards: Boolean(refusal) });
+  const holds = planWorkflowHolds({ orderedSteps, state, gateFor: gateForHold, manualSteps, pauseNewCards: Boolean(refusal) });
   if (!holds.ok) return holds;
   const { heldSteps, awaitingApproval, pendingApprovals, unavailableApproval } = holds;
 
@@ -284,6 +286,8 @@ async function startVerifiedWorkflow(
     if (!reheld.ok) return fail(`step ${stepId}: ${failureText(reheld)}`);
   }
   if (unavailableApproval) return fail(unavailableApproval);
+  decision?.record?.();
+  const { approved } = workflowRun.gates(deps.ledger);
 
   const cardIdByStep = new Map<string, string>();
   const created: { stepId: string; cardId: string; runner: string; parents: string[] }[] = [];

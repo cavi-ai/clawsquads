@@ -235,6 +235,7 @@ describe("openshell-policy", () => {
         stdout: JSON.stringify({
           containers: [
             { containerName: "sbx-scout", backendId: "openshell", sessionKey: "agent:scout:main", running: true },
+            { containerName: "sbx-no-scope", backendId: "openshell", running: true },
             { containerName: "sbx-scout-idle", backendId: "openshell", sessionKey: "agent:scout:old", running: false },
             { containerName: "sbx-atlas", backendId: "openshell", sessionKey: "agent:atlas", running: true },
             { containerName: "sbx-docker", backendId: "docker", sessionKey: "agent:atlas:main" },

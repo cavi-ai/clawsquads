@@ -368,4 +368,46 @@ describe("Lobster checkpoints", () => {
       errors: [expect.stringContaining("without a resume token or approval ID")],
     });
   });
+
+  it("rolls back the pre-recorded approval when a non-direct resume fails", async () => {
+    const fixture = await setup();
+    const { workflow, manifest, stateDir } = fixture;
+    const ledger = openLedger(":memory:");
+    try {
+      const card = {
+        id: "card-1", status: "blocked", updatedAt: 10,
+        labels: workflowCardLabels(workflow, "release", true),
+        metadata: { automation: { idempotencyKey: workflowCardKey(manifest.id, workflow.id, 1, "release") } },
+      };
+      const boardCards = [card];
+      const { createHash } = await import("node:crypto");
+      const { validateSquadPipeline } = await import("../../src/workflow/lobster/lobster-pipeline.js");
+      const { approvalBinding, approvalKey, workflowRevision, workflowRunState } = await import("../../src/workflow/workflow-run.js");
+      const validated = validateSquadPipeline(manifest, workflow, { direct: false });
+      if (!validated.ok) throw new Error(validated.errors.join("; "));
+      const pipelinePath = path.join(stateDir, "pipelines", `${createHash("sha256").update(validated.yaml).digest("hex")}.lobster`);
+      const state = workflowRunState(manifest, workflow, boardCards);
+      const binding = approvalKey(approvalBinding(workflow, state, "release"));
+      const cp = {
+        pipelinePath, gatewayUrl: "http://127.0.0.1:18789", squadId: manifest.id, workflowId: workflow.id,
+        revision: workflowRevision(workflow), projectPath: manifest.projects![0]!.path,
+        pendingSteps: ["release"], runNumber: state.run, binding, resumeToken: "wb-first",
+      };
+      await fs.mkdir(path.join(stateDir, "checkpoints"), { recursive: true });
+      await fs.writeFile(path.join(stateDir, "checkpoints", `${createHash("sha256").update("wb-first").digest("hex")}.json`), JSON.stringify(cp));
+      const run = vi.fn(async () => ({ code: 0, stdout: JSON.stringify({ cards: boardCards }), stderr: "" }));
+      const runtime = {
+        runToolRequest: vi.fn(async () => pause("wb-first")),
+        resumeToolRequest: vi.fn(async () => { throw new Error("resume transport failed"); }),
+      };
+      const options = { ...fixture, direct: false, approvals: { run, ledger }, runtime };
+      expect(await resumeSquadLobsterWorkflow({ ...options, token: "wb-first" })).toMatchObject({
+        ok: false,
+        errors: [expect.stringContaining("resume transport failed")],
+      });
+      expect(ledger.listWorkflowApprovals({ squad: "team", workflow: "publish" })).toEqual([]);
+    } finally {
+      ledger.close();
+    }
+  });
 });

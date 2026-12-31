@@ -418,6 +418,24 @@ describe("registerControlUiPanel", () => {
     }]);
   });
 
+  it("sanitizes uncaught errors inside saveSquadEdit, logs them, and mints a fresh nonce", async () => {
+    const registry = one();
+    const { routes, logged } = harness(registry);
+    const page = fakeRes();
+    await routes.find((route) => route.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), page.io);
+    const { nonce } = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const res = fakeRes();
+    await routes.find((route) => route.path === PANEL_MANIFEST_PATH)!.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+      nonce, squad: "squad-alpha", manifest: manifest(),
+    })), res.io);
+    expect(res.res.statusCode).toBe(500);
+    const body = JSON.parse(res.res.body);
+    expect(body.ok).toBe(false);
+    expect(body.nonce).toBeTruthy();
+    expect(body.errors.join(" ")).not.toContain("/srv");
+    expect(logged.join(" ")).toContain("The squad was not saved");
+  });
+
   it("?avatar= 200s bytes with headers, gates on the token cross-site, and reports unknown/none", async () => {
     const { routes } = harness(one(), {
       archetypes: async () => [],

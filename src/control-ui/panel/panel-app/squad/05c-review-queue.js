@@ -68,9 +68,11 @@ export function reviewQueueMarkup() {
 /** Asks for the isolated review of one card's branch, then reloads the queue. */
 export async function runReview(cardId) {
   if (state.reviewBusy[cardId]) return;
+  var squadId = SNAPSHOT.squad?.id;
   state.reviewBusy[cardId] = true;
   render();
   await postJob("review-run", { cardId: cardId }, "review:" + cardId, "work");
+  if (SNAPSHOT.squad?.id !== squadId) return;
   delete state.reviewBusy[cardId];
   render();
   void poll();
@@ -90,9 +92,11 @@ export function askDiscardReview(cardId) {
 /** Throws away one card's branch once the operator said yes, then reloads the queue. */
 async function discardReview(cardId) {
   if (state.discardBusy[cardId]) return;
+  var squadId = SNAPSHOT.squad?.id;
   state.discardBusy[cardId] = true;
   render();
   var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "review-discard", args: { cardId: cardId, confirm: true } }, "work");
+  if (SNAPSHOT.squad?.id !== squadId) return;
   delete state.discardBusy[cardId];
   if (body && body.ok) toast("Branch discarded.", "ok");
   render();
