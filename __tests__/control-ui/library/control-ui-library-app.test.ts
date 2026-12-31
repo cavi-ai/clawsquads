@@ -376,6 +376,10 @@ describe("LIBRARY list + reader", () => {
       '<p>Image <span class="dim">(media/x/a.png)</span></p>',
     );
     expect(h.renderMarkdown("a > b")).toBe("<p>a &gt; b</p>");
+    const wikilink = h.renderMarkdown("See [[target*bold*|*label*]] and **strong**.");
+    expect(wikilink).toContain('data-lib-open-title="target*bold*"');
+    expect(wikilink).toContain("><em>label</em></button>");
+    expect(wikilink).toContain("<strong>strong</strong>");
   });
 
   it("renders a clip under the meta bar the server read, offers Send only for a note the squad did not save, and keeps <pre> for non-markdown files", () => {

@@ -2,6 +2,7 @@
 // squads only run background impartial reviews when the operator explicitly opts in.
 import type { OpenClawPluginApi } from "../../api.js";
 import type { Ledger } from "../ledger/store.js";
+import { sampleFinishedBoardCards } from "../ledger/sampler.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { storedRevisions } from "../manifest/squad-history.js";
 import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
@@ -59,6 +60,7 @@ export async function findUngradedCompletedRuns(
   const pending: Array<{ workflow: SquadWorkflow; runNumber: number; finished: number }> = [];
   let history: Map<string, SquadWorkflow> | undefined;
   const current = new Map<string, string>();
+  const ephemerals = new Set(manifest.ephemerals.map((entry) => entry.id));
   for (const { workflow: active, runNumber, cards } of grouped.values()) {
     const revision = recordedWorkflowRevision([...cards.values()]);
     if (!current.has(active.id)) current.set(active.id, workflowRevision(active));
@@ -70,9 +72,10 @@ export async function findUngradedCompletedRuns(
       if (archived?.id !== active.id) continue;
       workflow = archived;
     }
-    if (cards.size !== workflow.steps.length) continue;
+    const boardSteps = workflow.steps.filter((step) => !ephemerals.has(step.runner));
+    if (!boardSteps.length || cards.size !== boardSteps.length) continue;
     let finished = 0;
-    const complete = workflow.steps.every((step) => {
+    const complete = boardSteps.every((step) => {
       const card = cards.get(step.id);
       const run = card && ledger.getRun(card.id);
       if (!run) return false;
@@ -155,6 +158,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         return { ok: false as const };
       });
       if (!board.ok || signal.aborted) return false;
+      sampleFinishedBoardCards(manifest, deps.ledger, board.cards, now);
       const pending = await findUngradedCompletedRuns(manifest, deps.ledger, board.cards, history.graded, deps.manifestPathFor?.(manifest.id));
       const pendingKeys = new Set(pending.map((run) => `${manifest.id}:${run.workflow.id}:${run.runNumber}`));
       pruneFailedRunAt(currentMs, manifest.id, pendingKeys, history.graded);

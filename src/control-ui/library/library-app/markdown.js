@@ -1,25 +1,40 @@
 import { esc } from "../../panel/panel-app/core/01-squad-query.js";
+function inlineEmphasis(text) {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+}
 function inlineMarkdown(escaped) {
   var tick = String.fromCharCode(96);
   var out = escaped.split(tick);
   for (var i = 0; i < out.length; i++) {
     if (i % 2 === 1 && i < out.length - 1) { out[i] = "<code>" + out[i] + "</code>"; continue; }
     if (i % 2 === 1) { out[i] = tick + out[i]; continue; }
-    out[i] = out[i]
+    var tokens = [];
+    var hold = function (html) {
+      var id = tokens.length;
+      tokens.push(html);
+      return "\u0000" + id + "\u0000";
+    };
+    var s = out[i]
       .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, function (_m, target, label) {
-        return '<button type="button" class="lib-link" data-lib-open-title="' + target + '">' + (label || target) + "</button>";
+        return hold('<button type="button" class="lib-link" data-lib-open-title="' + target + '">' + inlineEmphasis(label || target) + "</button>");
       })
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_m, alt, src) { return (alt || "Image") + ' <span class="dim">(' + src + ")</span>"; })
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_m, text, href) { return text + ' <span class="dim">(' + href + ")</span>"; })
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_m, alt, src) {
+        return hold(inlineEmphasis(alt || "Image") + ' <span class="dim">(' + src + ")</span>");
+      })
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_m, text, href) {
+        return hold(inlineEmphasis(text) + ' <span class="dim">(' + href + ")</span>");
+      });
+    out[i] = inlineEmphasis(s).replace(/\u0000(\d+)\u0000/g, function (_m, idx) { return tokens[Number(idx)]; });
   }
   return out.join("");
 }
 /** A page body rendered for reading: frontmatter dropped, fenced code kept verbatim, headings,
  * bullet and numbered lists, block quotes, paragraphs. An image shows as its text and address. Every character is escaped before any tag is added, so a
  * page can never inject markup. Pure. */
-export function renderMarkdown(text) {
+export function renderMarkdown(text, formatInline) {
+  var renderInline = typeof formatInline === "function" ? formatInline : function (s) { return inlineMarkdown(esc(s)); };
   var fence = String.fromCharCode(96, 96, 96);
   // HTML comments are the wiki's own markers (openclaw:human:start and friends), never content.
   var lines = String(text || "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
@@ -30,7 +45,7 @@ export function renderMarkdown(text) {
   var html = "";
   var para = [];
   var list = null;
-  function flushPara() { if (para.length) { html += "<p>" + inlineMarkdown(esc(para.join(" "))) + "</p>"; para = []; } }
+  function flushPara() { if (para.length) { html += "<p>" + renderInline(para.join(" ")) + "</p>"; para = []; } }
   function flushList() { if (list) { html += "<" + list.tag + ">" + list.items.join("") + "</" + list.tag + ">"; list = null; } }
   for (; i < lines.length; i++) {
     var line = lines[i];
@@ -48,15 +63,15 @@ export function renderMarkdown(text) {
       var qp = [];
       for (; i < lines.length && (bq = /^>\s?(.*)$/.exec(lines[i])); i++) {
         if (bq[1].trim()) { qp.push(bq[1].trim()); continue; }
-        if (qp.length) { quote += "<p>" + inlineMarkdown(esc(qp.join(" "))) + "</p>"; qp = []; }
+        if (qp.length) { quote += "<p>" + renderInline(qp.join(" ")) + "</p>"; qp = []; }
       }
-      if (qp.length) quote += "<p>" + inlineMarkdown(esc(qp.join(" "))) + "</p>";
+      if (qp.length) quote += "<p>" + renderInline(qp.join(" ")) + "</p>";
       html += "<blockquote>" + quote + "</blockquote>";
       i--;
       continue;
     }
     var h = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (h) { flushPara(); flushList(); var lvl = Math.min(6, h[1].length + 2); html += "<h" + lvl + ">" + inlineMarkdown(esc(h[2])) + "</h" + lvl + ">"; continue; }
+    if (h) { flushPara(); flushList(); var lvl = Math.min(6, h[1].length + 2); html += "<h" + lvl + ">" + renderInline(h[2]) + "</h" + lvl + ">"; continue; }
     var ul = /^\s*[-*+]\s+(.*)$/.exec(line);
     var ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
     if (ul || ol) {
@@ -64,7 +79,7 @@ export function renderMarkdown(text) {
       var tag = ul ? "ul" : "ol";
       if (list && list.tag !== tag) flushList();
       if (!list) list = { tag: tag, items: [] };
-      list.items.push("<li>" + inlineMarkdown(esc((ul || ol)[1])) + "</li>");
+      list.items.push("<li>" + renderInline((ul || ol)[1]) + "</li>");
       continue;
     }
     if (!line.trim()) { flushPara(); flushList(); continue; }

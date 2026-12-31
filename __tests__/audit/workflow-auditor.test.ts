@@ -523,4 +523,71 @@ describe("registerWorkflowAuditService", () => {
     expect(ledger.workflowAuditHistory(manifest.id, 0)?.auditsToday).toBe(0);
     ledger.close();
   });
+
+  it("samples finished board cards headlessly and ignores ephemeral-runner steps in findUngradedCompletedRuns", async () => {
+    const ledger = await tempLedger();
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id: "headless",
+      sharedDir: "/tmp/headless/shared",
+      privateRoot: "/tmp/headless/private",
+      coordinator: { id: "lead" },
+      ephemerals: [{ id: "helper", purpose: "Check", model: "openai/gpt-5" }],
+      audit: { enabled: true, schedule: "after-run", maxAuditsPerDay: 5 },
+      workflows: [{
+        id: "mixed",
+        steps: [
+          { id: "plan", title: "Plan", runner: "lead" },
+          { id: "check", title: "Check", runner: "helper", needs: ["plan"] },
+        ],
+      }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const manifest = parsed.manifest;
+    const card = {
+      id: "plan-c1",
+      agentId: "lead",
+      status: "done",
+      completedAt: 20_000,
+      execution: { sessionKey: "agent:lead:plan-c1", startedAt: 10_000, model: "openai/gpt-5" },
+      metadata: { automation: { boardId: manifest.id, idempotencyKey: workflowCardKey(manifest.id, "mixed", 1, "plan") } },
+    };
+    expect(ledger.getRun("plan-c1")).toBeUndefined();
+    const res = await runWorkflowAudit(
+      {
+        ledger,
+        now: () => 25_000,
+        loadCatalog: async () => [{ key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000 }],
+        async run(args) {
+          if (args[0] === "infer") {
+            const payload = {
+              overallScore: 88,
+              summary: "Clean run.",
+              rubric: {
+                quality: { score: 90, rationale: "Clear output." },
+                completeness: { score: 90, rationale: "Done." },
+                efficiency: { score: 85, rationale: "Lean." },
+                adherence: { score: 90, rationale: "On brief." },
+                reliability: { score: 85, rationale: "Stable." },
+              },
+              findings: [],
+              suggestions: [],
+            };
+            return {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({ ok: true, provider: "anthropic", model: "claude-opus-4-6", outputs: [{ text: JSON.stringify(payload) }] }),
+            };
+          }
+          return { code: 0, stdout: "{}", stderr: "" };
+        },
+      },
+      { manifest, workflow: manifest.workflows![0]!, runNumber: 1, boardCards: [card], trigger: "after-run" },
+    );
+    expect(res.ok).toBe(true);
+    expect(ledger.getRun("plan-c1")).toBeDefined();
+    const pending = await findUngradedCompletedRuns(manifest, ledger, [card], new Map());
+    expect(pending).toEqual([{ workflow: manifest.workflows![0], runNumber: 1 }]);
+    ledger.close();
+  });
 });

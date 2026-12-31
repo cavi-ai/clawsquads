@@ -37,31 +37,45 @@ function cardFilesMarkup(list) {
   for (var i = 0; i < list.length; i++) out += '<code class="cfile">' + esc(list[i]) + "</code>";
   return out;
 }
-/** Format inline code, long paths, filenames, and snake_case tools without risking nested markup. */
+/** Format inline code, `eph:` chips, agent refs, paths, filenames, snake_case tools, arrows, and emphasis. */
 function formatInlineBriefText(raw) {
   var tick = String.fromCharCode(96);
   var parts = String(raw || "").split(tick);
-  var tokenRe = /(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
+  var tokenRe = /(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
   for (var i = 0; i < parts.length; i++) {
     if (i % 2 === 1 && i < parts.length - 1) {
       parts[i] = "<code>" + esc(parts[i]) + "</code>";
       continue;
     }
     var segment = i % 2 === 1 ? tick + parts[i] : parts[i];
-    parts[i] = esc(segment).replace(tokenRe, function (match, absPath, relPath, fileName) {
-      var trail = "";
-      var trimmed = match.replace(/\.+$/, function (dots) { trail = dots; return ""; });
-      if (absPath) {
-        var cleanAbs = absPath.slice(0, absPath.length - trail.length);
-        var segs = cleanAbs.split("/").filter(Boolean);
-        var shown = segs.length > 3 ? "…/" + segs.slice(-2).join("/") : cleanAbs;
-        return (segs.length > 3
-          ? '<code class="cpath" title="' + cleanAbs + '">' + shown + "</code>"
-          : '<code class="cpath">' + cleanAbs + "</code>") + trail;
-      }
-      if (relPath || fileName) return '<code class="cpath">' + trimmed + "</code>" + trail;
-      return "<code>" + trimmed + "</code>" + trail;
-    });
+    var held = [];
+    var hold = function (html) {
+      var idx = held.length;
+      held.push(html);
+      return "\u0000" + idx + "\u0000";
+    };
+    var formatted = esc(segment)
+      .replace(/ -&gt; /g, " → ")
+      .replace(tokenRe, function (match, ephRef, agentRef, absPath, relPath, fileName) {
+        var trail = "";
+        var trimmed = match.replace(/\.+$/, function (dots) { trail = dots; return ""; });
+        if (ephRef) return hold('<span class="cchip eph">' + trimmed + "</span>") + trail;
+        if (agentRef) return hold('<code class="cagent">' + trimmed + "</code>") + trail;
+        if (absPath) {
+          var cleanAbs = absPath.slice(0, absPath.length - trail.length);
+          var segs = cleanAbs.split("/").filter(Boolean);
+          var shown = segs.length > 3 ? "…/" + segs.slice(-2).join("/") : cleanAbs;
+          return hold(segs.length > 3
+            ? '<code class="cpath" title="' + cleanAbs + '">' + shown + "</code>"
+            : '<code class="cpath">' + cleanAbs + "</code>") + trail;
+        }
+        if (relPath || fileName) return hold('<code class="cpath">' + trimmed + "</code>") + trail;
+        return hold("<code>" + trimmed + "</code>") + trail;
+      })
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+      .replace(/\u0000(\d+)\u0000/g, function (_m, idx) { return held[Number(idx)]; });
+    parts[i] = formatted;
   }
   return parts.join("");
 }
@@ -193,8 +207,8 @@ function renderBriefBody(text) {
   var jsonHtml = renderJsonBrief(text);
   if (jsonHtml) return jsonHtml;
   var hasMarkdown = /(?:^|\n)(?:#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s|>|```)|\n\n/.test(text);
-  if (hasMarkdown || text.length <= 160) return renderMarkdown(text);
-  return renderLabeledBrief(text) || renderMarkdown(text);
+  if (hasMarkdown || text.length <= 160) return renderMarkdown(text, formatInlineBriefText);
+  return renderLabeledBrief(text) || renderMarkdown(text, formatInlineBriefText);
 }
 /** The card's brief: its formatted words, then what the step spawns, reads, writes and checks, one row each. "" for a card with no notes. */
 function cardBriefMarkup(c) {

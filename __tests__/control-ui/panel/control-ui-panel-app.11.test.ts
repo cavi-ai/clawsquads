@@ -202,18 +202,21 @@ describe("card drawer: the story, the answer and the buttons", () => {
 
   it("offers one row of buttons per status", () => {
     const review = drawer("review", { sessionKey: "agent:vale:x" });
-    expect(review).toContain('<button type="button" class="btn" data-card-approve="c1">Approve</button><button type="button" class="btn ghost" data-return-open="c1">Send back</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>');
+    expect(review).toContain('<button type="button" class="btn" data-card-approve="c1">Approve</button><button type="button" class="btn ghost" data-return-open="c1">Send back</button><button type="button" class="btn ghost c-cancel" data-card-cancel="c1">Cancel</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>');
     const blocked = drawer("blocked", { sessionKey: "agent:vale:x" });
-    expect(blocked).toContain('<button type="button" class="btn" data-card-retry="c1">Try again</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>');
+    expect(blocked).toContain('<button type="button" class="btn" data-card-retry="c1">Try again</button><button type="button" class="btn ghost c-cancel" data-card-cancel="c1">Cancel</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>');
     for (const status of ["todo", "ready", "backlog"]) {
       const waiting = drawer(status, { sessionKey: "agent:vale:x" });
       expect(waiting).toContain('data-card-start="c1"');
+      expect(waiting).toContain('data-card-cancel="c1"');
       expect(waiting).not.toContain("data-card-approve");
     }
     const running = drawer("running", { sessionKey: "agent:vale:x" });
     expect(running).toContain("Open run session");
+    expect(running).toContain('data-card-cancel="c1"');
     expect(running).not.toMatch(/data-card-(start|approve|retry)/);
     expect(drawer("done")).toContain("Save as skill for Vale");
+    expect(drawer("done")).not.toContain("data-card-cancel");
     expect(drawer("done", { sessionKey: "agent:vale:x" })).toContain('data-card-session="1"');
     expect(drawer("done", { sessionKey: "agent:vale:x" })).toContain("Open run session");
     expect(drawer("review")).not.toContain("data-card-session");
@@ -248,6 +251,43 @@ describe("card drawer: the story, the answer and the buttons", () => {
   it("disables the button while its request runs", () => {
     expect(drawer("review", {}, { cardApproveBusy: { c1: true } })).toContain('data-card-approve="c1" disabled>Approving…</button>');
     expect(drawer("blocked", {}, { cardRetryBusy: { c1: true } })).toContain('data-card-retry="c1" disabled>Starting…</button>');
+    expect(drawer("todo", {}, { cardCancelBusy: { c1: true } })).toContain('data-card-cancel="c1" disabled>Cancelling…</button>');
+  });
+
+  it("Cancel posts card-cancel, removes the card from state.live, closes the drawer, and polls", async () => {
+    const calls: unknown[] = [];
+    let polls = 0;
+    let closedTo = "";
+    const tab = loadTab({
+      SNAPSHOT: { nonce: "n1", members: [{ id: "vale", displayName: "Vale" }], ephemerals: [] },
+      state: { cardView: "c1", view: "#cabinet", cardCancelBusy: {}, live: { cards: { ok: true, data: { list: [{ id: "c1", status: "todo" }, { id: "c2", status: "todo" }] } } } },
+      post: async (...args: unknown[]) => { calls.push(args); return { ok: true, cardId: "c1", archived: true }; },
+      render: () => {},
+      toast: () => {},
+      go: (v: string) => { closedTo = v; },
+      poll: async () => { polls += 1; },
+    });
+    await tab.cancelCard("c1");
+    expect(calls).toEqual([["/plugins/clawsquads/panel/action", { nonce: "n1", action: "card-cancel", args: { cardId: "c1" } }, "drawer"]]);
+    expect(tab.state.live.cards.data.list).toEqual([{ id: "c2", status: "todo" }]);
+    expect(closedTo).toBe("#cabinet");
+    expect(polls).toBe(1);
+  });
+
+  it("formats numbered briefs with eph chips, agent pills, tool code, arrows, and shortened paths", () => {
+    const html = drawer("todo", {
+      brief: {
+        text: "Call squad_roster({}) and sessions_spawn:\n1. eph:visual-director -> write /srv/teams/media/workspace/productions/v2/visuals/storyboard.md.\n2. eph:visual-* -> notify agent:machine:main when done.",
+      },
+    });
+    expect(html).toContain("<ol>");
+    expect(html).toContain('<code>squad_roster</code>');
+    expect(html).toContain('<code>sessions_spawn</code>');
+    expect(html).toContain('<span class="cchip eph">eph:visual-director</span>');
+    expect(html).toContain('<span class="cchip eph">eph:visual-*</span>');
+    expect(html).toContain(" → ");
+    expect(html).toContain('title="/srv/teams/media/workspace/productions/v2/visuals/storyboard.md">…/visuals/storyboard.md</code>');
+    expect(html).toContain('<code class="cagent">agent:machine:main</code>');
   });
 
   it("History is a timeline of the plain-word events, newest first, each with how long ago, and absent for a card with none", () => {

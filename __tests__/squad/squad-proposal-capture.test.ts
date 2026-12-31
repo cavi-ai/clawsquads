@@ -11,6 +11,7 @@ import {
   createSquadProposalCapture,
   registerSquadProposalCapture,
 } from "../../src/squad/proposals/squad-proposal-capture.js";
+import { runSquadProposalAction } from "../../src/actions/squad-actions.js";
 import { createSquadProposalStore, parseSquadProposalInput, resolveSquadProposalsDir, SQUAD_PROPOSALS_MAX } from "../../src/squad/proposals/squad-proposals.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { specialist } from "../helpers/member-fixtures.js";
@@ -367,5 +368,68 @@ describe("the standing guide for an agent with no squad_propose", () => {
     expect(h.system("scout")).not.toContain(GUIDE);
     expect(h.system("studio-eph-digger")).toBeUndefined();
     expect(h.system("main")).toContain(GUIDE);
+  });
+
+  it("forwards hostConfig when approving a local-only host-member squad proposal", async () => {
+    const ws = path.join(await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-local-host-"))), "ws");
+    roots.push(path.dirname(ws));
+    await fs.mkdir(ws, { recursive: true });
+    const hostConfig = {
+      agents: {
+        entries: {
+          "local-host": {
+            model: { primary: "ollama/qwen3:8b", fallbacks: [] },
+            utilityModel: "",
+            subagents: { model: { primary: "ollama/qwen3:8b", fallbacks: [] } },
+            modelPolicy: { allow: ["ollama/qwen3:8b"] },
+            workspace: ws,
+          },
+        },
+      },
+    };
+    const w = await world(hostConfig);
+    const localProposal = parseSquadProposalInput({
+      goal: "Run a local crew",
+      squad: {
+        id: "local-crew",
+        name: "Local Crew",
+        modelRouting: "local-only",
+        coordinator: { id: "local-host", source: "host", role: "coordinator", why: "Coordinates local work." },
+        specialists: [],
+        ephemerals: [],
+      },
+    });
+    if (!localProposal.ok) throw new Error(localProposal.errors.join("; "));
+    const stored = await w.store.put({ goal: localProposal.goal, squad: localProposal.squad }, "local-host");
+    const run = async (args: string[]) => {
+      if (args[0] === "models") {
+        return {
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify({ models: [{ key: "ollama/qwen3:8b", available: true, local: true }] }),
+        };
+      }
+      if (args[0] === "agents" && args[1] === "list") {
+        return { code: 0, stderr: "", stdout: JSON.stringify([{ id: "local-host", workspace: ws }]) };
+      }
+      return { code: 0, stdout: "{}", stderr: "" };
+    };
+    const result = await runSquadProposalAction(
+      {
+        proposals: w.store,
+        registry: w.deps.registry,
+        run,
+        hostConfig: () => hostConfig,
+        liveSwapRefusal: async () => undefined,
+        squadUp: {
+          plan: async () => ({ agents: [], missing: [], toCreate: [], toUpdate: [] }) as never,
+          run: async () => ({ result: { ok: true, installed: [], installedComplete: true, written: [], unwritten: [], missing: [], orphaned: [] } as never }),
+        },
+      },
+      "squad-proposal-approve",
+      { id: stored.id, confirm: true },
+    );
+    expect(result).toEqual(expect.objectContaining({ ok: true, squad: "local-crew", served: true }));
+    expect(w.deps.registry.get("local-crew")?.manifest?.modelRouting).toBe("local-only");
   });
 });

@@ -511,6 +511,19 @@ export async function startCard(id) {
   render();
   void poll();
 }
+/** Removes a cancelled card from the current live list before the next poll finishes. */
+export function removeLiveCard(id) {
+  if (state.cardPatches) delete state.cardPatches[id];
+  var cards = state.live && state.live.cards;
+  if (!cards || !cards.ok || !cards.data || !Array.isArray(cards.data.list)) return;
+  cards.data.list = cards.data.list.filter(function (row) { return row && row.id !== id; });
+}
+/** The Cancel button for a non-done card; empty for done cards. */
+export function cardCancelButton(id, status, small) {
+  if (status === "done") return "";
+  var busy = !!(state.cardCancelBusy && state.cardCancelBusy[id]);
+  return '<button type="button" class="btn ghost c-cancel' + (small ? " sm" : "") + '" data-card-cancel="' + esc(id) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "Cancelling…" : "Cancel") + "</button>";
+}
 /** The Approve button in a review card's drawer. */
 export function cardApproveButton(id) {
   var busy = !!(state.cardApproveBusy && state.cardApproveBusy[id]);

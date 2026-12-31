@@ -1,7 +1,7 @@
 import { capitalize, manifestSpecialist, nextStepsModel } from "../../../../tab-rules/edit-model.js";
 import { SNAPSHOT, ago, esc, faceMarkup, fmtTokens, squadTitle, state, switcherOptions } from "../core/01-squad-query.js";
 import { memberCard, selectedMemberModel, stripFor } from "../forms/02-form-for-host-agent.js";
-import { bindRefusedText, bindSettingName, boardList, cardBeat, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
+import { bindRefusedText, bindSettingName, boardList, cardBeat, cardCancelButton, cardStartButton, guardLineMarkup, openshellBlockText, readinessOf, runsInChip, sentCardNote } from "../forms/02b-preserved-work-task.js";
 import { displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, findMember, hostWorkspaceFor, isHostMember, memberLive } from "./04b-empty-catalog.js";
 import { awayNote, awayRecap, campSceneMarkup, cardRoleLine, memberActivity, memberStatus, needsYouMarkup, needsYouModel, squadSentence } from "./05-member-status.js";
@@ -406,7 +406,7 @@ function renderInFlight() {
       (cardBeat(r, now) ? '<span class="fbeat"><i></i>' + esc(cardBeat(r, now)) + "</span>" : "") +
       '<span class="fgap"></span>' + (r.awaitingApproval ? '<span class="chip">Waiting for approval</span>' : cardPill(r.status)) +
       '<span class="age">' + esc(ageWords(cardAgeSource(r), now)) + "</span></button>" +
-      (r.awaitingApproval ? "" : cardStartButton(r.id, r.status, true)) + "</div>";
+      (!r.awaitingApproval && (r.status === "todo" || r.status === "ready" || r.status === "backlog") ? cardStartButton(r.id, r.status, true) + cardCancelButton(r.id, r.status, true) : "") + "</div>";
   }
   body += "</div>";
   var toggle = rows.length > 6

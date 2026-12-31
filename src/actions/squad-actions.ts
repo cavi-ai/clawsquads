@@ -265,7 +265,8 @@ async function executeSquadProposalAction(
   let createdPath = manifestPath;
   let createdManifest = targetManifest;
   if (!evaluation.resumeSaved) {
-    const created = await (deps.createSquad ?? ((manifestObject) => createSquadFromManifest({ registry: deps.registry, run: deps.run }, manifestObject)))(
+    const created = await (deps.createSquad ?? ((manifestObject) =>
+      createSquadFromManifest({ registry: deps.registry, run: deps.run, ...(deps.hostConfig ? { hostConfig: deps.hostConfig() } : {}) }, manifestObject)))(
       evaluation.manifestObject,
     );
     if (!created.ok) {

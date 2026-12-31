@@ -2,7 +2,7 @@ import { PANEL_VALUES } from "../../panel-values.js";
 import { SNAPSHOT, activateSubtab, state, switchSquad } from "./01-squad-query.js";
 import { addProjectRow, removeProjectRow } from "./01b-creature-face.js";
 import { askGuardRevoke, runGuardAllow, runOpenShellAction, saveOpenShellPresets, startCard } from "../forms/02b-preserved-work-task.js";
-import { approveCard, giveWork, retryCard, returnCard } from "./03-card-actions.js";
+import { approveCard, cancelCard, giveWork, retryCard, returnCard } from "./03-card-actions.js";
 import { submitCreate } from "../drawers/04-create-draft.js";
 import { modelSuggestClick, refreshCatalog } from "../squad/04b-empty-catalog.js";
 import { commandFill, needsSkip } from "../squad/05-member-status.js";
@@ -68,6 +68,11 @@ export function onPanelClick(ev) {
   var cs = ev.target.closest("[data-card-start]");
   if (cs) {
     void startCard(cs.dataset.cardStart);
+    return;
+  }
+  var cc = ev.target.closest("[data-card-cancel]");
+  if (cc) {
+    void cancelCard(cc.dataset.cardCancel);
     return;
   }
   var skipTop = ev.target.closest("[data-needs-skip]");

@@ -84,6 +84,7 @@ function registerRunCommand(scope: WorkflowCommandScope, readHostConfig: () => u
       const manifest = workflowSquad(squadId);
       if (requestedEngine === "workboard" && !opts.dryRun) {
         const wf = manifest ? listWorkflows(manifest).find((entry) => entry.id === workflowId) : undefined;
+        if (manifest && !wf) return workflowFail(opts, [`no workflow ${JSON.stringify(workflowId)} in squad ${squadId}`]);
         const missingRunner = wf && deletedWorkflowRunnerReason(hostConfig, wf.steps, manifest!.ephemerals);
         if (missingRunner) return workflowFail(opts, [missingRunner]);
         return runWorkboard();

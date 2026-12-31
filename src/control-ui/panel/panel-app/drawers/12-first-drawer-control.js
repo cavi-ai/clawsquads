@@ -218,7 +218,7 @@ function drawerKeyOf(s) {
   if (!(s.node || s.add || s.move || s.cardView)) return "";
   return (s.node || "") + "|" + (s.add || "") + "|" + (s.move || "") + "|" + (s.cardView || "");
 }
-var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-open-staffing", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
+var VIEW_FOCUS_ATTRS = ["data-dashboard-prompt", "data-dashboard-tab", "data-work", "data-pf", "data-f", "data-w", "data-card", "data-card-start", "data-card-cancel", "data-card-approve", "data-card-retry", "data-goto", "data-move", "data-subtab", "data-open-staffing", "data-up-open", "data-up-start", "data-up-close", "data-copy", "data-show-all", "href"];
 function escCss(val) {
   return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(val) : String(val).replace(/["\\]/g, "\\$&");
 }

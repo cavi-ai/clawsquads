@@ -1,6 +1,6 @@
 import { PANEL_VALUES } from "../../panel-values.js";
 import { SNAPSHOT, ago, coordinatorSessionKey, esc, faceMarkup, fmtTokens, sessionKeyLine, state } from "../core/01-squad-query.js";
-import { cardApproveButton, cardStartButton } from "../forms/02b-preserved-work-task.js";
+import { cardApproveButton, cardCancelButton, cardStartButton } from "../forms/02b-preserved-work-task.js";
 import { cardRetryButton, displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, findMember } from "../squad/04b-empty-catalog.js";
 import { needsYouModel } from "../squad/05-member-status.js";
@@ -218,10 +218,11 @@ export function cardDrawerButtons(c) {
     session = '<a class="btn ghost" href="' + esc(c.sessionPath) + '">Open run session</a>';
   }
   if (st === "review") {
-    return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>') + session;
+    return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' + cardCancelButton(c.id, st, false)) + session;
   }
-  if (st === "blocked") return c.awaitingApproval ? session : cardRetryButton(c.id, false) + session;
-  if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st);
+  if (st === "blocked") return (c.awaitingApproval ? "" : cardRetryButton(c.id, false)) + cardCancelButton(c.id, st, false) + session;
+  if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st) + cardCancelButton(c.id, st, false);
+  if (st === "running") return session + cardCancelButton(c.id, st, false);
   if (st === "done") return session;
   return session;
 }

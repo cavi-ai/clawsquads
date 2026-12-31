@@ -15,7 +15,7 @@ import { listDirectories } from "../../host/dir-listing.js";
 import { verifyModelRoutes } from "../../squad/routing/model-routing.js";
 import { assertUniqueAgentClaims } from "../../squad/squad-registry.js";
 import { runGradeSuggestionAction, runWorkflowGradeAction, runWorkflowRateAction } from "./panel-actions/audit-actions.js";
-import { runAssign, runBranchReview, runCardApprove, runCardReassign, runCardRetry, runCardReturn, runCardStart, runDispatch, runReviewDiscard } from "./panel-actions/board-actions.js";
+import { runAssign, runBranchReview, runCardApprove, runCardCancel, runCardReassign, runCardRetry, runCardReturn, runCardStart, runDispatch, runReviewDiscard } from "./panel-actions/board-actions.js";
 import { browseDir } from "./panel-actions/browse-dir.js";
 import { runClipCreate } from "./panel-actions/clip-actions.js";
 import { runAvatarPackDesign, runDashboardDesign, runDashboardSeed, runSkinDesign } from "./panel-actions/dashboard-actions.js";
@@ -114,6 +114,8 @@ export async function runPanelAction(deps: PanelActionDeps, action: unknown, arg
       return runAssign(deps, manifest, a);
     case "card-start":
       return runCardStart(deps, manifest, a);
+    case "card-cancel":
+      return runCardCancel(deps, manifest, a);
     case "card-approve":
       return runCardApprove(deps, manifest, a);
     case "card-retry":

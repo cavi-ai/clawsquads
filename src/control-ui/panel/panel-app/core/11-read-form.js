@@ -488,7 +488,11 @@ export var JOB_LABELS = {
   "workshop-teach": "Skill update",
   "workshop-item-apply": "Applying workflow",
   "workshop-item-discard": "Discarding item",
-  "review-run": "Branch review"
+  "review-run": "Branch review",
+  "squad-up": "Starting squad",
+  "squad-proposal-approve": "Creating squad",
+  "workflow-engine-run": "Workflow run",
+  "workflow-engine-resume": "Workflow resume"
 };
 export function jobNotice(action, outcome) {
   var name = JOB_LABELS[action] || action;

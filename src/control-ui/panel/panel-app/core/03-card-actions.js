@@ -1,7 +1,7 @@
 import { SNAPSHOT, esc, squadTitle, state } from "./01-squad-query.js";
 import { humanizeId } from "./01b-creature-face.js";
 import { actionBody } from "../forms/02-form-for-host-agent.js";
-import { clearSentTimers, patchLiveCard, trackSentCard } from "../forms/02b-preserved-work-task.js";
+import { clearSentTimers, patchLiveCard, removeLiveCard, trackSentCard } from "../forms/02b-preserved-work-task.js";
 import { findMember } from "../squad/04b-empty-catalog.js";
 import { commandRead } from "../squad/05-member-status.js";
 import { currentWorkMember } from "../squad/05b-away-recap-markup.js";
@@ -53,6 +53,23 @@ export async function returnCard(id) {
     toast("Sent back to " + (state.cardDetail && state.cardDetail.card && state.cardDetail.card.agentId ? displayNameOf(state.cardDetail.card.agentId) : "its member") + ".", "ok");
   }
   if (body && body.ok && state.cardView === id) openCard(id);
+  else render();
+  void poll();
+}
+
+/** Cancels a non-done card by archiving it; on success an open drawer closes and the card drops from the live list. */
+export async function cancelCard(id) {
+  if (state.cardCancelBusy[id]) return;
+  state.cardCancelBusy[id] = true;
+  var at = state.cardView === id ? "drawer" : "work";
+  render();
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-cancel", args: { cardId: id } }, at);
+  delete state.cardCancelBusy[id];
+  if (body && body.ok) {
+    removeLiveCard(id);
+    toast("Card cancelled.", "ok");
+  }
+  if (body && body.ok && state.cardView === id) go(state.view);
   else render();
   void poll();
 }

@@ -8,6 +8,7 @@ import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { availableLocalModel, strictHostRoute } from "../host/catalog/model-catalog.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
 import { buildWorkflowRunRecord, readTaskRecord, type WorkflowRunRecord } from "../ledger/quality.js";
+import { sampleFinishedBoardCards } from "../ledger/sampler.js";
 import type { Ledger } from "../ledger/store.js";
 import type {
   AuditTrigger,
@@ -341,6 +342,7 @@ export async function runWorkflowAudit(
       if (!board.ok) return { ok: false, errors: board.errors };
       cards = board.cards;
     }
+    sampleFinishedBoardCards(params.manifest, deps.ledger, cards, deps.now ?? Date.now);
     runRecord = buildWorkflowRunRecordFromBoard(params.manifest, params.workflow, deps.ledger, cards, params.runNumber);
   }
   if (!runRecord || runRecord.totals.tasks === 0) {
