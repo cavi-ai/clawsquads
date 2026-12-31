@@ -3,10 +3,19 @@
 // with trusted plugin widgets (`content.kind === "plugin"`, never the retired `"registered"`).
 import { isIncognitoSessionKey, parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
 import { parseJsonOutput } from "../../cli/cli-output.js";
+import { workboardSessionBoardLookup } from "../../host/host-port.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { commandErrorMessage, type ClawCommandRunner } from "../../runners/claws-add-runner.js";
+import { createGatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { listSkinsForManifest, resolveSkin, resolveSkinShape, type Skin } from "../../manifest/skins.js";
-import { authorizedSharedIds, type SquadRegistry } from "../squad-registry.js";
+import { trimmedString } from "../../values.js";
+import {
+  authorizedSharedHome,
+  isWorkboardSessionKey,
+  lookupNativeWorkboardBoard,
+  memberSessionSquad,
+  type SquadRegistry,
+} from "../squad-registry.js";
 
 export const SQUAD_DASHBOARD_TAB_ID = "squad";
 export const SQUAD_OVERVIEW_WIDGET_NAME = "squad-overview";
@@ -21,7 +30,7 @@ export type SeedSquadDashboardOptions = {
   manifest: SquadManifest;
   run: ClawCommandRunner;
   registry?: Pick<SquadRegistry, "byMember">;
-  sessionKey?: string;
+  sessionKey?: unknown;
   force?: boolean;
   tabId?: string;
 };
@@ -122,7 +131,7 @@ export async function seedSquadDashboard(options: SeedSquadDashboardOptions): Pr
   const { manifest, run, force = false } = options;
   const tabId = (options.tabId ?? SQUAD_DASHBOARD_TAB_ID).trim();
   const coordinatorSessionKey = defaultCoordinatorSessionKey(manifest);
-  const sessionKey = options.sessionKey?.trim() || coordinatorSessionKey;
+  const sessionKey = options.sessionKey === undefined ? coordinatorSessionKey : trimmedString(options.sessionKey) ?? "";
   const fail = (
     error: string,
     opts: { unavailable?: boolean; invalidRequest?: boolean } = {},
@@ -145,17 +154,26 @@ export async function seedSquadDashboard(options: SeedSquadDashboardOptions): Pr
   if (!parsedSession?.agentId || !sessionKey.startsWith(`agent:${parsedSession.agentId}:`)) {
     return fail(`Invalid dashboard sessionKey "${sessionKey}": expected agent:<memberId>:<session>`, { invalidRequest: true });
   }
-  const allowedMembers = new Set([
-    ...listFirstClassMembers(manifest).map((m) => m.id),
-    ...(options.registry ? authorizedSharedIds(options.registry, manifest) : []),
-  ]);
-  if (!allowedMembers.has(parsedSession.agentId)) {
+  const agentId = parsedSession.agentId;
+  const home = listFirstClassMembers(manifest).some((member) => member.id === agentId)
+    ? manifest
+    : authorizedSharedHome(options.registry, manifest, agentId);
+  if (!home) {
     return fail(
-      `Session "${sessionKey}" belongs to agent "${parsedSession.agentId}", which is not a member of squad "${manifest.id}"`,
+      `Session "${sessionKey}" belongs to agent "${agentId}", which is not a member of squad "${manifest.id}"`,
       { invalidRequest: true },
     );
   }
-  const agentId = parsedSession.agentId;
+  if (isWorkboardSessionKey(sessionKey)) {
+    const boardFor = workboardSessionBoardLookup(createGatewayRpcCaller({ run }));
+    const nativeBoard = await lookupNativeWorkboardBoard(sessionKey, boardFor);
+    const scopedSquad = memberSessionSquad(home, agentId, sessionKey, {
+      squadForId: (id) => id === manifest.id ? manifest : undefined,
+    }, nativeBoard);
+    if (scopedSquad?.id !== manifest.id) {
+      return fail(`Work session "${sessionKey}" is not scoped to squad "${manifest.id}"`, { invalidRequest: true });
+    }
+  }
   const call = (method: string, params: Record<string, unknown> = {}) => run([
     "gateway", "call", method, "--params", JSON.stringify({ sessionKey, agentId, ...params }), "--json",
   ]);

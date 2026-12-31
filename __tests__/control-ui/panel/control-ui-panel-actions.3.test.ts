@@ -555,6 +555,15 @@ describe("runPanelAction: dashboard-design and dashboard-seed", () => {
     ]);
   });
 
+  it("dashboard-seed rejects explicit invalid targets before invoking gateway", async () => {
+    const run = vi.fn(async () => ok(JSON.stringify({ tabs: [], widgets: [] })));
+    const { deps } = harness({ run });
+    for (const sessionKey of ["", "  ", 42, null]) {
+      expect(await runPanelAction(deps, "dashboard-seed", { sessionKey })).toMatchObject({ ok: false });
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("dashboard-seed reports gateway unavailability cleanly", async () => {
     const run = vi.fn(async () => ({ code: 1, stdout: "", stderr: "gateway offline" }));
     const { deps } = harness({ run });

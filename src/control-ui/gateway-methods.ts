@@ -112,12 +112,11 @@ async function runDashboardSeedMethod(
   const squadId = trimmedString(params?.squadId);
   if (!squadId) throw invalid("squadId is required");
   const manifest = squad(squadId);
-  const sessionKey = trimmedString(params?.sessionKey);
   const result = await seedSquadDashboard({
     manifest,
     run: deps.run,
     registry: deps.registry,
-    ...(sessionKey ? { sessionKey } : {}),
+    sessionKey: params?.sessionKey,
     force: params?.force === true,
   });
   if (!result.ok) {

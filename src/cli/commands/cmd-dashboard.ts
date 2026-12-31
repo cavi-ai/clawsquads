@@ -28,7 +28,7 @@ export function registerDashboardCommands(command: CliCommand, ctx: CliContext):
         manifest,
         run: runClawCommand,
         registry,
-        ...(opts.session?.trim() ? { sessionKey: opts.session.trim() } : {}),
+        sessionKey: opts.session,
         force: opts.force === true,
       });
       if (opts.json) {

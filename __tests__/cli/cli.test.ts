@@ -85,6 +85,17 @@ describe("cli registration", () => {
   });
 });
 
+describe("clawsquads dashboard seed", () => {
+  it("rejects a blank --session before invoking gateway", async () => {
+    const manifest = await writeManifest(await tempRoot());
+    const runClawCommand = vi.fn(async () => ({ code: 0, stdout: '{"tabs":[],"widgets":[]}', stderr: "" }));
+    const cli = buildCli({}, { runClawCommand });
+
+    await expect(cli.run("clawsquads dashboard seed", { manifest, session: " " })).rejects.toThrow("Invalid dashboard sessionKey");
+    expect(runClawCommand).not.toHaveBeenCalled();
+  });
+});
+
 describe("clawsquads init", () => {
   it("writes a manifest that the other commands can read back", async () => {
     const root = await tempRoot();

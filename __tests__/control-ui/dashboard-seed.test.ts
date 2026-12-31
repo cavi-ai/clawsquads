@@ -328,11 +328,11 @@ describe("dashboard-seed", () => {
     expect(res).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
   });
 
-  it("rejects malformed session keys without falling back to coordinator", async () => {
+  it.each(["director:main", "", "   "])("rejects malformed session key %j before invoking gateway", async (sessionKey) => {
     const run = vi.fn(async () => ok({ tabs: [], widgets: [] }));
     const res = await seedSquadDashboard({
       manifest: sampleManifest(),
-      sessionKey: "director:main",
+      sessionKey,
       run,
     });
     expect(run).not.toHaveBeenCalled();
@@ -385,6 +385,53 @@ describe("dashboard-seed", () => {
     expect(unauthorized).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
   });
 
+  it("limits a shared member's scoped sessions to the requested squad", async () => {
+    const studio = sampleManifest({ sharedMembers: [{ id: "ally", homeSquad: "partner" }] });
+    const partner = sampleManifest({
+      id: "partner",
+      coordinator: { id: "partner-lead" },
+      specialists: [{ id: "ally", role: "ally", sharedWith: ["studio"] }],
+    });
+    const registry = createStaticRegistry([
+      { id: studio.id, path: "/tmp/studio/squad.json", manifest: studio },
+      { id: partner.id, path: "/tmp/partner/squad.json", manifest: partner },
+    ]);
+    const run = vi.fn(async (args: string[]) => args[2] === "board.get" ? ok({ tabs: [], widgets: [] }) : ok({ revision: 2 }));
+
+    for (const squadId of ["partner", "former-consumer"]) {
+      const sessionKey = `agent:ally:clawsquads:${squadId}:card:c1`;
+      const result = await seedSquadDashboard({ manifest: studio, registry, run, sessionKey, force: true });
+      expect(result).toMatchObject({ ok: false, invalidRequest: true, sessionKey });
+    }
+    expect(run).not.toHaveBeenCalled();
+
+    const sessionKey = "agent:ally:clawsquads:studio:wf:launch-reel";
+    expect(await seedSquadDashboard({ manifest: studio, registry, run, sessionKey })).toMatchObject({ ok: true, sessionKey });
+    expect(parseParams(run.mock.calls[0]![0])).toEqual({ sessionKey, agentId: "ally" });
+  });
+
+  it.each(["studio", "partner", null])("verifies the persisted native Workboard board %j before seeding", async (boardId) => {
+    const cardId = "12345678-1234-4234-8234-123456789abc";
+    const sessionKey = `agent:director:subagent:workboard-studio-${cardId}`;
+    const run = vi.fn(async (args: string[]) => {
+      if (args[2] === "workboard.cards.list") {
+        return ok({ cards: boardId ? [{ id: cardId, sessionKey, metadata: { automation: { boardId } } }] : [] });
+      }
+      if (args[2] === "board.get") return ok({ tabs: [], widgets: [] });
+      return ok({ revision: 2 });
+    });
+    const result = await seedSquadDashboard({ manifest: sampleManifest(), run, sessionKey });
+    expect(run.mock.calls[0]![0][2]).toBe("workboard.cards.list");
+    expect(parseParams(run.mock.calls[0]![0])).toEqual({ sessionKey });
+    if (boardId === "studio") {
+      expect(result).toMatchObject({ ok: true, sessionKey });
+      expect(run.mock.calls[1]![0][2]).toBe("board.get");
+    } else {
+      expect(result).toMatchObject({ ok: false, invalidRequest: true });
+      expect(run).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("maps rejected session keys in clawsquads.dashboard.seed RPC to INVALID_REQUEST with zero gateway calls", async () => {
     const manifest = sampleManifest();
     const handlers = new Map<string, (ctx: { params?: Record<string, unknown>; respond: (ok: boolean, payload?: unknown, error?: { code: string; message: string }) => void }) => Promise<void>>();
@@ -405,7 +452,7 @@ describe("dashboard-seed", () => {
       identitySet: vi.fn(),
     });
     const handler = handlers.get("clawsquads.dashboard.seed")!;
-    const call = (sessionKey: string) => new Promise<{ ok: boolean; error?: { code: string; message: string } }>((resolve) => {
+    const call = (sessionKey: unknown) => new Promise<{ ok: boolean; error?: { code: string; message: string } }>((resolve) => {
       void handler({
         params: { squadId: "studio", sessionKey },
         respond: (okFlag, _payload, error) => resolve({ ok: okFlag, error }),
@@ -415,6 +462,9 @@ describe("dashboard-seed", () => {
     expect(await call("agent:outsider:main")).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
     expect(await call("agent:director:dashboard:incognito-private")).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
     expect(await call("director:main")).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+    for (const sessionKey of ["", "   ", 42, null]) {
+      expect(await call(sessionKey)).toMatchObject({ ok: false, error: { code: "INVALID_REQUEST" } });
+    }
     expect(run).not.toHaveBeenCalled();
   });
 });
