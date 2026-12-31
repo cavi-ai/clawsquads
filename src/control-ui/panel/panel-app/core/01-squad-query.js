@@ -254,7 +254,7 @@ export var state = {
   workBusy: false, workJustSent: false,
   // sentCard: the card GIVE WORK just created ({ id, member, at, started, startError }); sentTimers: its pending follow-up polls;
   // cardStartBusy, cardApproveBusy, cardRetryBusy: card ids whose Start, Approve or Try again is in flight.
-  sentCard: null, sentTimers: [], cardStartBusy: {}, cardApproveBusy: {}, cardRetryBusy: {}, reviewBusy: {}, discardBusy: {}, diffView: null, diffNotes: {}, diffDraft: null, diffSendBusy: false, cardPatches: Object.create(null), cardHistoryOpen: false,
+  sentCard: null, sentTimers: [], cardStartBusy: {}, cardApproveBusy: {}, cardRetryBusy: {}, reviewBusy: {}, discardBusy: {}, diffView: null, diffNotes: {}, diffDraft: null, diffSendBusy: /** @type {false | symbol} */ (false), cardPatches: Object.create(null), cardHistoryOpen: false,
   // returnFor: the review card whose Send back note is open; returnNote: what the operator typed; returnBusy: the send is in flight.
   returnFor: "", returnNote: "", returnBusy: false,
   // SQUAD: workMember is the member the command bar sends to ("" = the coordinator); showAllFlight lifts the six-row

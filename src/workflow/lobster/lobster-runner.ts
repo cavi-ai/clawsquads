@@ -631,7 +631,7 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
     }
     let registry: LobsterToolContext["registry"];
     let dispatched = false, nextBinding: string | undefined;
-    let recordedApproval: Parameters<NonNullable<ApprovalContext["ledger"]>["recordWorkflowApproval"]>[0] | undefined;
+    let rollbackApproval: (() => void) | undefined;
     if (checkpoint.direct && !options.cancel && options.approve !== false) {
       const run = options.approvals?.run;
       if (!workflow || !run || !checkpoint.directRunKey) return fail("Cancel this checkpoint and start a new direct Lobster workflow.");
@@ -674,20 +674,21 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
       if (gate.state === "waiting") return fail(`${step.title} waits on: ${gate.waitingOn.join(", ")}`);
       if (gate.state === "needs-approval") {
         if (state.cards.has(step.id) && !heldApproval(workflow, state, step)) return fail("The held card no longer matches this workflow approval.");
-        recordedApproval = { ...filter, binding, step: step.id, decision: "approved", via: "lobster", requested_by: null, at: Date.now() };
+        const recordedApproval = { ...filter, binding, step: step.id, decision: "approved", via: "lobster", requested_by: null, at: Date.now() } as const;
         ledger.recordWorkflowApproval(recordedApproval);
+        rollbackApproval = () => ledger.deleteWorkflowApproval(recordedApproval);
       }
     }
-    const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     let result: LobsterRunResult | undefined, recorded = false;
     try {
+      const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
       const envelope = await runtime.resumeToolRequest({ ...(checkpoint.resumeToken ? { token: checkpoint.resumeToken } : {}), ...(checkpoint.approvalId ? { approvalId: checkpoint.approvalId } : {}), ...(options.cancel ? { cancel: true } : { approved: options.approve ?? true }), ctx });
       result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
       await recordCheckpoint(stateDir, result, { ...checkpoint, binding: nextBinding, pendingSteps: checkpoint.pendingSteps.slice(1) });
       recorded = true;
       return result;
     } finally {
-      if (!result?.ok && recordedApproval) options.approvals?.ledger?.deleteWorkflowApproval?.(recordedApproval);
+      if (!result?.ok) rollbackApproval?.();
       if ((recorded && result?.ok) || (!result?.ok && dispatched)) {
         const next = result?.ok && result.status === "needs_approval" ? result.requiresApproval : null;
         for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) if (id && id !== next?.resumeToken && id !== next?.approvalId) await fs.rm(checkpointFile(stateDir, id), { force: true });

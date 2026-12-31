@@ -34,7 +34,7 @@ export function workflowApprovalPort(connect: LedgerConnection): WorkflowApprova
       .run(id, row.squad, row.workflow, row.run, row.step, row.decision, row.via, row.requested_by, row.at, row.binding ?? null);
   });
 
-  const deleteWorkflowApproval: NonNullable<WorkflowApprovalPort["deleteWorkflowApproval"]> = (row) => withLedger(connect, undefined, (handle) => {
+  const deleteWorkflowApproval: WorkflowApprovalPort["deleteWorkflowApproval"] = (row) => withLedger(connect, undefined, (handle) => {
     handle.prepare("DELETE FROM workflow_approvals WHERE id = ?").run(approvalRowId(row));
   });
 

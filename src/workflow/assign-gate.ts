@@ -65,8 +65,9 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
   return async (event: { toolName: string; params: Record<string, unknown> }, ctx: { agentId?: string; sessionKey?: string }) => {
     try {
       if (event.toolName !== "squad_assign") return undefined;
-      const { member, workflow: workflowId, step: stepId } = event.params;
-      if (typeof member !== "string") return undefined;
+      const { member: rawMember, workflow: workflowId, step: stepId } = event.params;
+      if (typeof rawMember !== "string") return undefined;
+      const member = rawMember.trim();
       const caller = await activeSessionSquad(deps, ctx);
       if (!caller && isWorkboardSessionKey(ctx.sessionKey)) return block("This session cannot assign work on this board.");
       const manifest = caller ?? deps.squadForMember(member);

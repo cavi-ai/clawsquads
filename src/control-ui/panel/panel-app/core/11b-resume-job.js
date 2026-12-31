@@ -31,6 +31,7 @@ export async function resumeJob() {
   var running = action === "workflow-start" || action === "workflow-approve";
   var grading = action === "workflow-grade" || action === "grade-suggestion";
   var reviewing = action === "review-run";
+  var reviewBusy = reviewing ? state.reviewBusy : null;
   var reviewCardId = "";
   var gradeRecovery = { id: "", entry: /** @type {ReturnType<typeof beginWorkflowGradeJob>} */ (undefined), decision: "" };
   var starts = running ? (state.workflowStart || (state.workflowStart = Object.create(null))) : null;
@@ -44,10 +45,12 @@ export async function resumeJob() {
   }
   else if (action === "scan-propose") state.scanAskBusy = true;
   else if (action === "scan-ephemerals") state.discoverBusy = true;
-  PROG[slot] = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
+  var progress = { startedAt: Date.now(), step: 0, of: 0, label: JOB_LABELS[action] || action };
+  PROG[slot] = progress;
   render();
   function stale() {
     return squad !== SNAPSHOT.squad?.id || (design && state.workflowAskRequest !== ref) ||
+      (reviewing && (state.reviewBusy !== reviewBusy || state.jobRef !== ref)) ||
       (scanGenerationKey && (state.stale || scanGeneration !== state[scanGenerationKey])) ||
       (running && (starts !== state.workflowStart || recovery.replaced || (recovery.entry && starts[recovery.id] !== recovery.entry))) ||
       (gradeRecovery.id && (!gradeRecovery.entry || state.workflowGradeUi?.[gradeRecovery.id] !== gradeRecovery.entry));
@@ -56,7 +59,7 @@ export async function resumeJob() {
   var job = await waitJob(id, slot, function (current) {
     if (reviewing && current.args?.cardId && !reviewCardId) {
       reviewCardId = current.args.cardId;
-      state.reviewBusy[reviewCardId] = true;
+      if (!reviewBusy[reviewCardId]) reviewBusy[reviewCardId] = progress;
       if (current.state === "running") render();
       return;
     }
@@ -81,8 +84,8 @@ export async function resumeJob() {
   if (running && starts === state.workflowStart) delete PROG[slot];
   if (grading) delete PROG[slot];
   if (reviewing) {
-    delete PROG[slot];
-    if (reviewCardId && squad === SNAPSHOT.squad?.id) delete state.reviewBusy[reviewCardId];
+    if (PROG[slot] === progress) delete PROG[slot];
+    if (reviewCardId && reviewBusy[reviewCardId] === progress) delete reviewBusy[reviewCardId];
   }
   if (workshop) {
     delete PROG[slot];

@@ -406,7 +406,7 @@ function jobPollDelay(n) {
 }
 /** Polls ?job=<id> until it leaves "running"; step/of land in the progress slot. Resolves with the
  * job, a resumable failure if the gateway stops answering, or null for a detached request. */
-export async function waitJob(id, slot, onJob, squadId, action, stale) {
+export async function waitJob(id, slot, onJob, squadId, action, stale, resultSquadId = squadId) {
   var n = 0;
   var bad = 0;
   for (;;) {
@@ -422,7 +422,7 @@ export async function waitJob(id, slot, onJob, squadId, action, stale) {
       if (!reply || !["running", "done", "failed"].includes(reply.state)) throw new Error("Invalid job state");
       var resultSquad = reply.result?.snapshot?.squad?.id;
       if ((reply.id && reply.id !== id) || (action && reply.action && reply.action !== action) ||
-          (squadId && resultSquad && resultSquad !== squadId)) {
+          (resultSquadId && resultSquad && resultSquad !== resultSquadId)) {
         return { state: "failed", errors: ["The gateway returned a different job or squad."] };
       }
       job = reply;
