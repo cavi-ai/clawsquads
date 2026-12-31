@@ -55,6 +55,8 @@ export type ControlUiPanelDeps = {
   registry: SquadRegistry;
   /** Operator override for the memory tree; passed straight through to the snapshot. */
   memoryDir?: string;
+  /** Closes and evicts any cached memory store handle for a squad being disbanded. */
+  closeMemoryStore?: (manifest: SquadManifest) => void;
   /** Command runner behind the live-data CLI calls; defaults to the real OpenClaw CLI. */
   run?: ClawCommandRunner;
   /** Builds (and caches) the live-data payload for a manifest; defaults to a 15s TTL cache. */

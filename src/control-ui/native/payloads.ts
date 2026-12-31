@@ -52,7 +52,7 @@ type SquadWorkflowGradeSummary = {
   userComment?: string;
 };
 
-type SquadWorkflowPayload = {
+export type SquadWorkflowPayload = {
   id: string;
   name: string;
   goal: string | null;
@@ -62,6 +62,19 @@ type SquadWorkflowPayload = {
   hasApproval?: boolean;
   latestGrade?: SquadWorkflowGradeSummary;
   steps?: Array<{ id: string; title: string; runner: string; needs?: string[]; approval?: { prompt: string } }>;
+};
+
+export type WorkflowGradesResponse = {
+  squadId: string | null;
+  grades: Array<{
+    id: string;
+    workflow: string;
+    runNumber: number;
+    overallScore: number;
+    auditorModel: string;
+    impartiality?: string;
+    scoredAt: number;
+  }>;
 };
 
 type PendingApprovalPayload = {

@@ -4,8 +4,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
-import { registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
+import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
 import { SquadMemoryStore } from "../../src/memory";
+import { runRemoveSquad } from "../../src/actions/squad-actions.js";
+import type { PanelActionDeps } from "../../src/actions/types.js";
+import { disbandSquad } from "../../src/squad/lifecycle/squad-disband.js";
+import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { text, type Tool, type ToolFactory, type ToolResult } from "../helpers/tool-types.js";
 
@@ -420,5 +424,137 @@ describe("noise filtering and OpenClaw canonical recall alignment", () => {
 
     const domainOnly = await call("squad_memory_recall", { query: "checksums", domainShared: true }, "member-two");
     expect(domainOnly.details.hits).toEqual([]);
+  });
+});
+
+describe("store cache eviction on disband", () => {
+  function squadManifestFor(baseDir: string, id: string): SquadManifest {
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id,
+      sharedDir: path.join(baseDir, "shared"),
+      privateRoot: path.join(baseDir, "private"),
+      coordinator: { id: `${id}-lead`, role: "planner" },
+      specialists: [{ id: `${id}-worker`, role: "builder", domain: "delivery" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    return parsed.manifest;
+  }
+
+  it("closeFor(manifest) closes and evicts only that squad's cached store handle", async () => {
+    const alpha = squadManifestFor(path.join(root, "alpha"), "alpha");
+    const beta = squadManifestFor(path.join(root, "beta"), "beta");
+    const storeFor = createSquadMemoryStoreResolver({
+      createStore: (baseDir) => {
+        const store = new SquadMemoryStore({ baseDir });
+        opened.push(store);
+        return store;
+      },
+    });
+
+    const alphaStore1 = storeFor(alpha) as SquadMemoryStore;
+    const betaStore1 = storeFor(beta) as SquadMemoryStore;
+    await alphaStore1.remember({ text: "alpha persistent fact", scope: {} });
+    await betaStore1.remember({ text: "beta persistent fact", scope: {} });
+    expect((await alphaStore1.recall({ query: "alpha", scope: {} })).length).toBe(1);
+    expect((await betaStore1.recall({ query: "beta", scope: {} })).length).toBe(1);
+
+    const closeAlpha = vi.spyOn(alphaStore1, "close");
+    const closeBeta = vi.spyOn(betaStore1, "close");
+
+    expect(storeFor(alpha)).toBe(alphaStore1);
+    expect(storeFor(beta)).toBe(betaStore1);
+
+    storeFor.closeFor?.(alpha);
+
+    expect(closeAlpha).toHaveBeenCalledTimes(1);
+    expect(closeBeta).not.toHaveBeenCalled();
+    expect(storeFor(beta)).toBe(betaStore1);
+    expect((await betaStore1.recall({ query: "beta", scope: {} })).length).toBe(1);
+
+    const alphaStore2 = storeFor(alpha) as SquadMemoryStore;
+    expect(alphaStore2).not.toBe(alphaStore1);
+    expect((await alphaStore2.recall({ query: "alpha", scope: {} })).length).toBe(1);
+  });
+
+  it("disbandSquad and runRemoveSquad invoke closeMemoryStore before returning", async () => {
+    const squadsDir = path.join(root, "squads");
+    const alphaDir = path.join(squadsDir, "alpha");
+    const betaDir = path.join(squadsDir, "beta");
+    const alpha = squadManifestFor(alphaDir, "alpha");
+    const beta = squadManifestFor(betaDir, "beta");
+    await fs.mkdir(alphaDir, { recursive: true });
+    await fs.mkdir(betaDir, { recursive: true });
+    const alphaManifestPath = path.join(alphaDir, "squad.json");
+    const betaManifestPath = path.join(betaDir, "squad.json");
+    await fs.writeFile(alphaManifestPath, JSON.stringify(alpha));
+    await fs.writeFile(betaManifestPath, JSON.stringify(beta));
+
+    const storeFor = createSquadMemoryStoreResolver({
+      createStore: (baseDir) => {
+        const store = new SquadMemoryStore({ baseDir });
+        opened.push(store);
+        return store;
+      },
+    });
+    const alphaStore = storeFor(alpha) as SquadMemoryStore;
+    const betaStore = storeFor(beta) as SquadMemoryStore;
+    await alphaStore.remember({ text: "alpha before disband", scope: {} });
+    await betaStore.remember({ text: "beta stays open", scope: {} });
+    await alphaStore.recall({ query: "alpha", scope: {} });
+    await betaStore.recall({ query: "beta", scope: {} });
+
+    const events: string[] = [];
+    const origAlphaClose = alphaStore.close.bind(alphaStore);
+    vi.spyOn(alphaStore, "close").mockImplementation(() => {
+      events.push("alpha-store-closed");
+      origAlphaClose();
+    });
+    const closeBeta = vi.spyOn(betaStore, "close");
+
+    const run = async (args: string[]) => {
+      if (args[0] === "automations" && args[1] === "list") return { code: 0, stdout: '{"jobs":[]}', stderr: "" };
+      if (args[0] === "agents" && args[1] === "list") return { code: 0, stdout: "[]", stderr: "" };
+      return { code: 1, stdout: "", stderr: "unhandled" };
+    };
+
+    const closedManifests: string[] = [];
+    const disbandResult = await disbandSquad(
+      {
+        run,
+        closeMemoryStore: (m) => {
+          events.push(`disband-close:${m.id}`);
+          closedManifests.push(m.id);
+          storeFor.closeFor?.(m);
+        },
+      },
+      alpha,
+      await fs.realpath(alphaDir),
+    );
+    expect(disbandResult.agents).toEqual(["alpha-lead", "alpha-worker"]);
+    expect(closedManifests).toEqual(["alpha"]);
+    expect(events).toEqual(["disband-close:alpha", "alpha-store-closed"]);
+    expect(closeBeta).not.toHaveBeenCalled();
+
+    const betaStore2 = storeFor(beta) as SquadMemoryStore;
+    expect(betaStore2).toBe(betaStore);
+
+    const registry = createSquadRegistry({ squadsDir });
+    const removeResult = await runRemoveSquad(
+      {
+        run,
+        registry,
+        manifestPath: betaManifestPath,
+        closeMemoryStore: (m) => {
+          closedManifests.push(m.id);
+          storeFor.closeFor?.(m);
+        },
+      } as unknown as PanelActionDeps,
+      beta,
+      { confirm: true },
+    );
+    expect(removeResult.ok).toBe(true);
+    expect(closedManifests).toEqual(["alpha", "beta"]);
+    expect(closeBeta).toHaveBeenCalledTimes(1);
   });
 });

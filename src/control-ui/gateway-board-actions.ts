@@ -65,7 +65,7 @@ export function assignmentAuthority(input: unknown, authorize: GatewayRequestHan
 
 /** Native RPCs, clip assignments and prompt decisions share the tab's per-squad write lock. */
 export function runBoardWrite(
-  deps: SquadGatewayMethodDeps, manifest: SquadManifest, action: "workflow-start" | "workflow-approve" | "assign" | "card-approve" | "card-retry" | "card-reassign",
+  deps: SquadGatewayMethodDeps, manifest: SquadManifest, action: "workflow-start" | "workflow-approve" | "assign" | "card-approve" | "card-retry" | "card-cancel" | "card-reassign",
   args: Record<string, unknown>, options: Pick<PanelActionDeps, "approvalVia" | "clipIngest" | "authorizeAssignment"> = {},
   authorizeCardDecision?: () => Promise<boolean>,
 ) {

@@ -46,5 +46,38 @@ describe("official OpenClaw plugin manifest contract", () => {
       expect(approveSchema?.properties).toHaveProperty(key);
     }
     expect(approveSchema?.properties?.confirm).toEqual({ type: "boolean" });
+
+    for (const [id, method] of [
+      ["card.approve", "clawsquads.card.approve"],
+      ["card.retry", "clawsquads.card.retry"],
+    ] as const) {
+      const verb = verbs.get(id);
+      expect(verb?.method).toBe(method);
+      expect(verb?.paramShape).toEqual({
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          squadId: { type: "string", minLength: 1 },
+          cardId: { type: "string", minLength: 1 },
+          expectedUpdatedAt: { type: "integer", minimum: 0 },
+        },
+        required: ["squadId", "cardId"],
+      });
+    }
+
+    const cancelVerb = verbs.get("card.cancel");
+    expect(cancelVerb?.method).toBe("clawsquads.card.cancel");
+    expect(cancelVerb?.paramShape).toEqual({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        squadId: { type: "string", minLength: 1 },
+        cardId: { type: "string", minLength: 1 },
+        expectedUpdatedAt: { type: "integer", minimum: 0 },
+        archiveRunning: { type: "boolean" },
+        confirm: { type: "boolean" },
+      },
+      required: ["squadId", "cardId"],
+    });
   });
 });

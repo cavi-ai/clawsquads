@@ -46,14 +46,18 @@ function longFunctions(file: string): string[] {
 }
 
 describe("file size", () => {
-  it("keeps every function in src at 200 lines or fewer", () => {
-    const found = sourceFiles(path.join(ROOT, "src")).filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts")).flatMap(longFunctions);
+  it("keeps every function in src and index.ts at 200 lines or fewer", () => {
+    const files = [
+      ...sourceFiles(path.join(ROOT, "src")).filter((file) => (file.endsWith(".ts") || file.endsWith(".js")) && !file.endsWith(".d.ts")),
+      path.join(ROOT, "index.ts"),
+    ];
+    const found = files.flatMap(longFunctions);
     expect(found.sort()).toEqual([...LONG_FUNCTIONS].sort());
   });
 
   it("forbids legacy shims and schema migrations in plugin source", () => {
     const files = [
-      ...sourceFiles(path.join(ROOT, "src")).filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts")),
+      ...sourceFiles(path.join(ROOT, "src")).filter((file) => (file.endsWith(".ts") || file.endsWith(".js")) && !file.endsWith(".d.ts")),
       path.join(ROOT, "index.ts"),
     ];
     const violations: string[] = [];

@@ -110,8 +110,8 @@ export function buildDashboardDesignPrompt(
     `Workflows: ${workflows.length ? workflows.join(", ") : "none yet"}`,
     "",
     "Available ClawSquads dashboard bindings:",
-    "- Data bindings (operator.read): clawsquads.squad.status, clawsquads.squad.for-session, clawsquads.workflows.list, clawsquads.usage.summary",
-    "- Action verbs (operator.write): clawsquads.workflow.start, clawsquads.card.assign, clawsquads.dashboard.design, clawsquads.dashboard.seed",
+    "- Data bindings (operator.read): clawsquads.squad.status, clawsquads.squad.for-session, clawsquads.workflows.list, clawsquads.usage.summary, clawsquads.workflow.grades",
+    "- Action verbs (operator.write): clawsquads.workflow.start, clawsquads.workflow.approve, clawsquads.workflow.grade, clawsquads.workflow.rate, clawsquads.workflow.grade-suggestion, clawsquads.card.assign, clawsquads.card.approve, clawsquads.card.retry, clawsquads.card.cancel, clawsquads.dashboard.design, clawsquads.dashboard.seed",
     "- Native trusted widgets: clawsquads:squad-overview, clawsquads:workflow-dag",
     "",
     "Instructions:",
@@ -152,7 +152,7 @@ export async function seedSquadDashboard(options: SeedSquadDashboardOptions): Pr
   }
   const parsedSession = parseAgentSessionKey(sessionKey);
   if (!parsedSession?.agentId || !sessionKey.startsWith(`agent:${parsedSession.agentId}:`)) {
-    return fail(`Invalid dashboard sessionKey "${sessionKey}": expected agent:<memberId>:<session>`, { invalidRequest: true });
+    return fail("Invalid dashboard sessionKey: expected agent:<memberId>:<session>", { invalidRequest: true });
   }
   const agentId = parsedSession.agentId;
   const home = listFirstClassMembers(manifest).some((member) => member.id === agentId)

@@ -27,6 +27,7 @@ const PANEL_CHUNKS = [
   "workflows/08a-workflow-engine-compare",
   "squad/08b-team-check-model",
   "squad/08c-health-fixes",
+  "forms/09a-field-controls",
   "forms/09-field-markup",
   "forms/09b-restyle-card-markup",
   "results/10-dash-task-rows",

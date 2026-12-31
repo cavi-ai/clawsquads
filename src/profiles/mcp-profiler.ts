@@ -10,6 +10,8 @@ export type ClusterMcpToolsOptions = {
   maxProfiles?: number;
   /** Estimated prompt tokens consumed per tool schema declaration per turn. Default 180. */
   tokensPerTool?: number;
+  /** Measured per-tool prompt token weights keyed by tool name. */
+  toolTokenWeights?: Readonly<Record<string, number>>;
   /** Optional prefix prepended to generated profile ids. */
   prefix?: string;
 };
@@ -32,6 +34,7 @@ export type McpProfilerSummary = {
   peakProfileTokensPerTurn: number;
   estimatedTokensSavedPerTurn: number;
   reductionPct: number;
+  estimateBasis: "measured-bytes" | "heuristic-180";
 };
 
 export type McpProfilePlan = {
@@ -274,6 +277,80 @@ function compactProfiles(
   });
 }
 
+function unwrapMcpToolsList(raw: unknown): unknown[] {
+  let value: unknown = raw;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || (!trimmed.startsWith("[") && !trimmed.startsWith("{"))) return [];
+    try {
+      value = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) && "result" in value) {
+    value = (value as { result?: unknown }).result;
+  }
+  if (value && typeof value === "object" && !Array.isArray(value) && "tools" in value) {
+    value = (value as { tools?: unknown }).tools;
+  }
+  return Array.isArray(value) ? value : [];
+}
+
+/** Estimates per-tool prompt token cost from serialized UTF-8 schema bytes when tool objects carry metadata beyond `name`. */
+export function measureMcpToolSchemaTokens(raw: unknown, prefixServer?: string): Record<string, number> {
+  const items = unwrapMcpToolsList(raw);
+  const out: Record<string, number> = {};
+  const server = typeof prefixServer === "string" && prefixServer.trim() ? prefixServer.trim() : undefined;
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const toolObj = item as Record<string, unknown>;
+    const rawName = typeof toolObj.name === "string" ? toolObj.name.trim() : "";
+    if (!rawName) continue;
+    const hasSchemaOrMeta = Object.keys(toolObj).some((key) => key !== "name" && toolObj[key] !== undefined);
+    if (!hasSchemaOrMeta) continue;
+    const key = server ? (rawName.startsWith("mcp__") ? rawName : `mcp__${server}__${rawName}`) : rawName;
+    const bytes = Buffer.byteLength(JSON.stringify(toolObj), "utf8");
+    out[key] = Math.max(1, Math.ceil(bytes / 4));
+  }
+  return out;
+}
+
+function computeProfilerSummary(
+  uniqueTools: readonly string[],
+  profiles: readonly McpProfileSuggestion[],
+  tokensPerTool: number,
+  useMeasuredWeights: boolean,
+  toolTokenWeights?: Readonly<Record<string, number>>,
+): McpProfilerSummary {
+  const maxToolsPerProfile = Math.max(...profiles.map((p) => p.toolCount));
+  const costOf = (tool: string): number => {
+    const w = toolTokenWeights?.[tool];
+    return typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.max(1, Math.round(w)) : DEFAULT_TOKENS_PER_TOOL;
+  };
+  const baselineTokensPerTurn = useMeasuredWeights
+    ? uniqueTools.reduce((sum, tool) => sum + costOf(tool), 0)
+    : uniqueTools.length * tokensPerTool;
+  const peakProfileTokensPerTurn = useMeasuredWeights
+    ? Math.max(...profiles.map((p) => p.tools.reduce((sum, tool) => sum + costOf(tool), 0)))
+    : maxToolsPerProfile * tokensPerTool;
+  const estimatedTokensSavedPerTurn = Math.max(0, baselineTokensPerTurn - peakProfileTokensPerTurn);
+  const reductionPct =
+    baselineTokensPerTurn > 0
+      ? Math.round((estimatedTokensSavedPerTurn / baselineTokensPerTurn) * 1000) / 10
+      : 0;
+  return {
+    totalTools: uniqueTools.length,
+    profileCount: profiles.length,
+    maxToolsPerProfile,
+    baselineTokensPerTurn,
+    peakProfileTokensPerTurn,
+    estimatedTokensSavedPerTurn,
+    reductionPct,
+    estimateBasis: useMeasuredWeights ? "measured-bytes" : "heuristic-180",
+  };
+}
+
 /**
  * Deterministically partitions a large list of MCP tool names into focused domain profiles of at most
  * `maxPerProfile` tools each, guaranteeing zero dropped tools and estimating per-turn token savings.
@@ -311,6 +388,7 @@ export function clusterMcpTools(
         peakProfileTokensPerTurn: 0,
         estimatedTokensSavedPerTurn: 0,
         reductionPct: 0,
+        estimateBasis: "heuristic-180",
       },
     };
   }
@@ -409,26 +487,23 @@ export function clusterMcpTools(
     profiles = compactProfiles(profiles, maxPerProfile, options.maxProfiles, idPrefix);
   }
 
-  const maxToolsPerProfile = Math.max(...profiles.map((p) => p.toolCount));
-  const baselineTokensPerTurn = uniqueTools.length * tokensPerTool;
-  const peakProfileTokensPerTurn = maxToolsPerProfile * tokensPerTool;
-  const estimatedTokensSavedPerTurn = Math.max(0, baselineTokensPerTurn - peakProfileTokensPerTurn);
-  const reductionPct =
-    baselineTokensPerTurn > 0
-      ? Math.round((estimatedTokensSavedPerTurn / baselineTokensPerTurn) * 1000) / 10
-      : 0;
+  const weights = options.toolTokenWeights;
+  const useMeasuredWeights =
+    options.tokensPerTool === undefined &&
+    Boolean(
+      weights &&
+        uniqueTools.some(
+          (tool) =>
+            Object.prototype.hasOwnProperty.call(weights, tool) &&
+            typeof weights[tool] === "number" &&
+            Number.isFinite(weights[tool]) &&
+            weights[tool]! > 0,
+        ),
+    );
 
   return {
     profiles,
-    summary: {
-      totalTools: uniqueTools.length,
-      profileCount: profiles.length,
-      maxToolsPerProfile,
-      baselineTokensPerTurn,
-      peakProfileTokensPerTurn,
-      estimatedTokensSavedPerTurn,
-      reductionPct,
-    },
+    summary: computeProfilerSummary(uniqueTools, profiles, tokensPerTool, useMeasuredWeights, weights),
   };
 }
 

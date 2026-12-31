@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi } from "../../api.js";
 import { registerSquadGatewayMethods } from "../../src/control-ui/gateway-methods.js";
@@ -296,13 +297,17 @@ describe("dashboard-seed", () => {
     if (!res.ok) expect(res.unavailable).toBe(false);
   });
 
-  it("buildDashboardDesignPrompt references dashboard.seed alongside theme tokens and widgets", () => {
+  it("buildDashboardDesignPrompt references dashboard.seed alongside theme tokens, widgets, and all manifest bindings", () => {
     const skin = resolveSkin([], "openclaw");
     const prompt = buildDashboardDesignPrompt(sampleManifest(), skin, "Add a render timeline");
     expect(prompt).toContain("Add a render timeline");
-    expect(prompt).toContain("clawsquads.dashboard.seed");
-    expect(prompt).toContain("clawsquads.squad.for-session");
     expect(prompt).toContain(skin.tokens.bg);
+    const pluginJson = JSON.parse(readFileSync(new URL("../../openclaw.plugin.json", import.meta.url), "utf8")) as {
+      dashboard: { dataBindings: Array<{ id: string }>; actionVerbs: Array<{ id: string }> };
+    };
+    for (const entry of [...pluginJson.dashboard.dataBindings, ...pluginJson.dashboard.actionVerbs]) {
+      expect(prompt).toContain(`clawsquads.${entry.id}`);
+    }
   });
 
   it("rejects non-member session keys (even with force: true) before invoking gateway", async () => {
@@ -328,7 +333,7 @@ describe("dashboard-seed", () => {
     expect(res).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
   });
 
-  it.each(["director:main", "", "   "])("rejects malformed session key %j before invoking gateway", async (sessionKey) => {
+  it.each(["director:main", "", "   "])("rejects malformed session key %j without echoing raw input before invoking gateway", async (sessionKey) => {
     const run = vi.fn(async () => ok({ tabs: [], widgets: [] }));
     const res = await seedSquadDashboard({
       manifest: sampleManifest(),
@@ -337,6 +342,10 @@ describe("dashboard-seed", () => {
     });
     expect(run).not.toHaveBeenCalled();
     expect(res).toMatchObject({ ok: false, unavailable: false, invalidRequest: true });
+    if (!res.ok) {
+      expect(res.errors[0]).toBe("Invalid dashboard sessionKey: expected agent:<memberId>:<session>");
+      expect(res.errors[0]).not.toContain("director:main");
+    }
   });
 
   it("allows an authorized shared member only when registry confirms authorization", async () => {

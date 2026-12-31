@@ -418,10 +418,10 @@ describe("control-ui audit fixes", () => {
       };
       const section = workSection(host, squad, onDecided)!;
       const buttons = Array.from(section.querySelectorAll("button"));
-      expect(buttons.map((b) => b.textContent)).toEqual(["Accept result", "Retry once"]);
+      expect(buttons.map((b) => b.textContent)).toEqual(["Accept result", "Cancel", "Retry once", "Cancel"]);
       buttons[0]!.click();
       await vi.waitFor(() => expect(request).toHaveBeenCalledWith("clawsquads.card.approve", { squadId: "studio", cardId: "r1", expectedUpdatedAt: 10 }));
-      buttons[1]!.click();
+      buttons[2]!.click();
       await vi.waitFor(() => expect(request).toHaveBeenCalledWith("clawsquads.card.retry", { squadId: "studio", cardId: "b1", expectedUpdatedAt: 20 }));
       await vi.waitFor(() => expect(onDecided).toHaveBeenCalledTimes(2));
     } finally {

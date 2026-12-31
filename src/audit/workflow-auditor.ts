@@ -27,6 +27,7 @@ import { isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workf
 import { workflowRevisionTags } from "../workflow/workflow-revision.js";
 import { selectImpartialAuditorModel, type AuditorSelection } from "./auditor-select.js";
 import { compareWorkflowGrades, type WorkflowGradeTrend } from "./workflow-trends.js";
+import { createKeyedMutex } from "../util/concurrency.js";
 import { clipText } from "../values.js";
 
 const rubricDimSchema = z
@@ -379,6 +380,8 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T 
   });
 }
 
+const workflowAuditMutex = createKeyedMutex();
+
 export async function runWorkflowAudit(
   deps: RunWorkflowAuditDeps,
   params: RunWorkflowAuditParams,
@@ -386,6 +389,18 @@ export async function runWorkflowAudit(
   if (deps.signal?.aborted) {
     return { ok: false, errors: ["Workflow audit aborted."] };
   }
+  return workflowAuditMutex.runExclusive(`${params.manifest.id}:${params.workflow.id}`, async () => {
+    if (deps.signal?.aborted) {
+      return { ok: false, errors: ["Workflow audit aborted."] };
+    }
+    return executeWorkflowAudit(deps, params);
+  });
+}
+
+async function executeWorkflowAudit(
+  deps: RunWorkflowAuditDeps,
+  params: RunWorkflowAuditParams,
+): Promise<RunWorkflowAuditResult> {
   if (deps.ledger.unavailable) {
     return { ok: false, errors: [`Workflow grade store unavailable: ${deps.ledger.unavailable}`] };
   }

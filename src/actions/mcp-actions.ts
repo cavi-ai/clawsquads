@@ -4,8 +4,16 @@
 // existing nonce-gated manifest route.
 import { spawn } from "node:child_process";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { clusterMcpTools, MAX_PROFILE_TOOLS, toProposalEphemerals } from "../profiles/mcp-profiler.js";
+import {
+  clusterMcpTools,
+  MAX_PROFILE_TOOLS,
+  measureMcpToolSchemaTokens,
+  toProposalEphemerals,
+} from "../profiles/mcp-profiler.js";
+import { probeHttpMcpServer, type HttpMcpServerSpec } from "./mcp-http-probe.js";
 import type { PanelActionResult } from "./types.js";
+
+export { probeHttpMcpServer, type HttpMcpServerSpec } from "./mcp-http-probe.js";
 
 export type McpServerSummary = {
   name: string;
@@ -83,7 +91,10 @@ function serverTransport(entry: Record<string, unknown>): McpServerSummary["tran
 function expandHome(value: string): string {
   const home = process.env.HOME;
   if (!home) return value;
-  return value.replace(/\$\{HOME\}/g, home);
+  let out = value;
+  if (out === "~") out = home;
+  else if (out.startsWith("~/")) out = `${home}${out.slice(1)}`;
+  return out.replace(/\$\{HOME\}/g, home);
 }
 
 /** Lists OpenClaw-configured MCP servers without exposing secrets, commands, args, or env values. */
@@ -104,7 +115,9 @@ export function listConfiguredMcpServers(
     const filterCount = readStringArray(toolFilter?.include).length;
     const excludeCount = readStringArray(toolFilter?.exclude).length;
     const hasCommand = typeof entry.command === "string" && entry.command.trim().length > 0;
-    const canProbe = enabled && (filterCount > 0 || (transport === "stdio" && hasCommand));
+    const hasHttpUrl =
+      transport === "http" && typeof entry.url === "string" && /^https?:\/\//i.test(entry.url.trim());
+    const canProbe = enabled && (filterCount > 0 || (transport === "stdio" && hasCommand) || hasHttpUrl);
     list.push({
       name,
       enabled,
@@ -187,27 +200,33 @@ function extractMessagesFromBuffer(buffer: Buffer): { messages: unknown[]; rest:
   return { messages, rest: buffer.subarray(cursor) };
 }
 
-function readEnvStrings(value: unknown): Record<string, string> {
+function readStringRecord(value: unknown, expand = false): Record<string, string> {
   const obj = asPlainObject(value);
   if (!obj) return {};
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === "string") out[k] = expandHome(v);
+    if (typeof v === "string") out[k] = expand ? expandHome(v) : v;
   }
   return out;
+}
+
+function readEnvStrings(value: unknown): Record<string, string> {
+  return readStringRecord(value, true);
 }
 
 /** Performs a read-only MCP stdio JSON-RPC handshake (`initialize` -> `tools/list`) with bounded timeout and guaranteed cleanup. */
 export async function probeStdioMcpServer(
   spec: StdioMcpServerSpec,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; onToolObjects?: (tools: unknown[]) => void } = {},
 ): Promise<string[]> {
   const timeoutMs = Math.max(250, Math.min(30_000, Math.floor(options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS)));
+  const command = expandHome(spec.command);
   const args = spec.args.map(expandHome);
   const cwd = spec.cwd ? expandHome(spec.cwd) : undefined;
-  const child = spawn(spec.command, args, {
+  const expandedEnv = readEnvStrings(spec.env);
+  const child = spawn(command, args, {
     ...(cwd ? { cwd } : {}),
-    env: { ...process.env, ...(spec.env ?? {}) },
+    env: { ...process.env, ...expandedEnv },
     stdio: ["pipe", "pipe", "pipe"],
   });
 
@@ -307,6 +326,10 @@ export async function probeStdioMcpServer(
             requestToolsPage();
           } else if (id === pendingToolsId && "result" in msg) {
             const result = asPlainObject(msg.result);
+            if (Array.isArray(result?.tools)) {
+              const toolObjects = result.tools.filter((t) => asPlainObject(t) !== null);
+              if (toolObjects.length) options.onToolObjects?.(toolObjects);
+            }
             const names = extractToolNamesFromValue(result?.tools);
             collected.push(...names);
             const nextCursor = typeof result?.nextCursor === "string" && result.nextCursor ? result.nextCursor : undefined;
@@ -384,11 +407,11 @@ function parseClusterOptions(args: Record<string, unknown>):
   };
 }
 
-/** Probes selected configured MCP servers (using toolFilter.include or read-only stdio tools/list) and clusters results. */
+/** Probes selected configured MCP servers (using toolFilter.include or read-only stdio/http tools/list) and clusters results. */
 export async function runMcpServerProbe(
   args: Record<string, unknown>,
   hostConfig: unknown,
-  deps: { probeStdio?: typeof probeStdioMcpServer } = {},
+  deps: { probeStdio?: typeof probeStdioMcpServer; probeHttp?: typeof probeHttpMcpServer } = {},
 ): Promise<PanelActionResult | { ok: false; errors: string[]; servers: McpServerProbeEntry[] }> {
   const requestedRaw = readStringArray(args.servers);
   const requested = [...new Set(requestedRaw)];
@@ -408,11 +431,15 @@ export async function runMcpServerProbe(
   }
 
   const probeStdio = deps.probeStdio ?? probeStdioMcpServer;
-  const entries = await Promise.all(
-    requested.map(async (name): Promise<McpServerProbeEntry> => {
+  const probeHttp = deps.probeHttp ?? probeHttpMcpServer;
+  const results = await Promise.all(
+    requested.map(async (name): Promise<{ entry: McpServerProbeEntry; weights: Record<string, number> }> => {
       const entry = mcpServers[name]!;
       if (entry.enabled === false) {
-        return { name, ok: false, source: "error", toolCount: 0, tools: [], error: "MCP server is disabled." };
+        return {
+          entry: { name, ok: false, source: "error", toolCount: 0, tools: [], error: "MCP server is disabled." },
+          weights: {},
+        };
       }
       const toolFilter = asPlainObject(entry.toolFilter);
       const include = readStringArray(toolFilter?.include);
@@ -423,16 +450,35 @@ export async function runMcpServerProbe(
           .filter((tool) => !excludeSet.has(tool))
           .map((tool) => prefixMcpTool(name, tool));
         return {
-          name,
-          ok: true,
-          source: "config-filter",
-          toolCount: filtered.length,
-          tools: filtered,
+          entry: {
+            name,
+            ok: true,
+            source: "config-filter",
+            toolCount: filtered.length,
+            tools: filtered,
+          },
+          weights: {},
         };
       }
 
       const transport = serverTransport(entry);
       const command = typeof entry.command === "string" ? entry.command.trim() : "";
+      const url = typeof entry.url === "string" ? entry.url.trim() : "";
+      const capturedToolObjects: unknown[] = [];
+      const onToolObjects = (toolObjects: unknown[]) => {
+        capturedToolObjects.push(...toolObjects);
+      };
+
+      const collectMeasuredWeights = (tools: readonly string[]): Record<string, number> => {
+        const allowedSet = new Set(tools);
+        const measured = measureMcpToolSchemaTokens(capturedToolObjects, name);
+        const kept: Record<string, number> = {};
+        for (const [toolKey, weight] of Object.entries(measured)) {
+          if (allowedSet.has(toolKey)) kept[toolKey] = weight;
+        }
+        return kept;
+      };
+
       if (transport === "stdio" && command) {
         try {
           const spec: StdioMcpServerSpec = {
@@ -441,39 +487,88 @@ export async function runMcpServerProbe(
             ...(typeof entry.cwd === "string" && entry.cwd.trim() ? { cwd: entry.cwd.trim() } : {}),
             ...(Object.keys(readEnvStrings(entry.env)).length ? { env: readEnvStrings(entry.env) } : {}),
           };
-          const rawTools = await probeStdio(spec);
+          const rawTools = await probeStdio(spec, { onToolObjects });
           const tools = [...new Set(rawTools)]
             .filter((tool) => !excludeSet.has(tool))
             .map((tool) => prefixMcpTool(name, tool));
           return {
-            name,
-            ok: true,
-            source: "live-probe",
-            toolCount: tools.length,
-            tools,
+            entry: {
+              name,
+              ok: true,
+              source: "live-probe",
+              toolCount: tools.length,
+              tools,
+            },
+            weights: collectMeasuredWeights(tools),
           };
         } catch (error) {
           return {
-            name,
-            ok: false,
-            source: "error",
-            toolCount: 0,
-            tools: [],
-            error: formatErrorMessage(error),
+            entry: {
+              name,
+              ok: false,
+              source: "error",
+              toolCount: 0,
+              tools: [],
+              error: formatErrorMessage(error),
+            },
+            weights: {},
+          };
+        }
+      }
+
+      if (transport === "http" && /^https?:\/\//i.test(url)) {
+        try {
+          const headers = readStringRecord(entry.headers);
+          const spec: HttpMcpServerSpec = {
+            url,
+            ...(Object.keys(headers).length ? { headers } : {}),
+          };
+          const rawTools = await probeHttp(spec, { onToolObjects });
+          const tools = [...new Set(rawTools)]
+            .filter((tool) => !excludeSet.has(tool))
+            .map((tool) => prefixMcpTool(name, tool));
+          return {
+            entry: {
+              name,
+              ok: true,
+              source: "live-probe",
+              toolCount: tools.length,
+              tools,
+            },
+            weights: collectMeasuredWeights(tools),
+          };
+        } catch (error) {
+          return {
+            entry: {
+              name,
+              ok: false,
+              source: "error",
+              toolCount: 0,
+              tools: [],
+              error: formatErrorMessage(error),
+            },
+            weights: {},
           };
         }
       }
 
       return {
-        name,
-        ok: false,
-        source: "error",
-        toolCount: 0,
-        tools: [],
-        error: "Live probing is currently supported for stdio servers or servers with toolFilter.include.",
+        entry: {
+          name,
+          ok: false,
+          source: "error",
+          toolCount: 0,
+          tools: [],
+          error: "Live probing is supported for stdio servers, HTTP/Streamable-HTTP servers, or servers with toolFilter.include.",
+        },
+        weights: {},
       };
     }),
   );
+
+  const entries = results.map((r) => r.entry);
+  const toolTokenWeights: Record<string, number> = {};
+  for (const r of results) Object.assign(toolTokenWeights, r.weights);
 
   const allTools = [...new Set(entries.flatMap((entry) => (entry.ok ? entry.tools : [])))];
   if (!allTools.length) {
@@ -492,6 +587,7 @@ export async function runMcpServerProbe(
       maxPerProfile: clusterOpts.maxPerProfile,
       ...(clusterOpts.maxProfiles !== undefined ? { maxProfiles: clusterOpts.maxProfiles } : {}),
       ...(clusterOpts.prefix !== undefined ? { prefix: clusterOpts.prefix } : {}),
+      ...(Object.keys(toolTokenWeights).length ? { toolTokenWeights } : {}),
     });
     const ephemerals = toProposalEphemerals(plan.profiles);
     return { ok: true, servers: entries, rawTools: allTools.join("\n"), plan, ephemerals };
@@ -544,32 +640,20 @@ export function parseRawMcpToolInput(raw: unknown): string[] {
 
 /** Clusters an operator-supplied MCP tool catalog into scoped ephemeral profile proposals. */
 export function runMcpProfilePreview(args: Record<string, unknown>): PanelActionResult {
-  const tools = parseRawMcpToolInput(args.rawTools ?? args.tools);
+  const rawInput = args.rawTools ?? args.tools;
+  const tools = parseRawMcpToolInput(rawInput);
   if (!tools.length) {
     return { ok: false, errors: ["paste at least one MCP tool name or a JSON tools/list payload"] };
   }
-  let maxPerProfile = 20;
-  if (args.maxPerProfile !== undefined && args.maxPerProfile !== null && args.maxPerProfile !== "") {
-    const parsedMax = Number(args.maxPerProfile);
-    if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > MAX_PROFILE_TOOLS) {
-      return { ok: false, errors: [`maxPerProfile must be an integer from 1 to ${MAX_PROFILE_TOOLS}`] };
-    }
-    maxPerProfile = parsedMax;
-  }
-  let maxProfiles: number | undefined;
-  if (args.maxProfiles !== undefined && args.maxProfiles !== null && args.maxProfiles !== "") {
-    const parsedCount = Number(args.maxProfiles);
-    if (!Number.isSafeInteger(parsedCount) || parsedCount < 1) {
-      return { ok: false, errors: ["maxProfiles must be a positive integer"] };
-    }
-    maxProfiles = parsedCount;
-  }
-  const prefix = typeof args.prefix === "string" && args.prefix.trim() ? args.prefix.trim() : undefined;
+  const clusterOpts = parseClusterOptions(args);
+  if (!clusterOpts.ok) return clusterOpts;
+  const toolTokenWeights = measureMcpToolSchemaTokens(rawInput);
   try {
     const plan = clusterMcpTools(tools, {
-      maxPerProfile,
-      ...(maxProfiles !== undefined ? { maxProfiles } : {}),
-      ...(prefix !== undefined ? { prefix } : {}),
+      maxPerProfile: clusterOpts.maxPerProfile,
+      ...(clusterOpts.maxProfiles !== undefined ? { maxProfiles: clusterOpts.maxProfiles } : {}),
+      ...(clusterOpts.prefix !== undefined ? { prefix: clusterOpts.prefix } : {}),
+      ...(Object.keys(toolTokenWeights).length ? { toolTokenWeights } : {}),
     });
     const ephemerals = toProposalEphemerals(plan.profiles);
     return { ok: true, plan, ephemerals };

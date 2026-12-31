@@ -211,6 +211,7 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
         mutateConfig: deps.mutateConfig ?? mutateConfigFile,
         liveSwapRefusal: () => liveSwapRefusal(run, ownRootRequests()),
         registry,
+        closeMemoryStore: deps.closeMemoryStore,
         readHostConfig: deps.readHostConfig ?? (() => deps.hostConfig),
         queueGuardRetry: deps.queueGuardRetry,
         writeManifest,

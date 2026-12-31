@@ -81,6 +81,8 @@ export type PanelActionDeps = {
   squadProposals?: SquadProposalActionDeps;
   /** Squad registry for `remove-squad` path containment and invalidation. */
   registry?: SquadRegistry;
+  /** Closes and evicts any cached memory store handle for a squad being disbanded. */
+  closeMemoryStore?: (manifest: SquadManifest) => void;
   /** Optional host config reader for OpenShell policy lint/apply actions. */
   readHostConfig?: () => unknown;
   /** Optional exec runner for `openshell policy lint`/`set`/`update` actions. */

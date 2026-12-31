@@ -129,6 +129,150 @@ export async function fetchMcpServers() {
   }
   render();
 }
+function renderMcpConnectedServersSection(servers, selectedServers, pluginGroups, serversBusy, locked, hasServers, labelForMember) {
+  if (servers === null && !serversBusy && !state.mcpServersError) return "";
+  var srvRows = "";
+  if (serversBusy && !hasServers) {
+    srvRows = '<p class="dim mcp-loading">Loading gateway MCP servers…</p>';
+  } else if (state.mcpServersError) {
+    srvRows = '<p class="mcp-err-line">' + esc(state.mcpServersError) + "</p>";
+  } else if (!hasServers) {
+    srvRows = '<p class="dim mcp-loading">No MCP servers configured in OpenClaw yet. Paste a tool catalog below.</p>';
+  } else {
+    for (var sIdx = 0; sIdx < servers.length; sIdx++) {
+      var srv = servers[sIdx];
+      var available = srv.enabled && srv.canProbe;
+      var isChecked = available && !!selectedServers[srv.name];
+      var inSquad = Array.isArray(srv.inSquadAgents) ? srv.inSquadAgents : [];
+      var allAgents = Array.isArray(srv.agents) ? srv.agents : [];
+      var agentSummary = "Available on gateway";
+      if (inSquad.length > 0) {
+        var others = allAgents.length - inSquad.length;
+        agentSummary = "Assigned to " + labelForMember(inSquad[0]) +
+          (inSquad.length > 1 ? " +" + (inSquad.length - 1) + " in squad" : "") +
+          (others > 0 ? " (+" + others + " other" + (others === 1 ? "" : "s") + ")" : "");
+      } else if (allAgents.length > 0) {
+        agentSummary = "Assigned to " + labelForMember(allAgents[0]) +
+          (allAgents.length > 1 ? " (+" + (allAgents.length - 1) + " more)" : "");
+      }
+      var toolBadge = "";
+      if (typeof srv.cachedToolCount === "number") {
+        toolBadge = '<span class="mcp-pill ok">' + esc(String(srv.cachedToolCount)) + (srv.cachedToolCount === 1 ? " tool" : " tools") + "</span>";
+      } else if (srv.filterCount > 0) {
+        toolBadge = '<span class="mcp-pill">' + esc(String(srv.filterCount)) + (srv.filterCount === 1 ? " tool" : " tools") + "</span>";
+      } else if (srv.canProbe) {
+        toolBadge = '<span class="mcp-pill">Live probe</span>';
+      } else {
+        toolBadge = '<span class="mcp-pill">No probe</span>';
+      }
+      srvRows +=
+        '<div class="mcp-srv-card' + (isChecked ? " selected" : "") + (!available ? " disabled" : "") + '">' +
+        '<label class="mcp-srv-main">' +
+        '<input type="checkbox" data-mcp-server="' + esc(srv.name) + '"' + (isChecked ? " checked" : "") + (!available || locked ? " disabled" : "") + ">" +
+        '<span class="mcp-srv-body">' +
+        '<span class="mcp-srv-top"><strong>' + esc(srv.name) + '</strong><span class="mcp-srv-badges">' +
+        (inSquad.length > 0 ? '<span class="mcp-pill squad">This squad</span>' : "") +
+        '<span class="mcp-pill">' + esc(srv.transport || "unknown") + "</span>" +
+        toolBadge +
+        (!srv.enabled ? '<span class="mcp-pill err">Disabled</span>' : "") +
+        "</span></span>" +
+        '<span class="mcp-srv-sub">' + esc(agentSummary) + "</span>" +
+        "</span></label>" +
+        '<button type="button" class="btn ghost sm mcp-srv-btn" data-mcp-inspect="' + esc(srv.name) + '"' + (!available || locked ? " disabled" : "") + ">Inspect</button>" +
+        "</div>";
+    }
+    srvRows = '<div class="mcp-srv-list">' + srvRows + "</div>";
+  }
+  var pluginsHtml = "";
+  if (pluginGroups.length > 0) {
+    var pluginBtns = "";
+    for (var pg = 0; pg < pluginGroups.length; pg++) {
+      var grp = pluginGroups[pg];
+      pluginBtns +=
+        '<button type="button" class="btn ghost sm mcp-plugin-btn" data-mcp-plugin-group="' + esc(grp.id) + '"' + (locked ? " disabled" : "") + ">" +
+        "<strong>" + esc(grp.label || grp.id) + "</strong>" +
+        '<span class="mcp-pill">' + esc(String(grp.toolCount)) + " tools</span></button>";
+    }
+    pluginsHtml =
+      '<details class="mcp-plugins"><summary>Gateway plugin toolsets (' + esc(String(pluginGroups.length)) + ")</summary>" +
+      '<div class="mcp-plugin-grid">' + pluginBtns + "</div></details>";
+  }
+  return (
+    '<section class="mcp-section">' +
+    '<div class="mcp-sec-head"><span class="mcp-sec-title">Connected MCP servers' +
+    (hasServers ? ' <span class="mcp-count">' + esc(String(servers.length)) + "</span>" : "") +
+    "</span>" +
+    '<button type="button" class="btn ghost sm" data-mcp-refresh="1"' + (locked || serversBusy ? " disabled" : "") + ">" +
+    (serversBusy ? "Loading…" : "Refresh") + "</button></div>" +
+    srvRows + pluginsHtml + "</section>"
+  );
+}
+function renderMcpClusterResultsSection(plan, picked, existing, probeResults, saveBusy) {
+  if (!plan || !plan.summary) return "";
+  var s = plan.summary;
+  var rows = "";
+  var profiles = plan.profiles || [];
+  var selectedCount = 0;
+  var eligibleCount = 0;
+  for (var i = 0; i < profiles.length; i++) {
+    var p = profiles[i];
+    var exists = !!existing[p.id];
+    if (!exists) eligibleCount++;
+    var checked = !exists && !!picked[p.id];
+    if (checked) selectedCount++;
+    var toolItems = "";
+    for (var t = 0; t < (p.tools || []).length; t++) toolItems += "<li><code>" + esc(p.tools[t]) + "</code></li>";
+    rows +=
+      '<div class="mcp-row">' +
+      '<label class="chk"><input type="checkbox" data-mcp-pick="' + esc(p.id) + '"' + (checked ? " checked" : "") + (exists || saveBusy ? " disabled" : "") + ">" +
+      "<strong>" + esc(p.id) + "</strong> " +
+      '<span class="mcp-pill">' + esc(String(p.toolCount)) + (p.toolCount === 1 ? " tool" : " tools") + "</span>" +
+      (exists ? ' <span class="mcp-pill squad">already in squad</span>' : "") +
+      "</label>" +
+      '<p class="dim mcp-purpose">' + esc(p.purpose || "") + "</p>" +
+      '<details><summary>Tools (' + esc(String(p.toolCount)) + ')</summary><ul class="mcp-tools">' + toolItems + "</ul></details>" +
+      "</div>";
+  }
+  var probeStripHtml = "";
+  if (probeResults && probeResults.length > 0) {
+    var pills = "";
+    for (var pr = 0; pr < probeResults.length; pr++) {
+      var entry = probeResults[pr];
+      pills += entry.ok
+        ? '<span class="mcp-pill ok">✓ ' + esc(entry.name) + " · " + esc(String(entry.toolCount)) + (entry.toolCount === 1 ? " tool" : " tools") + "</span>"
+        : '<span class="mcp-pill err">✕ ' + esc(entry.name) + " · " + esc(entry.error || "failed") + "</span>";
+    }
+    probeStripHtml = '<div class="mcp-probe-strip">' + pills + "</div>";
+  }
+  var baseline = Number(s.baselineTokensPerTurn) || 0;
+  var peak = Number(s.peakProfileTokensPerTurn) || 0;
+  var saved = Number(s.estimatedTokensSavedPerTurn) || 0;
+  var peakPct = baseline > 0 ? Math.max(2, Math.min(100, Math.round((peak / baseline) * 100))) : 0;
+  return (
+    '<div data-mcp-results class="mcp-results">' +
+    probeStripHtml +
+    '<div class="mcp-kpis">' +
+    '<div class="mcp-kpi"><b>' + esc(String(s.totalTools)) + "</b><span>Total tools</span></div>" +
+    '<div class="mcp-kpi"><b>' + esc(String(s.profileCount)) + "</b><span>Profiles</span></div>" +
+    '<div class="mcp-kpi"><b>' + esc(String(s.maxToolsPerProfile)) + "</b><span>Peak tools/profile</span></div>" +
+    '<div class="mcp-kpi good"><b>' + esc(String(s.reductionPct)) + "%</b><span>Token reduction</span></div>" +
+    "</div>" +
+    '<div class="mcp-savings-bar">' +
+    '<div class="mcp-savings-track"><span class="mcp-savings-fill" style="width:' + esc(String(peakPct)) + '%"></span></div>' +
+    '<p class="dim">Peak turn: ' + esc(String(baseline)) + " → " + esc(String(peak)) + " est. tool-schema tokens (~" + esc(String(saved)) + " saved/turn).</p>" +
+    "</div>" +
+    '<div class="mcp-bulk-row">' +
+    '<span class="dim" data-mcp-selected-count="1">' + esc(String(selectedCount)) + " of " + esc(String(eligibleCount)) + " selected</span>" +
+    '<div class="mcp-bulk-btns">' +
+    '<button type="button" class="btn ghost sm" data-mcp-pick-all="1"' + (saveBusy || !eligibleCount ? " disabled" : "") + ">Select all</button>" +
+    '<button type="button" class="btn ghost sm" data-mcp-pick-none="1"' + (saveBusy || !eligibleCount ? " disabled" : "") + ">Deselect all</button>" +
+    "</div></div>" +
+    '<div class="mcp-rows">' + rows + "</div>" +
+    '<div class="mcp-save-row">' +
+    '<button type="button" class="btn" data-mcp-save="1"' + (!selectedCount || saveBusy ? " disabled" : "") + ">" +
+    (saveBusy ? "Adding…" : "Add selected (" + selectedCount + ")") + "</button></div></div>"
+  );
+}
 export function renderMcpProfilerDrawer() {
   var draft = mcpDraft();
   var busy = !!state.mcpBusy;
@@ -139,7 +283,6 @@ export function renderMcpProfilerDrawer() {
   var picked = state.mcpPicked || {};
   var existing = mcpUsedProfileIds();
   var servers = Array.isArray(state.mcpServers) ? state.mcpServers : null;
-  var hasServersState = servers !== null || serversBusy || !!state.mcpServersError;
   var hasServers = servers !== null && servers.length > 0;
   var selectedServers = state.mcpSelectedServers || {};
   var pluginGroups = Array.isArray(state.mcpPluginGroups) ? state.mcpPluginGroups : [];
@@ -153,83 +296,7 @@ export function renderMcpProfilerDrawer() {
       if (servers[sc].enabled && servers[sc].canProbe && selectedServers[servers[sc].name]) selectedServerCount++;
     }
   }
-  var serversSectionHtml = "";
-  if (hasServersState) {
-    var srvRows = "";
-    if (serversBusy && !hasServers) {
-      srvRows = '<p class="dim mcp-loading">Loading gateway MCP servers…</p>';
-    } else if (state.mcpServersError) {
-      srvRows = '<p class="mcp-err-line">' + esc(state.mcpServersError) + "</p>";
-    } else if (!hasServers) {
-      srvRows = '<p class="dim mcp-loading">No MCP servers configured in OpenClaw yet. Paste a tool catalog below.</p>';
-    } else {
-      for (var sIdx = 0; sIdx < servers.length; sIdx++) {
-        var srv = servers[sIdx];
-        var available = srv.enabled && srv.canProbe;
-        var isChecked = available && !!selectedServers[srv.name];
-        var inSquad = Array.isArray(srv.inSquadAgents) ? srv.inSquadAgents : [];
-        var allAgents = Array.isArray(srv.agents) ? srv.agents : [];
-        var agentSummary = "Available on gateway";
-        if (inSquad.length > 0) {
-          var others = allAgents.length - inSquad.length;
-          agentSummary = "Assigned to " + labelForMember(inSquad[0]) +
-            (inSquad.length > 1 ? " +" + (inSquad.length - 1) + " in squad" : "") +
-            (others > 0 ? " (+" + others + " other" + (others === 1 ? "" : "s") + ")" : "");
-        } else if (allAgents.length > 0) {
-          agentSummary = "Assigned to " + labelForMember(allAgents[0]) +
-            (allAgents.length > 1 ? " (+" + (allAgents.length - 1) + " more)" : "");
-        }
-        var toolBadge = "";
-        if (typeof srv.cachedToolCount === "number") {
-          toolBadge = '<span class="mcp-pill ok">' + esc(String(srv.cachedToolCount)) + (srv.cachedToolCount === 1 ? " tool" : " tools") + "</span>";
-        } else if (srv.filterCount > 0) {
-          toolBadge = '<span class="mcp-pill">' + esc(String(srv.filterCount)) + (srv.filterCount === 1 ? " tool" : " tools") + "</span>";
-        } else if (srv.canProbe) {
-          toolBadge = '<span class="mcp-pill">Live probe</span>';
-        } else {
-          toolBadge = '<span class="mcp-pill">No probe</span>';
-        }
-        srvRows +=
-          '<div class="mcp-srv-card' + (isChecked ? " selected" : "") + (!available ? " disabled" : "") + '">' +
-          '<label class="mcp-srv-main">' +
-          '<input type="checkbox" data-mcp-server="' + esc(srv.name) + '"' + (isChecked ? " checked" : "") + (!available || locked ? " disabled" : "") + ">" +
-          '<span class="mcp-srv-body">' +
-          '<span class="mcp-srv-top"><strong>' + esc(srv.name) + '</strong><span class="mcp-srv-badges">' +
-          (inSquad.length > 0 ? '<span class="mcp-pill squad">This squad</span>' : "") +
-          '<span class="mcp-pill">' + esc(srv.transport || "unknown") + "</span>" +
-          toolBadge +
-          (!srv.enabled ? '<span class="mcp-pill err">Disabled</span>' : "") +
-          "</span></span>" +
-          '<span class="mcp-srv-sub">' + esc(agentSummary) + "</span>" +
-          "</span></label>" +
-          '<button type="button" class="btn ghost sm mcp-srv-btn" data-mcp-inspect="' + esc(srv.name) + '"' + (!available || locked ? " disabled" : "") + ">Inspect</button>" +
-          "</div>";
-      }
-      srvRows = '<div class="mcp-srv-list">' + srvRows + "</div>";
-    }
-    var pluginsHtml = "";
-    if (pluginGroups.length > 0) {
-      var pluginBtns = "";
-      for (var pg = 0; pg < pluginGroups.length; pg++) {
-        var grp = pluginGroups[pg];
-        pluginBtns +=
-          '<button type="button" class="btn ghost sm mcp-plugin-btn" data-mcp-plugin-group="' + esc(grp.id) + '"' + (locked ? " disabled" : "") + ">" +
-          "<strong>" + esc(grp.label || grp.id) + "</strong>" +
-          '<span class="mcp-pill">' + esc(String(grp.toolCount)) + " tools</span></button>";
-      }
-      pluginsHtml =
-        '<details class="mcp-plugins"><summary>Gateway plugin toolsets (' + esc(String(pluginGroups.length)) + ")</summary>" +
-        '<div class="mcp-plugin-grid">' + pluginBtns + "</div></details>";
-    }
-    serversSectionHtml =
-      '<section class="mcp-section">' +
-      '<div class="mcp-sec-head"><span class="mcp-sec-title">Connected MCP servers' +
-      (hasServers ? ' <span class="mcp-count">' + esc(String(servers.length)) + "</span>" : "") +
-      "</span>" +
-      '<button type="button" class="btn ghost sm" data-mcp-refresh="1"' + (locked || serversBusy ? " disabled" : "") + ">" +
-      (serversBusy ? "Loading…" : "Refresh") + "</button></div>" +
-      srvRows + pluginsHtml + "</section>";
-  }
+  var serversSectionHtml = renderMcpConnectedServersSection(servers, selectedServers, pluginGroups, serversBusy, locked, hasServers, labelForMember);
   var manualOpen = hasServers
     ? (!!(draft.rawTools && draft.rawTools.trim()) && selectedServerCount === 0)
     : (servers !== null || !!(draft.rawTools && draft.rawTools.trim()));
@@ -256,71 +323,7 @@ export function renderMcpProfilerDrawer() {
     '<button type="button" class="btn ghost sm" data-mcp-sample="1"' + (locked ? " disabled" : "") + ">Load 350-tool sample</button>" +
     (!hasServers ? '<button type="button" class="btn ghost sm" data-close="1">Cancel</button>' : "") +
     "</div></div></details>";
-  var resultHtml = "";
-  if (plan && plan.summary) {
-    var s = plan.summary;
-    var rows = "";
-    var profiles = plan.profiles || [];
-    var selectedCount = 0;
-    var eligibleCount = 0;
-    for (var i = 0; i < profiles.length; i++) {
-      var p = profiles[i];
-      var exists = !!existing[p.id];
-      if (!exists) eligibleCount++;
-      var checked = !exists && !!picked[p.id];
-      if (checked) selectedCount++;
-      var toolItems = "";
-      for (var t = 0; t < (p.tools || []).length; t++) toolItems += "<li><code>" + esc(p.tools[t]) + "</code></li>";
-      rows +=
-        '<div class="mcp-row">' +
-        '<label class="chk"><input type="checkbox" data-mcp-pick="' + esc(p.id) + '"' + (checked ? " checked" : "") + (exists || saveBusy ? " disabled" : "") + ">" +
-        "<strong>" + esc(p.id) + "</strong> " +
-        '<span class="mcp-pill">' + esc(String(p.toolCount)) + (p.toolCount === 1 ? " tool" : " tools") + "</span>" +
-        (exists ? ' <span class="mcp-pill squad">already in squad</span>' : "") +
-        "</label>" +
-        '<p class="dim mcp-purpose">' + esc(p.purpose || "") + "</p>" +
-        '<details><summary>Tools (' + esc(String(p.toolCount)) + ')</summary><ul class="mcp-tools">' + toolItems + "</ul></details>" +
-        "</div>";
-    }
-    var probeStripHtml = "";
-    if (probeResults && probeResults.length > 0) {
-      var pills = "";
-      for (var pr = 0; pr < probeResults.length; pr++) {
-        var entry = probeResults[pr];
-        pills += entry.ok
-          ? '<span class="mcp-pill ok">✓ ' + esc(entry.name) + " · " + esc(String(entry.toolCount)) + (entry.toolCount === 1 ? " tool" : " tools") + "</span>"
-          : '<span class="mcp-pill err">✕ ' + esc(entry.name) + " · " + esc(entry.error || "failed") + "</span>";
-      }
-      probeStripHtml = '<div class="mcp-probe-strip">' + pills + "</div>";
-    }
-    var baseline = Number(s.baselineTokensPerTurn) || 0;
-    var peak = Number(s.peakProfileTokensPerTurn) || 0;
-    var saved = Number(s.estimatedTokensSavedPerTurn) || 0;
-    var peakPct = baseline > 0 ? Math.max(2, Math.min(100, Math.round((peak / baseline) * 100))) : 0;
-    resultHtml =
-      '<div data-mcp-results class="mcp-results">' +
-      probeStripHtml +
-      '<div class="mcp-kpis">' +
-      '<div class="mcp-kpi"><b>' + esc(String(s.totalTools)) + "</b><span>Total tools</span></div>" +
-      '<div class="mcp-kpi"><b>' + esc(String(s.profileCount)) + "</b><span>Profiles</span></div>" +
-      '<div class="mcp-kpi"><b>' + esc(String(s.maxToolsPerProfile)) + "</b><span>Peak tools/profile</span></div>" +
-      '<div class="mcp-kpi good"><b>' + esc(String(s.reductionPct)) + "%</b><span>Token reduction</span></div>" +
-      "</div>" +
-      '<div class="mcp-savings-bar">' +
-      '<div class="mcp-savings-track"><span class="mcp-savings-fill" style="width:' + esc(String(peakPct)) + '%"></span></div>' +
-      '<p class="dim">Peak turn: ' + esc(String(baseline)) + " → " + esc(String(peak)) + " est. tool-schema tokens (~" + esc(String(saved)) + " saved/turn).</p>" +
-      "</div>" +
-      '<div class="mcp-bulk-row">' +
-      '<span class="dim" data-mcp-selected-count="1">' + esc(String(selectedCount)) + " of " + esc(String(eligibleCount)) + " selected</span>" +
-      '<div class="mcp-bulk-btns">' +
-      '<button type="button" class="btn ghost sm" data-mcp-pick-all="1"' + (saveBusy || !eligibleCount ? " disabled" : "") + ">Select all</button>" +
-      '<button type="button" class="btn ghost sm" data-mcp-pick-none="1"' + (saveBusy || !eligibleCount ? " disabled" : "") + ">Deselect all</button>" +
-      "</div></div>" +
-      '<div class="mcp-rows">' + rows + "</div>" +
-      '<div class="mcp-save-row">' +
-      '<button type="button" class="btn" data-mcp-save="1"' + (!selectedCount || saveBusy ? " disabled" : "") + ">" +
-      (saveBusy ? "Adding…" : "Add selected (" + selectedCount + ")") + "</button></div></div>";
-  }
+  var resultHtml = renderMcpClusterResultsSection(plan, picked, existing, probeResults, saveBusy);
   return (
     '<button type="button" class="x" data-close="1" aria-label="Close">✕</button>' +
     "<h2>Profile MCP tools</h2>" +

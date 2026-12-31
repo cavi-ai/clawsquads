@@ -27,84 +27,80 @@ import { render } from "../drawers/12-first-drawer-control.js";
 import { grantAskAccess, setupSystemAgent } from "../drawers/12a-welcome-view.js";
 import { openAgentChat } from "../drawers/12b-create-starter.js";
 import { go } from "./13b-on-browse-click.js";
-/** The panel's click router: menus, subtabs, nav links and every data-* action button. */
-export function onPanelClick(ev) {
-  var wfItem = ev.target.closest(".wf-menu button");
-  var wfMenus = document.querySelectorAll("details.wf-more[open]");
-  for (var wm = 0; wm < wfMenus.length; wm++) if (wfItem || !wfMenus[wm].contains(/** @type {Node} */ (ev.target))) wfMenus[wm].open = false;
+function handlePanelNavAndBoardClick(ev) {
   var v = ev.target.closest(".views a");
   if (v) {
     ev.preventDefault();
     var navHref = v.getAttribute("href");
     if (navHref === "#workflows" && state.view === "#workshop") state.workflowsSubtab = "dag";
     go(navHref);
-    return;
+    return true;
   }
   var sub = ev.target.closest("[data-subtab]");
   if (sub) {
     activateSubtab(sub.getAttribute("data-subtab"));
-    return;
+    return true;
   }
   var cr = ev.target.closest("[data-create]");
   if (cr) {
     void submitCreate();
-    return;
+    return true;
   }
   var sw2 = ev.target.closest("[data-switch]");
   if (sw2) {
     void switchSquad(sw2.dataset.switch);
-    return;
+    return true;
   }
   var sv = ev.target.closest("[data-save]");
   if (sv) {
     void save("save");
-    return;
+    return true;
   }
   var gw = ev.target.closest("[data-give-work]");
   if (gw) {
     void giveWork();
-    return;
+    return true;
   }
   var cs = ev.target.closest("[data-card-start]");
   if (cs) {
     void startCard(cs.dataset.cardStart);
-    return;
+    return true;
   }
   var cc = ev.target.closest("[data-card-cancel]");
   if (cc) {
     void cancelCard(cc.dataset.cardCancel, cc.hasAttribute("data-archive-running"), Number(cc.dataset.cardRevision));
-    return;
+    return true;
   }
   var skipTop = ev.target.closest("[data-needs-skip]");
   if (skipTop) {
     needsSkip(skipTop.getAttribute("data-needs-skip"));
-    return;
+    return true;
   }
   if (ev.target.closest("[data-away-close]")) {
     if (state.away) state.away.closed = true;
     render();
-    return;
+    return true;
   }
   var ca = ev.target.closest("[data-card-approve]");
   if (ca) {
     void approveCard(ca.dataset.cardApprove);
-    return;
+    return true;
   }
-  if (reviewDiffClick(ev)) return;
+  if (reviewDiffClick(ev)) return true;
   var rr = ev.target.closest("[data-review-run]");
   if (rr) {
     void runReview(rr.dataset.reviewRun);
-    return;
+    return true;
   }
   var rd = ev.target.closest("[data-review-discard]");
   if (rd) {
     void askDiscardReview(rd.dataset.reviewDiscard, Number(rd.dataset.cardRevision));
-    return;
+    return true;
   }
-  var cr = ev.target.closest("[data-card-retry]");
-  if (cr) {
-    void retryCard(cr.dataset.cardRetry);
-    return;
+  var cardRetry = ev.target.closest("[data-card-retry]");
+  if (cardRetry) {
+    void retryCard(cardRetry.dataset.cardRetry);
+    return true;
   }
   var retOpen = ev.target.closest("[data-return-open]");
   if (retOpen) {
@@ -114,29 +110,29 @@ export function onPanelClick(ev) {
     render();
     var retNote = document.querySelector("#drawer [data-return-note]");
     if (retNote) retNote.focus();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-return-cancel]")) {
     state.returnFor = "";
     state.returnNote = "";
     clearErrors();
     render();
-    return;
+    return true;
   }
   var retSend = ev.target.closest("[data-return-send]");
   if (retSend) {
     void returnCard(retSend.getAttribute("data-return-send"));
-    return;
+    return true;
   }
   var ch = ev.target.closest("[data-card-history]");
   if (ch) {
     state.cardHistoryOpen = !(ch.parentNode && ch.parentNode.open);
-    return;
+    return true;
   }
   var cmdFill = ev.target.closest("[data-cmd-fill]");
   if (cmdFill) {
     commandFill(cmdFill.getAttribute("data-cmd-fill"));
-    return;
+    return true;
   }
   var wpick = ev.target.closest("[data-work-pick]");
   if (wpick) {
@@ -147,93 +143,97 @@ export function onPanelClick(ev) {
       : String(state.workMember).replace(/["\\]/g, "\\$&");
     var pickAgain = document.querySelector('[data-work-pick="' + escapedMember + '"]');
     if (pickAgain) pickAgain.focus();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-toggle-flight]")) {
     state.showAllFlight = !state.showAllFlight;
     render();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-toggle-finished]")) {
     state.showAllFinished = !state.showAllFinished;
     render();
-    return;
+    return true;
   }
   var tgs = ev.target.closest("[data-toggle-scopes]");
   if (tgs) {
     state.showAllScopes = !state.showAllScopes;
     render();
-    return;
+    return true;
   }
-  if (removeClick(ev.target)) return;
+  if (removeClick(ev.target)) return true;
   var dp = ev.target.closest("[data-dispatch]");
   if (dp) {
     void runDispatchAction();
-    return;
+    return true;
   }
   var nsa = ev.target.closest("[data-next-action]");
   if (nsa) {
     if (nsa.dataset.nextAction === "upsert-board") void runSyncBoardAction();
-    return;
+    return true;
   }
+  return false;
+}
+
+function handlePanelHealthAndScanClick(ev) {
   var rec = ev.target.closest("[data-reconcile]");
   if (rec) {
     void runReconcileAction();
-    return;
+    return true;
   }
   var hfix = ev.target.closest("[data-health-fix]");
   if (hfix) {
     void runHealthFix(hfix.getAttribute("data-health-fix"), !!hfix.closest("#drawer"));
-    return;
+    return true;
   }
   if (ev.target.closest("[data-health-suggest-models]")) {
     runHealthSuggestModels();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-open-staffing]")) {
     state.membersSubtab = "staffing";
     go("#select");
-    return;
+    return true;
   }
   var exp = ev.target.closest("[data-export-templates]");
   if (exp) {
     void runExportTemplatesAction(exp.dataset.exportTemplates === "1");
-    return;
+    return true;
   }
   var sadd = ev.target.closest("[data-scan-add]");
   if (sadd) {
     beginScanConfirm();
-    return;
+    return true;
   }
   var sconf = ev.target.closest("[data-scan-confirm-add]");
   if (sconf) {
     void confirmScanAdd();
-    return;
+    return true;
   }
   var scancl = ev.target.closest("[data-scan-cancel-add]");
   if (scancl) {
     cancelScanConfirm();
-    return;
+    return true;
   }
   var sask = ev.target.closest("[data-scan-ask]");
   if (sask) {
     void runScanAsk();
-    return;
+    return true;
   }
   var sappr = ev.target.closest("[data-scan-approve]");
   if (sappr) {
     void approveScanProposal();
-    return;
+    return true;
   }
   var sdisc = ev.target.closest("[data-scan-discard]");
   if (sdisc) {
     discardScanProposal();
-    return;
+    return true;
   }
   var discScan = ev.target.closest("[data-discover-scan]");
   if (discScan) {
     void fetchDiscoverEphemerals();
-    return;
+    return true;
   }
   var discAdd = ev.target.closest("[data-discover-add]");
   if (discAdd) {
@@ -246,18 +246,19 @@ export function onPanelClick(ev) {
         }
       }
     }
-    return;
+    return true;
   }
   var discDismiss = ev.target.closest("[data-discover-dismiss]");
   if (discDismiss) {
     dismissDiscoverCandidate(discDismiss.getAttribute("data-discover-dismiss"));
-    return;
+    return true;
   }
+  return false;
+}
+
+function handlePanelWorkflowClick(ev) {
   var wfask = ev.target.closest("[data-workflow-ask]");
-  if (wfask) {
-    void askWorkflowPropose();
-    return;
-  }
+  if (wfask) { void askWorkflowPropose(); return true; }
   var wfappr = ev.target.closest("[data-workflow-approve]");
   if (wfappr) {
     if (wfappr.hasAttribute("data-wf-id") && wfappr.hasAttribute("data-wf-step")) {
@@ -265,159 +266,87 @@ export function onPanelClick(ev) {
     } else {
       void approveWorkflowProposal();
     }
-    return;
+    return true;
   }
   var wfpReview = ev.target.closest("[data-wfpending-review]");
-  if (wfpReview) {
-    reviewPendingWorkflow(wfpReview.getAttribute("data-wfpending-review"));
-    return;
-  }
+  if (wfpReview) { reviewPendingWorkflow(wfpReview.getAttribute("data-wfpending-review")); return true; }
   var wfpReject = ev.target.closest("[data-wfpending-reject]");
-  if (wfpReject) {
-    void rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"), wfpReject.getAttribute("data-proposal-id"));
-    return;
-  }
+  if (wfpReject) { void rejectPendingWorkflow(wfpReject.getAttribute("data-wfpending-reject"), wfpReject.getAttribute("data-proposal-id")); return true; }
   var wfdisc = ev.target.closest("[data-workflow-discard]");
-  if (wfdisc) {
-    discardWorkflowProposal();
-    return;
-  }
+  if (wfdisc) { discardWorkflowProposal(); return true; }
   var projAdd = ev.target.closest("[data-project-add]");
-  if (projAdd) {
-    addProjectRow();
-    return;
-  }
+  if (projAdd) { addProjectRow(); return true; }
   var projRemove = ev.target.closest("[data-project-remove]");
-  if (projRemove) {
-    removeProjectRow(projRemove.getAttribute("data-project-remove"));
-    return;
-  }
+  if (projRemove) { removeProjectRow(projRemove.getAttribute("data-project-remove")); return true; }
   var wfadv = ev.target.closest("[data-workflow-start]");
-  if (wfadv) {
-    void runWorkflowStart(wfadv.dataset.workflowStart);
-    return;
-  }
+  if (wfadv) { void runWorkflowStart(wfadv.dataset.workflowStart); return true; }
   var wfDirect = ev.target.closest("[data-wf-direct-run]");
-  if (wfDirect) {
-    void runWorkflowStart(wfDirect.getAttribute("data-wf-direct-run"), { engine: "direct" });
-    return;
-  }
+  if (wfDirect) { void runWorkflowStart(wfDirect.getAttribute("data-wf-direct-run"), { engine: "direct" }); return true; }
   var wfWb = ev.target.closest("[data-wf-workboard-run]");
-  if (wfWb) {
-    void runWorkflowStart(wfWb.getAttribute("data-wf-workboard-run"), { engine: "workboard" });
-    return;
-  }
+  if (wfWb) { void runWorkflowStart(wfWb.getAttribute("data-wf-workboard-run"), { engine: "workboard" }); return true; }
   var wfDirectResume = ev.target.closest("[data-wf-direct-resume]");
-  if (wfDirectResume) {
-    void resumeDirectWorkflowAction(wfDirectResume);
-    return;
-  }
+  if (wfDirectResume) { void resumeDirectWorkflowAction(wfDirectResume); return true; }
   var wfgrade = ev.target.closest("[data-workflow-grade]");
-  if (wfgrade) {
-    void runWorkflowGrade(wfgrade.getAttribute("data-workflow-grade"));
-    return;
-  }
+  if (wfgrade) { void runWorkflowGrade(wfgrade.getAttribute("data-workflow-grade")); return true; }
   var wfrate = ev.target.closest("[data-grade-rate-save]");
-  if (wfrate) {
-    void saveWorkflowGradeRating(wfrate);
-    return;
-  }
+  if (wfrate) { void saveWorkflowGradeRating(wfrate); return true; }
   var suggestion = ev.target.closest("[data-grade-decision]");
-  if (suggestion) {
-    void decideGradeSuggestion(suggestion);
-    return;
-  }
+  if (suggestion) { void decideGradeSuggestion(suggestion); return true; }
   var wflob = ev.target.closest("[data-workflow-lobster-run]");
-  if (wflob) {
-    void runWorkflowLobster(wflob.getAttribute("data-workflow-lobster-run"));
-    return;
-  }
+  if (wflob) { void runWorkflowLobster(wflob.getAttribute("data-workflow-lobster-run")); return true; }
   var wflobr = ev.target.closest("[data-workflow-lobster-resume]");
-  if (wflobr) {
-    void resumeWorkflowLobster(wflobr.getAttribute("data-wf-id"), wflobr.getAttribute("data-workflow-lobster-resume"));
-    return;
-  }
+  if (wflobr) { void resumeWorkflowLobster(wflobr.getAttribute("data-wf-id"), wflobr.getAttribute("data-workflow-lobster-resume")); return true; }
   var wfedit = ev.target.closest("[data-wf-edit]");
-  if (wfedit) {
-    openWorkflowEditor(wfedit.getAttribute("data-wf-edit"), "");
-    return;
-  }
+  if (wfedit) { openWorkflowEditor(wfedit.getAttribute("data-wf-edit"), ""); return true; }
   if (ev.target.closest("[data-wf-new]")) {
     resetWorkflowDraft();
     clearErrors();
     go(state.view + "/add=workflow");
-    return;
+    return true;
   }
   var wfDel = ev.target.closest("[data-wf-delete]");
   if (wfDel) {
     if (state.errorsAt === "workflow-delete") clearErrors();
     void askDeleteWorkflow(wfDel.getAttribute("data-wf-delete") || "");
-    return;
+    return true;
   }
   var wfeditStep = ev.target.closest("[data-wf-edit-step]");
   if (wfeditStep) {
     var pair = String(wfeditStep.getAttribute("data-wf-edit-step") || "").split(":");
     openWorkflowEditor(pair[0], pair.slice(1).join(":"));
-    return;
+    return true;
   }
-  if (ev.target.closest("[data-wf-blank]")) {
-    buildManualWorkflowDraft();
-    return;
-  }
-  if (ev.target.closest("[data-wf-step-add]")) {
-    addWorkflowDraftStep();
-    return;
-  }
+  if (ev.target.closest("[data-wf-blank]")) { buildManualWorkflowDraft(); return true; }
+  if (ev.target.closest("[data-wf-step-add]")) { addWorkflowDraftStep(); return true; }
   var wfPhase = ev.target.closest("[data-wf-phase-select]");
   if (wfPhase) {
     state.workflowFocusStep = wfPhase.getAttribute("data-wf-phase-select") || "";
     state.workflowShowAll = false;
     render();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-wf-toggle-all]")) {
     state.workflowShowAll = !state.workflowShowAll;
     render();
-    return;
+    return true;
   }
   var wfRefStep = ev.target.closest("[data-wf-refine-step]");
-  if (wfRefStep) {
-    void refineWorkflowWithAgent(wfRefStep.getAttribute("data-wf-refine-step") || "");
-    return;
-  }
-  if (ev.target.closest("[data-wf-refine-all]")) {
-    void refineWorkflowWithAgent("");
-    return;
-  }
+  if (wfRefStep) { void refineWorkflowWithAgent(wfRefStep.getAttribute("data-wf-refine-step") || ""); return true; }
+  if (ev.target.closest("[data-wf-refine-all]")) { void refineWorkflowWithAgent(""); return true; }
   var wfEngineRun = ev.target.closest("[data-wf-engine-run]");
-  if (wfEngineRun) {
-    void runWorkflowStart(wfEngineRun.getAttribute("data-wf-engine-run"), { engine: wfEngineRun.getAttribute("data-engine") || "" });
-    return;
-  }
+  if (wfEngineRun) { void runWorkflowStart(wfEngineRun.getAttribute("data-wf-engine-run"), { engine: wfEngineRun.getAttribute("data-engine") || "" }); return true; }
   var wfCompare = ev.target.closest("[data-wf-engine-compare]");
-  if (wfCompare) {
-    void runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || "");
-    return;
-  }
-  if (ev.target.closest("[data-reload-session]")) {
-    void reloadPanelSession();
-    return;
-  }
+  if (wfCompare) { void runWorkflowEngineCompareAction(wfCompare.getAttribute("data-wf-engine-compare") || ""); return true; }
+  if (ev.target.closest("[data-reload-session]")) { void reloadPanelSession(); return true; }
   var wfLgRun = ev.target.closest("[data-wf-langgraph-run]");
-  if (wfLgRun) {
-    void runWorkflowLangGraph(wfLgRun.getAttribute("data-wf-langgraph-run") || "");
-    return;
-  }
+  if (wfLgRun) { void runWorkflowLangGraph(wfLgRun.getAttribute("data-wf-langgraph-run") || ""); return true; }
   var wfLgResume = ev.target.closest("[data-wf-langgraph-resume]");
-  if (wfLgResume) {
-    void resumeWorkflowLangGraph(wfLgResume.getAttribute("data-wf-id"), wfLgResume.getAttribute("data-wf-lg-approval"), wfLgResume.getAttribute("data-wf-langgraph-resume"));
-    return;
-  }
+  if (wfLgResume) { void resumeWorkflowLangGraph(wfLgResume.getAttribute("data-wf-id"), wfLgResume.getAttribute("data-wf-lg-approval"), wfLgResume.getAttribute("data-wf-langgraph-resume")); return true; }
   var wfLangExport = ev.target.closest("[data-wf-export-langgraph]");
   if (wfLangExport) {
     var wfExportId = wfLangExport.getAttribute("data-wf-export-langgraph");
     var wfExportFormat = wfLangExport.getAttribute("data-format") || "json";
-    if (wfLangExport.disabled || !wfExportId) return;
+    if (wfLangExport.disabled || !wfExportId) return true;
     wfLangExport.disabled = true;
     void post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "workflow-engine-export", args: { workflowId: wfExportId, engine: "langgraph", format: wfExportFormat } }, "work").then(function (reply) {
       wfLangExport.disabled = false;
@@ -427,25 +356,29 @@ export function onPanelClick(ev) {
       }
       saveFile(reply.filename, reply.content, wfExportFormat === "python" ? "text/x-python" : "application/json");
     });
-    return;
+    return true;
   }
+  return false;
+}
+
+function handlePanelStudioAndVoiceClick(ev) {
   if (ev.target.closest("[data-open-studio]")) {
     state.studioAutoOpen = true;
     go(state.view + "/node=squad");
     state.studioAutoOpen = false;
-    return;
+    return true;
   }
   var restyleVibeBtn = ev.target.closest("[data-restyle-vibe]");
   if (restyleVibeBtn) {
     state.restyleVibe = restyleVibeBtn.getAttribute("data-restyle-vibe") || "";
     state.studioBrief = null;
     render();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-restyle-send]")) {
     var rInput = document.querySelector('#drawer [data-restyle-input]');
     var vibeText = (rInput ? rInput.value : (state.restyleVibe || "")).trim();
-    if (!vibeText || state.restyleBusy) return;
+    if (!vibeText || state.restyleBusy) return true;
     state.restyleVibe = vibeText;
     state.restyleBusy = true;
     var restyleSquad = SNAPSHOT.squad.id;
@@ -457,20 +390,20 @@ export function onPanelClick(ev) {
       state.restyleStatus = res && res.ok ? (res.started === false ? "Restyle card queued. " + (res.startError || "") : "Restyle brief sent to " + res.coordinatorId + ".") : ((res && res.errors && res.errors.join(", ")) || "Could not send restyle brief.");
       render();
     });
-    return;
+    return true;
   }
   var artStyleBtn = ev.target.closest("[data-art-style]");
   if (artStyleBtn) {
     state.artStyleId = artStyleBtn.getAttribute("data-art-style") || "";
     state.studioBrief = null;
     render();
-    return;
+    return true;
   }
   if (ev.target.closest("[data-avatar-pack-send]")) {
     var cInput = document.querySelector('#drawer [data-art-style-custom]');
     var customStyle = (cInput ? cInput.value : (state.artStyleCustom || "")).trim();
     var styleId = state.artStyleId || PANEL_VALUES.DEFAULT_ART_STYLE;
-    if (state.artStyleBusy) return;
+    if (state.artStyleBusy) return true;
     state.artStyleCustom = customStyle;
     state.artStyleBusy = true;
     var artSquad = SNAPSHOT.squad.id;
@@ -482,11 +415,11 @@ export function onPanelClick(ev) {
       state.artStyleStatus = res && res.ok ? (res.started === false ? "Avatar pack card queued. " + (res.startError || "") : "Avatar pack brief sent to " + res.coordinatorId + ".") : ((res && res.errors && res.errors.join(", ")) || "Could not send avatar pack brief.");
       render();
     });
-    return;
+    return true;
   }
   var copyBrief = ev.target.closest("[data-studio-copy]");
   if (copyBrief) {
-    if (copyBrief.disabled) return;
+    if (copyBrief.disabled) return true;
     var action = copyBrief.getAttribute("data-studio-copy");
     var brief = action === "skin-design"
       ? { vibe: state.restyleVibe || "", preview: true }
@@ -499,83 +432,87 @@ export function onPanelClick(ev) {
       render();
       copyText(res.prompt);
     });
-    return;
+    return true;
   }
   var wfStepRm = ev.target.closest("[data-wf-step-remove]");
   if (wfStepRm) {
     removeWorkflowDraftStep(Number(wfStepRm.getAttribute("data-wf-step-remove")));
-    return;
+    return true;
   }
   var wfStepMv = ev.target.closest("[data-wf-step-move]");
   if (wfStepMv) {
     var mvParts = String(wfStepMv.getAttribute("data-wf-step-move") || "").split(":");
     moveWorkflowDraftStep(Number(mvParts[0]), Number(mvParts[1]));
-    return;
+    return true;
   }
-  if (handleMcpProfilerClick(ev.target)) return;
+  if (handleMcpProfilerClick(ev.target)) return true;
   var wfpat = ev.target.closest("[data-wf-use-pattern]");
   if (wfpat) {
     void addWorkflowPattern(wfpat.dataset.wfUsePattern);
-    return;
+    return true;
   }
   var mv = ev.target.closest("[data-move]");
   if (mv) {
     runMove(mv.dataset.move);
-    return;
+    return true;
   }
   var fc = ev.target.closest("[data-face]");
   var vc = ev.target.closest("[data-voice]");
-  if (vc) { state.faceFor = vc.dataset.voice; state.voiceDraft = initVoiceDraft(vc.dataset.voice); state.voiceDraftFor = vc.dataset.voice; state.nativeVoicePreview = null; runMove("voice"); return; }
-  if (ev.target.closest("[data-voice-save]")) { void saveVoice(false); return; }
-  if (ev.target.closest("[data-voice-clear]")) { void askVoiceClear(); return; }
-  if (ev.target.closest("[data-native-preview]")) { void nativeVoiceAction("voice-tts-preview"); return; }
-  if (ev.target.closest("[data-native-apply]")) { void nativeVoiceAction("voice-tts-apply"); return; }
-  if (ev.target.closest("[data-native-restore]")) { void nativeVoiceAction("voice-tts-restore"); return; }
-  if (ev.target.closest("[data-openshell-write]")) { void runOpenShellAction("openshell-policies-write"); return; }
-  if (ev.target.closest("[data-openshell-lint]")) { void runOpenShellAction("openshell-policies-lint"); return; }
-  if (ev.target.closest("[data-openshell-apply]")) { void runOpenShellAction("openshell-policies-apply"); return; }
-  if (ev.target.closest("[data-openshell-save-presets]")) { void saveOpenShellPresets(); return; }
+  if (vc) { state.faceFor = vc.dataset.voice; state.voiceDraft = initVoiceDraft(vc.dataset.voice); state.voiceDraftFor = vc.dataset.voice; state.nativeVoicePreview = null; runMove("voice"); return true; }
+  if (ev.target.closest("[data-voice-save]")) { void saveVoice(false); return true; }
+  if (ev.target.closest("[data-voice-clear]")) { void askVoiceClear(); return true; }
+  if (ev.target.closest("[data-native-preview]")) { void nativeVoiceAction("voice-tts-preview"); return true; }
+  if (ev.target.closest("[data-native-apply]")) { void nativeVoiceAction("voice-tts-apply"); return true; }
+  if (ev.target.closest("[data-native-restore]")) { void nativeVoiceAction("voice-tts-restore"); return true; }
+  if (ev.target.closest("[data-openshell-write]")) { void runOpenShellAction("openshell-policies-write"); return true; }
+  if (ev.target.closest("[data-openshell-lint]")) { void runOpenShellAction("openshell-policies-lint"); return true; }
+  if (ev.target.closest("[data-openshell-apply]")) { void runOpenShellAction("openshell-policies-apply"); return true; }
+  if (ev.target.closest("[data-openshell-save-presets]")) { void saveOpenShellPresets(); return true; }
   if (fc) {
     state.faceFor = fc.dataset.face;
     runMove("identity");
-    return;
+    return true;
   }
   var rc = ev.target.closest("[data-refresh-catalog]");
   if (rc) {
     refreshCatalog();
-    return;
+    return true;
   }
-  if (modelSuggestClick(ev)) return;
+  if (modelSuggestClick(ev)) return true;
+  return false;
+}
+
+function handlePanelNavigationAndTeachClick(ev) {
   var dt = ev.target.closest("[data-dashtab]");
   if (dt) {
     state.dashboardTab = dt.dataset.dashtab;
     render();
-    return;
+    return true;
   }
   var gt = ev.target.closest("[data-goto]");
   if (gt) {
     go(state.view + gt.dataset.goto);
-    return;
+    return true;
   }
   var toView = ev.target.closest("[data-view]");
   if (toView) {
     go("#" + toView.getAttribute("data-view"));
-    return;
+    return true;
   }
   var cm = ev.target.closest("[data-chat-member]");
   if (cm) {
     ev.stopPropagation();
     openAgentChat(cm.getAttribute("data-chat-member"));
-    return;
+    return true;
   }
   var ag = ev.target.closest("[data-ask-grant]");
   if (ag) {
     void grantAskAccess(ag.getAttribute("data-ask-grant"));
-    return;
+    return true;
   }
   if (ev.target.closest("[data-system-setup]")) {
     void setupSystemAgent();
-    return;
+    return true;
   }
   var t = ev.target.closest("[data-id]");
   if (t) {
@@ -584,20 +521,20 @@ export function onPanelClick(ev) {
     } else {
       go(state.view + "/node=" + encodeURIComponent(t.dataset.id));
     }
-    return;
+    return true;
   }
   var x = ev.target.closest("[data-close]");
   if (x) {
     go(state.view);
-    return;
+    return true;
   }
   var kc = ev.target.closest("[data-card]");
   if (kc) {
     openCard(kc.getAttribute("data-card"));
-    return;
+    return true;
   }
-  var cs = ev.target.closest("[data-card-session]");
-  if (cs) {
+  var cardSession = ev.target.closest("[data-card-session]");
+  if (cardSession) {
     var cd = state.cardDetail && state.cardDetail.card;
     // The host's one frame-to-parent bridge: it validates the frame and the key, then opens that
     // session in chat. No URL or credential crosses it.
@@ -606,7 +543,7 @@ export function onPanelClick(ev) {
       if (cd.agentId) msg.agentId = cd.agentId;
       window.parent.postMessage(msg, "*");
     }
-    return;
+    return true;
   }
   var c = ev.target.closest("[data-copy]");
   if (c) {
@@ -615,28 +552,41 @@ export function onPanelClick(ev) {
   var guardAllow = ev.target.closest("[data-guard-allow]");
   if (guardAllow) {
     void runGuardAllow(guardAllow);
-    return;
+    return true;
   }
   var guardRevoke = ev.target.closest("[data-guard-revoke]");
   if (guardRevoke) {
     void askGuardRevoke(guardRevoke);
-    return;
+    return true;
   }
   var teachOpen = ev.target.closest("[data-teach-open]");
   if (teachOpen) {
     var teachCard = state.cardDetail && state.cardDetail.card;
     if (teachCard) beginTeach(teachCard.id);
-    return;
+    return true;
   }
   var teachCancel = ev.target.closest("[data-teach-cancel]");
   if (teachCancel) {
     cancelTeach();
-    return;
+    return true;
   }
   var teachSubmit = ev.target.closest("[data-teach-submit]");
   if (teachSubmit) {
     void submitTeach();
-    return;
+    return true;
   }
+  return false;
+}
+
+/** The panel's click router: menus, subtabs, nav links and every data-* action button. */
+export function onPanelClick(ev) {
+  var wfItem = ev.target.closest(".wf-menu button");
+  var wfMenus = document.querySelectorAll("details.wf-more[open]");
+  for (var wm = 0; wm < wfMenus.length; wm++) if (wfItem || !wfMenus[wm].contains(/** @type {Node} */ (ev.target))) wfMenus[wm].open = false;
+  if (handlePanelNavAndBoardClick(ev)) return;
+  if (handlePanelHealthAndScanClick(ev)) return;
+  if (handlePanelWorkflowClick(ev)) return;
+  if (handlePanelStudioAndVoiceClick(ev)) return;
+  handlePanelNavigationAndTeachClick(ev);
 }
 document.addEventListener("click", onPanelClick);

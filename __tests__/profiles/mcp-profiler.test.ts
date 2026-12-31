@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { clusterMcpTools, toProposalEphemerals } from "../../src/profiles/mcp-profiler.js";
+import {
+  clusterMcpTools,
+  measureMcpToolSchemaTokens,
+  toProposalEphemerals,
+} from "../../src/profiles/mcp-profiler.js";
 
 function syntheticDawTools(count = 350): string[] {
   const domains = [
@@ -82,6 +86,7 @@ describe("clusterMcpTools", () => {
         peakProfileTokensPerTurn: 0,
         estimatedTokensSavedPerTurn: 0,
         reductionPct: 0,
+        estimateBasis: "heuristic-180",
       },
     });
   });
@@ -171,5 +176,62 @@ describe("clusterMcpTools", () => {
     expect(plan.profiles).toHaveLength(2);
     expect(plan.profiles.map((p) => p.server).sort()).toEqual(["servera", "serverb"]);
     expect(plan.profiles.every((p) => p.toolCount === 9)).toBe(true);
+  });
+
+  it("uses heuristic-180 for plain tool name lists and measured-bytes for heavy vs light tool schemas", () => {
+    const plainPlan = clusterMcpTools(["srv__a_one", "srv__b_two", "srv__c_three"], { maxPerProfile: 2 });
+    expect(plainPlan.summary.estimateBasis).toBe("heuristic-180");
+    expect(plainPlan.summary.baselineTokensPerTurn).toBe(540);
+    expect(plainPlan.summary.peakProfileTokensPerTurn).toBe(360);
+
+    const heavySchema = {
+      name: "alpha_search",
+      description: "Search records with multi-byte UTF-8 label: café — résumé.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search string".repeat(20) },
+          filters: { type: "array", items: { type: "string" } },
+        },
+        required: ["query"],
+      },
+    };
+    const lightSchema = {
+      name: "beta_ping",
+      description: "Ping.",
+    };
+    const nameOnly = { name: "gamma_plain" };
+
+    expect(measureMcpToolSchemaTokens({ tools: [nameOnly] })).toEqual({});
+
+    const weights = measureMcpToolSchemaTokens(
+      JSON.stringify({ result: { tools: [heavySchema, lightSchema, nameOnly] } }),
+      "myserver",
+    );
+    const heavyTokens = Math.max(1, Math.ceil(Buffer.byteLength(JSON.stringify(heavySchema), "utf8") / 4));
+    const lightTokens = Math.max(1, Math.ceil(Buffer.byteLength(JSON.stringify(lightSchema), "utf8") / 4));
+    expect(weights).toEqual({
+      mcp__myserver__alpha_search: heavyTokens,
+      mcp__myserver__beta_ping: lightTokens,
+    });
+    expect(heavyTokens).toBeGreaterThan(lightTokens);
+
+    const measuredPlan = clusterMcpTools(
+      ["mcp__myserver__alpha_search", "mcp__myserver__beta_ping", "mcp__myserver__gamma_plain"],
+      { maxPerProfile: 1, toolTokenWeights: weights },
+    );
+    expect(measuredPlan.summary.estimateBasis).toBe("measured-bytes");
+    expect(measuredPlan.summary.baselineTokensPerTurn).toBe(heavyTokens + lightTokens + 180);
+    expect(measuredPlan.summary.peakProfileTokensPerTurn).toBe(Math.max(heavyTokens, lightTokens, 180));
+    expect(measuredPlan.summary.estimatedTokensSavedPerTurn).toBe(
+      measuredPlan.summary.baselineTokensPerTurn - measuredPlan.summary.peakProfileTokensPerTurn,
+    );
+
+    const overridePlan = clusterMcpTools(
+      ["mcp__myserver__alpha_search", "mcp__myserver__beta_ping"],
+      { maxPerProfile: 1, tokensPerTool: 200, toolTokenWeights: weights },
+    );
+    expect(overridePlan.summary.estimateBasis).toBe("heuristic-180");
+    expect(overridePlan.summary.baselineTokensPerTurn).toBe(400);
   });
 });

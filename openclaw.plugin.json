@@ -215,6 +215,23 @@
         }
       },
       {
+        "id": "card.cancel",
+        "method": "clawsquads.card.cancel",
+        "description": "Cancel or archive a card on the squad board.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "cardId": { "type": "string", "minLength": 1 },
+            "expectedUpdatedAt": { "type": "integer", "minimum": 0 },
+            "archiveRunning": { "type": "boolean" },
+            "confirm": { "type": "boolean" }
+          },
+          "required": ["squadId", "cardId"]
+        }
+      },
+      {
         "id": "dashboard.design",
         "method": "clawsquads.dashboard.design",
         "description": "Ask the squad coordinator to design a custom themed session dashboard.",

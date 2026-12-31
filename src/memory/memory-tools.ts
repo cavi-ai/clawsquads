@@ -46,6 +46,7 @@ export type SquadMemoryToolDeps = {
 };
 
 export type SquadMemoryStoreResolver = ((manifest: SquadManifest) => MemoryStore) & {
+  closeFor?: (manifest: SquadManifest) => void;
   closeAll?: () => void;
 };
 
@@ -80,6 +81,16 @@ export function createSquadMemoryStoreResolver(deps: {
         });
     adapterStores.set(baseDir, created);
     return created;
+  };
+  resolve.closeFor = (manifest: SquadManifest) => {
+    const baseDir = resolveSquadMemoryDir(manifest, deps.memoryDir);
+    for (const adapterStores of stores.values()) {
+      const store = adapterStores.get(baseDir);
+      if (store) {
+        (store as MemoryStore & { close?: () => void }).close?.();
+        adapterStores.delete(baseDir);
+      }
+    }
   };
   resolve.closeAll = () => {
     for (const adapterStores of stores.values()) {

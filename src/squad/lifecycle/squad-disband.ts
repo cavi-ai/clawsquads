@@ -30,6 +30,8 @@ export type DisbandDeps = {
   otherManifests?: readonly SquadManifest[];
   /** Override the home-squad disband guard when other squads still reference its members. */
   allowSharedConsumers?: boolean;
+  /** Closes and evicts any cached memory store handle for this squad before removing files under `squadDir`. */
+  closeMemoryStore?: (manifest: SquadManifest) => void;
 };
 
 export type DisbandResult = {
@@ -171,6 +173,7 @@ async function disbandAfterUnscheduling(deps: DisbandDeps, manifest: SquadManife
     await removeManifestHistory(manifestPath);
     await removeEmptyDir(history);
   }
+  deps.closeMemoryStore?.(manifest);
   const privateRoot = await realOrUndefined(manifest.privateRoot);
   if (privateRoot && isInside(squadDir, privateRoot) && !occupied(privateRoot)) await removeEmptyDir(privateRoot);
   await fs.rm(manifestPath, { force: true });

@@ -51,6 +51,7 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
   "clawsquads.card.assign",
   "clawsquads.card.approve",
   "clawsquads.card.retry",
+  "clawsquads.card.cancel",
   "clawsquads.dashboard.design",
   "clawsquads.dashboard.seed",
 ] as const;
@@ -623,6 +624,19 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     return accepted(await runBoardWrite(deps, squad(squadId), "card-retry", {
       cardId,
       ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+    }));
+  });
+
+  method("clawsquads.card.cancel", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const cardId = trimmedString(params?.cardId);
+    if (!squadId || !cardId) throw invalid("squadId and cardId are required");
+    const expectedUpdatedAt = optionalExpectedUpdatedAt(params);
+    return accepted(await runBoardWrite(deps, squad(squadId), "card-cancel", {
+      cardId,
+      ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+      ...(params?.archiveRunning === true ? { archiveRunning: true } : {}),
+      ...(params?.confirm === true ? { confirm: true } : {}),
     }));
   });
 
