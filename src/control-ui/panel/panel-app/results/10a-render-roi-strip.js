@@ -226,9 +226,10 @@ export function cardBranchDiscardButton(card, branch, small) {
   if (!cardActionFlags(card, branch).canDiscard) return "";
   var busy = !!(state.discardBusy && state.discardBusy[card.id]);
   var rev = cardRevisionOf(card);
-  var revAttr = Number.isSafeInteger(rev) ? ' data-card-revision="' + rev + '"' : "";
+  var hasRevision = Number.isSafeInteger(rev);
+  var revAttr = hasRevision ? ' data-card-revision="' + rev + '"' : "";
   var label = busy ? "Discarding…" : branch.state === "discarding" ? "Retry discard" : "Discard branch";
-  return '<button type="button" class="btn danger' + (small ? " sm" : "") + '" data-review-discard="' + esc(card.id) + '"' + revAttr + (busy ? " disabled" : "") + ">" + label + "</button>";
+  return '<button type="button" class="btn danger' + (small ? " sm" : "") + '" data-review-discard="' + esc(card.id) + '"' + revAttr + (busy || !hasRevision ? " disabled" : "") + ">" + label + "</button>";
 }
 /** The drawer's one row of buttons for the card's status. */
 export function cardDrawerButtons(c) {

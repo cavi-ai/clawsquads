@@ -20,11 +20,12 @@ import { resolveBoardPort } from "../workboard/adapters/index.js";
 import type { SquadCardSpec } from "../workboard/card-spec.js";
 import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
-import { discardCardBranch } from "../workboard/branch-review.js";
+import { archiveCardAndDiscardBranch, cardBranchActions } from "../workboard/branch-review.js";
 import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
 import { readDirectRunCheckpointsForWorkflow } from "./direct/direct-state.js";
 import { loadWorkflowRun } from "./workflow-gates.js";
+import { workflowLinkOfCard } from "./workflow-card-link.js";
 import { workflowStartConflict } from "./workflow-revision.js";
 import {
   activeWorkflowRunConflict,
@@ -41,6 +42,7 @@ import {
   buildWorkflowStepCardSpec,
   holdWorkflowStepCard,
   isQueuedStatus,
+  latestWorkflowCards,
   readBoardCards,
   releaseWorkflowStepCard,
   workflowCardHandoff,
@@ -423,46 +425,47 @@ async function cancelHeldGateAndDependents(
   intent: { file: string; key: string; gateArchived: boolean },
   branchCleanup: { ledger: CardBranchPort & LedgerStatus; git: GitPort; now: () => number; squadId: string },
   discardOnly: readonly { stepId: string; cardId: string }[],
+  confirmDiscard: boolean,
 ): Promise<PanelActionResult> {
   const { ledger, git, now, squadId } = branchCleanup;
-  const discardCardBranchIfOpen = async (targetCardId: string, label: string): Promise<string | undefined> => {
-    const branch = ledger.listCardBranches({ squad: squadId, cardId: targetCardId })[0];
-    if (!branch || branch.state === "merged" || branch.state === "discarded") return undefined;
-    const pending = branch.state === "discarding" ? branch : { ...branch, state: "discarding" as const, updatedAt: now() };
-    if (pending !== branch) ledger.saveCardBranch(pending);
-    const discarded = await discardCardBranch({ git, ledger, now }, pending);
-    return discarded.ok ? undefined : `step ${label}: ${failureText(discarded)}`;
-  };
+  const cancelCard = (targetCardId: string, expectedUpdatedAt?: number) =>
+    cardBranchActions.runExclusive(targetCardId, async () => {
+      const branch = ledger.listCardBranches({ squad: squadId, cardId: targetCardId })[0];
+      if (!confirmDiscard && branch && branch.state !== "merged" && branch.state !== "discarded") {
+        return discardConfirmationRequired();
+      }
+      return archiveCardAndDiscardBranch({ git, ledger, now }, port, targetCardId, expectedUpdatedAt, branch);
+    });
   if (!intent.gateArchived) {
     // Bind recovery to this snapshot before the first archive, including a lost response.
     await atomicWrite(intent.file, intent.key, { mode: 0o600 });
-    const archived = await port.archiveCard({ id: cardId, expectedUpdatedAt: updatedAt });
-    if (!archived.ok) return fail(...archived.errors);
   }
   const errors: string[] = [];
-  const gateBranchError = await discardCardBranchIfOpen(cardId, stepId);
-  if (gateBranchError) errors.push(gateBranchError);
+  const gate = await cancelCard(cardId, intent.gateArchived ? undefined : updatedAt);
+  if (!gate.ok) {
+    if (!("archived" in gate) || !gate.archived) return gate;
+    errors.push(`step ${stepId}: ${failureText(gate)}`);
+  }
   const archivedDependents: string[] = [];
   for (const [depStepId, depCard] of dependents) {
-    const res = await port.archiveCard({
-      id: depCard.id,
-      expectedUpdatedAt: depCard.updatedAt,
-    });
+    const res = await cancelCard(depCard.id, depCard.updatedAt);
     if (!res.ok) {
       errors.push(`step ${depStepId}: ${failureText(res)}`);
       continue;
     }
     archivedDependents.push(depStepId);
-    const depBranchError = await discardCardBranchIfOpen(depCard.id, depStepId);
-    if (depBranchError) errors.push(depBranchError);
   }
   for (const dep of discardOnly) {
-    const depBranchError = await discardCardBranchIfOpen(dep.cardId, dep.stepId);
-    if (depBranchError) errors.push(depBranchError);
+    const res = await cancelCard(dep.cardId);
+    if (!res.ok) errors.push(`step ${dep.stepId}: ${failureText(res)}`);
   }
   if (errors.length) return fail(...errors);
   await rm(intent.file, { force: true });
   return { ok: true, stepId, run, ...(archivedDependents.length ? { archivedDependents } : {}) };
+}
+
+function discardConfirmationRequired() {
+  return { ok: false as const, errors: ["Confirm cancellation to discard this workflow's worktrees and unmerged commits."], discardConfirmationRequired: true as const };
 }
 
 async function decideWorkflowGate(
@@ -490,7 +493,11 @@ async function decideWorkflowGate(
     return { ok: false, errors: board.errors };
   }
   const { state, gates } = await loadWorkflowRun(manifest, workflow, board.cards);
-  const binding = approvalBinding(workflow, state, step.id);
+  const requestedRun = !approve && args.run !== state.run && Number.isSafeInteger(args.run)
+    ? latestWorkflowCards(manifest.id, board.cards.filter((card) => workflowLinkOfCard(card)?.run === args.run), "workboard").get(workflow.id)
+    : undefined;
+  const decisionState = requestedRun?.cards.get(step.id)?.archived ? requestedRun : state;
+  const binding = approvalBinding(workflow, decisionState, step.id);
   const stale = () => fail("This approval is out of date. Refresh the workflow to see the current step.");
   if ((typeof args.run === "number" && args.run !== binding.run) ||
       (typeof args.revision === "string" && args.revision !== binding.revision)) {
@@ -503,7 +510,7 @@ async function decideWorkflowGate(
   }
   const current = deps.getManifest();
   const latest = current?.id === manifest.id && listWorkflows(current).find((entry) => entry.id === workflow.id);
-  const held = heldApproval(workflow, state, step, binding.revision);
+  const held = heldApproval(workflow, decisionState, step, binding.revision);
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision || args.cardId !== binding.cardId) return stale();
   if (approve && held && args.updatedAt === binding.updatedAt && gate?.state === "needs-approval" && manifest.modelRouting !== "local-only") {
@@ -511,7 +518,7 @@ async function decideWorkflowGate(
     if (submitted) return submitted;
   }
   if (!approve) {
-    const card = state.cards.get(step.id);
+    const card = decisionState.cards.get(step.id);
     const updatedAt = args.updatedAt;
     if (!card) return fail("Workboard could not find the held card to cancel.");
     if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt)) return stale();
@@ -530,8 +537,9 @@ async function decideWorkflowGate(
       const dependents = new Map<string, WorkflowStepCard>();
       const discardOnly: { stepId: string; cardId: string }[] = [];
       for (const id of transitiveDependents(workflow.steps, step.id)) {
-        const dependent = state.cards.get(id);
+        const dependent = decisionState.cards.get(id);
         if (!dependent) continue;
+        if (decisionState !== state && !dependent.archived) return stale();
         if (dependent.archived) {
           const branch = ledger.listCardBranches({ squad: manifest.id, cardId: dependent.id })[0];
           if (branch?.state === "discarding") discardOnly.push({ stepId: id, cardId: dependent.id });
@@ -542,9 +550,11 @@ async function decideWorkflowGate(
         }
         dependents.set(id, dependent);
       }
-      for (const [id, candidate] of [[step.id, card] as const, ...dependents]) {
-        const branch = ledger.listCardBranches({ squad: manifest.id, cardId: candidate.id })[0];
-        if (branch?.state === "merged") return fail(`Step ${id}: The branch has already merged; there is nothing to cancel.`);
+      const targets = [{ stepId: step.id, cardId: card.id }, ...Array.from(dependents, ([stepId, card]) => ({ stepId, cardId: card.id })), ...discardOnly];
+      for (const target of targets) {
+        const branch = ledger.listCardBranches({ squad: manifest.id, cardId: target.cardId })[0];
+        if (branch?.state === "merged") return fail(`Step ${target.stepId}: The branch has already merged; there is nothing to cancel.`);
+        if (args.confirm !== true && branch && branch.state !== "discarded") return discardConfirmationRequired();
       }
       if (held && manifest.modelRouting !== "local-only") {
         const submitted = await submitPendingDecision(deps, manifest.id, held, false);
@@ -554,7 +564,7 @@ async function decideWorkflowGate(
         port, dependents, step.id, binding.run, card.id, updatedAt,
         { file, key, gateArchived: card.archived },
         { ledger, git: deps.git ?? cliGitPort(), now: deps.now ?? Date.now, squadId: manifest.id },
-        discardOnly,
+        discardOnly, args.confirm === true,
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT" && card.archived) return stale();

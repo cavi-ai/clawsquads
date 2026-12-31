@@ -9,6 +9,7 @@ import { runWorkflowStart } from "../workflows/07c-workflow-width-for-chars.js";
 import { setErrors } from "../forms/09-field-markup.js";
 import { openCard } from "../drawers/10b-card-drawer.js";
 import { post, toast } from "./11-read-form.js";
+import { confirmDanger } from "./11c-danger-confirm.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { go } from "./13b-on-browse-click.js";
 
@@ -60,11 +61,30 @@ export async function returnCard(id) {
 /** Removes an archived card from the live list and keeps a submitted approval decision pending. */
 export async function cancelCard(id, archiveRunning = false, expectedUpdatedAt = NaN) {
   if (state.cardCancelBusy[id]) return;
-  state.cardCancelBusy[id] = true;
+  var request = Symbol();
+  state.cardCancelBusy[id] = request;
   var at = state.cardView === id ? "drawer" : "work";
+  var squad = SNAPSHOT.squad?.id;
   render();
   var args = { cardId: id, ...(archiveRunning ? { archiveRunning: true } : {}), ...(Number.isSafeInteger(expectedUpdatedAt) ? { expectedUpdatedAt } : {}) };
   var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-cancel", args: args }, at);
+  if (state.cardCancelBusy[id] !== request || SNAPSHOT.squad?.id !== squad) return;
+  if (body?.discardConfirmationRequired) {
+    if (!Number.isSafeInteger(expectedUpdatedAt)) {
+      setErrors(["Refresh the workflow card before confirming cancellation."], at);
+    } else {
+      var confirmed = await confirmDanger({
+        title: "Cancel this workflow step?",
+        message: "This cancels the held step and its dependent cards and deletes their worktrees and unmerged commits.",
+        confirmLabel: "Cancel and discard branches",
+      });
+      if (state.cardCancelBusy[id] !== request || SNAPSHOT.squad?.id !== squad) return;
+      if (confirmed) {
+        body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-cancel", args: { ...args, confirm: true } }, at);
+        if (state.cardCancelBusy[id] !== request || SNAPSHOT.squad?.id !== squad) return;
+      }
+    }
+  }
   delete state.cardCancelBusy[id];
   var archived = body?.ok && body.archived;
   if (archived) {

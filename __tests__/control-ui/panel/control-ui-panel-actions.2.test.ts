@@ -64,8 +64,8 @@ it("keeps held gates on the workflow cancellation path, including retries after 
     expect(discarded).toMatchObject({ ok: false, errors: [expect.stringContaining("workflow")] });
     expect(archiveCard).not.toHaveBeenCalled();
     expect(ledger.listCardBranches({ squad: team.id, cardId: gate })[0]?.state).toBe("open");
-    archiveCard.mockImplementationOnce(board.archiveCard).mockResolvedValueOnce({ ok: false, errors: ["revision conflict"] });
-    const cancel = (revision: number) => runPanelAction(deps, "card-cancel", { cardId: gate, expectedUpdatedAt: revision });
+    archiveCard.mockImplementationOnce(board.archiveCard).mockResolvedValueOnce({ ok: false, kind: "refused", errors: ["revision conflict"] });
+    const cancel = (revision: number) => runPanelAction(deps, "card-cancel", { cardId: gate, expectedUpdatedAt: revision, confirm: true });
     expect(await cancel(expectedUpdatedAt)).toMatchObject({ ok: false, errors: ["step build: revision conflict"] });
     expect(await cancel(expectedUpdatedAt + 1)).toMatchObject({ ok: false });
     expect(await cancel(expectedUpdatedAt)).toMatchObject({ ok: true, archived: true, archivedDependents: ["build"] });
@@ -102,8 +102,11 @@ it("keeps branch state on archive failure, guards done/revision on discard, and 
     ledger.saveCardBranch(row(open.id, "open"));
     ledger.saveCardBranch(row(blocked.id, "discarding"));
     ledger.saveCardBranch(row(done.id, "open"));
-    const archiveCard = vi.fn(async () => ({ ok: false as const, errors: ["offline"] }));
+    const archiveCard = vi.fn<typeof board.archiveCard>().mockResolvedValue({ ok: false, kind: "refused", errors: ["offline"] });
     const { deps } = harness({ ledger, workboard: { ...board, archiveCard } }, team);
+    expect(await runPanelAction(deps, "review-discard", { cardId: open.id, confirm: true }))
+      .toMatchObject({ ok: false, errors: [expect.stringContaining("Refresh")] });
+    expect(archiveCard).not.toHaveBeenCalled();
     expect(await runPanelAction(deps, "review-discard", { cardId: open.id, confirm: true, expectedUpdatedAt: open.rev }))
       .toMatchObject({ ok: false, errors: [expect.stringContaining("offline")] });
     expect(ledger.listCardBranches({ squad: team.id, cardId: open.id })[0]?.state).toBe("open");

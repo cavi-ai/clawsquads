@@ -10,7 +10,7 @@ import { runGradeSuggestionAction } from "../../src/control-ui/panel/panel-actio
 import { openLedger } from "../../src/ledger/store.js";
 import { sampleFinishedBoardCards } from "../../src/ledger/sampler.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
-import { workflowCardKey, workflowCardLabels, WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
+import { workflowCardKey, workflowCardLabels, workflowRevision, WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 
 const roots: string[] = [];
@@ -684,13 +684,14 @@ describe("registerWorkflowAuditService", () => {
     await fs.writeFile(manifestPath, JSON.stringify(current));
     const scriptCard = { id: "h-script", agentId: "old-writer", status: "done", completedAt: 10_000, labels: workflowCardLabels(wf, "script", false), execution: { sessionKey: "agent:old-writer:h-script" }, metadata: { automation: { boardId: current.id, idempotencyKey: workflowCardKey(current.id, wf.id, 1, "script") } } };
     const reviewCard = { id: "h-review", agentId: "lead", status: "done", completedAt: 12_000, labels: workflowCardLabels(wf, "review", false), execution: { sessionKey: "agent:lead:h-review" }, metadata: { automation: { boardId: current.id, idempotencyKey: workflowCardKey(current.id, wf.id, 1, "review") } } };
-    const cards = [scriptCard, scriptCard, reviewCard];
+    const cards = [{ ...scriptCard, labels: ["clawsquads:v:" + "0".repeat(24)] }, scriptCard, reviewCard];
     const payload = { overallScore: 84, summary: "Ok.", rubric: { quality: { score: 85, rationale: "Ok." }, completeness: { score: 85, rationale: "Ok." }, efficiency: { score: 80, rationale: "Ok." }, adherence: { score: 85, rationale: "Ok." }, reliability: { score: 85, rationale: "Ok." } }, findings: [], suggestions: [] };
     const res = await runWorkflowAudit({
       ledger, loadCatalog: async () => [{ key: "anthropic/claude-opus-4-6", available: true, configured: true, isDefault: true, contextWindow: 200_000 }],
       run: async (args) => args[0] === "infer" ? { code: 0, stderr: "", stdout: JSON.stringify({ ok: true, provider: "anthropic", model: "claude-opus-4-6", outputs: [{ text: JSON.stringify(payload) }] }) } : { code: 0, stdout: "{}", stderr: "" },
     }, { manifest: current, workflow: wf, runNumber: 1, boardCards: cards, manifestPath });
     expect(res.ok).toBe(true);
+    expect(buildWorkflowRunRecordFromBoard(current, wf, ledger, cards, 1)?.revision).toBe(workflowRevision(wf));
     expect(ledger.getRun("h-script")?.member).toBe("old-writer");
     expect(await findUngradedCompletedRuns(current, ledger, cards, new Map())).toEqual([{ workflow: wf, runNumber: 1 }]);
     ledger.close();

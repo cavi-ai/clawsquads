@@ -41,15 +41,18 @@ export function reviewQueueMarkup() {
     var reviewing = !!(state.reviewBusy && state.reviewBusy[it.cardId]);
     var discarding = !!(state.discardBusy && state.discardBusy[it.cardId]);
     var diffOpen = !!(state.diffView && state.diffView.cardId === it.cardId);
-    var rev = cardRevisionOf(cardsById[it.cardId]);
-    var revAttr = Number.isSafeInteger(rev) ? ' data-card-revision="' + rev + '"' : "";
+    var card = cardsById[it.cardId];
+    var rev = cardRevisionOf(card);
+    var hasRevision = Number.isSafeInteger(rev);
+    var revAttr = hasRevision ? ' data-card-revision="' + rev + '"' : "";
+    var canDiscard = hasRevision || (!card && it.state === "discarding");
     var acts = discarding ? '<button type="button" class="btn danger sm" data-review-discard="' + esc(it.cardId) + '"' + revAttr + ' disabled>Discarding…</button>'
-      : it.state === "discarding" ? '<button type="button" class="btn danger sm" data-review-discard="' + esc(it.cardId) + '"' + revAttr + '>Retry discard</button>'
+      : it.state === "discarding" ? '<button type="button" class="btn danger sm" data-review-discard="' + esc(it.cardId) + '"' + revAttr + (canDiscard ? "" : " disabled") + '>Retry discard</button>'
       : (it.state === "open" ? '<button type="button" class="btn sm" data-review-run="' + esc(it.cardId) + '"' + (reviewing ? " disabled" : "") + ">" + (reviewing ? "Reviewing…" : "Review now") + "</button>" : "") +
         '<button type="button" class="btn' + (it.state === "passed" ? "" : " ghost") + ' sm" data-card-approve="' + esc(it.cardId) + '"' + (merging ? " disabled" : "") + ">" + (merging ? "Merging…" : "Merge") + "</button>" +
         '<button type="button" class="btn ghost sm" data-card="' + esc(it.cardId) + '">Send back</button>' +
         '<button type="button" class="btn ghost sm" data-review-diff="' + esc(it.cardId) + '" aria-expanded="' + diffOpen + '">' + (diffOpen ? "Hide diff" : "Diff") + "</button>" +
-        '<button type="button" class="btn danger sm" data-review-discard="' + esc(it.cardId) + '"' + revAttr + '>Discard</button>';
+        '<button type="button" class="btn danger sm" data-review-discard="' + esc(it.cardId) + '"' + revAttr + (canDiscard ? "" : " disabled") + '>Discard</button>';
     var notes = "";
     for (var c = 0; c < it.comments.length; c++) {
       var cm = it.comments[c];

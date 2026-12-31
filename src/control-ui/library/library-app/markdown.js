@@ -77,7 +77,11 @@ function stripHtmlCommentsOutsideCode(source) {
       var scan = tickEnd;
       var closeEnd = -1;
       while (scan < source.length) {
-        if (source[scan] === "\n" && /^\n[ \t]*\n/.test(source.slice(scan))) break;
+        if (source[scan] === "\n") {
+          var nextLineEnd = source.indexOf("\n", scan + 1);
+          var nextLine = source.slice(scan + 1, nextLineEnd === -1 ? source.length : nextLineEnd);
+          if (!nextLine.trim() || fenceInfo(nextLine)) break;
+        }
         if (source[scan] === tick) {
           var runEnd = scan;
           while (runEnd < source.length && source[runEnd] === tick) runEnd++;

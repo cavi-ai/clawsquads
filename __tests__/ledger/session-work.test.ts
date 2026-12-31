@@ -595,6 +595,9 @@ describe("assignment session", () => {
     okRun.service.onBoardRead(manifest, [{ ...blocked, labels: [WORKFLOW_APPROVAL_LABEL] }], [gate]);
     await vi.waitFor(() => expect(okRun.ledger.listWorkflowApprovals({ squad: manifest.id, workflow: "write", run: 1 }))
       .toEqual([expect.objectContaining({ decision: "denied" })]));
+    expect(okRun.callGateway).toHaveBeenCalledWith("plugin.approval.request", expect.objectContaining({
+      description: expect.stringContaining("Deny cancels the held step and dependent cards and deletes their unmerged work"),
+    }), expect.anything());
     expect(okRun.denyGate).toHaveBeenCalledWith(manifest, gate);
     expect(okRun.db.prompt(bindingFor(manifest.id, gate))?.id).toBeNull();
     expect(okRun.expireLive).toHaveBeenCalledWith(manifest);

@@ -604,6 +604,10 @@ describe("card optimistic patches, discarding flags, and review-discard revision
     expect(api.renderInFlight()).toContain('data-review-discard="c1" data-card-revision="99"');
     expect(api.renderInFlight()).not.toContain("data-card-start");
     expect(api.reviewQueueMarkup()).toContain('data-review-discard="c1" data-card-revision="99"');
+    const optimistic = { id: "c1", status: "todo", updatedAt: 99, optimistic: true };
+    st.live.cards.data.list = [optimistic];
+    expect(api.cardDrawerButtons(optimistic)).toContain('data-review-discard="c1" disabled>Retry discard</button>');
+    expect(api.reviewQueueMarkup()).toContain('data-review-discard="c1" disabled>Retry discard</button>');
     st.live.cards.data.list = [];
     expect(api.reviewQueueMarkup()).toContain('data-review-discard="c1">Retry discard</button>');
     expect(api.reviewQueueMarkup()).not.toContain("data-card-revision");

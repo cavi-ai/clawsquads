@@ -348,6 +348,10 @@ describe("LIBRARY list + reader", () => {
     const nested = h.renderMarkdown([f4 + "markdown", f3 + "html", "<!-- keep -->", f3, f4, "", "<!-- drop -->"].join("\n"));
     expect(nested).toContain(`<pre class="lib-code">${f3}html\n&lt;!-- keep --&gt;\n${f3}</pre>`);
     expect(nested).not.toContain("drop");
+    for (const fence of [f3, "~~~"]) {
+      const afterProse = h.renderMarkdown(["Literal backtick `", fence + "text", "`", "<!-- keep -->", fence].join("\n"));
+      expect(afterProse).toContain('<pre class="lib-code">`\n&lt;!-- keep --&gt;</pre>');
+    }
   });
 
   it("reader: a hint with nothing open, a fact in full, a loading and an error line, a page rendered", () => {

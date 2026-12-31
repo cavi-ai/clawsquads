@@ -270,6 +270,7 @@ export async function post(path, body, at, stale, _retried) {
     parsed = { ok: false, errors: ["Invalid gateway response (HTTP " + r.status + ")."] };
   }
   if (!parsed.ok) {
+    if (body.action === "card-cancel" && parsed.discardConfirmationRequired === true) return parsed;
     if (parsed.code === "nonce") {
       state.sessionExpired = true;
       if (typeof toast === "function") {

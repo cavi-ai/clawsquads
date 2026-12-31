@@ -282,6 +282,7 @@ async function executeSquadAction(ctx: PanelRouteContext, action: SquadAction): 
       ok: false, errors: result.errors, nonce: again,
       ...(result.sessionKey ? { sessionKey: result.sessionKey } : {}),
       ...(result.reviewRequired ? { reviewRequired: true } : {}),
+      ...(result.discardConfirmationRequired ? { discardConfirmationRequired: true } : {}),
     } };
   }
   if (typeof result.reviewError === "string") {

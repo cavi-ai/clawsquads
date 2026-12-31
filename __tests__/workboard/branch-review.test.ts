@@ -398,7 +398,7 @@ describe("discarding a card's branch", () => {
     const { worktree, branch } = t.row();
     const base = git(t.repo, "rev-parse", "main");
 
-    const discarded = await runReviewDiscard(panelDeps(t), t.manifest, { cardId: "card-1", confirm: true });
+    const discarded = await runReviewDiscard(panelDeps(t), t.manifest, { cardId: "card-1", confirm: true, expectedUpdatedAt: 20 });
 
     expect(discarded).toEqual({ ok: true, cardId: "card-1", archived: true });
     expect(fs.existsSync(worktree)).toBe(false);
@@ -423,17 +423,18 @@ describe("discarding a card's branch", () => {
     expect(t.calls).toEqual([]);
   });
 
-  it("keeps the branch and worktree when the card cannot be archived, then retries discard", async () => {
+  it("keeps the branch and worktree when the gateway closes during archive, then retries discard", async () => {
     const t = await setup({ verdict: "pass", priority: "P3", summary: "Adds a note." });
     t.calls.length = 0;
     const failing: ClawCommandRunner = async (args) => (args[2] === "workboard.cards.archive" ? { code: 1, stdout: "", stderr: "gateway closed" } : t.run(args));
 
-    const first = await runReviewDiscard({ ...panelDeps(t), run: failing }, t.manifest, { cardId: "card-1", confirm: true });
+    const args = { cardId: "card-1", confirm: true, expectedUpdatedAt: t.card.updatedAt };
+    const first = await runReviewDiscard({ ...panelDeps(t), run: failing }, t.manifest, args);
     expect(first).toMatchObject({ ok: false, errors: [expect.stringContaining("gateway closed")] });
-    expect(t.row().state).toBe("open");
+    expect(t.row().state).toBe("discarding");
     expect(fs.existsSync(t.row().worktree)).toBe(true);
 
-    expect(await runReviewDiscard(panelDeps(t), t.manifest, { cardId: "card-1", confirm: true })).toEqual({ ok: true, cardId: "card-1", archived: true });
+    expect(await runReviewDiscard(panelDeps(t), t.manifest, args)).toEqual({ ok: true, cardId: "card-1", archived: true });
     expect(await runCardApprove(panelDeps(t), t.manifest, { cardId: "card-1" })).toMatchObject({ ok: false });
   });
 

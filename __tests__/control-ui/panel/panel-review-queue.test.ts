@@ -16,7 +16,7 @@ const item = (patch: Record<string, unknown>) => ({
   cardId: "c1", title: "Add a note", member: "ana", project: "web", branch: "squad/ana/add-a-note-1", state: "passed", priority: "P1",
   summary: "Adds the note the docs page links to.", comments: [], files: 2, updatedAt: 1, ...patch,
 });
-const live = (reviews: unknown[], cards: { id: string; status: string }[]) => ({ reviews, cards: { ok: true, data: { list: cards } } });
+const live = (reviews: unknown[], cards: { id: string; status: string; updatedAt?: number }[]) => ({ reviews, cards: { ok: true, data: { list: cards } } });
 
 describe("the review queue in the tab", () => {
   it("lists only the branches whose card waits for review, in the server's order", () => {
@@ -57,13 +57,13 @@ describe("the review queue in the tab", () => {
   });
 
   it("offers Discard as a red button, asks in the danger dialog before it throws the branch away, and shows it running", async () => {
-    const base = { live: live([item({})], [{ id: "c1", status: "review" }]), cardApproveBusy: {}, reviewBusy: {}, discardBusy: {} };
+    const base = { live: live([item({})], [{ id: "c1", status: "review", updatedAt: 7 }]), cardApproveBusy: {}, reviewBusy: {}, discardBusy: {} };
     const idle = load(base).reviewQueueMarkup();
-    expect(idle).toContain('<button type="button" class="btn danger sm" data-review-discard="c1">Discard</button>');
+    expect(idle).toContain('<button type="button" class="btn danger sm" data-review-discard="c1" data-card-revision="7">Discard</button>');
     expect(idle).not.toContain("data-review-discard-yes");
 
     const busy = load({ ...base, discardBusy: { c1: true } }).reviewQueueMarkup();
-    expect(busy).toContain('<button type="button" class="btn danger sm" data-review-discard="c1" disabled>Discarding…</button>');
+    expect(busy).toContain('<button type="button" class="btn danger sm" data-review-discard="c1" data-card-revision="7" disabled>Discarding…</button>');
     expect(busy).not.toContain("data-card-approve");
 
     const askBody = "return askDiscardReview;";

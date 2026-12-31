@@ -339,9 +339,10 @@ export function buildWorkflowRunRecordFromBoard(
   manifest: SquadManifest,
   workflow: SquadWorkflow,
   ledger: Ledger,
-  cards: readonly WorkflowBoardCard[],
+  boardCards: readonly WorkflowBoardCard[],
   runNumber?: number,
 ): WorkflowRunRecord | null {
+  const cards = dedupeBoardCards(boardCards);
   const links = [...workflowCardLinks(manifest.id, cards)].filter(([, link]) => link.workflow === workflow.id);
   const targetRun = runNumber ?? links.reduce((latest, [, link]) => Math.max(latest, link.run), 0);
   const runLinks = links.filter(([, link]) => link.run === targetRun);

@@ -32,6 +32,21 @@ describe("the danger dialog", () => {
 });
 
 describe("destructive actions ask in the danger dialog and act only on its red button", () => {
+  it("confirms workflow branch deletion against the same card revision", async () => {
+    const seen = await both((confirmDanger, acted) => load(["cancelCard"], {
+      SNAPSHOT: { nonce: "n", squad: { id: "crew" } }, state: { cardCancelBusy: {} }, confirmDanger,
+      render() {}, poll() {},
+      post: async (_path: string, body: { args: { confirm?: boolean } }) => {
+        acted.push(body.args);
+        return body.args.confirm ? { ok: true, decisionSent: true } : { ok: false, discardConfirmationRequired: true };
+      },
+      toast() {},
+    })("gate", false, 12));
+    expect(seen[0].asked).toEqual([expect.objectContaining({ message: expect.stringContaining("worktrees and unmerged commits") })]);
+    expect(seen[0].acted).toEqual([{ cardId: "gate", expectedUpdatedAt: 12 }]);
+    expect(seen[1].acted).toEqual([{ cardId: "gate", expectedUpdatedAt: 12 }, { cardId: "gate", expectedUpdatedAt: 12, confirm: true }]);
+  });
+
   it("Disband squad, for the squad it asked about", async () => {
     const SNAPSHOT = { squad: { id: "crew" } };
     const seen = await both((confirmDanger, acted) =>
