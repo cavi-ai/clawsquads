@@ -192,6 +192,7 @@ export type GuardDenialPort = {
 
 export type WorkflowApprovalPort = {
   recordWorkflowApproval(row: Omit<LedgerWorkflowApproval, "id">): void;
+  deleteWorkflowApproval(row: Omit<LedgerWorkflowApproval, "id">): void;
   /** Oldest first. */
   listWorkflowApprovals(filter: { squad: string; workflow?: string; run?: number }): LedgerWorkflowApproval[];
 };

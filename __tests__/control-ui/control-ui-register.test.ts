@@ -418,6 +418,41 @@ describe("registerControlUiPanel", () => {
     }]);
   });
 
+  it("sanitizes uncaught errors inside saveSquadEdit, logs them, and mints a fresh nonce", async () => {
+    const registry = one();
+    const cause = "Could not read /srv/openclaw/config.json";
+    let readFails = false;
+    const { routes, logged } = harness(registry, {
+      readHostConfig: () => {
+        if (readFails) throw new Error(cause);
+        return {};
+      },
+    });
+    const page = fakeRes();
+    await routes.find((route) => route.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), page.io);
+    const { nonce, manifestDigest } = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const post = routes.find((route) => route.path === PANEL_MANIFEST_PATH)!;
+    const save = async (nonce: string) => {
+      const { res, io } = fakeRes();
+      await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+        nonce, squad: "squad-alpha", baseDigest: manifestDigest, manifest: manifest(),
+      })), io);
+      return res;
+    };
+    readFails = true;
+    const res = await save(nonce);
+    expect(res.statusCode).toBe(500);
+    const body = JSON.parse(res.body);
+    expect(body).toEqual({
+      ok: false, errors: ["The squad changes were not saved: an internal error stopped it. The gateway log has the detail."],
+      nonce: expect.any(String),
+    });
+    expect(logged.join(" ")).toContain("The squad changes were not saved: " + cause);
+    expect(body.nonce).not.toBe(nonce);
+    expect((await save(nonce)).statusCode).toBe(401);
+    expect((await save(body.nonce)).statusCode).toBe(500);
+  });
+
   it("?avatar= 200s bytes with headers, gates on the token cross-site, and reports unknown/none", async () => {
     const { routes } = harness(one(), {
       archetypes: async () => [],

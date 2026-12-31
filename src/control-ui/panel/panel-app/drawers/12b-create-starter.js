@@ -176,6 +176,9 @@ function upSquadId(up, result) {
 export async function startUp() {
   var up = state.up;
   if (!upCanStart(up)) return;
+  var squadId = SNAPSHOT.squad?.id;
+  var resultSquadId = up.proposalId ? up.squadId : squadId;
+  function stale() { return state.up !== up; }
   up.phase = "running";
   up.error = "";
   up.failedId = "";
@@ -183,8 +186,8 @@ export async function startUp() {
   up.of = 0;
   render();
   var req = upRequest(up, true);
-  var body = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: req.action, args: req.args, async: true }, "welcome");
-  if (state.up !== up) return;
+  var body = await post(location.pathname + "/action", { nonce: SNAPSHOT.nonce, action: req.action, args: req.args, async: true }, "welcome", stale);
+  if (stale()) return;
   clearErrors();
   if (!body || !body.ok) {
     up.phase = "plan";
@@ -193,9 +196,9 @@ export async function startUp() {
     return;
   }
   var job = body.jobId
-    ? await waitJob(body.jobId, "", function (j) { up.step = j.step || 0; up.of = j.of || 0; render(); })
+    ? await waitJob(body.jobId, "", function (j) { up.step = j.step || 0; up.of = j.of || 0; render(); }, squadId, req.action, stale, resultSquadId)
     : { state: "done", result: body };
-  if (state.up !== up) return;
+  if (!job || stale()) return;
   var result = job.result && typeof job.result === "object" ? job.result : {};
   if (result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state !== "done") {

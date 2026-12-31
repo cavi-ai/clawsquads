@@ -70,6 +70,8 @@ export type SquadGatewayMethodDeps = {
   getLive?: (manifest: SquadManifest) => Promise<LiveData>;
   getLiveCached?: (manifest: SquadManifest) => LiveData | undefined;
   expireLive: (manifest: SquadManifest) => void;
+  expireWorkshop?: (squadId: string) => void;
+  expireAgentSkills?: (agentId: string) => void;
   createCard: typeof createSquadCard;
   createLinkedCard: typeof createSquadCard;
   upsertBoard: typeof upsertBoard;
@@ -540,7 +542,14 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     if (!squadId || !gradeId || !suggestionId || (decision !== "apply" && decision !== "dismiss")) {
       throw invalid("squadId, gradeId, suggestionId, and decision (apply|dismiss) are required");
     }
-    return accepted(await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision }));
+    const result = await runPanelAction(panelDepsFor(deps, squad(squadId)), "grade-suggestion", { gradeId, suggestionId, decision });
+    if (result.ok) {
+      if (result.kind === "skill_patch" && typeof result.member === "string" && result.member.trim()) {
+        deps.expireAgentSkills?.(result.member.trim());
+      }
+      deps.expireWorkshop?.(squadId);
+    }
+    return accepted(result);
   });
 
   method("clawsquads.card.assign", "operator.write", async (params, authorize) => {

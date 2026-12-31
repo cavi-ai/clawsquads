@@ -182,6 +182,25 @@ describe("Bug C6: cardAssigneeGoneReason and advance-hook stale/orphan guards", 
     expect(dispatchCalls.map((c) => c.method)).toEqual(["workboard.cards.list", "workboard.cards.start", "workboard.cards.start"]);
     expect(dispatchCalls.slice(1).map((c) => c.params)).toEqual([{ id: "c-todo-ok" }, { id: "c-backlog-ok" }]);
   });
+
+  it("does not dispatch a child card whose done parent is archived", async () => {
+    const squad = makeManifest();
+    const boardCards = [
+      { id: "c-stale", status: "todo", agentId: "dev", updatedAt: 1, labels: ["clawsquads:rev:deadbeef0000"], metadata: { automation: { idempotencyKey: workflowCardKey(squad.id, "ship", 1, "plan") } } },
+      { id: "c-parent-archived", status: "done", agentId: "lead", updatedAt: 1, metadata: { archivedAt: 123 } },
+      { id: "c-child-wait", status: "todo", agentId: "dev", updatedAt: 1, parents: ["c-parent-archived"] },
+    ];
+    const started: unknown[] = [];
+    const dispatchGateway = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "workboard.cards.list") return { cards: boardCards };
+      if (method === "workboard.cards.start") started.push(params);
+      return {};
+    });
+    const { deps } = harness({ callGateway: dispatchGateway as unknown as GatewayRpcCaller, readHostConfig: () => configWithoutGhost }, squad);
+    const res = await runDispatch(deps, squad, { confirm: true });
+    expect(res).toMatchObject({ ok: true, started: 0 });
+    expect(started).toEqual([]);
+  });
 });
 
 describe("Bug C6 + C1: internal-board-store direct enforcement and non-looping quarantine", () => {

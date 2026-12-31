@@ -123,7 +123,9 @@ function clipBodyScan(limits: ClipBodyLimits) {
   }
 
   function endFile(current: FileData): Refusal | undefined {
-    if (current.escape !== 0) return notBase64(current);
+    if (current.escape !== 0 || (current.padding > 0 && (current.carry.length + current.padding) % 4 !== 0)) {
+      return notBase64(current);
+    }
     const refused = current.carry ? add(current, Buffer.from(current.carry, "base64")) : undefined;
     if (refused) return refused;
     decoded.set(current.index, current.bytes.toBuffer());

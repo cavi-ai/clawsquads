@@ -387,7 +387,7 @@ describe("squad_assign: parents / idempotencyKey (Lobster pipeline steps)", () =
       .mockResolvedValueOnce(ok('{"card":{"id":"card-2"}}'))
       .mockResolvedValueOnce(ok('{"board":{"id":"squad-alpha","name":"squad-alpha"}}'));
     const t = tools(manifest(), run);
-    await t.call("squad_assign", { member: "member-two", task: "build", parents: ["card-1"] });
+    await t.call("squad_assign", { member: " member-two ", task: "build", parents: ["card-1"] });
     expect(run.mock.calls[0]![0]).toEqual(
       workboardCreateCardCallArgs({ title: "build", agentId: "member-two", boardId: "squad-alpha", priority: "normal", parents: ["card-1"] }),
     );

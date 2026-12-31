@@ -207,6 +207,15 @@ describe("openshell-policy", () => {
     expect(() => selectOpenShellSandboxes([target, { ...target, sessionKey: "agent:other:main" }], policies, filter)).toThrow("conflicting scope");
   });
 
+  it.each([{}, { memberId: "scout" }])("refuses a selected name shared by a scope-less record with filter %j", (filter) => {
+    const policies = generateSquadOpenShellPolicies(manifest());
+    const target = { containerName: "sbx-1", backendId: "openshell", running: true, sessionKey: "agent:scout:main" };
+    const unknown = { containerName: target.containerName, backendId: "openshell", running: true };
+    expect(() => selectOpenShellSandboxes([target, unknown], policies, filter)).toThrow("conflicting scope");
+    expect(() => selectOpenShellSandboxes([unknown, target], policies, filter)).toThrow("conflicting scope");
+    expect([...selectOpenShellSandboxes([target, { ...unknown, containerName: "unrelated" }], policies, filter).keys()]).toEqual(["sbx-1"]);
+  });
+
   it("lints generated deny-all, preset, and merged policies against real openshell CLI when installed", async () => {
     const m = manifest();
     const merged = generateMergedSquadOpenShellPolicy(m);
@@ -235,6 +244,7 @@ describe("openshell-policy", () => {
         stdout: JSON.stringify({
           containers: [
             { containerName: "sbx-scout", backendId: "openshell", sessionKey: "agent:scout:main", running: true },
+            { containerName: "sbx-no-scope", backendId: "openshell", running: true },
             { containerName: "sbx-scout-idle", backendId: "openshell", sessionKey: "agent:scout:old", running: false },
             { containerName: "sbx-atlas", backendId: "openshell", sessionKey: "agent:atlas", running: true },
             { containerName: "sbx-docker", backendId: "docker", sessionKey: "agent:atlas:main" },

@@ -392,8 +392,7 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       try {
         return await saveSquadEdit(ctx, res, cors, entry.id, parsed);
       } catch (error) {
-        json(res, 500, cors, { ok: false, errors: [formatErrorMessage(error)], nonce: nonces.mint(scope()) });
-        return true;
+        return answerFailure(res, cors, ctx.warn, "The squad changes were not saved", error, { nonce: nonces.mint(scope()) });
       }
     });
   };

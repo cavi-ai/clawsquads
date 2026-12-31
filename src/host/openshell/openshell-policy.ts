@@ -250,17 +250,21 @@ export function selectOpenShellSandboxes(
   filter: { sandboxName?: string; memberId?: string } = {},
 ): Map<string, MemberOpenShellPolicy> {
   const targets = new Map<string, MemberOpenShellPolicy>();
-  const scopes = new Map<string, string>();
+  const scopes = new Map<string, string | undefined>();
   const conflicts = new Set<string>();
   for (const entry of entries) {
     // The native backend registers the runtime before the first tool creates it.
     if (entry?.backendId !== "openshell" || entry.running === false) continue;
-    const { containerName: name, sessionKey: key } = entry;
+    const { containerName: name, sessionKey } = entry;
     if (filter.sandboxName && name !== filter.sandboxName) continue;
-    if (typeof key !== "string" || !key) throw new Error("OpenShell sandbox has no registry scope");
+    const key = typeof sessionKey === "string" && sessionKey ? sessionKey : undefined;
     if (typeof name === "string") {
       if (scopes.has(name) && scopes.get(name) !== key) conflicts.add(name);
       scopes.set(name, key);
+    }
+    if (!key) {
+      if (filter.sandboxName) throw new Error("OpenShell sandbox has no registry scope");
+      continue;
     }
     const owner = policies.find(({ agentId }) => key === `agent:${agentId}` || key.startsWith(`agent:${agentId}:`));
     if (!owner || (filter.memberId && filter.memberId !== owner.memberId)) continue;

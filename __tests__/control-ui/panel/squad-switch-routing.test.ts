@@ -58,6 +58,116 @@ describe("enterSquad", () => {
   });
 });
 
+describe("squad actions", () => {
+  it.each([
+    ["runReview", "reviewBusy", "review-run"],
+    ["discardReview", "discardBusy", "review-discard"],
+    ["sendDiffComments", "diffSendBusy", "card-return"],
+    ["runHistoryBump", "historyBusy", "manifest-bump"],
+  ])("ignores an old %s reply after switching away and back", async (run, busyKey, action) => {
+    const tab = squadTab("alpha", { manifestDigest: "original" });
+    const first = Promise.withResolvers<unknown>();
+    const second = Promise.withResolvers<unknown>();
+    const sent: unknown[] = [];
+    tab.toast = () => {};
+    tab.fetch = async (_url: string, init: RequestInit) => {
+      const reply = sent.length === 0 ? first : second;
+      sent.push(JSON.parse(String(init.body)).action);
+      return { status: 200, json: () => reply.promise };
+    };
+    const id = "card-1";
+    const start = () => {
+      tab.state.diffView = { cardId: id, diff: { revision: "rev" } };
+      tab.state.diffNotes[id] = [{ revision: "rev", file: "file.ts", body: "Update this" }];
+      return tab[run](action === "manifest-bump" ? "patch" : id) as Promise<void>;
+    };
+    const busy = () => Boolean(action.startsWith("review-") ? tab.state[busyKey][id] : tab.state[busyKey]);
+    const old = start();
+    tab.replaceSnapshot(squadSnapshot("beta"));
+    tab.enterSquad();
+    tab.replaceSnapshot(squadSnapshot("alpha", { manifestDigest: "fresh" }));
+    tab.enterSquad();
+    const current = start();
+    first.resolve({ ok: true, snapshot: squadSnapshot("alpha", { manifestDigest: "old" }) });
+    await old;
+    expect(tab.SNAPSHOT.manifestDigest).toBe("fresh");
+    expect(busy()).toBe(true);
+    expect(sent).toEqual([action, action]);
+
+    second.resolve({ ok: true, to: "1.0.1" });
+    await current;
+    expect(busy()).toBe(false);
+  });
+
+  it("leaves a new review active when an old resumed review completes", async () => {
+    const tab = squadTab();
+    const waiting = Promise.withResolvers<void>();
+    const job = Promise.withResolvers<unknown>();
+    const request = Promise.withResolvers<unknown>();
+    tab.toast = () => {};
+    tab.sleepMs = () => { waiting.resolve(); return Promise.resolve(); };
+    tab.state.jobRef = "old.review-run";
+    const args = { cardId: "card-1" };
+    let reads = 0;
+    tab.fetch = async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return { status: 200, json: () => request.promise };
+      const body = ++reads === 1 ? { id: "old", action: "review-run", state: "running", args } : job.promise;
+      return { status: 200, json: async () => body };
+    };
+    const resumed = tab.resumeJob();
+    await waiting.promise;
+    expect(tab.state.reviewBusy[args.cardId]).toBeTruthy();
+    tab.replaceSnapshot(squadSnapshot("beta"));
+    tab.enterSquad();
+    tab.replaceSnapshot(squadSnapshot("alpha", { manifestDigest: "fresh" }));
+    tab.enterSquad();
+    const current = tab.runReview(args.cardId);
+    job.resolve({ id: "old", action: "review-run", state: "done", args, result: { snapshot: squadSnapshot("alpha") } });
+    await resumed;
+    expect(tab.SNAPSHOT.manifestDigest).toBe("fresh");
+    expect(tab.state.reviewBusy[args.cardId]).toBeTruthy();
+    request.resolve({ ok: true });
+    await current;
+    expect(tab.state.reviewBusy[args.cardId]).toBeUndefined();
+  });
+
+  it.each(["beta", "gamma"])("validates a proposal for beta whose job returns %s", async (resultSquad) => {
+    const tab = squadTab();
+    const up = { proposalId: "proposal-1", squadId: "beta", phase: "plan", plan: {} };
+    tab.state.up = up;
+    tab.toast = () => {};
+    tab.announceSquadReady = () => {};
+    const reads: string[] = [];
+    tab.fetch = async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toMatchObject({
+          squad: "alpha", action: "squad-proposal-approve", args: { id: "proposal-1", confirm: true },
+        });
+        return { status: 202, json: async () => ({ ok: true, jobId: "start-job" }) };
+      }
+      reads.push(url);
+      if (url.includes("?job=")) {
+        return { status: 200, json: async () => ({
+          id: "start-job", action: "squad-proposal-approve", state: "done",
+          result: { squad: resultSquad, snapshot: squadSnapshot(resultSquad) },
+        }) };
+      }
+      return { ok: true, status: 200, json: async () => squadSnapshot("beta") };
+    };
+    await tab.startUp();
+    expect(reads[0]).toContain("?job=start-job&squad=alpha");
+    if (resultSquad === "beta") {
+      expect(reads[1]).toContain("?snapshot=1&squad=beta");
+      expect(tab.SNAPSHOT.squad.id).toBe("beta");
+      expect(tab.state.up).toBeNull();
+    } else {
+      expect(reads).toHaveLength(1);
+      expect(tab.SNAPSHOT.squad.id).toBe("alpha");
+      expect(up).toMatchObject({ phase: "failed", error: "The gateway returned a different job or squad." });
+    }
+  });
+});
+
 describe("fetchDiscoverEphemerals", () => {
   function scanTab() {
     const tab = squadTab();

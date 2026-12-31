@@ -19,15 +19,23 @@ export const WORKFLOW_APPROVALS_DDL = `
         CREATE INDEX IF NOT EXISTS idx_workflow_approvals_step ON workflow_approvals(squad, workflow, run, step, at);
 `;
 
+function approvalRowId(row: Omit<LedgerWorkflowApproval, "id">): string {
+  return sha256([row.squad, row.workflow, row.run, row.step, row.decision, row.via, row.requested_by, row.at, row.binding].join("|"));
+}
+
 export function workflowApprovalPort(connect: LedgerConnection): WorkflowApprovalPort {
   const recordWorkflowApproval: WorkflowApprovalPort["recordWorkflowApproval"] = (row) => withLedger(connect, undefined, (handle) => {
-    const id = sha256([row.squad, row.workflow, row.run, row.step, row.decision, row.via, row.requested_by, row.at, row.binding].join("|"));
+    const id = approvalRowId(row);
     handle
       .prepare(
         `INSERT OR IGNORE INTO workflow_approvals (id, squad, workflow, run, step, decision, via, requested_by, at, binding)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, row.squad, row.workflow, row.run, row.step, row.decision, row.via, row.requested_by, row.at, row.binding ?? null);
+  });
+
+  const deleteWorkflowApproval: WorkflowApprovalPort["deleteWorkflowApproval"] = (row) => withLedger(connect, undefined, (handle) => {
+    handle.prepare("DELETE FROM workflow_approvals WHERE id = ?").run(approvalRowId(row));
   });
 
   const listWorkflowApprovals: WorkflowApprovalPort["listWorkflowApprovals"] = (filter) => withLedger(connect, [], (handle) => {
@@ -45,5 +53,5 @@ export function workflowApprovalPort(connect: LedgerConnection): WorkflowApprova
     return (handle.prepare(sql).all(...params) as LedgerWorkflowApproval[]).map((row) => ({ ...row }));
   });
 
-  return { recordWorkflowApproval, listWorkflowApprovals };
+  return { recordWorkflowApproval, deleteWorkflowApproval, listWorkflowApprovals };
 }

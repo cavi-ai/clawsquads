@@ -68,9 +68,12 @@ export function reviewQueueMarkup() {
 /** Asks for the isolated review of one card's branch, then reloads the queue. */
 export async function runReview(cardId) {
   if (state.reviewBusy[cardId]) return;
-  state.reviewBusy[cardId] = true;
+  var request = Symbol();
+  state.reviewBusy[cardId] = request;
+  function stale() { return state.reviewBusy[cardId] !== request; }
   render();
-  await postJob("review-run", { cardId: cardId }, "review:" + cardId, "work");
+  await postJob("review-run", { cardId: cardId }, "review:" + cardId, "work", stale);
+  if (stale()) return;
   delete state.reviewBusy[cardId];
   render();
   void poll();
@@ -90,9 +93,12 @@ export function askDiscardReview(cardId) {
 /** Throws away one card's branch once the operator said yes, then reloads the queue. */
 async function discardReview(cardId) {
   if (state.discardBusy[cardId]) return;
-  state.discardBusy[cardId] = true;
+  var request = Symbol();
+  state.discardBusy[cardId] = request;
+  function stale() { return state.discardBusy[cardId] !== request; }
   render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "review-discard", args: { cardId: cardId, confirm: true } }, "work");
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "review-discard", args: { cardId: cardId, confirm: true } }, "work", stale);
+  if (stale()) return;
   delete state.discardBusy[cardId];
   if (body && body.ok) toast("Branch discarded.", "ok");
   render();

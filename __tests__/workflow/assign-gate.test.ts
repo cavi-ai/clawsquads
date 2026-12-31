@@ -75,9 +75,10 @@ describe("workflow assign gate", () => {
     expect(await call(release)).toEqual({ block: true, blockReason: "Release waits on: plan. It can be approved when they are done." });
   });
 
-  it("asks for approval, records allow-once, then lets the same call through", async () => {
+  it.each(["lead", " lead "])("asks for approval for %j, records allow-once, then lets the same call through", async (member) => {
     const { call, ledger } = await gate();
-    const asked = await call(release);
+    const assignment = { ...release, member };
+    const asked = await call(assignment);
     expect(asked!.requireApproval).toMatchObject({
       title: "Approve: release",
       description: "crew · ship · Run 1. Approve once to release this step.",
@@ -89,7 +90,7 @@ describe("workflow assign gate", () => {
     await asked!.requireApproval!.onResolution("allow-once");
     await asked!.requireApproval!.onResolution("deny");
     expect(rows(ledger)).toEqual([expect.objectContaining({ run: 1, step: "release", decision: "approved", via: "prompt", requested_by: "lead", at: 7 })]);
-    expect(await call(release)).toBeUndefined();
+    expect(await call(assignment)).toBeUndefined();
   });
 
   it("records a denial and asks again", async () => {

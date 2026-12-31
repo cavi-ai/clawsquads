@@ -98,10 +98,13 @@ function toggleHistoryDiff(rev) {
 /** Posts one change to the manifest with the digest of the manifest the page holds, then reads the changes again; the gateway refuses it when the squad changed after this page read it. */
 function runHistoryWrite(action, args, done, baseDigest) {
   if (state.historyBusy) return Promise.resolve();
-  state.historyBusy = true;
+  var request = Symbol();
+  state.historyBusy = request;
+  function stale() { return state.historyBusy !== request; }
   render();
   args.baseDigest = baseDigest === undefined ? SNAPSHOT.manifestDigest : baseDigest;
-  return post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args }, "drawer").then(function (result) {
+  return post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: action, args: args }, "drawer", stale).then(function (result) {
+    if (stale()) return;
     state.historyBusy = false;
     var ok = !!(result && result.ok);
     if (ok) {

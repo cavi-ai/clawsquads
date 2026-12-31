@@ -122,9 +122,12 @@ async function sendDiffComments(cardId) {
   if (!notes.length || state.diffSendBusy || !view || view.cardId !== cardId || !view.diff) return;
   var revision = view.diff.revision;
   if (notes.some(function (note) { return note.revision !== revision; })) return;
-  state.diffSendBusy = true;
+  var request = Symbol();
+  state.diffSendBusy = request;
+  function stale() { return state.diffSendBusy !== request; }
   render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-return", args: { cardId: cardId, comments: notes, diffRevision: revision } }, "work");
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-return", args: { cardId: cardId, comments: notes, diffRevision: revision } }, "work", stale);
+  if (stale()) return;
   state.diffSendBusy = false;
   if (body && body.ok) {
     delete state.diffNotes[cardId];
