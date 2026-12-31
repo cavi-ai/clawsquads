@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createNonceStore } from "../../../src/control-ui/data/stores/nonce-store.js";
 
 describe("createNonceStore", () => {
@@ -53,6 +53,21 @@ describe("createNonceStore", () => {
     expect(s.peek("k", nonAscii)).toBe(false);
     expect(s.consume("k", nonAscii)).toBe(false);
     expect(s.consume("k", minted)).toBe(true);
+  });
+
+  it("rejects oversized input without encoding it", () => {
+    const store = createNonceStore();
+    const valid = store.mint("k");
+    const oversized = "a".repeat(256 * 1024);
+    const encode = vi.spyOn(Buffer, "from");
+    try {
+      expect(store.peek("k", oversized)).toBe(false);
+      expect(store.consume("k", oversized)).toBe(false);
+      expect(encode.mock.calls.some(([input]) => input === oversized)).toBe(false);
+    } finally {
+      encode.mockRestore();
+    }
+    expect(store.consume("k", valid)).toBe(true);
   });
 
   describe("peek", () => {

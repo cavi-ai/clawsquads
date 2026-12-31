@@ -492,7 +492,7 @@ function markCampSeen() {
 
 export async function poll() {
   // Nothing configured means there is no manifest for ?live=1 to report on.
-  if (SNAPSHOT.configured === false || state.stale) return;
+  if (SNAPSHOT.configured === false || state.stale || state.squadUnavailable) return;
   var squad = SNAPSHOT.squad;
   var request = ++state.liveRequest;
   var live;
@@ -513,7 +513,7 @@ export async function poll() {
     error = live.reason || "This squad is no longer available.";
     if (Array.isArray(live.squads)) SNAPSHOT.squads = live.squads;
     state.live = null;
-    state.stale = true;
+    state.squadUnavailable = true;
     stopPollTimer();
   }
   state.liveError = error;

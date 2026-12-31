@@ -18,14 +18,11 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 it("checks shipped Markdown on pull requests without running ordinary documentation changes", () => {
   const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
   expect(Object.keys(workflow.on)).toEqual(["pull_request"]);
-  const ignored = workflow.on.pull_request["paths-ignore"] as string[];
+  expect(workflow.on.pull_request).not.toHaveProperty("paths-ignore");
+  const paths = workflow.on.pull_request.paths as string[];
   const runs = (files: string[]) => files.some((file) => {
-    let skip = false;
-    for (const pattern of ignored) {
-      if (pattern.startsWith("!")) { if (path.matchesGlob(file, pattern.slice(1))) skip = false; }
-      else if (path.matchesGlob(file, pattern)) skip = true;
-    }
-    return !skip;
+    const match = paths.findLast((pattern) => path.matchesGlob(file, pattern.startsWith("!") ? pattern.slice(1) : pattern));
+    return match !== undefined && !match.startsWith("!");
   });
   expect(runs(["README.md", "CHANGELOG.md", "LICENSE"])).toBe(false);
   expect(runs(["docs/guide.md", "docs/images/flow.png", "AGENTS.md"])).toBe(false);

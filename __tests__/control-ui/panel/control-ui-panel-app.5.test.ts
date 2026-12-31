@@ -206,6 +206,31 @@ describe("expired read token", () => {
   });
 });
 describe("enterSquad", () => {
+  it("stops polling a removed squad and loads live data after switching", async () => {
+    const next = configuredSnap("beta", "Beta Squad");
+    const live = { at: Date.now(), gateway: { ok: true, data: {} }, cards: { ok: true, data: { list: [], byMember: {} } }, usage: { ok: false } };
+    const liveReads: string[] = [];
+    const tab = configuredTab(configuredSnap(), {
+      fetch: async (url: string) => {
+        if (url.includes("?snapshot=1")) return { ok: true, json: async () => next };
+        if (url.includes("?live=1")) {
+          liveReads.push(url);
+          return { ok: true, json: async () => url.includes("squad=alpha")
+            ? { configured: false, reason: "Squad removed", squads: next.squads }
+            : live };
+        }
+        return { ok: false, status: 404 };
+      },
+    });
+    await tab.poll();
+    expect(tab.state.liveError).toBe("Squad removed");
+    await tab.poll();
+    expect(liveReads).toHaveLength(1);
+    await tab.switchSquad("beta");
+    expect(liveReads).toEqual([expect.stringContaining("squad=alpha"), expect.stringContaining("squad=beta")]);
+    await vi.waitFor(() => expect(tab.state.live).toMatchObject(live));
+  });
+
   it("is the one path both a switch and a create take after the snapshot swap", async () => {
     const polledUrls: string[] = [];
     const nextSnap = configuredSnap("beta", "Beta Squad");

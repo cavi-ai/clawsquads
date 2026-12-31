@@ -111,7 +111,7 @@ export async function pollTick() {
   } finally {
     POLL_IN_FLIGHT = false;
   }
-  if (state.stale || state.view === "#library" || (typeof document !== "undefined" && document.hidden)) return;
+  if (state.stale || state.squadUnavailable || state.view === "#library" || (typeof document !== "undefined" && document.hidden)) return;
   POLL_TIMER = setTimeout(pollTick, pollDelay(state.live, false, state.staleReads));
 }
 /** Navigation to the Library pauses the live timer. Other views resume the normal cadence. */
@@ -119,7 +119,7 @@ export function syncLibraryLivePoll() {
   if (state.view === "#library") {
     clearTimeout(POLL_TIMER);
     POLL_TIMER = 0;
-  } else if (!POLL_TIMER && !POLL_IN_FLIGHT && !state.stale && !document.hidden) {
+  } else if (!POLL_TIMER && !POLL_IN_FLIGHT && !state.stale && !state.squadUnavailable && !document.hidden) {
     POLL_TIMER = setTimeout(pollTick, pollDelay(state.live, false, state.staleReads));
   }
 }

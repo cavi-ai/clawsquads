@@ -25,6 +25,7 @@ export function createNonceStore(o: { ttlMs?: number; max?: number; now?: () => 
     return list;
   };
   const matches = (expected: string, actual: string) => {
+    if (expected.length !== actual.length) return false;
     const a = Buffer.from(expected);
     const b = Buffer.from(actual);
     return a.length === b.length && timingSafeEqual(a, b);

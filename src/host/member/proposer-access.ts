@@ -1,16 +1,16 @@
 // Whether the host's tool policy lets an agent call a set of this plugin's tools, and the grant that makes it so.
 import { PROPOSER_TOOLS } from "../../squad/squad-tools.js";
+import { matchesTool } from "../../squad/member-tool-policy.js";
 import { agentEntry, effectiveSandboxPolicy, hostSandboxFacts, sandboxToolsAllowed } from "../host-sandbox.js";
 import { asRecord } from "../../values.js";
 
 export type ProposerAccess = { ready: boolean; missing: string[]; blockedByGlobal?: true; blockedByDeny?: true };
 
-/** A list entry covers a tool by its name, this plugin's id, the plugin group or the wildcard. */
-const COVERING_ENTRIES = ["clawsquads", "group:plugins", "*"];
+const COVERING_ENTRIES = ["clawsquads", "group:plugins"];
 const PLUGIN_EXCLUDING_PROFILES: ReadonlySet<unknown> = new Set(["minimal", "coding", "messaging"]);
 
 function covers(list: unknown, tool: string): boolean {
-  return Array.isArray(list) && list.some((entry) => entry === tool || COVERING_ENTRIES.includes(entry as string));
+  return Array.isArray(list) && (matchesTool(list, tool) || list.some((entry) => COVERING_ENTRIES.includes(entry)));
 }
 
 /** The tool policy a sandboxed agent's calls also pass. */
@@ -58,7 +58,7 @@ export function proposerAccess(hostConfig: unknown, agentId: string): ProposerAc
   return toolAccess(hostConfig, agentId, PROPOSER_TOOLS);
 }
 
-/** Whether a deny list names squad_propose, this plugin, the plugin group or every tool for this agent. */
+/** Whether the agent's effective deny rules cover squad_propose. */
 export function proposalDenied(
   hostConfig: unknown,
   agentId: string,

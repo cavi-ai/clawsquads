@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH, syncDoctorFields } from "../../src/control-ui/register.js";
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
+import { listEphemeralBackings } from "../../src/profiles/ephemeral/ephemeral-backing.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
@@ -334,6 +335,48 @@ describe("registerControlUiPanel: skin draft save (panel/manifest route)", () =>
     expect(retry).toMatchObject({ status: 200, body: { ok: true } });
     expect(attempts).toBe(2);
     expect(name).toBe("Atlas");
+  });
+
+  it("reports a backed profile identity failure and syncs it on the same save retry", async () => {
+    const profile = { id: "probe", purpose: "Review drafts", isolation: "backing" as const, tools: { allow: ["read"] }, identity: { name: "Original" } };
+    const m = { ...await tempManifest(), ephemerals: [profile] };
+    const squadsDir = path.join(path.dirname(m.privateRoot), "squads");
+    const manifestPath = path.join(squadsDir, m.id, "squad.json");
+    await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+    await fs.writeFile(manifestPath, JSON.stringify(m));
+    const [backing] = listEphemeralBackings(m);
+    const agent = { workspace: backing!.workspace, identity: { name: "Original" } };
+    const host = { agents: { entries: { [backing!.agentId]: agent } } };
+    let attempts = 0;
+    const { routes } = harness(createSquadRegistry({ squadsDir }), {
+      readHostConfig: () => host,
+      mutateConfig: async ({ mutate }) => {
+        if (++attempts === 1) throw new Error("host write refused");
+        await mutate(host);
+        return {} as never;
+      },
+      run: doctorHostStub,
+    });
+    const get = routes.find((route) => route.path === PANEL_PATH)!;
+    const post = routes.find((route) => route.path === PANEL_MANIFEST_PATH)!;
+    const initial = fakeRes();
+    await get.handler(req("GET", PANEL_PATH), initial.io);
+    const snapshot = JSON.parse(initial.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
+    const manifest = { ...m, ephemerals: [{ ...profile, identity: { name: "Atlas" } }] };
+    const save = async (nonce: string, baseDigest: string) => {
+      const response = fakeRes();
+      await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+        nonce, baseDigest, squad: m.id, manifest, editMember: profile.id,
+      })), response.io);
+      return { status: response.res.statusCode, body: JSON.parse(response.res.body) };
+    };
+
+    const failed = await save(snapshot.nonce, snapshot.manifestDigest);
+    expect(failed).toMatchObject({ status: 502, body: { ok: false, code: "identity-sync", errors: expect.arrayContaining([expect.stringContaining("host write refused")]) } });
+    expect(JSON.parse(await fs.readFile(manifestPath, "utf8")).ephemerals[0].identity.name).toBe("Atlas");
+    expect(agent.identity.name).toBe("Original");
+    expect(await save(failed.body.nonce, failed.body.snapshot.manifestDigest)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(agent.identity.name).toBe("Atlas");
   });
 
   it("writes a valid skinDraft to resolveSkinsUserDir and accepts a ui.skin referencing it in the same request", async () => {

@@ -22,7 +22,9 @@ import { readSquadManifest, SquadManifestError } from "../../src/manifest/squad-
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { unifiedDiff } from "../../src/manifest/text-diff.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
+import { createInternalBoardPort } from "../../src/workboard/internal-board-store.js";
 import { createWorkflowApplier } from "../../src/workflow/workflow-apply.js";
+import { restoreWithWorkflowScheduleCleanup } from "../../src/workflow/workflow-schedules.js";
 import { cliWorkboardPort } from "../../src/host/host-port.js";
 import { workshopRun } from "../helpers/workshop-fixture.js";
 
@@ -58,6 +60,27 @@ const probe = (purpose: string) => ({ ephemerals: [{ id: "probe", purpose }] });
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 
 describe("manifest history", () => {
+  it("refuses schedule cleanup for a restore planned from a superseded manifest", async () => {
+    const { squadsDir, manifestPath, read } = await home();
+    await writeManifestAtomic(manifestPath, m());
+    const scheduled = m({ workflows: [{ id: "wf", steps: [{ id: "s1", title: "Step 1", runner: "scout" }] }] });
+    await writeManifestAtomic(manifestPath, scheduled);
+    const newer = { ...scheduled, name: "Concurrent edit" };
+    const workboard = createInternalBoardPort({ run: workshopRun, stateDir: path.join(squadsDir, "boards"), readOnly: true });
+    const commands: string[][] = [];
+    const restore = restoreWithWorkflowScheduleCleanup(async (args) => {
+      commands.push(args);
+      return { code: 0, stdout: '{"jobs":[]}', stderr: "" };
+    }, manifestPath, 1, async (change) => {
+      await writeManifestAtomic(manifestPath, newer);
+      return restoreManifestRevision(manifestPath, 1, { ...change, workboard });
+    });
+
+    await expect(restore).rejects.toBeInstanceOf(ManifestConflictError);
+    expect(commands).toEqual([]);
+    expect(await read()).toBe(formatManifest(newer));
+  });
+
   it("rejects a stale voice edit from either file reader", async () => {
     const { manifestPath, squadsDir, read } = await home();
     await writeManifestAtomic(manifestPath, m());

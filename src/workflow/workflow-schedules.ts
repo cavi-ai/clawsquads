@@ -3,7 +3,6 @@ import { resolveStateDir } from "../../api.js";
 import { parseJsonOutput } from "../cli/cli-output.js";
 import { listManifestHistory, readManifestRevision, type ManifestChange } from "../manifest/squad-history.js";
 import { listWorkflows, parseSquadManifest, type SquadManifest } from "../manifest/squad-manifest.js";
-import { manifestReadDigest } from "../manifest/squad-manifest-file-sync.js";
 import { withWriteLock } from "../memory/fact-file.js";
 import type { ClawCommandResult, ClawCommandRunner } from "../runners/claws-add-runner.js";
 import { fail, type Failure } from "../values.js";
@@ -86,11 +85,13 @@ export async function restoreWithWorkflowScheduleCleanup<T>(
   run: ClawCommandRunner,
   manifestPath: string,
   targetRev: number | undefined,
-  restore: (change?: Pick<ManifestChange, "beforeReplace"> & { baseDigest?: string }) => Promise<T>,
+  restore: (change?: Pick<ManifestChange, "beforeReplace" | "baseDigest">) => Promise<T>,
 ): Promise<T> {
-  const current = parseManifestText((await readManifestRevision(manifestPath))?.text);
-  if (!current) return restore();
-  const baseDigest = manifestReadDigest(current);
+  const currentRevision = await readManifestRevision(manifestPath);
+  if (!currentRevision) return restore();
+  const baseDigest = currentRevision.digest;
+  const current = parseManifestText(currentRevision.text);
+  if (!current) return restore({ baseDigest });
   const rev = targetRev ?? (await listManifestHistory(manifestPath)).revisions[0]?.rev;
   if (rev === undefined) return restore({ baseDigest });
   const next = parseManifestText((await readManifestRevision(manifestPath, rev))?.text);
