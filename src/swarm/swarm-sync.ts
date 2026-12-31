@@ -131,7 +131,7 @@ const planSchema = z.object({
   threads: z.array(z.object({ id: z.string(), title: z.string(), goal: z.string(), tasks: z.array(z.string()), domain: z.string().optional() })),
   steps: z.array(z.object({
     id: z.string(), title: z.string(), worker: z.string(), thread: z.string(), needs: z.array(z.string()),
-    approval: z.string().optional(), check: z.string().optional(),
+    launchedBy: z.string().optional(), approval: z.string().optional(), check: z.string().optional(),
   })),
 });
 

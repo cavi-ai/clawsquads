@@ -11,6 +11,7 @@ import {
   type ProfileEffort,
   type SquadEphemeral,
   type SquadManifest,
+  type SquadMemberTools,
   type SquadWorkflow,
   type SquadWorkflowStep,
   type ThinkingLevel,
@@ -38,7 +39,8 @@ export type SwarmWorker = {
   workspace: SwarmWorkspaceMode;
   readOnly: boolean;
   skills: string[];
-  tools: { allow?: string[]; deny?: string[] };
+  /** The receiving harness must enforce this policy when launching the worker. */
+  tools: SquadMemberTools;
   steps: string[];
   inputs: string[];
   outputs: string[];
@@ -49,7 +51,7 @@ export type SwarmWorker = {
   handoffs: string[];
   /** The standing member a profile lane reports back to, as an `@mention`. */
   reportsTo?: string;
-  /** The domain specialist that launches this profile lane, as an `@mention` (omitted when launched by the squad lead). */
+  /** The profile lane's declared specialist owner, as an `@mention`. */
   launchedBy?: string;
   /** Runtime profile lanes owned by a domain specialist that it may launch as helpers. */
   lanes?: string[];
@@ -61,6 +63,8 @@ export type SwarmPlanStep = {
   id: string;
   title: string;
   worker: string;
+  /** The member responsible for launching this delegated step, as an `@mention`. */
+  launchedBy?: string;
   thread: string;
   needs: string[];
   approval?: string;
@@ -90,6 +94,7 @@ export type SwarmProfile = {
   domain?: string;
   memory?: "private";
   runTimeoutSeconds?: number;
+  tools?: SquadMemberTools;
 };
 
 export type SwarmBundle = {
@@ -128,6 +133,9 @@ export function swarmExportRestrictions(manifest: SquadManifest, workflow?: Squa
   return workflow.steps.flatMap((step) => {
     if (step.ephemeralMode === "context") {
       return [`step ${JSON.stringify(step.id)} requires a native workflow engine for its private context consultation`];
+    }
+    if (step.ephemeral && !standing.has(step.runner)) {
+      return [`step ${JSON.stringify(step.id)} needs a standing squad member to launch profile ${JSON.stringify(step.ephemeral)}`];
     }
     const profile = profiles.get(workerOf(step));
     if (!profile) return [];
@@ -192,6 +200,21 @@ function stepTask(step: SquadWorkflowStep): string {
   return parts.join(" ");
 }
 
+function buildWorkerTasks(steps: SquadWorkflowStep[]): Map<string, string[]> {
+  const tasks = new Map<string, string[]>();
+  const add = (name: string, task: string) => tasks.set(name, [...(tasks.get(name) ?? []), task]);
+  for (const step of steps) {
+    const worker = workerOf(step);
+    const delegated = worker !== step.runner;
+    add(worker, stepTask(step) + (delegated ? ` Send the result to launcher @${step.runner}.` : ""));
+    if (delegated) {
+      const needs = step.needs?.length ? ` Waits for: ${step.needs.join(", ")}.` : "";
+      add(step.runner, `[${step.id}] Launch @${worker} for ${JSON.stringify(step.title)}.${needs}`);
+    }
+  }
+  return tasks;
+}
+
 type WorkerDraft = Omit<SwarmWorker, "steps" | "inputs" | "outputs" | "check" | "waitsFor" | "handoffs">;
 
 function baseWorkers(manifest: SquadManifest, used: ReadonlySet<string>, shared: SwarmWorkspaceMode): WorkerDraft[] {
@@ -204,7 +227,7 @@ function baseWorkers(manifest: SquadManifest, used: ReadonlySet<string>, shared:
     workspace: shared,
     readOnly: false,
     skills: [...(member.skills ?? [])],
-    tools: { ...(member.tools?.allow ? { allow: [...member.tools.allow] } : {}), ...(member.tools?.deny ? { deny: [...member.tools.deny] } : {}) },
+    tools: structuredClone(member.tools ?? {}),
   }));
   for (const profile of manifest.ephemerals.filter((entry) => used.has(entry.id))) workers.push(profileWorker(profile, shared));
   return workers;
@@ -225,7 +248,7 @@ function profileWorker(profile: SquadEphemeral, shared: SwarmWorkspaceMode): Wor
     workspace: readOnly ? "inherit" : shared,
     readOnly,
     skills: [...(profile.skills ?? [])],
-    tools: { ...(allow ? { allow: [...allow] } : {}), ...(profile.tools?.deny ? { deny: [...profile.tools.deny] } : {}) },
+    tools: structuredClone(profile.tools ?? {}),
   };
 }
 
@@ -253,20 +276,21 @@ function buildThreads(workflow: SquadWorkflow, manifest: SquadManifest, waves: s
     const id = `wave-${index + 1}`;
     const members = wave.map((stepId) => byId.get(stepId)!);
     for (const step of members) {
+      const worker = workerOf(step);
       steps.push({
-        id: step.id, title: step.title, worker: workerOf(step), thread: id, needs: [...(step.needs ?? [])],
+        id: step.id, title: step.title, worker, thread: id, needs: [...(step.needs ?? [])],
+        ...(worker !== step.runner ? { launchedBy: `@${step.runner}` } : {}),
         ...(step.approval ? { approval: step.approval.prompt } : {}),
         ...(step.check ? { check: step.check } : {}),
       });
     }
     const outputs = unique(members.flatMap((step) => step.outputs ?? []));
-    const workerNames = unique(members.map(workerOf));
-    const wavDomains = unique(workerNames.map((name) => domains.get(name)).filter((domain): domain is string => Boolean(domain)));
+    const wavDomains = unique(members.map((step) => domains.get(workerOf(step))).filter((domain): domain is string => Boolean(domain)));
     return {
       id,
       title: clip(`Wave ${index + 1}: ${members.map((step) => step.title).join(", ")}`, 120),
       goal: clip(outputs.length ? `Produce ${outputs.join(", ")}` : `Complete ${members.map((step) => step.title).join(", ")}`, 240),
-      tasks: workerNames,
+      tasks: unique(members.map(workerOf)),
       ...(wavDomains.length === 1 ? { domain: wavDomains[0]! } : {}),
     };
   });
@@ -290,6 +314,7 @@ export function compileSwarmBundle(
   if (!valid.ok) return valid;
   const byId = new Map(workflow.steps.map((step) => [step.id, step]));
   const ordered = valid.waves.flat().map((id) => byId.get(id)!);
+  const workerTasks = buildWorkerTasks(ordered);
   const stepWorker = new Map(ordered.map((step) => [step.id, workerOf(step)]));
   const project = workflow.project ? listProjects(manifest).find((entry) => entry.id === workflow.project) : undefined;
   const shared: SwarmWorkspaceMode = project?.isolate === "worktree" ? "branch" : "share";
@@ -300,7 +325,15 @@ export function compileSwarmBundle(
   }
   const lead = manifest.coordinator.id;
   const owners = new Map<string, string>();
-  for (const profile of manifest.ephemerals) if (profile.owner) owners.set(profile.id, profile.owner);
+  const exportLanes = new Map<string, SquadEphemeral[]>();
+  for (const profile of manifest.ephemerals) {
+    const owner = profile.owner;
+    if (!owner) continue;
+    owners.set(profile.id, owner);
+    if (owner !== lead && (!selectedWorkflow || workerTasks.has(owner)) && profile.memory !== "private" && !hasEphemeralBacking(profile)) {
+      exportLanes.set(owner, [...(exportLanes.get(owner) ?? []), profile]);
+    }
+  }
 
   const waitsFor = new Map<string, string[]>();
   const handoffs = new Map<string, string[]>();
@@ -308,15 +341,21 @@ export function compileSwarmBundle(
   for (const step of ordered) {
     const me = workerOf(step);
     for (const need of step.needs ?? []) {
-      const owner = stepWorker.get(need);
-      if (!owner || owner === me) continue;
-      push(waitsFor, me, `@${owner}`);
-      push(handoffs, owner, `@${me}`);
+      const predecessor = stepWorker.get(need);
+      if (!predecessor) continue;
+      if (predecessor !== me) {
+        push(waitsFor, me, `@${predecessor}`);
+        push(handoffs, predecessor, `@${me}`);
+      }
+      if (step.runner !== me && step.runner !== predecessor) {
+        push(handoffs, predecessor, `@${step.runner}`);
+      }
     }
   }
 
   const gated = ordered.filter((step) => step.check || step.approval);
-  const taken = new Set(drafts.map((draft) => draft.name));
+  const lanes = [...exportLanes.values()].flat();
+  const taken = new Set([...drafts.map((draft) => draft.name), ...lanes.map((profile) => profile.id)]);
   const gates: SwarmWorker[] = [];
   let verifier: SwarmWorker | undefined;
   if (gated.length) {
@@ -337,12 +376,8 @@ export function compileSwarmBundle(
     const mine = ordered.filter((step) => stepWorker.get(step.id) === draft.name);
     const checks = mine.flatMap((step) => (step.check ? [`${step.id}: ${step.check}`] : []));
     const terminal = !(handoffs.get(draft.name)?.length) && draft.name !== lead;
-    const owner = owners.get(draft.name) ?? (draft.kind === "profile" ? ordered.find((step) => workerOf(step) === draft.name)?.runner : undefined);
-    const ownedLanes = draft.kind === "specialist"
-      ? manifest.ephemerals
-          .filter((profile) => profile.owner === draft.name && profile.memory !== "private" && !hasEphemeralBacking(profile))
-          .map((profile) => profile.id)
-      : [];
+    const owner = owners.get(draft.name);
+    const ownedLanes = exportLanes.get(draft.name);
     return {
       ...draft,
       steps: mine.map((step) => step.id),
@@ -353,13 +388,12 @@ export function compileSwarmBundle(
       handoffs: handoffs.get(draft.name) ?? (terminal ? [`@${lead}`] : []),
       ...(draft.kind === "profile" && owner && owner !== draft.name ? { reportsTo: `@${owner}` } : {}),
       ...(draft.kind === "profile" && owner && owner !== lead && owner !== draft.name ? { launchedBy: `@${owner}` } : {}),
-      ...(ownedLanes.length ? { lanes: ownedLanes } : {}),
+      ...(ownedLanes?.length ? { lanes: ownedLanes.map((profile) => profile.id) } : {}),
     };
   });
   const roster = [...workers, ...gates];
 
-  const tasks: Record<string, string> = {};
-  for (const worker of workers) if (worker.steps.length) tasks[worker.name] = worker.steps.map((id) => stepTask(byId.get(id)!)).join("\n");
+  const tasks = Object.fromEntries([...workerTasks].map(([name, lines]) => [name, lines.join("\n")]));
   if (verifier) {
     tasks[verifier.name] = gated
       .map((step) => (step.approval
@@ -389,23 +423,8 @@ export function compileSwarmBundle(
   };
   const profiles: SwarmProfile[] = roster.map((worker) => profileFor(manifest, worker));
   const profiledNames = new Set(profiles.map((profile) => profile.name));
-  for (const worker of workers) {
-    if (worker.kind !== "specialist" || !worker.steps.length || !worker.lanes?.length) continue;
-    for (const laneId of worker.lanes) {
-      if (profiledNames.has(laneId)) continue;
-      profiledNames.add(laneId);
-      const profile = manifest.ephemerals.find((entry) => entry.id === laneId);
-      if (!profile) continue;
-      profiles.push({
-        name: profile.id,
-        kind: "profile",
-        purpose: clip(profile.purpose, 120),
-        ...(profile.persona ? { persona: profile.persona } : {}),
-        ...(profile.owner ? { owner: profile.owner } : {}),
-        ...(profile.domain ? { domain: profile.domain } : {}),
-        ...(profile.runTimeoutSeconds !== undefined ? { runTimeoutSeconds: profile.runTimeoutSeconds } : {}),
-      });
-    }
+  for (const profile of lanes) {
+    if (!profiledNames.has(profile.id)) profiles.push(exportLane(profile));
   }
   return {
     ok: true,
@@ -423,12 +442,17 @@ function profileFor(manifest: SquadManifest, worker: SwarmWorker): SwarmProfile 
   const member = listFirstClassMembers(manifest).find((entry) => entry.id === worker.name);
   if (member) return { name: worker.name, kind: worker.kind, purpose: worker.role, ...(member.persona ? { persona: member.persona } : {}), ...(member.domain ? { domain: member.domain } : {}) };
   const profile = manifest.ephemerals.find((entry) => entry.id === worker.name);
+  return profile ? exportLane(profile) : { name: worker.name, kind: worker.kind, purpose: worker.role };
+}
+
+function exportLane(profile: SquadEphemeral): SwarmProfile {
   return {
-    name: worker.name, kind: worker.kind, purpose: profile?.purpose ?? worker.role,
-    ...(profile?.persona ? { persona: profile.persona } : {}),
-    ...(profile?.owner ? { owner: profile.owner } : {}),
-    ...(profile?.domain ? { domain: profile.domain } : {}),
-    ...(profile?.memory ? { memory: profile.memory } : {}),
-    ...(profile?.runTimeoutSeconds !== undefined ? { runTimeoutSeconds: profile.runTimeoutSeconds } : {}),
+    name: profile.id, kind: "profile", purpose: profile.purpose,
+    ...(profile.persona ? { persona: profile.persona } : {}),
+    ...(profile.owner ? { owner: profile.owner } : {}),
+    ...(profile.domain ? { domain: profile.domain } : {}),
+    ...(profile.memory ? { memory: profile.memory } : {}),
+    ...(profile.runTimeoutSeconds !== undefined ? { runTimeoutSeconds: profile.runTimeoutSeconds } : {}),
+    ...(profile.tools ? { tools: structuredClone(profile.tools) } : {}),
   };
 }

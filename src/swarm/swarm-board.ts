@@ -147,7 +147,11 @@ function verdictTargets(plan: SwarmPlan, message: BoardMessage, verifier: boolea
     ? /^completed ([a-z0-9-]+(?: and [a-z0-9-]+)+)(?: @[a-z0-9_-]+)*[.!]?\s*$/i.exec(body.split("\n", 1)[0]!)?.[1]
     : undefined;
   const ids = list ? list.toLowerCase().split(" and ") : target ? [target] : [];
-  const eligible = ids.every((id) => plan.steps.some((step) => step.id === id && (verifier ? step.check : step.worker === message.agent)));
+  const eligible = ids.every((id) => plan.steps.some((step) => {
+    if (step.id !== id) return false;
+    if (verifier) return Boolean(step.check);
+    return step.worker === message.agent || (message.tag === "blocked" && step.launchedBy === `@${message.agent}`);
+  }));
   return eligible ? ids : [];
 }
 
