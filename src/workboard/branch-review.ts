@@ -66,6 +66,14 @@ export type BranchReviewDeps = {
   now?: () => number;
 };
 
+export function cardBranchArchiveRefusal(ledger: (CardBranchPort & LedgerStatus) | undefined, squad: string, cardId: string): string | undefined {
+  if (!ledger || ledger.unavailable) return "The ledger that tracks branches is unavailable. Try again when it reconnects.";
+  const branch = ledger.listCardBranches({ squad, cardId })[0];
+  if (branch && branch.state !== "merged" && branch.state !== "discarded") {
+    return "This card has an unmerged branch. Use Discard branch to remove it and its worktree.";
+  }
+}
+
 export type BranchReviewResult = { ok: true; row: LedgerCardBranch } | Failure;
 export const cardBranchActions = createKeyedMutex();
 

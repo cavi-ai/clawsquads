@@ -4,9 +4,9 @@ function inlineEmphasis(text) {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
 }
-function inlineMarkdown(escaped) {
+export function renderInlineMarkdown(text, decorate) {
   var tick = String.fromCharCode(96);
-  var out = escaped.split(tick);
+  var out = esc(text).split(tick);
   for (var i = 0; i < out.length; i++) {
     if (i % 2 === 1 && i < out.length - 1) { out[i] = "<code>" + out[i] + "</code>"; continue; }
     if (i % 2 === 1) { out[i] = tick + out[i]; continue; }
@@ -26,6 +26,7 @@ function inlineMarkdown(escaped) {
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_m, text, href) {
         return hold(inlineEmphasis(text) + ' <span class="dim">(' + href + ")</span>");
       });
+    if (decorate) s = decorate(s, hold);
     out[i] = inlineEmphasis(s).replace(/\u0000(\d+)\u0000/g, function (_m, idx) { return tokens[Number(idx)]; });
   }
   return out.join("");
@@ -33,8 +34,8 @@ function inlineMarkdown(escaped) {
 /** A page body rendered for reading: frontmatter dropped, fenced code kept verbatim, headings,
  * bullet and numbered lists, block quotes, paragraphs. An image shows as its text and address. Every character is escaped before any tag is added, so a
  * page can never inject markup. Pure. */
-export function renderMarkdown(text, formatInline) {
-  var renderInline = typeof formatInline === "function" ? formatInline : function (s) { return inlineMarkdown(esc(s)); };
+export function renderMarkdown(text, decorate) {
+  var renderInline = function (s) { return renderInlineMarkdown(s, decorate); };
   var fence = String.fromCharCode(96, 96, 96);
   // HTML comments are the wiki's own markers (openclaw:human:start and friends), never content.
   var lines = String(text || "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");

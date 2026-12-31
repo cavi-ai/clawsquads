@@ -18,6 +18,7 @@ import { resolveBoardPort } from "../workboard/adapters/index.js";
 import type { SquadCardSpec } from "../workboard/card-spec.js";
 import { cardConfinementIssue } from "../workboard/dispatch-confinement.js";
 import { createCardInWorktree } from "../workboard/card-worktree.js";
+import { cardBranchArchiveRefusal } from "../workboard/branch-review.js";
 import { createSquadCard, startSquadCardViaGateway } from "../workboard/workboard-runner.js";
 import { directArtifactTransferIssue } from "./artifacts.js";
 import { readDirectRunCheckpointsForWorkflow } from "./direct/direct-state.js";
@@ -33,6 +34,7 @@ import {
   workflowRevision,
   type WorkflowBoardCard,
   type WorkflowRunState,
+  type WorkflowStepCard,
   type WorkflowStepGate,
   buildWorkflowStepCardSpec,
   holdWorkflowStepCard,
@@ -411,8 +413,7 @@ function transitiveDependents(steps: SquadWorkflow["steps"], rootStepId: string)
 
 async function cancelHeldGateAndDependents(
   port: ReturnType<typeof resolveBoardPort>["port"],
-  workflow: SquadWorkflow,
-  state: WorkflowRunState,
+  dependents: ReadonlyMap<string, WorkflowStepCard>,
   stepId: string,
   run: number,
   cardId: string,
@@ -427,12 +428,10 @@ async function cancelHeldGateAndDependents(
   }
   const archivedDependents: string[] = [];
   const errors: string[] = [];
-  for (const depStepId of transitiveDependents(workflow.steps, stepId)) {
-    const depCard = state.cards.get(depStepId);
-    if (!depCard || depCard.archived) continue;
+  for (const [depStepId, depCard] of dependents) {
     const res = await port.archiveCard({
       id: depCard.id,
-      ...(depCard.updatedAt !== undefined ? { expectedUpdatedAt: depCard.updatedAt } : {}),
+      expectedUpdatedAt: depCard.updatedAt,
     });
     if (res.ok) archivedDependents.push(depStepId);
     else errors.push(`step ${depStepId}: ${failureText(res)}`);
@@ -483,8 +482,8 @@ async function decideWorkflowGate(
   const held = heldApproval(workflow, state, step, binding.revision);
   if (!latest || workflowRevision(latest) !== binding.revision ||
       args.run !== binding.run || args.revision !== binding.revision || args.cardId !== binding.cardId) return stale();
-  if (held && args.updatedAt === binding.updatedAt && (!approve || gate?.state === "needs-approval") && manifest.modelRouting !== "local-only") {
-    const submitted = await submitPendingDecision(deps, manifest.id, held, approve);
+  if (approve && held && args.updatedAt === binding.updatedAt && gate?.state === "needs-approval" && manifest.modelRouting !== "local-only") {
+    const submitted = await submitPendingDecision(deps, manifest.id, held, true);
     if (submitted) return submitted;
   }
   if (!approve) {
@@ -501,7 +500,25 @@ async function decideWorkflowGate(
       } else if (!held || updatedAt !== binding.updatedAt) {
         return stale();
       }
-      return await cancelHeldGateAndDependents(port, workflow, state, step.id, binding.run, card.id, updatedAt, {
+      const dependents = new Map<string, WorkflowStepCard>();
+      for (const id of transitiveDependents(workflow.steps, step.id)) {
+        const dependent = state.cards.get(id);
+        if (!dependent || dependent.archived) continue;
+        if (dependent.updatedAt === undefined || dependent.status === "running" || dependent.status === "done") {
+          return fail(`Step ${id} cannot be cancelled at its current revision and status. Refresh the workflow.`);
+        }
+        dependents.set(id, dependent);
+      }
+      for (const [id, candidate] of [[step.id, card] as const, ...dependents]) {
+        if (candidate.archived) continue;
+        const refusal = cardBranchArchiveRefusal(ledger, manifest.id, candidate.id);
+        if (refusal) return fail(`Step ${id}: ${refusal}`);
+      }
+      if (held && manifest.modelRouting !== "local-only") {
+        const submitted = await submitPendingDecision(deps, manifest.id, held, false);
+        if (submitted) return submitted;
+      }
+      return await cancelHeldGateAndDependents(port, dependents, step.id, binding.run, card.id, updatedAt, {
         file, key, gateArchived: card.archived,
       });
     } catch (error) {

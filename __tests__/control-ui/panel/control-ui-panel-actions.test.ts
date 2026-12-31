@@ -651,17 +651,25 @@ describe("runPanelAction: workflow-start — F2 label round trip at the schema-l
 });
 
 describe("runPanelAction: card-cancel", () => {
-  it("archives non-done cards including approval-held cards, refuses done cards and unmerged branches", async () => {
+  it("archives queued cards and refuses done cards and unmerged branches", async () => {
     const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>()
-      .mockResolvedValueOnce(boardList({ id: "c-held", status: "blocked", updatedAt: 7, labels: ["clawsquads:awaiting-approval"] }))
+      .mockResolvedValueOnce(boardList({ id: "c-queued", status: "todo", updatedAt: 7 }))
       .mockResolvedValueOnce(ok("{}"))
       .mockResolvedValueOnce(boardList({ id: "c-done", status: "done", updatedAt: 8 }))
       .mockResolvedValueOnce(boardList({ id: "c-branch", status: "review", updatedAt: 9 }));
-    const { deps } = harness({ run });
-    expect(await runPanelAction(deps, "card-cancel", { cardId: "c-held" })).toEqual({ ok: true, cardId: "c-held", archived: true });
-    expect(await runPanelAction(deps, "card-cancel", { cardId: "c-done" })).toEqual({ ok: false, errors: ["This card is already done."] });
-    const branchLedger = { listCardBranches: () => [{ state: "review" }] } as never;
-    const withBranch = await runPanelAction({ ...deps, ledger: branchLedger }, "card-cancel", { cardId: "c-branch" });
-    expect(withBranch).toEqual({ ok: false, errors: ["This card has an unmerged branch. Use Discard branch to remove it and its worktree."] });
+    const ledger = openLedger(":memory:");
+    const { deps } = harness({ run, ledger });
+    try {
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-queued" })).toEqual({ ok: true, cardId: "c-queued", archived: true });
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-done" })).toEqual({ ok: false, errors: ["This card is already done."] });
+      ledger.saveCardBranch({
+        cardId: "c-branch", squad: "squad-alpha", project: "site", member: "member-one", title: "Review",
+        repo: "/srv/site", branch: "review", base: "main", worktree: "/srv/site/review", state: "open",
+        comments: [], files: [], createdAt: 1, updatedAt: 1,
+      });
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-branch" })).toEqual({ ok: false, errors: ["This card has an unmerged branch. Use Discard branch to remove it and its worktree."] });
+    } finally {
+      ledger.close();
+    }
   });
 });

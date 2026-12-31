@@ -32,7 +32,7 @@ export async function runWorkflowGradeAction(
   }
   const explicitModel = str(args.auditorModel)?.trim() || undefined;
   const res = await runWorkflowAudit(
-    { run: deps.run, ledger: deps.ledger, now: deps.now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway },
+    { run: deps.run, ledger: deps.ledger, registry: deps.registry, now: deps.now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway },
     {
       manifest,
       workflow,

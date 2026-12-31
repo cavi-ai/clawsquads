@@ -72,7 +72,7 @@ export function onPanelClick(ev) {
   }
   var cc = ev.target.closest("[data-card-cancel]");
   if (cc) {
-    void cancelCard(cc.dataset.cardCancel);
+    void cancelCard(cc.dataset.cardCancel, cc.hasAttribute("data-archive-running"), Number(cc.dataset.approvalRevision));
     return;
   }
   var skipTop = ev.target.closest("[data-needs-skip]");

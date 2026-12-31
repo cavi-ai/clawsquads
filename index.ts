@@ -495,6 +495,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
     auditScheduler = registerWorkflowAuditService(api, {
       callGateway,
       readHostConfig,
+      registry,
       manifestPathFor: (squadId) => registry.get(squadId)?.path,
       listManifests: () => registry.list().flatMap((entry) => (entry.manifest ? [entry.manifest] : [])),
       ledger,

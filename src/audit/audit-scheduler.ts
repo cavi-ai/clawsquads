@@ -7,6 +7,7 @@ import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { storedRevisions } from "../manifest/squad-history.js";
 import { listWorkflows, parseSquadManifest, type SquadManifest, type SquadWorkflow } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
+import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { createKeyedMutex } from "../util/concurrency.js";
 import {
@@ -18,14 +19,16 @@ const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
 
-// Resolve only the step definitions of past revisions. The current squad still owns scheduling and model policy.
-async function historicalWorkflows(squadId: string, manifestPath: string): Promise<Map<string, SquadWorkflow>> {
-  const history = new Map<string, SquadWorkflow>();
+type WorkflowRevision = { workflow: SquadWorkflow; ephemerals: ReadonlySet<string> };
+
+async function historicalWorkflows(squadId: string, manifestPath: string): Promise<Map<string, WorkflowRevision>> {
+  const history = new Map<string, WorkflowRevision>();
   for (const revision of await storedRevisions(manifestPath)) {
     try {
       const parsed = parseSquadManifest(JSON.parse(revision.text));
       if (!parsed.ok || parsed.manifest.id !== squadId) continue;
-      for (const workflow of listWorkflows(parsed.manifest)) history.set(workflowRevision(workflow), workflow);
+      const ephemerals = new Set(parsed.manifest.ephemerals.map(({ id }) => id));
+      for (const workflow of listWorkflows(parsed.manifest)) history.set(workflowRevision(workflow), { workflow, ephemerals });
     } catch {
       // An unreadable revision cannot be used as evidence.
     }
@@ -58,19 +61,20 @@ export async function findUngradedCompletedRuns(
   }
 
   const pending: Array<{ workflow: SquadWorkflow; runNumber: number; finished: number }> = [];
-  let history: Map<string, SquadWorkflow> | undefined;
+  let history: Map<string, WorkflowRevision> | undefined;
   const current = new Map<string, string>();
-  const ephemerals = new Set(manifest.ephemerals.map((entry) => entry.id));
+  const currentEphemerals = new Set(manifest.ephemerals.map(({ id }) => id));
   for (const { workflow: active, runNumber, cards } of grouped.values()) {
     const revision = recordedWorkflowRevision([...cards.values()]);
     if (!current.has(active.id)) current.set(active.id, workflowRevision(active));
     let workflow = active;
+    let ephemerals: ReadonlySet<string> = currentEphemerals;
     if (revision && revision !== current.get(active.id)) {
       if (!manifestPath) continue;
       history ??= await historicalWorkflows(manifest.id, manifestPath);
       const archived = history.get(revision);
-      if (archived?.id !== active.id) continue;
-      workflow = archived;
+      if (archived?.workflow.id !== active.id) continue;
+      ({ workflow, ephemerals } = archived);
     }
     const boardSteps = workflow.steps.filter((step) => !ephemerals.has(step.runner));
     if (!boardSteps.length || cards.size !== boardSteps.length) continue;
@@ -93,6 +97,7 @@ export type AuditServiceDeps = {
   readHostConfig?: () => unknown;
   listManifests: () => SquadManifest[];
   manifestPathFor?: (squadId: string) => string | undefined;
+  registry?: Pick<SquadRegistry, "byMember">;
   ledger: Ledger;
   run: ClawCommandRunner;
   now?: () => number;
@@ -158,7 +163,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
         return { ok: false as const };
       });
       if (!board.ok || signal.aborted) return false;
-      sampleFinishedBoardCards(manifest, deps.ledger, board.cards, now);
+      sampleFinishedBoardCards(manifest, deps.ledger, board.cards, now, deps.registry);
       const pending = await findUngradedCompletedRuns(manifest, deps.ledger, board.cards, history.graded, deps.manifestPathFor?.(manifest.id));
       const pendingKeys = new Set(pending.map((run) => `${manifest.id}:${run.workflow.id}:${run.runNumber}`));
       pruneFailedRunAt(currentMs, manifest.id, pendingKeys, history.graded);
@@ -175,7 +180,7 @@ export function registerWorkflowAuditService(api: OpenClawPluginApi, deps: Audit
       if (!next) return false;
       lastSquad = manifest.id;
       const result = await runWorkflowAudit(
-        { run: deps.run, ledger: deps.ledger, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway, signal },
+        { run: deps.run, ledger: deps.ledger, registry: deps.registry, now, hostConfig: deps.readHostConfig?.(), callGateway: deps.callGateway, signal },
         {
           manifest,
           workflow: next.workflow,

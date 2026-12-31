@@ -263,7 +263,7 @@ function registerResumeCommand(scope: WorkflowCommandScope, readHostConfig: () =
 }
 
 function registerGradeCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
-  const { api, writeJson, runClawCommand, ledger, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
+  const { api, writeJson, runClawCommand, ledger, registry, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("grade")
     .description("Run an isolated impartial elite-model audit of a workflow run and store the grade")
@@ -284,7 +284,7 @@ function registerGradeCommand(scope: WorkflowCommandScope, readHostConfig: () =>
         return workflowFail(opts, ["--run must be a positive integer"]);
       }
       const res = await runWorkflowAudit(
-        { run: runClawCommand, ledger, hostConfig: readHostConfig() },
+        { run: runClawCommand, ledger, registry, hostConfig: readHostConfig() },
         {
           manifest,
           workflow,

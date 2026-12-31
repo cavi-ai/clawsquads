@@ -57,19 +57,22 @@ export async function returnCard(id) {
   void poll();
 }
 
-/** Cancels a non-done card by archiving it; on success an open drawer closes and the card drops from the live list. */
-export async function cancelCard(id) {
+/** Removes an archived card from the live list and keeps a submitted approval decision pending. */
+export async function cancelCard(id, archiveRunning = false, expectedUpdatedAt = NaN) {
   if (state.cardCancelBusy[id]) return;
   state.cardCancelBusy[id] = true;
   var at = state.cardView === id ? "drawer" : "work";
   render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-cancel", args: { cardId: id } }, at);
+  var args = { cardId: id, ...(archiveRunning ? { archiveRunning: true } : {}), ...(Number.isSafeInteger(expectedUpdatedAt) ? { expectedUpdatedAt } : {}) };
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "card-cancel", args: args }, at);
   delete state.cardCancelBusy[id];
-  if (body && body.ok) {
+  var archived = body?.ok && body.archived;
+  if (archived) {
     removeLiveCard(id);
-    toast("Card cancelled.", "ok");
+    toast(body.archivedRunning ? "Card archived. Its run may continue." : "Card cancelled.", "ok");
   }
-  if (body && body.ok && state.cardView === id) go(state.view);
+  if (body?.ok && body.decisionSent) toast("Cancellation requested.", "ok");
+  if (archived && state.cardView === id) go(state.view);
   else render();
   void poll();
 }

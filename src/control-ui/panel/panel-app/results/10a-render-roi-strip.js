@@ -220,7 +220,7 @@ export function cardDrawerButtons(c) {
   if (st === "review") {
     return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' + cardCancelButton(c.id, st, false)) + session;
   }
-  if (st === "blocked") return (c.awaitingApproval ? "" : cardRetryButton(c.id, false)) + cardCancelButton(c.id, st, false) + session;
+  if (st === "blocked") return (c.awaitingApproval ? "" : cardRetryButton(c.id, false)) + cardCancelButton(c.id, st, false, c.awaitingApproval ? c.updatedAt : undefined) + session;
   if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st) + cardCancelButton(c.id, st, false);
   if (st === "running") return session + cardCancelButton(c.id, st, false);
   if (st === "done") return session;
