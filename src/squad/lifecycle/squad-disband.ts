@@ -174,6 +174,7 @@ async function disbandAfterUnscheduling(deps: DisbandDeps, manifest: SquadManife
   const privateRoot = await realOrUndefined(manifest.privateRoot);
   if (privateRoot && isInside(squadDir, privateRoot) && !occupied(privateRoot)) await removeEmptyDir(privateRoot);
   await fs.rm(manifestPath, { force: true });
+  deps.registry?.list();
   await removeEmptyDir(squadDir);
   return { agents: members.map((member) => member.id), cleaned, skipped, kept: [...keep].sort(), config };
 }

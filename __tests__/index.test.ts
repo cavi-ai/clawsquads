@@ -285,6 +285,7 @@ describe("plugin entry", () => {
       "clawsquads.card.assign",
       "clawsquads.card.approve",
       "clawsquads.card.retry",
+      "clawsquads.card.cancel",
       "clawsquads.dashboard.design",
       "clawsquads.dashboard.seed",
     ]);

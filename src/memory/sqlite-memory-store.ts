@@ -73,6 +73,7 @@ export type SquadMemoryStoreOptions = {
 export class SquadMemoryStore implements MemoryStore {
   private readonly baseDir: string;
   private db: DatabaseSync | undefined;
+  private closed = false;
 
   constructor(options: SquadMemoryStoreOptions) {
     if (!options.baseDir || !options.baseDir.trim()) {
@@ -82,6 +83,7 @@ export class SquadMemoryStore implements MemoryStore {
   }
 
   async remember(input: RememberInput): Promise<MemoryFact> {
+    this.assertOpen();
     const text = normalizeFactText(input.text);
     if (!text) {
       throw new Error("remember(): text is empty");
@@ -123,6 +125,7 @@ export class SquadMemoryStore implements MemoryStore {
       if (existingIndex < 0) {
         rewritten.push({ id, text, tags, source, createdAt, updatedAt: now });
       }
+      this.assertOpen();
       await atomicWrite(file, serializeFacts(rewritten, scope));
 
       await this.refreshFile({ file, ...scope });
@@ -197,6 +200,7 @@ export class SquadMemoryStore implements MemoryStore {
         return false;
       }
       const now = new Date().toISOString();
+      this.assertOpen();
       await atomicWrite(
         file,
         serializeFacts(
@@ -219,11 +223,17 @@ export class SquadMemoryStore implements MemoryStore {
   close(): void {
     this.db?.close();
     this.db = undefined;
+    this.closed = true;
   }
 
   // ---- derived index --------------------------------------------------------
 
+  private assertOpen(): void {
+    if (this.closed) throw new Error("Squad memory store is closed.");
+  }
+
   private ensureDb(): DatabaseSync {
+    this.assertOpen();
     if (this.db) {
       return this.db;
     }

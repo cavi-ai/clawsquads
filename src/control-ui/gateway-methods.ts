@@ -11,7 +11,7 @@ import { profilesForCaller } from "../profiles/ephemeral/ephemeral-profile.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { setMemberIdentity } from "../runners/identity-set.js";
 import { runStartedAt, workboardExecution, workboardSessionBoardLookup, type WorkboardSessionBoardLookup } from "../host/host-port.js";
-import { workflowLinkOfCard } from "../workflow/workflow-card-link.js";
+import { isDirectWorkflowCard, workflowLinkOfCard } from "../workflow/workflow-card-link.js";
 import { agentEntry } from "../host/host-sandbox.js";
 import { configuredAgentModel } from "../host/catalog/model-catalog.js";
 import { explainMemberModel } from "../squad/routing/member-model.js";
@@ -51,6 +51,7 @@ export const CLAWSQUADS_GATEWAY_METHODS = [
   "clawsquads.card.assign",
   "clawsquads.card.approve",
   "clawsquads.card.retry",
+  "clawsquads.card.cancel",
   "clawsquads.dashboard.design",
   "clawsquads.dashboard.seed",
 ] as const;
@@ -162,6 +163,7 @@ function summarizeLive(live: LiveData | undefined) {
       ...(priority ? { priority } : {}),
       ...(attempts !== undefined ? { attempts } : {}),
       ...(link ? { workflowId: link.workflowId, stepId: link.stepId } : {}),
+      ...(isDirectWorkflowCard(raw, link) ? { workflowManaged: true } : {}),
     };
     if (item.awaitingApproval || !["running", "done", "review", "blocked"].includes(item.status)) return base;
     const { title, result, update, event, updateAt } = cardOutcome(raw);
@@ -623,6 +625,19 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     return accepted(await runBoardWrite(deps, squad(squadId), "card-retry", {
       cardId,
       ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+    }));
+  });
+
+  method("clawsquads.card.cancel", "operator.write", async (params) => {
+    const squadId = trimmedString(params?.squadId);
+    const cardId = trimmedString(params?.cardId);
+    if (!squadId || !cardId) throw invalid("squadId and cardId are required");
+    const expectedUpdatedAt = optionalExpectedUpdatedAt(params);
+    return accepted(await runBoardWrite(deps, squad(squadId), "card-cancel", {
+      cardId,
+      ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+      ...(params?.archiveRunning === true ? { archiveRunning: true } : {}),
+      ...(params?.confirm === true ? { confirm: true } : {}),
     }));
   });
 

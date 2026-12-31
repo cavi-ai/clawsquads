@@ -4,8 +4,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenClawPluginApi } from "../../api.js";
-import { registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
+import { createSquadMemoryStoreResolver, registerSquadMemoryTools } from "../../src/memory/memory-tools.js";
 import { SquadMemoryStore } from "../../src/memory";
+import { runRemoveSquad } from "../../src/actions/squad-actions.js";
+import type { PanelActionDeps } from "../../src/actions/types.js";
+import { disbandSquad } from "../../src/squad/lifecycle/squad-disband.js";
+import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { text, type Tool, type ToolFactory, type ToolResult } from "../helpers/tool-types.js";
 
@@ -420,5 +424,123 @@ describe("noise filtering and OpenClaw canonical recall alignment", () => {
 
     const domainOnly = await call("squad_memory_recall", { query: "checksums", domainShared: true }, "member-two");
     expect(domainOnly.details.hits).toEqual([]);
+  });
+});
+
+describe("store cache eviction on disband", () => {
+  function squadManifestFor(baseDir: string, id: string): SquadManifest {
+    const parsed = parseSquadManifest({
+      schemaVersion: 1,
+      id,
+      sharedDir: path.join(baseDir, "shared"),
+      privateRoot: path.join(baseDir, "private"),
+      coordinator: { id: `${id}-lead`, role: "planner" },
+      specialists: [{ id: `${id}-worker`, role: "builder", domain: "delivery" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    return parsed.manifest;
+  }
+
+  it("closeFor(manifest) closes and evicts only that squad's cached store handle", async () => {
+    const alpha = squadManifestFor(path.join(root, "alpha"), "alpha");
+    const beta = squadManifestFor(path.join(root, "beta"), "beta");
+    const storeFor = createSquadMemoryStoreResolver({
+      createStore: (baseDir) => {
+        const store = new SquadMemoryStore({ baseDir });
+        opened.push(store);
+        return store;
+      },
+    });
+
+    const alphaStore1 = storeFor(alpha) as SquadMemoryStore;
+    const betaStore1 = storeFor(beta) as SquadMemoryStore;
+    await alphaStore1.remember({ text: "alpha persistent fact", scope: {} });
+    await betaStore1.remember({ text: "beta persistent fact", scope: {} });
+    expect((await alphaStore1.recall({ query: "alpha", scope: {} })).length).toBe(1);
+    expect((await betaStore1.recall({ query: "beta", scope: {} })).length).toBe(1);
+
+    const closeAlpha = vi.spyOn(alphaStore1, "close");
+    const closeBeta = vi.spyOn(betaStore1, "close");
+
+    expect(storeFor(alpha)).toBe(alphaStore1);
+    expect(storeFor(beta)).toBe(betaStore1);
+
+    storeFor.closeFor?.(alpha);
+
+    expect(closeAlpha).toHaveBeenCalledTimes(1);
+    await expect(alphaStore1.recall({ query: "alpha", scope: {} })).rejects.toThrow("Squad memory store is closed.");
+    expect(closeBeta).not.toHaveBeenCalled();
+    expect(storeFor(beta)).toBe(betaStore1);
+    expect((await betaStore1.recall({ query: "beta", scope: {} })).length).toBe(1);
+
+    const alphaStore2 = storeFor(alpha) as SquadMemoryStore;
+    expect(alphaStore2).not.toBe(alphaStore1);
+    expect((await alphaStore2.recall({ query: "alpha", scope: {} })).length).toBe(1);
+  });
+
+  it("evicts the gateway's store when it observes a CLI disband and during panel disband", async () => {
+    const squadsDir = path.join(root, "squads");
+    const alphaDir = path.join(squadsDir, "alpha");
+    const betaDir = path.join(squadsDir, "beta");
+    const alpha = squadManifestFor(alphaDir, "alpha");
+    const beta = squadManifestFor(betaDir, "beta");
+    await fs.mkdir(alphaDir, { recursive: true });
+    await fs.mkdir(betaDir, { recursive: true });
+    const alphaManifestPath = path.join(alphaDir, "squad.json");
+    const betaManifestPath = path.join(betaDir, "squad.json");
+    await fs.writeFile(alphaManifestPath, JSON.stringify(alpha));
+    await fs.writeFile(betaManifestPath, JSON.stringify(beta));
+
+    const storeFor = createSquadMemoryStoreResolver({
+      createStore: (baseDir) => {
+        const store = new SquadMemoryStore({ baseDir });
+        opened.push(store);
+        return store;
+      },
+    });
+    const alphaStore = storeFor(alpha) as SquadMemoryStore;
+    const betaStore = storeFor(beta) as SquadMemoryStore;
+    await alphaStore.remember({ text: "alpha before disband", scope: {} });
+    await betaStore.remember({ text: "beta stays open", scope: {} });
+    await alphaStore.recall({ query: "alpha", scope: {} });
+    await betaStore.recall({ query: "beta", scope: {} });
+
+    const closeAlpha = vi.spyOn(alphaStore, "close");
+    const closeBeta = vi.spyOn(betaStore, "close");
+
+    const run = async (args: string[]) => {
+      if (args[0] === "automations" && args[1] === "list") return { code: 0, stdout: '{"jobs":[]}', stderr: "" };
+      if (args[0] === "agents" && args[1] === "list") return { code: 0, stdout: "[]", stderr: "" };
+      return { code: 1, stdout: "", stderr: "unhandled" };
+    };
+
+    const gatewayRegistry = createSquadRegistry({
+      squadsDir,
+      onSquadRemoved: (manifest) => storeFor.closeFor?.(manifest),
+    });
+    expect(gatewayRegistry.list().map((entry) => entry.id)).toEqual(["alpha", "beta"]);
+    const cliRegistry = createSquadRegistry({ squadsDir });
+    const disbandResult = await disbandSquad(
+      { run, registry: cliRegistry },
+      alpha,
+      await fs.realpath(alphaDir),
+    );
+    expect(disbandResult.agents).toEqual(["alpha-lead", "alpha-worker"]);
+    expect(closeAlpha).not.toHaveBeenCalled();
+    expect(gatewayRegistry.byMember("alpha-worker")).toBeUndefined();
+    expect(closeAlpha).toHaveBeenCalledTimes(1);
+    expect(closeBeta).not.toHaveBeenCalled();
+
+    const betaStore2 = storeFor(beta) as SquadMemoryStore;
+    expect(betaStore2).toBe(betaStore);
+
+    const removeResult = await runRemoveSquad(
+      { run, registry: gatewayRegistry, manifestPath: betaManifestPath } as PanelActionDeps,
+      beta,
+      { confirm: true },
+    );
+    expect(removeResult.ok).toBe(true);
+    await expect(fs.stat(betaManifestPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(closeBeta).toHaveBeenCalledTimes(1);
   });
 });

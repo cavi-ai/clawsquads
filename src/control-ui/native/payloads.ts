@@ -31,6 +31,7 @@ export type SquadLiveCardPayload = {
   attempts?: number;
   workflowId?: string;
   stepId?: string;
+  workflowManaged?: boolean;
   awaitingApproval?: boolean;
   runName?: string;
   updatedAt: number;
@@ -52,7 +53,7 @@ type SquadWorkflowGradeSummary = {
   userComment?: string;
 };
 
-type SquadWorkflowPayload = {
+export type SquadWorkflowPayload = {
   id: string;
   name: string;
   goal: string | null;
@@ -62,6 +63,11 @@ type SquadWorkflowPayload = {
   hasApproval?: boolean;
   latestGrade?: SquadWorkflowGradeSummary;
   steps?: Array<{ id: string; title: string; runner: string; needs?: string[]; approval?: { prompt: string } }>;
+};
+
+export type WorkflowGradesResponse = {
+  squadId: string | null;
+  trend: { workflow: string; latestScore: number; scoreDelta: number | null } | null;
 };
 
 type PendingApprovalPayload = {

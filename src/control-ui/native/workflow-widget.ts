@@ -1,8 +1,20 @@
 import type { ControlUiViewContext } from "openclaw/plugin-sdk/control-ui";
 
-import type { ForSessionResponse, SquadStatusResponse, WorkflowsListResponse } from "./payloads.js";
+import type {
+  ForSessionResponse,
+  SquadStatusResponse,
+  SquadWorkflowPayload,
+  WorkflowGradesResponse,
+  WorkflowsListResponse,
+} from "./payloads.js";
 import { showWorkflowStart, el, errorText, applyThemeTokens } from "./dom.js";
 import { startSessionWorkflow } from "./session-work.js";
+
+type WorkflowWidgetContext = ControlUiViewContext<{
+  agentId?: string;
+  sessionKey?: string;
+  widget: { name: string; props?: Readonly<Record<string, unknown>> };
+}>;
 
 type WorkflowStartFeedback = {
   pending: boolean;
@@ -10,14 +22,98 @@ type WorkflowStartFeedback = {
   button?: HTMLButtonElement;
 };
 
-export function mountWorkflowWidget(
-  container: HTMLElement,
-  initialCtx: ControlUiViewContext<{
-    agentId?: string;
-    sessionKey?: string;
-    widget: { name: string; props?: Readonly<Record<string, unknown>> };
-  }>,
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function formatScore(value: number): string {
+  const rounded = round1(value) || 0;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function formatSignedDelta(delta: number): string {
+  const rounded = round1(delta) || 0;
+  if (rounded > 0) return `(+${formatScore(rounded)})`;
+  if (rounded < 0) return `(${formatScore(rounded)})`;
+  return "(0)";
+}
+
+function workflowGradeBadge(
+  wfId: string,
+  score: number,
+  delta: number | null = null,
+): HTMLSpanElement {
+  const deltaText = delta === null ? "" : ` ${formatSignedDelta(delta)}`;
+  const badge = el("span", "cs-native-chip", `Grade ${formatScore(score)}/100${deltaText}`);
+  badge.dataset.workflowGradeBadge = wfId;
+  return badge;
+}
+
+function renderWorkflowWaveView(
+  wf: SquadWorkflowPayload,
+  squadId: string,
+  start: WorkflowStartFeedback,
+  getCtx: () => WorkflowWidgetContext,
+  isCurrent: () => boolean,
+  ownsFeedback: () => boolean,
 ) {
+  const ctx = getCtx();
+  const view = el("div", "cs-native-wf-view");
+  const stepById = new Map((wf.steps ?? []).map((s) => [s.id, s]));
+  const wavesWrap = el("div", "cs-native-waves");
+  wf.waves.forEach((wave, waveIndex) => {
+    const col = el("div", "cs-native-wave");
+    col.append(el("span", "cs-native-label", `Wave ${waveIndex + 1}`));
+    for (const stepId of wave) {
+      const step = stepById.get(stepId);
+      const card = el("div", "cs-native-step");
+      card.append(
+        el("strong", "cs-native-member-name", step?.title ?? stepId),
+        el("span", "cs-native-muted", step?.runner ?? stepId),
+      );
+      if (step?.approval) {
+        card.append(el("span", "cs-native-chip cs-native-chip--accent", "Approval gate"));
+      }
+      col.append(card);
+    }
+    wavesWrap.append(col);
+  });
+  const startBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", `Start ${wf.name}`);
+  startBtn.type = "button";
+  start.button = startBtn;
+  startBtn.disabled = start.pending;
+  startBtn.hidden = !ctx.host.connection.canWrite;
+  const { note } = start;
+  startBtn.addEventListener("click", async () => {
+    const currentCtx = getCtx();
+    if (!isCurrent() || start.pending || !currentCtx.host.connection.canWrite) return;
+    start.pending = true;
+    startBtn.disabled = true;
+    note.classList.remove("cs-native-status--error");
+    note.textContent = `Starting ${wf.name}…`;
+    try {
+      const result = await startSessionWorkflow(currentCtx, squadId, wf.id, isCurrent);
+      if (!ownsFeedback()) return;
+      if (result) showWorkflowStart(note, result);
+      else note.textContent = "";
+    } catch (error) {
+      if (!ownsFeedback()) return;
+      note.classList.add("cs-native-status--error");
+      note.textContent = errorText(error, "Could not start workflow.");
+    } finally {
+      start.pending = false;
+      if (ownsFeedback() && start.button) start.button.disabled = false;
+    }
+  });
+  const summaryRow = el("div", "cs-native-row");
+  summaryRow.append(el("p", "cs-native-muted", wf.goal ?? wf.name));
+  const footer = el("div", "cs-native-row");
+  footer.append(startBtn, note);
+  view.append(summaryRow, wavesWrap, footer);
+  return { view, summaryRow };
+}
+
+export function mountWorkflowWidget(container: HTMLElement, initialCtx: WorkflowWidgetContext) {
   let ctx = initialCtx;
   let runSeq = 0;
   let disposed = false;
@@ -83,57 +179,30 @@ export function mountWorkflowWidget(
           body.replaceChildren(cached);
           return;
         }
-        const view = el("div", "cs-native-wf-view");
-        const stepById = new Map((wf.steps ?? []).map((s) => [s.id, s]));
-        const wavesWrap = el("div", "cs-native-waves");
-        wf.waves.forEach((wave, waveIndex) => {
-          const col = el("div", "cs-native-wave");
-          col.append(el("span", "cs-native-label", `Wave ${waveIndex + 1}`));
-          for (const stepId of wave) {
-            const step = stepById.get(stepId);
-            const card = el("div", "cs-native-step");
-            card.append(
-              el("strong", "cs-native-member-name", step?.title ?? stepId),
-              el("span", "cs-native-muted", step?.runner ?? stepId),
-            );
-            if (step?.approval) {
-              card.append(el("span", "cs-native-chip cs-native-chip--accent", "Approval gate"));
-            }
-            col.append(card);
-          }
-          wavesWrap.append(col);
-        });
-        const startBtn = el("button", "cs-native-btn cs-native-btn--sm cs-native-btn--primary", `Start ${wf.name}`);
-        startBtn.type = "button";
         const start = feedback.get(wf.id) ?? { pending: false, note: el("p", "cs-native-status") };
         feedback.set(wf.id, start);
-        start.button = startBtn;
-        startBtn.disabled = start.pending;
-        startBtn.hidden = !ctx.host.connection.canWrite;
-        const { note } = start;
-        startBtn.addEventListener("click", async () => {
-          if (disposed || ctx.signal.aborted || seq !== runSeq || start.pending || !ctx.host.connection.canWrite) return;
-          start.pending = true;
-          startBtn.disabled = true;
-          note.classList.remove("cs-native-status--error");
-          note.textContent = `Starting ${wf.name}…`;
-          try {
-            const result = await startSessionWorkflow(ctx, squad.id, wf.id,
-              () => !disposed && !ctx.signal.aborted && seq === runSeq && feedback.get(wf.id) === start);
-            if (!result || disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
-            showWorkflowStart(note, result);
-          } catch (error) {
-            if (disposed || ctx.signal.aborted || feedback.get(wf.id) !== start) return;
-            note.classList.add("cs-native-status--error");
-            note.textContent = errorText(error, "Could not start workflow.");
-          } finally {
-            start.pending = false;
-            if (!disposed && !ctx.signal.aborted && start.button) start.button.disabled = false;
-          }
-        });
-        const footer = el("div", "cs-native-row");
-        footer.append(startBtn, note);
-        view.append(el("p", "cs-native-muted", wf.goal ?? wf.name), wavesWrap, footer);
+        const ownsFeedback = () => !disposed && !ctx.signal.aborted && selection?.squadId === squad.id && feedback.get(wf.id) === start;
+        const isCurrent = () => seq === runSeq && ownsFeedback();
+        const { view, summaryRow } = renderWorkflowWaveView(
+          wf,
+          squad.id,
+          start,
+          () => ctx,
+          isCurrent,
+          ownsFeedback,
+        );
+        const latestGrade = squad.workflows.find((w) => w.id === wf.id)?.latestGrade;
+        const badge = latestGrade ? workflowGradeBadge(wf.id, latestGrade.overallScore) : undefined;
+        if (badge) summaryRow.append(badge);
+        void ctx.host.request<WorkflowGradesResponse>("clawsquads.workflow.grades", { squadId: squad.id, workflowId: wf.id, limit: 50 })
+          .then((result) => {
+            const trend = result?.trend;
+            if (!isCurrent() || trend?.workflow !== wf.id) return;
+            const graded = workflowGradeBadge(wf.id, trend.latestScore, trend.scoreDelta);
+            if (badge) badge.replaceWith(graded);
+            else summaryRow.append(graded);
+          })
+          .catch(() => {});
         views.set(wf.id, view);
         body.replaceChildren(view);
       };
@@ -165,7 +234,7 @@ export function mountWorkflowWidget(
 
   void load();
   return {
-    update(nextCtx: typeof initialCtx) {
+    update(nextCtx: WorkflowWidgetContext) {
       const prevSquad = typeof ctx.props.widget?.props?.squadId === "string" ? ctx.props.widget.props.squadId : undefined;
       const nextSquad = typeof nextCtx.props.widget?.props?.squadId === "string" ? nextCtx.props.widget.props.squadId : undefined;
       const prevWf = typeof ctx.props.widget?.props?.workflowId === "string" ? ctx.props.widget.props.workflowId : undefined;

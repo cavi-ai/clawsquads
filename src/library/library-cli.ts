@@ -25,7 +25,7 @@ type LibraryOptions = {
 
 export type LibraryCliContext = {
   ledger?: PingMembersOptions["ledger"];
-  hostConfig?: unknown;
+  readHostConfig?: () => unknown;
   logger: { info: (line: string) => void };
   writeJson: (value: unknown) => void;
   run: ClawCommandRunner;
@@ -72,7 +72,7 @@ export function registerLibraryCommands(command: CliCommand, ctx: LibraryCliCont
       const result = await runLibrarySetup({
         manifest,
         ledger: ctx.ledger,
-        hostConfig: ctx.hostConfig,
+        hostConfig: ctx.readHostConfig?.(),
         mode,
         switchMemory: opts.switchMemory === true,
         noPing: opts.ping === false,

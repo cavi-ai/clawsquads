@@ -99,6 +99,83 @@ export function preserveWorkState(previous: HTMLElement, next: HTMLElement): HTM
   return focus;
 }
 
+function appendCardDecisionButtons(
+  host: ControlUiHost,
+  squadId: string,
+  item: SquadLiveCardPayload,
+  actions: HTMLElement,
+  status: HTMLElement,
+  onDecided?: () => void,
+  feedback?: HTMLElement,
+): void {
+  if (!host.connection.canWrite || item.awaitingApproval || item.status === "done") return;
+  const isReview = item.status === "review";
+  const isBlocked = item.status === "blocked";
+  const decisionButtons: HTMLButtonElement[] = [];
+  if (isReview || isBlocked) {
+    const method = isReview ? "clawsquads.card.approve" : "clawsquads.card.retry";
+    const button = el("button", "cs-native-btn cs-native-btn--sm", isReview ? "Accept result" : "Retry once");
+    button.type = "button";
+    button.dataset.cardAction = isReview ? "approve" : "retry";
+    button.addEventListener("click", async () => {
+      if (button.disabled || !host.connection.canWrite) return;
+      button.disabled = true;
+      try {
+        const result = await host.request<{ started?: boolean; startError?: string }>(method, {
+          squadId,
+          cardId: item.id,
+          ...(Number.isSafeInteger(item.updatedAt) ? { expectedUpdatedAt: item.updatedAt } : {}),
+        });
+        const requeued = !isReview && result?.started === false;
+        status.textContent = requeued
+          ? `Task requeued. ${result.startError || "Could not start."}`
+          : isReview ? "Accepted" : "Retrying";
+        for (const btn of decisionButtons) btn.remove();
+        if (feedback) {
+          // Keep the start error visible when the board refreshes past the blocked card.
+          feedback.replaceChildren(...(requeued ? [status] : []));
+          feedback.hidden = !requeued;
+        }
+        onDecided?.();
+      } catch (error) {
+        status.textContent = errorText(error, isReview ? "Could not accept this result." : "Could not retry this card.");
+        button.disabled = false;
+      }
+    });
+    decisionButtons.push(button);
+    actions.append(button);
+  }
+  if (item.workflowManaged) return;
+  const running = item.status === "running";
+  const cancelBtn = el("button", "cs-native-btn cs-native-btn--sm", running ? "Archive" : "Cancel");
+  cancelBtn.type = "button";
+  cancelBtn.dataset.cardAction = "cancel";
+  cancelBtn.addEventListener("click", async () => {
+    if (cancelBtn.disabled || !host.connection.canWrite) return;
+    cancelBtn.disabled = true;
+    try {
+      const result = await host.request<{ archivedRunning?: boolean }>("clawsquads.card.cancel", {
+        squadId,
+        cardId: item.id,
+        ...(Number.isSafeInteger(item.updatedAt) ? { expectedUpdatedAt: item.updatedAt } : {}),
+        ...(running ? { archiveRunning: true } : {}),
+      });
+      status.textContent = result.archivedRunning ? "Card archived. Its run may continue." : "Cancelled";
+      for (const btn of decisionButtons) btn.remove();
+      if (feedback) {
+        feedback.replaceChildren(...(result.archivedRunning ? [status] : []));
+        feedback.hidden = !result.archivedRunning;
+      }
+      onDecided?.();
+    } catch (error) {
+      status.textContent = errorText(error, running ? "Could not archive this card." : "Could not cancel this card.");
+      cancelBtn.disabled = false;
+    }
+  });
+  decisionButtons.push(cancelBtn);
+  actions.append(cancelBtn);
+}
+
 /** The same results and decisions the operator gets in the conversation. */
 export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?: () => void, feedback?: HTMLElement): HTMLElement | undefined {
   const gates = new Set(squad.pendingApprovals?.map((gate) => "cardId" in gate ? gate.cardId : undefined));
@@ -148,42 +225,9 @@ export function workSection(host: ControlUiHost, squad: SquadPayload, onDecided?
     openCardLink.target = "_blank";
     openCardLink.rel = "noopener";
     actions.append(openCardLink);
-    const isReview = item.status === "review" && !item.awaitingApproval;
-    const isBlocked = item.status === "blocked" && !item.awaitingApproval;
     const status = el("span", "cs-native-muted");
     status.setAttribute("role", "status");
-    if ((isReview || isBlocked) && host.connection.canWrite) {
-      const method = isReview ? "clawsquads.card.approve" : "clawsquads.card.retry";
-      const button = el("button", "cs-native-btn cs-native-btn--sm", isReview ? "Accept result" : "Retry once");
-      button.type = "button";
-      button.dataset.cardAction = isReview ? "approve" : "retry";
-      button.addEventListener("click", async () => {
-        if (button.disabled || !host.connection.canWrite) return;
-        button.disabled = true;
-        try {
-          const result = await host.request<{ started?: boolean; startError?: string }>(method, {
-            squadId: squad.id,
-            cardId: item.id,
-            ...(Number.isSafeInteger(item.updatedAt) ? { expectedUpdatedAt: item.updatedAt } : {}),
-          });
-          const requeued = !isReview && result?.started === false;
-          status.textContent = requeued
-            ? `Task requeued. ${result.startError || "Could not start."}`
-            : isReview ? "Accepted" : "Retrying";
-          button.remove();
-          if (feedback) {
-            // Keep the start error visible when the board refreshes past the blocked card.
-            feedback.replaceChildren(...(requeued ? [status] : []));
-            feedback.hidden = !requeued;
-          }
-          onDecided?.();
-        } catch (error) {
-          status.textContent = errorText(error, isReview ? "Could not accept this result." : "Could not retry this card.");
-          button.disabled = false;
-        }
-      });
-      actions.append(button);
-    }
+    appendCardDecisionButtons(host, squad.id, item, actions, status, onDecided, feedback);
     info.append(actions, status);
     li.append(info);
     list.append(li);

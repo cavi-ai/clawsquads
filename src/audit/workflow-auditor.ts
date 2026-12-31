@@ -27,6 +27,7 @@ import { isWorkflowApprovalHeld, readBoardCards, recordedWorkflowRevision, workf
 import { workflowRevisionTags } from "../workflow/workflow-revision.js";
 import { selectImpartialAuditorModel, type AuditorSelection } from "./auditor-select.js";
 import { compareWorkflowGrades, type WorkflowGradeTrend } from "./workflow-trends.js";
+import { createKeyedMutex } from "../util/concurrency.js";
 import { clipText } from "../values.js";
 
 const rubricDimSchema = z
@@ -363,14 +364,14 @@ export function buildWorkflowRunRecordFromBoard(
   return revision ? { ...record, revision } : record;
 }
 
-function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | "aborted"> {
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal, canAbort = () => true): Promise<T | "aborted"> {
   if (!signal) return promise;
   if (signal.aborted) {
     promise.catch(() => undefined);
     return Promise.resolve("aborted" as const);
   }
   return new Promise<T | "aborted">((resolve, reject) => {
-    const onAbort = () => resolve("aborted");
+    const onAbort = () => { if (canAbort()) resolve("aborted"); };
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
       (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
@@ -379,13 +380,28 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T 
   });
 }
 
+const workflowAuditMutex = createKeyedMutex();
+
 export async function runWorkflowAudit(
   deps: RunWorkflowAuditDeps,
   params: RunWorkflowAuditParams,
 ): Promise<RunWorkflowAuditResult> {
-  if (deps.signal?.aborted) {
-    return { ok: false, errors: ["Workflow audit aborted."] };
-  }
+  const aborted = { ok: false as const, errors: ["Workflow audit aborted."] };
+  if (deps.signal?.aborted) return aborted;
+  let started = false;
+  const queued = workflowAuditMutex.runExclusive(`${params.manifest.id}:${params.workflow.id}`, async () => {
+    if (deps.signal?.aborted) return aborted;
+    started = true;
+    return executeWorkflowAudit(deps, params);
+  });
+  const result = await raceWithAbort(queued, deps.signal, () => !started);
+  return result === "aborted" ? aborted : result;
+}
+
+async function executeWorkflowAudit(
+  deps: RunWorkflowAuditDeps,
+  params: RunWorkflowAuditParams,
+): Promise<RunWorkflowAuditResult> {
   if (deps.ledger.unavailable) {
     return { ok: false, errors: [`Workflow grade store unavailable: ${deps.ledger.unavailable}`] };
   }

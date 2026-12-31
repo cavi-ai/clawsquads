@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ClawCommandRunner } from "../../src/runners/claws-add-runner.js";
 import { cliHarness } from "../helpers/cli-harness.js";
+import { hostFixture } from "../helpers/host-fixture.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -89,5 +90,46 @@ describe("clawsquads library", () => {
     });
     await cli.run("clawsquads library status", { squad: "garden", json: true });
     expect(out[0]).toMatchObject({ knowledgeEnabled: true, missingMembers: ["builder"] });
+  });
+
+  it("setup observes live readHostConfig updates made after CLI registration", async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-cli-library-live-")));
+    roots.push(root);
+    const squadsDir = path.join(root, "squads");
+    await fs.mkdir(path.join(squadsDir, "garden"), { recursive: true });
+    await fs.writeFile(
+      path.join(squadsDir, "garden", "squad.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: "garden",
+        sharedDir: path.join(root, "shared"),
+        privateRoot: path.join(root, "private"),
+        coordinator: { id: "lead" },
+        specialists: [{ id: "builder" }],
+      }),
+    );
+    const host = hostFixture({ agents: { list: [{ id: "lead" }, { id: "builder" }] } });
+    const startupSnapshot = structuredClone(host.config);
+    const out: unknown[] = [];
+    const cli = cliHarness(
+      {
+        writeJson: (value) => out.push(value),
+        runClawCommand: host.run,
+        mutateConfig: host.mutateConfig as never,
+        readHostConfig: () => host.config,
+      },
+      { squadsDir },
+      startupSnapshot,
+    );
+
+    host.config.agents = { list: [{ id: "lead" }] };
+
+    await expect(cli.run("clawsquads library setup", { squad: "garden", mode: "team", json: true })).rejects.toThrow(/builder/);
+    expect(out[0]).toMatchObject({
+      cards: {
+        created: [{ member: "lead" }],
+        failed: [{ member: "builder", error: expect.stringContaining("no longer configured in OpenClaw") }],
+      },
+    });
   });
 });
