@@ -62,8 +62,11 @@ Without a host-identified caller, recall requires `shared: true` and limits the 
 
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
-| `squad_swarm_export` | optional `workflow` (optional when the squad has exactly one), `runId` (lowercase letters, digits, `-`, `_`; default workflow id plus timestamp), `monitor` | Export a workflow as a `swarm-plan-v1` run (plan, worker roster with a read-only verifier, profiles, coordinator brief) under the shared swarms directory. Returns the run id. `monitor` adds a read-only monitor worker. |
+| `squad_swarm_export` | optional `workflow` (optional when the squad has exactly one), `runId` (lowercase letters, digits, `-`, `_`; default workflow id plus timestamp), `monitor` | Export a `swarm-plan-v1` run under the shared swarms directory. Returns the run id. A step check or approval adds a read-only verifier. `monitor` adds a read-only monitor. |
 | `squad_swarm_sync` | optional `run` (optional when the squad has exactly one run) | Fold a run's board transcript (`events.jsonl`) back into the squad: per-thread and per-worker status, steps awaiting approval, and the screenshot timeline. Unsafe screenshot paths are refused. |
+
+See [Export to Swarm](workflows.md#export-to-swarm) for profile ownership, tool
+policies, and the board transcript format.
 
 ## Gateway methods
 

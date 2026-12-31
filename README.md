@@ -57,8 +57,9 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 - **Cost you can see and cap.** The ledger records tokens, time and local or cloud
   routing for every finished card. Token budgets pause new work at the limit. Rerun the
   same brief and compare it step by step.
-- **Squads get better.** Grade a run, review and apply the suggested workflow change,
-  and undo the latest recorded change to a skill or manifest.
+- **Squads get better.** Grade a run, review and apply the suggested workflow
+  change, and roll back manifest edits through history. Use OpenClaw Skill
+  Workshop to edit or revert skills.
 - **Local first.** Prefer local models or require local-only. A step without a
   verified local route does not run.
 - **Keep the agents you have.** `adopt` turns an existing lead and teammates into a
@@ -66,10 +67,10 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 - **Model Advisor.** Ranks models from your Gateway catalog for each tier and routing
   mode (`local-only`, `prefer-local`, or `current`), catching homogeneous defaults
   and suggesting diverse alternatives before you approve.
-- **Native Swarm & ACP lead sync.** Export any workflow as a `swarm-plan-v1` bundle
-  and fold the board back with `openclaw clawsquads swarm export|sync|status` (or
-  `squad_swarm_export` / `squad_swarm_sync`). Inspect outcome threads, worker states,
-  and the **Screenshot timeline** under **Workflows → Swarm Runs**.
+- **Native Swarm & ACP lead sync.** [Export compatible workflows](docs/workflows.md#export-to-swarm)
+  as `swarm-plan-v1` bundles with specialist-owned runtime profiles. Sync the
+  run's board to see outcome threads, worker states, and screenshots under
+  **Workflows → Swarm Runs**.
 - **ClawClip to your squad library.** The included MV3 browser extension (`clawclip/`)
   sends the active page, selection, and media straight to a squad such as
   **Team Librarian** for sanitization, deduplication and routing to configured destinations.
