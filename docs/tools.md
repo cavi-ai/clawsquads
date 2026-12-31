@@ -46,7 +46,7 @@ Each step has an `id`, a `title` (≤ 120 chars), and a `runner` (an owned or au
 | `squad_propose` | `goal`, `squad` | Propose a whole squad for the operator to approve in the ClawSquads tab. Nothing is created until approval. The result lists errors and warnings; a proposal with errors is stored but cannot be approved until re-proposed with fixes. A newer proposal for the same squad id replaces the older one. |
 | `squad_apply` | `proposalId` | **System agent only.** Asks the operator to approve a pending proposal; the prompt lists members and config changes. After approval the squad is created when the agent's turn ends and the result is sent back. The approval is valid for 10 minutes and is bound to the proposal's content and the gateway's isolation settings; if either changes, the call is refused. |
 
-`squad_propose.squad` fields: `id` (lower-kebab, ≤ 48 chars), `name`, `coordinator`, `specialists` (array; empty for a single lead with on-demand profiles); optional `modelRouting`, `theme`, `ephemerals` (tool-scoped spawn profiles), `workflows`, `projects` (`{ id, name?, path }` with an absolute host path), and `sandbox` (`{ enabled?, backend?: "docker" | "openshell", openshellPolicy? }`). Member, profile and workflow shapes follow the [manifest](./manifest.md).
+`squad_propose.squad` requires `id` and `name`. In chat, `coordinator` defaults to the calling OpenClaw agent and `specialists` defaults to an empty list. Use `ephemerals` for delegated tasks. Optional `modelRouting`, `theme`, `workflows`, `projects` and `sandbox` follow the [manifest](./manifest.md).
 
 ### Memory
 

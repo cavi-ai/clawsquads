@@ -184,7 +184,7 @@ export function buildSquadBrief(manifest: SquadManifest, selfId: string): SquadB
   });
 }
 
-const ROUTING_LEAD = "Use the squad in every session: hand work that matches a line below to its owner, and do the rest yourself.";
+const ROUTING_LEAD = "Keep assigned owners. For unassigned work, match the output to the member's domain, skills and access.";
 const ROUTING_TAIL = "squad_roster gives each one's detail; squad_board shows the cards in flight.";
 const moreLine = (count: number): string => `- (+${count} more in squad_roster)`;
 

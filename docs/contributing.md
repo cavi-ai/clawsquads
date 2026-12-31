@@ -54,7 +54,7 @@ CI also generates a package file list with `npm pack --dry-run --json` after the
 
 ## Engineering standards
 
-- Zero legacy fallbacks, backwards-compatibility shims, or SQLite `ALTER TABLE` / `pragma_table_info` schema migrations in `src/` or `index.ts`.
+- Keep one current contract in `src/` and `index.ts`. Update callers and fixtures with the contract.
 - Every file under `src/`, `scripts/`, `bin/`, `__tests__/`, and `tour/` stays at 700 lines or fewer.
 - Every function under `src/` stays at 200 lines or fewer.
 - Every test proves real behavior, a failure mode, or a contract boundary. Delete tests that only cover removed code.

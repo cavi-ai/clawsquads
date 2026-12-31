@@ -101,7 +101,7 @@ export type CompileSwarmOptions = { runId: string; monitor?: boolean };
 const WRITE_TOOLS = ["write", "edit", "apply_patch"];
 const READ_TOOLS = new Set(["read", "grep", "find", "ls", "glob", "memory_search", "memory_get"]);
 const VERIFIER_PERSONA =
-  "Read-only verifier. Never edit, move or delete files. Check each finished step against its stated check. Start each verdict with `[done] <step-id>` and the evidence or `[blocked] <step-id>` and the exact failure. Mention the worker who must fix it. For approval gates, ask the operator and wait for their decision.";
+  "Read-only verifier. Never edit, move or delete files. Check each finished step against its stated check. Start each verdict with `[done] <step-id>` and the evidence or `[blocked] <step-id>` and the exact failure. Mention the worker who must fix it.";
 const MONITOR_PERSONA =
   "Read-only monitor. Watch the board for stalls, unanswered @mentions and workers that went quiet. Post one short nudge to the lead when progress stops; never do a worker's job.";
 
@@ -302,7 +302,8 @@ export function compileSwarmBundle(
   const gates: SwarmWorker[] = [];
   let verifier: SwarmWorker | undefined;
   if (gated.length) {
-    verifier = gateWorker(freeName(VERIFIER_WORKER, taken), "verifier", "Checks finished steps and holds approval gates", lead);
+    const role = valid.approvalSteps.length ? "Checks finished steps and holds approval gates" : "Checks finished steps";
+    verifier = gateWorker(freeName(VERIFIER_WORKER, taken), "verifier", role, lead);
     taken.add(verifier.name);
     gates.push(verifier);
     for (const step of gated) {

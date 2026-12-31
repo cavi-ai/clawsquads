@@ -105,7 +105,7 @@ describe("M1 doctor rules", () => {
     expect(found[0]?.message).toContain("workboard_complete, workboard_block");
   });
 
-  it("catches host-agent-dead, host-agent-unrelated, and proposer-excluded", () => {
+  it("checks attached workspaces without recruiting an agent whose directory matches the project", () => {
     const m = baseManifest({
       projects: [{ id: "app", path: "/projects/app" }],
       coordinator: { id: "lead", source: "host", role: "coordinator", model: "anthropic/claude-opus-5-5" },
@@ -115,7 +115,6 @@ describe("M1 doctor rules", () => {
       ],
     });
     const findings = runSquadDoctor(m, {
-      proposedBy: "owner",
       hostAgents: [
         { id: "owner", workspace: "/projects/app" },
         { id: "lead", workspace: "/dead/lead", model: "anthropic/claude-opus-5-5" },
@@ -136,7 +135,7 @@ describe("M1 doctor rules", () => {
     const codes = findings.map((f) => f.code);
     expect(codes).toContain("host-agent-dead");
     expect(codes).toContain("host-agent-unrelated");
-    expect(codes).toContain("proposer-excluded");
+    expect(findings.filter(finding => finding.message.includes('"owner"'))).toEqual([]);
   });
 });
 
@@ -262,6 +261,7 @@ describe("M1 proposal validation, plan context, update, and transactional approv
       if (!parsed.ok) throw new Error(parsed.errors.join("\n"));
       const { manifest } = parsed;
       const hostConfig = { agents: { defaults: { sandbox: { backend: "openshell" } } } };
+      expect(manifest.specialists.every(member => member.openshellPolicy === undefined)).toBe(true);
       expect(runSquadDoctor(manifest, { hostConfig }).findings.filter((f) => f.severity === "error")).toEqual([]);
       const plan = resolveProvisioning(manifest, buildSquadPlan(manifest), hostConfig);
       expect(plan.baseline).toBeUndefined();
@@ -420,7 +420,10 @@ describe("squad_plan_context picker guidance", () => {
     expect(text).toContain("sandbox=unknown");
     expect(text).toContain("Default to ephemerals");
     expect(text).toContain("persistent cross-session memory");
-    expect(text).toContain("including yourself when leading the project workspace");
+    expect(text).toContain("For a new squad, you coordinate the work.");
+    expect(text).not.toContain("peer");
+    expect(text).not.toContain("Ask whether");
+    expect(text).toContain("Preserve current in squad.modelRouting");
     const roles = await tool.execute("call-roles", {
       roles: [{ id: "sources", role: "Check screenshots", needsMemory: true }], modelRouting: "local-only",
     });

@@ -19,7 +19,7 @@ function workerLine(worker: SwarmWorker): string {
 }
 
 export function renderSwarmBrief(bundle: SwarmBundle): string {
-  const { plan, workers } = bundle;
+  const { plan, workers, approvalSteps } = bundle;
   const gate = workers.find((worker) => worker.kind === "verifier");
   const lines: string[] = [
     `# Swarm brief: ${plan.goal.title}`,
@@ -28,7 +28,7 @@ export function renderSwarmBrief(bundle: SwarmBundle): string {
     "",
     `Plan \`${plan.schema}\` · squad \`${plan.squadId}\`${plan.workflowId ? ` · workflow \`${plan.workflowId}\`` : ""} · run \`${plan.runId}\``,
     "",
-    `Lead: \`${plan.lead}\`. Review the plan and configure the required workspace and tool boundaries before assigning work.`,
+    `Lead: \`${plan.lead}\`. Keep the configured workspace and tool boundaries.${plan.workflowId ? " Start only workers with assigned tasks." : ""}`,
     "",
     "## Threads",
     "",
@@ -45,7 +45,7 @@ export function renderSwarmBrief(bundle: SwarmBundle): string {
     "- Post every update to the board as one short message; `@mention` the next worker when you hand off.",
     "- Start each verdict with `[done] <step-id>` or `[blocked] <step-id>`, then give the evidence or reason. Send one verdict per message.",
     "- Report a screenshot as its own line: `Screenshot: <path inside the run directory> | <what changed, at most 10 words>`.",
-    ...(gate ? [`- @${gate.name} is read-only: it checks finished steps and holds operator approval gates. Never approve a gate on the operator's behalf.`] : []),
+    ...(gate ? [`- @${gate.name} checks finished steps read-only.${approvalSteps.length ? " Leave the listed approval decisions to the operator." : ""}`] : []),
     "- Save the board transcript to `events.jsonl` in this run directory (one JSON message per line: `seq`, `agent`, `text`, `time`).",
     "",
     "## Sync back to the squad",

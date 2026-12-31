@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { computeWaves } from "../../src/squad/squad-workflow.js";
+import { openShellHandoffIssues } from "../../src/workflow/artifacts.js";
 import { bindRoleSlots, recommendWorkflowPatterns, renderWorkflowMermaid } from "../../src/workflow/workflow-patterns.js";
 
 function fullSquad(): SquadManifest {
@@ -22,6 +23,22 @@ function fullSquad(): SquadManifest {
 }
 
 describe("recommendWorkflowPatterns", () => {
+  it("supplies every OpenShell input from a direct parent", () => {
+    const squad = { ...fullSquad(), sandbox: { enabled: true, backend: "openshell" as const } };
+    const errors = recommendWorkflowPatterns(squad).flatMap(({ workflow }) =>
+      openShellHandoffIssues(squad, workflow).map(({ message }) => workflow.id + " " + message));
+    expect(errors).toEqual([]);
+  });
+
+  it("keeps reviews automatic in every recommended workflow", () => {
+    const patterns = recommendWorkflowPatterns(fullSquad());
+    expect(patterns.flatMap(({ workflow }) => workflow.steps.filter(step => step.approval))).toEqual([]);
+    for (const { workflow } of patterns) {
+      const parents = new Set(workflow.steps.flatMap(step => step.needs ?? []));
+      expect(workflow.steps.filter(step => !parents.has(step.id) && !step.check), workflow.id).toEqual([]);
+    }
+  });
+
   it("recommends clip-ingest-synthesize and creative/delivery patterns bound to real members", () => {
     const recs = recommendWorkflowPatterns(fullSquad());
     const ids = recs.map((r) => r.patternId);
@@ -33,16 +50,17 @@ describe("recommendWorkflowPatterns", () => {
     const media = recs.find((r) => r.patternId === "multimodal-media-production")!;
     expect(media.score).toBe(100);
     expect(media.workflow.steps.find((s) => s.id === "brief")?.outputs).toEqual(["/srv/full/shared/media/brief.json"]);
-    expect(media.workflow.steps.find((s) => s.id === "qa-and-approve")?.approval?.prompt).toBeTruthy();
+    expect(media.workflow.steps.find((s) => s.id === "review-master")?.check).toBeTruthy();
     const waves = computeWaves(media.workflow.steps);
     const wave3 = waves.find((wave) => wave.includes("assemble-master"));
     expect(wave3).toEqual(expect.arrayContaining(["assemble-master", "meme-cutdowns"]));
     expect(media.workflow.steps.find((s) => s.id === "technical-qa")?.needs).toEqual([
+      "brief",
       "assemble-master",
       "meme-cutdowns",
     ]);
-    expect(media.workflow.steps.find((s) => s.id === "qa-and-approve")?.needs).toEqual(["technical-qa"]);
-    expect(media.workflow.steps.find((s) => s.id === "release-pack")?.needs).toEqual(["qa-and-approve"]);
+    expect(media.workflow.steps.find((s) => s.id === "review-master")?.needs).toEqual(["brief", "assemble-master", "meme-cutdowns", "technical-qa"]);
+    expect(media.workflow.steps.find((s) => s.id === "release-pack")?.needs).toEqual(["assemble-master", "meme-cutdowns", "review-master"]);
 
     const clip = recs.find((r) => r.patternId === "clip-ingest-synthesize")!;
     expect(clip.score).toBe(100);
@@ -78,6 +96,7 @@ describe("renderWorkflowMermaid", () => {
   it("renders approval steps as diamond gates connected ahead of the step", () => {
     const recs = recommendWorkflowPatterns(fullSquad());
     const pbr = recs.find((r) => r.patternId === "plan-build-review")!;
+    pbr.workflow.steps.find(step => step.id === "sign-off")!.approval = { prompt: "Approve final sign-off and publish?" };
     const mermaid = renderWorkflowMermaid(pbr.workflow);
     expect(mermaid).toContain("flowchart LR");
     expect(mermaid).toContain('approve_sign-off{"Approve final sign-off and publish?"}');

@@ -107,26 +107,24 @@ export function cliCommandTimeoutMs(args: readonly string[]): number {
     return MODEL_GATEWAY_TIMEOUT_MS + CLI_OVERHEAD_MS;
   }
   if (args[0] !== "agent") return DEFAULT_CLI_TIMEOUT_MS;
-  let seconds: number | undefined;
+  // OpenClaw owns the agent deadline, including a disabled timeout.
+  let timeout = 0;
   for (let i = 1; i < args.length; i += 1) {
     const token = args[i]!;
     if (token === "--") break;
-    if (token === "--timeout") {
-      const value = Number(args[i + 1]);
-      seconds = Number.isSafeInteger(value) && value > 0 ? value : undefined;
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("--timeout=")) {
-      const value = Number(token.slice("--timeout=".length));
-      seconds = Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    if (token === "--timeout" || token.startsWith("--timeout=")) {
+      const raw = token === "--timeout" ? args[++i] : token.slice("--timeout=".length);
+      const seconds = Number(raw);
+      if (!raw?.trim() || !Number.isSafeInteger(seconds) || seconds < 0) return DEFAULT_CLI_TIMEOUT_MS;
+      const ms = seconds * 1000 + CLI_OVERHEAD_MS;
+      timeout = seconds > 0 && ms <= 2_147_483_647 ? ms : 0;
       continue;
     }
     if (AGENT_VALUE_FLAGS.has(token)) {
       i += 1;
     }
   }
-  return seconds !== undefined ? seconds * 1000 + CLI_OVERHEAD_MS : DEFAULT_CLI_TIMEOUT_MS;
+  return timeout;
 }
 
 /** The argv that runs this same OpenClaw CLI with `args`, carrying the active profile; undefined when the entry is unknown. */

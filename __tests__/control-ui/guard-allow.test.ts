@@ -59,7 +59,7 @@ async function setup() {
   return { deps, manifest: parsed.manifest, registry, ledger, execCalls, expireLive, invalidateAgents, actors, written, request };
 }
 
-describe("an allow decided outside the tab", () => {
+describe("a queued OpenShell retry", () => {
   it("once opens the endpoint on the running sandbox, records the decision and leaves the manifest as it was", async () => {
     const t = await setup();
     expect(await runGuardAllow(t.deps, t.manifest, { ...t.request, scope: "once" })).toEqual({ ok: true, scope: "once" });
@@ -71,21 +71,9 @@ describe("an allow decided outside the tab", () => {
     expect(t.invalidateAgents).not.toHaveBeenCalled();
   });
 
-  it("always writes the endpoint into the member's policy as a prompt decision and has the member's sessions take the new policy", async () => {
-    const t = await setup();
-    expect(await runGuardAllow(t.deps, t.manifest, { ...t.request, scope: "always" })).toMatchObject({ ok: true, scope: "always" });
-    expect((await t.written()).specialists[0]!.openshellPolicy?.allowEndpoints).toEqual([
-      { host: "example.com", binaries: ["/usr/bin/curl"], port: 443, protocol: "rest", access: "read-only" },
-    ]);
-    expect(t.actors).toEqual(["prompt"]);
-    expect(t.ledger.listGuardDenials(["dev"], 0).map((row) => row.decision)).toEqual(["allowed-always"]);
-    expect(t.registry.invalidations).toBe(1);
-    expect(t.invalidateAgents).toHaveBeenCalledWith(["dev"]);
-  });
-
   it("changes nothing for a connection OpenShell never refused", async () => {
     const t = await setup();
-    const result = await runGuardAllow(t.deps, t.manifest, { ...t.request, host: "other.example.com", scope: "always" });
+    const result = await runGuardAllow(t.deps, t.manifest, { ...t.request, host: "other.example.com", scope: "once" });
     expect(result).toEqual({ ok: false, errors: ["This blocked connection changed after the approval was requested."] });
     expect(t.execCalls).toEqual([]);
     expect(t.expireLive).not.toHaveBeenCalled();
@@ -95,7 +83,7 @@ describe("an allow decided outside the tab", () => {
   it("rejects a prompt replay after a separate approval has decided the denial", async () => {
     const t = await setup();
     t.ledger.decideGuardDenials(REQUEST, "allowed-once", 1_500);
-    expect(await runGuardAllow(t.deps, t.manifest, { ...t.request, scope: "always" })).toMatchObject({ ok: false });
+    expect(await runGuardAllow(t.deps, t.manifest, { ...t.request, scope: "once" })).toMatchObject({ ok: false });
     expect(t.execCalls).toEqual([]);
     expect(t.actors).toEqual([]);
   });

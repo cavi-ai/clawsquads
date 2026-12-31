@@ -185,20 +185,25 @@ describe("internal board writes request a branch review", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("requests a review when a real internal card run finishes", async () => {
+  it("requests a review when a real internal card run finishes", async ({ onTestFinished }) => {
     const dir = await tempBoardDir();
     const run = vi.fn(async () => agentOk("shipped"));
     const reviewed: string[] = [];
+    // Observe the committed write before the review hook, even if the card finishes in one tick.
+    let reviewsBeforeDone: string[] | undefined;
+    onTestFinished(onInternalBoardWrite(run, (_boardId, _cards, changed) => {
+      if (changed.some(card => card.status === "done")) reviewsBeforeDone ??= [...reviewed];
+    }));
     register({ run, afterPass: async (squadId) => { reviewed.push(squadId); } });
     const port = createInternalBoardPort({ stateDir: dir, run });
     const card = await port.createCard({ boardId: "squad-alpha", agentId: "member-two", title: "Ship", priority: "normal" });
     if (!card.ok) throw new Error(card.errors.join("; "));
 
     expect(await port.dispatch("squad-alpha")).toMatchObject({ ok: true, value: { started: [card.value.cardId] } });
-    await flush();
     expect(reviewed).toEqual([]);
     await drainInternalBoardRuns("squad-alpha");
     await flush();
+    expect(reviewsBeforeDone).toEqual([]);
     expect(reviewed).toEqual(["squad-alpha"]);
     expect(await port.showCard(card.value.cardId)).toMatchObject({ ok: true, value: { status: "done" } });
   });

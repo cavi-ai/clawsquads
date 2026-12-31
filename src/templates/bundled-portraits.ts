@@ -48,7 +48,6 @@ const PRESET_PORTRAITS: Partial<Record<string, Partial<Record<string, Portrait>>
   },
   "media-studio": {
     producer: "producer", audio: "audio-director", mixer: "mixer", video: "video-director", editor: "editor",
-    "sound-notes": "sound-notes", "cut-notes": "cut-notes",
   },
 };
 

@@ -3,7 +3,8 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { runWorkflowAudit } from "../../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../../audit/workflow-trends.js";
-import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../../manifest/squad-manifest.js";
+import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../../../manifest/squad-manifest.js";
+import { removedApprovalSteps } from "../../../workflow/workflow-apply.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../../workflow/workflow-proposals.js";
 import { workflowRevision } from "../../../workflow/workflow-run.js";
 import { str } from "../../../actions/helpers.js";
@@ -168,16 +169,16 @@ export async function runGradeSuggestionAction(
     if (!latest || latest.id !== manifest.id || !current || workflowRevision(current) !== sourceRevision) {
       return { ok: false, errors: ["The audited workflow changed. Grade its latest run before proposing another revision."] };
     }
-    const validated = validateWorkflowProposal(latest, {
-      ...(proposed.proposal as object),
-      id: workflow.id,
-      goal: workflow.goal,
-      ...(workflow.engine ? { engine: workflow.engine } : {}),
-      ...(workflow.project ? { project: workflow.project } : {}),
-    }, deps.readHostConfig?.(), deps.registry);
+    const approvals = new Map(workflow.steps.map(step => [step.id, step.approval]));
+    const steps = (proposed.proposal as SquadWorkflow).steps.map(({ approval: _approval, ...step }) => {
+      const approval = approvals.get(step.id);
+      return approval ? { ...step, approval } : step;
+    });
+    const validated = validateWorkflowProposal(latest, { ...workflow, steps }, deps.readHostConfig?.(), deps.registry);
     if (!validated.ok) return validated;
-    if (workflow.steps.some((step) => step.approval && !validated.workflow.steps.find((next) => next.id === step.id)?.approval)) {
-      return { ok: false, errors: ["The proposed workflow removed a required approval."] };
+    const removed = removedApprovalSteps(workflow, validated.workflow);
+    if (removed.length) {
+      return { ok: false, errors: [`The proposed workflow removes or bypasses a required approval on ${removed.join(", ")}.`] };
     }
     if (workflowRevision(validated.workflow) === sourceRevision) {
       return { ok: false, errors: ["The proposed workflow does not change the current revision."] };

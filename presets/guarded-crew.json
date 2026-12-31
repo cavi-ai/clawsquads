@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "Guarded Delivery",
-  "description": "Research, build, review, and prepare a release handoff with per-member OpenShell network policies",
+  "description": "Stage a change, test the patch and prepare a release handoff with an independent review",
   "coordinator": { "id": "planner", "role": "planner", "identity": { "name": "Planner", "emoji": "🧭" } },
   "specialists": [
     { "id": "researcher", "role": "researcher", "domain": "research", "identity": { "name": "Researcher", "emoji": "📚" }, "openshellPolicy": { "presets": ["github"] } },
@@ -12,12 +12,12 @@
     {
       "id": "ship-change",
       "name": "Ship change",
-      "goal": "Research, build, review, and prepare the release handoff after approval.",
+      "goal": "Deliver a reviewed patch with its verification results and release recommendation.",
       "steps": [
         {
           "id": "research",
           "title": "Stage the upstream source and note the exact change",
-          "notes": "Use the change and upstream repository supplied in the title or notes. If either is missing, report the blocker and ask the operator for the missing detail before fetching source.",
+          "notes": "Use the change and upstream repository supplied in the title or notes. Report missing source details before fetching.",
           "runner": "researcher",
           "outputs": ["/squad/change/source.md", "/squad/change/notes.md"],
           "check": "Attach a small reproducible source sample with its revision and name the files and calls to change."
@@ -42,22 +42,16 @@
         },
         {
           "id": "release",
-          "title": "Prepare the approved release handoff",
+          "title": "Prepare the reviewed release handoff",
           "runner": "planner",
           "needs": ["build", "review"],
           "inputs": ["/squad/change/change.patch", "/squad/change/verification.md", "/squad/change/review.md"],
           "outputs": ["/squad/change/release-handoff.md"],
-          "check": "The handoff records the reviewed patch, verification results, and any blocking findings.",
-          "approval": {
-            "prompt": "Approve preparing the release handoff?"
-          }
+          "check": "Match the patch revision to the review and test results. Record blocking findings and unverified checks in the release recommendation."
         }
       ]
     }
   ],
-  "sandbox": {
-    "enabled": true,
-    "backend": "openshell"
-  },
+  "sandbox": { "enabled": false },
   "ui": { "dashboards": ["overview"] }
 }

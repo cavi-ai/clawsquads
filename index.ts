@@ -45,7 +45,7 @@ import { agentEntry, agentSandboxScope, openshellPlugin } from "./src/host/host-
 import { hostPort } from "./src/host/host.js";
 import { workboardSessionBoardLookup } from "./src/host/host-port.js";
 import { createBindAllowlistProbe } from "./src/host/host-config-schema.js";
-import { registerOpenShellAsk } from "./src/host/openshell/openshell-ask.js";
+import { registerOpenShellRetry } from "./src/host/openshell/openshell-retry.js";
 import { registerOpenShellPolicyEnforcement } from "./src/host/openshell/openshell-enforce.js";
 import { boardPortFor } from "./src/workboard/adapters/index.js";
 import { registerSquadWorkboardTools } from "./src/workboard/tools.js";
@@ -454,7 +454,7 @@ const clawsquadsPlugin: OpenClawPluginDefinition = definePluginEntry({
       squadUp,
     });
     registerOpenShellVerification(api, registry, enforcement, readHostConfig);
-    const retry = registerOpenShellAsk(api, {
+    const retry = registerOpenShellRetry(api, {
       squadForMember: guardSquad,
       ledger,
       enforcement,

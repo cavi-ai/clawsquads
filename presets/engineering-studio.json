@@ -60,7 +60,7 @@
     {
       "id": "spec-build-audit-ship",
       "name": "Spec, build, audit, and ship",
-      "goal": "Move a feature or fix from top-down audit and locked contract spec through parallel build and UI craft, hygiene cleanup, impartial review, and approval.",
+      "goal": "Deliver a reviewed patch with executable acceptance checks and evidence for each affected interface.",
       "steps": [
         {
           "id": "audit-and-spec",
@@ -148,8 +148,8 @@
           "check": "review.md grades correctness, security boundaries, test realism, and contract fidelity with concrete findings."
         },
         {
-          "id": "ship-approval",
-          "title": "Approve release handoff",
+          "id": "release-handoff",
+          "title": "Summarize the verified change and review findings",
           "runner": "lead",
           "needs": [
             "build",
@@ -162,10 +162,7 @@
           "outputs": [
             "/squad/engineering/release-handoff.md"
           ],
-          "check": "release-handoff.md records the approved scope, test results, and review disposition.",
-          "approval": {
-            "prompt": "Approve the reviewed engineering handoff?"
-          }
+          "check": "release-handoff.md identifies the revision, test results, review findings and remaining risks."
         }
       ]
     },
@@ -233,25 +230,7 @@
           "outputs": [
             "/squad/audit/roadmap.md"
           ],
-          "check": "roadmap.md sequences P0-P4 fixes into small, verifiable PR slices."
-        },
-        {
-          "id": "roadmap-approval",
-          "title": "Approve prioritized audit roadmap",
-          "runner": "lead",
-          "needs": [
-            "roadmap-review"
-          ],
-          "inputs": [
-            "/squad/audit/roadmap.md"
-          ],
-          "outputs": [
-            "/squad/audit/roadmap.md"
-          ],
-          "check": "roadmap.md includes the operator's approved phase order.",
-          "approval": {
-            "prompt": "Approve this repo audit roadmap for execution?"
-          }
+          "check": "Order fixes by severity and dependency. Link each fix to its source finding and a check that reproduces the issue."
         }
       ]
     }

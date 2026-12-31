@@ -9,8 +9,6 @@ export const IDLE_DAYS = 14;
 const DAY_MS = 86_400_000;
 const STEPS_SHOWN = 6;
 
-export type HostAgentSkills = { id: string; name?: string; skills: readonly string[] };
-
 export type SquadSuggestionKind =
   | "idle-member"
   | "model-assignment"
@@ -35,8 +33,8 @@ export type SquadSuggestion = {
   why: string[];
   /** What the finding rests on: skill names, run times, profile settings, or audit runs. */
   evidence: string[];
-  /** host-agent-fit: the host agent to add and the role it would fill. */
-  agent?: { id: string; slot: SpecialistSlot; skill: string };
+  /** Explicit destination for the manual Existing-agent form. */
+  agent?: { id: string; slot: SpecialistSlot };
   /** idle-member / member-targeted audit items: the member id. */
   member?: { id: string; lastRunAt?: number };
   /** model-assignment: affected ephemeral ids. */
@@ -53,8 +51,6 @@ export type SquadSuggestInput = {
   manifest: SquadManifest;
   /** Skill names by member id. */
   skills?: SkillsByMember;
-  /** Agents on the host that are not in the squad, each with its skills. */
-  hostAgents?: readonly HostAgentSkills[];
   /** When each member's last recorded run ended, in ms; absent for a member with none. */
   lastRunAt?: Readonly<Record<string, number>>;
   /** When each member was first recorded, in ms. */
@@ -207,11 +203,7 @@ export function suggestSquadHealthChecks(input: SquadSuggestInput): SquadSuggest
   ];
 }
 
-/**
- * The Workshop's non-workflow audit suggestions for one squad: pending `model_change` and
- * `skill_patch` items from recent workflow audits. Host-agent recruitment cards and staffing
- * health checks live on the Members / Team Check surface instead of Workshop.
- */
+/** Workshop draws squad suggestions only from pending model and skill audits. */
 export function suggestSquadChanges(input: SquadSuggestInput): SquadSuggestion[] {
   return [...auditSuggestions(input)];
 }

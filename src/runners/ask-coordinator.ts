@@ -1,28 +1,4 @@
-// The one "ask an agent for a structured proposal" primitive. Two separate features need it —
-// turning workspace skills into well-formed specialists, and having the specialist design a workflow
-// for a goal — so it is built once, here, instead of twice.
-//
-// The turn runs in the squad's dedicated session (`--session-key clawsquads:<squad>:<purpose>`, see
-// session-key.ts), never the agent's main chat.
-//
-// The seam is `openclaw agent --agent <id> --message <text> --json --timeout <seconds>` (verified
-// live against OpenClaw 2026.9.4's `openclaw agent --help`). Unlike `agent exec`, this runs the
-// turn AS that agent, with that agent's own workspace, tools and persona — the point of asking it.
-// Shelled through the injected ClawCommandRunner, never a spawned process directly, the same way
-// panel-actions.ts and workboard/tools.ts do.
-//
-// `--json` does NOT print the agent's reply: it prints the gateway's own envelope,
-// `{ runId, status, summary, result: { payloads: [{ text }] }, deliveryStatus }` (host source:
-// buildGatewayJsonResponse in openclaw's src/commands/agent-via-gateway.ts). The agent's answer is
-// inside that envelope. If the turn yielded to another agent, the CLI appends followUpPayloads
-// to the original envelope. Only the completed answer is a candidate for schema validation.
-//
-// The parsed payload is validated against the caller's own zod schema — a bad shape or non-JSON
-// reply is `ok: false`, never a throw and never a silently coerced partial object.
-//
-// The result is an agent-authored PROPOSAL. This module never writes it anywhere: the operator
-// approves it through the existing nonce-gated manifest-edit route, exactly like every other
-// operator-facing change in this plugin. Nothing here touches a manifest.
+// Validate the completed answer from a dedicated OpenClaw agent session.
 import type { z } from "zod";
 
 import { commandErrorMessage, type ClawCommandResult, type ClawCommandRunner } from "./claws-add-runner.js";
@@ -49,7 +25,6 @@ export type AskAgentForJsonRequest<T> = {
   squadId: string;
   /** Which of the squad's dedicated sessions the turn belongs to. */
   purpose: SquadSessionPurpose;
-  /** Defaults to DEFAULT_ASK_LEADER_TIMEOUT_SECONDS. */
   timeoutSeconds?: number;
 };
 
@@ -57,20 +32,6 @@ export type AskAgentForJsonResult<T> =
   | { ok: true; data: T; raw: string; sessionKey: string }
   | { ok: false; errors: string[]; sessionKey: string };
 
-/**
- * A synchronous agent turn runs the model call inline. Measured on a live gateway, a one-line JSON
- * reply from a host coordinator took 16.2 s; a specialist
- * conversion or a workflow design reads a workspace first and is much longer, so five minutes is
- * the floor that does not cut a real proposal off mid-turn. The host CLI's own default is 600.
- * A caller with a slower model or a bigger ask passes `timeoutSeconds` explicitly.
- */
-export const DEFAULT_ASK_LEADER_TIMEOUT_SECONDS = 300;
-
-/**
- * Appended to every prompt, never substituted for it, since every caller needs the same thing: a
- * reply this module can parse. Exported so callers and tests share the exact string rather than
- * each rephrasing it.
- */
 export const JSON_ONLY_INSTRUCTION =
   "Reply with JSON only: a single JSON value matching the requested shape, with no prose and no code fence around it.";
 
@@ -178,7 +139,6 @@ export async function askAgentForJson<T>(
   deps: AskLeaderDeps,
   request: AskAgentForJsonRequest<T>,
 ): Promise<AskAgentForJsonResult<T>> {
-  const timeoutSeconds = request.timeoutSeconds ?? DEFAULT_ASK_LEADER_TIMEOUT_SECONDS;
   const message = `${request.prompt}\n\n${JSON_ONLY_INSTRUCTION}`;
   const sessionKey = scopedSquadSessionKey(request.agentId, request.squadId, request.purpose);
   await ensureVisibleRunSession(deps.callGateway, {
@@ -193,7 +153,7 @@ export async function askAgentForJson<T>(
     "--session-key", squadSessionKey(request.squadId, request.purpose),
     "--message", message,
     "--json",
-    "--timeout", String(timeoutSeconds),
+    ...(request.timeoutSeconds !== undefined ? ["--timeout", String(request.timeoutSeconds)] : []),
   ]);
   const subject = `agent "${request.agentId}"`;
   const reply = extractAgentReply(result, subject);

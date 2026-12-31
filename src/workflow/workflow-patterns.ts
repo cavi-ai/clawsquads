@@ -17,7 +17,6 @@ type PatternStepTemplate = {
   needs?: string[];
   notes?: string;
   priority?: "low" | "normal" | "high" | "urgent";
-  approval?: { prompt: string };
   inputs?: string[];
   outputs?: string[];
   check?: string;
@@ -54,20 +53,19 @@ export type RecommendedWorkflow = {
   skillSlots?: SkillSlot[];
 };
 
-const ROLE_MATCHERS: Record<RoleSlot, RegExp> = {
-  coordinator: /coord|lead|plan|chief|manager/i,
-  builder: /build|dev|eng|implement|cod|creator|producer/i,
-  reviewer: /review|qa|critic|audit|check|verify/i,
-  researcher: /research|scout|investigat|analy/i,
-  librarian: /librar|archiv|curat|wiki|knowledge/i,
+const ROLE_MATCHERS: Record<SpecialistSlot, RegExp> = {
+  builder: /\b(builder|developer|software engineer|engineering|programmer|coder|coding|implementer|frontend|backend|fullstack)\b|^(dev|eng|engineer|code|build)$/i,
+  reviewer: /\b(review|reviewer|qa|critic|audit|auditor|verifier|quality assurance)\b/i,
+  researcher: /\b(research|researcher|scout|investigator)\b/i,
+  librarian: /\b(library|librarian|archivist|curator|wiki|knowledge)\b/i,
 };
 
 const SPECIALIST_SLOTS = ["builder", "reviewer", "researcher", "librarian"] as const;
 
 /** Matched against skill names only, on a word start, so `code-review` fills the reviewer slot. */
 const SKILL_MATCHERS: Record<(typeof SPECIALIST_SLOTS)[number], RegExp> = {
-  builder: /(^|[^a-z])(build|implement|coding|develop|scaffold|refactor)/i,
-  reviewer: /(^|[^a-z])(review|audit|critic|verif|lint|qa(?![a-z]))/i,
+  builder: /\b(build|implement|implementation|coding|scaffold|refactor|refactoring)\b/i,
+  reviewer: /\b(review|reviewer|audit|critic|verify|verification|lint|qa)\b/i,
   researcher: /(^|[^a-z])(research|investigat|analy[sz]|scout)/i,
   librarian: /(^|[^a-z])(librar|archiv|curat|wiki|knowledge)/i,
 };
@@ -120,16 +118,16 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
   {
     id: "plan-build-review",
     name: "Plan, build, review",
-    goal: "Take one request from plan to verified delivery with a human sign-off gate.",
+    goal: "Deliver one request with an independent review against its acceptance criteria.",
     why: "Best default delivery loop when you have a coordinator, builder, and reviewer.",
     domains: ["engineering"],
     requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       { id: "plan", title: "Plan the work", slot: "coordinator", notes: "Write scope and acceptance criteria in the shared folder." },
-      { id: "research", title: "Gather context and references", slot: "researcher", needs: ["plan"] },
-      { id: "build", title: "Implement the work", slot: "builder", needs: ["plan", "research"] },
-      { id: "review", title: "Review against acceptance criteria", slot: "reviewer", needs: ["build"] },
-      { id: "sign-off", title: "Approve and publish result", slot: "coordinator", needs: ["review"], approval: { prompt: "Approve final sign-off and publish?" } },
+      { id: "research", title: "Gather context and references", slot: "researcher" },
+      { id: "build", title: "Implement the work", slot: "builder", needs: ["plan", "research"], check: "Exercise the changed behavior against each acceptance criterion and record the results." },
+      { id: "review", title: "Review against acceptance criteria", slot: "reviewer", needs: ["build"], check: "Compare the change and test evidence with the requested behavior. Cite any discrepancies." },
+      { id: "sign-off", title: "Report the verified result and any unresolved findings", slot: "coordinator", needs: ["review"], check: "Confirm the reported result matches the reviewed version and cite the evidence for each criterion." },
     ],
   },
   {
@@ -142,16 +140,16 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     steps: [
       { id: "ingest", title: "Ingest clip with source check", slot: "librarian", notes: "Verify source URL, deduplicate, and record exact passages." },
       { id: "cross-check", title: "Cross-check claims and gaps", slot: "researcher", needs: ["ingest"] },
-      { id: "synthesize", title: "Synthesize squad brief", slot: "coordinator", needs: ["ingest", "cross-check"] },
+      { id: "synthesize", title: "Synthesize and verify the squad brief", slot: "coordinator", needs: ["ingest", "cross-check"], check: "Trace each conclusion to the cited passage. Flag conflicting evidence and unresolved claims." },
     ],
   },
   {
     id: "mcp-creative-pipeline",
     name: "MCP creative production pipeline",
     goal: "Coordinate multi-stage audio, video, or game-engine work using scoped MCP profiles.",
-    why: "Ideal for large creative MCP projects: separates reference gathering, execution, QA, and release approval.",
+    why: "Separate reference gathering, production, technical review and final export.",
     domains: ["creative", "media", "engineering"],
-    requiredSlots: ["coordinator", "builder", "reviewer"],
+    requiredSlots: ["coordinator", "librarian", "builder", "reviewer"],
     steps: [
       {
         id: "brief",
@@ -183,20 +181,19 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
         id: "qa",
         title: "Inspect output and verify limits",
         slot: "reviewer",
-        needs: ["produce"],
+        needs: ["brief", "produce"],
         inputs: ["/squad/creative/brief.json", "/squad/creative/render/"],
         outputs: ["/squad/creative/qa-report.md"],
         check: "Rendered artifacts pass technical specs and match the creative brief.",
       },
       {
         id: "bounce",
-        title: "Approve final export/bounce",
+        title: "Verify the final export",
         slot: "coordinator",
-        needs: ["qa"],
+        needs: ["produce", "qa"],
         inputs: ["/squad/creative/render/", "/squad/creative/qa-report.md"],
         outputs: ["/squad/creative/final/"],
-        check: "Final export verified end-to-end by the coordinator and approved for release.",
-        approval: { prompt: "Approve final creative export?" },
+        check: "Reopen the export and compare its format, duration and content with the QA report.",
       },
     ],
   },
@@ -206,7 +203,7 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     goal: "Run overlapping audio, visual, and comedy/copy lanes toward one cohesive final delivery verified by a multimodal coordinator.",
     why: "Best for media teams where music, video, and captions share one brief and ship as one coordinated package.",
     domains: ["media", "creative", "engineering"],
-    requiredSlots: ["coordinator", "builder", "reviewer"],
+    requiredSlots: ["coordinator", "researcher", "librarian", "builder", "reviewer"],
     steps: [
       {
         id: "brief",
@@ -265,27 +262,26 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
         id: "technical-qa",
         title: "Run audio, video, and caption QA",
         slot: "reviewer",
-        needs: ["assemble-master", "meme-cutdowns"],
+        needs: ["brief", "assemble-master", "meme-cutdowns"],
         inputs: ["/squad/media/brief.json", "/squad/media/deliveries/master.mp4", "/squad/media/deliveries/cutdowns/"],
         outputs: ["/squad/media/review/qa-report.md"],
         check: "Audio loudness/clipping, A/V sync, captions, and resolution meet delivery specs with zero defects.",
       },
       {
-        id: "qa-and-approve",
-        title: "Review cohesion and approve release",
+        id: "review-master",
+        title: "Review the master and cutdowns against the brief",
         slot: "coordinator",
-        needs: ["technical-qa"],
+        needs: ["brief", "assemble-master", "meme-cutdowns", "technical-qa"],
         inputs: ["/squad/media/brief.json", "/squad/media/deliveries/master.mp4", "/squad/media/deliveries/cutdowns/", "/squad/media/review/qa-report.md"],
         outputs: ["/squad/media/review/signoff.json"],
-        check: "Coordinator verifies final assets against the brief and signs off (with human listen check when audio lacks native model input).",
-        approval: { prompt: "Approve final media master and cutdowns for release?" },
+        check: "Record the tested versions, deviations from the brief and any checks the available tools could not perform.",
       },
       {
         id: "release-pack",
-        title: "Package approved release bundle",
+        title: "Package the reviewed files",
         slot: "reviewer",
-        needs: ["qa-and-approve"],
-        inputs: ["/squad/media/deliveries/", "/squad/media/review/signoff.json"],
+        needs: ["assemble-master", "meme-cutdowns", "review-master"],
+        inputs: ["/squad/media/deliveries/master.mp4", "/squad/media/deliveries/cutdowns/", "/squad/media/review/signoff.json"],
         outputs: ["/squad/media/release/manifest.json"],
         check: "Release folder includes final media, captions, provenance notes, and checksums.",
       },
@@ -297,12 +293,12 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     goal: "De-risk an unfamiliar problem by researching and writing a spec before building.",
     why: "Fits exploratory features where requirements or APIs need verification first.",
     domains: ["engineering"],
-    requiredSlots: ["coordinator", "researcher", "builder"],
+    requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       { id: "explore", title: "Explore options and constraints", slot: "researcher" },
-      { id: "spec", title: "Write implementation spec", slot: "coordinator", needs: ["explore"] },
-      { id: "implement", title: "Build per spec", slot: "builder", needs: ["spec"] },
-      { id: "verify", title: "Verify results against spec", slot: "reviewer", needs: ["implement"] },
+      { id: "spec", title: "Define the required behavior and acceptance criteria", slot: "coordinator", needs: ["explore"] },
+      { id: "implement", title: "Confirm API behavior and implement the spec", slot: "builder", needs: ["spec"], check: "Record the API version and test the integration with valid and invalid inputs." },
+      { id: "verify", title: "Verify results against spec", slot: "reviewer", needs: ["implement"], check: "Match the observed behavior to each acceptance criterion." },
     ],
   },
   {
@@ -314,9 +310,8 @@ const WORKFLOW_PATTERNS: readonly WorkflowPatternDef[] = [
     requiredSlots: ["coordinator", "builder", "reviewer"],
     steps: [
       { id: "triage", title: "Triage severity and scope", slot: "coordinator", priority: "high" },
-      { id: "repro", title: "Reproduce and isolate root cause", slot: "researcher", needs: ["triage"] },
-      { id: "fix", title: "Apply targeted fix and regression test", slot: "builder", needs: ["repro"] },
-      { id: "verify", title: "Verify fix closes repro", slot: "reviewer", needs: ["fix"] },
+      { id: "fix", title: "Reproduce, isolate and fix the defect", slot: "builder", needs: ["triage"], check: "Record the failing reproduction. Run it unchanged after the fix and keep a regression test." },
+      { id: "verify", title: "Verify fix closes repro", slot: "reviewer", needs: ["fix"], check: "Reproduce the original scenario and check adjacent behavior for regressions." },
     ],
   },
 ];
@@ -344,7 +339,7 @@ export function bindRoleSlots(manifest: SquadManifest, skills: SkillsByMember = 
       (e) =>
         ROLE_MATCHERS[slot].test(e.role ?? "") ||
         ROLE_MATCHERS[slot].test(e.domain ?? "") ||
-        ROLE_MATCHERS[slot].test(e.purpose ?? ""),
+        (!e.role && !e.domain && ROLE_MATCHERS[slot].test(e.purpose.split(/[:.\s]/, 1)[0] ?? "")),
     );
     if (eph) {
       map.set(slot, { member: eph.owner ?? coordinator.id, ephemeral: eph.id });
@@ -354,7 +349,7 @@ export function bindRoleSlots(manifest: SquadManifest, skills: SkillsByMember = 
     if (map.has(slot)) continue;
     const taken = new Set([...map.values()].map((binding) => binding.member));
     const skilled = roleCandidates.flatMap((m) => {
-      const skill = skillForSlot(slot, skills[m.id] ?? []);
+      const skill = skillForSlot(slot, skills[m.id] ?? m.skills ?? []);
       return skill ? [{ member: m.id, skill }] : [];
     });
     const match = skilled.find((entry) => !taken.has(entry.member));
@@ -392,18 +387,20 @@ export function recommendWorkflowPatterns(manifest: SquadManifest, skills?: Skil
     const totalSlots = new Set(pattern.steps.map((s) => s.slot)).size;
     const score = Math.round((matchedRoles.length / totalSlots) * 100);
 
-    // Build concrete steps; fall back unbound optional slots to coordinator so graph stays runnable
-    const steps: SquadWorkflowStep[] = pattern.steps.map((step) => {
-      const target = bindings.get(step.slot) ?? bindings.get("coordinator")!;
+    // Only optional context gathering can drop out. Producers of required inputs must be present.
+    const assigned = pattern.steps.filter(step => bindings.has(step.slot));
+    const ids = new Set(assigned.map(step => step.id));
+    const steps: SquadWorkflowStep[] = assigned.map((step) => {
+      const target = bindings.get(step.slot)!;
+      const needs = step.needs?.filter(id => ids.has(id));
       return {
         id: step.id,
         title: step.title,
         runner: target.member,
         ...(target.ephemeral ? { ephemeral: target.ephemeral } : {}),
-        ...(step.needs?.length ? { needs: [...step.needs] } : {}),
+        ...(needs?.length ? { needs } : {}),
         ...(step.notes ? { notes: step.notes } : {}),
         ...(step.priority ? { priority: step.priority } : {}),
-        ...(step.approval ? { approval: { prompt: step.approval.prompt } } : {}),
         ...(step.inputs?.length ? { inputs: step.inputs.map(artifactPath) } : {}),
         ...(step.outputs?.length ? { outputs: step.outputs.map(artifactPath) } : {}),
         ...(step.check ? { check: artifactPath(step.check) } : {}),
@@ -441,9 +438,7 @@ export function recommendWorkflowPatterns(manifest: SquadManifest, skills?: Skil
 export type OpenRoleSlot = { slot: SpecialistSlot; workflows: { id: string; name: string; required: boolean }[] };
 
 /**
- * The role slots no member fills, each with the workflow patterns that have steps for it. A pattern
- * that requires the slot is not recommended until a member fills it; in the others the coordinator
- * takes those steps.
+ * Unfilled roles and the workflow patterns that could use them.
  */
 export function openRoleSlots(manifest: SquadManifest, skills: SkillsByMember = {}): OpenRoleSlot[] {
   const bindings = bindRoleSlots(manifest, skills);

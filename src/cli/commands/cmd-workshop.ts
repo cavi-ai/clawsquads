@@ -1,7 +1,6 @@
 // `clawsquads workshop`: the Workshop's list from the terminal, one item in full, and applying or
 // discarding one.
 import { resolveWorkshopMode } from "../../config.js";
-import { nativeAgentIds } from "../../squad/squad-registry.js";
 import { createWorkflowApplier } from "../../workflow/workflow-apply.js";
 import { boardPortFor } from "../../workboard/adapters/index.js";
 import { isSquadSuggestionId, type SquadSuggestion } from "../../workshop/squad-suggest.js";
@@ -53,7 +52,6 @@ export function registerWorkshopCommands(command: CliCommand, ctx: CliContext): 
       run: runClawCommand,
       ledger,
       activity: ledger,
-      squadAgents: () => registry.list().flatMap((entry) => (entry.manifest ? nativeAgentIds(entry.manifest) : [])),
     },
     proposals: workflowProposals,
     store: createWorkshopStore(resolveWorkshopDir(pluginConfig)),

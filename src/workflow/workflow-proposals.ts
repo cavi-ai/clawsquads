@@ -1,6 +1,4 @@
-// Workflow proposals: an agent PROPOSES, the operator APPROVES in the tab. Nothing here writes a
-// squad manifest (control-ui/panel-actions.ts's header: never a direct manifest write from an
-// agent). This module owns three things shared by the CLI (`clawsquads workflow ...`), the
+// Workflow proposals share validation and storage across the CLI (`clawsquads workflow ...`),
 // `squad_workflow_propose` agent tool and the tab:
 //   - the workflow proposal schema and its clipping of over-long free text,
 //   - validateWorkflowProposal: the schema plus the checks only the squad can answer (every runner
@@ -64,9 +62,7 @@ export function clipWorkflowProposal(raw: unknown): unknown {
   return workflow;
 }
 
-/** The workflow shape the manifest accepts, minus nothing — an agent proposes a complete
- * workflow, id included, for the operator to approve or edit before it is ever saved. Over-long
- * free text is clipped first (clipWorkflowProposal). */
+/** Proposals use the manifest schema after clipping overlong free text. */
 export const workflowProposalSchema = z.preprocess(clipWorkflowProposal, squadWorkflowSchema) as unknown as z.ZodType<
   z.infer<typeof squadWorkflowSchema>
 >;

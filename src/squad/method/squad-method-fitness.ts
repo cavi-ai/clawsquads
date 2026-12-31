@@ -67,7 +67,7 @@ export const FITNESS_RULES: readonly MethodRule[] = [
       if (!projects.length || !ctx.hostAgents) return [];
       const byId = new Map(ctx.hostAgents.map((agent) => [agent.id, agent] as const));
       return listFirstClassMembers(m).flatMap((member, i) => {
-        if (member.source !== "host" || member.id === ctx.proposedBy) return [];
+        if (member.source !== "host" || member.tier === "coordinator") return [];
         const ws = byId.get(member.id)?.workspace;
         if (!ws) return [];
         if (projects.some((project) => pathsRelated(ws, project.path))) return [];
@@ -75,31 +75,10 @@ export const FITNESS_RULES: readonly MethodRule[] = [
           {
             path: `${memberPath(i)}.id`,
             message: `host agent ${JSON.stringify(member.id)} lives at ${ws}, outside this squad's project folders`,
-            fix: "confirm this agent belongs on this team or create a dedicated member instead",
+            fix: "check whether the assigned role needs access to the project directory",
           },
         ];
       });
-    },
-  },
-  {
-    code: "proposer-excluded",
-    severity: "warn",
-    summary: "a proposing agent that owns the project workspace includes itself as a host member",
-    check: (m, ctx) => {
-      if (!ctx.proposedBy || !ctx.hostAgents) return [];
-      const projects = listProjects(m);
-      if (!projects.length) return [];
-      const proposer = ctx.hostAgents.find((agent) => agent.id === ctx.proposedBy);
-      if (!proposer?.workspace) return [];
-      if (!projects.some((project) => pathsRelated(proposer.workspace!, project.path))) return [];
-      if (listFirstClassMembers(m).some((member) => member.id === ctx.proposedBy)) return [];
-      return [
-        {
-          path: "coordinator.id",
-          message: `proposing agent ${JSON.stringify(ctx.proposedBy)} owns the project workspace (${proposer.workspace}) but is excluded from this squad`,
-          fix: `attach ${JSON.stringify(ctx.proposedBy)} with source: "host" as coordinator instead of cloning a new lead`,
-        },
-      ];
     },
   },
   {

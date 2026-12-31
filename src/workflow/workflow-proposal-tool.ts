@@ -52,6 +52,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
             name: Type.Optional(Type.String({ description: "Display name." })),
             goal: Type.Optional(Type.String({ description: "What the workflow is for." })),
             project: Type.Optional(Type.String({ description: "A project id from the squad's projects, to scope the workflow." })),
+            engine: Type.Optional(Type.String({ description: "Keep the configured engine unless the operator changes it. Omit to inherit the squad default." })),
             dir: Type.Optional(Type.String({ description: "Optional custom absolute folder for this workflow (defaults to <workflowsDir>/<id>/{briefs,inputs,runs}/; never tmp, .tmp, or /tmp)." })),
             steps: Type.Array(
               Type.Object({
@@ -63,7 +64,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
                 priority: Type.Optional(Type.String({ description: "low, normal, high, or urgent." })),
                 approval: Type.Optional(
                   Type.Object({
-                    prompt: Type.String({ description: "Human approval prompt before this step runs in Lobster." }),
+                    prompt: Type.String({ description: "Only for a decision explicitly reserved by the operator." }),
                   }),
                 ),
                 ephemeral: Type.Optional(
@@ -76,7 +77,7 @@ export function registerSquadWorkflowTool(api: OpenClawPluginApi, deps: SquadWor
               }),
             ),
           },
-          { description: "The complete workflow." },
+          { description: "The complete plan with visible steps and a review or delivery check against the brief." },
         ),
         squad: Type.Optional(Type.String({ description: "Your squad id; only needed to be explicit, it must be your own squad." })),
         agentId: Type.Optional(

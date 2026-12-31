@@ -25,7 +25,7 @@ import { submitPendingDecision, type PromptDeps } from "../approval-prompt.js";
 import { DIRECT_WORKFLOW_CARD_LABEL, isDirectWorkflowCard, workflowHandoffLink, workflowLinkOfCard } from "../workflow-card-link.js";
 import { workflowStartConflict } from "../workflow-revision.js";
 import {
-  DEFAULT_STEP_TIMEOUT_SECONDS, DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
+  DIRECT_INTERRUPTED_MESSAGE, SAFE_RUN_ID_RE,
   directRunBinding, directRunStale, loadDirectWorkflowRun,
   readDirectRunCheckpointsForWorkflow, recoverDirectRun, runStatePath, saveRunState, saveRunStateIfActive,
   type DirectPendingApproval, type DirectStepState, type DirectWorkflowRunState,
@@ -309,10 +309,12 @@ export async function runDirectWorkflowStep(
     ...(params.cardId ? { cardId: params.cardId } : {}),
     ...(params.handoffInstruction ? { handoffInstruction: params.handoffInstruction } : {}),
   });
-  const timeoutSeconds = deps.timeoutSeconds ?? DEFAULT_STEP_TIMEOUT_SECONDS;
   try {
     await ensureVisibleRunSession(deps.callGateway, { sessionKey, agentId: step.runner, prefix: workflow.name ?? workflow.id, title: step.title || step.id });
-    const result = await deps.run(["agent", "--agent", step.runner, "--session-key", bareKey, "--message", message, "--json", "--timeout", String(timeoutSeconds)]);
+    const result = await deps.run([
+      "agent", "--agent", step.runner, "--session-key", bareKey, "--message", message, "--json",
+      ...(deps.timeoutSeconds !== undefined ? ["--timeout", String(deps.timeoutSeconds)] : []),
+    ]);
     const durationMs = Math.max(0, (deps.now ?? Date.now)() - startedAt);
     const reply = extractWorkerReply(result, `step "${step.id}" (${step.runner})`);
     if ("error" in reply) {

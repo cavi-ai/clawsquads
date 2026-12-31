@@ -313,7 +313,7 @@ describe("the standing guide for an agent with no squad_propose", () => {
     expect(text).toContain("You cannot call `squad_propose` in this session.");
     expect(text).toContain(`${FENCE}clawsquads-proposal\n{"goal":`);
     expect(text).toContain('"coordinator":{"id":"main","role":"coordinator","source":"host"');
-    expect(text).toContain("The only templates are `stock:coordinator`, `stock:builder`, `stock:reviewer`, `stock:researcher` and `stock:librarian`.");
+    expect(text).toContain("Use ephemerals for task work.");
   });
 
   it("carries an example block that is filed as it is written", async () => {
@@ -325,7 +325,7 @@ describe("the standing guide for an agent with no squad_propose", () => {
     expect(result).toMatchObject({ status: "filed", squadId: "docs-crew" });
     expect((result as { errors: { code: string }[] }).errors.filter((issue) => issue.code === "manifest")).toEqual([]);
     expect(await h.store.list()).toMatchObject([
-      { proposedBy: "main", squad: { coordinator: { id: "main", source: "host" }, specialists: [{ id: "docs-crew-writer", template: "stock:builder" }] } },
+      { proposedBy: "main", squad: { coordinator: { id: "main", source: "host" }, specialists: [], ephemerals: [{ id: "writer", owner: "main" }] } },
     ]);
   });
 

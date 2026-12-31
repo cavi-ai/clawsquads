@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
+import { asRecord } from "../../values.js";
 import { SQUAD_VERSION_DEFAULT, SQUAD_VERSION_PATTERN } from "../../manifest/squad-version.js";
 import { buildDoctorContext, probeProjectDirs, probeWorkflowDirs, runSquadDoctor } from "../health/squad-doctor.js";
 import type { DoctorContext } from "../squad-method.js";
@@ -148,7 +149,7 @@ const proposalModelPairSchema = storedProposalInputSchema.superRefine(({ squad }
   squad.ephemerals?.forEach((entry, index) => checkModel(entry, ["squad", "ephemerals", index]));
 });
 
-const backingWhyRequired = "this allowlist creates a persistent agent; explain why reuse and a prompt-only lane are insufficient";
+const backingWhyRequired = "describe what this profile needs to persist in its own workspace";
 
 export const squadProposalInputSchema = proposalModelPairSchema.superRefine(({ squad }, ctx) => {
   const addIssue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
@@ -186,7 +187,7 @@ const approvalSchema = squadProposalInputSchema.superRefine(({ squad }, ctx) => 
     ...squad.specialists.map((member, index) => [member, ["squad", "specialists", index]] as const),
   ] as const) {
     if (member.source !== "host" && !member.why.trim()) {
-      addIssue([...path, "why"], "explain why reuse and a one-run lane are insufficient for this new standing member");
+      addIssue([...path, "why"], "describe the deliverable and the role of this standing member");
     }
   }
   squad.ephemerals?.forEach((profile, index) => {
@@ -241,6 +242,21 @@ export function parseSquadProposalInput(raw: unknown, options: { portable?: bool
   const parsed = (options.approval ? approvalSchema : options.portable ? proposalModelPairSchema : squadProposalInputSchema).safeParse(raw);
   if (parsed.success) return { ok: true, goal: parsed.data.goal, squad: parsed.data.squad };
   return { ok: false, errors: parsed.error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message)) };
+}
+
+/** New chat requests have a native caller. Stored proposals and edits already name their team. */
+export function parseChatSquadProposal(raw: unknown, callerId: string | undefined) {
+  const input = asRecord(raw);
+  const squad = asRecord(input?.squad);
+  if (!squad || !callerId) return parseSquadProposalInput(raw);
+  return parseSquadProposalInput({
+    ...input,
+    squad: {
+      coordinator: { id: callerId, role: "coordinator", source: "host", why: "Coordinate the requested work and verify the deliverable." },
+      specialists: [],
+      ...squad,
+    },
+  });
 }
 
 function manifestMember(member: ProposalMember, theme: string | undefined, specialist: boolean): Record<string, unknown> {
@@ -338,7 +354,6 @@ export async function evaluateProposal(
     run?: ClawCommandRunner;
     install?: Partial<ProposalInstall>;
     hostContext?: DoctorContext;
-    proposedBy?: string;
     agentId?: string;
     hostConfig?: unknown;
     allowResume?: boolean;
@@ -419,7 +434,6 @@ export async function evaluateProposal(
     projectDirs,
     workflowDirs,
     ...(Object.keys(agentWorkspaceExists).length ? { agentWorkspaceExists } : {}),
-    ...(deps.proposedBy ? { proposedBy: deps.proposedBy } : {}),
     ...(deps.hostConfig !== undefined ? { hostConfig: deps.hostConfig } : {}),
     pendingProvisioning: !resumeSaved,
   };
@@ -575,7 +589,6 @@ export async function viewSquadProposals(
     const { errors, warnings } = await evaluateProposal(proposal.squad, {
       registry: deps.registry,
       hostContext,
-      proposedBy: proposal.proposedBy,
       allowResume: true,
       ...(deps.hostConfig !== undefined ? { hostConfig: deps.hostConfig } : {}),
     });

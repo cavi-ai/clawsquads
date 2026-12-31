@@ -205,20 +205,34 @@ describe("suggestWorkflows: a step sent back", () => {
     expect(validateWorkflowProposal(manifest, suggestions[0]!.workflow).ok).toBe(true);
   });
 
-  it("asks for the operator's approval when no other member reviews", () => {
+  it("does not add a second coordinator turn or ask for a decision when the coordinator already follows the builder", () => {
     const manifest = squad({ specialists: [{ id: "brick", role: "builder" }], workflows: [ship] });
-    const suggestions = suggestWorkflows({ manifest, ...sentBackTwice });
-    expect(suggestions).toHaveLength(1);
-    expect(suggestions[0]!.title).toBe("Ship a change: add an approval after build");
-    expect(suggestions[0]!.workflow.steps[1]).toEqual({
-      id: "accept-build",
-      title: "Accept: Build the change",
-      runner: "atlas",
-      needs: ["build"],
-      notes: "Compare the result of step build with what was asked and record what was accepted.",
-      approval: { prompt: 'Accept "Build the change" before the work continues?' },
+    expect(suggestWorkflows({ manifest, ...sentBackTwice })).toEqual([]);
+  });
+
+  it("adds a review by a separate lane even when the same coordinator runs the workflow steps", () => {
+    const manifest = squad({
+      ephemerals: [
+        { id: "build-lane", role: "builder", owner: "atlas", purpose: "Implement changes" },
+        { id: "review-lane", role: "reviewer", owner: "atlas", purpose: "Review changes" },
+      ],
+      workflows: [{ ...ship, steps: [{ ...ship.steps[0]!, runner: "atlas", ephemeral: "build-lane" }, ship.steps[1]!] }],
     });
-    expect(suggestions[0]!.workflow.steps[2]!.needs).toEqual(["build", "accept-build"]);
+    const [suggestion] = suggestWorkflows({ manifest, ...sentBackTwice });
+    expect(suggestion?.workflow.steps).toMatchObject([
+      { id: "build", runner: "atlas", ephemeral: "build-lane" },
+      { id: "review-build", runner: "atlas", ephemeral: "review-lane", needs: ["build"] },
+      { id: "release", runner: "atlas", needs: ["build", "review-build"] },
+    ]);
+  });
+
+  it("gives the independent reviewer the output and preserves an explicit downstream approval", () => {
+    const approval = { prompt: "Release it?" };
+    const steps = [{ ...ship.steps[0]!, outputs: ["result.md"] }, { ...ship.steps[1]!, approval }];
+    const manifest = squad({ specialists: [{ id: "brick", role: "builder" }, { id: "hawk", role: "reviewer" }], workflows: [{ ...ship, steps }] });
+    const [change] = suggestWorkflows({ manifest, ...sentBackTwice });
+    expect(change!.workflow.steps[1]).toMatchObject({ runner: "hawk", needs: ["build"], inputs: ["result.md"] });
+    expect(change!.workflow.steps.flatMap(step => step.approval ?? [])).toEqual([approval]);
   });
 
   it("suggests nothing for one send-back, or once the review step exists", () => {
@@ -235,6 +249,45 @@ describe("suggestWorkflows: a step sent back", () => {
 });
 
 describe("suggestWorkflows: a project with tests", () => {
+  it("never infers a developer from marketing, engagement or the project folder", () => {
+    const manifest = squad({
+      ...appProject,
+      coordinator: { id: "lead", role: "marketing lead" },
+      specialists: [
+        { id: "campaign", role: "audience engagement", domain: "marketing" },
+        { id: "growth", role: "business development", domain: "growth" },
+        { id: "copy", role: "content creator" },
+      ],
+    });
+    expect(suggestWorkflows({ manifest, projects: [appFacts] })).toEqual([]);
+  });
+
+  it("uses the actual engineering lane and respects the reviewer's exec restriction", () => {
+    const manifest = squad({
+      ...appProject,
+      coordinator: { id: "lead", role: "marketing lead" },
+      specialists: [
+        { id: "growth", role: "engagement strategist" },
+        { id: "hawk", role: "reviewer", tools: { deny: ["exec"] } },
+        { id: "tech", role: "technical director" },
+      ],
+      ephemerals: [{ id: "app-dev", role: "software engineer", owner: "tech", purpose: "Implement application changes and run project tests." }],
+    });
+    const [proposal] = suggestWorkflows({ manifest, projects: [appFacts] });
+    expect(proposal?.workflow.steps).toMatchObject([{ runner: "tech", ephemeral: "app-dev", check: "pnpm test exits 0 in /work/app" }]);
+  });
+
+  it.each([{ deny: ["exec"] }, { allow: ["read"] }])("skips an attached reviewer restricted by host policy %j", tools => {
+    const manifest = squad({
+      ...appProject,
+      coordinator: { id: "atlas", role: "producer" },
+      specialists: [{ id: "hawk", role: "reviewer", source: "host" }, { id: "brick", role: "builder" }],
+    });
+    const hostConfig = { agents: { entries: { hawk: { tools }, brick: {}, atlas: {} } } };
+    const [proposal] = suggestWorkflows({ manifest, projects: [appFacts], hostConfig });
+    expect(proposal?.workflow.steps).toMatchObject([{ runner: "brick", check: "pnpm test exits 0 in /work/app" }]);
+  });
+
   it("suggests a project workflow that ends with the project's test command", () => {
     const manifest = squad(appProject);
     const suggestions = suggestWorkflows({ manifest, projects: [appFacts] });

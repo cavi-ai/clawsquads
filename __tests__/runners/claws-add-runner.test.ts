@@ -17,6 +17,12 @@ describe("readProfileFlag", () => {
 });
 
 describe("openclawCliRunner", () => {
+  it("leaves a native agent deadline alone when omitted or disabled", () => {
+    expect(cliCommandTimeoutMs(["agent", "--agent", "lead", "--message", "Review", "--json"])).toBe(0);
+    expect(cliCommandTimeoutMs(["agent", "--timeout", "0"])).toBe(0);
+    expect(cliCommandTimeoutMs(["agent", "--timeout=0"])).toBe(0);
+  });
+
   it("allows agent turns to finish without interpreting gateway timeouts as seconds", () => {
     expect(cliCommandTimeoutMs(["agent", "--message", "--timeout", "--json", "--timeout", "900"])).toBe(930_000);
     expect(cliCommandTimeoutMs(["gateway", "call", "status", "--timeout", "8000"])).toBe(120_000);

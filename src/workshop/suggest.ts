@@ -1,14 +1,19 @@
 // Workflow suggestions for one squad, drawn from what the squad already has: member skills, project
 // test commands, finished cards and review decisions. Pure: suggest-inputs.ts gathers the inputs.
 import { createHash } from "node:crypto";
+import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 
+import { agentEntry } from "../host/host-sandbox.js";
 import {
+  listFirstClassMembers,
   listProjects,
   listWorkflows,
   type SquadManifest,
   type SquadWorkflow,
   type SquadWorkflowStep,
 } from "../manifest/squad-manifest.js";
+import { backingAgentId, hasEphemeralBacking } from "../profiles/ephemeral/ephemeral-backing.js";
+import { evaluateDirectorToolCall, evaluateLaneToolCall } from "../profiles/ephemeral/lane-runtime-enforce.js";
 import {
   bindRoleSlots,
   recommendWorkflowPatterns,
@@ -17,9 +22,10 @@ import {
   type SlotBinding,
 } from "../workflow/workflow-patterns.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
+import { mergeStrings } from "../squad/member-tool-policy.js";
 import { validateWorkflowProposal } from "../workflow/workflow-proposals.js";
 import type { ProjectFacts } from "./project-facts.js";
-import { clipText, kebab } from "../values.js";
+import { asRecord, clipText, kebab } from "../values.js";
 
 export type SuggestionKind = "sent-back-step" | "repeated-sequence" | "project-check" | "skill-slot";
 
@@ -103,7 +109,7 @@ const stepTitle = (card: SuggestCard): string => clipText(card.title.trim(), TIT
 const cardKey = (card: SuggestCard): string => `${card.member ?? ""}|${normalizeTitle(stepTitle(card))}`;
 
 // ---------------------------------------------------------------------------------------------
-// A step sent back repeatedly gets a review step, or an approval when no other member reviews.
+// Suggest a review only when a different worker can perform it.
 
 function sentBackSuggestions(
   manifest: SquadManifest,
@@ -127,37 +133,46 @@ function sentBackSuggestions(
     tally.runs.add(card.link.run);
     tallies.set(key, tally);
   }
-  const reviewer = slots.get("reviewer")?.member;
+  const reviewer = slots.get("reviewer");
+  const workflows = new Map(listWorkflows(manifest).map(workflow => [workflow.id, workflow]));
   const ordered = [...tallies.values()].sort(
     (a, b) => b.count - a.count || a.workflow.localeCompare(b.workflow) || a.step.localeCompare(b.step),
   );
   const suggestions: WorkflowSuggestion[] = [];
   for (const tally of ordered) {
     if (tally.count < SENT_BACK_MIN) continue;
-    const workflow = listWorkflows(manifest).find((entry) => entry.id === tally.workflow);
+    const workflow = workflows.get(tally.workflow);
     const step = workflow?.steps.find((entry) => entry.id === tally.step);
     if (!workflow || !step || workflow.steps.length >= STEPS_MAX) continue;
-    const dependents = workflow.steps.filter((entry) => entry.needs?.includes(step.id));
-    const reviewBy = reviewer !== undefined && reviewer !== step.runner && !dependents.some((entry) => entry.runner === reviewer) ? reviewer : undefined;
-    const gateIdFor = (prefix: string): string => trimDashes(`${prefix}-${step.id}`.slice(0, ID_MAX));
-    if (workflow.steps.some((entry) => entry.id === gateIdFor("review") || entry.id === gateIdFor("accept"))) continue;
-    const gateId = gateIdFor(reviewBy ? "review" : "accept");
-    const gate: SquadWorkflowStep = reviewBy
-      ? {
-          id: gateId,
-          title: clipText(`Review: ${step.title}`, TITLE_MAX),
-          runner: reviewBy,
-          needs: [step.id],
-          check: clipText(step.check ?? `The result of "${step.title}" is complete and correct before the next step starts.`, 1000),
-        }
-      : {
-          id: gateId,
-          title: clipText(`Accept: ${step.title}`, TITLE_MAX),
-          runner: manifest.coordinator.id,
-          needs: [step.id],
-          notes: `Compare the result of step ${step.id} with what was asked and record what was accepted.`,
-          approval: { prompt: clipText(`Accept "${step.title}" before the work continues?`, 300) },
-        };
+    if (!reviewer) {
+      if (step.check || workflow.steps.some(entry => entry.needs?.includes(step.id))) continue;
+      const check = clipText(`Verify "${step.title}" against the corrections on ${tally.cards.join(", ")}. Cite the result for each correction.`, 1000);
+      suggestions.push({
+        id: `sent-back-step:${workflow.id}:${step.id}`,
+        kind: "sent-back-step",
+        title: `${workflow.name ?? workflow.id}: check ${step.id} against prior corrections`,
+        why: [`Step ${step.id} was sent back ${tally.count} times. ${step.runner} can verify the corrections before completing it.`],
+        evidence: [...tally.cards].sort(),
+        replaces: workflow.id,
+        workflow: { ...workflow, steps: workflow.steps.map(entry => entry === step ? { ...step, check } : entry) },
+      });
+      continue;
+    }
+    const reviewBy = reviewer.member;
+    const runsAsReviewer = (entry: SquadWorkflowStep) => entry.runner === reviewBy &&
+      (entry.ephemeralMode === "context" ? undefined : entry.ephemeral) === reviewer.ephemeral;
+    if (runsAsReviewer(step) || workflow.steps.some(entry => entry.needs?.includes(step.id) && runsAsReviewer(entry))) continue;
+    const gateId = trimDashes(`review-${step.id}`.slice(0, ID_MAX));
+    if (workflow.steps.some(entry => entry.id === gateId)) continue;
+    const gate: SquadWorkflowStep = {
+      id: gateId,
+      title: clipText(`Review: ${step.title}`, TITLE_MAX),
+      runner: reviewBy,
+      ...(reviewer.ephemeral ? { ephemeral: reviewer.ephemeral } : {}),
+      needs: [step.id],
+      ...(step.outputs?.length ? { inputs: [...step.outputs] } : {}),
+      check: clipText(step.check ?? `Check "${step.title}" against the request. Cite the evidence and identify any missing work.`, 1000),
+    };
     const steps = workflow.steps.flatMap((entry): SquadWorkflowStep[] => {
       if (entry.id === step.id) return [entry, gate];
       if (!entry.needs?.includes(step.id)) return [entry];
@@ -167,12 +182,10 @@ function sentBackSuggestions(
     suggestions.push({
       id: `sent-back-step:${workflow.id}:${step.id}`,
       kind: "sent-back-step",
-      title: `${workflow.name ?? workflow.id}: add ${reviewBy ? "a review" : "an approval"} after ${step.id}`,
+      title: `${workflow.name ?? workflow.id}: add a review after ${step.id}`,
       why: [
         `Step ${step.id} was sent back ${tally.count} times across ${runs} ${runs === 1 ? "run" : "runs"}.`,
-        reviewBy
-          ? `${reviewBy} reviews the result before the next step starts.`
-          : "The operator accepts the result before the next step starts.",
+        `${reviewBy} reviews the result before the next step starts.`,
       ],
       evidence: [...tally.cards].sort(),
       replaces: workflow.id,
@@ -248,7 +261,9 @@ function finishedChains(cards: readonly SuggestCard[]): Chain[] {
   const groups = new Map<string, SuggestCard[]>();
   for (const card of done) {
     const key = find(card.id);
-    groups.set(key, [...(groups.get(key) ?? []), card]);
+    const group = groups.get(key);
+    if (group) group.push(card);
+    else groups.set(key, [card]);
   }
   const chains: Chain[] = [];
   for (const group of groups.values()) {
@@ -274,7 +289,9 @@ const stepShape = (steps: readonly SquadWorkflowStep[]): string =>
 function repeatedSequenceSuggestions(manifest: SquadManifest, cards: readonly SuggestCard[], taken: Set<string>): WorkflowSuggestion[] {
   const bySignature = new Map<string, Chain[]>();
   for (const chain of finishedChains(cards)) {
-    bySignature.set(chain.signature, [...(bySignature.get(chain.signature) ?? []), chain]);
+    const matches = bySignature.get(chain.signature);
+    if (matches) matches.push(chain);
+    else bySignature.set(chain.signature, [chain]);
   }
   const knownShapes = new Set(listWorkflows(manifest).map((workflow) => stepShape(workflow.steps)));
   const found: Array<{ runs: number; suggestion: WorkflowSuggestion }> = [];
@@ -321,14 +338,47 @@ function repeatedSequenceSuggestions(manifest: SquadManifest, cards: readonly Su
 // ---------------------------------------------------------------------------------------------
 // A project whose folder declares a test command gets a step that runs it.
 
-function projectCheckSuggestions(manifest: SquadManifest, projects: readonly ProjectFacts[], slots: Slots, taken: Set<string>): WorkflowSuggestion[] {
-  const checker = slots.get("reviewer")?.member ?? manifest.coordinator.id;
-  const builder = slots.get("builder")?.member ?? manifest.coordinator.id;
+function hostAllowsExec(hostConfig: unknown, agentId: string): boolean {
+  return [asRecord(hostConfig)?.tools, agentEntry(hostConfig, agentId)?.tools].every(raw => {
+    const policy = asRecord(raw);
+    const allow = mergeStrings(policy?.allow, []);
+    const deny = mergeStrings(policy?.deny, []);
+    return toolPolicy.createToolPolicyMatcher({
+      allow: allow.length ? mergeStrings(allow, mergeStrings(policy?.alsoAllow, [])) : undefined,
+      deny,
+    })("exec");
+  });
+}
+
+function projectCheckSuggestions(manifest: SquadManifest, projects: readonly ProjectFacts[], slots: Slots, taken: Set<string>, hostConfig: unknown): WorkflowSuggestion[] {
+  const builder = slots.get("builder");
+  if (!builder || !projects.length) return [];
+  const members = listFirstClassMembers(manifest);
+  const { coordinator } = manifest;
+  const candidates: SlotBinding[] = [];
+  const reviewer = slots.get("reviewer");
+  if (reviewer) candidates.push(reviewer);
+  // For a standing implementation owner, the coordinator can run the project's own acceptance command.
+  if (!builder.ephemeral && coordinator.role === "coordinator") candidates.push({ member: coordinator.id });
+  candidates.push(builder);
   const suggestions: WorkflowSuggestion[] = [];
   for (const facts of projects) {
     const project = listProjects(manifest).find((entry) => entry.id === facts.id);
     const command = facts.testCommand;
     if (!project || !command) continue;
+    const checker = candidates.find(entry => {
+      const params = { command, workdir: project.path };
+      const lane = manifest.ephemerals.find(profile => profile.id === entry.ephemeral);
+      const agentId = lane && hasEphemeralBacking(lane) ? backingAgentId(manifest.id, lane.id) : entry.member;
+      if (!hostAllowsExec(hostConfig, agentId)) return false;
+      if (entry.ephemeral) {
+        return !!lane && evaluateLaneToolCall(lane, "exec", params).allowed;
+      }
+      const member = members.find(candidate => candidate.id === entry.member);
+      return !!member && evaluateDirectorToolCall(manifest, member, "exec", params).allowed;
+    });
+    if (!checker) continue;
+    const runCheck = { runner: checker.member, ...(checker.ephemeral ? { ephemeral: checker.ephemeral } : {}) };
     const label = project.name ?? project.id;
     const check = clipText(`${command} exits 0 in ${project.path}`, 1000);
     const title = clipText(`Run ${command}`, TITLE_MAX);
@@ -339,20 +389,20 @@ function projectCheckSuggestions(manifest: SquadManifest, projects: readonly Pro
     const evidence = [...(facts.testSource ? [facts.testSource] : []), ...facts.ciFiles];
     const scoped = listWorkflows(manifest).filter((workflow) => workflow.project === project.id);
     if (!scoped.length) {
+      const sameOwner = checker.member === builder.member && checker.ephemeral === builder.ephemeral;
+      const change: SquadWorkflowStep = {
+        id: "change",
+        title: clipText(`Make the change in ${label}`, TITLE_MAX),
+        runner: builder.member,
+        ...(builder.ephemeral ? { ephemeral: builder.ephemeral } : {}),
+        ...(facts.docsDir ? { notes: `Read ${facts.docsDir}/ in the project before changing code.` } : {}),
+      };
       const workflow: SquadWorkflow = {
         id: uniqueId(`${project.id.slice(0, 40)}-checked`, taken),
         name: clipText(`Change ${label} with a test check`, TITLE_MAX),
         goal: `Make one change in ${label} and prove it with the project's own tests.`,
         project: project.id,
-        steps: [
-          {
-            id: "change",
-            title: clipText(`Make the change in ${label}`, TITLE_MAX),
-            runner: builder,
-            ...(facts.docsDir ? { notes: `Read ${facts.docsDir}/ in the project before changing code.` } : {}),
-          },
-          { id: "check", title, runner: checker, needs: ["change"], check },
-        ],
+        steps: sameOwner ? [{ ...change, check }] : [change, { id: "check", title, ...runCheck, needs: ["change"], check }],
       };
       suggestions.push({
         id: `project-check:${workflow.id}`,
@@ -371,7 +421,7 @@ function projectCheckSuggestions(manifest: SquadManifest, projects: readonly Pro
       const step: SquadWorkflowStep = {
         id: uniqueId("test-check", stepIds),
         title,
-        runner: checker,
+        ...runCheck,
         needs: workflow.steps.filter((entry) => !needed.has(entry.id)).map((entry) => entry.id),
         check,
       };
@@ -393,6 +443,8 @@ function projectCheckSuggestions(manifest: SquadManifest, projects: readonly Pro
 // A member's skill fills a role slot no role text names.
 
 function skillSlotSuggestions(manifest: SquadManifest, skills: SkillsByMember): WorkflowSuggestion[] {
+  if (!Object.values(skills).some(names => names.length) && !manifest.ephemerals.some(lane => lane.skills?.length) &&
+      !listFirstClassMembers(manifest).some(member => member.skills?.length)) return [];
   const workflowIds = new Set(listWorkflows(manifest).map((workflow) => workflow.id));
   const withoutSkills = new Set(recommendWorkflowPatterns(manifest).map((entry) => entry.patternId));
   return recommendWorkflowPatterns(manifest, skills)
@@ -430,15 +482,17 @@ export function suggestWorkflows(input: SuggestInput): WorkflowSuggestion[] {
   const all = [
     ...sentBackSuggestions(manifest, cards, input.reviews ?? [], slots),
     ...repeatedSequenceSuggestions(manifest, cards, taken),
-    ...projectCheckSuggestions(manifest, input.projects ?? [], slots, taken),
+    ...projectCheckSuggestions(manifest, input.projects ?? [], slots, taken, input.hostConfig),
     ...bySkill,
   ];
   const seen = new Set<string>();
-  return all
-    .filter((suggestion) => {
-      if (seen.has(suggestion.id)) return false;
-      seen.add(suggestion.id);
-      return validateWorkflowProposal(manifest, suggestion.workflow, input.hostConfig, input.registry).ok;
-    })
-    .slice(0, SUGGESTIONS_MAX);
+  const suggestions: WorkflowSuggestion[] = [];
+  for (const suggestion of all) {
+    if (seen.has(suggestion.id)) continue;
+    seen.add(suggestion.id);
+    if (!validateWorkflowProposal(manifest, suggestion.workflow, input.hostConfig, input.registry).ok) continue;
+    suggestions.push(suggestion);
+    if (suggestions.length === SUGGESTIONS_MAX) break;
+  }
+  return suggestions;
 }

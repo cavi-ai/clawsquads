@@ -109,6 +109,10 @@ export async function loadPreset(name: string): Promise<PresetShape> {
   if (!available.includes(name)) {
     throw new UnknownPresetError(name, available);
   }
+  return readPreset(name);
+}
+
+async function readPreset(name: string): Promise<PresetShape> {
   const raw = await fs.readFile(path.join(presetsDir(), `${name}.json`), "utf8");
   const preset = JSON.parse(raw) as PresetShape;
   if (preset.workflows !== undefined) {
@@ -143,7 +147,8 @@ export function instantiatePreset(preset: PresetShape, install: PresetInstall): 
     const raw = install.memberNames?.[presetId]?.trim();
     return raw ? raw : undefined;
   };
-  const withMemberName = <T extends { identity?: PresetIdentity }>(member: T, presetId: string): T => {
+  const configureMember = <T extends { identity?: PresetIdentity; openshellPolicy?: SquadOpenShellPolicyConfig }>(member: T, presetId: string): T => {
+    if (!sandbox.enabled || sandbox.backend === "docker") delete member.openshellPolicy;
     const renamed = customName(presetId);
     if (!renamed) return member;
     return { ...member, identity: { ...(member.identity ?? {}), name: renamed } };
@@ -151,7 +156,7 @@ export function instantiatePreset(preset: PresetShape, install: PresetInstall): 
   // A host lead keeps its own id, identity and tools: the preset gives it the role, the lanes and the workflows.
   const coordinator = lead
     ? { id: lead, source: "host", ...(preset.coordinator.role ? { role: preset.coordinator.role } : {}) }
-    : withMemberName({ ...preset.coordinator, id: scoped(preset.coordinator.id) }, preset.coordinator.id);
+    : configureMember({ ...preset.coordinator, id: scoped(preset.coordinator.id) }, preset.coordinator.id);
   const runner = (id: string) => (lead && id === preset.coordinator.id ? lead : scoped(id));
   const skinOverride = install.skin?.trim();
   const namingThemeOverride = install.namingTheme?.trim();
@@ -167,10 +172,10 @@ export function instantiatePreset(preset: PresetShape, install: PresetInstall): 
     privateRoot: path.resolve(install.privateRoot),
     sharedMount,
     coordinator,
-    specialists: (preset.specialists ?? []).map((s) => withMemberName({
+    specialists: (preset.specialists ?? []).map((s) => configureMember({
       ...s, id: scoped(s.id), ...(s.delegates ? { delegates: s.delegates.map(scoped) } : {}),
     }, s.id)),
-    ephemerals: (preset.ephemerals ?? []).map((e) => withMemberName({
+    ephemerals: (preset.ephemerals ?? []).map((e) => configureMember({
       ...e, id: scoped(e.id), ...(e.owner ? { owner: runner(e.owner) } : {}),
     }, e.id)),
     sandbox,
@@ -209,14 +214,12 @@ export type PresetSummary = {
 /** What the tab shows when picking a preset: who is in it, without instantiating a manifest. */
 export async function listPresetSummaries(): Promise<PresetSummary[]> {
   const summaries: PresetSummary[] = [];
-  for (const name of await listPresetNames()) {
-    let preset: PresetShape;
-    try {
-      preset = await loadPreset(name);
-    } catch {
-      // A preset that does not load is left out of the list.
-      continue;
-    }
+  const names = await listPresetNames();
+  const loaded = await Promise.allSettled(names.map(readPreset));
+  for (const [index, result] of loaded.entries()) {
+    if (result.status === "rejected") continue;
+    const name = names[index]!;
+    const preset = result.value;
     const resolvedSandbox = newSquadSandbox(preset.sandbox);
     summaries.push({
       name,

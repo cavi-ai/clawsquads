@@ -93,7 +93,7 @@ describe("instantiate preset", () => {
     expect(manifest.sharedMount).toBe("/squad");
   });
 
-  it("media-production defaults to host runtime and has five lanes and a workflow that ends in an approval", async () => {
+  it("media-production delivers the verified packet directly from its five lanes", async () => {
     const result = parseSquadManifest(instantiatePreset(await loadPreset("media-production"), INSTALL));
     if (!result.ok) throw new Error(result.errors.join("; "));
     const { manifest } = result;
@@ -118,18 +118,21 @@ describe("instantiate preset", () => {
       "hooks-and-captions",
       "edit-and-master",
       "release-packet",
-      "director-approval",
     ]);
     expect(validateSquadPipeline(manifest, manifest.workflows![1]!).ok).toBe(true);
     expect(referenceArtifacts(manifest, mvSteps.find((step) => step.id === "edit-and-master")?.inputs)).toEqual([
       "song/stems", "vocals/stems", "visuals/scenes",
     ]);
-    expect(referenceArtifacts(manifest, mvSteps.find((step) => step.id === "director-approval")?.inputs)).toEqual(["master/final.mp4"]);
+    expect(referenceArtifacts(manifest, mvSteps.at(-1)?.inputs)).toEqual(["master/final.mp4"]);
     const steps = manifest.workflows![0]!.steps;
-    expect(steps.map((step) => step.id)).toEqual(["brief", "music", "visuals", "captions", "release-packet", "publish-approval"]);
-    expect(steps.find((step) => step.id === "release-packet")?.needs).toEqual(["music", "visuals", "captions"]);
+    expect(steps.map((step) => step.id)).toEqual(["brief", "music", "visuals", "captions", "edit-and-master", "release-packet"]);
+    const edit = steps.find((step) => step.id === "edit-and-master");
+    expect(edit?.needs).toEqual(["brief", "music", "visuals", "captions"]);
+    expect(referenceArtifacts(manifest, edit?.inputs)).toEqual(["music/audio", "visuals/assets"]);
     const shortFormPacket = steps.find((step) => step.id === "release-packet");
-    expect(referenceArtifacts(manifest, shortFormPacket?.inputs)).toEqual(["music/audio", "visuals/assets"]);
+    expect(shortFormPacket?.needs).toEqual(["edit-and-master"]);
+    expect(shortFormPacket?.inputs).toEqual(edit?.outputs);
+    expect(referenceArtifacts(manifest, shortFormPacket?.inputs)).toEqual(["master/final.mp4"]);
     expect(referenceArtifacts(manifest, steps.find((step) => step.id === "music")?.outputs)).toEqual(["music/audio"]);
     expect(referenceArtifacts(manifest, steps.find((step) => step.id === "visuals")?.outputs)).toEqual(["visuals/assets"]);
     expect(Object.fromEntries(steps.filter((step) => step.ephemeral).map((step) => [step.id, step.ephemeral]))).toEqual({
@@ -138,7 +141,7 @@ describe("instantiate preset", () => {
       captions: "squad-alpha-captions",
       "release-packet": "squad-alpha-release",
     });
-    expect(steps.find((step) => step.id === "publish-approval")?.approval?.prompt).toBe("Approve the release packet?");
+    expect(steps.at(-1)?.outputs).toEqual(["release-packet.md"]);
   });
 
   it("a host lead takes the media-production coordinator role and every workflow step", async () => {
@@ -180,7 +183,7 @@ describe("instantiate preset", () => {
   });
 
   it("guarded-crew gives each member its own OpenShell policy and shares artifacts through the release handoff", async () => {
-    const result = parseSquadManifest(instantiatePreset(await loadPreset("guarded-crew"), INSTALL));
+    const result = parseSquadManifest(instantiatePreset(await loadPreset("guarded-crew"), { ...INSTALL, backend: "openshell" }));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.manifest.sandbox).toMatchObject({ enabled: true, backend: "openshell" });
@@ -202,7 +205,7 @@ describe("instantiate preset", () => {
       expect(yamlOf("squad-alpha-researcher")).not.toBe(yamlOf("squad-alpha-builder"));
       const [workflow] = result.manifest.workflows ?? [];
       expect(workflow?.id).toBe("ship-change");
-      expect(workflow?.steps.filter((step) => step.approval).map((step) => step.id)).toEqual(["release"]);
+      expect(workflow?.steps.filter((step) => step.approval)).toEqual([]);
       const [research, build, review, release] = workflow?.steps ?? [];
       expect(build?.inputs).toEqual(research?.outputs);
       expect(review?.inputs).toEqual(build?.outputs);
@@ -279,8 +282,7 @@ describe("listPresetSummaries", () => {
     const byName = Object.fromEntries(summaries.map((s) => [s.name, s]));
     expect(byName["guarded-crew"].coordinator.id).toBe("planner");
     expect(byName["guarded-crew"].displayName).toBe("Guarded Delivery");
-    expect(byName["guarded-crew"].sandbox).toEqual({ enabled: true, backend: "openshell" });
-    expect(byName["media-studio"].sandbox).toEqual({ enabled: true, backend: "openshell" });
+    for (const summary of Object.values(byName)) expect(summary.sandbox).toEqual({ enabled: false });
     for (const hostPreset of ["starter-squad", "engineering-studio", "librarian", "marketing-growth", "media-production", "knowledge-lab"]) {
       expect(byName[hostPreset]!.sandbox, hostPreset).toEqual({ enabled: false });
     }
@@ -339,7 +341,7 @@ describe("listPresetSummaries", () => {
     expect(intake).toMatchObject({ runner: manifest.coordinator.id, notes: expect.stringContaining("exact destinations") });
     expect(intake?.ephemeral).toBe("squad-alpha-intake-elf");
     expect(draft?.ephemeral).toBe("squad-alpha-routing-elf");
-    expect(send).toMatchObject({ approval: { prompt: expect.any(String) }, notes: expect.stringContaining("after the handoff succeeds") });
+    expect(send).toMatchObject({ inputs: draft?.outputs, notes: expect.stringContaining("after the handoff succeeds") });
     for (const wf of manifest.workflows ?? []) {
       expect(validateSquadPipeline(manifest, wf).ok, wf.id).toBe(true);
     }
@@ -504,6 +506,10 @@ describe("starter-squad preset", () => {
       for (const wf of result.manifest.workflows ?? []) {
         const checked = validateSquadPipeline(result.manifest, wf);
         expect(checked.ok, `${name}:${wf.id}`).toBe(true);
+        if (!checked.ok) throw new Error(checked.errors.join("; "));
+        expect(checked.approvalSteps, wf.id).toEqual([]);
+        const parents = new Set(wf.steps.flatMap(step => step.needs ?? []));
+        expect(wf.steps.filter(step => !parents.has(step.id) && !step.check), wf.id).toEqual([]);
       }
     }
   });

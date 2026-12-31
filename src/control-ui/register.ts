@@ -19,7 +19,7 @@ import type { CardDecision } from "../workboard/card-outcome.js";
 import { SQUAD_NOTICE_TYPE, SQUAD_NOTICE_VIEW_VERSION } from "../workboard/notice-format.js";
 import { CLIP_PATH, createClipHandler } from "../clip/route.js";
 import { listHostAgentsFromConfig } from "../host/host-roster.js";
-import type { BlockedAllow } from "../host/openshell/openshell-ask.js";
+import type { BlockedAllow } from "../host/openshell/openshell-retry.js";
 import { listFirstClassMembers, type SquadManifest } from "../manifest/squad-manifest.js";
 import { buildDoctorContext, syncDoctorFields } from "../squad/health/squad-doctor.js";
 import { doctorContextFrom } from "../squad/squad-registry.js";
@@ -377,6 +377,6 @@ export function registerControlUiPanel(api: OpenClawPluginApi, deps: ControlUiPa
     startWorkflow: (manifest: SquadManifest, workflowId: string, authorizeAssignment: NonNullable<PanelActionDeps["authorizeAssignment"]>) =>
       runBoardWrite(gatewayDeps, manifest, "workflow-start", { workflowId }, { authorizeAssignment }),
     allowBlocked: (manifest: SquadManifest, args: BlockedAllow) =>
-      runGuardAllow({ ...gatewayDeps, writeManifest, readGuard: deps.readGuard, enforcement: deps.enforcement }, manifest, args),
+      runGuardAllow({ ...gatewayDeps, writeManifest, readGuard: deps.readGuard }, manifest, args),
   };
 }

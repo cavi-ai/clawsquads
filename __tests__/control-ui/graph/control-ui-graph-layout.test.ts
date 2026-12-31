@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { fitRow, layoutSquadGraph, maxRowChars } from "../../../src/control-ui/graph/graph-layout.js";
 import { parseSquadManifest, type SquadManifest } from "../../../src/manifest/squad-manifest.js";
-import { instantiatePreset, loadPreset } from "../../../src/templates/presets.js";
+import { instantiatePreset } from "../../../src/templates/presets.js";
+import { privateStudio } from "../../helpers/private-studio.js";
 
 function squad(specialists: Array<{ id: string; domain?: string }>, ephemerals = 1): SquadManifest {
   const r = parseSquadManifest({
@@ -24,7 +25,7 @@ describe("layoutSquadGraph", () => {
     { compact: false, tablet: true, width: 640 },
     { compact: true, tablet: false, width: 380 },
   ])("aligns the Media Studio profiles and draws delegation pairs at $width px", async ({ compact, tablet, width }) => {
-    const preset = await loadPreset("media-studio");
+    const preset = await privateStudio();
     const parsed = parseSquadManifest(instantiatePreset(preset, { squadId: "studio", sharedDir: "/s/shared", privateRoot: "/s/private" }));
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     const g = layoutSquadGraph(parsed.manifest, { compact, tablet });

@@ -8,6 +8,7 @@ import { addBackingAgents, applyBackingConfig, listEphemeralBackings } from "../
 import { buildSquadPlan } from "../../src/squad/lifecycle/squad-plan.js";
 import { instantiatePreset, loadPreset } from "../../src/templates/presets.js";
 import { resolveBundledPortrait } from "../../src/templates/bundled-portraits.js";
+import { privateStudio } from "../helpers/private-studio.js";
 
 async function instantiate(name: string, root = "/squads/demo", coordinator?: string) {
   const result = parseSquadManifest(instantiatePreset(await loadPreset(name), {
@@ -61,7 +62,11 @@ describe("bundled portraits", () => {
   it("seeds a backed profile portrait and preserves an existing host avatar", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "cs-portraits-"));
     try {
-      const manifest = await instantiate("media-studio", root);
+      const parsed = parseSquadManifest(instantiatePreset(await privateStudio(), {
+        squadId: "demo", sharedDir: path.join(root, "shared"), privateRoot: path.join(root, "private"),
+      }));
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+      const manifest = parsed.manifest;
       const backing = listEphemeralBackings(manifest).find(({ ephemeralId }) => ephemeralId === "demo-sound-notes")!;
       const run = vi.fn(async () => ({ code: 0, stdout: "{}", stderr: "" }));
       expect(await addBackingAgents(run, [backing], async () => [])).toEqual({ created: [backing.agentId], existing: [] });
@@ -80,7 +85,7 @@ describe("bundled portraits", () => {
   });
 
   it("rejects traversal in a profile portrait reference", async () => {
-    const manifest = await instantiate("media-studio");
+    const manifest = await instantiate("media-production");
     manifest.ephemerals[0]!.identity = { avatar: "stock-avatar:../../other.webp" };
     expect(parseSquadManifest(manifest).ok).toBe(false);
   });

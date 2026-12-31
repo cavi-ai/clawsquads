@@ -6,7 +6,8 @@ import { createManifestAtomic, writeManifestAtomic } from "../../../src/manifest
 import { readSquadManifest } from "../../../src/manifest/squad-manifest-file.js";
 import { parseSquadManifest } from "../../../src/manifest/squad-manifest.js";
 import { withSetupRouting } from "../../../src/squad/routing/model-routing.js";
-import { instantiatePreset, loadPreset } from "../../../src/templates/presets.js";
+import { instantiatePreset } from "../../../src/templates/presets.js";
+import { privateStudio } from "../../helpers/private-studio.js";
 
 import { PANEL_APP_SOURCE } from "../../../src/control-ui/panel/panel-app.js";
 import { PANEL_STYLE } from "../../../src/control-ui/panel/panel-style.js";
@@ -21,7 +22,7 @@ describe("ephemeral owner and memory in the browser editor", () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "studio-models-"));
     onTestFinished(() => rm(dir, { recursive: true, force: true }));
     const file = path.join(dir, "squad.json");
-    const raw = instantiatePreset(await loadPreset("media-studio"), {
+    const raw = instantiatePreset(await privateStudio(), {
       squadId: "studio", sharedDir: path.join(dir, "shared"), privateRoot: path.join(dir, "private"),
     });
     const initial = parseSquadManifest(withSetupRouting(raw, "current", undefined, {

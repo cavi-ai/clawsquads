@@ -53,7 +53,7 @@ Other codes cover OpenShell binds, handoff channels, shared scope, worker tools 
 | Symptom | Fix |
 | --- | --- |
 | A member cannot reach a host | The sandbox starts with network denied. Add a preset (`github`, `npm`, `pypi`) or `allowEndpoints` to the member's `openshellPolicy`, run `openshell-policy --write --lint`, then `--apply` |
-| A member's retry names a blocked host | In chat, choose allow once, allow always or deny. Allow always adds the endpoint to that member's policy |
+| OpenShell denies an endpoint | Check the member's network policy in Guard. Allow once queues the matching retry. Allow always saves the endpoint |
 | The tab shows the Gateway reachable but access is wrong | A reachable Gateway proves nothing about rules. Open **OpenShell Guard & Policies** to inspect the applied policy |
 
 ## Models

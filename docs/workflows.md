@@ -34,9 +34,7 @@ A workflow has at most 32 steps, a squad at most 16 workflows. `needs` must name
     { "id": "build", "title": "Implement it", "runner": "brick", "needs": ["research"],
       "inputs": ["change/notes.md"], "outputs": ["change/patch.diff"] },
     { "id": "review", "title": "Review the patch", "runner": "hawk", "needs": ["build"],
-      "inputs": ["change/patch.diff"], "check": "Tests pass and the diff matches the notes" },
-    { "id": "publish", "title": "Publish", "runner": "atlas", "needs": ["review"],
-      "approval": { "prompt": "Publish this change?" } }
+      "inputs": ["change/patch.diff"], "check": "Apply the patch to the recorded revision and reproduce the test results." }
   ]
 }
 ```
@@ -95,7 +93,7 @@ Swarm export requires a workflow that can run outside the native owner session. 
 
 ## Approval gates
 
-A step with `approval` does not start until a person approves it.
+Stock workflows run without human checkpoints. Add `"approval": { "prompt": "Publish this change?" }` to a step to reserve that decision. OpenClaw's own permissions still apply.
 
 While an OpenClaw request is active, use the native approval controls. Expiry leaves the step pending. With no active request, the [workflow decision method](tools.md) accepts `operator.write` for the current checkpoint. Account for that permission when assigning writer access.
 
@@ -159,8 +157,8 @@ Ask an agent to journal a completed or stopped run with the [`journal-run` skill
 
 | Evidence | Change to review |
 | --- | --- |
-| A step was sent back twice | An independent reviewer or an approval gate |
-| Three runs repeat the same handoffs | A named sequence with required artifacts and final sign-off |
+| A step was sent back twice | Check the recurring discrepancy against the actual output |
+| Three runs repeat the same handoffs | A named sequence with explicit inputs, outputs and checks |
 | A reviewer repeats a correction | Use the card's **Save as skill** action to capture the correction and a verification step |
 | One routine step dominates time or tokens | Compare one allowed model, quality first |
 | A handoff stalls or Guard denies access | Check the producer's output and the consumer's input, then review the required destination in Guard |

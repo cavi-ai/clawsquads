@@ -6,13 +6,13 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Give your OpenClaw agent a job that needs more than one pair of hands. ClawSquads drafts a team with roles, models, and tools for you to review. Once you approve the plan, watch the work move from agent to agent on a live board and decide when it can move past an approval gate.
+Define the result, team and access in OpenClaw. ClawSquads turns a workflow into linked tasks and tracks the outputs, checks and cost on a live board.
 
 [Try Guarded Delivery](#try-guarded-delivery) · [Choose a preset](#choose-a-preset) · [Read the docs](docs/index.md) · [Changelog](CHANGELOG.md)
 
-## A release handoff, from brief to approval
+## From brief to release handoff
 
-With the **Guarded Delivery** preset, a researcher pulls in source material from GitHub, a builder can reach npm, and a reviewer examines the patch inside a sandbox with no network access. Each step gets the files it needs from the previous one. The planner prepares the release handoff when you approve it.
+In **Guarded Delivery**, a researcher stages the source, a builder implements and tests the change, and a reviewer checks the patch. The planner compares the revision, test results and review before preparing the handoff.
 
 ![Squad home with the crew, task entry box and a workflow proposal.](.github/assets/clawsquads-tab.jpg)
 
@@ -50,14 +50,10 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
 
 - **The plan comes first.** Your agent proposes members, roles, tools and the reason
   for each model. You edit and approve it in the tab; nothing is provisioned before that.
-- **Choose isolation for the squad.** New squads use the host runtime unless the
-  preset or manifest enables a sandbox. Guarded Delivery uses NVIDIA OpenShell with
-  deny-by-default networking. The researcher can reach GitHub, the builder can reach
-  npm, and the reviewer has no network access.
+- **Choose isolation at setup.** Presets use the host runtime by default. Select Docker or OpenShell for managed agents. Attached agents keep their OpenClaw sandbox settings.
 - **Every chat already knows the team.** Each member's sessions start with the squad
   brief: teammates, workflows and who handles what.
-- **Humans approve what matters.** Open **Workflows → Workflow DAG** to follow dependencies.
-  Approval gates hold downstream steps until you sign off.
+- **Follow the work.** Open **Workflows → Workflow DAG** to inspect dependencies and checks. Add an approval only to a step you want to decide yourself.
 - **Cost you can see and cap.** The ledger records tokens, time and local or cloud
   routing for every finished card. Token budgets pause new work at the limit. Rerun the
   same brief and compare it step by step.
@@ -76,7 +72,7 @@ per-agent breakdowns: [docs/benchmarks.md](docs/benchmarks.md).
   and the **Screenshot timeline** under **Workflows → Swarm Runs**.
 - **ClawClip to your squad library.** The included MV3 browser extension (`clawclip/`)
   sends the active page, selection, and media straight to a squad such as
-  **Team Librarian** for sanitization, dedupe, and human-approved routing.
+  **Team Librarian** for sanitization, deduplication and routing to configured destinations.
 
 ## See it work
 
@@ -102,7 +98,7 @@ OpenClaw runs the agents. ClawSquads uses native Workboard or its internal board
 
 ## Try Guarded Delivery
 
-Use the versions above, pnpm, and a working model route. Set up [OpenShell on your Gateway](docs/security.md#openshell-isolation). Guarded Delivery uses OpenShell and selects the internal board by default.
+Use the versions above, pnpm and a working model route. To use the preset's per-role network policies, [set up OpenShell](docs/security.md#openshell-isolation) and add `--backend openshell` to `init`.
 
 From the ClawSquads source checkout, install the plugin and review the preset before provisioning its members.
 
@@ -114,7 +110,7 @@ openclaw clawsquads plan --squad delivery
 openclaw clawsquads up --squad delivery
 ```
 
-In the OpenClaw Control UI, open **ClawSquads → Guarded Delivery → Workflows → Workflow DAG** and select **Ship change**. Choose **Edit workflow** and add the repository URL and requested change to the research step’s notes. Save and select **Start workflow**. Check the patch, test results, and review under **Board → Kanban**, then approve the release handoff to let the final step run.
+In the OpenClaw Control UI, open **ClawSquads → Guarded Delivery → Workflows → Workflow DAG** and select **Ship change**. Choose **Edit workflow** and add the repository URL and requested change to the research step’s notes. Save and select **Start workflow**. Find the patch, test results, review and release handoff under **Board → Kanban**.
 
 For a custom team, ask your agent, “Set up a ClawSquad to write and review our next release announcement.” Review the proposed members and their access in the ClawSquads tab. To bring an existing team, see [adopt and the CLI reference](docs/cli.md).
 
@@ -127,7 +123,7 @@ A large MCP catalog can crowd the prompt before an agent starts work. The profil
 | Preset | Use it to |
 | --- | --- |
 | `starter-squad` (default) | Plan, build, and review a small task |
-| `guarded-crew` | Research, build, review, and prepare an approved release handoff with Guarded Delivery |
+| `guarded-crew` | Research, build, review, and prepare a verified release handoff with Guarded Delivery |
 | `engineering-studio` | Build a change or audit a repository |
 | `knowledge-lab` | Turn source material into a brief |
 | `librarian` | Route incoming clippings to domain leads, promote verified candidates, and maintain libraries |
