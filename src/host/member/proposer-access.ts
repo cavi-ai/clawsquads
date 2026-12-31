@@ -1,6 +1,6 @@
 // Whether the host's tool policy lets an agent call a set of this plugin's tools, and the grant that makes it so.
 import { PROPOSER_TOOLS } from "../../squad/squad-tools.js";
-import { agentEntry, hostSandboxFacts, sandboxToolsAllowed } from "../host-sandbox.js";
+import { agentEntry, effectiveSandboxPolicy, hostSandboxFacts, sandboxToolsAllowed } from "../host-sandbox.js";
 import { asRecord } from "../../values.js";
 
 export type ProposerAccess = { ready: boolean; missing: string[]; blockedByGlobal?: true; blockedByDeny?: true };
@@ -28,6 +28,7 @@ export function toolAccess(
   const global = asRecord(asRecord(hostConfig)?.tools);
   const own = asRecord(agentEntry(hostConfig, agentId)?.tools);
   const profile = own?.profile ?? global?.profile;
+  const effSandbox = effectiveSandboxPolicy(hostConfig, agentId);
   const sandboxAllowed = sandboxToolsAllowed(hostConfig, agentId);
   let blockedByGlobal = false;
   let blockedByDeny = false;
@@ -40,9 +41,10 @@ export function toolAccess(
     const denied =
       covers(own?.deny, tool) ||
       covers(global?.deny, tool) ||
-      (sandboxed && (covers(sandboxPolicy(own)?.deny, tool) || covers(sandboxPolicy(global)?.deny, tool)));
+      (sandboxed && covers(effSandbox.deny, tool));
     if (denied) blockedByDeny = true;
-    return globallyBlocked || outsideAgentPolicy || denied || (sandboxed && !covers(sandboxAllowed, tool));
+    const sandboxBlocked = sandboxed && !effSandbox.openAllow && !covers(sandboxAllowed, tool);
+    return globallyBlocked || outsideAgentPolicy || denied || sandboxBlocked;
   });
   return {
     ready: missing.length === 0,
@@ -64,30 +66,45 @@ export function proposalDenied(
 ): boolean {
   const global = asRecord(asRecord(hostConfig)?.tools);
   const own = asRecord(agentEntry(hostConfig, agentId)?.tools);
-  return [own, global, ...(sandboxed ? [sandboxPolicy(own), sandboxPolicy(global)] : [])]
-    .some((policy) => covers(policy?.deny, "squad_propose"));
+  return [own?.deny, global?.deny, ...(sandboxed ? [effectiveSandboxPolicy(hostConfig, agentId).deny] : [])]
+    .some((deny) => covers(deny, "squad_propose"));
 }
 
 /** Adds the uncovered tools to the policy's `allow` when it has one, else to its `alsoAllow`. */
-function grantInPolicy(policy: Record<string, unknown>, names: readonly string[]): boolean {
-  const key = Array.isArray(policy.allow) ? "allow" : "alsoAllow";
-  const current = Array.isArray(policy[key]) ? (policy[key] as unknown[]) : [];
-  const added = names.filter((tool) => !covers(current, tool));
+function grantInPolicy(
+  policy: Record<string, unknown>,
+  names: readonly string[],
+  scope: "agent" | "sandbox" = "agent",
+  inheritedAlsoAllow?: unknown,
+): boolean {
+  const hasAllow = Array.isArray(policy.allow);
+  if (scope === "sandbox" && hasAllow && (policy.allow as unknown[]).length === 0) return false;
+  const key = hasAllow ? "allow" : "alsoAllow";
+  const base = Array.isArray(policy[key])
+    ? (policy[key] as unknown[])
+    : key === "alsoAllow" && scope === "sandbox" && Array.isArray(inheritedAlsoAllow)
+      ? (inheritedAlsoAllow as unknown[])
+      : [];
+  const added = names.filter((tool) => !covers(base, tool));
   if (added.length === 0) return false;
-  policy[key] = [...current, ...added];
+  policy[key] = [...base, ...added];
   return true;
 }
 
 /** Writes only this agent's entry: its tool policy, and its sandbox tool policy when it is sandboxed. */
 export function grantTools(draft: Record<string, unknown>, agentId: string, names: readonly string[]): { changed: boolean } {
   const sandboxed = hostSandboxFacts(draft, agentId).sandboxed;
+  if (toolAccess(draft, agentId, names, sandboxed).ready) return { changed: false };
+  const globalSandbox = sandboxPolicy(asRecord(asRecord(draft)?.tools));
   const agents = (draft.agents ??= {}) as { entries?: Record<string, { tools?: Record<string, unknown> } | undefined> };
   const entries = (agents.entries ??= {});
   const tools = ((entries[agentId] ??= {}).tools ??= {});
   let changed = grantInPolicy(tools, names);
   if (sandboxed) {
     const sandbox = (tools.sandbox ??= {}) as { tools?: Record<string, unknown> };
-    changed = grantInPolicy((sandbox.tools ??= {}), names) || changed;
+    const target = (sandbox.tools ??= {});
+    const eff = effectiveSandboxPolicy(draft, agentId);
+    if (!eff.openAllow) changed = grantInPolicy(target, names, "sandbox", globalSandbox?.alsoAllow) || changed;
   }
   return { changed };
 }

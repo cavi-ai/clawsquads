@@ -39,10 +39,10 @@ function registerExportCommand(scope: WorkflowCommandScope, readHostConfig: () =
   const { api, writeJson, workflowCommand, workflowFail, workflowSquad, unknownSquad } = scope;
   workflowCommand
     .command("export")
-    .description("Export a squad workflow for a registered engine (langgraph or lobster)")
+    .description("Export a squad workflow for a registered engine (langgraph, lobster, or swarm)")
     .requiredOption("--squad <id>", "Squad id in the squads home")
     .requiredOption("--workflow <id>", "Workflow id to export")
-    .option("--engine <engine>", "Target engine adapter: langgraph or lobster", "langgraph")
+    .option("--engine <engine>", "Target engine adapter: langgraph, lobster, or swarm", "langgraph")
     .option("--format <format>", "Export format (for langgraph: json, python, or graph-v1)", "json")
     .option("--out <path>", "Write output to file instead of stdout")
     .option("--json", "Wrap export metadata as JSON", false)

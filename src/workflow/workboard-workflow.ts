@@ -207,7 +207,7 @@ async function startVerifiedWorkflow(
     ? (spec: SquadCardSpec) => createSquadCard(spec, deps.run, deps.callGateway, port)
     : deps.createLinkedCard;
 
-  const board = verifiedCards ? { ok: true as const, cards: verifiedCards } : await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port });
+  const board = verifiedCards ? { ok: true as const, cards: verifiedCards } : await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port, includeArchived: true });
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }
@@ -458,7 +458,7 @@ async function decideWorkflowGate(
     stateDir: deps.boardStateDir,
     now: deps.now,
   });
-  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port, ...(!approve ? { includeArchived: true } : {}) });
+  const board = await readBoardCards(deps.run, manifest.id, deps.callGateway, { board: port, includeArchived: true });
   if (!board.ok) {
     return { ok: false, errors: board.errors };
   }

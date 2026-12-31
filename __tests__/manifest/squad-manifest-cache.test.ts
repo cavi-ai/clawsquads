@@ -70,4 +70,20 @@ describe("createManifestReader", () => {
   it("returns null when no path is configured", () => {
     expect(createManifestReader({ getPath: () => undefined }).get()).toBeNull();
   });
+
+  it("re-reads when inode changes even with identical mtimeMs and size", async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, "squad.json");
+    await fs.writeFile(file, manifestJson("Alpha1"));
+    let ino = 100;
+    const fixed = statSync(file);
+    const reader = createManifestReader({
+      getPath: () => file,
+      stat: () => ({ mtimeMs: fixed.mtimeMs, size: fixed.size, ino }),
+    });
+    expect(reader.get()?.name).toBe("Alpha1");
+    await fs.writeFile(file, manifestJson("Alpha2"));
+    ino = 101;
+    expect(reader.get()?.name).toBe("Alpha2");
+  });
 });

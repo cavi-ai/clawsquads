@@ -193,15 +193,22 @@ async function writeSquadManifestEdit(
     }));
 }
 
-async function syncBackingIdentities(ctx: PanelRouteContext, current: SquadManifest, next: SquadManifest): Promise<void> {
+async function syncBackingIdentities(ctx: PanelRouteContext, current: SquadManifest, next: SquadManifest): Promise<string[]> {
   const previous = new Map(current.ephemerals.map((profile) => [profile.id, profile.identity]));
+  const errors: string[] = [];
   for (const profile of next.ephemerals) {
     if (!hasEphemeralBacking(profile)) continue;
     const prev = previous.get(profile.id);
     const name = profile.identity?.name !== prev?.name ? profile.identity?.name : undefined;
     const emoji = profile.identity?.emoji !== prev?.emoji ? profile.identity?.emoji : undefined;
-    if (name || emoji) await syncBackingIdentity(next, profile.id, { name, emoji }, ctx.deps.mutateConfig);
+    if (!name && !emoji) continue;
+    try {
+      await syncBackingIdentity(next, profile.id, { name, emoji }, ctx.deps.mutateConfig);
+    } catch (error) {
+      errors.push(`OpenClaw did not update ${profile.id}: ${formatErrorMessage(error)}`);
+    }
   }
+  return errors;
 }
 
 async function saveSquadEdit(
@@ -333,8 +340,10 @@ async function saveSquadEdit(
       return true;
     }
   }
-  const identityErrors = cleanupOnly ? [] : await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember);
-  if (!cleanupOnly) await syncBackingIdentities(ctx, current, edit.manifest);
+  const identityErrors = cleanupOnly ? [] : [
+    ...await syncStandingIdentity(ctx, current, edit.manifest, provisioned, parsed.editMember),
+    ...await syncBackingIdentities(ctx, current, edit.manifest),
+  ];
   const snapshot = await snapshotFor({
     manifest: cleanupOnly ? current : edit.manifest,
     manifestDigest: cleanupOnly ? readDigest : savedManifestDigest(edit.manifest),
@@ -356,11 +365,15 @@ async function saveSquadEdit(
 }
 
 export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler {
-  const { registry, scope, nonces, squadWriteMutex } = ctx;
+  const { deps, registry, scope, nonces, squadWriteMutex } = ctx;
   return async (req, res) => {
     const post = await readPanelPost<ManifestPostBody>(req, res, MAX_EDIT_BODY_BYTES);
     if (!post) return true;
     const { cors, body: parsed } = post;
+    if (deps.runtimeProfile === "preview") {
+      json(res, 422, cors, { ok: false, errors: ["Preview: nothing is changed."] });
+      return true;
+    }
     const bodyNonce = typeof parsed.nonce === "string" ? parsed.nonce : undefined;
     if (!bodyNonce || !nonces.peek(scope(), bodyNonce)) return denyNonce(res, cors);
     const entry = typeof parsed.squad === "string" ? registry.get(parsed.squad) : undefined;
@@ -369,6 +382,13 @@ export function createManifestPostHandler(ctx: PanelRouteContext): RouteHandler 
       return true;
     }
     nonces.consume(scope(), bodyNonce);
-    return squadWriteMutex.runExclusive(entry.id, () => saveSquadEdit(ctx, res, cors, entry.id, parsed));
+    return squadWriteMutex.runExclusive(entry.id, async () => {
+      try {
+        return await saveSquadEdit(ctx, res, cors, entry.id, parsed);
+      } catch (error) {
+        json(res, 500, cors, { ok: false, errors: [formatErrorMessage(error)], nonce: nonces.mint(scope()) });
+        return true;
+      }
+    });
   };
 }

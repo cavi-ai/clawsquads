@@ -78,7 +78,8 @@
     "overrides": {
       "linkedom@0.18.15>htmlparser2": "12.0.0",
       "openclaw@2026.12.15>parse5": "8.1.1",
-      "minimatch": "11.0.31"
+      "minimatch": "11.0.31",
+      "ws": "^8.23.4"
     }
   }
 }

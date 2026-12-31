@@ -267,6 +267,40 @@ describe("squad-internal board store & WorkboardPort contract", () => {
     expect(manuallyBlocked.ok && cardOutcome(manuallyBlocked.value).result).toBeUndefined();
   });
 
+  it("does not promote an archived running parent card to done or dispatch its children", async () => {
+    const dir = await makeTempDir("cs-ib-archive-race-");
+    const manifest = makeManifest(dir);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const started: string[] = [];
+    const port = createInternalBoardPort({
+      manifest, stateDir: dir,
+      run: async (args) => {
+        const agentId = args[args.indexOf("--agent") + 1]!;
+        started.push(agentId);
+        if (agentId === "lead") await gate;
+        return agentOk(agentId);
+      },
+    });
+    const parent = await port.createCard({ boardId: manifest.id, agentId: "lead", title: "Parent", priority: "normal" });
+    if (!parent.ok) throw new Error(parent.errors.join("; "));
+    const child = await port.createCard({
+      boardId: manifest.id, agentId: "dev", title: "Child", priority: "normal", parents: [parent.value.cardId],
+    });
+    if (!child.ok) throw new Error(child.errors.join("; "));
+    expect(await port.startCard(parent.value.cardId)).toMatchObject({ ok: true });
+    try {
+      expect(await port.archiveCard({ id: parent.value.cardId })).toMatchObject({ ok: true });
+    } finally {
+      release();
+    }
+    await drainInternalBoardRuns(manifest.id);
+    const parentAfter = await port.showCard(parent.value.cardId);
+    expect(parentAfter.ok && parentAfter.value.status).not.toBe("done");
+    expect(await port.showCard(child.value.cardId)).toMatchObject({ ok: true, value: { status: "todo" } });
+    expect(started).toEqual(["lead"]);
+  });
+
   it("checks a dependent card's current local route before auto-dispatch", async () => {
     const dir = await makeTempDir("cs-ib-local-route-");
     const model = "local/worker";

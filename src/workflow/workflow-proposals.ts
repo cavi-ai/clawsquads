@@ -202,7 +202,11 @@ export type WorkflowProposalStore = {
   /** Newest first. A missing, oversized or unparseable file reads as none. */
   list: (squadId: string) => Promise<PendingWorkflowProposal[]>;
   /** Keeps the selected proposal pending for the duration of a manifest write. */
-  withPending: <T>(squadId: string, digest: string, write: () => Promise<T>) => Promise<T | undefined>;
+  withPending: <T>(
+    squadId: string,
+    digest: string,
+    write: (remove: (decision?: { saved?: SquadWorkflow }) => Promise<boolean>) => Promise<T>,
+  ) => Promise<T | undefined>;
   /** Stores (or replaces, by workflow id) a proposal the caller already validated. */
   put: (
     squadId: string,
@@ -305,8 +309,22 @@ export function createWorkflowProposalStore(
       if (!file) return undefined;
       return withWriteLock(file, async () => {
         const current = await readEntries(file, "write");
-        if (!current?.entries.some((entry) => proposalDigest(entry) === digest)) return undefined;
-        return write();
+        const matched = current?.entries.find((entry) => proposalDigest(entry) === digest);
+        if (!current || !matched) return undefined;
+        return write(async (decision) => {
+          const latest = await readEntries(file, "write");
+          const entry = latest?.entries.find((item) => item.workflow.id === matched.workflow.id && proposalDigest(item) === digest);
+          if (!latest || !entry) return false;
+          const kept = latest.entries.filter((item) => item !== entry);
+          const confirmed = await writeEntries(file, kept, latest.raw, () => {
+            if (!entry.audit) return true;
+            const status = decision?.saved
+              ? workflowRevision(decision.saved) === entry.audit.proposal.revision ? "applied" : "superseded"
+              : "dismissed";
+            return mark(squadId, entry, status);
+          });
+          return confirmed ?? false;
+        });
       });
     },
     async put(squadId, workflow, submittedBy, source, expectedProposalId) {

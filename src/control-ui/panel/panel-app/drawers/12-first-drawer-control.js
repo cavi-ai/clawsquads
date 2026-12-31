@@ -6,7 +6,7 @@ import { applyCardPatches, preservedWorkTask } from "../forms/02b-preserved-work
 import { announceSquadReady, displayNameOf } from "../core/03-card-actions.js";
 import { degradedNote, ensureCatalog, keepLastGood, parseHash, renderSharedServicesView, viewHead } from "../squad/04b-empty-catalog.js";
 import { batonSettle, commandSync, needsBadgeSync } from "../squad/05-member-status.js";
-import { liveIsStale, pulseSync, renderSquad, syncLibraryLivePoll, trophySettle } from "../squad/05b-away-recap-markup.js";
+import { liveIsStale, pulseSync, renderSquad, stopPollTimer, syncLibraryLivePoll, trophySettle } from "../squad/05b-away-recap-markup.js";
 import { reviewDraftCaret, reviewDraftRestore } from "../squad/05d-review-diff.js";
 import { drawerHostAgent, ensureFullDoctor, ensureHostScan } from "../squad/06-render-ephemeral-facts.js";
 import { fetchDiscoverEphemerals } from "../workflows/07-render-scan-skills.js";
@@ -18,7 +18,7 @@ import { errorsMarkup } from "../forms/09-field-markup.js";
 import { renderDrawer, renderSelect } from "../forms/09b-restyle-card-markup.js";
 import { renderCabinet, renderResults, renderWorkflowsView } from "../results/10a-render-roi-strip.js";
 import { refreshOpenCard } from "./10b-card-drawer.js";
-import { applyDraft, readForm } from "../core/11-read-form.js";
+import { applyDraft, readForm, refreshSessionNonce } from "../core/11-read-form.js";
 import { DRAWER_FOCUS_ATTRS, loadAvatars } from "../core/11b-resume-job.js";
 import { createViewMarkup } from "./12a-welcome-view.js";
 import { planRevealSettle, renderProposalChip } from "./12b-create-starter.js";
@@ -473,11 +473,21 @@ function markCampSeen() {
   var last = state.campSeen;
   if (last && last.squad === SNAPSHOT.squad.id && now - last.at < 60000 && (last.inView || !inView)) return;
   state.campSeen = { squad: SNAPSHOT.squad.id, at: now, inView: inView };
-  fetch("/plugins/clawsquads/panel/action", {
-    method: "POST",
-    headers: { "content-type": "text/plain" },
-    body: JSON.stringify({ nonce: SNAPSHOT.nonce, squad: SNAPSHOT.squad.id, action: "camp-seen", args: { inView: inView } }),
-  }).catch(function () {});
+  var squadId = SNAPSHOT.squad.id;
+  var send = function (retried) {
+    return fetch("/plugins/clawsquads/panel/action", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ nonce: SNAPSHOT.nonce, squad: squadId, action: "camp-seen", args: { inView: inView } }),
+    }).then(function (r) {
+      if (!retried && r && r.status === 401 && typeof refreshSessionNonce === "function") {
+        return r.json().then(function (p) {
+          if (p && p.code === "nonce") return refreshSessionNonce().then(function (ok) { if (ok) return send(true); });
+        }).catch(function () {});
+      }
+    }).catch(function () {});
+  };
+  void send(false);
 }
 
 export async function poll() {
@@ -499,6 +509,13 @@ export async function poll() {
     error = String((e && e.message) || e);
   }
   if (request !== state.liveRequest || squad !== SNAPSHOT.squad || state.stale) return;
+  if (error === null && live && live.configured === false) {
+    error = live.reason || "This squad is no longer available.";
+    if (Array.isArray(live.squads)) SNAPSHOT.squads = live.squads;
+    state.live = null;
+    state.stale = true;
+    stopPollTimer();
+  }
   state.liveError = error;
   // A failed refresh also consumes a quick retry while the old snapshot is on screen.
   state.staleReads = liveIsStale(error === null ? live : state.live) ? (state.staleReads || 0) + 1 : 0;

@@ -26,7 +26,8 @@ import {
   type LedgerReportOptions,
   type LedgerStampOptions,
 } from "../helpers.js";
-import { fail, failureText } from "../../values.js";
+import { refuseCommand } from "../cli-output.js";
+import { failureText } from "../../values.js";
 
 async function runLedgerRecord(ctx: CliContext, opts: LedgerRecordOptions): Promise<void> {
   const { api, writeJson, writeText, runClawCommand, registry, ledger } = ctx;
@@ -102,11 +103,10 @@ async function runLedgerRecord(ctx: CliContext, opts: LedgerRecordOptions): Prom
   print(record, workflowRunRecordMarkdown(record));
 }
 
-function guardLedger(ctx: CliContext): boolean {
+function guardLedger(ctx: CliContext, opts: { json?: boolean }): boolean {
   const reason = ctx.ledger.unavailable;
   if (!reason) return true;
-  ctx.writeJson(fail(reason));
-  process.exitCode = 1;
+  refuseCommand(ctx, opts, [reason]);
   return false;
 }
 
@@ -124,7 +124,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
     .option("--since <date>", "Only runs completed on/after this UTC date (YYYY-MM-DD)")
     .option("--json", "Print JSON", false)
     .action(async (opts: LedgerReportOptions) => {
-      if (!guardLedger(ctx)) return;
+      if (!guardLedger(ctx, opts)) return;
       const since = parseSinceDate(opts.since);
       const allRuns = ledger.listRuns(opts.member ? { member: opts.member } : {});
       const runs = opts.squad ? allRuns.filter((run) => run.boardId === opts.squad) : allRuns;
@@ -145,7 +145,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
     .option("--squad <id>", "Squad id in the squads home")
     .option("--json", "Print JSON", false)
     .action(async (opts: LedgerStampOptions) => {
-      if (!guardLedger(ctx)) return;
+      if (!guardLedger(ctx, opts)) return;
       const { manifest, manifestPath } = await loadManifest(opts, registry);
       const sampler = createLedgerSampler({ run: runClawCommand, store: ledger, now: () => Date.now(), readFile: (filePath) => fs.readFile(filePath) });
       const stamped = await sampler.stampMembers(manifest, manifestPath);
@@ -159,7 +159,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
     .requiredOption("--out <file>", "Output .jsonl path")
     .option("--json", "Print JSON", false)
     .action(async (opts: LedgerExportOptions) => {
-      if (!guardLedger(ctx)) return;
+      if (!guardLedger(ctx, opts)) return;
       const runs = ledger.listRuns();
       const stamps = ledger.listStamps();
       const outPath = opts.out as string;
@@ -176,7 +176,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
     .requiredOption("--member <id>", "Member id")
     .option("--json", "Print JSON", false)
     .action(async (opts: LedgerCompareOptions) => {
-      if (!guardLedger(ctx)) return;
+      if (!guardLedger(ctx, opts)) return;
       const member = opts.member as string;
       const series = byStamp(ledger.listRuns({ member }), ledger.listStamps(member), member);
       if (series.length < 2) throw new Error(`Need at least two stamps for "${member}" to compare; have ${series.length}. Run "ledger stamp" first.`);
@@ -200,7 +200,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
     .option("--json", "Print JSON", false)
     .option("--html <path>", "Write the workflow run as a report page to a new file (with --workflow)")
     .action(async (opts: LedgerRecordOptions) => {
-      if (guardLedger(ctx)) await runLedgerRecord(ctx, opts);
+      if (guardLedger(ctx, opts)) await runLedgerRecord(ctx, opts);
     });
 
   ledgerCommand
@@ -209,7 +209,7 @@ export function registerLedgerCommands(command: CliCommand, ctx: CliContext): vo
     .option("--squad <id>", "Only runs on this squad's board")
     .option("--json", "Print JSON", false)
     .action(async (opts: LedgerBackfillOptions) => {
-      if (!guardLedger(ctx)) return;
+      if (!guardLedger(ctx, opts)) return;
       const targets = ledger.listRuns().filter((r) => r.missingCost === true && r.sessionKey !== undefined && (!opts.squad || r.boardId === opts.squad));
       const sampler = createLedgerSampler({ run: runClawCommand, store: ledger, now: () => Date.now(), readFile: (filePath) => fs.readFile(filePath) });
       let backfilled = 0;

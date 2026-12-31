@@ -158,7 +158,7 @@ export function createInstallHealthChecks(deps: InstallHealthDeps): HealthCheck[
   const enable =
     (id: string, why: string) =>
     (ctx: HealthRepairContext, findings: readonly HealthFinding[]): HealthRepairResult =>
-      findings.some((entry) => asRecord(entry.details)?.state === "off") && !pluginBlocker(ctx.cfg, id)
+      findings.some((entry) => entry.severity !== "info" && asRecord(entry.details)?.state === "off") && !pluginBlocker(ctx.cfg, id)
         ? setTrue(ctx, ["plugins", "entries", id, "enabled"], why)
         : { status: "skipped", reason: `no finding says the config leaves the ${id} plugin off`, changes: [] };
   const check = (
@@ -248,11 +248,16 @@ export function createInstallHealthChecks(deps: InstallHealthDeps): HealthCheck[
             shouldBypassWorkboardForWorkflow(manifest, workflow, ctx.cfg).bypass;
         }));
         return allBypass
-          ? findings.map((entry) => ({
-              ...entry,
-              severity: "info" as const,
-              message: "the workboard plugin is off (optional for internal board / direct / OpenShell workflows; enable only if you want OpenClaw Workboard cards)",
-            }))
+          ? findings.map((entry) => {
+              const state = asRecord(entry.details)?.state;
+              if (state !== "off" && state !== "missing") return entry;
+              const label = state === "missing" ? "the workboard plugin is not installed" : "the workboard plugin is off";
+              return {
+                ...entry,
+                severity: "info" as const,
+                message: `${label} (optional for internal board / direct / OpenShell workflows; enable only if you want OpenClaw Workboard cards)`,
+              };
+            })
           : findings;
       },
       enable("workboard", "squads hand out cards and run workflows through Workboard; restart the gateway to load it"),

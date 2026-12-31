@@ -107,8 +107,10 @@ export function cardOutcome(card: WorkflowBoardCard, limit = 1200) {
   // A manual move preserves the previous automation summary, which may even be the original brief.
   const summary = card.status === "done" && (current || (!event && !restarted)) && message !== "Workboard card moved to done."
     ? bodyExcerpt(asRecord(metadata?.automation)?.summary, limit)
-    : current && card.status === "blocked" && attempt?.status === "blocked" && attempt.endedAt === current.createdAt
-      ? bodyExcerpt(attempt.error, limit) : undefined;
+    : card.status === "blocked" && isDirectWorkflowCard(card)
+      ? bodyExcerpt(asRecord(metadata?.automation)?.summary, limit)
+      : current && card.status === "blocked" && attempt?.status === "blocked" && attempt.endedAt === current.createdAt
+        ? bodyExcerpt(attempt.error, limit) : undefined;
   const comment = Array.isArray(metadata?.comments) ? metadata.comments.at(-1) : undefined;
   const note = comment && comment.createdAt >= started ? bodyExcerpt(comment.body) : undefined;
   const result = summary ?? (generic ? undefined : message);

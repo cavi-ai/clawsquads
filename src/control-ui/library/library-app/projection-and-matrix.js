@@ -179,7 +179,7 @@ export function libraryRainStart() {
 }
 function libraryRainFrame(now) {
   state.libraryRainRaf = 0;
-  if (!state.libraryMatrix || !document.getElementById("lib-rain")) {
+  if (state.view !== "#library" || !state.libraryMatrix || !document.getElementById("lib-rain")) {
     state.libraryRain = null;
     return;
   }

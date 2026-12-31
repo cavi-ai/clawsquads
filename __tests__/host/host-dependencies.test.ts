@@ -27,4 +27,12 @@ describe("OpenClaw dependency overrides", () => {
     expect(defaultTreeAdapter.getTagName(paragraph)).toBe("p");
     expect(defaultTreeAdapter.getTextNodeContent(defaultTreeAdapter.getFirstChild(paragraph))).toBe("Research & QA");
   });
+
+  it("resolves patched ws (>= 8.23.4) from the host dependency tree", () => {
+    const wsPkg = host("ws/package.json") as { version: string };
+    const [major = 0, minor = 0, patch = 0] = wsPkg.version.split(".").map(Number);
+    expect(major > 8 || (major === 8 && (minor > 23 || (minor === 23 && patch >= 4)))).toBe(true);
+    const WebSocket = host("ws");
+    expect(typeof WebSocket).toBe("function");
+  });
 });

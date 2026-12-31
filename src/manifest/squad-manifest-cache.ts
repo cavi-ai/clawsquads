@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 import { readSquadManifestSync, type SquadManifestLogger } from "./squad-manifest-file-sync.js";
 import type { SquadManifest } from "./squad-manifest.js";
 
-export type ManifestStat = { mtimeMs: number; size: number };
+export type ManifestStat = { mtimeMs: number; size: number; ino?: number; ctimeMs?: number };
 
 export type ManifestReader = {
   get(): SquadManifest | null;
@@ -24,7 +24,7 @@ export type ManifestReaderDeps = {
 function defaultStat(manifestPath: string): ManifestStat | undefined {
   try {
     const stat = statSync(manifestPath);
-    return { mtimeMs: stat.mtimeMs, size: stat.size };
+    return { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, ctimeMs: stat.ctimeMs };
   } catch {
     // No such file.
     return undefined;
@@ -46,7 +46,9 @@ export function createManifestReader(deps: ManifestReaderDeps): ManifestReader {
         cached !== undefined &&
         cached.path === manifestPath &&
         cached.stat?.mtimeMs === current?.mtimeMs &&
-        cached.stat?.size === current?.size;
+        cached.stat?.size === current?.size &&
+        cached.stat?.ino === current?.ino &&
+        cached.stat?.ctimeMs === current?.ctimeMs;
       if (fresh) {
         return cached!.manifest;
       }

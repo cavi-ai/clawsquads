@@ -202,7 +202,7 @@ async function runInternalCard(
     const idx = cards.findIndex((card) => card.id === cardId);
     if (idx === -1) return { result: { ok: true, value: false } };
     const card = cards[idx]!;
-    if (card.status !== "running" || asRecord(card.execution)?.runId !== runId) {
+    if (card.status !== "running" || asRecord(card.execution)?.runId !== runId || asRecord(card.metadata)?.archivedAt !== undefined) {
       return { result: { ok: true, value: false } };
     }
     const execution = asRecord(card.execution) ?? {};
@@ -317,7 +317,10 @@ async function startInternalCard(
     if (isApprovalHeld(card)) return { result: refused(`Card ${cardId} is held for approval.`) };
     if (!QUEUED_STATUSES.has(String(card.status))) return { result: refused(`Card ${cardId} is ${String(card.status)} and cannot be started.`) };
     const byId = new Map(cards.map((entry) => [String(entry.id), entry]));
-    const waiting = cardParents(card).filter((parentId) => byId.get(parentId)?.status !== "done");
+    const waiting = cardParents(card).filter((parentId) => {
+      const parent = byId.get(parentId);
+      return parent?.status !== "done" || asRecord(parent.metadata)?.archivedAt !== undefined;
+    });
     if (waiting.length > 0) return { result: refused(`Card ${cardId} waits on parent card(s): ${waiting.join(", ")}.`) };
     const agentId = typeof card.agentId === "string" ? card.agentId.trim() : "";
     if (!agentId) return { result: refused(`Card ${cardId} has no assigned agentId.`) };
@@ -469,7 +472,10 @@ async function dispatchInternalBoard(
     const ready = all.value.filter((card) =>
       asRecord(card.metadata)?.archivedAt === undefined &&
       QUEUED_STATUSES.has(String(card.status)) && !isApprovalHeld(card) && !isDirectWorkflowCard(card) &&
-      cardParents(card).every((parentId) => byId.get(parentId)?.status === "done"),
+      cardParents(card).every((parentId) => {
+        const parent = byId.get(parentId);
+        return parent?.status === "done" && asRecord(parent.metadata)?.archivedAt === undefined;
+      }),
     );
     const started: string[] = [];
     const startFailures: Array<{ cardId: string; error: string }> = [];

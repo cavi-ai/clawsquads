@@ -65,4 +65,33 @@ describe("grantProposerTools", () => {
       sandbox: { tools: { allow: ["read", ...ALL] } },
     });
   });
+
+  it("treats empty sandbox allow as open without locking out tools", () => {
+    const cfg = sandboxedAgent({ sandbox: { tools: { allow: [] } } });
+    expect(proposerAccess(cfg, "main")).toEqual({ ready: true, missing: [] });
+    expect(grantProposerTools(cfg, "main")).toEqual({ changed: false });
+    expect((cfg.agents.entries.main.tools as { sandbox: { tools: { allow: string[] } } }).sandbox.tools.allow).toEqual([]);
+  });
+
+  it("seeds local sandbox alsoAllow from global sandbox alsoAllow so global grants are kept", () => {
+    const cfg = config(
+      { sandbox: { mode: "all" } },
+      { sandbox: { tools: { allow: ["read"], alsoAllow: ["web_search"] } } },
+    );
+    expect(proposerAccess(cfg, "main")).toEqual({ ready: false, missing: ALL });
+    expect(grantProposerTools(cfg, "main")).toEqual({ changed: true });
+    expect((cfg.agents.entries.main as { tools: { sandbox: { tools: { alsoAllow: string[] } } } }).tools.sandbox.tools.alsoAllow).toEqual([
+      "web_search",
+      ...ALL,
+    ]);
+    expect(proposerAccess(cfg, "main")).toEqual({ ready: true, missing: [] });
+  });
+
+  it("uses agent-replaces-global precedence for sandbox alsoAllow", () => {
+    const cfg = config(
+      { sandbox: { mode: "all" }, tools: { sandbox: { tools: { alsoAllow: ["read"] } } } },
+      { sandbox: { tools: { alsoAllow: ["clawsquads"] } } },
+    );
+    expect(proposerAccess(cfg, "main")).toEqual({ ready: false, missing: ALL });
+  });
 });

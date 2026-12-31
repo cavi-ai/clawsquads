@@ -113,7 +113,7 @@ export async function guardWorkflowEdit(
     const lobsterConflict = await openLobsterRunConflict(options?.lobsterStateDir, current.id, workflowId, target);
     if (lobsterConflict) throw new WorkflowEditError(lobsterConflict);
   }
-  const board = await workboard?.listCards(current.id, { snapshot: true });
+  const board = await workboard?.listCards(current.id, { snapshot: true, includeArchived: true });
   if (!board?.ok) throw new WorkflowEditError("Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable."));
   const conflict = conflictingWorkflow(current.id, changes, board.value, current);
   if (conflict) {

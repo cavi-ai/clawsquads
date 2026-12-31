@@ -29,7 +29,7 @@ function logApproval(scope: WorkflowCommandScope, squadId: string, result: Extra
     logger.info(`resume: openclaw clawsquads workflow resume --squad ${squadId} --engine ${result.engine} --run-id ${result.runId} --step ${pending.stepId} --approve`);
   }
   if (req?.approvalId) logger.info(`approvalId: ${req.approvalId}`);
-  if (workflowId && req?.resumeToken) logger.info(`resumeToken: ${req.resumeToken}`);
+  if (req?.resumeToken && (workflowId || !req.approvalId)) logger.info(`resumeToken: ${req.resumeToken}`);
 }
 
 function registerRunCommand(scope: WorkflowCommandScope, readHostConfig: () => unknown): void {
@@ -222,7 +222,9 @@ function registerResumeCommand(scope: WorkflowCommandScope, readHostConfig: () =
       if (!workflow) return workflowFail(opts, [`no workflow ${JSON.stringify(wfId ?? "")} in squad ${squadId}`]);
       const hostConfig = readHostConfig();
       const approved = opts.cancel !== true && !opts.reject;
-      const missingRunner = approved && deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals);
+      const missingRunner = approved && wfId
+        ? deletedWorkflowRunnerReason(hostConfig, workflow.steps, manifest.ephemerals)
+        : undefined;
       if (missingRunner) return workflowFail(opts, [missingRunner]);
       const res = await adapter.resume({
         manifest,

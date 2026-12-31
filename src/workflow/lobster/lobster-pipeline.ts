@@ -11,7 +11,7 @@ import { squadWorkflowSessionKey } from "../../host/session-key.js";
 import { computeWaves, formatStepCardNotes } from "../../squad/squad-workflow.js";
 
 const SAFE_SESSION_KEY_RE = /^[A-Za-z0-9:._-]+$/;
-const STEP_REF_RE = /\$([A-Za-z0-9_-]+)\.json\.details\.(?:card\.cardId|step\.text)/g;
+const STEP_REF_RE = /\$([A-Za-z0-9_-]+)\.json\.details\.(?:card\.cardId|step\.textBase64)/g;
 
 export type RenderPipelineOptions = { direct?: boolean };
 export const DIRECT_LOBSTER_STEP_COMMAND = "clawsquads.step";
@@ -55,7 +55,7 @@ function stepRunArgsJson(priorNeeds: string[]): string {
   for (const dep of priorNeeds) {
     encoded = encoded.replace(
       `${JSON.stringify(dep)}:null`,
-      `${JSON.stringify(dep)}:${JSON.stringify(`$${dep}.json.details.step.text`)}`,
+      `${JSON.stringify(dep)}:${JSON.stringify(`$${dep}.json.details.step.textBase64`)}`,
     );
   }
   return encoded;
@@ -86,7 +86,7 @@ function compileSquadPipeline(manifest: SquadManifest, workflow: SquadWorkflow, 
       ? "# Direct mode: runs through the ClawSquads Lobster runtime without Workboard cards."
       : "# Each wave runs independent unapproved steps in parallel via Lobster `pipeline:` stages.",
     direct
-      ? "# Parent outputs propagate via $<step>.json.details.step.text; gated steps emit native approval checkpoints."
+      ? "# Parent outputs propagate via $<step>.json.details.step.textBase64; gated steps emit native approval checkpoints."
       : "# Parent cards propagate via $<step>.json.details.card.cardId; gated steps emit native approval checkpoints.",
     `name: ${workflow.id}`,
     "steps:",

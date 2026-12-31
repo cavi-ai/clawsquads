@@ -119,11 +119,11 @@ export function runPort(connect: LedgerConnection): RunPort {
       params.push(filter.member);
     }
     if (filter.since !== undefined) {
-      sql += " AND completed_at >= ?";
+      sql += " AND COALESCE(completed_at, sampled_at) >= ?";
       params.push(filter.since);
     }
     if (filter.until !== undefined) {
-      sql += " AND completed_at <= ?";
+      sql += " AND COALESCE(completed_at, sampled_at) <= ?";
       params.push(filter.until);
     }
     sql += " ORDER BY completed_at ASC";

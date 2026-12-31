@@ -120,6 +120,7 @@ stage() {
   cur="$(shasum "$STAGE/package.json" | awk '{print $1}')"
   if [ ! -d "$STAGE/node_modules" ] || [ "$(cat "$sig" 2>/dev/null || true)" != "$cur" ]; then
     info "npm install --omit=dev"
+    rm -rf "$STAGE/node_modules"
     ( cd "$STAGE" && npm install --omit=dev --prefer-offline --no-audit --no-fund --no-package-lock --ignore-scripts >.npm-install.log 2>&1 ) \
       || { tail -20 "$STAGE/.npm-install.log" >&2; fail "production dependency install failed"; }
     # npm creates no node_modules for a dependency-free package; the reuse check above needs the dir.
@@ -158,7 +159,8 @@ live_gateway_work() {
   status="$("$OC" gateway call status --json --timeout 8000 2>/dev/null || true)"
   counts="$(printf '%s' "$status" | node -e '
     let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-      let r; try { r = JSON.parse(s.slice(s.indexOf("{"))); } catch { process.exit(4); }
+      const clean = s.split("\n").filter((l) => !/^\[plugins\]/.test(l)).join("\n");
+      let r; try { r = JSON.parse(clean.slice(clean.indexOf("{"))); } catch { process.exit(4); }
       const w = r && r.shutdownBudget && r.shutdownBudget.activeWork;
       if (!w) process.exit(4);
       const busy = Object.entries(w).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${k}=${n}`);
@@ -236,7 +238,8 @@ verify_loaded() {
   for i in $(seq 1 60); do
     if "$OC" gateway call health --json 2>/dev/null | node -e '
       let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-        let h; try { h = JSON.parse(s.slice(s.indexOf("{"))); } catch { process.exit(1); }
+        const clean = s.split("\n").filter((l) => !/^\[plugins\]/.test(l)).join("\n");
+        let h; try { h = JSON.parse(clean.slice(clean.indexOf("{"))); } catch { process.exit(1); }
         process.exit(Array.isArray(h?.plugins?.loaded) && h.plugins.loaded.includes(process.argv[1]) ? 0 : 1);
       });' "$PLUGIN_ID"; then
       info "gateway health: $PLUGIN_ID loaded"

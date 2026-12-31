@@ -166,8 +166,7 @@ Use **Members → Shared Services** to inspect incoming and outgoing shares. Ste
 On-demand spawn profiles, not standing members.
 
 Use an exact `provider/model` key for an explicit model choice. With no model or
-allowlist, the profile can inherit the host route. For native subagents, set a
-tool policy and a positive `runTimeoutSeconds`. Omit `tools` and `runTimeoutSeconds`
+allowlist, the profile inherits the host route. Omit `tools` and `runTimeoutSeconds`
 for `runtime: "acp"` profiles, since either field makes the ACP spawn fail.
 Bind skills named in the profile's purpose or persona in `skills[]`.
 

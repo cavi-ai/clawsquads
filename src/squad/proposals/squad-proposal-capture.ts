@@ -196,7 +196,7 @@ export function createSquadProposalCapture(deps: SquadProposalCaptureDeps): Squa
       if (!ctx.agentId || event.success === false || !event.messages?.length) return { status: "none" };
       const captured = await captureSquadProposal(deps, { agentId: ctx.agentId, messages: event.messages, sandboxed: ctx.sandboxed });
       const handedTo =
-        captured.status === "filed" && captured.errors.length === 0 && !captured.warnings.some((issue) => ["persistent-backings", "proposal-policy", "reserved-lane-model"].includes(issue.code))
+        captured.status === "filed" && captured.errors.length === 0 && !captured.warnings.some((issue) => ["proposal-policy", "reserved-lane-model"].includes(issue.code))
           ? await deps.handOff?.({
               proposalId: captured.proposalId, squadId: captured.squadId, proposedBy: ctx.agentId,
               sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,

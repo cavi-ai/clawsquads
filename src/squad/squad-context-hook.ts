@@ -293,6 +293,6 @@ export function registerSquadContextHook(api: OpenClawPluginApi, deps: SquadCont
       return { ...(text ? { appendSystemContext: text } : {}), ...(notice ? { prependContext: notice } : {}) };
     };
     const lookup = lookupNativeWorkboardBoard(ctx.sessionKey, deps.workboardSessionBoard);
-    return lookup ? lookup.catch(() => undefined).then(render) : render();
+    return lookup ? lookup.catch(() => null).then(render) : render();
   });
 }

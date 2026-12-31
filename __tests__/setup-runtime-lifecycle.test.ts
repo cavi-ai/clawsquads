@@ -68,7 +68,7 @@ async function boardFixture() {
   const run: ClawCommandRunner = async (args) => {
     const cards = await read();
     const reply = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: "" });
-    if (args.join(" ") === "workboard list --board delivery --json") return reply(cards);
+    if (args.join(" ") === "workboard list --board delivery --json" || args.join(" ") === "workboard list --board delivery --include-archived --json") return reply(cards);
     if (args.join(" ") === "workboard dispatch --board delivery --json") {
       const started = cards.filter((card) => ready(card, cards));
       for (const card of started) card.status = "running";

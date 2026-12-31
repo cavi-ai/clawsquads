@@ -233,7 +233,7 @@ describe("squad_assign", () => {
       .mockResolvedValue(ok('{"board":{"id":"squad-alpha","name":"squad-alpha"}}'));
     const t = tools(manifest(), run);
     const result = await t.call("squad_assign", { member: "member-two", task: "Build it", workflow: "ship", step: "build" }, "member-one");
-    expect(run).toHaveBeenNthCalledWith(1, ["workboard", "list", "--board", "squad-alpha", "--json"]);
+    expect(run).toHaveBeenNthCalledWith(1, ["workboard", "list", "--board", "squad-alpha", "--include-archived", "--json"]);
     expect((result.details as { card: unknown }).card).toMatchObject({
       cardId: "card-2",
       idempotencyKey: "clawsquads:squad-alpha:ship:r2:build",
@@ -376,6 +376,7 @@ describe("squad_assign: parents / idempotencyKey (Lobster pipeline steps)", () =
         priority: "normal",
         labels: workflowCardLabels(manifest().workflows![0]!, "build", false),
         idempotencyKey: "clawsquads:squad-alpha:ship:r1:build",
+        notes: "Workflow folder: /srv/squads/alpha/shared/workflows/ship (briefs/, inputs/, runs/)",
       }),
     );
   });

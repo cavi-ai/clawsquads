@@ -5,7 +5,8 @@ import { listWorkflows, type SquadManifest } from "../../manifest/squad-manifest
 import { openclawCliArgv } from "../../runners/claws-add-runner.js";
 import { parseJsonOutput } from "../cli-output.js";
 import type { CliCommand, CliContext } from "../helpers.js";
-import { fail, type Failure } from "../../values.js";
+import { failureText, fail, type Failure } from "../../values.js";
+import { resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import { automationError, removeWorkflowSchedules, withWorkflowScheduleLock, workflowScheduleKey } from "../../workflow/workflow-schedules.js";
 export { workflowScheduleKey } from "../../workflow/workflow-schedules.js";
 
@@ -67,8 +68,9 @@ export function registerWorkflowScheduleCommands(workflowCommand: CliCommand, ct
       if (missingRunner) return helpers.fail(opts, [missingRunner]);
       const when = scheduleWhen(opts);
       if (!when.ok) return helpers.fail(opts, when.errors);
-      const engine = workflow.engine?.trim() || manifest.workflowEngine?.trim() || "workboard";
-      const command = cliArgv(workflowStartArgs(squadId, workflowId, engine));
+      const resolved = resolveWorkflowEngine(manifest, workflow, ctx.readHostConfig(), { defaultEngine: "workboard" });
+      if (!resolved.ok) return helpers.fail(opts, [failureText(resolved)]);
+      const command = cliArgv(workflowStartArgs(squadId, workflowId, resolved.effectiveEngine));
       if (!command) return helpers.fail(opts, ["cannot locate the OpenClaw CLI entry to schedule (process.argv[1] is empty)"]);
       const key = workflowScheduleKey(squadId, workflowId);
       const added = await runClawCommand([

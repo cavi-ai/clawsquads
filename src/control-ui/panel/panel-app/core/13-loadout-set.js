@@ -3,6 +3,7 @@ import { SNAPSHOT, esc } from "./01-squad-query.js";
 import { creatureFace } from "./01b-creature-face.js";
 import { kebab } from "../drawers/04-create-draft.js";
 import { findEphemeral, findMember } from "../squad/04b-empty-catalog.js";
+import { refreshSessionNonce } from "./11-read-form.js";
 import { render } from "../drawers/12-first-drawer-control.js";
 import { STOCK_DOMAINS, catalogStock, stockFind, stockForRole, toolsWord } from "../drawers/12a-welcome-view.js";
 import { loadoutHidden } from "../drawers/12b-create-starter.js";
@@ -209,7 +210,7 @@ function browseInputFor(key) {
 }
 /** One browse-dir round trip, never touching state.errors or render(): a timeout, a network error and a
  * host error all come back as { ok: false, errors }, missing:true when the folder is not there. */
-async function browseCall(dirPath) {
+async function browseCall(dirPath, retried) {
   var ctrl = typeof AbortController === "function" ? new AbortController() : null;
   var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, BROWSE_TIMEOUT_MS) : null;
   try {
@@ -226,6 +227,9 @@ async function browseCall(dirPath) {
       parsed = { ok: false, errors: ["HTTP " + r.status] };
     }
     if (parsed.ok) return parsed;
+    if (!retried && r.status === 401 && parsed.code === "nonce" && typeof refreshSessionNonce === "function") {
+      if (await refreshSessionNonce()) return browseCall(dirPath, true);
+    }
     return { ok: false, missing: parsed.missing === true, errors: parsed.errors && parsed.errors.length ? parsed.errors : ["listing failed"] };
   } catch (e) {
     return { ok: false, errors: [ctrl && ctrl.signal.aborted ? "listing timed out" : "could not reach the gateway: " + String((e && e.message) || e)] };

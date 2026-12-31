@@ -189,13 +189,21 @@ describe("openshellPlugin", () => {
 });
 
 describe("sandboxToolsAllowed", () => {
-  it("is the union of the global and the agent's own sandbox allow and alsoAllow", () => {
+  it("uses agent-replaces-global precedence per key", () => {
     const cfg = {
       tools: { sandbox: { tools: { allow: ["read"], alsoAllow: ["exec", 4] } } },
       agents: { list: [{ id: "a", tools: { sandbox: { tools: { allow: ["write"], alsoAllow: ["read", "memory_get"] } } } }] },
     };
-    expect(sandboxToolsAllowed(cfg, "a").sort()).toEqual(["exec", "memory_get", "read", "write"]);
+    expect(sandboxToolsAllowed(cfg, "a").sort()).toEqual(["memory_get", "read", "write"]);
     expect(sandboxToolsAllowed(cfg, "b").sort()).toEqual(["exec", "read"]);
+  });
+
+  it("keeps global alsoAllow when agent overrides only allow", () => {
+    const cfg = {
+      tools: { sandbox: { tools: { allow: ["read"], alsoAllow: ["web_search"] } } },
+      agents: { list: [{ id: "a", tools: { sandbox: { tools: { allow: ["write"] } } } }] },
+    };
+    expect(sandboxToolsAllowed(cfg, "a").sort()).toEqual(["web_search", "write"]);
   });
 
   it("reads malformed input as empty", () => {

@@ -194,7 +194,8 @@ export function mountOverviewWidget(
     offSettled();
     root.remove();
   };
-  ctx.signal.addEventListener("abort", cleanup, { once: true });
+  let boundSignal = ctx.signal;
+  boundSignal.addEventListener("abort", cleanup, { once: true });
 
   void load();
   return {
@@ -206,6 +207,11 @@ export function mountOverviewWidget(
         nextCtx.props.sessionKey !== ctx.props.sessionKey ||
         nextSquad !== prevSquad;
       ctx = nextCtx;
+      if (nextCtx.signal !== boundSignal) {
+        boundSignal.removeEventListener("abort", cleanup);
+        boundSignal = nextCtx.signal;
+        boundSignal.addEventListener("abort", cleanup, { once: true });
+      }
       if (designerEl) designerEl.hidden = !ctx.host.connection.canWrite;
       if (changed) {
         activeSquadId = null;
@@ -216,7 +222,7 @@ export function mountOverviewWidget(
       }
     },
     dispose() {
-      ctx.signal.removeEventListener("abort", cleanup);
+      boundSignal.removeEventListener("abort", cleanup);
       cleanup();
     },
   };

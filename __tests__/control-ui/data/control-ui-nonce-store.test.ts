@@ -44,6 +44,17 @@ describe("createNonceStore", () => {
     expect(s.consume("k", "x".repeat(10))).toBe(false);
   });
 
+  it("rejects same-char-length non-ASCII strings without throwing RangeError", () => {
+    const s = createNonceStore();
+    const minted = s.mint("k");
+    const nonAscii = "é".repeat(minted.length);
+    expect(nonAscii.length).toBe(minted.length);
+    expect(Buffer.byteLength(nonAscii)).toBeGreaterThan(Buffer.byteLength(minted));
+    expect(s.peek("k", nonAscii)).toBe(false);
+    expect(s.consume("k", nonAscii)).toBe(false);
+    expect(s.consume("k", minted)).toBe(true);
+  });
+
   describe("peek", () => {
     it("returns true for a live token without consuming it", () => {
       const s = createNonceStore();

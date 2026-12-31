@@ -137,7 +137,12 @@ describe("improvement history", () => {
     expect((await applyWorkshopItem(deps, current, itemId, old.digest)).ok).toBe(false);
     expect((await readSquadManifest(file)).workflows).toEqual([workflow]);
     if (interrupted) {
-      const unavailable = { ...store, remove: async () => { throw new Error("pending write interrupted"); } };
+      const unavailable = {
+        ...store,
+        withPending: (squadId: string, digest: string, write: Parameters<typeof store.withPending>[2]) =>
+          store.withPending(squadId, digest, () => write(async () => { throw new Error("pending write interrupted"); })),
+        remove: async () => { throw new Error("pending write interrupted"); },
+      };
       expect(await applyWorkshopItem({ ...deps, proposals: unavailable }, current, itemId, fresh.digest)).toMatchObject({
         ok: false, errors: [expect.stringContaining("written")],
       });

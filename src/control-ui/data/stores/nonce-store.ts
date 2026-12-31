@@ -24,12 +24,17 @@ export function createNonceStore(o: { ttlMs?: number; max?: number; now?: () => 
     byKey.set(key, list);
     return list;
   };
+  const matches = (expected: string, actual: string) => {
+    const a = Buffer.from(expected);
+    const b = Buffer.from(actual);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
   return {
     mint(key) { const nonce = random(); prune(key).push({ nonce, exp: now() + ttl }); prune(key); return nonce; },
     consume(key, nonce) {
       if (typeof nonce !== "string" || nonce.length < 32) return false;
       const list = prune(key);
-      const idx = list.findIndex((e) => e.nonce.length === nonce.length && timingSafeEqual(Buffer.from(e.nonce), Buffer.from(nonce)));
+      const idx = list.findIndex((e) => matches(e.nonce, nonce));
       if (idx < 0) return false;
       list.splice(idx, 1);
       return true;
@@ -37,7 +42,7 @@ export function createNonceStore(o: { ttlMs?: number; max?: number; now?: () => 
     peek(key, token) {
       if (typeof token !== "string" || token.length < 32) return false;
       const list = prune(key);
-      return list.some((e) => e.nonce.length === token.length && timingSafeEqual(Buffer.from(e.nonce), Buffer.from(token)));
+      return list.some((e) => matches(e.nonce, token));
     },
     size(key) { return prune(key).length; },
   };
