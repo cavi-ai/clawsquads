@@ -1,7 +1,9 @@
 // Workflow suggestions for one squad, drawn from what the squad already has: member skills, project
 // test commands, finished cards and review decisions. Pure: suggest-inputs.ts gathers the inputs.
 import { createHash } from "node:crypto";
+import { toolPolicy } from "openclaw/plugin-sdk/agent-harness-runtime";
 
+import { agentEntry } from "../host/host-sandbox.js";
 import {
   listFirstClassMembers,
   listProjects,
@@ -10,6 +12,7 @@ import {
   type SquadWorkflow,
   type SquadWorkflowStep,
 } from "../manifest/squad-manifest.js";
+import { backingAgentId, hasEphemeralBacking } from "../profiles/ephemeral/ephemeral-backing.js";
 import { evaluateDirectorToolCall, evaluateLaneToolCall } from "../profiles/ephemeral/lane-runtime-enforce.js";
 import {
   bindRoleSlots,
@@ -19,9 +22,10 @@ import {
   type SlotBinding,
 } from "../workflow/workflow-patterns.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
+import { mergeStrings } from "../squad/member-tool-policy.js";
 import { validateWorkflowProposal } from "../workflow/workflow-proposals.js";
 import type { ProjectFacts } from "./project-facts.js";
-import { clipText, kebab } from "../values.js";
+import { asRecord, clipText, kebab } from "../values.js";
 
 export type SuggestionKind = "sent-back-step" | "repeated-sequence" | "project-check" | "skill-slot";
 
@@ -105,7 +109,7 @@ const stepTitle = (card: SuggestCard): string => clipText(card.title.trim(), TIT
 const cardKey = (card: SuggestCard): string => `${card.member ?? ""}|${normalizeTitle(stepTitle(card))}`;
 
 // ---------------------------------------------------------------------------------------------
-// Suggest a review only when a different member can perform it.
+// Suggest a review only when a different worker can perform it.
 
 function sentBackSuggestions(
   manifest: SquadManifest,
@@ -155,7 +159,9 @@ function sentBackSuggestions(
       continue;
     }
     const reviewBy = reviewer.member;
-    if (reviewBy === step.runner || workflow.steps.some(entry => entry.runner === reviewBy && entry.needs?.includes(step.id))) continue;
+    const runsAsReviewer = (entry: SquadWorkflowStep) => entry.runner === reviewBy &&
+      (entry.ephemeralMode === "context" ? undefined : entry.ephemeral) === reviewer.ephemeral;
+    if (runsAsReviewer(step) || workflow.steps.some(entry => entry.needs?.includes(step.id) && runsAsReviewer(entry))) continue;
     const gateId = trimDashes(`review-${step.id}`.slice(0, ID_MAX));
     if (workflow.steps.some(entry => entry.id === gateId)) continue;
     const gate: SquadWorkflowStep = {
@@ -332,7 +338,19 @@ function repeatedSequenceSuggestions(manifest: SquadManifest, cards: readonly Su
 // ---------------------------------------------------------------------------------------------
 // A project whose folder declares a test command gets a step that runs it.
 
-function projectCheckSuggestions(manifest: SquadManifest, projects: readonly ProjectFacts[], slots: Slots, taken: Set<string>): WorkflowSuggestion[] {
+function hostAllowsExec(hostConfig: unknown, agentId: string): boolean {
+  return [asRecord(hostConfig)?.tools, agentEntry(hostConfig, agentId)?.tools].every(raw => {
+    const policy = asRecord(raw);
+    const allow = mergeStrings(policy?.allow, []);
+    const deny = mergeStrings(policy?.deny, []);
+    return toolPolicy.createToolPolicyMatcher({
+      allow: allow.length ? mergeStrings(allow, mergeStrings(policy?.alsoAllow, [])) : undefined,
+      deny,
+    })("exec");
+  });
+}
+
+function projectCheckSuggestions(manifest: SquadManifest, projects: readonly ProjectFacts[], slots: Slots, taken: Set<string>, hostConfig: unknown): WorkflowSuggestion[] {
   const builder = slots.get("builder");
   if (!builder || !projects.length) return [];
   const members = listFirstClassMembers(manifest);
@@ -350,8 +368,10 @@ function projectCheckSuggestions(manifest: SquadManifest, projects: readonly Pro
     if (!project || !command) continue;
     const checker = candidates.find(entry => {
       const params = { command, workdir: project.path };
+      const lane = manifest.ephemerals.find(profile => profile.id === entry.ephemeral);
+      const agentId = lane && hasEphemeralBacking(lane) ? backingAgentId(manifest.id, lane.id) : entry.member;
+      if (!hostAllowsExec(hostConfig, agentId)) return false;
       if (entry.ephemeral) {
-        const lane = manifest.ephemerals.find(profile => profile.id === entry.ephemeral);
         return !!lane && evaluateLaneToolCall(lane, "exec", params).allowed;
       }
       const member = members.find(candidate => candidate.id === entry.member);
@@ -462,7 +482,7 @@ export function suggestWorkflows(input: SuggestInput): WorkflowSuggestion[] {
   const all = [
     ...sentBackSuggestions(manifest, cards, input.reviews ?? [], slots),
     ...repeatedSequenceSuggestions(manifest, cards, taken),
-    ...projectCheckSuggestions(manifest, input.projects ?? [], slots, taken),
+    ...projectCheckSuggestions(manifest, input.projects ?? [], slots, taken, input.hostConfig),
     ...bySkill,
   ];
   const seen = new Set<string>();

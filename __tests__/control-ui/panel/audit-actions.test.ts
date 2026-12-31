@@ -209,6 +209,34 @@ describe("audit panel actions", () => {
     ledger.close();
   });
 
+  it("rejects an audit draft that disconnects a step from a required approval", async () => {
+    const { deps, gradeId, workflowProposals, ledger } = await setup();
+    const current = manifest();
+    const workflow = current.workflows![0]!;
+    workflow.steps[0]!.approval = { prompt: "Use the brief?" };
+    workflow.steps.push({ id: "verify", title: "Check duration", runner: "lead", needs: ["script"] });
+    try {
+      const result = await runPanelAction({
+        ...deps,
+        getManifest: () => current,
+        run: async () => ({
+          code: 0, stderr: "", stdout: JSON.stringify({
+            ok: true, provider: "openai", model: "gpt-5.4",
+            outputs: [{ text: JSON.stringify({ ...workflow, steps: [
+              { id: "script", title: "Draft script", runner: "writer" },
+              { id: "verify", title: "Check duration", runner: "lead" },
+            ] }) }],
+          }),
+        }),
+      }, "grade-suggestion", { gradeId, suggestionId: "s-wf", decision: "apply" });
+      expect(result).toMatchObject({ ok: false, errors: [expect.stringContaining("approval")] });
+      expect(await workflowProposals.list(current.id)).toEqual([]);
+      expect(ledger.getWorkflowGrade(gradeId)?.suggestions.find(step => step.id === "s-wf")?.status).toBe("pending");
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("rates a grade and bridges skill_patch/workflow_patch suggestions with operator comment context", async () => {
     const { deps, prompts, gradeId, workflowProposals, ledger, markChanged } = await setup();
     const rated = await runPanelAction(deps, "workflow-rate", { gradeId, score: 65, comment: "Needs punchier tone" });

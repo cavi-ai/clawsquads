@@ -210,6 +210,22 @@ describe("suggestWorkflows: a step sent back", () => {
     expect(suggestWorkflows({ manifest, ...sentBackTwice })).toEqual([]);
   });
 
+  it("adds a review by a separate lane even when the same coordinator runs the workflow steps", () => {
+    const manifest = squad({
+      ephemerals: [
+        { id: "build-lane", role: "builder", owner: "atlas", purpose: "Implement changes" },
+        { id: "review-lane", role: "reviewer", owner: "atlas", purpose: "Review changes" },
+      ],
+      workflows: [{ ...ship, steps: [{ ...ship.steps[0]!, runner: "atlas", ephemeral: "build-lane" }, ship.steps[1]!] }],
+    });
+    const [suggestion] = suggestWorkflows({ manifest, ...sentBackTwice });
+    expect(suggestion?.workflow.steps).toMatchObject([
+      { id: "build", runner: "atlas", ephemeral: "build-lane" },
+      { id: "review-build", runner: "atlas", ephemeral: "review-lane", needs: ["build"] },
+      { id: "release", runner: "atlas", needs: ["build", "review-build"] },
+    ]);
+  });
+
   it("gives the independent reviewer the output and preserves an explicit downstream approval", () => {
     const approval = { prompt: "Release it?" };
     const steps = [{ ...ship.steps[0]!, outputs: ["result.md"] }, { ...ship.steps[1]!, approval }];
@@ -259,6 +275,17 @@ describe("suggestWorkflows: a project with tests", () => {
     });
     const [proposal] = suggestWorkflows({ manifest, projects: [appFacts] });
     expect(proposal?.workflow.steps).toMatchObject([{ runner: "tech", ephemeral: "app-dev", check: "pnpm test exits 0 in /work/app" }]);
+  });
+
+  it.each([{ deny: ["exec"] }, { allow: ["read"] }])("skips an attached reviewer restricted by host policy %j", tools => {
+    const manifest = squad({
+      ...appProject,
+      coordinator: { id: "atlas", role: "producer" },
+      specialists: [{ id: "hawk", role: "reviewer", source: "host" }, { id: "brick", role: "builder" }],
+    });
+    const hostConfig = { agents: { entries: { hawk: { tools }, brick: {}, atlas: {} } } };
+    const [proposal] = suggestWorkflows({ manifest, projects: [appFacts], hostConfig });
+    expect(proposal?.workflow.steps).toMatchObject([{ runner: "brick", check: "pnpm test exits 0 in /work/app" }]);
   });
 
   it("suggests a project workflow that ends with the project's test command", () => {

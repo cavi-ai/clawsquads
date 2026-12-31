@@ -4,6 +4,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { runWorkflowAudit } from "../../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../../audit/workflow-trends.js";
 import { listFirstClassMembers, listWorkflows, type SquadManifest, type SquadWorkflow } from "../../../manifest/squad-manifest.js";
+import { removedApprovalSteps } from "../../../workflow/workflow-apply.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../../workflow/workflow-proposals.js";
 import { workflowRevision } from "../../../workflow/workflow-run.js";
 import { str } from "../../../actions/helpers.js";
@@ -175,8 +176,9 @@ export async function runGradeSuggestionAction(
     });
     const validated = validateWorkflowProposal(latest, { ...workflow, steps }, deps.readHostConfig?.(), deps.registry);
     if (!validated.ok) return validated;
-    if (workflow.steps.some((step) => step.approval && !validated.workflow.steps.find((next) => next.id === step.id)?.approval)) {
-      return { ok: false, errors: ["The proposed workflow removed a required approval."] };
+    const removed = removedApprovalSteps(workflow, validated.workflow);
+    if (removed.length) {
+      return { ok: false, errors: [`The proposed workflow removes or bypasses a required approval on ${removed.join(", ")}.`] };
     }
     if (workflowRevision(validated.workflow) === sourceRevision) {
       return { ok: false, errors: ["The proposed workflow does not change the current revision."] };

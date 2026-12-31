@@ -58,7 +58,6 @@ function formatStamp(at: number | undefined): string | null {
 function cardDetailsMarkup(item: SquadLiveCardPayload, label: string, assignee: string | null): HTMLElement {
   const details = el("details", "cs-native-board-card");
   const summary = el("summary", "cs-native-board-summary");
-  summary.dataset.cardAction = "summary";
   const top = el("div", "cs-native-member-info");
   top.append(el("span", `cs-native-status-pill cs-native-status-pill--${cardStatusDisplay(item).modifier}`, label), el("strong", "cs-native-member-name", item.title));
   summary.append(top);
@@ -82,19 +81,20 @@ function cardDetailsMarkup(item: SquadLiveCardPayload, label: string, assignee: 
 
 export function preserveWorkState(previous: HTMLElement, next: HTMLElement): HTMLElement | undefined {
   const cards = new Map([...previous.querySelectorAll<HTMLElement>("[data-board-card]")].map((card) => [card.dataset.boardCard, card]));
-  const active = (previous.getRootNode() as Document | ShadowRoot).activeElement;
+  const root = previous.getRootNode() as Document | ShadowRoot;
+  const active = root.activeElement ?? previous.ownerDocument.activeElement;
   const focusedCard = active?.closest("[data-board-card]");
-  const focusedAction = active?.getAttribute("data-card-action");
+  const focusedAction = active?.closest<HTMLElement>("[data-card-action]")?.dataset.cardAction;
   let focus: HTMLElement | undefined;
   for (const card of next.querySelectorAll<HTMLElement>("[data-board-card]")) {
     const prior = cards.get(card.dataset.boardCard);
     if (!prior) continue;
     const details = card.querySelector("details")!;
     details.toggleAttribute("open", prior.querySelector("details")!.hasAttribute("open"));
-    if (prior === focusedCard && focusedAction) {
-      focus = [...card.querySelectorAll<HTMLElement>("[data-card-action]:not(:disabled)")]
-        .find((action) => action.dataset.cardAction === focusedAction) ?? details.querySelector("summary") ?? undefined;
-    }
+    if (prior !== focusedCard) continue;
+    const action = focusedAction ? [...card.querySelectorAll<HTMLElement>("[data-card-action]:not(:disabled)")]
+      .find((element) => element.dataset.cardAction === focusedAction) : undefined;
+    focus = action ?? details.querySelector("summary") ?? undefined;
   }
   return focus;
 }
