@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PANEL_ACTION_PATH, PANEL_MANIFEST_PATH, PANEL_PATH } from "../../src/control-ui/register.js";
 import { type LiveData } from "../../src/control-ui/data/live-data.js";
 import { type SquadManifest } from "../../src/manifest/squad-manifest.js";
+import { rememberManifestRead } from "../../src/manifest/squad-manifest-file.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 import { manifest, ALPHA_PATH, one, beta, harness, fakeRes, fakeReq, req } from "../helpers/panel-route-harness.js";
 
@@ -388,19 +389,27 @@ describe("registerControlUiPanel", () => {
     expect(JSON.parse(c.res.body).ok).toBe(true);
   });
 
-  it("saves Guard presets on the current manifest without replacing its other settings", async () => {
+  it("saves Guard presets on the current manifest without replacing its other settings and rejects stale baseDigest", async () => {
     const current = manifest();
     current.sandbox.openshellPolicy = { presets: ["github"], landlock: "hard_requirement" };
+    rememberManifestRead(current, JSON.stringify(current));
     const registry = createStaticRegistry([{ id: current.id, path: ALPHA_PATH, manifest: current }]);
     const written: SquadManifest[] = [];
     const { routes } = harness(registry, { writeManifest: async (_path, next) => { written.push(next); } });
     const page = fakeRes();
     await routes.find((route) => route.path === PANEL_PATH)!.handler(req("GET", PANEL_PATH), page.io);
-    const { nonce } = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
-    const res = fakeRes();
+    const { nonce, manifestDigest } = JSON.parse(page.res.body.match(/id="snapshot">(.*?)<\/script>/s)![1]!);
     const post = routes.find((route) => route.path === PANEL_MANIFEST_PATH)!;
+    const stale = fakeRes();
     await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
-      nonce, squad: current.id, openshellPresets: [],
+      nonce, squad: current.id, baseDigest: "stale-digest", openshellPresets: [],
+    })), stale.io);
+    expect(stale.res.statusCode).toBe(409);
+    expect(written).toEqual([]);
+    const freshNonce = JSON.parse(stale.res.body).nonce;
+    const res = fakeRes();
+    await post.handler(req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
+      nonce: freshNonce, squad: current.id, baseDigest: manifestDigest, openshellPresets: [],
     })), res.io);
     expect(res.res.statusCode).toBe(200);
     expect(written).toEqual([{

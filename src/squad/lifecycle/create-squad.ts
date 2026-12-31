@@ -353,11 +353,11 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
       try {
         hybridRoster = listHostAgentsFromConfig(deps.hostConfig) ?? await listHostAgents(deps.run);
       } catch {
-        hybridRoster = [];
+        return { ok: false, errors: ["Cannot verify the OpenClaw agents to attach."], findings: [] };
       }
       const hostById = new Map((hybridRoster ?? []).map((agent) => [agent.id, agent] as const));
       const draft = manifestObject as {
-        coordinator: { id: string; source?: string; role?: string };
+        coordinator: { id: string; source?: string; role?: string; [key: string]: unknown };
         specialists: Array<{ id: string; source?: string; role?: string; domain?: string; delegates?: string[]; [key: string]: unknown }>;
         ephemerals?: Array<{ owner?: string; [key: string]: unknown }>;
         workflows?: Array<{ steps: Array<{ runner: string; [key: string]: unknown }>; [key: string]: unknown }>;
@@ -385,9 +385,36 @@ export async function createSquad(deps: CreateSquadDeps, rawArgs: unknown): Prom
         const existingIds = new Set([draft.coordinator.id, ...draft.specialists.map((s) => s.id)]);
         const takenDomains = new Set(draft.specialists.map((s) => s.domain).filter((d): d is string => Boolean(d)));
         for (const entry of parsedMembers.entries) {
+          const resolvedSource = entry.source ?? "host";
+          if (entry.coordinator) {
+            const prevCoordId = draft.coordinator.id;
+            const nextCoord = resolvedSource === "host"
+              ? {
+                  ...deriveHostMember(hostById.get(entry.id) ?? { id: entry.id }, {
+                    coordinator: true,
+                    takenDomains,
+                    explicitRole: entry.role,
+                  }),
+                  ...(entry.role ? { role: entry.role } : {}),
+                  ...(entry.model ? { model: entry.model } : {}),
+                  ...(entry.name ? { identity: { name: entry.name } } : {}),
+                }
+              : {
+                  id: entry.id,
+                  source: "agent",
+                  role: entry.role ?? draft.coordinator.role ?? "coordinator",
+                  ...(entry.model ? { model: entry.model } : {}),
+                  ...(entry.name ? { identity: { name: entry.name } } : {}),
+                };
+            draft.coordinator = nextCoord;
+            draft.specialists = draft.specialists.filter((s) => s.id !== entry.id);
+            existingIds.delete(prevCoordId);
+            existingIds.add(entry.id);
+            if (prevCoordId !== entry.id) renameMap.set(prevCoordId, entry.id);
+            continue;
+          }
           if (existingIds.has(entry.id)) continue;
           existingIds.add(entry.id);
-          const resolvedSource = entry.source ?? "host";
           if (resolvedSource === "host") {
             const derived = deriveHostMember(hostById.get(entry.id) ?? { id: entry.id }, {
               coordinator: false,

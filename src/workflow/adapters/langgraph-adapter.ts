@@ -590,7 +590,7 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
             }
             return { ok: false, engine: "langgraph", errors: ["This approval does not match the saved LangGraph checkpoint."] };
           }
-          if (!saved.approvals.some((approval) => approval.stepId === ctx.stepId && approval.approvalId === ctx.approvalId)) {
+          if (!matchesApproval || (ctx.approved && !saved.approvals.length)) {
             return { ok: false, engine: "langgraph", errors: ["This approval does not match the saved LangGraph checkpoint."] };
           }
           if (ctx.approved && saved.revision !== revision) {

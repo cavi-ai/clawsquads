@@ -622,7 +622,7 @@ export function removeMemberConfigPatch(
     if (sharedDir) {
       const extraPaths = target.memory?.search?.extraPaths;
       if (Array.isArray(extraPaths)) {
-        const kept = extraPaths.filter((path) => path !== sharedDir);
+        const kept = extraPaths.filter((entry) => !extraPathMatches(entry, sharedDir));
         if (kept.length === extraPaths.length) {
           // Nothing here was ours to begin with; leave the operator's list exactly as it was.
         } else if (kept.length > 0) {

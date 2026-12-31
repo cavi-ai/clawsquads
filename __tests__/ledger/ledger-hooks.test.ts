@@ -407,4 +407,25 @@ describe("registerLedgerHooks", () => {
     expect(hookOpts.before_tool_call).toEqual({ priority: -20 });
     store.close();
   });
+
+  it("does not attribute a revoked consumer-squad session to the home squad", async () => {
+    const store = await tempLedger();
+    const { api, emit } = fakeApi();
+    const home = manifest();
+    registerLedgerHooks(api, {
+      store,
+      memberSquad: () => home,
+      squadForId: () => undefined,
+      now: () => 1000,
+    });
+    const revokedKey = "agent:member-one:clawsquads:revoked-consumer:card:1";
+    emit(
+      "llm_output",
+      { runId: "r-revoked", sessionId: "s", provider: "p", model: "m", usage: { input: 50, output: 20 } },
+      ctx({ runId: "r-revoked", sessionKey: revokedKey }),
+    );
+    emit("agent_end", { runId: "r-revoked", messages: [], success: true }, ctx({ runId: "r-revoked", sessionKey: revokedKey }));
+    expect(store.listAgentRuns({ squadId: home.id })).toEqual([]);
+    store.close();
+  });
 });

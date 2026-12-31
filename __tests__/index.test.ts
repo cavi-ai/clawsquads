@@ -17,7 +17,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 it("checks shipped Markdown on pull requests without running ordinary documentation changes", () => {
   const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
-  expect(Object.keys(workflow.on)).toEqual(["pull_request"]);
+  expect(Object.keys(workflow.on)).toEqual(["push", "pull_request"]);
+  expect(workflow.on.push.branches).toEqual(["main"]);
+  expect(workflow.on.push.paths).toEqual(workflow.on.pull_request.paths);
   expect(workflow.on.pull_request).not.toHaveProperty("paths-ignore");
   const paths = workflow.on.pull_request.paths as string[];
   const runs = (files: string[]) => files.some((file) => {

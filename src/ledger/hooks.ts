@@ -115,7 +115,8 @@ function attributeRun(deps: LedgerHooksDeps, member: string, sessionKey: string 
   const squad = deps.memberSquad(member);
   if (!squad) return undefined;
   const active = memberSessionSquad(squad, member, sessionKey, deps);
-  return { squadId: active?.id ?? squad.id };
+  if (active === null) return undefined;
+  return { squadId: active.id };
 }
 
 /** A run-less key would match every later run-less output exactly and bypass the late-output

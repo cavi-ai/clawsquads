@@ -679,13 +679,15 @@ async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: st
     }
     const ctx = buildContext({ ...invoke, cwd: path.dirname(checkpoint.pipelinePath), stateDir, env: options.env, signal: options.signal, registry });
     let result: LobsterRunResult | undefined;
+    let recorded = false;
     try {
       const envelope = await runtime.resumeToolRequest({ ...(checkpoint.resumeToken ? { token: checkpoint.resumeToken } : {}), ...(checkpoint.approvalId ? { approvalId: checkpoint.approvalId } : {}), ...(options.cancel ? { cancel: true } : { approved: options.approve ?? true }), ctx });
       result = normalizeEnvelope(envelope, checkpoint.pipelinePath);
       await recordCheckpoint(stateDir, result, { ...checkpoint, binding: nextBinding, pendingSteps: checkpoint.pendingSteps.slice(1) });
+      recorded = true;
       return result;
     } finally {
-      if (result?.ok || dispatched) {
+      if ((recorded && result?.ok) || (!result?.ok && dispatched)) {
         const next = result?.ok && result.status === "needs_approval" ? result.requiresApproval : null;
         for (const id of new Set([checkpoint.resumeToken, checkpoint.approvalId])) if (id && id !== next?.resumeToken && id !== next?.approvalId) await fs.rm(checkpointFile(stateDir, id), { force: true });
       }

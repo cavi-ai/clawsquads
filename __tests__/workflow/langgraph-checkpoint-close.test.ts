@@ -230,4 +230,21 @@ describe("LangGraph checkpoint closes on a vanished thread or a changed endpoint
     })).toMatchObject({ ok: false, errors: [expect.stringContaining("does not match")] });
     expect((await loadLangGraphCheckpoint(ctx.file))?.closed).toBeUndefined();
   });
+
+  it("allows cancelling an empty-approvals checkpoint on the matching endpoint while still refusing approval", async () => {
+    const ctx = await setup();
+    await openUnresolvedRun(ctx);
+    const remote = server((url) => (url === `${ENDPOINT}/threads/thread-a` ? new Response("", { status: 404 }) : undefined));
+    expect(await resume(ctx, remote.fetch, true, ENDPOINT)).toMatchObject({
+      ok: false,
+      errors: [expect.stringContaining("does not match")],
+    });
+    expect((await loadLangGraphCheckpoint(ctx.file))?.closed).toBeUndefined();
+    expect(await resume(ctx, remote.fetch, false, ENDPOINT)).toMatchObject({
+      ok: true,
+      status: "cancelled",
+      message: expect.stringContaining("no longer exists"),
+    });
+    expect(await loadLangGraphCheckpoint(ctx.file)).toMatchObject({ threadId: "thread-a", closed: true });
+  });
 });

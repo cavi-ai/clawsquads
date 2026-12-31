@@ -96,9 +96,9 @@ describe("clip sanitize-and-route helpers", () => {
   });
 
   it("strips zero-width/bidi characters and neutralizes unsafe markdown links", () => {
-    const raw = "Hello\u200B\u202E world [click](javascript:alert(1)) [bad](data:text/html,<script>) [ok](https://example.com)";
+    const raw = "Hello\u200B\u202E world [click](javascript:alert(1)) [svg](data:image/svg+xml,<svg/>) [enc](&#106;avascript%3Aalert(1)) [bad](data:text/html,<script>) [ok](https://example.com)";
     expect(sanitizeClipMarkdown(raw)).toBe(
-      "Hello world [click](blocked-unsafe-url) [bad](blocked-unsafe-url) [ok](https://example.com)",
+      "Hello world [click](blocked-unsafe-url) [svg](blocked-unsafe-url) [enc](blocked-unsafe-url) [bad](blocked-unsafe-url) [ok](https://example.com)",
     );
   });
 

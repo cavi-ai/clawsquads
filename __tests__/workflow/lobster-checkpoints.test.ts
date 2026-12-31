@@ -349,4 +349,23 @@ describe("Lobster checkpoints", () => {
     expect(await runWorkflowEngineResume(deps, fixture.manifest, { workflowId: "publish", engine: "lobster", approved: true })).toMatchObject({ ok: false, errors: [expect.stringMatching(/no longer configured/)] });
     expect(await runWorkflowLobsterResume({ ...deps, readHostConfig: () => ({}) }, { ...fixture.manifest, modelRouting: "local-only" }, { workflowId: "publish", token: "t1", approved: false })).toMatchObject({ ok: false, errors: [expect.stringMatching(/Local only/)] });
   });
+
+  it("keeps the previous checkpoint when recordCheckpoint fails on a resumed approval", async () => {
+    const fixture = await setup();
+    const runtime = {
+      runToolRequest: vi.fn(async () => pause("first")),
+      // Return needs_approval with neither resumeToken nor approvalId so recordCheckpoint throws.
+      resumeToolRequest: vi.fn(async () => ({ ok: true as const, status: "needs_approval" as const, requiresApproval: { prompt: "Next?" } })),
+    };
+    const options = { ...fixture, direct: true, approvals: { run: vi.fn() }, runtime };
+    expect(await runSquadLobsterWorkflow(options)).toMatchObject({ ok: true, status: "needs_approval" });
+    expect(await resumeSquadLobsterWorkflow({ ...options, token: "first" })).toMatchObject({
+      ok: false,
+      errors: [expect.stringContaining("without a resume token or approval ID")],
+    });
+    expect(await resumeSquadLobsterWorkflow({ ...options, token: "first", cancel: true })).toMatchObject({
+      ok: false,
+      errors: [expect.stringContaining("without a resume token or approval ID")],
+    });
+  });
 });

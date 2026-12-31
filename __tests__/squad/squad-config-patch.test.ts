@@ -466,4 +466,14 @@ describe("applyMemberConfigPatch: safe attached host config preservation", () =>
     expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toBe(originalExtraPaths);
     expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toEqual(originalExtraPaths);
   });
+
+  it("removes object-form memory.search.extraPaths entries matching sharedDir", () => {
+    const sharedDir = "/srv/squads/media/shared";
+    const keep = { path: "/team/library/promoted", pattern: "**/*.md" };
+    const draft: HostConfigDraft = {
+      agents: { entries: { lead: { memory: { search: { extraPaths: [keep, { path: sharedDir, pattern: "**/*.md" }] } } } } },
+    };
+    removeMemberConfigPatch(draft, ["lead"], sharedDir, new Set(["lead"]));
+    expect(draft.agents?.entries?.lead?.memory?.search?.extraPaths).toEqual([keep]);
+  });
 });

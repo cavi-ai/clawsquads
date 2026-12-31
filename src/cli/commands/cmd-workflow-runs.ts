@@ -366,6 +366,9 @@ function registerRateCommand(scope: WorkflowCommandScope): void {
       if (ledger.unavailable) {
         return workflowFail(opts, [`workflow grade store unavailable: ${ledger.unavailable}`]);
       }
+      if (opts.score !== undefined && opts.score.trim() === "") {
+        return workflowFail(opts, ["score must be a number from 0 to 100"]);
+      }
       const score = opts.score !== undefined ? Number(opts.score) : undefined;
       try {
         const updated = ledger.rateWorkflowGrade(gradeId, {

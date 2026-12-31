@@ -444,7 +444,7 @@ function runSwarmAction(kind) {
       mountSwarmOverview();
     })
     .catch(function (e) {
-      if (SNAPSHOT.squad.id !== squad) return;
+      if (state.swarm !== s || SNAPSHOT.squad.id !== squad) return;
       s.busy = "";
       s.error = "Swarm action failed: " + String((e && e.message) || e);
       mountSwarmOverview();

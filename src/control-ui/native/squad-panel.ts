@@ -367,12 +367,13 @@ function replaceLiveRegion(region: HTMLElement, pieces: HTMLElement[], work: HTM
 /** Keep drafts and their selected owners intact while the board refreshes. */
 function squadForms(view: SquadPanelView, squad: SquadPayload, refresh: () => void) {
   let roster = membersSection(view, squad);
+  let ephemeralsEl = squad.ephemerals.length ? ephemeralsSection(squad) : undefined;
   const workflows = workflowsSection(view, squad, refresh);
   const assignment = assignSection(view, squad, refresh);
   const designer = mountDashboardDesigner(() => view.ctx.host, () => view.activeSquadId,
     () => view.ctx.props.sessionKey, () => view.ctx.props.agentId);
   const elements = [roster.element];
-  if (squad.ephemerals.length) elements.push(ephemeralsSection(squad));
+  if (ephemeralsEl) elements.push(ephemeralsEl);
   elements.push(workflows.element, assignment.element, designer);
   return {
     elements,
@@ -381,6 +382,15 @@ function squadForms(view: SquadPanelView, squad: SquadPayload, refresh: () => vo
         roster = membersSection(view, next, roster.element);
         assignment.updateMembers(next.members);
       } else assignment.updateAccess();
+      if (next.ephemerals.length) {
+        const nextEphemerals = ephemeralsSection(next);
+        if (ephemeralsEl?.isConnected) ephemeralsEl.replaceWith(nextEphemerals);
+        else workflows.element.before(nextEphemerals);
+        ephemeralsEl = nextEphemerals;
+      } else if (ephemeralsEl) {
+        ephemeralsEl.remove();
+        ephemeralsEl = undefined;
+      }
       workflows.update(next.workflows);
       designer.hidden = !view.ctx.host.connection.canWrite;
     },

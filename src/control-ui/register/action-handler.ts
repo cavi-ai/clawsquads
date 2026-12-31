@@ -21,7 +21,7 @@ import { answerSquadlessAction } from "./squadless-actions.js";
 import type { PanelActionBody, PanelActionReply, PanelRouteContext, RouteHandler } from "./types.js";
 
 const BOARD_WRITE_ACTIONS = new Set([
-  "assign", "card-start", "card-approve", "card-retry", "card-return", "card-reassign", "review-run", "review-discard", "dispatch",
+  "assign", "clip-create", "card-start", "card-approve", "card-retry", "card-return", "card-reassign", "review-run", "review-discard", "dispatch",
   "workflow-start", "workflow-approve", "workflow-lobster-run", "workflow-lobster-resume",
   "workflow-engine-run", "workflow-engine-resume", "dashboard-design", "skin-design", "avatar-pack-design",
 ]);
@@ -248,7 +248,7 @@ async function performSquadAction(ctx: PanelRouteContext, action: SquadAction, b
       ? await executeAllow()
       : parsed.action === "set-identity" || isManifestHistoryAction(parsed.action) || parsed.action === "workshop-item-apply" || parsed.action === "model-suggest-apply"
         ? await executeIdentity()
-        : parsed.action === "remove-squad" || parsed.action === "workshop-item-discard"
+        : parsed.action === "remove-squad" || parsed.action === "workshop-item-discard" || parsed.action === "openshell-policies-apply"
           ? await inManifestOrder(executePanel)
           : workflowRequest
             ? (await workflowRunFlight.run(workflowRequest, () =>

@@ -137,7 +137,10 @@ export function onPanelClick(ev) {
   if (wpick) {
     state.workMember = wpick.dataset.workPick;
     render();
-    var pickAgain = document.querySelector('[data-work-pick="' + state.workMember + '"]');
+    var escapedMember = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(state.workMember)
+      : String(state.workMember).replace(/["\\]/g, "\\$&");
+    var pickAgain = document.querySelector('[data-work-pick="' + escapedMember + '"]');
     if (pickAgain) pickAgain.focus();
     return;
   }

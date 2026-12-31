@@ -184,6 +184,36 @@
         }
       },
       {
+        "id": "card.approve",
+        "method": "clawsquads.card.approve",
+        "description": "Approve a review card on the squad board.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "cardId": { "type": "string", "minLength": 1 },
+            "expectedUpdatedAt": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["squadId", "cardId"]
+        }
+      },
+      {
+        "id": "card.retry",
+        "method": "clawsquads.card.retry",
+        "description": "Retry a blocked or failed card on the squad board.",
+        "paramShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "squadId": { "type": "string", "minLength": 1 },
+            "cardId": { "type": "string", "minLength": 1 },
+            "expectedUpdatedAt": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["squadId", "cardId"]
+        }
+      },
+      {
         "id": "dashboard.design",
         "method": "clawsquads.dashboard.design",
         "description": "Ask the squad coordinator to design a custom themed session dashboard.",

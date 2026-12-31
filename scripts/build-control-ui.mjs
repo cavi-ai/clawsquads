@@ -27,7 +27,7 @@ const contract = "../../notice-contract.ts";
 sources.push(contract);
 if (sources.includes("index.ts")) fail("src/control-ui/native/index.ts would overwrite the entry");
 
-const bareImportRe = /^\s*(?:import|export)\s+[^'"]*from\s+["'][^./]/m;
+const bareImportRe = /^\s*(?:import|export)\s+[^'"]*from\s+["'][^./]|^\s*import\s+["'][^./]|\bimport\s*\(\s*["'][^./]/m;
 const relativeImportRe = /^\s*(?:import|export)\s+[^'"]*from\s+["'](\.[^'"]*)["']/gm;
 const emitted = new Map();
 for (const name of sources) {
