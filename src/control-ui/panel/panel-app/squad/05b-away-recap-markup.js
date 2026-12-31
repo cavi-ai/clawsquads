@@ -393,11 +393,16 @@ function renderInFlight() {
   for (var o = 0; o < open.length; o++) if (!held[open[o].id]) rows.push(open[o]);
   if (!rows.length) return "";
   var shown = state.showAllFlight ? rows : rows.slice(0, 6);
+  var branchCards = Object.create(null);
+  var reviews = (state.live && state.live.reviews) || [];
+  for (var rv = 0; rv < reviews.length; rv++) if (reviews[rv] && reviews[rv].cardId) branchCards[reviews[rv].cardId] = true;
   var now = Date.now();
   var body = '<div class="frows">';
   for (var i = 0; i < shown.length; i++) {
     var r = shown[i];
     var owner = r.agentId ? findMember(r.agentId) || { id: r.agentId } : null;
+    var canStart = !r.awaitingApproval && (r.status === "todo" || r.status === "ready" || r.status === "backlog");
+    var canCancel = !branchCards[r.id] && (r.status === "todo" || r.status === "ready" || r.status === "backlog" || r.status === "scheduled" || r.status === "triage");
     body +=
       '<div class="frow"><button type="button" class="frow-main" data-card="' + esc(r.id) + '">' +
       '<span class="face avatar sm">' + (owner ? faceMarkup(owner) : "") + "</span>" +
@@ -406,7 +411,8 @@ function renderInFlight() {
       (cardBeat(r, now) ? '<span class="fbeat"><i></i>' + esc(cardBeat(r, now)) + "</span>" : "") +
       '<span class="fgap"></span>' + (r.awaitingApproval ? '<span class="chip">Waiting for approval</span>' : cardPill(r.status)) +
       '<span class="age">' + esc(ageWords(cardAgeSource(r), now)) + "</span></button>" +
-      (!r.awaitingApproval && (r.status === "todo" || r.status === "ready" || r.status === "backlog") ? cardStartButton(r.id, r.status, true) + cardCancelButton(r.id, r.status, true) : "") + "</div>";
+      (canStart ? cardStartButton(r.id, r.status, true) : "") +
+      (canCancel ? cardCancelButton(r.id, r.status, true, r.updatedAt) : "") + "</div>";
   }
   body += "</div>";
   var toggle = rows.length > 6

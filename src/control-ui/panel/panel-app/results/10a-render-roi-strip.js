@@ -217,12 +217,19 @@ export function cardDrawerButtons(c) {
   } else if (c.sessionPath) {
     session = '<a class="btn ghost" href="' + esc(c.sessionPath) + '">Open run session</a>';
   }
+  var reviews = (state.live && state.live.reviews) || [];
+  var branchItem = reviews.find(function (it) { return it && it.cardId === c.id; });
+  var discarding = !!(state.discardBusy && state.discardBusy[c.id]);
+  var cancelOrDiscard = branchItem && st !== "running" && st !== "done"
+    ? '<button type="button" class="btn danger" data-review-discard="' + esc(c.id) + '"' + (discarding ? " disabled" : "") + ">" + (discarding ? "Discarding…" : branchItem.state === "discarding" ? "Retry discard" : "Discard branch") + "</button>"
+    : cardCancelButton(c.id, st, false, c.updatedAt);
   if (st === "review") {
-    return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' + cardCancelButton(c.id, st, false)) + session;
+    return (state.returnFor === c.id ? "" : cardApproveButton(c.id) + '<button type="button" class="btn ghost" data-return-open="' + esc(c.id) + '">Send back</button>' + cancelOrDiscard) + session;
   }
-  if (st === "blocked") return (c.awaitingApproval ? "" : cardRetryButton(c.id, false)) + cardCancelButton(c.id, st, false, c.awaitingApproval ? c.updatedAt : undefined) + session;
-  if (st === "todo" || st === "ready" || st === "backlog") return cardStartButton(c.id, st) + cardCancelButton(c.id, st, false);
-  if (st === "running") return session + cardCancelButton(c.id, st, false);
+  if (st === "blocked") return (c.awaitingApproval ? "" : cardRetryButton(c.id, false)) + cancelOrDiscard + session;
+  if (st === "todo" || st === "ready" || st === "backlog") return (c.awaitingApproval ? "" : cardStartButton(c.id, st)) + cancelOrDiscard + session;
+  if (st === "scheduled" || st === "triage") return cancelOrDiscard + session;
+  if (st === "running") return session + cardCancelButton(c.id, st, false, c.updatedAt);
   if (st === "done") return session;
   return session;
 }

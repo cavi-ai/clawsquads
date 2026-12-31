@@ -8,8 +8,9 @@ import { isCompatibleReturnedModel } from "../../src/runners/ask-model.js";
 import { compareWorkflowGrades } from "../../src/audit/workflow-trends.js";
 import { runGradeSuggestionAction } from "../../src/control-ui/panel/panel-actions/audit-actions.js";
 import { openLedger } from "../../src/ledger/store.js";
+import { sampleFinishedBoardCards } from "../../src/ledger/sampler.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
-import { workflowCardKey } from "../../src/workflow/workflow-run.js";
+import { workflowCardKey, workflowCardLabels, WORKFLOW_APPROVAL_LABEL } from "../../src/workflow/workflow-run.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
 
 const roots: string[] = [];
@@ -600,6 +601,51 @@ describe("registerWorkflowAuditService", () => {
     expect(ledger.getRun("plan-c1")).toBeDefined();
     const pending = await findUngradedCompletedRuns(manifest, ledger, [card], new Map());
     expect(pending).toEqual([{ workflow: manifest.workflows![0], runNumber: 1 }]);
+    ledger.close();
+  });
+
+  it("disqualifies held, unfinished, duplicate, or mixed-revision step cards in findUngradedCompletedRuns", async () => {
+    const ledger = await tempLedger();
+    const manifest = sampleManifest();
+    const wf = manifest.workflows![0]!;
+    const revLabels = workflowCardLabels(wf, "script", false);
+    const makeCard = (id: string, run: number, step: string, over: Record<string, unknown> = {}) => ({
+      id, agentId: step === "script" ? "writer" : "lead", status: "done", completedAt: 10_000,
+      labels: workflowCardLabels(wf, step, false),
+      metadata: { automation: { boardId: manifest.id, idempotencyKey: workflowCardKey(manifest.id, wf.id, run, step) } },
+      ...over,
+    });
+    const recordDone = (id: string, step: string) => ledger.recordRun({
+      cardId: id, member: step === "script" ? "writer" : "lead", boardId: manifest.id,
+      sessionKey: `agent:x:${id}`, status: "done", completedAt: 10_000, tokens: 10, cost: null, missingCost: true, sampledAt: 10_000,
+    });
+    for (const [id, step] of [["r1s", "script"], ["r1r", "review"], ["r2s", "script"], ["r2r", "review"], ["r3s", "script"], ["r3r", "review"], ["r4s", "script"], ["r4r", "review"], ["r5s", "script"], ["r5r", "review"]] as const) recordDone(id, step);
+    const cards = [
+      makeCard("r1s", 1, "script", { status: "blocked", labels: [...revLabels, WORKFLOW_APPROVAL_LABEL] }), makeCard("r1r", 1, "review"),
+      makeCard("r2s", 2, "script", { status: "running" }), makeCard("r2r", 2, "review"),
+      makeCard("r3s", 3, "script"), makeCard("r3s-dup", 3, "script"), makeCard("r3r", 3, "review"),
+      makeCard("r4s", 4, "script", { labels: ["clawsquads:wfrev:000000000000"] }), makeCard("r4r", 4, "review"),
+      makeCard("r5s", 5, "script"), makeCard("r5r", 5, "review"),
+    ];
+    expect(await findUngradedCompletedRuns(manifest, ledger, cards, new Map())).toEqual([{ workflow: wf, runNumber: 5 }]);
+    ledger.close();
+  });
+
+  it("sampleFinishedBoardCards dedups ids, accepts missing boardId, ignores blank sessionKey, and includes extraMemberIds", async () => {
+    const ledger = await tempLedger();
+    const manifest = sampleManifest();
+    const sampled = sampleFinishedBoardCards(manifest, ledger, [
+      { id: "dup", agentId: "former-member", status: "done", completedAt: 1000, execution: { sessionKey: "agent:former-member:dup" }, metadata: { automation: { boardId: manifest.id } } },
+      { id: "dup", agentId: "former-member", status: "done", completedAt: 2000, execution: { sessionKey: "agent:former-member:dup" }, metadata: { automation: { boardId: manifest.id } } },
+      { id: "blank", agentId: "writer", status: "done", completedAt: 1000, execution: { sessionKey: "   " } },
+      { id: "nobid", agentId: "writer", status: "done", completedAt: 1000, execution: { sessionKey: "agent:writer:nobid" } },
+      { id: "other", boardId: "other-board", agentId: "writer", status: "done", completedAt: 1000, execution: { sessionKey: "agent:writer:other" } },
+    ], () => 5000, undefined, new Set(["former-member"]));
+    expect(sampled).toBe(2);
+    expect(ledger.getRun("dup")?.completedAt).toBe(2000);
+    expect(ledger.getRun("nobid")).toBeDefined();
+    expect(ledger.getRun("blank")).toBeUndefined();
+    expect(ledger.getRun("other")).toBeUndefined();
     ledger.close();
   });
 });

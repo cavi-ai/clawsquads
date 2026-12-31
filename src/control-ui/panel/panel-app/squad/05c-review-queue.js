@@ -5,6 +5,8 @@ import { inFlightModel } from "./05b-away-recap-markup.js";
 import { reviewDiffMarkup } from "./05d-review-diff.js";
 import { post, postJob, toast } from "../core/11-read-form.js";
 import { confirmDanger } from "../core/11c-danger-confirm.js";
+import { go } from "../core/13b-on-browse-click.js";
+import { removeLiveCard } from "../forms/02b-preserved-work-task.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 /** The branch reviews that wait on a person: the ones whose card sits in review, in the order the server ranked them. */
 function reviewQueueModel(live) {
@@ -84,7 +86,7 @@ function discardAsk(branch) {
 }
 /** Asks in the danger dialog before discarding a card's branch; only its red button discards it. */
 export function askDiscardReview(cardId) {
-  var item = reviewQueueModel(state.live).filter(function (it) { return it.cardId === cardId; })[0];
+  var item = ((state.live && state.live.reviews) || []).filter(function (it) { return it && it.cardId === cardId; })[0];
   if (!item || state.discardBusy[cardId]) return Promise.resolve();
   return confirmDanger(discardAsk(item.branch)).then(function (ok) {
     if (ok) return discardReview(cardId);
@@ -96,11 +98,16 @@ async function discardReview(cardId) {
   var request = Symbol();
   state.discardBusy[cardId] = request;
   function stale() { return state.discardBusy[cardId] !== request; }
+  var at = state.cardView === cardId ? "drawer" : "work";
   render();
-  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "review-discard", args: { cardId: cardId, confirm: true } }, "work", stale);
+  var body = await post("/plugins/clawsquads/panel/action", { nonce: SNAPSHOT.nonce, action: "review-discard", args: { cardId: cardId, confirm: true } }, at, stale);
   if (stale()) return;
   delete state.discardBusy[cardId];
-  if (body && body.ok) toast("Branch discarded.", "ok");
-  render();
+  if (body && body.ok) {
+    removeLiveCard(cardId);
+    toast("Branch discarded.", "ok");
+  }
+  if (body && body.ok && state.cardView === cardId) go(state.view);
+  else render();
   void poll();
 }

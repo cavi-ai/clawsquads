@@ -8,7 +8,8 @@ import { listFirstClassMembers, listWorkflows, type SquadManifest } from "../../
 import { verifyBoardDispatch, verifyLocalCardRoute, verifyModelRoutes, verifySharedRunnerRoute } from "../../../squad/routing/model-routing.js";
 import { acpDispatchIssue } from "../../../squad/member-runtime.js";
 import { isDirectWorkflowCard, workflowLinkOfCard } from "../../../workflow/workflow-card-link.js";
-import { hasWorkflowApprovalLabel, isWorkflowApprovalHeld, recordedWorkflowRevision, staleWorkflowCard } from "../../../workflow/workflow-run.js";
+import { loadWorkflowRun } from "../../../workflow/workflow-gates.js";
+import { hasWorkflowApprovalLabel, heldApproval, isWorkflowApprovalHeld, recordedWorkflowRevision, staleWorkflowCard, workflowRevision } from "../../../workflow/workflow-run.js";
 import { runWorkflowApprove } from "../../../workflow/workboard-workflow.js";
 import { resolveBoardPort } from "../../../workboard/adapters/index.js";
 import { blockOrphanedQueuedCards, dispatchBoardWithStaleGuard } from "../../../workboard/advance-hook.js";
@@ -471,12 +472,26 @@ export async function runCardCancel(deps: PanelActionDeps, manifest: SquadManife
   if (isDirectWorkflowCard(card, link)) return fail("Manage this card through its workflow run.");
   if (hasWorkflowApprovalLabel(card)) {
     const revision = recordedWorkflowRevision([card]);
-    if (link?.squadId !== manifest.id || !revision) return fail("Workboard could not verify the workflow approval for this card.");
-    const result = await runWorkflowApprove(deps, manifest, {
-      workflowId: link.workflowId, stepId: link.stepId, run: link.run, revision, cardId,
-      updatedAt: args.expectedUpdatedAt ?? card.updatedAt,
-    }, false);
-    return result.ok && !result.decisionSent ? { ...result, cardId, archived: true } : result;
+    const workflow = link?.squadId === manifest.id ? listWorkflows(manifest).find((entry) => entry.id === link.workflowId) : undefined;
+    const step = workflow?.steps.find((entry) => entry.id === link!.stepId);
+    const liveGate = Boolean(
+      link?.squadId === manifest.id &&
+      isWorkflowApprovalHeld(card) &&
+      workflow &&
+      step &&
+      revision &&
+      workflowRevision(workflow) === revision,
+    );
+    if (liveGate && link && workflow && step && revision) {
+      const { state } = await loadWorkflowRun(manifest, workflow, found.cards);
+      if (state.run === link.run && heldApproval(workflow, state, step, revision)?.cardId === cardId) {
+        const result = await runWorkflowApprove(deps, manifest, {
+          workflowId: link.workflowId, stepId: link.stepId, run: link.run, revision, cardId,
+          updatedAt: args.expectedUpdatedAt ?? card.updatedAt,
+        }, false);
+        return result.ok && !result.decisionSent ? { ...result, cardId, archived: true } : result;
+      }
+    }
   }
   const running = card.status === "running";
   if (running && args.archiveRunning !== true) return fail("The card is still running. Archive it to remove it from the board.");

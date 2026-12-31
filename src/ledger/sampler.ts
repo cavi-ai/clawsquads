@@ -283,28 +283,31 @@ export function sampleFinishedBoardCards(
   boardCards: readonly Record<string, unknown>[],
   now: () => number,
   registry?: Pick<SquadRegistry, "byMember">,
+  extraMemberIds?: ReadonlySet<string>,
 ): number {
   if (store.unavailable) return 0;
   const memberIds = new Set([
     ...listFirstClassMembers(manifest).map((m) => m.id),
     ...(registry ? authorizedSharedIds(registry, manifest) : []),
     ...manifest.ephemerals.flatMap((e) => [e.id, backingAgentId(manifest.id, e.id)]),
+    ...(extraMemberIds ?? []),
   ]);
-  const finished: FinishedCard[] = [];
+  const finishedById = new Map<string, FinishedCard>();
   for (const raw of boardCards) {
     const meta = raw.metadata && typeof raw.metadata === "object" ? (raw.metadata as Record<string, unknown>) : undefined;
     const auto = meta?.automation && typeof meta.automation === "object" ? (meta.automation as Record<string, unknown>) : undefined;
     const boardId = auto?.boardId;
-    if ((boardId !== undefined && boardId !== manifest.id) || ("boardId" in raw && raw.boardId !== manifest.id)) continue;
+    const rawBoardId = raw.boardId;
+    if ((boardId !== undefined && boardId !== manifest.id) || (rawBoardId !== undefined && rawBoardId !== manifest.id)) continue;
     const id = typeof raw.id === "string" ? raw.id : undefined;
     const agentId = typeof raw.agentId === "string" ? raw.agentId : undefined;
     const status = typeof raw.status === "string" ? raw.status : undefined;
     if (!id || !agentId || !status || !CARD_OUTCOME[status] || !memberIds.has(agentId)) continue;
     const { sessionKey, runId } = workboardExecution(raw);
-    if (typeof sessionKey !== "string") continue;
+    if (typeof sessionKey !== "string" || !sessionKey.trim()) continue;
     const startedAt = runStartedAt(raw);
     const execution = raw.execution && typeof raw.execution === "object" ? (raw.execution as Record<string, unknown>) : undefined;
-    finished.push({
+    finishedById.set(id, {
       id,
       agentId,
       status,
@@ -315,6 +318,7 @@ export function sampleFinishedBoardCards(
       ...(typeof execution?.model === "string" ? { model: execution.model } : {}),
     });
   }
+  const finished = [...finishedById.values()];
   if (!finished.length) return 0;
   const recorded = new Map(store.listRuns({ cardIds: finished.map((card) => card.id) }).map((row) => [row.cardId, row]));
   const totals = store.usageBySession([...new Set(finished.map((card) => card.sessionKey))]);

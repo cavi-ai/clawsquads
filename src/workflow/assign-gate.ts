@@ -6,6 +6,7 @@ import type { OpenClawPluginApi } from "../../api.js";
 import type { Ledger } from "../ledger/store.js";
 import { squadBudgetRefusal } from "../ledger/member-budget.js";
 import { deletedHostAgentReason } from "../host/host-sandbox.js";
+import { squadWorkflowSessionKey } from "../host/session-key.js";
 import { listSharedMembers, listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
@@ -74,14 +75,19 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
       if (!caller && isWorkboardSessionKey(ctx.sessionKey)) return block("This session cannot assign work on this board.");
       const homeManifest = deps.squadForMember(member);
       const requestedBoard = typeof event.params.board === "string" ? event.params.board.trim() : "";
-      let manifest = caller ?? homeManifest;
-      if (!caller && requestedBoard && homeManifest && requestedBoard !== homeManifest.id && deps.squadForId) {
-        const consumer = deps.squadForId(requestedBoard);
-        if (consumer && listSharedMembers(consumer).some((entry) => entry.id === member) &&
+      let manifest: SquadManifest | undefined;
+      if (caller) {
+        if (requestedBoard && requestedBoard !== caller.id) return undefined;
+        manifest = caller;
+      } else if (requestedBoard && requestedBoard !== homeManifest?.id) {
+        const consumer = deps.squadForId?.(requestedBoard);
+        if (homeManifest && consumer && listSharedMembers(consumer).some((entry) => entry.id === member) &&
             isAuthorizedSharedRef(homeManifest, consumer, member) &&
             deps.isAuthorizedConsumer?.(member, consumer.id) !== false) {
           manifest = consumer;
         }
+      } else {
+        manifest = homeManifest ?? undefined;
       }
       if (manifest) {
         const missingAgent = deletedHostAgentReason(deps.readHostConfig?.(), member);
@@ -98,8 +104,12 @@ export function workflowAssignGate(deps: WorkflowAssignGateDeps) {
       const cards = await readBoard(manifest);
       // Without the board there is no prompt to offer; squad_assign still creates the card blocked until approved.
       if (!cards) return undefined;
+      if (!targetCanUseBoard(manifest, member)) return undefined;
       const run = await loadWorkflowRun(manifest, workflow, cards);
       const { state } = run;
+      const isWorkflowStarter = ctx.agentId === manifest.coordinator.id ||
+        ctx.sessionKey === squadWorkflowSessionKey(manifest.coordinator.id, manifest.id, workflow.id);
+      if (!state.cards.size && !isWorkflowStarter) return undefined;
       const filter = { squad: manifest.id, workflow: workflow.id, run: state.run };
       const { rows, gateFor } = run.gates(deps.ledger);
       const gate = gateFor(step);

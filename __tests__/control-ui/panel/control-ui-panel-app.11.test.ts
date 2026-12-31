@@ -201,20 +201,31 @@ describe("card drawer: the story, the answer and the buttons", () => {
   });
 
   it("offers one row of buttons per status", () => {
-    const review = drawer("review", { sessionKey: "agent:vale:x" });
-    expect(review).toContain('<button type="button" class="btn" data-card-approve="c1">Approve</button><button type="button" class="btn ghost" data-return-open="c1">Send back</button><button type="button" class="btn ghost c-cancel" data-card-cancel="c1">Cancel</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>');
-    const blocked = drawer("blocked", { sessionKey: "agent:vale:x" });
-    expect(blocked).toContain('<button type="button" class="btn" data-card-retry="c1">Try again</button><button type="button" class="btn ghost c-cancel" data-card-cancel="c1">Cancel</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>');
+    const rev = detail("review").updatedAt;
+    const review = drawer("review", { sessionKey: "agent:vale:x", updatedAt: rev });
+    expect(review).toContain(`<button type="button" class="btn" data-card-approve="c1">Approve</button><button type="button" class="btn ghost" data-return-open="c1">Send back</button><button type="button" class="btn ghost c-cancel" data-card-cancel="c1" data-card-revision="${rev}">Cancel</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>`);
+    const blocked = drawer("blocked", { sessionKey: "agent:vale:x", updatedAt: rev });
+    expect(blocked).toContain(`<button type="button" class="btn" data-card-retry="c1">Try again</button><button type="button" class="btn ghost c-cancel" data-card-cancel="c1" data-card-revision="${rev}">Cancel</button><button type="button" class="btn ghost" data-card-session="1">Open run session</button>`);
     for (const status of ["todo", "ready", "backlog"]) {
-      const waiting = drawer(status, { sessionKey: "agent:vale:x" });
+      const waiting = drawer(status, { sessionKey: "agent:vale:x", updatedAt: rev });
       expect(waiting).toContain('data-card-start="c1"');
-      expect(waiting).toContain('data-card-cancel="c1"');
+      expect(waiting).toContain(`data-card-cancel="c1" data-card-revision="${rev}"`);
       expect(waiting).not.toContain("data-card-approve");
     }
-    const running = drawer("running", { sessionKey: "agent:vale:x" });
+    for (const status of ["scheduled", "triage"]) {
+      const queued = drawer(status, { sessionKey: "agent:vale:x", updatedAt: rev });
+      expect(queued).toContain(`data-card-cancel="c1" data-card-revision="${rev}"`);
+      expect(queued).toContain('data-card-session="1"');
+    }
+    const held = drawer("todo", { awaitingApproval: true, updatedAt: rev });
+    expect(held).not.toContain("data-card-start");
+    expect(held).toContain(`data-card-cancel="c1" data-card-revision="${rev}"`);
+    const branched = drawer("todo", { updatedAt: rev }, { live: { reviews: [{ cardId: "c1", state: "open" }] } });
+    expect(branched).toContain('data-review-discard="c1">Discard branch</button>');
+    expect(branched).not.toContain("data-card-cancel");
+    const running = drawer("running", { sessionKey: "agent:vale:x", updatedAt: rev });
     expect(running).toContain("Open run session");
-    expect(running).toContain('data-card-cancel="c1"');
-    expect(running).toContain('data-archive-running title="Remove from the board. The run may continue.">Archive</button>');
+    expect(running).toContain(`data-card-cancel="c1" data-archive-running title="Remove from the board. The run may continue." data-card-revision="${rev}">Archive</button>`);
     expect(running).not.toMatch(/data-card-(start|approve|retry)/);
     expect(drawer("done")).toContain("Save as skill for Vale");
     expect(drawer("done")).not.toContain("data-card-cancel");
@@ -252,7 +263,7 @@ describe("card drawer: the story, the answer and the buttons", () => {
   it("disables the button while its request runs", () => {
     expect(drawer("review", {}, { cardApproveBusy: { c1: true } })).toContain('data-card-approve="c1" disabled>Approving…</button>');
     expect(drawer("blocked", {}, { cardRetryBusy: { c1: true } })).toContain('data-card-retry="c1" disabled>Starting…</button>');
-    expect(drawer("todo", {}, { cardCancelBusy: { c1: true } })).toContain('data-card-cancel="c1" disabled>Cancelling…</button>');
+    expect(drawer("todo", { updatedAt: 9 }, { cardCancelBusy: { c1: true } })).toContain('data-card-cancel="c1" data-card-revision="9" disabled>Cancelling…</button>');
   });
 
   it("Cancel posts card-cancel, removes the card from state.live, closes the drawer, and polls", async () => {
@@ -281,7 +292,10 @@ describe("card drawer: the story, the answer and the buttons", () => {
   });
 
   it("renders Markdown links and emphasis together with brief references", () => {
-    const html = drawer("todo", { brief: { text: "See [spec](https://example.com/spec), [[Notes|notes]], ![diagram](docs/flow.png), **eph:helper**, and *eph:visual-**." } });
+    const html = drawer("todo", { brief: { text: "---\nhello\n---\n\nSee [spec](https://example.com/spec), https://example.com/foo/bar, [[Notes|notes]], ![diagram](docs/flow.png), **eph:helper**, and *eph:visual-**." } });
+    expect(html).toContain("<p>--- hello ---</p>");
+    expect(html).toContain("https://example.com/foo/bar");
+    expect(html).not.toContain('<code class="cpath">com/foo/bar</code>');
     expect(html).toContain('spec <span class="dim">(https://example.com/spec)</span>');
     expect(html).toContain('data-lib-open-title="Notes">notes</button>');
     expect(html).toContain('diagram <span class="dim">(docs/flow.png)</span>');

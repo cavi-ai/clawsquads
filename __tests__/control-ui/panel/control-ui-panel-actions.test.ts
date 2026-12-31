@@ -672,4 +672,20 @@ describe("runPanelAction: card-cancel", () => {
       ledger.close();
     }
   });
+
+  it("archives stale-revision held gates and advanced-status cards carrying the approval label", async () => {
+    const staleCard = { id: "c-stale", status: "todo", updatedAt: 10, labels: [WORKFLOW_APPROVAL_LABEL, "clawsquads:wfrev:000000000000"], metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf:1:step" } } };
+    const reviewCard = { id: "c-adv", status: "review", updatedAt: 11, labels: [WORKFLOW_APPROVAL_LABEL], metadata: { automation: { idempotencyKey: "clawsquads:squad-alpha:wf:1:step" } } };
+    const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>()
+      .mockResolvedValueOnce(boardList(staleCard)).mockResolvedValueOnce(ok("{}"))
+      .mockResolvedValueOnce(boardList(reviewCard)).mockResolvedValueOnce(ok("{}"));
+    const ledger = openLedger(":memory:");
+    const { deps } = harness({ run, ledger });
+    try {
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-stale" })).toEqual({ ok: true, cardId: "c-stale", archived: true });
+      expect(await runPanelAction(deps, "card-cancel", { cardId: "c-adv" })).toEqual({ ok: true, cardId: "c-adv", archived: true });
+    } finally {
+      ledger.close();
+    }
+  });
 });

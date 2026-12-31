@@ -22,6 +22,7 @@ import type { ClawCommandRunner } from "../runners/claws-add-runner.js";
 import type { SquadRegistry } from "../squad/squad-registry.js";
 import { boardPortFor } from "../workboard/adapters/index.js";
 import { readBoardCards, recordedWorkflowRevision, workflowCardLinks, workflowRevision, type WorkflowBoardCard } from "../workflow/workflow-run.js";
+import { workflowRevisionTags } from "../workflow/workflow-revision.js";
 import { selectImpartialAuditorModel, type AuditorSelection } from "./auditor-select.js";
 import { compareWorkflowGrades, type WorkflowGradeTrend } from "./workflow-trends.js";
 import { clipText } from "../values.js";
@@ -343,6 +344,13 @@ export async function runWorkflowAudit(
       const board = await readBoardCards(deps.run, params.manifest.id, deps.callGateway, { share: true, board: boardPort });
       if (!board.ok) return { ok: false, errors: board.errors };
       cards = board.cards;
+    }
+    const links = [...workflowCardLinks(params.manifest.id, cards)].filter(([, link]) => link.workflow === params.workflow.id);
+    const targetRun = params.runNumber ?? links.reduce((latest, [, link]) => Math.max(latest, link.run), 0);
+    const runIds = new Set(links.filter(([, link]) => link.run === targetRun).map(([id]) => id));
+    const runCards = cards.filter((card) => typeof card.id === "string" && runIds.has(card.id));
+    if (runCards.some((card) => workflowRevisionTags(card).length > 0) && !recordedWorkflowRevision(runCards)) {
+      return { ok: false, errors: ["The selected run has mixed or invalid workflow revision tags and cannot be graded."] };
     }
     sampleFinishedBoardCards(params.manifest, deps.ledger, cards, deps.now ?? Date.now, deps.registry);
     runRecord = buildWorkflowRunRecordFromBoard(params.manifest, params.workflow, deps.ledger, cards, params.runNumber);
