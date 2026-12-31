@@ -585,12 +585,14 @@ describe("control-ui audit fixes", () => {
     expect(tab.state.teachFor).toBe("c1");
   });
 
-  it("preserves focus/scroll in Library (including #lib-space canvas) and Swarm overview", () => {
+  it("preserves focus/scroll in Library (including #lib-space canvas) and Swarm overview", ({ onTestFinished }) => {
     const tab = loadConfiguredTab(panelSnapshot(manifest(), { manifestDigest: "d1" }));
-    const proto = tab.document.defaultView!.HTMLElement.prototype as { focus: () => void };
     let active: Element | null = tab.document.body;
     Object.defineProperty(tab.document, "activeElement", { get: () => active, configurable: true });
-    proto.focus = function (this: Element) { active = this; };
+    const focus = vi.spyOn(tab.document.defaultView!.Element.prototype, "focus").mockImplementation(function (this: Element) {
+      active = this;
+    });
+    onTestFinished(() => { focus.mockRestore(); });
     tab.CSS = { escape: (s: string) => s };
 
     const libSec = tab.document.getElementById("view-library")!;
