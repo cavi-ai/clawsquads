@@ -46,12 +46,12 @@ export async function runDashboardSeed(
   manifest: SquadManifest,
   args: Record<string, unknown>,
 ): Promise<PanelActionResult> {
-  const sessionKey = str(args.sessionKey)?.trim() || undefined;
   const force = args.force === true;
   const res = await seedSquadDashboard({
     manifest,
     run: deps.run,
-    ...(sessionKey ? { sessionKey } : {}),
+    ...(deps.registry ? { registry: deps.registry } : {}),
+    sessionKey: args.sessionKey,
     force,
   });
   if (!res.ok) {
