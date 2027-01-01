@@ -16,7 +16,9 @@ import type { Ledger } from "../../src/ledger/store.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import { bindingFor } from "../../src/notifications.js";
 import { createInternalBoardPort } from "../../src/workboard/adapters/index.js";
+import { mergeCardBranch } from "../../src/workboard/branch-review.js";
 import { loadDirectWorkflowRun } from "../../src/workflow/direct/direct-runner.js";
+import { workflowLinkOfCard } from "../../src/workflow/workflow-card-link.js";
 import type { PendingWorkflowApproval } from "../../src/workflow/workflow-run.js";
 import { testLedger } from "../helpers/live-data-fixtures.js";
 import { createStaticRegistry } from "../helpers/static-registry.js";
@@ -168,6 +170,65 @@ describe("resolveWorkflowPrompt boundary", () => {
     expect(await call("clawsquads.workflow.approve", { ...cancel, confirm: true })).toEqual(refusal);
     expect(ledger.listCardBranches({ cardId: gate.cardId })[0]?.state).toBe("open");
     await expect(fs.stat(added.value.worktree)).resolves.toBeDefined();
+  });
+
+  it("refuses cancellation when a dependent branch has merged, even if the gate branch is still open", async ({ onTestFinished }) => {
+    const manifest = squad("desk-merged-dependent");
+    manifest.board = { adapter: "internal" };
+    const workflow = manifest.workflows![0]!;
+    workflow.engine = "workboard";
+    workflow.steps.push({ id: "publish", title: "Publish", runner: manifest.coordinator.id, needs: ["gate"] });
+    const ledger = testLedger();
+    const repos: string[] = [];
+    onTestFinished(() => {
+      ledger.close();
+      removeAll(repos);
+    });
+    const workboard = createInternalBoardPort({ run: hostRun });
+    const { api, call } = capturingApi();
+    registerSquadGatewayMethods(api, gatewayDeps(manifest, ledger, {
+      getLive: (team) => buildLiveData(team, {}, { run: hostRun, workboard }),
+    }));
+    const start = { squadId: manifest.id, workflowId: workflow.id, engine: "workboard" };
+    expect(await call("clawsquads.workflow.start", start)).toMatchObject({ ok: true });
+    const status = await call("clawsquads.squad.status", { squadId: manifest.id });
+    const { squad: { pendingApprovals: [gate] } } = status.payload as { squad: { pendingApprovals: PendingWorkflowApproval[] } };
+    const listed = await workboard.listCards(manifest.id);
+    if (!listed.ok) throw new Error(listed.errors.join("; "));
+    const dependent = listed.value.find((card) => workflowLinkOfCard(card)?.stepId === "publish");
+    if (!gate || !dependent) throw new Error("Workboard did not create the gate and dependent cards");
+
+    const repo = makeRepo(repos);
+    const git = cliGitPort();
+    const addBranch = async (cardId: string, stepId: string) => {
+      const branch = `squad/${manifest.coordinator.id}/${stepId}`;
+      const added = await git.addCard({ repo, folder: repo, branch, base: "main" });
+      if (!added.ok) throw new Error(added.errors.join("; "));
+      const row = {
+        cardId, squad: manifest.id, project: workflow.id, member: manifest.coordinator.id, title: stepId,
+        repo, branch, base: "main", worktree: added.value.worktree, state: "open" as const,
+        comments: [], files: [], createdAt: 1, updatedAt: 1,
+      };
+      ledger.saveCardBranch(row);
+      return row;
+    };
+    const gateBranch = await addBranch(gate.cardId, gate.stepId);
+    const dependentBranch = await addBranch(String(dependent.id), "publish");
+    const cancel = { ...start, ...gate, cancel: true };
+    expect(await call("clawsquads.workflow.approve", cancel)).toMatchObject({
+      ok: false, error: { code: "INVALID_REQUEST", details: { discardConfirmationRequired: true } },
+    });
+    expect(await mergeCardBranch({ git, ledger }, dependentBranch)).toMatchObject({ ok: true, row: { state: "merged" } });
+
+    const refusal = {
+      ok: false, payload: undefined,
+      error: { code: "INVALID_REQUEST", message: "Step publish: The branch has already merged; there is nothing to cancel." },
+    };
+    expect(await call("clawsquads.workflow.approve", cancel)).toEqual(refusal);
+    expect(await call("clawsquads.workflow.approve", { ...cancel, confirm: true })).toEqual(refusal);
+    expect(await workboard.listCards(manifest.id, { includeArchived: false })).toEqual(listed);
+    expect(ledger.listCardBranches({ cardId: gate.cardId })).toEqual([expect.objectContaining({ state: "open" })]);
+    await expect(fs.stat(gateBranch.worktree)).resolves.toBeDefined();
   });
 });
 
