@@ -528,9 +528,13 @@ export function registerSquadGatewayMethods(api: OpenClawPluginApi, deps: SquadG
     const token = trimmedString(params?.token);
     const approvalId = trimmedString(params?.approvalId);
     const threadId = trimmedString(params?.threadId);
+    const workboardRetry = engine?.toLowerCase() === "workboard" && approvalId !== undefined;
     const isAdapterResume = Boolean(engine || runId || token || approvalId || threadId);
     if (!squadId || !workflowId) throw invalid("squadId and workflowId are required");
-    if (isAdapterResume && engine?.toLowerCase() !== "workboard") {
+    if (workboardRetry && (!stepId || !/^[a-f0-9]{24}$/.test(approvalId) || (params?.cancel !== true && params?.approved !== false))) {
+      throw invalid("Workboard cancellation recovery requires a stepId and the reviewed approvalId");
+    }
+    if (isAdapterResume && (engine?.toLowerCase() !== "workboard" || workboardRetry)) {
       return accepted(await runBoardWrite(deps, squad(squadId), "workflow-approve", {
         workflowId,
         ...(stepId ? { stepId } : {}),

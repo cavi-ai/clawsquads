@@ -191,6 +191,9 @@ guard_live_gateway() {
 install() {
   say "install $PLUGIN_ID into this gateway"
   guard_live_gateway
+  if [ "$GATEWAY_STATE" = live ]; then
+    node "$ROOT/scripts/verify-live-build.mjs" "$OC" "$STAGE/dist" --check-stamp || fail "could not read the staged plugin build stamp"
+  fi
   local args=(plugins install "$STAGE" --force --accept-capabilities)
   [ "$LINK" = 1 ] && args+=(--link)
   # --force confirms a non-ClawHub local source and overwrites a previous install; --accept-capabilities
@@ -230,10 +233,11 @@ verify() {
     verify_panel_route
   elif [ "$GATEWAY_STATE" = offline ]; then
     info "gateway offline: the tab and tools load on its next start"
-  elif [ "$GATEWAY_STATE" = live ] && [ -f "$STAGE/dist/build-info.json" ]; then
-    node "$ROOT/scripts/verify-live-build.mjs" "$OC" "$STAGE/dist" || fail "could not verify the live plugin build"
-  else
+  elif [ "$GATEWAY_STATE" != live ]; then
     info "gateway not restarted (--no-restart): live build not compared"
+  fi
+  if [ "$GATEWAY_STATE" = live ]; then
+    node "$ROOT/scripts/verify-live-build.mjs" "$OC" "$STAGE/dist" || fail "could not verify the live plugin build"
   fi
 }
 

@@ -92,6 +92,16 @@ describe("Remote workflow decisions", () => {
     }
   });
 
+  it("reuses the reviewed cancellation ID once the pending gate leaves squad status", () => {
+    const { review } = workboardDecision("ds-squad", [gate], selection);
+    const { request } = workboardDecision("ds-squad", [], { ...selection, approvalId: review!.approvalId, cancel: true });
+    expect(request?.[0]).toBe("clawsquads.workflow.approve");
+    expect(request?.[2]).toEqual({
+      squadId: "ds-squad", workflowId: gate.workflowId, stepId: gate.stepId,
+      engine: "workboard", approvalId: review!.approvalId, approved: false, cancel: true,
+    });
+  });
+
   it("prints every LangGraph prompt with its thread, step and interrupt ID", () => {
     const lines = langGraphApprovalLines({
       ok: true, engine: "langgraph", status: "needs_approval", threadId: "thread-3",

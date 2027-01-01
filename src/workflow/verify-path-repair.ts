@@ -47,24 +47,64 @@ async function staticFileError(target: string, directory: boolean): Promise<stri
   }
 }
 
+function outputOwners(outputs: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
+  const owners = new Map<string, string[]>();
+  for (const [step, paths] of outputs) {
+    for (const file of paths) {
+      const writers = owners.get(file) ?? [];
+      writers.push(step);
+      owners.set(file, writers);
+    }
+  }
+  return owners;
+}
+
+function introducesSharedOutput(before: Map<string, string[]>, after: Map<string, string[]>): boolean {
+  const group = (writers: string[]) => JSON.stringify([...writers].sort());
+  const retired = new Map<string, number>();
+  for (const [file, writers] of before) {
+    if (writers.length < 2 || after.has(file)) continue;
+    const key = group(writers);
+    retired.set(key, (retired.get(key) ?? 0) + 1);
+  }
+  for (const [file, writers] of after) {
+    if (writers.length < 2) continue;
+    const previous = before.get(file);
+    if (previous) {
+      if (writers.every((writer) => previous.includes(writer))) continue;
+      return true;
+    }
+    const key = group(writers);
+    const available = retired.get(key) ?? 0;
+    if (!available) return true;
+    retired.set(key, available - 1);
+  }
+  return false;
+}
+
 /** A repair may drop scratch inputs, but must preserve the distinct outputs and their consumers. */
 export function repairHandoffError(manifest: SquadManifest, before: SquadWorkflow, after: SquadWorkflow): string | undefined {
   const names = (paths: string[] = []) => new Set(paths.map((file) => relativeArtifactPath(manifest, file.trim()).replace(/\/$/, "")));
   const outputs = (workflow: SquadWorkflow) => new Map(workflow.steps.map((step) => [step.id, names(step.outputs)]));
   const old = outputs(before);
   const next = outputs(after);
-  const count = (map: Map<string, Set<string>>) => new Set([...map.values()].flatMap((entries) => [...entries])).size;
-  if (count(next) < count(old)) return "Path repair must keep distinct workflow outputs. Choose a separate path for each artifact.";
+  const beforeOwners = outputOwners(old);
+  const afterOwners = outputOwners(next);
+  if (afterOwners.size < beforeOwners.size || introducesSharedOutput(beforeOwners, afterOwners)) {
+    return "Path repair must keep distinct workflow outputs. Choose a separate path for each artifact.";
+  }
   const revised = new Map(after.steps.map((step) => [step.id, step]));
   for (const step of before.steps) {
     if (old.get(step.id)!.size > (next.get(step.id)?.size ?? 0)) {
       return `Path repair must keep the distinct outputs of step "${step.id}".`;
     }
     const previousInputs = names(step.inputs);
-    const revisedInputs = names(revised.get(step.id)?.inputs);
+    const revisedStep = revised.get(step.id);
+    const revisedInputs = names(revisedStep?.inputs);
     for (const producer of step.needs ?? []) {
       const transfers = (files: Set<string> | undefined, inputs: Set<string>) => [...(files ?? [])].filter((name) => inputs.has(name)).length;
-      if (transfers(old.get(producer), previousInputs) > transfers(next.get(producer), revisedInputs)) {
+      const kept = revisedStep?.needs?.includes(producer) ? transfers(next.get(producer), revisedInputs) : 0;
+      if (transfers(old.get(producer), previousInputs) > kept) {
         return `Path repair must keep the handoffs from "${producer}" to "${step.id}".`;
       }
     }

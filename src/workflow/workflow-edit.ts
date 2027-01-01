@@ -35,8 +35,13 @@ export function changedWorkflowRevisions(current: SquadManifest, next: SquadMani
   return changes;
 }
 
-/** Sorted workflow ids changed or removed between `current` and `next` (for deterministic lock ordering). */
+const blocksLangGraph = (current: SquadManifest, next: SquadManifest): boolean =>
+  current.modelRouting !== "local-only" && next.modelRouting === "local-only";
+
+/** Sorted run locks needed before checking and writing a manifest edit. */
 export function changedWorkflowIds(current: SquadManifest, next: SquadManifest): string[] {
+  // LangGraph can run as an explicit engine override on any workflow.
+  if (blocksLangGraph(current, next)) return listWorkflows(current).map(({ id }) => id).sort();
   return [...changedWorkflowRevisions(current, next).keys()].sort();
 }
 
@@ -89,7 +94,7 @@ export function conflictingWorkflow(
   return undefined;
 }
 
-/** Only replacing or removing a saved workflow needs board and checkpoint checks. */
+/** Check that manifest edits keep active runs and decisions reachable. */
 export async function guardWorkflowEdit(
   current: SquadManifest,
   next: SquadManifest,
@@ -97,30 +102,36 @@ export async function guardWorkflowEdit(
   options?: { directStateDir?: string; lobsterStateDir?: string; langGraphStateDir?: string; now?: number },
 ): Promise<void> {
   const changes = changedWorkflowRevisions(current, next);
-  if (!changes.size) return;
-  const checkpoints = await readDirectRunCheckpoints(current, options?.directStateDir, options?.now);
-  for (const [workflowId, error] of checkpoints.unverified) {
-    if (changes.has(workflowId)) throw new WorkflowEditError(error);
-  }
-  for (const active of checkpoints.active) {
-    if (!changes.has(active.workflowId)) continue;
-    const target = changes.get(active.workflowId);
-    if (target && active.revision === target) continue;
-    throw new WorkflowEditError(
-      `Finish or cancel the active Direct run ${active.runId} of ${active.workflowId} (${active.status}) before changing this workflow.`,
-    );
-  }
-  for (const [workflowId, target] of changes) {
-    const lobsterConflict = await openLobsterRunConflict(options?.lobsterStateDir, current.id, workflowId, target);
-    if (lobsterConflict) throw new WorkflowEditError(lobsterConflict);
-    const file = langGraphCheckpointPath(current.id, workflowId, options?.langGraphStateDir);
-    const saved = await loadLangGraphCheckpoint(file);
-    if (saved && !saved.closed) {
-      const replacement = listWorkflows(next).find((entry) => entry.id === workflowId);
-      if (target && replacement && saved.revision === langGraphRevision(next, replacement)) continue;
-      throw new WorkflowEditError(`Resolve the pending LangGraph run of ${workflowId} before changing this workflow.`);
+  const blockLangGraph = blocksLangGraph(current, next);
+  if (changes.size) {
+    const checkpoints = await readDirectRunCheckpoints(current, options?.directStateDir, options?.now);
+    for (const [workflowId, error] of checkpoints.unverified) {
+      if (changes.has(workflowId)) throw new WorkflowEditError(error);
+    }
+    for (const active of checkpoints.active) {
+      if (!changes.has(active.workflowId)) continue;
+      const target = changes.get(active.workflowId);
+      if (target && active.revision === target) continue;
+      throw new WorkflowEditError(
+        `Finish or cancel the active Direct run ${active.runId} of ${active.workflowId} (${active.status}) before changing this workflow.`,
+      );
     }
   }
+  const checkpointIds = blockLangGraph ? listWorkflows(current).map(({ id }) => id) : changes.keys();
+  for (const workflowId of checkpointIds) {
+    const target = changes.get(workflowId);
+    if (changes.has(workflowId)) {
+      const lobsterConflict = await openLobsterRunConflict(options?.lobsterStateDir, current.id, workflowId, target);
+      if (lobsterConflict) throw new WorkflowEditError(lobsterConflict);
+    }
+    const file = langGraphCheckpointPath(current.id, workflowId, options?.langGraphStateDir);
+    const saved = await loadLangGraphCheckpoint(file);
+    if (!saved || saved.closed) continue;
+    const replacement = listWorkflows(next).find((entry) => entry.id === workflowId);
+    if (!blockLangGraph && target && replacement && saved.revision === langGraphRevision(next, replacement)) continue;
+    throw new WorkflowEditError(`Resolve the pending LangGraph run of ${workflowId} before changing this workflow.`);
+  }
+  if (!changes.size) return;
   const board = await workboard?.listCards(current.id, { snapshot: true, includeArchived: true });
   if (!board?.ok) throw new WorkflowEditError("Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable."));
   const conflict = conflictingWorkflow(current.id, changes, board.value, current);

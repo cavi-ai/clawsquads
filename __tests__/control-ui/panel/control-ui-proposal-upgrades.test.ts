@@ -282,6 +282,22 @@ describe("proposal upgrades and UI polish", () => {
     }]);
   });
 
+  it.each([
+    [{ deny: ["exec"] }, "exec"],
+    [{ rules: [{ tool: "exec", denyParams: ["host"] }] }, "1 tool rule"],
+  ])("shows the runtime lane for a profile with %j", (tools, detail) => {
+    const prop = makeUpgradeProposal();
+    const profile = { ...prop.squad.ephemerals[1]!, tools };
+    const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [prop]);
+    const { document } = parseHTML(tab.proposalCardMarkup({
+      ...prop, squad: { ...prop.squad, ephemerals: [profile] },
+    }, false));
+    const roster = document.querySelector(".prop-full-roster")?.textContent;
+    expect(roster).toContain("Runtime lane");
+    expect(roster).toContain(detail);
+    expect(roster).not.toContain("Uses the caller’s agent and permissions");
+  });
+
   it("humanizes doctor findings, groups wildcard deny overlaps, and opens Edit plan focused on the control", () => {
     const prop = makeUpgradeProposal();
     const tab = bootConfiguredTab(makeSnapshot("alpha-ops", "Alpha Ops"), [prop]);

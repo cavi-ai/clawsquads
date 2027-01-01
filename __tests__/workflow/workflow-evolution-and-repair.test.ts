@@ -16,6 +16,7 @@ import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 import { resumeSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import { activeLobsterMarkerPath, openLobsterRunConflict, squadLobsterStateDir, workflowRevision } from "../../src/workflow/workflow-run.js";
+import { repairHandoffError } from "../../src/workflow/verify-path-repair.js";
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -292,6 +293,33 @@ describe("runWorkflowRepairPaths", () => {
     expect(repair(["runs/draft.md"], ["runs/draft.md"])).toMatchObject({ ok: false, errors: [expect.stringContaining("distinct")] });
     expect(repair(distinct, ["runs/north.md"])).toMatchObject({ ok: false, errors: [expect.stringContaining("handoffs")] });
     expect(repair(distinct, distinct)).toMatchObject({ ok: true });
+  });
+
+  it("requires a producer dependency even when the repaired paths match", () => {
+    const manifest = makeManifest({ sandbox: { enabled: true, backend: "docker" } });
+    const workflow = manifest.workflows![0]!;
+    const [producer, consumer] = workflow.steps;
+    producer!.outputs = consumer!.inputs = ["north/.tmp/report.md"];
+    const repaired = ["runs/report.md"];
+    const next = { ...workflow, steps: [
+      { ...producer!, outputs: repaired }, { ...consumer!, needs: [], inputs: repaired },
+    ] };
+    expect(repairHandoffError(manifest, workflow, next)).toContain("handoffs");
+  });
+
+  it("rejects a newly shared output even when another output keeps the count unchanged", () => {
+    const manifest = makeManifest();
+    const deps = { run: openclawCliRunner(), getManifest: () => manifest };
+    const workflow = manifest.workflows![0]!;
+    const [first, second] = workflow.steps;
+    first!.outputs = ["north/.tmp/report.md"];
+    second!.outputs = ["runs/report.md"];
+    const reply = { ...workflow, steps: [
+      { ...first!, outputs: ["runs/report.md", "runs/log.md"] }, second!,
+    ] };
+    expect(finishWorkflowPathRepair(deps, manifest, workflow, reply)).toMatchObject({
+      ok: false, errors: [expect.stringContaining("distinct")],
+    });
   });
 
   it("detects tmp findings, scans durable files on disk, validates repaired workflow, and tracks remainingWorkflowIds", async () => {

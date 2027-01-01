@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openLedger } from "../src/ledger/store.js";
 
 const run = promisify(execFile);
-const INSTALLER = path.resolve(__dirname, "..", "bin", "install-local");
+const PROJECT = path.resolve(__dirname, "..");
+const INSTALLER = path.join(PROJECT, "bin", "install-local");
 const roots: string[] = [];
 
 async function tempRoot(): Promise<string> {
@@ -204,13 +205,15 @@ describe("bin/install-local: resolve_openclaw skips node_modules/.bin", () => {
 });
 
 describe("bin/install-local: live-gateway guard", () => {
-  type Reply = { activeWork?: Record<string, number>; junk?: boolean };
+  const build = { version: "0.0.0", name: "@cavi-ai/clawsquads", commit: "c0ffee123456", dirty: false, builtAt: "2026-12-20T00:00:00.000Z" };
+  type Reply = { activeWork?: Record<string, number>; junk?: boolean; build?: typeof build };
 
   /** A host build that logs every call to <dir>/calls and answers status from <dir>/status.json. */
   async function fakeHost(dir: string, port: number, reply: Reply, ledgerPath?: string): Promise<string> {
     await fs.mkdir(dir, { recursive: true });
     const status = reply.junk ? "not json" : JSON.stringify({ shutdownBudget: { activeWork: reply.activeWork ?? {} } });
     await fs.writeFile(path.join(dir, "status.json"), status);
+    await fs.writeFile(path.join(dir, "build.json"), JSON.stringify({ squads: [], build: reply.build }));
     const setting = "plugins.entries.clawsquads.config.ledgerPath";
     await fs.writeFile(path.join(dir, "ledger-config.json"), JSON.stringify(ledgerPath ?? {
       ok: false, error: { message: `Config path is valid but unset: ${setting}.` },
@@ -227,6 +230,7 @@ describe("bin/install-local: live-gateway guard", () => {
         `  "config get ${setting} --json") cat "${dir}/ledger-config.json"; exit ${ledgerPath === undefined ? 1 : 0} ;;`,
         `  "config get gateway.port") echo ${port} ;;`,
         `  "gateway call status --json --timeout 8000") cat "${dir}/status.json" ;;`,
+        `  "gateway call clawsquads.squad.status --params {} --json") cat "${dir}/build.json" ;;`,
         '  "plugins install"*) echo "Installed plugin: clawsquads" ;;',
         '  "plugins doctor") ;;',
         '  "plugins list") echo "  ClawSquads clawsquads enabled" ;;',
@@ -253,9 +257,8 @@ describe("bin/install-local: live-gateway guard", () => {
     return port;
   }
 
-  async function install(root: string, bin: string, extra: string[] = [], env: NodeJS.ProcessEnv = {}) {
-    const src = await fakeCheckout(root);
-    return run("bash", [INSTALLER, "--no-build", "--no-restart", "--source", src, ...extra], {
+  async function install(root: string, bin: string, extra: string[] = [], env: NodeJS.ProcessEnv = {}, src?: string, installer = INSTALLER) {
+    return run("bash", [installer, "--no-build", "--no-restart", "--source", src ?? await fakeCheckout(root), ...extra], {
       env: { ...process.env, OPENCLAW_BIN: bin, OPENCLAW_STATE_DIR: path.join(root, "state"), CLAWSQUADS_STAGE_DIR: path.join(root, "stage"), ...env },
     }).then(
       (r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }),
@@ -264,6 +267,12 @@ describe("bin/install-local: live-gateway guard", () => {
   }
 
   const calls = async (root: string) => (await fs.readFile(path.join(root, "host", "calls"), "utf8")).trim().split("\n");
+
+  async function stampedCheckout(root: string) {
+    const src = await fakeCheckout(root);
+    await fs.writeFile(path.join(src, "dist", "build-info.json"), JSON.stringify(build));
+    return src;
+  }
 
   it.each([false, true])("protects an incompatible ledger and staged installation (custom ledger path: %s)", { timeout: 120_000 }, async (custom) => {
     const root = await tempRoot();
@@ -330,12 +339,55 @@ describe("bin/install-local: live-gateway guard", () => {
     const root = await tempRoot();
     const gw = await listen();
     try {
-      const bin = await fakeHost(path.join(root, "host"), gw.port, { activeWork: { rootRequests: 0, cronRuns: 0 } });
-      const r = await install(root, bin);
+      const bin = await fakeHost(path.join(root, "host"), gw.port, { activeWork: { rootRequests: 0, cronRuns: 0 }, build });
+      const r = await install(root, bin, [], {}, await stampedCheckout(root));
       expect(r.code).toBe(0);
       const seen = await calls(root);
       expect(seen.filter((c) => c.startsWith("plugins install"))).toHaveLength(1);
       expect(seen.join("\n")).not.toMatch(/--wait|plugins reload/);
+      expect(r.stdout).toContain(`gateway running ${build.version} (${build.commit}) built ${build.builtAt}`);
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it.each([true, false])("verifies --source from an unbuilt invoking checkout (matching build: %s)", { timeout: 120_000 }, async (matches) => {
+    const root = await tempRoot();
+    const invoking = path.join(root, "invoking");
+    await fs.mkdir(path.join(invoking, "bin"), { recursive: true });
+    await fs.mkdir(path.join(invoking, "scripts"));
+    await fs.mkdir(path.join(invoking, "src", "cli"), { recursive: true });
+    await fs.symlink(path.join(PROJECT, "node_modules"), path.join(invoking, "node_modules"), "dir");
+    const installer = path.join(invoking, "bin", "install-local");
+    await fs.copyFile(INSTALLER, installer);
+    for (const script of ["check-ledger.mjs", "verify-live-build.mjs"]) {
+      await fs.copyFile(path.join(PROJECT, "scripts", script), path.join(invoking, "scripts", script));
+    }
+    await fs.copyFile(path.join(PROJECT, "src", "build-info.ts"), path.join(invoking, "src", "build-info.ts"));
+    await fs.copyFile(path.join(PROJECT, "src", "cli", "cli-output.ts"), path.join(invoking, "src", "cli", "cli-output.ts"));
+    await fs.writeFile(path.join(invoking, "package.json"), JSON.stringify({ type: "module" }));
+    const gw = await listen();
+    try {
+      const liveBuild = matches ? build : { ...build, commit: "old000abcde" };
+      const bin = await fakeHost(path.join(root, "host"), gw.port, { build: liveBuild });
+      const result = await install(root, bin, [], {}, await stampedCheckout(root), installer);
+      expect(result.code).toBe(matches ? 0 : 1);
+      expect(await calls(root)).toContain("gateway call clawsquads.squad.status --params {} --json");
+      if (!matches) expect(result.stderr).toContain(`Gateway reported ${liveBuild.version} (${liveBuild.commit}) built ${liveBuild.builtAt}`);
+    } finally {
+      await gw.close();
+    }
+  });
+
+  it("refuses a live swap when the selected build has no stamp", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const gw = await listen();
+    try {
+      const bin = await fakeHost(path.join(root, "host"), gw.port, {});
+      const result = await install(root, bin);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("build-info.json");
+      expect((await calls(root)).some((call) => call.startsWith("plugins install"))).toBe(false);
     } finally {
       await gw.close();
     }

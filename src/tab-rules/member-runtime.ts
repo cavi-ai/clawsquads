@@ -6,6 +6,10 @@ export function requiresBackingIsolation(profile: SquadEphemeral): boolean {
     (profile.isolation === "backing" || profile.memory === "private" || profile.openshellPolicy !== undefined);
 }
 
+export function hasProfileToolPolicy(profile: Pick<SquadEphemeral, "tools">): boolean {
+  return Boolean(profile.tools?.allow?.length || profile.tools?.deny?.length || profile.tools?.rules?.length);
+}
+
 const ACP_ID_RE = ACP_ID_PATTERN;
 const RUNTIME_CONTROL_CHAR_RE = CONTROL_CHAR_PATTERN;
 
@@ -36,5 +40,5 @@ export function applyMemberRuntime(target: SquadSpecialist, fields: Record<strin
 
 export const MEMBER_RUNTIME_RULES = {
   constants: { ACP_ID_RE, RUNTIME_CONTROL_CHAR_RE },
-  functions: [applyMemberRuntime, requiresBackingIsolation],
+  functions: [applyMemberRuntime, requiresBackingIsolation, hasProfileToolPolicy],
 };

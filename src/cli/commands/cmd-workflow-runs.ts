@@ -1,5 +1,4 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
-import { createHash } from "node:crypto";
 import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
 import { runWorkflowAudit } from "../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../audit/workflow-trends.js";
@@ -8,7 +7,7 @@ import { listWorkflows } from "../../manifest/squad-manifest.js";
 import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import { ensureSquadPipelineFile } from "../../workflow/lobster/lobster-runner.js";
 import type { WorkflowEngineRunResult } from "../../workflow/engine-adapter.js";
-import { bindingFor, type ReviewGate } from "../../workflow/approval-prompt.js";
+import { workboardApprovalId, type ReviewGate } from "../../workflow/approval-prompt.js";
 import type { PendingWorkflowApproval } from "../../workflow/workflow-run.js";
 import { confinementDiagnostic, shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { failureText } from "../../values.js";
@@ -36,11 +35,20 @@ type WorkboardReview = Omit<PendingWorkflowApproval, "title" | "agentId"> & { ap
 
 export function workboardDecision(squadId: string, pending: ReviewGate[], opts: WorkboardDecision):
   { review: WorkboardReview; request?: never } | { request: Parameters<typeof callGatewayFromCli>; review?: never } {
-  const gate = pending.find((entry) => !("runId" in entry) && entry.workflowId === opts.workflow?.trim() && entry.stepId === opts.step?.trim());
-  if (!gate || "runId" in gate) throw new Error("No pending Workboard decision for this workflow and step. Check the board.");
+  const workflow = opts.workflow?.trim();
+  const step = opts.step?.trim();
+  const gate = pending.find((entry) => !("runId" in entry) && entry.workflowId === workflow && entry.stepId === step);
+  const approvalId = gate && !("runId" in gate) ? workboardApprovalId(squadId, gate) : undefined;
+  if (workflow && step && (opts.cancel || opts.reject) && opts.approvalId && opts.approvalId !== approvalId && /^[a-f0-9]{24}$/.test(opts.approvalId)) {
+    return { request: [
+      "clawsquads.workflow.approve", { json: true, timeout: "120000" },
+      { squadId, workflowId: workflow, stepId: step, engine: "workboard", approvalId: opts.approvalId, approved: false, ...(opts.cancel ? { cancel: true } : {}) },
+      { progress: false, scopes: ["operator.write"] },
+    ] };
+  }
+  if (!gate || "runId" in gate || !approvalId) throw new Error("No pending Workboard decision for this workflow and step. Check the board.");
   if ("approvalId" in gate && gate.approvalId) throw new Error("Resolve the active request in OpenClaw.");
   const { workflowId, stepId, cardId, run, revision, updatedAt, prompt } = gate;
-  const approvalId = createHash("sha256").update(bindingFor(squadId, gate)).digest("hex").slice(0, 24);
   if (!opts.approvalId) {
     if (opts.approve || opts.cancel || opts.reject) throw new Error("Review the step without a decision first, then pass its --approval-id.");
     return { review: { workflowId, stepId, cardId, run, revision, updatedAt, prompt, approvalId } };
