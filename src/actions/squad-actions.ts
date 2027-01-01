@@ -14,6 +14,7 @@ import { asRecord } from "../values.js";
 import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.js";
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
 import { writeManifestAtomic } from "../manifest/manifest-write.js";
+import { writeWithWorkflowScheduleCleanup } from "../workflow/workflow-schedules.js";
 import { evaluateProposal, parseSquadProposalInput, proposalReviewDigest, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
 import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
 import { resolveBoardAdapterId, resolveBoardPort } from "../workboard/adapters/index.js";
@@ -291,16 +292,20 @@ async function approveSquadProposal(deps: SquadProposalActionDeps, proposal: Squ
   const refusal = approved?.refusal(targetManifest, targetPath, existingEntry?.manifest);
   if (refusal) return { ok: false, errors: [refusal] };
   if (evaluation.mode === "upgrade") {
-    if (!baseDigest) return changedProposal(id);
+    const previous = existingEntry?.manifest;
+    if (!previous || !baseDigest) return changedProposal(id);
     try {
       if (evaluation.resumeSaved) {
         if (manifestReadDigest(await readSquadManifest(targetPath)) !== baseDigest) return changedProposal(id);
       } else {
-        await writeManifestAtomic(targetPath, targetManifest, {
-          actor: "proposal-approve",
-          summary: proposal.goal.slice(0, 140),
-          baseDigest,
+        const { port } = resolveBoardPort(previous, {
+          run: deps.run, callGateway: deps.callGateway, hostConfig: deps.hostConfig?.(),
+          openclawWorkboard: deps.openclawWorkboard, readOnly: true,
         });
+        await writeWithWorkflowScheduleCleanup(deps.run, previous, targetManifest, (cleanup) =>
+          writeManifestAtomic(targetPath, targetManifest, {
+            actor: "proposal-approve", summary: proposal.goal.slice(0, 140), baseDigest, workboard: port, ...cleanup,
+          }));
         deps.registry.invalidate();
       }
     } catch (error) {

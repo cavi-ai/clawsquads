@@ -358,7 +358,7 @@ function registerGuardAndLedgerHooks<THostIdentity>(
   // The system agent asks the operator to approve a plan another agent filed; its turn outlasts the prompt.
   const squadApply = registerSquadApplyTool(api, {
     notifications,
-    proposals: { proposals: squadProposals, registry, run, squadUp, hostConfig: readHostConfig },
+    proposals: { proposals: squadProposals, registry, run, squadUp, hostConfig: readHostConfig, callGateway, openclawWorkboard: core.host.workboard },
     readHostConfig, callGateway,
     workspaceFor: (agentId) => resolveAgentWorkspaceDir(readHostConfig(), agentId),
     logger: api.logger,

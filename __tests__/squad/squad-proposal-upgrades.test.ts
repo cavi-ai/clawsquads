@@ -442,6 +442,23 @@ describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () =>
     expect((updated as { proposal: { doctor: { warnings: Array<{ code: string }> } } }).proposal.doctor.warnings.some((x) => x.code === "tool-deny-overlaps-wildcard")).toBe(false);
   });
 
+  it("applies a reviewed workflow change on the squad's idle internal board", async () => {
+    const w = await upgradeWorld();
+    const workflow = { id: "ship", name: "Ship", steps: [{ id: "plan", title: "Plan delivery", runner: "studio-lab-lead" }] };
+    const stored = await w.store.put(upgradeProposal({ workflows: [workflow] }) as never, "main");
+    const args = { id: stored.id };
+    const action = "squad-proposal-approve";
+    const review = await runSquadProposalAction(w.deps, action, args);
+    if (!review.ok) throw new Error(review.errors.join("\n"));
+    const applied = await runSquadProposalAction(w.deps, action, {
+      ...args, confirm: true, proposalReview: review.proposalReview, acknowledgeTemplateRisk: true,
+    });
+    if (!applied.ok) throw new Error(applied.errors.join("\n"));
+    expect(applied).toMatchObject({ ok: true });
+    expect(w.registry.get("studio-lab")?.manifest?.workflows).toMatchObject([workflow]);
+    expect(await w.store.get(stored.id)).toBeUndefined();
+  });
+
   it("squad-proposal-approve plans, writes manifest atomically with history, provisions, resolves, and retries cleanly", async () => {
     const w = await upgradeWorld();
     Object.assign(w.draft.agents.entries, { "studio-lab-brick": { model: "acme/one" } });

@@ -1,4 +1,10 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { langGraphCheckpointPath, langGraphRevision, saveLangGraphCheckpoint } from "../../src/workflow/adapters/langgraph-checkpoints.js";
+import { boardPortFor } from "../../src/workboard/adapters/index.js";
+import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 
 import { openLedger, type Ledger } from "../../src/ledger/store.js";
 import { parseSquadManifest } from "../../src/manifest/squad-manifest.js";
@@ -68,6 +74,27 @@ describe("active workflow edits", () => {
     expect(conflictingWorkflow("crew", new Map([["ship", workflowRevision(workflow)]]), [previous])).toBeUndefined();
     expect(conflictingWorkflow("outside", changes, [previous])).toBeUndefined();
     expect(conflictingWorkflow("crew", new Map([["different", undefined]]), [previous])).toBeUndefined();
+  });
+
+  it("keeps a pending LangGraph decision reachable until the checkpoint closes", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cs-edit-"));
+    try {
+      const file = langGraphCheckpointPath(manifest.id, workflow.id, dir);
+      const checkpoint = {
+        threadId: "thread", assistantId: workflow.id, endpoint: "endpoint", revision: langGraphRevision(manifest, workflow),
+        approvals: [{ stepId: "release", prompt: "Ship?", approvalId: "gate" }],
+      };
+      const board = boardPortFor(manifest, { run: openclawCliRunner(), explicitAdapter: "internal", readOnly: true, stateDir: dir });
+      const edit = (workflows: typeof manifest.workflows) => guardWorkflowEdit(manifest, { ...manifest, workflows }, board, { langGraphStateDir: dir });
+      await saveLangGraphCheckpoint(file, checkpoint);
+      await expect(edit([])).rejects.toThrow(/LangGraph/);
+      await expect(edit([updated])).rejects.toThrow(/LangGraph/);
+      await expect(edit([workflow, { ...workflow, id: "extra" }])).resolves.toBeUndefined();
+      await saveLangGraphCheckpoint(file, { ...checkpoint, closed: true });
+      await expect(edit([])).resolves.toBeUndefined();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("only requires a board read for a replacement or removal", async () => {

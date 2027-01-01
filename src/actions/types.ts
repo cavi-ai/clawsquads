@@ -107,6 +107,8 @@ export type PanelActionDeps = {
 };
 
 export type SquadProposalActionDeps = {
+  callGateway?: PanelActionDeps["callGateway"];
+  openclawWorkboard?: WorkboardPort;
   proposals: SquadProposalStore;
   proposalOutcome?: (id: string, text: string, local: boolean) => Promise<void>;
   registry: SquadRegistry;

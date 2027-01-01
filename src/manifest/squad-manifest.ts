@@ -2,7 +2,7 @@
 //
 // Three tiers, deliberately distinct:
 //   - coordinator / specialists  → first-class agents. Own a private workspace, an agent entry, and identity.
-//   - ephemerals → spawn profiles. A tool allowlist adds a backing workspace. Private memory
+//   - ephemerals → spawn profiles. A runtime lane can enforce its own tool allowlist. Private memory
 //                  keeps notes for the profile's owner across otherwise independent sessions.
 //
 // Everything the provisioner does is derived from this file, so the manifest is the only thing an

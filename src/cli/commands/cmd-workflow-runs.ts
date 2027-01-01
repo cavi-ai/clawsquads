@@ -1,4 +1,5 @@
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { createHash } from "node:crypto";
 import { callGatewayFromCli } from "openclaw/plugin-sdk/gateway-runtime";
 import { runWorkflowAudit } from "../../audit/workflow-auditor.js";
 import { compareWorkflowGrades } from "../../audit/workflow-trends.js";
@@ -7,6 +8,8 @@ import { listWorkflows } from "../../manifest/squad-manifest.js";
 import { defaultWorkflowEngineRegistry, resolveWorkflowEngine } from "../../workflow/adapters/index.js";
 import { ensureSquadPipelineFile } from "../../workflow/lobster/lobster-runner.js";
 import type { WorkflowEngineRunResult } from "../../workflow/engine-adapter.js";
+import { bindingFor, type ReviewGate } from "../../workflow/approval-prompt.js";
+import type { PendingWorkflowApproval } from "../../workflow/workflow-run.js";
 import { confinementDiagnostic, shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { failureText } from "../../values.js";
 import type { WorkflowCommandScope } from "../helpers.js";
@@ -19,7 +22,75 @@ export function workflowStartRequest(squadId: string, workflowId: string, engine
   ];
 }
 
+type WorkboardDecision = {
+  workflow?: string;
+  step?: string;
+  approvalId?: string;
+  approve?: boolean;
+  cancel?: boolean;
+  reject?: boolean;
+  json?: boolean;
+};
+
+type WorkboardReview = Omit<PendingWorkflowApproval, "title" | "agentId"> & { approvalId: string };
+
+export function workboardDecision(squadId: string, pending: ReviewGate[], opts: WorkboardDecision):
+  { review: WorkboardReview; request?: never } | { request: Parameters<typeof callGatewayFromCli>; review?: never } {
+  const gate = pending.find((entry) => !("runId" in entry) && entry.workflowId === opts.workflow?.trim() && entry.stepId === opts.step?.trim());
+  if (!gate || "runId" in gate) throw new Error("No pending Workboard decision for this workflow and step. Check the board.");
+  if ("approvalId" in gate && gate.approvalId) throw new Error("Resolve the active request in OpenClaw.");
+  const { workflowId, stepId, cardId, run, revision, updatedAt, prompt } = gate;
+  const approvalId = createHash("sha256").update(bindingFor(squadId, gate)).digest("hex").slice(0, 24);
+  if (!opts.approvalId) {
+    if (opts.approve || opts.cancel || opts.reject) throw new Error("Review the step without a decision first, then pass its --approval-id.");
+    return { review: { workflowId, stepId, cardId, run, revision, updatedAt, prompt, approvalId } };
+  }
+  if (opts.approvalId !== approvalId) throw new Error("This Workboard decision is out of date. Review the current step.");
+  const approved = !opts.cancel && !opts.reject;
+  return { request: [
+    "clawsquads.workflow.approve", { json: true, timeout: "120000" },
+    { squadId, workflowId, stepId, cardId, run, revision, updatedAt, approved, ...(opts.cancel ? { cancel: true } : {}) },
+    { progress: false, scopes: ["operator.write"] },
+  ] };
+}
+
+async function resumeWorkboard(scope: WorkflowCommandScope, squadId: string, opts: WorkboardDecision) {
+  const { api, workflowFail, writeJson } = scope;
+  if (!opts.workflow?.trim() || !opts.step?.trim()) return workflowFail(opts, ["Workboard requires --workflow and --step"]);
+  try {
+    const status = await callGatewayFromCli("clawsquads.squad.status", { json: true }, { squadId },
+      { progress: false, scopes: ["operator.read"] });
+    const squad = status?.squad as { pendingApprovals?: ReviewGate[]; approvalError?: string } | undefined;
+    if (squad?.approvalError) return workflowFail(opts, [squad.approvalError]);
+    const { review, request } = workboardDecision(squadId, squad?.pendingApprovals ?? [], opts);
+    if (review) {
+      if (opts.json) return writeJson({ ok: true, status: "needs_approval", ...review });
+      api.logger.info(`${review.prompt} · run ${review.run} · card ${review.cardId} · --approval-id ${review.approvalId}`);
+      return;
+    }
+    const result = await callGatewayFromCli(...request);
+    if (result?.ok !== true) return workflowFail(opts, ["The Gateway did not confirm the decision. Check the board."]);
+    if (opts.json) return writeJson(result);
+    api.logger.info(`Workboard workflow ${opts.workflow}: ${result.status}`);
+  } catch (error) {
+    workflowFail(opts, [formatErrorMessage(error)]);
+  }
+}
+
+export function langGraphApprovalLines(result: Extract<WorkflowEngineRunResult, { ok: true }>, workflowId?: string): string[] {
+  const lines = [`LangGraph paused for approval${workflowId ? " · --workflow " + workflowId : ""} · --thread-id ${result.threadId}`];
+  for (const gate of Array.isArray(result.approvals) ? result.approvals : []) {
+    lines.push(`${gate.prompt} · --step ${gate.stepId}${gate.approvalId ? " · --approval-id " + gate.approvalId : ""}`);
+  }
+  if (lines.length === 1) lines.push("No interrupt details available. Check the LangGraph thread before resuming.");
+  return lines;
+}
+
 function logApproval(scope: WorkflowCommandScope, squadId: string, result: Extract<WorkflowEngineRunResult, { ok: true }>, workflowId?: string) {
+  if (result.engine === "langgraph") {
+    for (const line of langGraphApprovalLines(result, workflowId)) scope.api.logger.info(line);
+    return;
+  }
   const req = result.requiresApproval as { prompt?: string; approvalId?: string; resumeToken?: string } | undefined;
   const pending = Array.isArray(result.pendingApprovals) ? result.pendingApprovals[0] : undefined;
   const { logger } = scope.api;
@@ -184,28 +255,27 @@ function registerResumeCommand(scope: WorkflowCommandScope, readHostConfig: () =
     .option("--gateway-url <url>", "Loopback OpenClaw gateway base URL for /tools/invoke")
     .option("--gateway-token <token>", "Bearer token for /tools/invoke")
     .option("--json", "Print JSON", false)
-    .action(async (opts: {
+    .action(async (opts: WorkboardDecision & {
       squad?: string;
       engine?: string;
       runId?: string;
       threadId?: string;
-      workflow?: string;
-      step?: string;
       token?: string;
-      approvalId?: string;
-      approve?: boolean;
-      reject?: boolean;
-      cancel?: boolean;
       gatewayUrl?: string;
       gatewayToken?: string;
-      json?: boolean;
     }) => {
       const engine = (opts.engine ?? (opts.runId ? "direct" : opts.threadId ? "langgraph" : "lobster")).trim().toLowerCase();
+      const squadId = opts.squad?.trim() ?? "";
+      if (engine === "workboard") {
+        if (opts.runId || opts.threadId || opts.token) {
+          return workflowFail(opts, ["Use only the reviewed Workboard card fields for a Workboard decision."]);
+        }
+        return resumeWorkboard(scope, squadId, opts);
+      }
       if (engine === "direct" && !opts.runId?.trim()) return workflowFail(opts, ["direct workflow resume requires --run-id"]);
       if (engine === "lobster" && !opts.token?.trim() && !opts.approvalId?.trim()) {
         return workflowFail(opts, ["workflow resume requires --token or --approval-id"]);
       }
-      const squadId = opts.squad?.trim() ?? "";
       const manifest = workflowSquad(squadId);
       if (!manifest) return workflowFail(opts, [unknownSquad(squadId)]);
       const adapter = defaultWorkflowEngineRegistry.get(engine);
@@ -229,6 +299,7 @@ function registerResumeCommand(scope: WorkflowCommandScope, readHostConfig: () =
       if (missingRunner) return workflowFail(opts, [missingRunner]);
       const res = await adapter.resume({
         manifest,
+        manifestPath: registry.get(squadId)?.path,
         squadRegistry: registry,
         workflow,
         token: opts.token?.trim() || undefined,
@@ -255,7 +326,7 @@ function registerResumeCommand(scope: WorkflowCommandScope, readHostConfig: () =
       }
       if (opts.json) writeJson(res);
       else if (res.status === "needs_approval") {
-        logApproval(scope, squadId, res);
+        logApproval(scope, squadId, res, engine === "langgraph" ? workflow.id : undefined);
       } else {
         api.logger.info(`workflow resumed with status: ${res.status}`);
       }

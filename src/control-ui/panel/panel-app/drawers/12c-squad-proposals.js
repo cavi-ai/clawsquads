@@ -1,4 +1,5 @@
 import { splitList } from "../../../../tab-rules/edit-model.js";
+import { requiresBackingIsolation } from "../../../../tab-rules/member-runtime.js";
 import { SNAPSHOT, esc, state, switchSquad } from "../core/01-squad-query.js";
 import { modelRoutingFields, newSandboxField } from "./04-create-draft.js";
 import { clearErrors, errorsMarkup } from "../forms/09-field-markup.js";
@@ -72,7 +73,7 @@ export function proposalExtrasMarkup(squad, policyOnly) {
       return "<li><strong>" + esc(e.id) + "</strong> — " + esc(e.purpose) +
         (e.owner ? ' <span class="chip">' + esc(e.owner) + (e.memory ? " · Private memory" : "") + "</span>" : "") +
         (count ? ' <span class="chip lo">' + count + (count === 1 ? " tool" : " tools") + "</span>" : "") +
-        (count ? ' <span class="why-model">Dedicated agent · ' + esc(e.tools.allow.join(", ")) + "</span>" : ' <span class="why-model">Uses the caller’s agent and permissions</span>') +
+        (count ? ' <span class="why-model">' + (requiresBackingIsolation(e) ? "Dedicated agent" : "Runtime lane") + " · " + esc(e.tools.allow.join(", ")) + "</span>" : ' <span class="why-model">Uses the caller’s agent and permissions</span>') +
         (e.model ? ' <span class="chip">' + esc(e.model) + "</span>" : "") +
         (e.backingWhy ? '<span class="why-model">Persistent backing: ' + esc(e.backingWhy) + "</span>" : "") +
         (e.modelWhy ? '<span class="why-model">Model: ' + esc(e.modelWhy) + "</span>" : "") +
@@ -320,7 +321,7 @@ function proposalEditorEphemeralCard(p, ephemeral, idx, models, draft) {
   var statusChip = hasModelErr ? '<span class="chip err">Unavailable model</span>' : hasToolsIssue ? '<span class="chip">Tool overlap</span>' : "";
   var hasAllowed = Array.isArray(ephemeral.allowedModels) && ephemeral.allowedModels.length > 0;
   var currentModel = ephemeral.model || (hasAllowed && ephemeral.allowedModels.length === 1 ? ephemeral.allowedModels[0] : "");
-  var needsBacking = ephemeral.isolation === "backing" || (ephemeral.isolation !== "runtime" && (ephemeral.memory === "private" || Boolean(ephemeral.openshellPolicy)));
+  var needsBacking = requiresBackingIsolation(ephemeral);
   var allowList = (ephemeral.tools && ephemeral.tools.allow) || [];
   var denyList = (ephemeral.tools && ephemeral.tools.deny) || [];
   var toolsSummary = "Purpose &amp; tools · " + (allowList.length ? allowList.length + " allowed" : "open loadout") + " · " + denyList.length + " denied";

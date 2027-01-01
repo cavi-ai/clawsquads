@@ -65,7 +65,7 @@ Use `init --backend openshell|docker|off` to select the runtime when creating a 
 
 ## Network policy
 
-Egress is denied unless a policy allows it. Declare policy with `openshellPolicy` on `sandbox` (squad default), a member, or an ephemeral. Presets and endpoints from a member or ephemeral are added to the squad default. A squad-level `landlock: hard_requirement` applies to everyone; otherwise each member uses its own value. Only ephemerals with a tool allowlist (which have a backing agent) get an independent policy.
+Egress is denied unless a policy allows it. Declare policy with `openshellPolicy` on `sandbox` (squad default), a member, or an ephemeral. Presets and endpoints from a member or ephemeral are added to the squad default. A squad-level `landlock: hard_requirement` applies to everyone. Otherwise each member uses its own value. An independent ephemeral policy requires a backing agent and a tool allowlist. A runtime lane can enforce a tool allowlist within the caller's sandbox.
 
 | Key | Values | Default |
 | --- | --- | --- |

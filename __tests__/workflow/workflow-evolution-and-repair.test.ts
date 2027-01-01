@@ -7,11 +7,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runWorkflowPropose, runWorkflowRefine } from "../../src/actions/workflow-actions.js";
 import {
   runWorkflowLobsterDiscardCheckpoint,
+  finishWorkflowPathRepair,
   runWorkflowRepairPaths,
 } from "../../src/actions/workflow-repair-actions.js";
 import type { PanelActionDeps } from "../../src/actions/types.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { openclawCliRunner } from "../../src/runners/claws-add-runner.js";
 import { resumeSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import { activeLobsterMarkerPath, openLobsterRunConflict, squadLobsterStateDir, workflowRevision } from "../../src/workflow/workflow-run.js";
 
@@ -274,6 +276,22 @@ describe("runWorkflowRepairPaths", () => {
       steps: [{ ...workflow.steps[0], outputs: ["runs/release.md"] }],
     } });
     if (reply.ok) expect(reply.proposal).not.toHaveProperty("dir");
+  });
+
+  it("rejects a path repair that merges outputs or disconnects their consumer", () => {
+    const manifest = makeManifest();
+    const deps = { run: openclawCliRunner(), getManifest: () => manifest };
+    const paths = ["north/.tmp/draft.md", "south/.tmp/draft.md"];
+    const workflow = manifest.workflows![0]!;
+    workflow.steps[0]!.outputs = paths;
+    workflow.steps[1]!.inputs = paths;
+    const repair = (outputs: string[], inputs: string[]) => finishWorkflowPathRepair(deps, manifest, workflow, {
+      ...workflow, steps: [{ ...workflow.steps[0]!, outputs }, { ...workflow.steps[1]!, inputs }],
+    });
+    const distinct = ["runs/north.md", "runs/south.md"];
+    expect(repair(["runs/draft.md"], ["runs/draft.md"])).toMatchObject({ ok: false, errors: [expect.stringContaining("distinct")] });
+    expect(repair(distinct, ["runs/north.md"])).toMatchObject({ ok: false, errors: [expect.stringContaining("handoffs")] });
+    expect(repair(distinct, distinct)).toMatchObject({ ok: true });
   });
 
   it("detects tmp findings, scans durable files on disk, validates repaired workflow, and tracks remainingWorkflowIds", async () => {

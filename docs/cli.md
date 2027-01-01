@@ -118,7 +118,7 @@ openclaw clawsquads up --squad research-desk
 
 ### `setup system-agent`
 
-Gives the gateway's system agent the `squad_apply` tool and the apply-squad skill. Flag: `--json`. Exits `1` when the setup does not succeed.
+Gives the configured system agent the `squad_apply` tool and the apply-squad skill. The agent can then ask you to approve a squad plan filed from chat. Without this setup, review pending plans in the ClawSquads tab. Use `--json` for the grant and skill status. Setup exits `1` on failure.
 
 ```sh
 openclaw clawsquads setup system-agent
@@ -252,7 +252,7 @@ The squad's history keeps the version before the removal.
 
 ### `workflow propose`
 
-Submits a workflow (JSON) for the operator to approve in the tab. Writes no manifest.
+Submits a complete workflow for review in the tab. Reuse the saved workflow ID to propose a revision. A distinct ID creates a separate workflow. The manifest changes only when the operator approves the proposal.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -305,19 +305,26 @@ openclaw clawsquads workflow run --squad research-desk --workflow weekly-digest 
 
 Resumes or cancels a paused workflow checkpoint. An interrupted Direct run can be cancelled by run ID. Review its agent sessions before starting a new run. Exits `1` on failure.
 
-For LangGraph, pass the checkpoint's `--thread-id` and gated `--step`. If the run
-returned an interrupt ID, pass it as `--approval-id`. Set `--workflow` when resuming
-any workflow other than the first one listed in the squad manifest.
+For Workboard, run `resume` with the workflow and step to see the pending prompt, card, run and approval ID. This first command leaves the card on hold. Use the displayed ID with `--approve`, `--reject` or `--cancel`. A changed card requires a fresh review. Answer active OpenClaw requests in OpenClaw. If cancellation would discard worktrees, review and confirm it in the ClawSquads tab.
+
+```sh
+openclaw clawsquads workflow resume --engine workboard --squad research-desk \
+  --workflow weekly-digest --step review
+openclaw clawsquads workflow resume --engine workboard --squad research-desk \
+  --workflow weekly-digest --step review --approval-id <id> --approve
+```
+
+For LangGraph, `run` and `resume` print the thread and each pending prompt. Pass the displayed `--workflow`, `--thread-id` and `--step` for the selected prompt. Include its `--approval-id` when present. A decision can return another set of interrupts.
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--squad <id>` | required | Squad that owns the checkpoint. |
 | `--engine <engine>` | inferred | Select the engine that started the run. |
 | `--token <token>` | — | Lobster resume token. |
-| `--approval-id <id>` | — | Short Lobster approval ID or the interrupt ID returned by LangGraph. |
+| `--approval-id <id>` | — | Workboard review ID, Lobster approval ID or LangGraph interrupt ID. |
 | `--run-id <id>` | — | Direct run ID. |
 | `--thread-id <id>` | — | Remote engine thread, such as LangGraph. |
-| `--workflow <id>` | Inferred from the Direct run ID when supplied, otherwise the squad's first workflow | Workflow associated with the checkpoint. |
+| `--workflow <id>` | Required for Workboard, otherwise inferred from the Direct run ID or the first workflow | Workflow associated with the checkpoint. |
 | `--step <id>` | — | Step awaiting approval. |
 | `--approve` | off (approve is the default action) | Approve the checkpoint. |
 | `--reject` | off | Reject the checkpoint. |

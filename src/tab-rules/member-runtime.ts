@@ -1,5 +1,10 @@
 import { ACP_ID_RE as ACP_ID_PATTERN, RUNTIME_CONTROL_CHAR_RE as CONTROL_CHAR_PATTERN } from "../manifest/runtime-schema.js";
-import type { SquadSpecialist } from "../manifest/squad-manifest.js";
+import type { SquadEphemeral, SquadSpecialist } from "../manifest/squad-manifest.js";
+
+export function requiresBackingIsolation(profile: SquadEphemeral): boolean {
+  return profile.isolation !== "runtime" &&
+    (profile.isolation === "backing" || profile.memory === "private" || profile.openshellPolicy !== undefined);
+}
 
 const ACP_ID_RE = ACP_ID_PATTERN;
 const RUNTIME_CONTROL_CHAR_RE = CONTROL_CHAR_PATTERN;
@@ -31,5 +36,5 @@ export function applyMemberRuntime(target: SquadSpecialist, fields: Record<strin
 
 export const MEMBER_RUNTIME_RULES = {
   constants: { ACP_ID_RE, RUNTIME_CONTROL_CHAR_RE },
-  functions: [applyMemberRuntime],
+  functions: [applyMemberRuntime, requiresBackingIsolation],
 };

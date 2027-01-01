@@ -107,7 +107,7 @@ async function memoryProblem(dir: string): Promise<string | undefined> {
   }
 }
 
-const sameBuild = (a: BuildInfo, b: BuildInfo): boolean => a.version === b.version && a.commit === b.commit && a.dirty === b.dirty && a.builtAt === b.builtAt;
+export const sameBuild = (a: BuildInfo, b: BuildInfo): boolean => a.version === b.version && a.commit === b.commit && a.dirty === b.dirty && a.builtAt === b.builtAt;
 
 const describeBuild = (info: BuildInfo): string => `${formatBuildInfo(info)}${info.builtAt ? ` built ${info.builtAt}` : ""}`;
 

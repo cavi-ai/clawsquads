@@ -13,7 +13,7 @@ import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { ensureSquadWorkflowDirs } from "../../workflow/workflow-dirs.js";
 import { planWorkflowPathRepair } from "../../tab-rules/workflow-path-repair.js";
-import { workflowPathEditError, workflowPathRepairError } from "../../workflow/verify-path-repair.js";
+import { repairHandoffError, workflowPathEditError, workflowPathRepairError } from "../../workflow/verify-path-repair.js";
 import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squad-doctor.js";
@@ -300,7 +300,8 @@ async function saveSquadEdit(
     const source = squadWorkflowSchema.safeParse(parsed.pathRepairSource);
     const workflow = source.success && edit.manifest.workflows?.find((entry) => entry.id === source.data.id);
     const error = source.success && workflow
-      ? await workflowPathEditError({ ...current, workflows: [source.data] }, { ...edit.manifest, workflows: [workflow] })
+      ? repairHandoffError(current, source.data, workflow) ??
+        await workflowPathEditError({ ...current, workflows: [source.data] }, { ...edit.manifest, workflows: [workflow] })
       : "The path repair does not match a submitted workflow. Review the draft before saving.";
     if (error) {
       json(res, 422, cors, { ok: false, errors: [error], nonce: nonces.mint(scope()) });

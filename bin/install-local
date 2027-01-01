@@ -2,7 +2,7 @@
 # Install this checkout into the OpenClaw gateway on this machine, for testing outside the rig.
 #
 #   bin/install-local              build, stage, install (copy), restart the gateway, verify
-#   bin/install-local --no-restart install without restarting; the gateway loads it on its next start
+#   bin/install-local --no-restart verify a live swap or install for the next start when offline
 #   bin/install-local --link       link the staged copy instead of copying it into the extensions dir
 #   bin/install-local --uninstall  remove the plugin and restart the gateway
 #   bin/install-local --verify-only
@@ -55,6 +55,7 @@ BUILD=1
 RESTART=1
 LINK=0
 GUARD=1
+GATEWAY_STATE=unchecked
 MODE="install"
 
 info() { printf '   %s\n' "$*"; }
@@ -141,7 +142,7 @@ require_openclaw() {
 }
 
 # Reads the running gateway's active work. Prints the non-zero counts (e.g. "rootRequests=1") and returns 3
-# when any work is in flight; returns 0 when idle or when no gateway is listening (nothing to swap); returns 4
+# when any work is in flight; returns 0 when idle, 2 when offline, and 4
 # when a gateway listens but does not answer status (a swap through it would stall the same way).
 gateway_port() {
   local port
@@ -154,7 +155,7 @@ live_gateway_work() {
   local port status counts
   port="$(gateway_port)"
   if ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
-    return 0
+    return 2
   fi
   status="$("$OC" gateway call status --json --timeout 8000 2>/dev/null || true)"
   counts="$(printf '%s' "$status" | node -e '
@@ -178,7 +179,8 @@ guard_live_gateway() {
   local busy rc=0
   busy="$(live_gateway_work)" || rc=$?
   case "$rc" in
-    0) info "gateway guard: no in-flight work, a swap would apply immediately" ;;
+    0) GATEWAY_STATE=live; info "gateway guard: no in-flight work, a swap would apply immediately" ;;
+    2) GATEWAY_STATE=offline; info "gateway guard: no gateway listening" ;;
     3) printf 'REFUSED: gateway has work in flight (%s); a plugin swap would queue behind it and stall new session admissions. Staged at %s, not installed; re-run bin/install-local when idle.\n' "$busy" "$STAGE" >&2
        exit 3 ;;
     *) printf 'REFUSED: a gateway is listening but did not report its active work; not swapping a plugin through it. Staged at %s, not installed.\n' "$STAGE" >&2
@@ -226,8 +228,12 @@ verify() {
   if [ "$RESTART" = 1 ]; then
     verify_loaded
     verify_panel_route
+  elif [ "$GATEWAY_STATE" = offline ]; then
+    info "gateway offline: the tab and tools load on its next start"
+  elif [ "$GATEWAY_STATE" = live ] && [ -f "$STAGE/dist/build-info.json" ]; then
+    node "$ROOT/scripts/verify-live-build.mjs" "$OC" "$STAGE/dist" || fail "could not verify the live plugin build"
   else
-    info "gateway not restarted (--no-restart): the tab and tools load on its next start"
+    info "gateway not restarted (--no-restart): live build not compared"
   fi
 }
 

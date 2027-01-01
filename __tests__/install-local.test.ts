@@ -362,6 +362,7 @@ describe("bin/install-local: live-gateway guard", () => {
     expect(r.code).toBe(0);
     const seen = await calls(root);
     expect(seen.some((c) => c.startsWith("gateway call status"))).toBe(false);
+    expect(r.stdout).toContain("gateway offline: the tab and tools load on its next start");
     expect(seen.filter((c) => c.startsWith("plugins install"))).toHaveLength(1);
   });
 

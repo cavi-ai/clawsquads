@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { SquadManifest } from "../manifest/squad-manifest.js";
-import { isTemporaryPath, sharedWorkflowRoots, type planWorkflowPathRepair } from "../tab-rules/workflow-path-repair.js";
+import type { SquadManifest, SquadWorkflow } from "../manifest/squad-manifest.js";
+import { isTemporaryPath, relativeArtifactPath, sharedWorkflowRoots, type planWorkflowPathRepair } from "../tab-rules/workflow-path-repair.js";
 import { transferNames } from "./artifact-names.js";
 import { resolveWorkflowDir, resolveWorkflowsRoot, WORKFLOW_SUBDIRS } from "./workflow-dirs.js";
 
@@ -47,6 +47,30 @@ async function staticFileError(target: string, directory: boolean): Promise<stri
   }
 }
 
+/** A repair may drop scratch inputs, but must preserve the distinct outputs and their consumers. */
+export function repairHandoffError(manifest: SquadManifest, before: SquadWorkflow, after: SquadWorkflow): string | undefined {
+  const names = (paths: string[] = []) => new Set(paths.map((file) => relativeArtifactPath(manifest, file.trim()).replace(/\/$/, "")));
+  const outputs = (workflow: SquadWorkflow) => new Map(workflow.steps.map((step) => [step.id, names(step.outputs)]));
+  const old = outputs(before);
+  const next = outputs(after);
+  const count = (map: Map<string, Set<string>>) => new Set([...map.values()].flatMap((entries) => [...entries])).size;
+  if (count(next) < count(old)) return "Path repair must keep distinct workflow outputs. Choose a separate path for each artifact.";
+  const revised = new Map(after.steps.map((step) => [step.id, step]));
+  for (const step of before.steps) {
+    if (old.get(step.id)!.size > (next.get(step.id)?.size ?? 0)) {
+      return `Path repair must keep the distinct outputs of step "${step.id}".`;
+    }
+    const previousInputs = names(step.inputs);
+    const revisedInputs = names(revised.get(step.id)?.inputs);
+    for (const producer of step.needs ?? []) {
+      const transfers = (files: Set<string> | undefined, inputs: Set<string>) => [...(files ?? [])].filter((name) => inputs.has(name)).length;
+      if (transfers(old.get(producer), previousInputs) > transfers(next.get(producer), revisedInputs)) {
+        return `Path repair must keep the handoffs from "${producer}" to "${step.id}".`;
+      }
+    }
+  }
+}
+
 export async function workflowPathEditError(before: SquadManifest, after: SquadManifest): Promise<string | undefined> {
   const folderError = await workflowPathMoveError(before, after);
   if (folderError) return folderError;
@@ -79,6 +103,7 @@ export async function workflowPathEditError(before: SquadManifest, after: SquadM
 export async function workflowPathRepairError(
   saved: SquadManifest, submitted: SquadManifest, repair: ReturnType<typeof planWorkflowPathRepair>,
 ): Promise<string | undefined> {
+  if (repair.error) return repair.error;
   if (!repair.rewrites) return "No temporary workflow paths were found.";
   const folderError = await workflowPathMoveError(submitted, repair.manifest) ?? await workflowPathMoveError(saved, repair.manifest);
   if (folderError) return folderError;

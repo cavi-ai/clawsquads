@@ -2,6 +2,7 @@ import type { WorkboardPort } from "../host/host-port.js";
 import { listWorkflows, type SquadManifest } from "../manifest/squad-manifest.js";
 import { failureText } from "../values.js";
 import { readDirectRunCheckpoints } from "./direct/direct-state.js";
+import { langGraphCheckpointPath, langGraphRevision, loadLangGraphCheckpoint } from "./adapters/langgraph-checkpoints.js";
 import { isDirectWorkflowCard, workflowHandoffLink } from "./workflow-card-link.js";
 import { workflowContextChanged } from "./workflow-revision.js";
 import {
@@ -88,12 +89,12 @@ export function conflictingWorkflow(
   return undefined;
 }
 
-/** Only replacing or removing a saved workflow needs live board, Direct, and Lobster checks. */
+/** Only replacing or removing a saved workflow needs board and checkpoint checks. */
 export async function guardWorkflowEdit(
   current: SquadManifest,
   next: SquadManifest,
   workboard?: Pick<WorkboardPort, "listCards">,
-  options?: { directStateDir?: string; lobsterStateDir?: string; now?: number },
+  options?: { directStateDir?: string; lobsterStateDir?: string; langGraphStateDir?: string; now?: number },
 ): Promise<void> {
   const changes = changedWorkflowRevisions(current, next);
   if (!changes.size) return;
@@ -112,6 +113,13 @@ export async function guardWorkflowEdit(
   for (const [workflowId, target] of changes) {
     const lobsterConflict = await openLobsterRunConflict(options?.lobsterStateDir, current.id, workflowId, target);
     if (lobsterConflict) throw new WorkflowEditError(lobsterConflict);
+    const file = langGraphCheckpointPath(current.id, workflowId, options?.langGraphStateDir);
+    const saved = await loadLangGraphCheckpoint(file);
+    if (saved && !saved.closed) {
+      const replacement = listWorkflows(next).find((entry) => entry.id === workflowId);
+      if (target && replacement && saved.revision === langGraphRevision(next, replacement)) continue;
+      throw new WorkflowEditError(`Resolve the pending LangGraph run of ${workflowId} before changing this workflow.`);
+    }
   }
   const board = await workboard?.listCards(current.id, { snapshot: true, includeArchived: true });
   if (!board?.ok) throw new WorkflowEditError("Cannot verify active workflow runs. " + (board ? failureText(board) : "Workboard unavailable."));

@@ -18,7 +18,8 @@ import type {
   WorkflowEngineValidation,
 } from "../engine-adapter.js";
 import { asRecord, fail, type Failure } from "../../values.js";
-import { withWriteLock } from "../../memory/fact-file.js";
+import { withWorkflowRunLock } from "../workflow-run.js";
+import { workflowStartConflict } from "../workflow-revision.js";
 import { langGraphCheckpointPath, langGraphRevision, loadLangGraphCheckpoint, saveLangGraphCheckpoint } from "./langgraph-checkpoints.js";
 
 export type LangGraphNodeSpec = {
@@ -453,7 +454,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
 
     try {
       const file = langGraphCheckpointPath(ctx.manifest.id, ctx.workflow.id, ctx.stateDir);
-      return await withWriteLock(file, async (): Promise<WorkflowEngineRunResult> => {
+      return await withWorkflowRunLock(ctx.manifest.id, ctx.workflow.id, async (): Promise<WorkflowEngineRunResult> => {
+        const conflict = await workflowStartConflict(ctx.manifest, ctx.manifestPath ?? ctx.panelDeps?.manifestPath);
+        if (conflict) return { ok: false, engine: "langgraph", errors: [conflict] };
         const existing = await loadLangGraphCheckpoint(file);
         const options = requestOptions(ctx, env);
         const endpointKey = endpointIdentity(endpoint.url!);
@@ -571,7 +574,9 @@ export const langGraphEngineAdapter: WorkflowEngineAdapter = {
 
     try {
       const file = langGraphCheckpointPath(ctx.manifest.id, ctx.workflow.id, ctx.stateDir);
-      return await withWriteLock(file, async (): Promise<WorkflowEngineRunResult> => {
+      return await withWorkflowRunLock(ctx.manifest.id, ctx.workflow.id, async (): Promise<WorkflowEngineRunResult> => {
+        const conflict = await workflowStartConflict(ctx.manifest, ctx.manifestPath ?? ctx.panelDeps?.manifestPath);
+        if (conflict) return { ok: false, engine: "langgraph", errors: [conflict] };
         const saved = await loadLangGraphCheckpoint(file);
         const revision = langGraphRevision(ctx.manifest, ctx.workflow);
         if (saved?.closed && saved.threadId === threadId) {

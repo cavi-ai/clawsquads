@@ -244,6 +244,11 @@ describe("proposal upgrades and UI polish", () => {
     expect(html).toContain("Loadout: open → 1 tool");
     expect(html).toContain("Deny: 0 → 2");
     expect(html).toContain('<details class="prop-full-roster"><summary>View full proposed roster &amp; profiles</summary>');
+    expect(html).toContain("Runtime lane · bobby-browser__*");
+    expect(html).not.toContain("Dedicated agent · bobby-browser__*");
+    const backed = makeUpgradeProposal();
+    backed.squad.ephemerals[0]!.isolation = "backing";
+    expect(tab.proposalCardMarkup(backed, false)).toContain("Dedicated agent · bobby-browser__*");
     expect(html).toContain("Approve upgrade");
     expect(html).toContain("Edit plan");
     expect(html).toContain(">Reject</button>");

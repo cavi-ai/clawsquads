@@ -15,8 +15,8 @@ import { confirmDanger } from "./11c-danger-confirm.js";
 import { poll, render } from "../drawers/12-first-drawer-control.js";
 import { go } from "./13b-on-browse-click.js";
 import { ensureWorkshop } from "../views/16-workshop.js";
-function openResumedWorkflowProposal(outcome) {
-  applyProposedWorkflowDraft(outcome.proposal, { sourceRevision: outcome.sourceRevision });
+function openResumedWorkflowProposal(outcome, repairPaths) {
+  applyProposedWorkflowDraft(outcome.proposal, { sourceRevision: outcome.sourceRevision, repairPaths: repairPaths });
   state.workflowSessionKey = outcome.sessionKey || "";
   clearErrors();
   go("#workflows/add=workflow");
@@ -175,7 +175,7 @@ export async function resumeJob() {
     if (outcome.remainingWorkflowIds && outcome.remainingWorkflowIds.length) {
       toast("Prepared path repair for " + (outcome.proposal.name || outcome.proposal.id) + ". " + outcome.remainingWorkflowIds.length + " more workflow(s) still need repair.", "ok");
     }
-    openResumedWorkflowProposal(outcome);
+    openResumedWorkflowProposal(outcome, true);
     return;
   } else if (action === "workflow-refine" && outcome.proposal) {
     state.workflowEditing = args.editing === true;

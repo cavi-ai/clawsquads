@@ -43,6 +43,7 @@ Other codes cover OpenShell binds, handoff channels, shared scope, worker tools 
 | Symptom | Cause and fix |
 | --- | --- |
 | `pnpm sync:local` exits non-zero and reports the Gateway is busy | Nothing was installed. Run it again when the Gateway is idle |
+| `could not verify the live plugin build` | Installation finished, but the Gateway did not confirm the staged build. Compare `openclaw clawsquads version` with `build` from `openclaw gateway call clawsquads.squad.status --json` |
 | Provisioning stops with an OpenShell error | OpenClaw could not load the plugin or verify the Gateway. Run `openclaw plugins inspect openshell --runtime --json` |
 | A plugin update needs a newer Gateway API | Install the OpenShell release that matches your OpenClaw version, for example `@openclaw/openshell-sandbox@2026.12.15` on OpenClaw 2026.12.15 |
 | `init` refuses to write | The doctor reported errors. Fix them, or pass `--force` to write anyway |
