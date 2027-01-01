@@ -18,7 +18,7 @@ import type { GatewayRpcCaller } from "../../runners/gateway-rpc.js";
 import { SquadToolError } from "../../workboard/squad-tool-context.js";
 import { resolveProvisioning } from "./squad-provisioning.js";
 import { buildSquadPlan } from "./squad-plan.js";
-import { evaluateProposal, squadManifestPathFor, type SquadProposal, type SquadProposalMode } from "../proposals/squad-proposals.js";
+import { evaluateProposal, proposalReviewDigest, squadManifestPathFor, type ProposalSquad, type SquadProposal, type SquadProposalMode } from "../proposals/squad-proposals.js";
 import { applySkillInstalled, systemAgentAccess, systemAgentId, systemAgentTurn } from "../system-agent.js";
 import { clipText } from "../../values.js";
 
@@ -65,15 +65,11 @@ type Approval = {
   proposalId: string;
   squadId: string;
   mode: SquadProposalMode;
-  digest: string;
-  manifest: SquadManifest;
+  review: string;
   isolationDigest: string;
   templateWarnings?: string[];
   expiresAt: number;
 };
-
-const digestOf = (proposal: SquadProposal): string =>
-  createHash("sha256").update(JSON.stringify([proposal.goal, proposal.squad])).digest("hex");
 
 /** Agent-written text on one line, so it cannot pass for a section of the prompt. */
 const oneLine = (text: string, max: number): string => text.replace(/\s+/g, " ").trim().slice(0, max);
@@ -198,6 +194,20 @@ function systemCallerRefusal(hostConfig: unknown, agentId: string | undefined): 
   return undefined;
 }
 
+function isLocalProposal(squad: Pick<ProposalSquad, "modelRouting">, installed?: SquadManifest | null): boolean {
+  return installed?.modelRouting === "local-only" || squad.modelRouting === "local-only";
+}
+
+function panelOnlyRefusal(squad: Pick<ProposalSquad, "modelRouting" | "ephemerals"> | SquadManifest, installed?: SquadManifest | null): string | undefined {
+  if (isLocalProposal(squad, installed)) {
+    return "Approve local-only squad proposals directly in the ClawSquads tab.";
+  }
+  if ((squad.ephemerals ?? installed?.ephemerals)?.some((profile) => hasEphemeralBacking(profile as SquadManifest["ephemerals"][number]))) {
+    return "Review and approve persistent backing agent IDs directly in the ClawSquads tab.";
+  }
+  return undefined;
+}
+
 async function readTemplateWarnings(deps: SquadApplyDeps, manifestPath: string, manifest: SquadManifest): Promise<string[] | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<undefined>((resolve) => {
@@ -234,25 +244,20 @@ async function prepareApplyApproval(
   if (!id) return blockToolCall("squad_apply needs proposalId");
   const proposal = await deps.proposals.proposals.get(id);
   if (!proposal) return blockToolCall(`No pending squad proposal ${JSON.stringify(id.slice(0, 80))}.`);
-  if (proposal.squad.ephemerals?.some((profile) => hasEphemeralBacking(profile as SquadManifest["ephemerals"][number]))) {
-    return blockToolCall("Review and approve persistent backing agent IDs directly in the ClawSquads tab.");
-  }
-  if (proposal.squad.modelRouting === "local-only") {
-    return blockToolCall("Approve local-only squad proposals directly in the ClawSquads tab.");
-  }
   const evaluation = await evaluateProposal(proposal.squad, {
     registry: deps.proposals.registry,
     allowResume: true,
     hostConfig,
   });
   const manifest = evaluation.manifest;
+  const restriction = panelOnlyRefusal(manifest ?? proposal.squad, evaluation.existing?.manifest);
+  if (restriction) return blockToolCall(restriction);
   if (evaluation.errors.length || !manifest) {
     return blockToolCall(
       [`Proposal ${id} cannot be applied until these errors are fixed:`, ...evaluation.errors.map((issue) => `- ${issue.code}: ${issue.message}`)].join("\n"),
     );
   }
-  const existingEntry = evaluation.mode === "upgrade" ? deps.proposals.registry.get(proposal.squad.id) : undefined;
-  const manifestPath = existingEntry?.path ?? squadManifestPathFor(deps.proposals.registry, proposal.squad.id);
+  const manifestPath = evaluation.existing?.path ?? squadManifestPathFor(deps.proposals.registry, proposal.squad.id);
   const review = configReview(manifest, manifestPath, hostConfig);
   const warnings = await readTemplateWarnings(deps, manifestPath, manifest);
   const prompt = promptText(proposal, manifest, review.text, warnings, evaluation.mode);
@@ -281,8 +286,7 @@ async function prepareApplyApproval(
           proposalId: id,
           squadId: proposal.squad.id,
           mode: evaluation.mode,
-          digest: digestOf(proposal),
-          manifest,
+          review: proposalReviewDigest(proposal, evaluation, manifestPath),
           isolationDigest: review.digest,
           ...(prompt.templateWarnings ? { templateWarnings: prompt.templateWarnings } : {}),
           expiresAt: now() + APPROVAL_MS,
@@ -299,7 +303,7 @@ async function applyApprovedProposal(
   id: string,
   approval: Approval,
 ): Promise<PanelActionResult> {
-  const { registry, run } = deps.proposals;
+  const { run } = deps.proposals;
   const busy = deps.proposals.liveSwapRefusal ?? (() => liveSwapRefusal(run));
   for (let check = 1; check < IDLE_CHECKS && (await busy()); check += 1) await sleep(IDLE_WAIT_MS);
   const refusal = systemCallerRefusal(deps.readHostConfig(), approval.agentId);
@@ -307,16 +311,16 @@ async function applyApprovedProposal(
   return runSquadProposalAction({
     ...deps.proposals, hostConfig: deps.readHostConfig, proposalOutcome: deps.notifications?.outcome ?? deps.proposals.proposalOutcome,
   }, "squad-proposal-approve", { id, confirm: true }, {
-    refusal: (proposal) => {
-      if (digestOf(proposal) !== approval.digest) return `proposal ${id} changed after it was approved`;
+    review: approval.review,
+    refusal: (manifest, manifestPath, current) => {
       if (approval.expiresAt <= now()) return "The approval expired before provisioning.";
-      const manifestPath = approval.mode === "upgrade"
-        ? (registry.get(proposal.squad.id)?.path ?? squadManifestPathFor(registry, proposal.squad.id))
-        : squadManifestPathFor(registry, proposal.squad.id);
-      if (configReview(approval.manifest, manifestPath, deps.readHostConfig()).digest !== approval.isolationDigest) {
+      const restriction = panelOnlyRefusal(manifest, current);
+      if (restriction) return restriction;
+      const hostConfig = deps.readHostConfig();
+      if (configReview(manifest, manifestPath, hostConfig).digest !== approval.isolationDigest) {
         return "Gateway isolation settings changed after approval. Review the plan again.";
       }
-      return systemCallerRefusal(deps.readHostConfig(), approval.agentId);
+      return systemCallerRefusal(hostConfig, approval.agentId);
     },
     templateWarnings: approval.templateWarnings,
   });
@@ -403,14 +407,15 @@ export function registerSquadApplyTool(api: OpenClawPluginApi, deps: SquadApplyD
     async handOff(input) {
       const proposal = await store.get(input.proposalId);
       if (!proposal || proposal.squad.id !== input.squadId || proposal.proposedBy !== input.proposedBy) return undefined;
-      const local = proposal.squad.modelRouting === "local-only";
+      const installed = () => deps.proposals.registry.get(proposal.squad.id)?.manifest;
+      const local = isLocalProposal(proposal.squad, installed());
       await deps.notifications?.proposal({ agentId: input.proposedBy, sessionKey: input.sessionKey, sessionId: input.sessionId }, proposal.id, proposal.squad.id, local);
-      if (local || proposal.squad.ephemerals?.some((p) => hasEphemeralBacking(p as SquadManifest["ephemerals"][number]))) return undefined;
       const hostConfig = deps.readHostConfig();
       const agentId = systemAgentId(hostConfig);
       if (!agentId || agentId === input.proposedBy || !systemAgentAccess(hostConfig, agentId).ready) return undefined;
       const workspace = deps.workspaceFor(agentId);
       if (!workspace || !(await applySkillInstalled(workspace))) return undefined;
+      if (panelOnlyRefusal(proposal.squad, installed())) return undefined;
       track(systemAgentTurn(run, { agentId, squadId: input.squadId, message: handoffMessage(input), callGateway: deps.callGateway }).then((turn) => {
         if (turn.code !== 0) deps.logger?.warn?.(`clawsquads: the system agent's turn for proposal ${input.proposalId} failed: ${commandErrorMessage(turn)}`);
       }));

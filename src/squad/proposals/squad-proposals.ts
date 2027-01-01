@@ -16,6 +16,7 @@ import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import { asRecord } from "../../values.js";
 import { SQUAD_VERSION_PATTERN } from "../../manifest/squad-version.js";
 import { applyManifestEdit } from "../../manifest/manifest-write.js";
+import { manifestDigest, manifestReadDigest } from "../../manifest/squad-manifest-file.js";
 import { buildDoctorContext, probeProjectDirs, probeWorkflowDirs, runSquadDoctor } from "../health/squad-doctor.js";
 import type { DoctorContext } from "../squad-method.js";
 import {
@@ -42,7 +43,7 @@ import {
   type SquadProposalMode,
   type SquadUpgradeDiff,
 } from "./squad-proposal-upgrade.js";
-import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
+import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadEntry, type SquadRegistry } from "../squad-registry.js";
 
 export const SQUAD_PROPOSALS_MAX = 20;
 export const MAX_PROPOSAL_EPHEMERALS = 32;
@@ -250,6 +251,7 @@ export type SquadProposalView = Omit<SquadProposal, "status"> & {
   mode: SquadProposalMode;
   doctor: ProposalDoctor;
   upgradeDiff?: SquadUpgradeDiff;
+  effectiveSandbox?: Pick<SquadManifest["sandbox"], "enabled" | "backend">;
 };
 export {
   proposalManifestObject,
@@ -296,11 +298,21 @@ export function squadManifestPathFor(registry: Pick<SquadRegistry, "squadsDir">,
 
 export type ProposalEvaluation = ProposalDoctor & {
   mode: SquadProposalMode;
+  existing?: SquadEntry;
   manifest?: SquadManifest;
   manifestObject?: unknown;
   resumeSaved?: boolean;
   upgradeDiff?: SquadUpgradeDiff;
+  effectiveSandbox?: SquadProposalView["effectiveSandbox"];
 };
+
+export function proposalReviewDigest(proposal: SquadProposal, evaluation: ProposalEvaluation, manifestPath: string): string {
+  const current = evaluation.existing?.manifest;
+  return manifestDigest(JSON.stringify([
+    proposal.id, proposal.goal, proposal.squad, evaluation.mode, manifestPath,
+    current && manifestReadDigest(current), evaluation.manifest, evaluation.upgradeDiff,
+  ]));
+}
 
 /** The manifest the proposal would create or upgrade, parsed and run through the doctor rule table. Writes nothing. */
 export async function evaluateProposal(
@@ -343,9 +355,11 @@ export async function evaluateProposal(
     errors.push({ code: "squad-exists", message: `a squad ${JSON.stringify(squad.id)} already exists` });
   }
   if (!parsed.ok) {
-    return { mode, errors: [...errors, ...parsed.errors.map((message) => ({ code: "manifest", message }))], warnings, manifestObject };
+    return { mode, existing, errors: [...errors, ...parsed.errors.map((message) => ({ code: "manifest", message }))], warnings, manifestObject };
   }
-  const upgradeDiff = isUpgrade && existing?.manifest ? computeSquadUpgradeDiff(existing.manifest, parsed.manifest) : undefined;
+  const upgradeDiff = isUpgrade && existing?.manifest
+    ? computeSquadUpgradeDiff(existing.manifest, parsed.manifest, deps.hostConfig)
+    : undefined;
   try {
     const reserved = new Set(readReservedLaneModels().map(laneModelKey));
     for (const entry of parsed.manifest.ephemerals) {
@@ -422,11 +436,13 @@ export async function evaluateProposal(
   }
   return {
     mode,
+    existing,
     errors,
     warnings,
     manifest: parsed.manifest,
     manifestObject,
     resumeSaved,
+    effectiveSandbox: { enabled: parsed.manifest.sandbox.enabled, backend: parsed.manifest.sandbox.backend },
     ...(upgradeDiff ? { upgradeDiff } : {}),
   };
 }
@@ -573,7 +589,7 @@ export async function viewSquadProposals(
   const pending = await store.list();
   const hostContext = deps.run && pending.length ? await buildDoctorContext(deps.run, { hostConfig: deps.hostConfig }) : undefined;
   for (const proposal of pending) {
-    const { errors, warnings, mode, upgradeDiff } = await evaluateProposal(proposal.squad, {
+    const { errors, warnings, mode, upgradeDiff, effectiveSandbox } = await evaluateProposal(proposal.squad, {
       registry: deps.registry,
       hostContext,
       allowResume: true,
@@ -587,6 +603,7 @@ export async function viewSquadProposals(
       squad: proposal.squad,
       mode,
       ...(upgradeDiff ? { upgradeDiff } : {}),
+      ...(effectiveSandbox ? { effectiveSandbox } : {}),
       doctor: { errors, warnings },
       status: "pending",
     });

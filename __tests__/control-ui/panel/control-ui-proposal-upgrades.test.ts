@@ -62,6 +62,7 @@ function makeUpgradeProposal(overrides: Record<string, unknown> = {}) {
     createdAt: "2026-12-20T10:00:00.000Z",
     proposedBy: "scout",
     mode: "upgrade",
+    effectiveSandbox: { enabled: true, backend: "docker" },
     goal: "Tighten browser-ops tool loadout and update scout model.",
     squad: {
       id: "alpha-ops",
@@ -247,10 +248,19 @@ describe("proposal upgrades and UI polish", () => {
     expect(html).toContain("Edit plan");
     expect(html).toContain(">Reject</button>");
 
-    const noDiffProp = makeUpgradeProposal({ upgradeDiff: undefined });
-    const fallbackHtml = tab.proposalCardMarkup(noDiffProp, false);
-    expect(fallbackHtml).toContain("What changes");
-    expect(fallbackHtml).toContain("Model: openai/gpt-old → openai/gpt-dead");
+    expect(html).toContain("Docker sandbox");
+    expect(tab.proposalEditorMarkup(prop, prop.squad, false)).toContain('<option value="docker" selected>Docker</option>');
+
+    const collision = makeUpgradeProposal({
+      mode: "create", upgradeDiff: undefined,
+      doctor: { errors: [{ code: "squad-exists", message: "A squad with this ID already exists" }], warnings: [] },
+    });
+    tab.state.proposals = [collision];
+    expect(tab.renderProposalsMarkup("fight")).toBe("");
+    const collisionHtml = tab.renderProposalsMarkup("create");
+    expect(collisionHtml).toContain("A squad with this ID already exists");
+    expect(collisionHtml).toContain('data-prop-approve="prop-alpha-1" disabled');
+    expect(collisionHtml).not.toContain("What changes");
 
     const asked: unknown[] = [];
     const fn = tabFn("state", "SNAPSHOT", "confirmDanger", "rejectProposal", "return askRejectProposal;")(

@@ -1,6 +1,8 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { configuredAgentModel } from "../../host/catalog/model-catalog.js";
+import { agentEntry } from "../../host/host-sandbox.js";
 import {
   listFirstClassMembers,
   listWorkflows,
@@ -31,6 +33,7 @@ export type SquadMemberDiff = {
   change: "added" | "updated" | "removed";
   beforeModel?: string;
   afterModel?: string;
+  retainedModel?: string;
   fields: string[];
 };
 
@@ -268,7 +271,7 @@ const toolAllowCount = (tools?: { allow?: readonly string[] }): number | undefin
 const toolDenyCount = (tools?: { deny?: readonly string[] }): number | undefined =>
   tools?.deny?.length ? tools.deny.length : undefined;
 
-export function computeSquadUpgradeDiff(current: SquadManifest, next: SquadManifest): SquadUpgradeDiff {
+export function computeSquadUpgradeDiff(current: SquadManifest, next: SquadManifest, hostConfig?: unknown): SquadUpgradeDiff {
   const settingsChanged: string[] = [];
   if (current.name !== next.name) settingsChanged.push("name");
   if (current.version !== next.version) settingsChanged.push("version");
@@ -300,12 +303,16 @@ export function computeSquadUpgradeDiff(current: SquadManifest, next: SquadManif
       continue;
     }
     const name = after.identity?.name ?? before.identity?.name;
+    const hostModel = fields.includes("model") && next.modelRouting !== "local-only" && agentEntry(hostConfig, id)
+      ? configuredAgentModel(hostConfig, id)
+      : undefined;
     members.push({
       id,
       ...(name ? { name } : {}),
       change: "updated",
       ...(before.model ? { beforeModel: before.model } : {}),
       ...(after.model ? { afterModel: after.model } : {}),
+      ...(hostModel && hostModel !== after.model ? { retainedModel: hostModel } : {}),
       fields,
     });
   }

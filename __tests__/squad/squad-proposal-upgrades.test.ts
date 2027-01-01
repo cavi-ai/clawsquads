@@ -55,7 +55,6 @@ async function seedSquad(
     sharedDir,
     privateRoot,
     sharedMount: "/squad",
-    workflowsDir: path.join(root, id, "workflows"),
     ui: { skin: "studio-dark", dashboards: ["overview"], namingTheme: "arcade" },
     sandbox: { enabled: true, backend: "docker", image: "node:22-slim", network: "none" },
     budget: { tokens: 100_000, period: "day" },
@@ -237,6 +236,9 @@ const upgradeProposal = (overrides: Record<string, unknown> = {}) => ({
 describe("evaluateProposal upgrade vs collision invariant", () => {
   it("switches to upgrade mode for same coordinator, preserves manifest-only fields, clears omitted ones, and computes diff", async () => {
     const w = await upgradeWorld();
+    const workflowsDir = await fs.mkdtemp(path.join(os.homedir(), ".clawsquads-workflows-"));
+    roots.push(workflowsDir);
+    await seedSquad(w.squadsDir, w.root, "studio-lab", { workflowsDir });
     const res = await evaluateProposal(upgradeProposal().squad as never, {
       registry: w.registry,
       run: w.run,
@@ -249,7 +251,7 @@ describe("evaluateProposal upgrade vs collision invariant", () => {
     // Preserved top-level immutable and unproposed fields
     expect(m.sharedDir).toBe(path.join(w.root, "studio-lab", "shared"));
     expect(m.privateRoot).toBe(path.join(w.root, "studio-lab", "private"));
-    expect(m.workflowsDir).toBe(path.join(w.root, "studio-lab", "workflows"));
+    expect(m.workflowsDir).toBe(workflowsDir);
     expect(m.ui).toEqual({ skin: "studio-dark", dashboards: ["overview"], namingTheme: "arcade" });
     expect(m.sandbox).toEqual({ enabled: true, backend: "docker", image: "node:22-slim", network: "none" });
     expect(m.budget).toEqual({ tokens: 100_000, period: "day" });
@@ -442,6 +444,8 @@ describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () =>
 
   it("squad-proposal-approve plans, writes manifest atomically with history, provisions, resolves, and retries cleanly", async () => {
     const w = await upgradeWorld();
+    Object.assign(w.draft.agents.entries, { "studio-lab-brick": { model: "acme/one" } });
+    const deps = { ...w.deps, hostConfig: () => w.draft };
     const stored = await w.store.put(
       upgradeProposal({
         specialists: [
@@ -452,11 +456,16 @@ describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () =>
       "main",
     );
 
-    const planned = await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id, confirm: false });
+    const planned = await runSquadProposalAction(deps, "squad-proposal-approve", { id: stored.id, confirm: false });
+    if (!planned.ok) throw new Error(planned.errors.join("\n"));
     expect(planned).toMatchObject({
       ok: true,
       mode: "upgrade",
-      upgradeDiff: { hasChanges: true, settingsChanged: ["name", "version"] },
+      upgradeDiff: {
+        hasChanges: true,
+        settingsChanged: ["name", "version"],
+        members: expect.arrayContaining([expect.objectContaining({ id: "studio-lab-brick", afterModel: "acme/two", retainedModel: "acme/one" })]),
+      },
       plan: { members: expect.any(Array) },
     });
 
@@ -468,10 +477,11 @@ describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () =>
         stamp: undefined,
       }),
     };
-    const failingDeps: SquadProposalActionDeps = { ...w.deps, squadUp: failOnce };
+    const failingDeps: SquadProposalActionDeps = { ...deps, squadUp: failOnce };
     const firstAttempt = await runSquadProposalAction(failingDeps, "squad-proposal-approve", {
       id: stored.id,
       confirm: true,
+      proposalReview: planned.proposalReview,
       acknowledgeTemplateRisk: true,
     });
     expect(firstAttempt).toMatchObject({
@@ -481,9 +491,12 @@ describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () =>
     expect(await w.store.get(stored.id)).toBeDefined();
 
     // Retry succeeds via resumeSaved
-    const secondAttempt = await runSquadProposalAction(w.deps, "squad-proposal-approve", {
+    const retry = await runSquadProposalAction(deps, "squad-proposal-approve", { id: stored.id });
+    if (!retry.ok) throw new Error(retry.errors.join("\n"));
+    const secondAttempt = await runSquadProposalAction(deps, "squad-proposal-approve", {
       id: stored.id,
       confirm: true,
+      proposalReview: retry.proposalReview,
       acknowledgeTemplateRisk: true,
     });
     expect(secondAttempt).toEqual(
@@ -502,9 +515,35 @@ describe("squad-proposal-update & squad-proposal-approve in upgrade mode", () =>
     expect(saved.name).toBe("Studio Lab v2");
     expect(saved.version).toBe("1.1.0");
     expect(saved.coordinator.model).toBeUndefined();
+    expect(saved.specialists[0].model).toBe("acme/two");
+    expect(w.draft.agents.entries).toMatchObject({ "studio-lab-brick": { model: "acme/one" } });
     const history = await listManifestHistory(manifestPath);
     expect(history.current?.actor).toBe("proposal-approve");
     expect(history.revisions.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("preserves a manifest edit made during provisioning planning", async () => {
+    const w = await upgradeWorld();
+    const stored = await w.store.put(upgradeProposal() as never, "main");
+    const planned = await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id });
+    if (!planned.ok) throw new Error(planned.errors.join("\n"));
+    const deps = {
+      ...w.deps,
+      squadUp: {
+        ...w.squadUp,
+        async plan(...args: Parameters<SquadUpOps["plan"]>) {
+          const plan = await w.squadUp.plan(...args);
+          await seedSquad(w.squadsDir, w.root, "studio-lab", { name: "Studio Lab Operations" });
+          return plan;
+        },
+      },
+    };
+    const result = await runSquadProposalAction(deps, "squad-proposal-approve", {
+      id: stored.id, confirm: true, proposalReview: planned.proposalReview, acknowledgeTemplateRisk: true,
+    });
+    expect(result).toMatchObject({ ok: false, reviewRequired: true });
+    expect(w.registry.get("studio-lab")?.manifest?.name).toBe("Studio Lab Operations");
+    expect(await w.store.get(stored.id)).toBeDefined();
   });
 
   it("refuses upgrading an unmanaged (external) squad directory", async () => {
@@ -542,7 +581,7 @@ describe("squad_propose and squad_apply upgrade UX", () => {
     });
   });
 
-  it("squad_apply prompts with Upgrade squad title/closing and upgrades on turn end", async () => {
+  it.each([false, true])("squad_apply verifies the reviewed revision on turn end (manifest edited: %s)", async (edited) => {
     const w = await upgradeWorld();
     const hostConfig = { agents: { defaults: { systemAgent: { agentId: "ops" } } } };
     const opsWorkspace = path.join(w.root, "ops-workspace");
@@ -611,8 +650,15 @@ describe("squad_propose and squad_apply upgrade UX", () => {
     expect(execRes.content[0]!.text).toContain("ClawSquads upgrades squad studio-lab");
     expect(execRes.details.mode).toBe("upgrade");
 
+    if (edited) await seedSquad(w.squadsDir, w.root, "studio-lab", { name: "Studio Lab Operations" });
     handlers.agent_end!({ success: true, messages: [] }, { agentId: "ops", sessionKey, runId: "run-1" });
     await apply.idle();
-    expect(agentTurns[0]).toContain(`ClawSquads: squad studio-lab was upgraded from proposal ${stored.id}.`);
+    if (edited) {
+      expect(agentTurns[0]).toContain("changed after it was approved");
+      expect(w.registry.get("studio-lab")?.manifest?.name).toBe("Studio Lab Operations");
+      expect(await w.store.get(stored.id)).toBeDefined();
+    } else {
+      expect(agentTurns[0]).toContain(`ClawSquads: squad studio-lab was upgraded from proposal ${stored.id}.`);
+    }
   });
 });

@@ -414,21 +414,20 @@ describe("the standing guide for an agent with no squad_propose", () => {
       }
       return { code: 0, stdout: "{}", stderr: "" };
     };
-    const result = await runSquadProposalAction(
-      {
-        proposals: w.store,
-        registry: w.deps.registry,
-        run,
-        hostConfig: () => hostConfig,
-        liveSwapRefusal: async () => undefined,
-        squadUp: {
-          plan: async () => ({ agents: [], missing: [], toCreate: [], toUpdate: [] }) as never,
-          run: async () => ({ result: { ok: true, installed: [], installedComplete: true, written: [], unwritten: [], missing: [], orphaned: [] } as never }),
-        },
+    const deps = {
+      proposals: w.store,
+      registry: w.deps.registry,
+      run,
+      hostConfig: () => hostConfig,
+      liveSwapRefusal: async () => undefined,
+      squadUp: {
+        plan: async () => ({ agents: [], missing: [], toCreate: [], toUpdate: [] }) as never,
+        run: async () => ({ result: { ok: true, installed: [], installedComplete: true, written: [], unwritten: [], missing: [], orphaned: [] } as never }),
       },
-      "squad-proposal-approve",
-      { id: stored.id, confirm: true },
-    );
+    };
+    const preview = await runSquadProposalAction(deps, "squad-proposal-approve", { id: stored.id });
+    if (!preview.ok) throw new Error(preview.errors.join("\n"));
+    const result = await runSquadProposalAction(deps, "squad-proposal-approve", { id: stored.id, confirm: true, proposalReview: preview.proposalReview });
     expect(result).toEqual(expect.objectContaining({ ok: true, squad: "local-crew", served: true }));
     expect(w.deps.registry.get("local-crew")?.manifest?.modelRouting).toBe("local-only");
   });

@@ -93,6 +93,14 @@ describe("card brief progressive disclosure and embedded JSON formatting", () =>
     expect(mdHtml).toContain('<pre class="lib-code">{not valid json</pre>');
   });
 
+  it("renders a standalone long fenced brief as code when it contains labeled fields", () => {
+    const { renderBriefBody } = load();
+    const yaml = ["Name: Workspace audit", "Owner: Planner", "Notes: " + "Check each workspace for the expected files. ".repeat(9).trim()].join("\n");
+    const html = renderBriefBody(["```yaml", yaml, "```"].join("\n"));
+    expect(html).toContain('<pre class="lib-code">' + yaml + "</pre>");
+    expect(html).not.toContain("<dl");
+  });
+
   it("never slices inside fenced code blocks when folding long markdown briefs", () => {
     const { renderBriefBody } = load();
     const fenced = [

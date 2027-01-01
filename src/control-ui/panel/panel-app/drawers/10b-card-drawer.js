@@ -321,7 +321,7 @@ function renderBriefBody(text) {
   var blocks = splitBriefBlocks(raw);
   if (blocks.length <= 1) {
     if (blocks.length === 1 && blocks[0].type === "json") return renderJsonBrief(blocks[0].parsed);
-    if (raw.length > 360) {
+    if (blocks[0]?.type === "para" && raw.length > 360) {
       var singleLabeled = renderLabeledBrief(raw);
       if (singleLabeled) return singleLabeled;
     }

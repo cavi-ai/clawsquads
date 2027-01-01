@@ -8,12 +8,13 @@ import { disbandSquad, managedSquadDir } from "../squad/lifecycle/squad-disband.
 import { resolveMemberScope, resolveSquadMemoryDir } from "../squad/squad-memory.js";
 import { liveSwapRefusal } from "../host/gateway-active-work.js";
 import { planLibrary, type LibraryPlan } from "../library/knowledge-setup.js";
-import { manifestDigest } from "../manifest/squad-manifest-file.js";
+import { manifestDigest, manifestReadDigest, readSquadManifest } from "../manifest/squad-manifest-file.js";
+import { ManifestConflictError } from "../manifest/squad-history.js";
 import { asRecord } from "../values.js";
 import { readHostLibraryConfig, runLibrarySetup } from "../library/library-run.js";
 import { upFailureMessage } from "../squad/lifecycle/squad-up-exec.js";
 import { writeManifestAtomic } from "../manifest/manifest-write.js";
-import { evaluateProposal, parseSquadProposalInput, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
+import { evaluateProposal, parseSquadProposalInput, proposalReviewDigest, squadManifestPathFor, type SquadProposal } from "../squad/proposals/squad-proposals.js";
 import { createSquadFromManifest } from "../squad/lifecycle/create-squad.js";
 import { resolveBoardAdapterId, resolveBoardPort } from "../workboard/adapters/index.js";
 import { buildBoardUpsert } from "../workboard/board-spec.js";
@@ -159,7 +160,14 @@ export const SQUAD_PROPOSAL_ACTIONS: ReadonlySet<string> = new Set([
  * `squad-proposal-reject` marks it rejected.
  */
 const proposalWrites = createKeyedMutex();
-type ApprovedProposal = { refusal: (proposal: SquadProposal) => string | undefined; templateWarnings?: readonly string[] };
+const squadProvisioning = createKeyedMutex();
+type ApprovedProposal = {
+  review: string;
+  refusal: (manifest: SquadManifest, manifestPath: string, current: SquadManifest | null | undefined) => string | undefined;
+  templateWarnings?: readonly string[];
+};
+const changedProposal = (id: string): PanelActionResult =>
+  ({ ok: false, errors: [`proposal ${id} changed after it was approved. Review the current plan again.`], reviewRequired: true });
 
 export async function runSquadProposalAction(deps: SquadProposalActionDeps, action: string, rawArgs: unknown, approved?: ApprovedProposal): Promise<PanelActionResult> {
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
@@ -181,8 +189,6 @@ async function executeSquadProposalAction(
   if (!proposal) {
     return { ok: false, errors: [`no pending squad proposal ${JSON.stringify(id.slice(0, 80))}`], missing: true };
   }
-  const refusal = approved?.refusal(proposal);
-  if (refusal) return { ok: false, errors: [refusal] };
   if (action === "squad-proposal-reject") {
     if (!await deps.proposals.resolve(id, "rejected")) return { ok: false, errors: ["Proposal is no longer pending."], missing: true };
     void deps.proposalOutcome?.(id, `The proposal for squad ${proposal.squad.id} was rejected.`, proposal.squad.modelRouting === "local-only");
@@ -219,11 +225,19 @@ async function executeSquadProposalAction(
         squad: updated.squad,
         mode: evalUpdated.mode,
         ...(evalUpdated.upgradeDiff ? { upgradeDiff: evalUpdated.upgradeDiff } : {}),
+        ...(evalUpdated.effectiveSandbox ? { effectiveSandbox: evalUpdated.effectiveSandbox } : {}),
         doctor: { errors: evalUpdated.errors, warnings: evalUpdated.warnings },
         status: "pending",
       },
     };
   }
+  const approve = () => approveSquadProposal(deps, proposal, args, approved);
+  const squadKey = path.join(deps.registry.squadsDir, proposal.squad.id);
+  return args.confirm === true ? squadProvisioning.runExclusive(squadKey, approve) : approve();
+}
+
+async function approveSquadProposal(deps: SquadProposalActionDeps, proposal: SquadProposal, args: Record<string, unknown>, approved?: ApprovedProposal): Promise<PanelActionResult> {
+  const { id } = proposal;
   const confirm = args.confirm === true;
   if (confirm) {
     const busy = await (deps.liveSwapRefusal ?? (() => liveSwapRefusal(deps.run)))();
@@ -241,24 +255,21 @@ async function executeSquadProposalAction(
   if (evaluation.errors.length || !targetManifest) {
     return { ok: false, errors: evaluation.errors.map((issue) => `${issue.code}: ${issue.message}`) };
   }
-  const existingEntry = evaluation.mode === "upgrade" ? deps.registry.get(targetManifest.id) : undefined;
+  const existingEntry = evaluation.existing;
+  const baseDigest = existingEntry?.manifest ? manifestReadDigest(existingEntry.manifest) : undefined;
   if (evaluation.mode === "upgrade") {
     if (!existingEntry?.manifest || !(await managedSquadDir(deps.registry, targetManifest.id, existingEntry.path))) {
       return { ok: false, errors: ["refusing to upgrade an unmanaged squad directory"] };
     }
   }
   const targetPath = existingEntry ? existingEntry.path : squadManifestPathFor(deps.registry, proposal.squad.id);
+  const proposalReview = proposalReviewDigest(proposal, evaluation, targetPath);
+  const suppliedReview = approved?.review ?? str(args.proposalReview);
+  if (confirm && !suppliedReview) return { ok: false, errors: ["Review the plan before confirming."], reviewRequired: true };
+  if (confirm && suppliedReview !== proposalReview) return changedProposal(id);
   const plan = await deps.squadUp.plan(targetPath, targetManifest);
   if (!confirm) {
-    if (evaluation.mode === "upgrade") {
-      return {
-        ok: true,
-        mode: "upgrade",
-        ...(evaluation.upgradeDiff ? { upgradeDiff: evaluation.upgradeDiff } : {}),
-        plan,
-      };
-    }
-    return { ok: true, plan };
+    return { ok: true, mode: evaluation.mode, upgradeDiff: evaluation.upgradeDiff, proposalReview, plan };
   }
   const review = reviewedBackings(plan, args);
   if (review.error) return { ok: false, errors: [review.error] };
@@ -274,28 +285,32 @@ async function executeSquadProposalAction(
       };
     }
   }
-  if (approved) {
-    const current = await deps.proposals.get(id);
-    if (!current) return { ok: false, errors: [`proposal ${id} is no longer pending`], missing: true };
-    const refusal = approved.refusal(current);
-    if (refusal) return { ok: false, errors: [refusal] };
-  }
+  const current = await deps.proposals.get(id);
+  if (!current) return { ok: false, errors: [`proposal ${id} is no longer pending`], missing: true };
+  if (proposalReviewDigest(current, evaluation, targetPath) !== proposalReview) return changedProposal(id);
+  const refusal = approved?.refusal(targetManifest, targetPath, existingEntry?.manifest);
+  if (refusal) return { ok: false, errors: [refusal] };
   if (evaluation.mode === "upgrade") {
-    if (!evaluation.resumeSaved) {
-      try {
+    if (!baseDigest) return changedProposal(id);
+    try {
+      if (evaluation.resumeSaved) {
+        if (manifestReadDigest(await readSquadManifest(targetPath)) !== baseDigest) return changedProposal(id);
+      } else {
         await writeManifestAtomic(targetPath, targetManifest, {
           actor: "proposal-approve",
           summary: proposal.goal.slice(0, 140),
+          baseDigest,
         });
-      } catch (error) {
-        return { ok: false, errors: [formatErrorMessage(error)] };
+        deps.registry.invalidate();
       }
-      deps.registry.invalidate();
+    } catch (error) {
+      if (error instanceof ManifestConflictError) return changedProposal(id);
+      return { ok: false, errors: [formatErrorMessage(error)] };
     }
     const { result, stamp } = await deps.squadUp.run(targetPath, targetManifest, { acknowledgeTemplateRisk, ...review.approval });
     const failure = upFailureMessage(result);
     if (failure) {
-      return { ok: false, errors: [`squad ${targetManifest.id} upgrade is saved but proposal stays pending for retry; ${failure}`] };
+      return { ok: false, errors: [`squad ${targetManifest.id} upgrade is saved but proposal stays pending for retry; ${failure}`], reviewRequired: true };
     }
     await deps.proposals.resolve(id, "approved");
     void deps.proposalOutcome?.(id, `Squad ${targetManifest.id} was upgraded.`, targetManifest.modelRouting === "local-only");
@@ -319,7 +334,7 @@ async function executeSquadProposalAction(
   const { result, stamp } = await deps.squadUp.run(createdPath, createdManifest, { acknowledgeTemplateRisk, ...review.approval });
   const failure = upFailureMessage(result);
   if (failure) {
-    return { ok: false, errors: [`squad ${createdId} is saved but proposal stays pending for retry; ${failure}`] };
+    return { ok: false, errors: [`squad ${createdId} is saved but proposal stays pending for retry; ${failure}`], reviewRequired: true };
   }
   await deps.proposals.resolve(id, "approved");
   void deps.proposalOutcome?.(id, `Squad ${createdId} was created.`, createdManifest.modelRouting === "local-only");

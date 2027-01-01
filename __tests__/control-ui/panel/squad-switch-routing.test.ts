@@ -133,7 +133,7 @@ describe("squad actions", () => {
 
   it.each(["beta", "gamma"])("validates a proposal for beta whose job returns %s", async (resultSquad) => {
     const tab = squadTab();
-    const up = { proposalId: "proposal-1", squadId: "beta", phase: "plan", plan: {} };
+    const up = { proposalId: "proposal-1", proposalReview: "preview-revision", squadId: "beta", phase: "plan", plan: {} };
     tab.state.up = up;
     tab.toast = () => {};
     tab.announceSquadReady = () => {};
@@ -141,7 +141,7 @@ describe("squad actions", () => {
     tab.fetch = async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         expect(JSON.parse(String(init.body))).toMatchObject({
-          squad: "alpha", action: "squad-proposal-approve", args: { id: "proposal-1", confirm: true },
+          squad: "alpha", action: "squad-proposal-approve", args: { id: "proposal-1", confirm: true, proposalReview: "preview-revision" },
         });
         return { status: 202, json: async () => ({ ok: true, jobId: "start-job" }) };
       }

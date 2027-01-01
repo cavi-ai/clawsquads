@@ -313,12 +313,12 @@ describe("M1 proposal validation, plan context, update, and transactional approv
     expect(updated.ok).toBe(true);
     expect((await store.get(stored.id))?.squad.name).toBe("Renamed Team");
 
-    const approved = await runSquadProposalAction(
-      { proposals: store, registry, run, squadUp },
-      "squad-proposal-approve",
-      { id: stored.id, confirm: true },
-    );
+    const deps = { proposals: store, registry, run, squadUp };
+    const preview = await runSquadProposalAction(deps, "squad-proposal-approve", { id: stored.id });
+    if (!preview.ok) throw new Error(preview.errors.join("\n"));
+    const approved = await runSquadProposalAction(deps, "squad-proposal-approve", { id: stored.id, confirm: true, proposalReview: preview.proposalReview });
     expect(approved.ok).toBe(false);
+    expect(registry.get("retry-team")?.manifest?.name).toBe("Renamed Team");
     expect(await store.get(stored.id)).toBeDefined();
   });
 });

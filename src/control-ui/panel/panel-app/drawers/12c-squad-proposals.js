@@ -8,13 +8,13 @@ import { render } from "./12-first-drawer-control.js";
 import { catalogProposals, faceChip, loadoutLabel, stockForRef } from "./12a-welcome-view.js";
 import { go } from "../core/13b-on-browse-click.js";
 export function isUpgradeProposal(p) {
-  return Boolean(p && (p.mode === "upgrade" || (p.squad && SNAPSHOT && Array.isArray(SNAPSHOT.squads) && SNAPSHOT.squads.some(function (sq) { return sq && sq.id === p.squad.id; }))));
+  return Boolean(p && p.mode === "upgrade");
 }
 export function proposalTargetsCurrentSquad(p) {
-  return Boolean(p && p.squad && SNAPSHOT && SNAPSHOT.configured !== false && SNAPSHOT.squad && p.squad.id === SNAPSHOT.squad.id);
+  return Boolean(isUpgradeProposal(p) && p.squad && SNAPSHOT && SNAPSHOT.configured !== false && SNAPSHOT.squad && p.squad.id === SNAPSHOT.squad.id);
 }
 export function isNewSquadProposal(p) {
-  return Boolean(p && !isUpgradeProposal(p) && !proposalTargetsCurrentSquad(p));
+  return Boolean(p && !isUpgradeProposal(p));
 }
 function proposalMemberLoadout(m) {
   var allow = m.tools && m.tools.allow ? m.tools.allow : [];
@@ -100,88 +100,6 @@ export function proposalExtrasMarkup(squad, policyOnly) {
   }
   return html;
 }
-function proposalSameJson(a, b) {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-}
-function diffItemsById(beforeList, afterList, buildEntry) {
-  var beforeById = Object.create(null);
-  var afterById = Object.create(null);
-  var changes = [];
-  var unchanged = 0;
-  for (var i = 0; i < beforeList.length; i++) beforeById[beforeList[i].id] = beforeList[i];
-  for (var j = 0; j < afterList.length; j++) afterById[afterList[j].id] = afterList[j];
-  for (var a = 0; a < afterList.length; a++) {
-    var next = afterList[a];
-    var prev = beforeById[next.id];
-    var diff = buildEntry(prev, next, prev ? "updated" : "added");
-    if (diff) changes.push(diff);
-    else unchanged++;
-  }
-  for (var b = 0; b < beforeList.length; b++) {
-    if (!afterById[beforeList[b].id]) changes.push(buildEntry(beforeList[b], null, "removed"));
-  }
-  return { changes: changes, unchanged: unchanged };
-}
-function computeClientUpgradeDiff(proposedSquad, currentManifest) {
-  if (!proposedSquad || !currentManifest) return null;
-  var settingsChanged = [];
-  var sandboxKey = function (sb) { return !proposalSandboxEnabled(sb) ? "off" : (sb && sb.backend) || "gateway"; };
-  if ((proposedSquad.name || "") !== (currentManifest.name || "")) settingsChanged.push("name");
-  if ((proposedSquad.theme || "") !== ((currentManifest.ui && currentManifest.ui.namingTheme) || "")) settingsChanged.push("theme");
-  if ((proposedSquad.modelRouting || "current") !== (currentManifest.modelRouting || "current")) settingsChanged.push("modelRouting");
-  if (sandboxKey(proposedSquad.sandbox) !== sandboxKey(currentManifest.sandbox)) settingsChanged.push("sandbox");
-  if (!proposalSameJson(proposedSquad.projects || [], currentManifest.projects || [])) settingsChanged.push("projects");
-  var memDiff = diffItemsById(
-    (currentManifest.coordinator ? [currentManifest.coordinator] : []).concat(currentManifest.specialists || []),
-    (proposedSquad.coordinator ? [proposedSquad.coordinator] : []).concat(proposedSquad.specialists || []),
-    function (prev, next, change) {
-      var item = next || prev;
-      var name = (next && next.name) || (item.identity && item.identity.name) || item.id;
-      if (change !== "updated") return { id: item.id, name: name, change: change, beforeModel: (prev && prev.model) || "", afterModel: (next && next.model) || "", fields: [] };
-      var fields = [];
-      if (name !== ((prev.identity && prev.identity.name) || prev.name || prev.id)) fields.push("name");
-      if ((next.role || "") !== (prev.role || "")) fields.push("role");
-      if ((next.domain || "") !== (prev.domain || "")) fields.push("domain");
-      if ((next.model || "") !== (prev.model || "")) fields.push("model");
-      if ((next.template || "") !== (prev.template || "")) fields.push("template");
-      if (!proposalSameJson(next.tools && next.tools.allow, prev.tools && prev.tools.allow) || !proposalSameJson(next.tools && next.tools.deny, prev.tools && prev.tools.deny)) fields.push("tools");
-      if (!proposalSameJson(next.skills || [], prev.skills || [])) fields.push("skills");
-      if ((next.persona || "") !== (prev.persona || "")) fields.push("persona");
-      return fields.length ? { id: item.id, name: name, change: "updated", beforeModel: prev.model || "", afterModel: next.model || "", fields: fields } : null;
-    },
-  );
-  var profDiff = diffItemsById(currentManifest.ephemerals || [], proposedSquad.ephemerals || [], function (prev, next, change) {
-    var item = next || prev;
-    var name = (next && next.name) || (item.identity && item.identity.name) || item.id;
-    var bAllow = (prev && prev.tools && prev.tools.allow) ? prev.tools.allow.length : 0;
-    var aAllow = (next && next.tools && next.tools.allow) ? next.tools.allow.length : 0;
-    var bDeny = (prev && prev.tools && prev.tools.deny) ? prev.tools.deny.length : 0;
-    var aDeny = (next && next.tools && next.tools.deny) ? next.tools.deny.length : 0;
-    if (change !== "updated") {
-      return { id: item.id, name: name, change: change, beforeModel: (prev && prev.model) || "", afterModel: (next && next.model) || "", beforeToolCount: bAllow, afterToolCount: aAllow, beforeDenyCount: bDeny, afterDenyCount: aDeny, fields: [] };
-    }
-    var fields = [];
-    if ((next.model || "") !== (prev.model || "")) fields.push("model");
-    if (!proposalSameJson(next.allowedModels || [], prev.allowedModels || [])) fields.push("allowedModels");
-    if (!proposalSameJson(next.tools && next.tools.allow, prev.tools && prev.tools.allow) || !proposalSameJson(next.tools && next.tools.deny, prev.tools && prev.tools.deny)) fields.push("tools");
-    if ((next.purpose || "") !== (prev.purpose || "")) fields.push("purpose");
-    if ((next.role || "") !== (prev.role || "")) fields.push("role");
-    if ((next.persona || "") !== (prev.persona || "")) fields.push("persona");
-    if ((next.isolation || "") !== (prev.isolation || "")) fields.push("isolation");
-    if (!proposalSameJson(next.skills || [], prev.skills || [])) fields.push("skills");
-    return fields.length ? { id: item.id, name: name, change: "updated", beforeModel: prev.model || "", afterModel: next.model || "", beforeToolCount: bAllow, afterToolCount: aAllow, beforeDenyCount: bDeny, afterDenyCount: aDeny, fields: fields } : null;
-  });
-  var wfDiff = diffItemsById(currentManifest.workflows || [], proposedSquad.workflows || [], function (prev, next, change) {
-    var item = next || prev;
-    if (change === "updated" && proposalSameJson(prev, next)) return null;
-    return { id: item.id, name: item.name || item.id, change: change };
-  });
-  return {
-    hasChanges: settingsChanged.length > 0 || memDiff.changes.length > 0 || profDiff.changes.length > 0 || wfDiff.changes.length > 0,
-    settingsChanged: settingsChanged, members: memDiff.changes, profiles: profDiff.changes, workflows: wfDiff.changes,
-    unchangedCounts: { members: memDiff.unchanged, profiles: profDiff.unchanged, workflows: wfDiff.unchanged },
-  };
-}
 function diffCountLabel(items, noun, unchangedCount, unchangedFallback) {
   if (!items || !items.length) return unchangedCount ? (unchangedFallback || unchangedCount + " " + noun + (unchangedCount === 1 ? "" : "s") + " unchanged") : "";
   var first = items[0].change;
@@ -200,9 +118,7 @@ function diffRowHtml(change, who, details) {
   return '<li class="prop-diff-row"><span class="prop-diff-who">' + changeBadge(change) + "<strong>" + esc(who) + "</strong></span>" +
     (details ? '<span class="prop-diff-detail">' + esc(details) + "</span>" : "") + "</li>";
 }
-function proposalUpgradeDiffMarkup(p) {
-  var diff = p.upgradeDiff || (SNAPSHOT && SNAPSHOT.configured !== false && SNAPSHOT.manifest && p.squad && SNAPSHOT.squad && p.squad.id === SNAPSHOT.squad.id
-    ? computeClientUpgradeDiff(p.squad, SNAPSHOT.manifest) : null);
+export function proposalUpgradeDiffMarkup(diff) {
   if (!diff) return "";
   var chips = [
     diff.settingsChanged && diff.settingsChanged.length ? "Settings changed (" + diff.settingsChanged.length + ")" : "",
@@ -214,7 +130,8 @@ function proposalUpgradeDiffMarkup(p) {
   if (diff.settingsChanged && diff.settingsChanged.length) rows += diffRowHtml("updated", "Squad settings", diff.settingsChanged.join(", "));
   (diff.members || []).forEach(function (m) {
     var d = [];
-    if ((m.beforeModel || "") !== (m.afterModel || "") || (m.fields && m.fields.indexOf("model") !== -1)) d.push("Model: " + (m.beforeModel || "host default") + " → " + (m.afterModel || "host default"));
+    if (m.retainedModel) d.push("OpenClaw keeps " + m.retainedModel + " · Manifest model: " + (m.afterModel || "host default"));
+    else if ((m.beforeModel || "") !== (m.afterModel || "") || (m.fields && m.fields.indexOf("model") !== -1)) d.push("Model: " + (m.beforeModel || "host default") + " → " + (m.afterModel || "host default"));
     var extra = (m.fields || []).filter(function (f) { return f !== "model"; });
     if (extra.length) d.push("Changed: " + extra.join(", "));
     rows += diffRowHtml(m.change, m.name || m.id, d.join(" · "));
@@ -424,7 +341,7 @@ function proposalEditorEphemeralCard(p, ephemeral, idx, models, draft) {
 export function proposalEditorMarkup(p, draft, busy) {
   var hostAgents = typeof state !== "undefined" && state && state.catalog && state.catalog.agents && state.catalog.agents.ok ? state.catalog.agents.data : [];
   var models = typeof state !== "undefined" && state && state.catalog && state.catalog.models && state.catalog.models.ok ? state.catalog.models.data : [];
-  var sb = draft.sandbox || {};
+  var sb = draft.sandbox ?? p.effectiveSandbox ?? {};
   var sbMode = proposalSandboxEnabled(sb) ? (sb.backend || "gateway") : "off";
   var memberCards = draft.coordinator ? proposalEditorMemberCard(draft.coordinator, -1, true, models, hostAgents, draft) : "";
   var specs = draft.specialists || [];
@@ -432,7 +349,7 @@ export function proposalEditorMarkup(p, draft, busy) {
   var ephCards = (draft.ephemerals || []).map(function (ep, e) { return proposalEditorEphemeralCard(p, ep, e, models, draft); }).join("");
   return '<div class="pedit"><section class="pedit-section"><div class="pedit-section-head"><h3>Squad settings</h3></div><div class="pedit-grid-3">' +
     '<label>Squad name<input data-pf="name" value="' + esc(draft.name || "") + '"></label>' + newSandboxField('data-pf="sandbox"', sbMode, false, true) + modelRoutingFields("data-pf", draft, false) +
-    "</div>" + proposalExtrasMarkup(draft, true) + "</section>" +
+    "</div>" + proposalExtrasMarkup({ ...draft, sandbox: sb }, true) + "</section>" +
     '<section class="pedit-section"><div class="pedit-section-head"><h3>Standing members</h3></div>' + memberCards + "</section>" +
     (ephCards ? '<section class="pedit-section"><div class="pedit-section-head"><h3>On-call profiles</h3></div>' + ephCards + "</section>" : "") +
     proposalErrorsMarkup(draft) + '<div class="pedit-actions"><button type="button" class="btn" data-prop-save="' + esc(p.id) + '"' + (busy ? " disabled" : "") + '>Save changes</button>' +
@@ -443,21 +360,21 @@ export function proposalCardMarkup(p, busy) {
   var errs = (p.doctor && p.doctor.errors) || [];
   var members = (s.coordinator ? [s.coordinator] : []).concat(s.specialists || []);
   var tiles = members.map(proposalTileMarkup).join("");
-  var sb = s.sandbox || {};
+  var sb = { ...s.sandbox, ...p.effectiveSandbox };
   var backend = !proposalSandboxEnabled(sb) ? "Sandbox off" : sb.backend === "docker" ? "Docker sandbox" : sb.backend === "openshell" ? "OpenShell sandbox" : "Gateway default sandbox";
   var sandboxBadge = members.every(function (m) { return m.source === "host"; }) ? "" : ' <span class="chip lo">' + backend + "</span>";
   var editing = typeof state !== "undefined" && state && state.propEdit && state.propEdit.id === p.id;
   var fresh = typeof state !== "undefined" && state && !(state.planSeen && state.planSeen[p.id]);
-  var isUpgrade = isUpgradeProposal(p) || proposalTargetsCurrentSquad(p);
+  var isUpgrade = isUpgradeProposal(p);
   var counts = [members.length + (members.length === 1 ? " member" : " members")];
   if (s.modelRouting === "local-only") counts.push("Local only");
   if (s.modelRouting === "prefer-local") counts.push("Prefer local · cloud allowed");
   if ((s.ephemerals || []).length) counts.push(s.ephemerals.length + (s.ephemerals.length === 1 ? " on-call profile" : " on-call profiles"));
   if ((s.workflows || []).length) counts.push(s.workflows.length + (s.workflows.length === 1 ? " workflow" : " workflows"));
   var dismissBtn = proposalTargetsCurrentSquad(p) ? '<button type="button" class="btn ghost sm prop-dismiss" data-prop-dismiss="' + esc(p.id) + '" aria-label="Hide proposal">Hide</button>' : "";
-  var rosterHtml = '<ul class="ptiles' + (fresh ? ' reveal" data-plan="' + esc(p.id) : "") + '" role="list">' + tiles + "</ul>" + proposalExtrasMarkup(s);
+  var rosterHtml = '<ul class="ptiles' + (fresh ? ' reveal" data-plan="' + esc(p.id) : "") + '" role="list">' + tiles + "</ul>" + proposalExtrasMarkup({ ...s, sandbox: sb });
   var bodyHtml = editing ? proposalEditorMarkup(p, state.propEdit.squad, busy)
-    : (isUpgrade ? proposalUpgradeDiffMarkup(p) + '<details class="prop-full-roster"><summary>View full proposed roster &amp; profiles</summary>' + rosterHtml + "</details>" : rosterHtml);
+    : (isUpgrade ? proposalUpgradeDiffMarkup(p.upgradeDiff) + '<details class="prop-full-roster"><summary>View full proposed roster &amp; profiles</summary>' + rosterHtml + "</details>" : rosterHtml);
   var actionsHtml = editing ? "" : '<div class="row"><button type="button" class="btn w-big" data-prop-approve="' + esc(p.id) + '"' + (errs.length || busy ? " disabled" : "") + ">" +
     (isUpgrade ? "Approve upgrade" : "Approve squad") + '</button><button type="button" class="btn ghost" data-prop-edit="' + esc(p.id) + '"' + (busy ? " disabled" : "") + '>Edit plan</button>' +
     '<button type="button" class="btn danger" data-prop-reject="' + esc(p.id) + '"' + (busy ? " disabled" : "") + ">Reject</button></div>";
@@ -630,7 +547,7 @@ export function updateProposalDraftField(path, value) {
 }
 function rejectAsk(proposal) {
   var name = (proposal.squad && (proposal.squad.name || proposal.squad.id)) || "this squad";
-  if (isUpgradeProposal(proposal) || proposalTargetsCurrentSquad(proposal)) {
+  if (isUpgradeProposal(proposal)) {
     return { title: "Reject this upgrade?", message: "The upgrade for " + name + " is dropped from the proposals.", confirmLabel: "Reject upgrade" };
   }
   return { title: "Reject this plan?", message: "The proposed squad " + name + " is dropped from the proposals.", confirmLabel: "Reject plan" };

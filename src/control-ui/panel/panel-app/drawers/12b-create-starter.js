@@ -9,7 +9,7 @@ import { copyText, post, toast, waitJob } from "../core/11-read-form.js";
 import { confirmDanger } from "../core/11c-danger-confirm.js";
 import { render } from "./12-first-drawer-control.js";
 import { DEFAULT_PRESET, catalogProposals, knownToolNames, stockForRole, toolsWord, welcomeDraft } from "./12a-welcome-view.js";
-import { renderProposalsMarkup, settlePlanReveal, syncProposalChip } from "./12c-squad-proposals.js";
+import { proposalUpgradeDiffMarkup, renderProposalsMarkup, settlePlanReveal, syncProposalChip } from "./12c-squad-proposals.js";
 import { go } from "../core/13b-on-browse-click.js";
 export async function createStarter() {
   var w = welcomeDraft();
@@ -59,6 +59,7 @@ function upRequest(up, confirm) {
   }
   if (up.proposalId) {
     args.id = up.proposalId;
+    if (confirm) args.proposalReview = up.proposalReview;
     return { action: "squad-proposal-approve", args: args };
   }
   return { action: "squad-up", args: args };
@@ -83,6 +84,8 @@ export async function openStartStep(proposalId) {
   } else {
     up.phase = "plan";
     up.plan = parsed.plan;
+    up.proposalReview = parsed.proposalReview;
+    up.upgradeDiff = parsed.upgradeDiff;
   }
   render();
   var step = document.querySelector(".view:not([hidden]) .panel.start");
@@ -94,6 +97,7 @@ function upNeedsAck(up) {
 }
 export function upCanStart(up) {
   if (!up || (up.phase !== "plan" && up.phase !== "failed")) return false;
+  if (up.phase === "failed" && up.reviewRequired) return true;
   return (!upNeedsAck(up) || up.ack) && (!(up.plan && up.plan.newBackings && up.plan.newBackings.length) || up.backingAck);
 }
 function upMemberState(up, index, member) {
@@ -111,7 +115,7 @@ function upMemberState(up, index, member) {
 /** The start step card. command is the terminal equivalent, shown as secondary text ("" hides it). */
 export function startStepMarkup(up, command) {
   if (!up) return "";
-  var html = '<section class="panel start" aria-labelledby="start-title"><h2 id="start-title">Start your squad</h2>';
+  var html = '<section class="panel start" aria-labelledby="start-title"><h2 id="start-title">' + (up.upgradeDiff ? "Review squad upgrade" : "Start your squad") + '</h2>';
   var close = '<button type="button" class="btn ghost" data-up-close="1">Not now</button>';
   if (up.phase === "loading") {
     return html + '<p class="dim" role="status">Checking what each member needs…</p><div class="row">' + close + "</div></section>";
@@ -119,6 +123,7 @@ export function startStepMarkup(up, command) {
   if (up.phase === "planfail") {
     return html + '<p class="err" role="alert">' + esc(up.error) + '</p><div class="row">' + close + "</div></section>";
   }
+  if (up.upgradeDiff) html += proposalUpgradeDiffMarkup(up.upgradeDiff);
   var members = (up.plan && up.plan.members) || [];
   var changes = [];
   if (up.plan && up.plan.creationImage) changes.push("use the pinned NVIDIA OpenClaw image");
@@ -162,7 +167,7 @@ export function startStepMarkup(up, command) {
     html += '<p class="err" role="alert">' + esc(up.error) + "</p>";
   }
   html +=
-    '<div class="row"><button type="button" class="btn w-big" data-up-start="1"' + (upCanStart(up) ? "" : " disabled") + ">" + (up.phase === "failed" ? "TRY AGAIN" : "START") + "</button>" +
+    '<div class="row"><button type="button" class="btn w-big" data-up-start="1"' + (upCanStart(up) ? "" : " disabled") + ">" + (up.reviewRequired ? "Review again" : up.phase === "failed" ? "TRY AGAIN" : "START") + "</button>" +
     (busy ? "" : close) + "</div>";
   if (command) {
     html += '<p class="dim">Prefer a terminal? <code>' + esc(command) + '</code><button type="button" class="btn ghost" data-copy="' + esc(command) + '">Copy</button></p>';
@@ -177,6 +182,7 @@ function upSquadId(up, result) {
 export async function startUp() {
   var up = state.up;
   if (!upCanStart(up)) return;
+  if (up.reviewRequired) return openStartStep(up.proposalId);
   var squadId = SNAPSHOT.squad?.id;
   var resultSquadId = up.proposalId ? up.squadId : squadId;
   function stale() { return state.up !== up; }
@@ -191,7 +197,8 @@ export async function startUp() {
   if (stale()) return;
   clearErrors();
   if (!body || !body.ok) {
-    up.phase = "plan";
+    up.reviewRequired = body?.reviewRequired === true;
+    up.phase = up.reviewRequired ? "failed" : "plan";
     up.error = upErrorText(body, "could not start the squad");
     render();
     return;
@@ -204,6 +211,7 @@ export async function startUp() {
   if (result.nonce) SNAPSHOT.nonce = result.nonce;
   if (job.state !== "done") {
     up.phase = "failed";
+    up.reviewRequired = result.reviewRequired === true;
     up.error = (result.errors && result.errors[0]) || (job.errors && job.errors[0]) || "the squad did not start";
     up.failedId = (result.failed && result.failed.id) || "";
     render();
