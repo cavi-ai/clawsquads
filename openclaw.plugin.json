@@ -2,7 +2,7 @@
   "id": "clawsquads",
   "name": "ClawSquads",
   "description": "Provision squads of agents with one shared workspace, private per-member workspaces, and scoped squad memory.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "uiCapabilities": ["page", "navigation", "panel", "accessory", "widget", "inline"],
   "controlUi": {
     "entry": "dist/control-ui/index.js",
