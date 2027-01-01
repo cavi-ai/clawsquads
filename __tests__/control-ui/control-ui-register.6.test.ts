@@ -186,7 +186,7 @@ describe("registerControlUiPanel: a save from a page that is out of date", () =>
 
   type Page = { nonce: string; manifest: SquadManifest; manifestDigest?: string };
 
-  async function squadOnDisk(deps: Parameters<typeof harness>[1] = {}) {
+  async function squadOnDisk(deps: Parameters<typeof harness>[1] = {}, workflows?: SquadManifest["workflows"]) {
     const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "clawsquads-stale-save-")));
     roots.push(home);
     const squadsDir = path.join(home, "squads");
@@ -200,6 +200,7 @@ describe("registerControlUiPanel: a save from a page that is out of date", () =>
       coordinator: { id: "member-one", role: "planner" },
       specialists: [{ id: "member-two", domain: "delivery" }],
       ephemerals: [{ id: "scout", purpose: "read-only survey" }],
+      workflows,
     }, null, 2));
     const { routes } = harness(createSquadRegistry({ squadsDir }), deps);
     const read = routes.find((r) => r.path === PANEL_PATH)!;
@@ -209,11 +210,12 @@ describe("registerControlUiPanel: a save from a page that is out of date", () =>
       await read.handler(fakeReq(`${PANEL_PATH}?snapshot=1&squad=squad-alpha`), response.io);
       return JSON.parse(response.res.body) as Page;
     };
-    const post = async (page: Page, manifest: unknown, base: { digest?: string; repairWorkflowPaths?: string } = { digest: page.manifestDigest }) => {
+    const post = async (page: Page, manifest: unknown, base: { digest?: string; repairWorkflowPaths?: string; pathRepairSource?: unknown } = { digest: page.manifestDigest }) => {
       const response = fakeRes();
       await save.handler(
         req("POST", PANEL_MANIFEST_PATH, JSON.stringify({
           nonce: page.nonce, squad: "squad-alpha", baseDigest: base.digest, manifest, repairWorkflowPaths: base.repairWorkflowPaths,
+          pathRepairSource: base.pathRepairSource,
         })),
         response.io,
       );
@@ -271,6 +273,41 @@ describe("registerControlUiPanel: a save from a page that is out of date", () =>
     expect(workflow).toMatchObject({ name: "Draft title", steps: [{ inputs: ["inputs/seed.csv"], outputs: ["runs/report.md"] }] });
     expect(workflow!.dir).toBeUndefined();
     expect(await fs.readFile(path.join(durable, "briefs", "guide.md"), "utf8")).toBe("Instructions");
+  });
+
+  it.each(["saved workflow", "new draft"])("requires rewritten static inputs when approving a path repair for a %s", async (mode) => {
+    const workflow = {
+      id: "report",
+      steps: [
+        { id: "collect", title: "Collect figures", runner: "member-one", inputs: [".tmp/source.csv"], outputs: ["tmp/figures.csv"] },
+        { id: "write", title: "Write report", runner: "member-two", needs: ["collect"], inputs: ["tmp/figures.csv"] },
+      ],
+    };
+    const run: ClawCommandRunner = (args) => args[0] === "workboard" && args[1] === "list"
+      ? Promise.resolve({ code: 0, stdout: '{"cards":[]}', stderr: "" })
+      : doctorHostStub(args);
+    const newDraft = mode === "new draft";
+    const { open, post, onDisk } = await squadOnDisk({ run }, newDraft ? undefined : [workflow]);
+    const page = await open();
+    const repaired = {
+      ...page.manifest,
+      workflows: [{ ...workflow, steps: [
+        { ...workflow.steps[0]!, inputs: ["inputs/source.csv"], outputs: ["runs/figures.csv"] },
+        { ...workflow.steps[1]!, inputs: ["runs/figures.csv"] },
+      ] }],
+    };
+    const options = { digest: page.manifestDigest, pathRepairSource: newDraft ? workflow : undefined };
+    const refused = await post(page, repaired, options);
+    expect(refused.status).toBe(422);
+    expect(refused.body.errors).toEqual([expect.stringContaining("inputs/source.csv")]);
+    expect((await onDisk()).workflows).toEqual(newDraft ? undefined : [workflow]);
+
+    const inputs = path.join(page.manifest.sharedDir, "workflows", "report", "inputs");
+    await fs.mkdir(inputs, { recursive: true });
+    await fs.writeFile(path.join(inputs, "source.csv"), "source");
+    const saved = await post({ ...page, nonce: refused.body.nonce }, repaired, options);
+    expect(saved.status, saved.body.errors?.join("\n")).toBe(200);
+    expect((await onDisk()).workflows).toEqual(repaired.workflows);
   });
 
   it("refuses the older page's save, answers with the squad as it is, and saves a change made from that", async () => {

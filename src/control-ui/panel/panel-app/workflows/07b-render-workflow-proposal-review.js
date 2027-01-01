@@ -156,6 +156,7 @@ export function resetWorkflowDraft(keepDrawer) {
   state.workflowProposal = null;
   state.workflowPendingId = null;
   state.workflowPendingRevision = null;
+  state.workflowPathRepairSource = null;
   state.workflowRefineBusy = false;
   state.workflowRefineDrafts = null;
   state.workflowSessionKey = "";
@@ -215,6 +216,7 @@ export function buildManualWorkflowDraft() {
   state.workflowProposal = draft;
   state.workflowPendingId = null;
   state.workflowPendingRevision = null;
+  state.workflowPathRepairSource = null;
   state.workflowSessionKey = "";
   state.workflowFocusStep = "";
   clearErrors();
@@ -313,6 +315,7 @@ export function applyProposedWorkflowDraft(proposal, opts) {
   state.workflowProposal = proposal;
   state.workflowPendingId = null;
   state.workflowPendingRevision = null;
+  state.workflowPathRepairSource = null;
 }
 /** "Ask <coordinator>": posts workflow-propose for the typed goal, busy-guarded, and lands the reply in state.workflowProposal for renderWorkflowProposalReview.
  * A failed or non-JSON reply leaves it null (post() sets state.errors), so the goal box stays up and shows the error. */
@@ -348,6 +351,11 @@ export async function askWorkflowPropose() {
   render();
 }
 async function runWorkflowRefineJob(proposal, current, args, onSuccess) {
+  if (state.workflowPendingId) {
+    args.pendingId = state.workflowPendingId;
+    args.proposalId = state.workflowPendingRevision;
+  }
+  if (state.workflowPathRepairSource) args.pathRepairSource = state.workflowPathRepairSource;
   var request = {};
   state.workflowRefineBusy = request;
   clearErrors();
@@ -363,6 +371,7 @@ async function runWorkflowRefineJob(proposal, current, args, onSuccess) {
     return;
   }
   state.workflowProposal = body.proposal;
+  if (args.repairPaths && !state.workflowPathRepairSource) state.workflowPathRepairSource = current;
   if (onSuccess) onSuccess();
   render(true);
 }
@@ -382,10 +391,6 @@ export async function refineWorkflowWithAgent(stepId) {
   var args = { workflow: current, instruction: instruction };
   if (state.workflowSourceRevision) args.sourceRevision = state.workflowSourceRevision;
   if (state.workflowEditing) args.editing = true;
-  if (state.workflowPendingId) {
-    args.pendingId = state.workflowPendingId;
-    args.proposalId = state.workflowPendingRevision;
-  }
   if (stepIndex >= 0) args.stepId = current.steps[stepIndex].id;
   await runWorkflowRefineJob(proposal, current, args, function () {
     state.workflowRefineDrafts[key] = "";
@@ -508,6 +513,7 @@ export async function approveWorkflowProposal() {
   if (!replaced) next.push(workflow);
   manifest.workflows = next;
   var save = { nonce: SNAPSHOT.nonce, manifest: manifest };
+  if (state.workflowPathRepairSource) save.pathRepairSource = { ...state.workflowPathRepairSource, id: workflow.id };
   // A pending (agent-submitted) proposal is retired by the server once this manifest write succeeds.
   if (state.workflowPendingId) {
     save.approvedWorkflow = state.workflowPendingId;
@@ -526,6 +532,7 @@ export async function approveWorkflowProposal() {
     state.workflowSourceRevision = savedWorkflowRevision(workflow.id);
     state.workflowPendingId = null;
     state.workflowPendingRevision = null;
+    state.workflowPathRepairSource = null;
     render(true);
     void poll();
     return;

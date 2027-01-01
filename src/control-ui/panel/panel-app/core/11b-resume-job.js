@@ -131,6 +131,7 @@ export async function resumeJob() {
     state.workflowSourceRevision = args.sourceRevision || null;
     state.workflowPendingId = args.pendingId || null;
     state.workflowPendingRevision = args.proposalId || null;
+    state.workflowPathRepairSource = args.pathRepairSource || null;
     state.workflowFocusStep = args.stepId || "";
     state.workflowRefineDrafts = Object.create(null);
     state.workflowRefineDrafts[args.stepId || "__all__"] = args.instruction || "";
@@ -181,6 +182,7 @@ export async function resumeJob() {
     state.workflowSourceRevision = args.sourceRevision || null;
     state.workflowPendingId = args.pendingId || null;
     state.workflowPendingRevision = args.proposalId || null;
+    state.workflowPathRepairSource = args.pathRepairSource || (args.repairPaths ? args.workflow : null);
     state.workflowProposal = outcome.proposal;
     state.workflowSessionKey = outcome.sessionKey || "";
     state.workflowFocusStep = outcome.stepId || "";

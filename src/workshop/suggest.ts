@@ -392,7 +392,7 @@ function projectCheckSuggestions(manifest: SquadManifest, projects: readonly Pro
     const scoped = listWorkflows(manifest).filter((workflow) => workflow.project === project.id);
     if (!scoped.length) {
       suggestions.push({
-        id: `project-check:${project.id}`,
+        id: `project-check-new:${project.id}`,
         kind: "project-check",
         title: `${label}: draft a workflow verified by ${command}`,
         why: [...why, `No workflow is scoped to project ${project.id} yet.`],

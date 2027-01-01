@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ import {
 import type { PanelActionDeps } from "../../src/actions/types.js";
 import { parseSquadManifest, type SquadManifest } from "../../src/manifest/squad-manifest.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
+import { resumeSquadLobsterWorkflow } from "../../src/workflow/lobster/lobster-runner.js";
 import { activeLobsterMarkerPath, openLobsterRunConflict, squadLobsterStateDir, workflowRevision } from "../../src/workflow/workflow-run.js";
 
 const tempDirs: string[] = [];
@@ -100,7 +102,10 @@ describe("openLobsterRunConflict cross-workflow isolation", () => {
 
     await expect(openLobsterRunConflict(stateDir, "squad-alpha", "release-docs")).resolves.toBeUndefined();
 
-    await fs.writeFile(path.join(cpDir, "same.json"), JSON.stringify({ squadId: "squad-alpha", workflowId: "release-docs", revision: "rev-1" }));
+    await fs.writeFile(path.join(cpDir, "same.json"), JSON.stringify({
+      squadId: "squad-alpha", workflowId: "release-docs", revision: "rev-1", resumeToken: "paused",
+      gatewayUrl: "http://127.0.0.1:18789", pipelinePath: path.join(stateDir, "release-docs.lobster"), pendingSteps: ["publish"],
+    }));
     await expect(openLobsterRunConflict(stateDir, "squad-alpha", "release-docs", "rev-1")).resolves.toBeUndefined();
     await expect(openLobsterRunConflict(stateDir, "squad-alpha", "release-docs", "rev-2")).resolves.toContain(
       "Workflow release-docs already has a Lobster run awaiting approval (same.json).",
@@ -169,10 +174,22 @@ describe("runWorkflowLobsterDiscardCheckpoint", () => {
       pipelinePath: path.join(stateDir, "pipelines", "release-docs.lobster"), pendingSteps: ["draft"],
     };
     const pendingFile = path.join(cpDir, "pending.json");
-    await fs.writeFile(pendingFile, JSON.stringify(pending));
+    const intact = { ...pending, gatewayUrl: "http://127.0.0.1:18789" };
+    await fs.writeFile(pendingFile, JSON.stringify(intact));
     await expect(runWorkflowLobsterDiscardCheckpoint(deps, manifest, { confirm: true, checkpointFile: "pending.json" }))
       .resolves.toMatchObject({ ok: false, errors: [expect.stringContaining("awaiting approval")] });
-    expect(JSON.parse(await fs.readFile(pendingFile, "utf8"))).toEqual(pending);
+    expect(JSON.parse(await fs.readFile(pendingFile, "utf8"))).toEqual(intact);
+    await fs.unlink(pendingFile);
+
+    const checkpointFile = `${createHash("sha256").update(pending.resumeToken).digest("hex")}.json`;
+    await fs.writeFile(path.join(cpDir, checkpointFile), JSON.stringify(pending));
+    await expect(openLobsterRunConflict(stateDir, manifest.id, pending.workflowId, pending.revision))
+      .resolves.toContain(`Cannot verify Lobster checkpoint ${checkpointFile}`);
+    await expect(resumeSquadLobsterWorkflow({ manifest, token: pending.resumeToken, cancel: true }))
+      .resolves.toMatchObject({ ok: false, errors: [expect.stringContaining(checkpointFile)] });
+    await expect(runWorkflowLobsterDiscardCheckpoint(deps, manifest, { confirm: true, checkpointFile }))
+      .resolves.toEqual({ ok: true, discarded: checkpointFile });
+    await expect(openLobsterRunConflict(stateDir, manifest.id, pending.workflowId)).resolves.toBeUndefined();
   });
 });
 
@@ -227,13 +244,14 @@ describe("runWorkflowPropose existing workflow evolution", () => {
 
     run.mockResolvedValueOnce(agentReply({
       id: "brand-new",
+      project: "untrusted-project",
       steps: [{ id: "init", title: "Init", runner: "lead" }],
     }));
-    const forcedNew = await runWorkflowPropose(deps, manifest, { goal: "Create new workflow", targetWorkflowId: "__new__" });
+    const forcedNew = await runWorkflowPropose(deps, manifest, { goal: "Create new workflow", targetWorkflowId: "__new__", project: "web" });
     expect(forcedNew).toMatchObject({
       ok: true,
       replacesExisting: false,
-      proposal: { id: "brand-new" },
+      proposal: { id: "brand-new", project: "web" },
     });
   });
 });

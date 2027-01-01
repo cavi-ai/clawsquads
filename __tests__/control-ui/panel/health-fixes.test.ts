@@ -356,6 +356,8 @@ describe("Staffing & Health quick fixes", () => {
       add: "workflow",
       workflowEditing: false,
       workflowSourceRevision: null,
+      workflowPendingId: "draft",
+      workflowPendingRevision: "pending-draft",
       workflowProposal: { id: "draft", steps: [{ id: "run", runner: "lead", title: "Run" }] },
     });
     tab.render = vi.fn();
@@ -375,6 +377,8 @@ describe("Staffing & Health quick fixes", () => {
         editing: false,
         repairPaths: true,
         sourceRevision: null,
+        pendingId: "draft",
+        proposalId: "pending-draft",
         workflow: { id: "draft", dir: "/tmp/draft", steps: [{ id: "run", runner: "lead", title: "Edited title" }] },
         instruction: expect.stringContaining("Replace every temporary path"),
       }),

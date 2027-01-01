@@ -11,6 +11,7 @@ import { verifyModelRoutes } from "../squad/routing/model-routing.js";
 import { authorizedSharedHome } from "../squad/squad-registry.js";
 import { SQUAD_CARD_PRIORITIES } from "../workboard/card-spec.js";
 import { isTemporaryPath, workflowTemporaryNoteIssues } from "../workflow/durable-paths.js";
+import { parseLobsterCheckpoint } from "../workflow/lobster/lobster-checkpoint.js";
 import { resolveWorkflowDir } from "../workflow/workflow-dirs.js";
 import { validateWorkflowProposal, workflowProposalSchema, type WorkflowProposalValidation } from "../workflow/workflow-proposals.js";
 import { readLobsterActiveMarker, readLobsterJson, squadLobsterStateDir, withLobsterCheckpointWrite, workflowRevision } from "../workflow/workflow-run.js";
@@ -177,10 +178,8 @@ export async function runWorkflowLobsterDiscardCheckpoint(
           return { ok: false, errors: [ACTIVE_PROCESS_WAIT_ERROR] };
         }
       }
-      const checkpoint = await readLobsterJson(file);
-      if (checkpoint?.squadId === manifest.id && typeof checkpoint.workflowId === "string" &&
-          typeof checkpoint.pipelinePath === "string" && typeof checkpoint.revision === "string" &&
-          Array.isArray(checkpoint.pendingSteps) && (checkpoint.resumeToken || checkpoint.approvalId)) {
+      const checkpoint = parseLobsterCheckpoint(await readLobsterJson(file));
+      if (checkpoint?.squadId === manifest.id) {
         return { ok: false, errors: ["This Lobster checkpoint is awaiting approval. Approve or cancel the workflow run before continuing."] };
       }
       await fs.rm(file, { force: true });

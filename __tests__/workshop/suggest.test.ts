@@ -227,7 +227,7 @@ describe("suggestWorkflows: project-check signals", () => {
     const suggestions = suggestWorkflows({ manifest, projects: [appFacts] });
     expect(suggestions).toHaveLength(1);
     expect(suggestions[0]).toMatchObject({
-      id: "project-check:app",
+      id: "project-check-new:app",
       kind: "project-check",
       project: "app",
       evidence: ["/work/app/package.json", ".github/workflows/ci.yml"],
@@ -264,6 +264,18 @@ describe("suggestWorkflows: project-check signals", () => {
   it("emits nothing for a project without a testCommand", () => {
     const facts: ProjectFacts = { id: "app", path: "/work/app", ciFiles: [] };
     expect(suggestWorkflows({ manifest: squad(appProject), projects: [facts] })).toEqual([]);
+  });
+
+  it("keeps both project checks when an unrelated workflow has the same ID as a project", () => {
+    const manifest = squad({
+      projects: [...appProject.projects, { id: "backend", path: "/work/backend" }],
+      workflows: [{ ...ship, id: "app", project: "backend" }],
+    });
+    const suggestions = suggestWorkflows({ manifest, projects: [appFacts, { ...appFacts, id: "backend", path: "/work/backend" }] });
+    expect(suggestions).toMatchObject([
+      { id: "project-check-new:app", project: "app" },
+      { id: "project-check:app", project: "backend", targetWorkflowId: "app" },
+    ]);
   });
 });
 

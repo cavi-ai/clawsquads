@@ -17,6 +17,7 @@ import { executionOwnerExited } from "../runners/execution-owner.js";
 import type { GatewayRpcCaller } from "../runners/gateway-rpc.js";
 import { formatStepCardNotes, type HandoffInstructionMode } from "../squad/squad-workflow.js";
 import { referenceArtifacts, textArtifacts, transferNames } from "./artifact-names.js";
+import { lobsterCheckpointError, parseLobsterCheckpoint } from "./lobster/lobster-checkpoint.js";
 import { workflowDirForAgent } from "./workflow-dirs.js";
 import { workboardDependencyErrors } from "../tab-rules/workflow-waves.js";
 import { resolveBoardAdapterId } from "../workboard/adapters/index.js";
@@ -495,11 +496,13 @@ export async function openLobsterRunConflict(
     const cp = await readLobsterJson(path.join(checkpointDir, name));
     if (cp === undefined) continue;
     if (!cp || typeof cp.workflowId !== "string" || !cp.workflowId.trim()) {
-      return `Cannot verify Lobster checkpoint ${name} for squad ${squadId}. Check its contents and permissions, or discard the stale checkpoint before retrying.`;
+      return lobsterCheckpointError(name, squadId);
     }
     if (typeof cp.squadId === "string" && cp.squadId && cp.squadId !== squadId) continue;
     if (cp.workflowId !== workflowId) continue;
-    if (allowedRevision && cp.revision === allowedRevision) continue;
+    const checkpoint = parseLobsterCheckpoint(cp);
+    if (!checkpoint) return lobsterCheckpointError(name, squadId);
+    if (allowedRevision && checkpoint.revision === allowedRevision) continue;
     return `Workflow ${workflowId} already has a Lobster run awaiting approval (${name}). Approve or cancel it before starting another run.`;
   }
   return undefined;

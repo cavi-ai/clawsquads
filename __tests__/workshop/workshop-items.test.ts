@@ -47,7 +47,7 @@ describe("workshopItems", () => {
       suggestions: [
         signal(),
         signal({
-          id: "project-check:app",
+          id: "project-check-new:app",
           kind: "project-check",
           title: "App: draft a workflow verified by pnpm test",
           targetWorkflowId: undefined,
@@ -72,7 +72,7 @@ describe("workshopItems", () => {
     expect(targeting?.workflow).toBeUndefined();
 
     expect(standalone).toMatchObject({
-      id: "project-check:app",
+      id: "project-check-new:app",
       source: "suggestion",
       kind: "project-check",
       project: "app",

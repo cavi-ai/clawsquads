@@ -112,7 +112,7 @@ describe("the Workshop view's markup", () => {
 
     const newHtml = workshopMarkup([
       signal({
-        id: "project-check:app",
+        id: "project-check-new:app",
         kind: "project-check",
         title: "App: draft a workflow",
         targetWorkflowId: undefined,

@@ -8,12 +8,12 @@ import { ManifestConflictError } from "../../manifest/squad-history.js";
 import { WorkflowEditError } from "../../workflow/workflow-edit.js";
 import { missingBoardMessage, resolveBoardAdapter, resolveBoardAdapterId, resolveBoardPort } from "../../workboard/adapters/index.js";
 import { manifestReadDigest } from "../../manifest/squad-manifest-file-sync.js";
-import { listFirstClassMembers, type SquadManifest } from "../../manifest/squad-manifest.js";
+import { listFirstClassMembers, squadWorkflowSchema, type SquadManifest } from "../../manifest/squad-manifest.js";
 import { readSquadManifest } from "../../manifest/squad-manifest-file.js";
 import { workflowRevision } from "../../workflow/workflow-run.js";
 import { ensureSquadWorkflowDirs } from "../../workflow/workflow-dirs.js";
 import { planWorkflowPathRepair } from "../../tab-rules/workflow-path-repair.js";
-import { workflowPathMoveError, workflowPathRepairError } from "../../workflow/verify-path-repair.js";
+import { workflowPathEditError, workflowPathRepairError } from "../../workflow/verify-path-repair.js";
 import { writeWithWorkflowScheduleCleanup } from "../../workflow/workflow-schedules.js";
 import { validateWorkflowProposal, workflowProposalId } from "../../workflow/workflow-proposals.js";
 import { formatDoctorFindings, listHostModelsFull } from "../../squad/health/squad-doctor.js";
@@ -92,6 +92,7 @@ type ManifestPostBody = {
   editMember?: unknown;
   editModel?: unknown;
   repairWorkflowPaths?: unknown;
+  pathRepairSource?: unknown;
 };
 
 type PostResponder = Parameters<typeof json>[0];
@@ -160,11 +161,15 @@ async function checkApprovedProposal(
     const workflows = next.workflows?.map((workflow) => (workflow.id === workflowId ? base : workflow));
     cleanupOnly = !skinDraft && parsed.openshellPresets === undefined && isDeepStrictEqual(current, { ...next, workflows });
   }
-  if (!proposalId || !edited || parsed.approvedProposalId !== proposalId || (proposal && !cleanupOnly && revision !== proposal.sourceRevision)) {
+  if (!pending || !proposalId || !edited || parsed.approvedProposalId !== proposalId || (proposal && !cleanupOnly && revision !== proposal.sourceRevision)) {
     return { ok: false, status: 409, errors: ["This proposal or its source workflow changed. Review the current version."] };
   }
   const checked = validateWorkflowProposal(next, edited, ctx.deps.readHostConfig?.() ?? ctx.deps.hostConfig, ctx.registry);
   if (!checked.ok) return { ok: false, status: 422, errors: checked.errors };
+  if (!cleanupOnly) {
+    const error = await workflowPathEditError({ ...current, workflows: [pending.workflow] }, { ...next, workflows: [edited] });
+    if (error) return { ok: false, status: 422, errors: [error] };
+  }
   return { ok: true, workflowId, proposalId, edited, cleanupOnly };
 }
 
@@ -285,7 +290,18 @@ async function saveSquadEdit(
     }
     edit.manifest = repair.manifest;
   } else {
-    const error = await workflowPathMoveError(current, edit.manifest);
+    const error = await workflowPathEditError(current, edit.manifest);
+    if (error) {
+      json(res, 422, cors, { ok: false, errors: [error], nonce: nonces.mint(scope()) });
+      return true;
+    }
+  }
+  if (parsed.pathRepairSource !== undefined) {
+    const source = squadWorkflowSchema.safeParse(parsed.pathRepairSource);
+    const workflow = source.success && edit.manifest.workflows?.find((entry) => entry.id === source.data.id);
+    const error = source.success && workflow
+      ? await workflowPathEditError({ ...current, workflows: [source.data] }, { ...edit.manifest, workflows: [workflow] })
+      : "The path repair does not match a submitted workflow. Review the draft before saving.";
     if (error) {
       json(res, 422, cors, { ok: false, errors: [error], nonce: nonces.mint(scope()) });
       return true;

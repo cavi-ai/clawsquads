@@ -65,7 +65,7 @@ export async function runWorkflowPropose(deps: WorkflowDesignDeps, manifest: Squ
     `{"id":"report","title":"Reconcile regional totals","runner":"analyst","needs":["plan"],"inputs":["scope.md"],"outputs":["report.md"],"check":"Regional totals sum to the source total for the specified period."}]}`;
   const ask = await askWorkflowDesignJson(deps, manifest, prompt, model);
   if (!ask.ok) return ask.result;
-  // The panel applies the operator's project. A new workflow uses the squad's engine.
+  // Project scope comes from the operator. A new workflow uses the squad's engine.
   const { project: _project, engine: _engine, ...proposal } = ask.data;
   const explicitEngine = str(args.engine)?.trim() || undefined;
   const explicitDir = str(args.dir)?.trim() || undefined;
@@ -82,7 +82,7 @@ export async function runWorkflowPropose(deps: WorkflowDesignDeps, manifest: Squ
         ...((explicitEngine ?? matchedExisting.engine) ? { engine: explicitEngine ?? matchedExisting.engine } : {}),
         ...((explicitDir ?? proposal.dir ?? matchedExisting.dir) ? { dir: explicitDir ?? proposal.dir ?? matchedExisting.dir } : {}),
       }
-    : proposal;
+    : { ...proposal, ...(projectId ? { project: projectId } : {}) };
   const checked = validateDesignReply(deps, manifest, draft, projectId ?? matchedExisting?.project);
   if (!checked.ok) return { ...checked, ...ask.session };
 

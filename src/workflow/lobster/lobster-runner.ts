@@ -24,6 +24,7 @@ import { missingRequiredOutputs } from "../../workboard/internal-board-attachmen
 import { shouldBypassWorkboardForWorkflow } from "../../workboard/dispatch-confinement.js";
 import { missingHandoffInputs } from "../../workboard/handoff-receipts.js";
 import { boardSupportsAttachments, directArtifactTransferIssue, INTERNAL_BOARD_HANDOFF_INSTRUCTION, transferNames } from "../artifacts.js";
+import { lobsterCheckpointError, loopbackOrigin, parseLobsterCheckpoint, type LobsterCheckpoint } from "./lobster-checkpoint.js";
 import { DIRECT_LOBSTER_STEP_COMMAND, validateSquadPipeline, type RenderPipelineOptions } from "./lobster-pipeline.js";
 import { DIRECT_INTERRUPTED_MESSAGE, readDirectRunCheckpointsForWorkflow } from "../direct/direct-state.js";
 import { directStepSessionKey, runDirectWorkflowStep } from "../direct/direct-runner.js";
@@ -111,19 +112,6 @@ function createSink(maxBytes: number, label: string): Writable {
       callback();
     },
   });
-}
-
-function loopbackOrigin(urlText: string): string | undefined {
-  try {
-    const parsed = new URL(urlText);
-    const host = parsed.hostname.toLowerCase();
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
-    if (parsed.username || parsed.password) return undefined;
-    return host === "127.0.0.1" || host === "localhost" || host === "[::1]" ? parsed.origin : undefined;
-  } catch {
-    // Not a URL.
-    return undefined;
-  }
 }
 
 /** Loads `@clawdbot/lobster/core` (or `OPENCLAW_LOBSTER_MODULE`), unless an override is injected. */
@@ -384,22 +372,6 @@ function checkpointFile(stateDir: string, id: string): string {
   return path.join(stateDir, "checkpoints", `${key}.json`);
 }
 
-type Checkpoint = {
-  pipelinePath: string;
-  gatewayUrl: string;
-  squadId: string;
-  workflowId: string;
-  revision: string;
-  projectPath?: string;
-  pendingSteps: string[];
-  runNumber?: number;
-  binding?: string;
-  direct?: boolean;
-  directRunKey?: string;
-  resumeToken?: string;
-  approvalId?: string;
-};
-
 type ApprovalContext = {
   run: ClawCommandRunner;
   callGateway?: GatewayRpcCaller;
@@ -408,14 +380,14 @@ type ApprovalContext = {
 async function recordCheckpoint(
   stateDir: string,
   result: LobsterRunResult,
-  details: Omit<Checkpoint, "resumeToken" | "approvalId">,
+  details: Omit<LobsterCheckpoint, "resumeToken" | "approvalId">,
 ): Promise<void> {
   if (!result.ok || result.status !== "needs_approval") return;
   if (!result.requiresApproval?.resumeToken && !result.requiresApproval?.approvalId) {
     throw new Error("Lobster returned an approval without a resume token or approval ID.");
   }
   const { resumeToken, approvalId } = result.requiresApproval;
-  const checkpoint: Checkpoint = { ...details, resumeToken, approvalId };
+  const checkpoint: LobsterCheckpoint = { ...details, resumeToken, approvalId };
   for (const id of new Set([resumeToken, approvalId].filter((value) => value !== undefined))) {
     const file = checkpointFile(stateDir, id);
     await withLobsterCheckpointWrite(file, () => atomicWrite(file, JSON.stringify(checkpoint), { mode: 0o600, dirMode: 0o700 }));
@@ -590,7 +562,8 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
   const file = checkpointFile(stateDir, (approvalId ?? token)!);
   try {
     const raw = await fs.readFile(file, "utf8");
-    const checkpoint = JSON.parse(raw) as Checkpoint;
+    const checkpoint = parseLobsterCheckpoint(rawCheckpoint(raw));
+    if (!checkpoint) return fail(lobsterCheckpointError(path.basename(file), options.manifest.id));
     if ((token && token !== checkpoint.resumeToken) || (approvalId && approvalId !== checkpoint.approvalId)) {
       return fail("Lobster checkpoint identifiers do not match");
     }
@@ -610,7 +583,11 @@ export async function resumeSquadLobsterWorkflow(options: ResumeSquadLobsterOpti
   }
 }
 
-async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: string, checkpoint: Checkpoint): Promise<LobsterRunResult> {
+function rawCheckpoint(raw: string): unknown {
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+async function resumeCheckpoint(options: ResumeSquadLobsterOptions, stateDir: string, checkpoint: LobsterCheckpoint): Promise<LobsterRunResult> {
   try {
     const workflow = listWorkflows(options.manifest).find((entry) => entry.id === checkpoint.workflowId);
     if (!options.cancel && options.approve !== false) {

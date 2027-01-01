@@ -144,13 +144,12 @@ describe("runPanelAction: workflow-propose", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it("a project arg puts that project's path in the prompt; an unknown or over-long one is refused before any call", async () => {
+  it("scopes the prompt and proposal to the selected project and refuses invalid projects before calling the coordinator", async () => {
     const proposal = { id: "wf-auto", steps: [{ id: "s1", title: "Do the thing", runner: "member-two" }] };
     const run = vi.fn<(args: string[]) => Promise<ClawCommandResult>>().mockResolvedValueOnce(agentEnvelope({ ...proposal, project: "elsewhere", engine: "langgraph" }));
     const { deps } = harness({ run }, { ...manifest(), projects: [{ id: "web", name: "Web app", path: "/work/web" }] });
     const result = await runPanelAction(deps, "workflow-propose", { goal: "Ship it", project: "web" });
-    // The panel applies the operator's project and the squad supplies its default engine.
-    expect(result).toEqual({ ok: true, proposal, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
+    expect(result).toEqual({ ok: true, proposal: { ...proposal, project: "web" }, sessionKey: "agent:member-one:clawsquads:squad-alpha:design" });
     expect(run).toHaveBeenCalledWith(expect.arrayContaining(["--message", expect.stringContaining("/work/web")]));
 
     const refused = harness({}, { ...manifest(), projects: [{ id: "web", path: "/work/web" }] });

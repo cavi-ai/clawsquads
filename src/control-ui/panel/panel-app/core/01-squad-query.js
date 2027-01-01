@@ -287,6 +287,7 @@ export var state = {
   // that state.workflowProposal is the draft of, or null when the draft is the coordinator's reply to
   // "Ask". Approve then tells the server which pending entry the manifest write retires.
   workflowPendingId: null, workflowPendingRevision: null,
+  workflowPathRepairSource: null,
   // WORKFLOWS' dropdown: wf is the picked workflow id, mirrored into the hash as &wf=<id> so it survives re-renders and reloads
   // (null = the first workflow). projectRows/projectUid: the squad drawer's Projects editor rows (null = the manifest's own);
   // each row's inputs carry a stable uid in their data-f key, so removing one never shifts another row's draft.
