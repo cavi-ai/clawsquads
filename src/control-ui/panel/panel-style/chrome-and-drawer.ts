@@ -154,6 +154,21 @@ export const STYLE_CHROME_AND_DRAWER = `/* Shell chrome: the in-frame view switc
 #drawer .cbrief-more { margin-top: 10px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
 #drawer .cbrief-more > summary { min-height: 28px; padding: 2px 28px 2px 0; font-size: 0.78rem; font-weight: 600; color: var(--dim); }
 #drawer .cbrief-more[open] > summary { margin-bottom: 8px; color: var(--ink); }
+#drawer .cbrief-more-body { display: flex; flex-direction: column; gap: 6px; }
+#drawer .cbrief-json { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; padding: 10px 12px; background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); }
+#drawer .cbrief-dl { min-width: 0; }
+#drawer .cbrief-raw { margin-top: 4px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+#drawer .cbrief-raw > summary { min-height: 26px; padding: 2px 28px 2px 0; font-size: 0.75rem; font-weight: 600; color: var(--dim); }
+#drawer .cbrief-raw[open] > summary { margin-bottom: 6px; color: var(--ink); }
+#drawer .cbrief-raw-acts { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+#drawer .cbrief-raw pre.lib-code { margin: 0; max-height: 220px; overflow: auto; }
+.hist-diff { margin: 8px 0; padding: 8px 0; max-height: 320px; overflow: auto; background: var(--bg2); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) * 0.75); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; text-transform: none; letter-spacing: 0; }
+.hist-line { padding: 1px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hist-line:empty::after { content: " "; }
+.hist-line.hist-add { color: var(--lime); background: color-mix(in srgb, var(--lime) 10%, transparent); }
+.hist-line.hist-del { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.hist-line.hist-hunk { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 8%, transparent); }
+.hist-line.hist-ctx { color: var(--dim); }
 #drawer .cspec { display: grid; margin: 0; overflow: hidden; background: color-mix(in srgb, var(--tile2) 60%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); border-radius: calc(var(--radius) * 0.75); }
 #drawer .cspec > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 10px 12px; }
 #drawer .cspec > div + div { border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }

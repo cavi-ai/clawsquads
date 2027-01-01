@@ -11,7 +11,7 @@ import { openLedger } from "../../src/ledger/store.js";
 import type { ClawCommandResult } from "../../src/runners/claws-add-runner.js";
 import { registerSquadApplyTool } from "../../src/squad/lifecycle/squad-apply-tool.js";
 import { createSquadProposalCapture } from "../../src/squad/proposals/squad-proposal-capture.js";
-import { createSquadProposalStore, resolveSquadProposalsDir } from "../../src/squad/proposals/squad-proposals.js";
+import { createSquadProposalStore, proposalManifestObject, resolveSquadProposalsDir } from "../../src/squad/proposals/squad-proposals.js";
 import { createSquadRegistry } from "../../src/squad/squad-registry.js";
 import { createSquadUpOps, type SquadUpOps } from "../../src/squad/lifecycle/squad-up-exec.js";
 import { installApplySkill } from "../../src/squad/system-agent.js";
@@ -162,6 +162,15 @@ async function world(options: { hostConfig?: Record<string, unknown>; skill?: bo
 
 const turnTo = (message: unknown) => ["agent", "--agent", "ops", "--session-key", "clawsquads:docs-crew:apply", "--message", message, "--json", "--timeout", "900"];
 
+async function installDocsManifest(squadsDir: string, modelRouting?: "local-only") {
+  const home = path.join(squadsDir, "docs-crew");
+  const manifest = proposalManifestObject({ ...proposal().squad, name: "Installed Docs", modelRouting }, {
+    sharedDir: path.join(home, "shared"), privateRoot: path.join(home, "private"),
+  });
+  await fs.mkdir(home, { recursive: true });
+  await fs.writeFile(path.join(home, "squad.json"), JSON.stringify(manifest));
+}
+
 describe("squad_apply caller", () => {
   it("is refused in the prompt and in the tool when it is not the system agent", async () => {
     const w = await world();
@@ -192,6 +201,31 @@ describe("squad_apply caller", () => {
 });
 
 describe("the squad_apply approval prompt", () => {
+  it.each([undefined, "prefer-local" as const])("keeps an installed local-only squad on the panel path for requested routing %s", async (modelRouting) => {
+    const w = await world();
+    await installDocsManifest(w.squadsDir, "local-only");
+    const input = proposal();
+    const stored = await w.store.put({ ...input, squad: { ...input.squad, modelRouting } }, "main");
+    expect(await w.apply.handOff({ proposalId: stored.id, squadId: stored.squad.id, proposedBy: "main" })).toBeUndefined();
+    await w.apply.idle();
+    expect(w.turns()).toEqual([]);
+    expect(await w.prompt("ops", stored.id)).toEqual({
+      block: true, blockReason: "Approve local-only squad proposals directly in the ClawSquads tab.",
+    });
+  });
+
+  it("requires a new approval if a reviewed creation becomes an upgrade before turn end", async () => {
+    const w = await world();
+    const stored = await w.put();
+    await w.approve(stored.id);
+    await installDocsManifest(w.squadsDir);
+    await w.endTurn("ops");
+    expect(w.turns()[0]?.[6]).toContain("changed after it was approved");
+    expect(w.registry.get("docs-crew")?.manifest?.name).toBe("Installed Docs");
+    expect(w.added()).toEqual([]);
+    expect(await w.store.get(stored.id)).toBeDefined();
+  });
+
   it("blocks an OpenShell plan before asking when the native plugin is disabled", async () => {
     const w = await world();
     const input = proposal();

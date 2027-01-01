@@ -267,6 +267,61 @@ export function cardReturnMarkup(c, name) {
     '<p class="dim">' + esc(name) + " gets your note on the card and starts it again.</p></div>"
   );
 }
+/** Format card usage into concise human-readable metrics without raw JSON dumps. */
+function formatCardUsageSummary(usage) {
+  if (usage == null || usage === false || usage === "") return "";
+  if (typeof usage === "string") return usage.trim();
+  if (typeof usage === "number" || typeof usage === "boolean") return String(usage);
+  if (Array.isArray(usage)) {
+    var items = [];
+    for (var i = 0; i < usage.length; i++) {
+      var item = formatCardUsageSummary(usage[i]);
+      if (item) items.push(item);
+    }
+    return items.join(", ");
+  }
+  if (typeof usage !== "object") return "";
+  var out = [];
+  var hasTotal = typeof usage.totalTokens === "number" && isFinite(usage.totalTokens);
+  var hasIn = typeof usage.inputTokens === "number" && isFinite(usage.inputTokens);
+  var hasOut = typeof usage.outputTokens === "number" && isFinite(usage.outputTokens);
+  if (hasTotal) {
+    var tokStr = usage.totalTokens.toLocaleString("en-US") + " tokens";
+    if (hasIn && hasOut) tokStr += " (" + usage.inputTokens.toLocaleString("en-US") + " in / " + usage.outputTokens.toLocaleString("en-US") + " out)";
+    out.push(tokStr);
+  } else if (hasIn && hasOut) {
+    out.push(usage.inputTokens.toLocaleString("en-US") + " in / " + usage.outputTokens.toLocaleString("en-US") + " out tokens");
+  } else if (hasIn) {
+    out.push(usage.inputTokens.toLocaleString("en-US") + " in tokens");
+  } else if (hasOut) {
+    out.push(usage.outputTokens.toLocaleString("en-US") + " out tokens");
+  }
+  if (typeof usage.turns === "number" && isFinite(usage.turns)) {
+    out.push(usage.turns + (usage.turns === 1 ? " turn" : " turns"));
+  }
+  if (typeof usage.toolCalls === "number" && isFinite(usage.toolCalls)) {
+    out.push(usage.toolCalls + (usage.toolCalls === 1 ? " tool call" : " tool calls"));
+  }
+  if (typeof usage.model === "string" && usage.model.trim()) {
+    out.push(usage.model.trim());
+  }
+  var costVal = typeof usage.costUsd === "number" && isFinite(usage.costUsd)
+    ? usage.costUsd
+    : (typeof usage.cost === "number" && isFinite(usage.cost) ? usage.cost : null);
+  if (costVal !== null) {
+    var costStr = costVal >= 0.01 || costVal === 0 ? costVal.toFixed(2) : costVal.toFixed(4).replace(/0+$/, "");
+    out.push("$" + costStr);
+  }
+  if (out.length) return out.join(" · ");
+  var keys = Object.keys(usage);
+  for (var k = 0; k < keys.length; k++) {
+    var val = usage[keys[k]];
+    if (typeof val === "string" && val.trim()) out.push(keys[k] + ": " + val.trim());
+    else if (typeof val === "number" && isFinite(val)) out.push(keys[k] + ": " + String(val));
+    else if (typeof val === "boolean") out.push(keys[k] + ": " + String(val));
+  }
+  return out.join(" · ");
+}
 /** Evidence textarea prefill for the Teach form: the card's notes, the newest event line (d.card.events is newest-first),
  * and a usage line when the card detail carries one (guarded so it never renders "undefined"). */
 function teachEvidenceDraft(c) {
@@ -276,7 +331,8 @@ function teachEvidenceDraft(c) {
     var e = c.events[0];
     parts.push((e.kind || "event") + (e.fromStatus || e.toStatus ? " " + (e.fromStatus || "?") + " -> " + (e.toStatus || "?") : "") + " · " + ago(e.at));
   }
-  if (c.usage) parts.push("usage: " + JSON.stringify(c.usage));
+  var usageSummary = formatCardUsageSummary(c.usage);
+  if (usageSummary) parts.push("usage: " + usageSummary);
   return parts.join("\n\n");
 }
 /** The declared manifest project whose folder matches this card's workspacePath, or null. */

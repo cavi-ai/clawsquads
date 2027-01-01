@@ -216,7 +216,7 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
         if (!input.ok) {
           throw new SquadToolError(`Squad not proposed:\n- ${input.errors.join("\n- ")}`);
         }
-        const { errors, warnings } = await evaluateProposal(input.squad, {
+        const { errors, warnings, mode, upgradeDiff } = await evaluateProposal(input.squad, {
           registry,
           draft: true,
           ...(run ? { run } : {}),
@@ -235,10 +235,15 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
         const next = handedTo
           ? `The system agent (${handedTo}) is handling the approval request. The proposal is also available in ClawSquads.`
           : "Open the ClawSquads tab to approve.";
-        const lines = [
-          ok
+        const headline = mode === "upgrade"
+          ? ok
+            ? `Upgrade proposal ${stored.id} stored for existing squad ${input.squad.name} (${input.squad.id}). ${next}`
+            : `Upgrade proposal ${stored.id} stored for existing squad ${input.squad.name} (${input.squad.id}), but cannot be approved until these errors are fixed; propose again with the fixes:`
+          : ok
             ? `Proposal ${stored.id} for squad ${input.squad.id} is pending. ${next}`
-            : `Proposal ${stored.id} for squad ${input.squad.id} is stored but cannot be approved until these errors are fixed; propose again with the fixes:`,
+            : `Proposal ${stored.id} for squad ${input.squad.id} is stored but cannot be approved until these errors are fixed; propose again with the fixes:`;
+        const lines = [
+          headline,
           ...errors.map((issue) => `- error ${issue.code}: ${issue.message}`),
           ...warnings.map((issue) => `- warning ${issue.code}: ${issue.message}`),
         ];
@@ -246,7 +251,9 @@ export function registerSquadProposalTool(api: OpenClawPluginApi, deps: SquadPro
           content: [{ type: "text", text: lines.join("\n") }],
           details: {
             ok,
+            mode,
             proposalId: stored.id,
+            ...(upgradeDiff ? { upgradeDiff } : {}),
             doctor,
             next: ok ? next : "Fix the errors and call squad_propose again.",
           },

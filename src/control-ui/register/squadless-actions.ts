@@ -103,7 +103,7 @@ async function answerSquadProposal(ctx: PanelRouteContext, parsed: PanelActionBo
       parsed.args,
     );
     if (!result.ok) {
-      return { status: 422, body: { ok: false, errors: result.errors, nonce: nonces.mint(scope()) } };
+      return { status: 422, body: { ok: false, errors: result.errors, reviewRequired: result.reviewRequired, nonce: nonces.mint(scope()) } };
     }
     const createdEntry = typeof result.squad === "string" ? registry.get(result.squad) : undefined;
     const createdManifest = createdEntry?.manifest;

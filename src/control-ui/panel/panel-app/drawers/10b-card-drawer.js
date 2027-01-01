@@ -41,7 +41,7 @@ function formatInlineBriefText(raw) {
   return renderInlineMarkdown(raw, decorateBriefTokens);
 }
 function decorateBriefTokens(escaped, hold) {
-  var tokenRe = /(https?:\/\/[^\s<>"')\]}]+)|(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
+  var tokenRe = /(https?:\/\/[^\s<>"')\]}]+)|(eph:[A-Za-z0-9_.*-]+)|(agent:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)|(\/(?:[A-Za-z0-9._-]+\/){2,}[A-Za-z0-9._-]+\/?)|((?:\.[A-Za-z0-9._-]+|[A-Za-z0-9_-]+)(?:\/[A-Za-z0-9._-]+)+\/?)|\b([A-Za-z0-9._-]+\.(?:md|json|jsonl|ts|tsx|js|mjs|cjs|yaml|yml|toml|png|jpe?g|webp|svg|mp4|wav|mp3|sqlite|sh))\b|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
   return escaped.replace(/ -&gt; /g, " → ").replace(tokenRe, function (match, bareUrl, ephRef, agentRef, absPath, relPath, fileName, _tool, offset, source) {
     if (bareUrl) {
       var cleanUrl = bareUrl.replace(/[*.,;:!?]+$/, "");
@@ -100,29 +100,42 @@ function renderJsonBriefObject(obj) {
   });
   return '<dl class="cbrief-kv">' + rows.join("") + "</dl>";
 }
-/** Parse JSON object/array briefs into structured markup; return "" when text is not JSON. */
-function renderJsonBrief(text) {
-  var trimmed = text.trim();
-  if (!((trimmed.charAt(0) === "{" && trimmed.charAt(trimmed.length - 1) === "}") ||
-        (trimmed.charAt(0) === "[" && trimmed.charAt(trimmed.length - 1) === "]"))) return "";
-  var parsed;
-  try { parsed = JSON.parse(trimmed); } catch (_e) { return ""; }
+/** Parse JSON object/array briefs (or pre-parsed JSON values) into structured markup; return "" when invalid. */
+function renderJsonBrief(textOrParsed) {
+  var parsed = textOrParsed;
+  if (typeof textOrParsed === "string") {
+    var trimmed = textOrParsed.trim();
+    if (!((trimmed.charAt(0) === "{" && trimmed.charAt(trimmed.length - 1) === "}") ||
+          (trimmed.charAt(0) === "[" && trimmed.charAt(trimmed.length - 1) === "]"))) return "";
+    try { parsed = JSON.parse(trimmed); } catch (_e) { return ""; }
+  }
   if (!parsed || typeof parsed !== "object") return "";
+  var bodyHtml;
   if (Array.isArray(parsed)) {
-    if (!parsed.length) return '<p class="cbrief-lead"><span class="dim">Empty list</span></p>';
-    return parsed.length > 4
-      ? renderJsonBriefValue(parsed.slice(0, 3)) + '<details class="cbrief-more"><summary>Show ' + (parsed.length - 3) + " more</summary>" + renderJsonBriefValue(parsed.slice(3)) + "</details>"
-      : renderJsonBriefValue(parsed);
+    if (!parsed.length) bodyHtml = '<p class="cbrief-lead"><span class="dim">Empty list</span></p>';
+    else if (parsed.length > 4) {
+      bodyHtml = renderJsonBriefValue(parsed.slice(0, 3)) +
+        '<details class="cbrief-more"><summary>Show ' + (parsed.length - 3) + ' more</summary><div class="cbrief-more-body">' + renderJsonBriefValue(parsed.slice(3)) + "</div></details>";
+    } else bodyHtml = renderJsonBriefValue(parsed);
+  } else {
+    var keys = Object.keys(parsed);
+    if (keys.length <= 4) bodyHtml = renderJsonBriefObject(parsed);
+    else {
+      var head = {};
+      var tail = {};
+      for (var i = 0; i < keys.length; i++) {
+        if (i < 3) head[keys[i]] = parsed[keys[i]];
+        else tail[keys[i]] = parsed[keys[i]];
+      }
+      bodyHtml = renderJsonBriefObject(head) +
+        '<details class="cbrief-more"><summary>Show full brief (' + (keys.length - 3) + ' more fields)</summary><div class="cbrief-more-body">' + renderJsonBriefObject(tail) + "</div></details>";
+    }
   }
-  var keys = Object.keys(parsed);
-  if (keys.length <= 4) return renderJsonBriefObject(parsed);
-  var head = {};
-  var tail = {};
-  for (var i = 0; i < keys.length; i++) {
-    if (i < 3) head[keys[i]] = parsed[keys[i]];
-    else tail[keys[i]] = parsed[keys[i]];
-  }
-  return renderJsonBriefObject(head) + '<details class="cbrief-more"><summary>Show full brief (' + (keys.length - 3) + " more fields)</summary>" + renderJsonBriefObject(tail) + "</details>";
+  var pretty = JSON.stringify(parsed, null, 2);
+  var rawDetails = '<details class="cbrief-raw"><summary>Raw JSON</summary>' +
+    '<div class="cbrief-raw-acts"><button type="button" class="btn ghost sm" data-copy="' + esc(pretty) + '">Copy JSON</button></div>' +
+    '<pre class="lib-code"><code>' + esc(pretty) + "</code></pre></details>";
+  return '<div class="cbrief-json"><div class="cbrief-dl">' + bodyHtml + "</div>" + rawDetails + "</div>";
 }
 /** Split long prose values into bullet items on sentence boundaries, expanding single-sentence semicolon lists. */
 function renderBriefFieldValue(value) {
@@ -169,11 +182,11 @@ function renderLabeledBrief(text) {
     }
     if (rows.length >= 2) {
       var leadHtml = lead ? '<p class="cbrief-lead">' + formatInlineBriefText(lead) + "</p>" : "";
-      if (rows.length > 4 || text.length > 480) {
+      if (rows.length > 4 || text.length > 360) {
         var visible = Math.min(3, rows.length);
         var rest = rows.slice(visible);
         return leadHtml + '<dl class="cbrief-kv">' + rows.slice(0, visible).join("") + "</dl>" +
-          (rest.length ? '<details class="cbrief-more"><summary>Show full brief</summary><dl class="cbrief-kv">' + rest.join("") + "</dl></details>" : "");
+          (rest.length ? '<details class="cbrief-more"><summary>Show full brief</summary><div class="cbrief-more-body"><dl class="cbrief-kv">' + rest.join("") + "</dl></div></details>" : "");
       }
       return leadHtml + '<dl class="cbrief-kv">' + rows.join("") + "</dl>";
     }
@@ -184,20 +197,152 @@ function renderLabeledBrief(text) {
     for (var j = 0; j < sentences.length; j += 2) {
       paras.push("<p>" + formatInlineBriefText(sentences.slice(j, j + 2).join(" ")) + "</p>");
     }
-    if (text.length > 480 && paras.length > 2) {
-      return paras.slice(0, 2).join("") + '<details class="cbrief-more"><summary>Show full brief</summary>' + paras.slice(2).join("") + "</details>";
+    if (text.length > 360 && paras.length > 2) {
+      return paras.slice(0, 2).join("") + '<details class="cbrief-more"><summary>Show full brief</summary><div class="cbrief-more-body">' + paras.slice(2).join("") + "</div></details>";
     }
     return paras.join("");
   }
   return "";
 }
-/** Choose JSON, structured Markdown, or labeled plain-text rendering for a card brief. */
+function briefFenceOpen(line) {
+  var m = /^(`{3,}|~{3,})(.*)$/.exec(line);
+  return m ? { ch: m[1][0], len: m[1].length, lang: m[2].trim().toLowerCase() } : null;
+}
+function briefFenceClose(line, fence) {
+  if (!fence || line.length < fence.len) return false;
+  var n = 0;
+  while (n < line.length && line[n] === fence.ch) n++;
+  return n >= fence.len && !line.slice(n).trim();
+}
+/** Split a markdown brief into logical blocks without ever slicing inside fenced code blocks. */
+function splitBriefBlocks(text) {
+  var lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  var blocks = [];
+  var para = [];
+  function flushPara() {
+    if (para.length) {
+      blocks.push({ type: "para", rawText: para.join("\n") });
+      para = [];
+    }
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var open = briefFenceOpen(line);
+    if (open) {
+      flushPara();
+      var rawLines = [line];
+      var codeLines = [];
+      for (i = i + 1; i < lines.length && !briefFenceClose(lines[i], open); i++) {
+        rawLines.push(lines[i]);
+        codeLines.push(lines[i]);
+      }
+      if (i < lines.length) rawLines.push(lines[i]);
+      if (open.lang === "json") {
+        var parsed = null;
+        try { parsed = JSON.parse(codeLines.join("\n").trim()); } catch (_e) { parsed = null; }
+        if (parsed && typeof parsed === "object") {
+          blocks.push({ type: "json", parsed: parsed, rawText: rawLines.join("\n") });
+          continue;
+        }
+      }
+      blocks.push({ type: "fence", rawText: rawLines.join("\n") });
+      continue;
+    }
+    if (!line.trim()) { flushPara(); continue; }
+    if (/^(#{1,6})\s+(.*)$/.test(line)) {
+      flushPara();
+      blocks.push({ type: "heading", rawText: line });
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      flushPara();
+      var qLines = [line];
+      while (i + 1 < lines.length && /^>\s?/.test(lines[i + 1])) qLines.push(lines[++i]);
+      blocks.push({ type: "quote", rawText: qLines.join("\n") });
+      continue;
+    }
+    var ulMatch = /^\s*[-*+]\s+/.test(line);
+    var olMatch = /^\s*(\d+)[.)]\s+/.exec(line);
+    if (ulMatch || olMatch) {
+      flushPara();
+      var itemLines = [line];
+      while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1]) && !/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i + 1]) && !briefFenceOpen(lines[i + 1])) {
+        itemLines.push(lines[++i]);
+      }
+      blocks.push({ type: olMatch ? "ol" : "ul", num: olMatch ? Number(olMatch[1]) : null, rawText: itemLines.join("\n") });
+      continue;
+    }
+    para.push(line);
+  }
+  flushPara();
+  return blocks;
+}
+/** Render a slice of brief blocks, turning valid JSON blocks into structured cards and joining adjacent markdown. */
+function renderBriefBlocks(blocks) {
+  var html = "";
+  var mdBlocks = [];
+  function flushMd() {
+    if (!mdBlocks.length) return "";
+    var joined = "";
+    for (var i = 0; i < mdBlocks.length; i++) {
+      if (i > 0) {
+        var prev = mdBlocks[i - 1];
+        var curr = mdBlocks[i];
+        var sameList = (prev.type === "ol" || prev.type === "ul") && prev.type === curr.type;
+        joined += (sameList ? "\n" : "\n\n") + curr.rawText;
+      } else joined += mdBlocks[i].rawText;
+    }
+    var rendered = renderMarkdown(joined, decorateBriefTokens, { frontmatter: false });
+    if (mdBlocks[0].type === "ol" && mdBlocks[0].num > 1) {
+      rendered = rendered.replace(/^<ol>/, '<ol start="' + mdBlocks[0].num + '">');
+    }
+    mdBlocks = [];
+    return rendered;
+  }
+  for (var j = 0; j < blocks.length; j++) {
+    if (blocks[j].type === "json") html += flushMd() + renderJsonBrief(blocks[j].parsed);
+    else mdBlocks.push(blocks[j]);
+  }
+  return html + flushMd();
+}
+/** Choose JSON, structured Markdown with progressive disclosure, or labeled plain-text rendering for a card brief. */
 function renderBriefBody(text) {
-  var jsonHtml = renderJsonBrief(text);
+  var raw = String(text || "");
+  var jsonHtml = renderJsonBrief(raw);
   if (jsonHtml) return jsonHtml;
-  var hasMarkdown = /(?:^|\n)(?:#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s|>|```)|\n\n/.test(text);
-  if (hasMarkdown || text.length <= 160) return renderMarkdown(text, decorateBriefTokens, { frontmatter: false });
-  return renderLabeledBrief(text) || renderMarkdown(text, decorateBriefTokens, { frontmatter: false });
+  var hasMarkdown = /(?:^|\n)(?:#{1,6}\s|\s*(?:[-*+]|\d+[.)])\s|>|```|~~~)|\n\n/.test(raw);
+  if (!hasMarkdown) {
+    if (raw.length > 160) {
+      var labeled = renderLabeledBrief(raw);
+      if (labeled) return labeled;
+    }
+    return renderMarkdown(raw, decorateBriefTokens, { frontmatter: false });
+  }
+  var blocks = splitBriefBlocks(raw);
+  if (blocks.length <= 1) {
+    if (blocks.length === 1 && blocks[0].type === "json") return renderJsonBrief(blocks[0].parsed);
+    if (blocks[0]?.type === "para" && raw.length > 360) {
+      var singleLabeled = renderLabeledBrief(raw);
+      if (singleLabeled) return singleLabeled;
+    }
+    return renderBriefBlocks(blocks);
+  }
+  if (raw.length <= 360 && blocks.length <= 3) return renderBriefBlocks(blocks);
+  var previewCount = 1;
+  if (blocks.length > 2 && blocks[1].type !== "fence" && blocks[1].type !== "json") {
+    if (blocks[0].rawText.length + 2 + blocks[1].rawText.length <= 320) previewCount = 2;
+  }
+  var previewHtml = renderBriefBlocks(blocks.slice(0, previewCount));
+  var restBlocks = blocks.slice(previewCount);
+  var restHtml = renderBriefBlocks(restBlocks);
+  var restStepCount = 0;
+  for (var i = 0; i < restBlocks.length; i++) {
+    if (restBlocks[i].type === "ol" || restBlocks[i].type === "ul") restStepCount++;
+  }
+  var summaryLabel = restStepCount > 0 && (restBlocks[0].type === "ol" || restBlocks[0].type === "ul")
+    ? "Show remaining " + restStepCount + (restStepCount === 1 ? " step" : " steps")
+    : "Show full brief";
+  return previewHtml + '<details class="cbrief-more"><summary>' + esc(summaryLabel) + '</summary><div class="cbrief-more-body">' + restHtml + "</div></details>";
 }
 /** The card's brief: its formatted words, then what the step spawns, reads, writes and checks, one row each. "" for a card with no notes. */
 function cardBriefMarkup(c) {

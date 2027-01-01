@@ -40,6 +40,7 @@ const PANEL_CHUNKS = [
   "drawers/12-first-drawer-control",
   "drawers/12a-welcome-view",
   "drawers/12b-create-starter",
+  "drawers/12c-squad-proposals",
   "core/13-loadout-set",
   "core/13b-on-browse-click",
   "workflows/14-remember-scan-model",

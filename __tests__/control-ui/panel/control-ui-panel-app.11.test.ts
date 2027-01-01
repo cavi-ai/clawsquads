@@ -573,7 +573,7 @@ describe("Save as skill (card drawer, a done card)", () => {
     expect(teachEvidenceDraft(doneCard({ notes: "went fine" }))).toBe("went fine");
     const withEvent = teachEvidenceDraft(doneCard({ events: [{ kind: "moved", at: Date.now(), fromStatus: "review", toStatus: "done" }] }));
     expect(withEvent).toContain("moved review -> done");
-    expect(teachEvidenceDraft(doneCard({ usage: { tokens: 5 } }))).toContain('usage: {"tokens":5}');
+    expect(teachEvidenceDraft(doneCard({ usage: { tokens: 5 } }))).toContain("usage: tokens: 5");
   });
 
   it("the drawer shows a quiet Save as skill button with destination help for a done card, not for any other status", () => {

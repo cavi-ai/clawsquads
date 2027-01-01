@@ -343,7 +343,9 @@ describe("squad-proposal-approve", () => {
   it("with confirm writes the manifest through create-squad, runs up, and clears the proposal", async () => {
     const w = await world();
     const stored = await w.store.put(proposal(), "main");
-    const result = await runPanelAction({ squadProposals: w.deps } as never, "squad-proposal-approve", { id: stored.id, confirm: true, acknowledgeTemplateRisk: true });
+    const preview = await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id });
+    if (!preview.ok) throw new Error(preview.errors.join("\n"));
+    const result = await runPanelAction({ squadProposals: w.deps } as never, "squad-proposal-approve", { id: stored.id, confirm: true, proposalReview: preview.proposalReview, acknowledgeTemplateRisk: true });
     expect(result).toMatchObject({
       ok: true,
       squad: "docs-crew",
@@ -365,14 +367,13 @@ describe("squad-proposal-approve", () => {
     expect(await w.store.list()).toEqual([]);
     expect(w.registry.get("docs-crew")?.manifest?.coordinator.id).toBe("docs-crew-lead");
   });
-
   it("carries templateRisk for stock members in the plan, and refuses confirm without acknowledgeTemplateRisk before writing or creating anything", async () => {
     const w = await world();
     const stored = await w.store.put(proposal(), "main");
     const planned = await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id, confirm: false });
     expect(planned).toMatchObject({ ok: true, plan: { templateRisk: { warnings: expect.arrayContaining([expect.stringContaining("local Template folder")]) } } });
-
-    const refused = await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id, confirm: true });
+    if (!planned.ok) throw new Error(planned.errors.join("\n"));
+    const refused = await runSquadProposalAction(w.deps, "squad-proposal-approve", { id: stored.id, confirm: true, proposalReview: planned.proposalReview });
     expect(refused).toMatchObject({ ok: false, errors: [expect.stringContaining("docs-crew-brick: local Template folder")] });
     expect(await fs.readdir(w.squadsDir)).not.toContain("docs-crew");
     expect(w.added()).toEqual([]);
@@ -501,7 +502,8 @@ describe("the tab's route", () => {
     const theme = "a".repeat(75);
     const stored = await w.store.put({ ...input, squad: { ...input.squad, theme } }, "main");
     const args = { id: stored.id, confirm: true, acknowledgeTemplateRisk: true };
-    const first = await w.act((await w.page()).nonce, "squad-proposal-approve", args);
+    const preview = await w.act((await w.page()).nonce, "squad-proposal-approve", { id: stored.id });
+    const first = await w.act(preview.body.nonce, "squad-proposal-approve", { ...args, proposalReview: preview.body.proposalReview });
     expect(first.status).toBe(422);
     expect(first.body.errors[0]).toContain("identity write failed");
     const savedPath = path.join(w.squadsDir, "docs-crew", "squad.json");
@@ -509,14 +511,13 @@ describe("the tab's route", () => {
     const r = res();
     await w.get.handler({ url: `${PANEL_PATH}?catalog=1`, method: "GET", headers: {} }, r.io);
     expect(JSON.parse(r.out.body).squadProposals[0].doctor.errors).toEqual([]);
-
-    const second = await w.act(first.body.nonce, "squad-proposal-approve", args);
+    const retry = await w.act(first.body.nonce, "squad-proposal-approve", { id: stored.id });
+    const second = await w.act(retry.body.nonce, "squad-proposal-approve", { ...args, proposalReview: retry.body.proposalReview });
     expect(second.status).toBe(200);
     expect(await w.store.get(stored.id)).toBeUndefined();
     expect(w.added().filter((call) => call.includes("docs-crew-lead"))).toHaveLength(1);
     expect(w.calls.filter((call) => call[1] === "set-identity" && call.includes("docs-crew-lead"))).toHaveLength(2);
   });
-
   it("leaves a distinct squad with the same ID alone when planning approval", async () => {
     const w = await routeWorld();
     const saved = await w.store.put(proposal("squad-alpha"), "main");
@@ -551,13 +552,11 @@ describe("the tab's route", () => {
     const stored = await w.store.put(proposal(), "main");
     expect((await w.act("stale", "squad-proposal-approve", { id: stored.id, confirm: true })).status).toBe(401);
     expect(await w.store.list()).toHaveLength(1);
-
     const first = await w.page();
     const planned = await w.act(first.nonce, "squad-proposal-approve", { id: stored.id, confirm: false });
     expect(planned.status).toBe(200);
     expect(planned.body.plan.members).toHaveLength(3);
-
-    const done = await w.act(planned.body.nonce, "squad-proposal-approve", { id: stored.id, confirm: true, acknowledgeTemplateRisk: true });
+    const done = await w.act(planned.body.nonce, "squad-proposal-approve", { id: stored.id, confirm: true, proposalReview: planned.body.proposalReview, acknowledgeTemplateRisk: true });
     expect(done.status).toBe(200);
     expect(done.body).toMatchObject({ ok: true, squad: "docs-crew", installedComplete: true, served: true });
     expect(done.body.snapshot.squads.map((squad: { id: string }) => squad.id)).toContain("docs-crew");
@@ -567,7 +566,8 @@ describe("the tab's route", () => {
   it("approve with async: true answers a job id and the squad lands once the job runs", async () => {
     const w = await routeWorld();
     const stored = await w.store.put(proposal(), "main");
-    const started = await w.act((await w.page()).nonce, "squad-proposal-approve", { id: stored.id, confirm: true, acknowledgeTemplateRisk: true }, { async: true });
+    const preview = await w.act((await w.page()).nonce, "squad-proposal-approve", { id: stored.id });
+    const started = await w.act(preview.body.nonce, "squad-proposal-approve", { id: stored.id, confirm: true, proposalReview: preview.body.proposalReview, acknowledgeTemplateRisk: true }, { async: true });
     expect(started.status).toBe(202);
     expect(started.body.jobId).toBeTruthy();
     await w.jobsFinished();

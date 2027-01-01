@@ -290,7 +290,7 @@ describe("proposed squads", () => {
   it("shows Reject as a red button with no inline confirm", () => {
     const view = loadView({ stock: STOCK }, { configured: false });
     const html = view.proposalCardMarkup(proposal([]), false);
-    expect(html).toContain('<button type="button" class="btn danger" data-prop-reject="p1">REJECT</button>');
+    expect(html).toContain('<button type="button" class="btn danger" data-prop-reject="p1">Reject</button>');
     expect(html).not.toContain("data-prop-reject-yes");
   });
 

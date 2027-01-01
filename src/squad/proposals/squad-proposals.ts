@@ -14,13 +14,14 @@ import { z } from "zod";
 import type { ClawCommandRunner } from "../../runners/claws-add-runner.js";
 import { atomicWrite, withWriteLock } from "../../memory/fact-file.js";
 import { asRecord } from "../../values.js";
-import { SQUAD_VERSION_DEFAULT, SQUAD_VERSION_PATTERN } from "../../manifest/squad-version.js";
+import { SQUAD_VERSION_PATTERN } from "../../manifest/squad-version.js";
+import { applyManifestEdit } from "../../manifest/manifest-write.js";
+import { manifestDigest, manifestReadDigest } from "../../manifest/squad-manifest-file.js";
 import { buildDoctorContext, probeProjectDirs, probeWorkflowDirs, runSquadDoctor } from "../health/squad-doctor.js";
 import type { DoctorContext } from "../squad-method.js";
 import {
   memberVoiceSchema,
   modelRoutingSchema,
-  newSquadSandbox,
   openShellPolicyConfigSchema,
   parseSquadManifest,
   profileEffortSchema,
@@ -32,7 +33,17 @@ import {
   toolArgRuleSchema,
   type SquadManifest,
 } from "../../manifest/squad-manifest.js";
-import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadRegistry } from "../squad-registry.js";
+import {
+  computeSquadUpgradeDiff,
+  proposalManifestObject,
+  upgradeManifestObject,
+  type SquadEntityDiff,
+  type SquadMemberDiff,
+  type SquadProfileDiff,
+  type SquadProposalMode,
+  type SquadUpgradeDiff,
+} from "./squad-proposal-upgrade.js";
+import { doctorContextFrom, SQUAD_MANIFEST_FILE_NAME, type SquadEntry, type SquadRegistry } from "../squad-registry.js";
 
 export const SQUAD_PROPOSALS_MAX = 20;
 export const MAX_PROPOSAL_EPHEMERALS = 32;
@@ -233,9 +244,25 @@ export type SquadProposal = {
   status: SquadProposalStatus;
 };
 
-export type ProposalIssue = { code: string; message: string };
+export type ProposalIssue = { code: string; message: string; path?: string };
 export type ProposalDoctor = { errors: ProposalIssue[]; warnings: ProposalIssue[] };
-export type SquadProposalView = Omit<SquadProposal, "status"> & { status: "pending"; doctor: ProposalDoctor };
+export type SquadProposalView = Omit<SquadProposal, "status"> & {
+  status: "pending";
+  mode: SquadProposalMode;
+  doctor: ProposalDoctor;
+  upgradeDiff?: SquadUpgradeDiff;
+  effectiveSandbox?: Pick<SquadManifest["sandbox"], "enabled" | "backend">;
+};
+export {
+  proposalManifestObject,
+  upgradeManifestObject,
+  computeSquadUpgradeDiff,
+  type SquadProposalMode,
+  type SquadUpgradeDiff,
+  type SquadMemberDiff,
+  type SquadProfileDiff,
+  type SquadEntityDiff,
+};
 
 // Imports preserve portable drafts; evaluateProposal revalidates them before any approval.
 export function parseSquadProposalInput(raw: unknown, options: { portable?: boolean; approval?: boolean } = {}): { ok: true; goal: string; squad: ProposalSquad } | { ok: false; errors: string[] } {
@@ -259,82 +286,7 @@ export function parseChatSquadProposal(raw: unknown, callerId: string | undefine
   });
 }
 
-function manifestMember(member: ProposalMember, theme: string | undefined, specialist: boolean): Record<string, unknown> {
-  const identity = {
-    ...(member.name ? { name: member.name } : {}),
-    ...(member.emoji ? { emoji: member.emoji } : {}),
-    ...(theme ? { theme } : {}),
-  };
-  const sourceField =
-    member.source === "host"
-      ? { source: "host" as const }
-      : member.template
-        ? { source: "template" as const, template: member.template }
-        : {};
-  return {
-    id: member.id,
-    role: member.role,
-    ...(specialist && member.domain ? { domain: member.domain } : {}),
-    ...(specialist && member.delegates ? { delegates: member.delegates } : {}),
-    ...(member.model ? { model: member.model } : {}),
-    ...sourceField,
-    ...(Object.keys(identity).length ? { identity } : {}),
-    ...(member.tools ? { tools: member.tools } : {}),
-    ...(member.skills?.length ? { skills: member.skills } : {}),
-    ...(member.persona ? { persona: member.persona } : {}),
-    ...(member.effort ? { effort: member.effort } : {}),
-    ...(member.voice ? { voice: member.voice } : {}),
-    ...(member.openshellPolicy ? { openshellPolicy: member.openshellPolicy } : {}),
-  };
-}
-
 export type ProposalInstall = { sharedDir: string; privateRoot: string };
-
-function manifestEphemeral(ephemeral: ProposalEphemeral): Record<string, unknown> {
-  const identity = {
-    ...(ephemeral.name ? { name: ephemeral.name } : {}),
-    ...(ephemeral.emoji ? { emoji: ephemeral.emoji } : {}),
-  };
-  return {
-    id: ephemeral.id,
-    ...(ephemeral.role ? { role: ephemeral.role } : {}),
-    purpose: ephemeral.purpose,
-    ...(Object.keys(identity).length ? { identity } : {}),
-    ...(ephemeral.owner ? { owner: ephemeral.owner } : {}),
-    ...(ephemeral.memory ? { memory: ephemeral.memory } : {}),
-    ...(ephemeral.model ? { model: ephemeral.model } : {}),
-    ...(ephemeral.allowedModels?.length ? { allowedModels: [...ephemeral.allowedModels] } : {}),
-    ...(ephemeral.thinking ? { thinking: ephemeral.thinking } : {}),
-    ...(ephemeral.effort ? { effort: ephemeral.effort } : {}),
-    ...(ephemeral.persona ? { persona: ephemeral.persona } : {}),
-    ...(ephemeral.tools ? { tools: ephemeral.tools } : {}),
-    ...(ephemeral.skills ? { skills: ephemeral.skills } : {}),
-    ...(ephemeral.runTimeoutSeconds !== undefined ? { runTimeoutSeconds: ephemeral.runTimeoutSeconds } : {}),
-    ...(ephemeral.openshellPolicy ? { openshellPolicy: ephemeral.openshellPolicy } : {}),
-    ...(ephemeral.isolation ? { isolation: ephemeral.isolation } : {}),
-  };
-}
-
-/** The manifest object the proposal would create, shaped like instantiatePreset's output. */
-export function proposalManifestObject(squad: ProposalSquad, install: ProposalInstall): unknown {
-  return {
-    schemaVersion: 1,
-    version: squad.version ?? SQUAD_VERSION_DEFAULT,
-    id: squad.id,
-    name: squad.name,
-    ...(squad.modelRouting ? { modelRouting: squad.modelRouting } : {}),
-    sharedDir: path.resolve(install.sharedDir),
-    privateRoot: path.resolve(install.privateRoot),
-    sharedMount: "/squad",
-    coordinator: manifestMember(squad.coordinator, squad.theme, false),
-    specialists: squad.specialists.map((member) => manifestMember(member, squad.theme, true)),
-    ephemerals: (squad.ephemerals ?? []).map(manifestEphemeral),
-    ...(squad.theme ? { ui: { namingTheme: squad.theme.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || squad.theme } } : {}),
-    ...(squad.workflows?.length ? { workflows: squad.workflows } : {}),
-    ...(squad.projects?.length ? { projects: squad.projects } : {}),
-    sandbox: newSquadSandbox(squad.sandbox),
-  };
-}
 
 export function squadHomeFor(registry: Pick<SquadRegistry, "squadsDir">, squadId: string): string {
   return path.join(registry.squadsDir, squadId);
@@ -344,9 +296,25 @@ export function squadManifestPathFor(registry: Pick<SquadRegistry, "squadsDir">,
   return path.join(squadHomeFor(registry, squadId), SQUAD_MANIFEST_FILE_NAME);
 }
 
-export type ProposalEvaluation = ProposalDoctor & { manifest?: SquadManifest; manifestObject?: unknown; resumeSaved?: boolean };
+export type ProposalEvaluation = ProposalDoctor & {
+  mode: SquadProposalMode;
+  existing?: SquadEntry;
+  manifest?: SquadManifest;
+  manifestObject?: unknown;
+  resumeSaved?: boolean;
+  upgradeDiff?: SquadUpgradeDiff;
+  effectiveSandbox?: SquadProposalView["effectiveSandbox"];
+};
 
-/** The manifest the proposal would create, parsed and run through the doctor rule table. Writes nothing. */
+export function proposalReviewDigest(proposal: SquadProposal, evaluation: ProposalEvaluation, manifestPath: string): string {
+  const current = evaluation.existing?.manifest;
+  return manifestDigest(JSON.stringify([
+    proposal.id, proposal.goal, proposal.squad, evaluation.mode, manifestPath,
+    current && manifestReadDigest(current), evaluation.manifest, evaluation.upgradeDiff,
+  ]));
+}
+
+/** The manifest the proposal would create or upgrade, parsed and run through the doctor rule table. Writes nothing. */
 export async function evaluateProposal(
   squad: ProposalSquad,
   deps: {
@@ -366,25 +334,32 @@ export async function evaluateProposal(
   const policyIssues = deps.draft ? warnings : errors;
   if (!input.ok) policyIssues.push(...input.errors.map((message) => ({ code: "proposal-policy", message })));
   if (!SQUAD_ID_RE.test(squad.id)) {
-    return { errors: [{ code: "manifest", message: "id: ids use lower-kebab: a-z, 0-9, dashes, no leading dash" }], warnings };
+    return { mode: "create", errors: [{ code: "manifest", message: "id: ids use lower-kebab: a-z, 0-9, dashes, no leading dash" }], warnings };
   }
   const existing = deps.registry.get(squad.id);
+  const isUpgrade = Boolean(existing?.manifest && existing.manifest.coordinator.id === squad.coordinator.id);
+  const mode: SquadProposalMode = isUpgrade ? "upgrade" : "create";
   const home = squadHomeFor(deps.registry, squad.id);
-  const manifestObject = proposalManifestObject(squad, {
-    sharedDir: deps.install?.sharedDir ?? path.join(home, "shared"),
-    privateRoot: deps.install?.privateRoot ?? path.join(home, "private"),
-  });
+  const manifestObject = isUpgrade
+    ? upgradeManifestObject(existing!.manifest!, squad)
+    : proposalManifestObject(squad, {
+        sharedDir: deps.install?.sharedDir ?? path.join(home, "shared"),
+        privateRoot: deps.install?.privateRoot ?? path.join(home, "private"),
+      });
   const parsed = parseSquadManifest(manifestObject);
   let resumeSaved = false;
-  if (deps.allowResume && parsed.ok && existing?.path === squadManifestPathFor(deps.registry, squad.id)) {
+  if (deps.allowResume && parsed.ok && existing?.manifest && existing.path === squadManifestPathFor(deps.registry, squad.id)) {
     resumeSaved = isDeepStrictEqual(existing.manifest, parsed.manifest);
   }
-  if (existing && !resumeSaved) {
+  if (existing && !isUpgrade && !resumeSaved) {
     errors.push({ code: "squad-exists", message: `a squad ${JSON.stringify(squad.id)} already exists` });
   }
   if (!parsed.ok) {
-    return { errors: [...errors, ...parsed.errors.map((message) => ({ code: "manifest", message }))], warnings, manifestObject };
+    return { mode, existing, errors: [...errors, ...parsed.errors.map((message) => ({ code: "manifest", message }))], warnings, manifestObject };
   }
+  const upgradeDiff = isUpgrade && existing?.manifest
+    ? computeSquadUpgradeDiff(existing.manifest, parsed.manifest, deps.hostConfig)
+    : undefined;
   try {
     const reserved = new Set(readReservedLaneModels().map(laneModelKey));
     for (const entry of parsed.manifest.ephemerals) {
@@ -405,6 +380,20 @@ export async function evaluateProposal(
       : own;
   const roster = ctx.hostAgents ?? listHostAgentsFromConfig(deps.hostConfig);
   const registered = new Set(roster?.map((entry) => entry.id));
+  if (isUpgrade && existing?.manifest) {
+    const provisionedIds: string[] = [];
+    for (const member of [existing.manifest.coordinator, ...existing.manifest.specialists]) {
+      if (member.source === "host") continue;
+      const hasPrivateDir = await stat(path.join(existing.manifest.privateRoot, member.id)).then((info) => info.isDirectory(), () => false);
+      if (registered.has(member.id) || hasPrivateDir) {
+        provisionedIds.push(member.id);
+      }
+    }
+    const edited = applyManifestEdit(existing.manifest, manifestObject, provisionedIds);
+    if (!edited.ok) {
+      errors.push(...edited.errors.map((message) => ({ code: "manifest", message })));
+    }
+  }
   const backings = listEphemeralBackings(parsed.manifest).filter((entry) => !registered.has(entry.agentId));
   const members = [parsed.manifest.coordinator, ...parsed.manifest.specialists];
   const persistentIds = [...members.filter((member) => member.source !== "host" && !registered.has(member.id)).map((member) => member.id),
@@ -435,13 +424,27 @@ export async function evaluateProposal(
     workflowDirs,
     ...(Object.keys(agentWorkspaceExists).length ? { agentWorkspaceExists } : {}),
     ...(deps.hostConfig !== undefined ? { hostConfig: deps.hostConfig } : {}),
-    pendingProvisioning: !resumeSaved,
+    pendingProvisioning: !resumeSaved && !isUpgrade,
   };
   for (const finding of runSquadDoctor(parsed.manifest, mergedCtx).findings) {
-    const issue = { code: finding.code, message: finding.path ? `${finding.path}: ${finding.message}` : finding.message };
+    const issue: ProposalIssue = {
+      code: finding.code,
+      message: finding.path ? `${finding.path}: ${finding.message}` : finding.message,
+      ...(finding.path ? { path: finding.path } : {}),
+    };
     (finding.severity === "error" ? errors : warnings).push(issue);
   }
-  return { errors, warnings, manifest: parsed.manifest, manifestObject, resumeSaved };
+  return {
+    mode,
+    existing,
+    errors,
+    warnings,
+    manifest: parsed.manifest,
+    manifestObject,
+    resumeSaved,
+    effectiveSandbox: { enabled: parsed.manifest.sandbox.enabled, backend: parsed.manifest.sandbox.backend },
+    ...(upgradeDiff ? { upgradeDiff } : {}),
+  };
 }
 
 export type SquadProposalStore = {
@@ -586,7 +589,7 @@ export async function viewSquadProposals(
   const pending = await store.list();
   const hostContext = deps.run && pending.length ? await buildDoctorContext(deps.run, { hostConfig: deps.hostConfig }) : undefined;
   for (const proposal of pending) {
-    const { errors, warnings } = await evaluateProposal(proposal.squad, {
+    const { errors, warnings, mode, upgradeDiff, effectiveSandbox } = await evaluateProposal(proposal.squad, {
       registry: deps.registry,
       hostContext,
       allowResume: true,
@@ -598,6 +601,9 @@ export async function viewSquadProposals(
       proposedBy: proposal.proposedBy,
       goal: proposal.goal,
       squad: proposal.squad,
+      mode,
+      ...(upgradeDiff ? { upgradeDiff } : {}),
+      ...(effectiveSandbox ? { effectiveSandbox } : {}),
       doctor: { errors, warnings },
       status: "pending",
     });
