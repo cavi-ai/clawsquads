@@ -18,6 +18,35 @@ const notice = { target, local: true, ...buildSquadNotice({
 const day = 86_400_000;
 
 describe("notification receipts", () => {
+  it("reads and resolves a pending approval saved by 1.0.2", () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      database.exec(`CREATE TABLE gate_prompts (
+        binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL
+      )`);
+      const binding = JSON.stringify(["studio", "publish", "review"]);
+      database.prepare("INSERT INTO gate_prompts VALUES (?, ?, ?, ?)").run(binding, "saved-id", 800, 1);
+
+      const state = openNotificationState(database);
+      expect(state.prompt(binding)).toEqual({ id: "saved-id", expires: 800, attempts: 1 });
+      expect(state.activePrompts("studio", 100).byBinding.get(binding)).toEqual({ approvalId: "saved-id" });
+      state.settled(binding);
+      expect(state.activePrompts("studio", 100).byBinding.size).toBe(0);
+      expect(state.prompt(binding)).toEqual({ id: null, expires: 800, attempts: 0 });
+      state.reopen(binding, 800);
+      expect(state.prompt(binding)).toBeUndefined();
+      expect(state.reserve(binding, 1_800, 800)).toBe(true);
+      state.accepted(binding, "new-id", 805);
+      expect(state.activePrompts("studio", 810).byBinding.get(binding)).toEqual({ approvalId: "new-id", requestedAt: 805 });
+      state.reopen(binding, 1_800);
+      expect(state.prompt(binding)).toBeUndefined();
+      expect(state.reserve(binding, 2_800, 1_800)).toBe(true);
+      expect(state.prompt(binding)).toEqual({ id: null, expires: 2_800, attempts: 1 });
+    } finally {
+      database.close();
+    }
+  });
+
   it("waits for a requested approval to acquire its persisted ID", async () => {
     const file = new DatabaseSync(":memory:");
     try {

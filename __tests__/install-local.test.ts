@@ -318,6 +318,24 @@ describe("bin/install-local: live-gateway guard", () => {
     expect((await calls(root)).filter((c) => c.startsWith("plugins install"))).toHaveLength(1);
   });
 
+  it("installs without modifying existing 1.0.2 approval receipts", { timeout: 120_000 }, async () => {
+    const root = await tempRoot();
+    const ledgerPath = path.join(root, "ledger.sqlite");
+    const database = new DatabaseSync(ledgerPath);
+    database.exec(`CREATE TABLE gate_prompts (
+      binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL
+    )`);
+    database.prepare("INSERT INTO gate_prompts VALUES (?, ?, ?, ?)").run("workflow-gate", "saved-id", 800, 1);
+    database.close();
+    const original = await fs.readFile(ledgerPath);
+
+    const bin = await fakeHost(path.join(root, "host"), await freePort(), {}, ledgerPath);
+    const result = await install(root, bin);
+    expect(result.code).toBe(0);
+    expect((await calls(root)).filter((call) => call.startsWith("plugins install"))).toHaveLength(1);
+    expect(await fs.readFile(ledgerPath)).toEqual(original);
+  });
+
   it("refuses to swap while work is in flight: exit 3, one REFUSED line, plugins install never called, files staged", { timeout: 120_000 }, async () => {
     const root = await tempRoot();
     const gw = await listen();

@@ -28,17 +28,26 @@ export function openNotificationState(db: DatabaseSync) {
       id TEXT PRIMARY KEY, pending TEXT, created INTEGER NOT NULL, delivery TEXT
     );
     CREATE TABLE IF NOT EXISTS gate_prompts (
-      binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL, requested_at INTEGER
+      binding TEXT PRIMARY KEY, approval TEXT, expires INTEGER NOT NULL, attempts INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS gate_prompt_requests (
+      binding TEXT PRIMARY KEY REFERENCES gate_prompts(binding) ON DELETE CASCADE,
+      requested_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS active_gate_prompts ON gate_prompts(json_extract(binding, '$[0]'), expires)
       WHERE approval IS NOT NULL AND json_valid(binding);
   `);
   const existing = db.prepare("SELECT target, created, board FROM notice_targets WHERE ref = ?");
-  const receipt = db.prepare("SELECT approval, expires, attempts, requested_at FROM gate_prompts WHERE binding = ?");
+  const receipt = db.prepare(`
+    SELECT prompt.approval, prompt.expires, prompt.attempts, request.requested_at
+    FROM gate_prompts AS prompt LEFT JOIN gate_prompt_requests AS request USING (binding)
+    WHERE prompt.binding = ?
+  `);
   const active = db.prepare(`
-    SELECT binding, approval, requested_at
-    FROM gate_prompts
-    WHERE approval IS NOT NULL AND expires > ? AND json_valid(binding) AND json_extract(binding, '$[0]') = ?
+    SELECT prompt.binding, prompt.approval, request.requested_at
+    FROM gate_prompts AS prompt LEFT JOIN gate_prompt_requests AS request USING (binding)
+    WHERE prompt.approval IS NOT NULL AND prompt.expires > ?
+      AND json_valid(prompt.binding) AND json_extract(prompt.binding, '$[0]') = ?
   `);
   const registering = new Map<string, Promise<void>>();
   const posted = db.prepare("SELECT delivery FROM session_notices WHERE id = ?");
@@ -148,8 +157,17 @@ export function openNotificationState(db: DatabaseSync) {
         WHERE approval IS NULL AND attempts = 1 AND expires <= ?`).run(binding, expires, now).changes === 1;
     },
     accepted(binding: string, id: string, requestedAt?: number, expiresAt?: number) {
-      db.prepare("UPDATE gate_prompts SET approval = ?, requested_at = ?, expires = COALESCE(?, expires) WHERE binding = ?")
-        .run(id, requestedAt ?? null, expiresAt ?? null, binding);
+      withImmediateTx(db, () => {
+        const { changes } = db.prepare("UPDATE gate_prompts SET approval = ?, expires = COALESCE(?, expires) WHERE binding = ?")
+          .run(id, expiresAt ?? null, binding);
+        if (!changes) return;
+        if (requestedAt === undefined) {
+          db.prepare("DELETE FROM gate_prompt_requests WHERE binding = ?").run(binding);
+        } else {
+          db.prepare(`INSERT INTO gate_prompt_requests (binding, requested_at) VALUES (?, ?)
+            ON CONFLICT(binding) DO UPDATE SET requested_at = excluded.requested_at`).run(binding, requestedAt);
+        }
+      });
     },
     settled(binding: string) {
       db.prepare("UPDATE gate_prompts SET approval = NULL, attempts = 0 WHERE binding = ?").run(binding);
