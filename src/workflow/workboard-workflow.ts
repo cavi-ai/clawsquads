@@ -555,10 +555,7 @@ async function decideWorkflowGate(
       for (const target of targets) {
         const branch = ledger.listCardBranches({ squad: manifest.id, cardId: target.cardId })[0];
         if (branch?.state === "merged") return fail(`Step ${target.stepId}: The branch has already merged; there is nothing to cancel.`);
-        if (args.confirm !== true && branch && branch.state !== "discarded") {
-          needsDiscardConfirmation = true;
-          break;
-        }
+        if (args.confirm !== true && branch && branch.state !== "discarded") needsDiscardConfirmation = true;
       }
       // A caller with a prompt resolver may submit a cancellation only after discard confirmation.
       if (held && manifest.modelRouting !== "local-only" && (!needsDiscardConfirmation || !deps.resolveWorkflowPrompt)) {
